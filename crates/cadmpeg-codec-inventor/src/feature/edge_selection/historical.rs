@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Direct edge operands in the stored input revision namespace.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -131,20 +132,6 @@ pub(super) fn secondary_names_known(selector: &StoredSelector, features: &HashSe
         .all(|name| features.contains(name))
 }
 
-pub(in crate::feature) fn links(
-    selector: &StoredSelector,
-    type_at: impl Fn(u32) -> Option<[u8; 16]>,
-    body_source_at: impl Fn(u32) -> Option<u32>,
-) -> bool {
-    crate::feature::face_selection::selector_links(
-        [selector.body, selector.item, selector.context],
-        selector.body_source,
-        super::super::EDGE_ITEM_TYPE,
-        type_at,
-        body_source_at,
-    )
-}
-
 #[derive(Clone, Debug)]
 pub(in crate::feature) struct SelectedEdge {
     pub(in crate::feature) owner: i64,
@@ -175,6 +162,16 @@ pub(in crate::feature) fn selected<R: AsRef<Record>>(
             .get(&owner)
             .is_some_and(|record| super::is_edge(record))
     });
+    selected_with_index(ctx, &by_index, &matches, subtypes, selectors)
+}
+
+pub(in crate::feature) fn selected_with_index(
+    ctx: &DecodeContext<'_>,
+    by_index: &HashMap<i64, &Record>,
+    matches: &super::MatchedOwners,
+    subtypes: &SubtypeTable,
+    selectors: &[StoredSelector],
+) -> Result<HashMap<EdgeKey, SelectedEdge>, CodecError> {
     let selectors: HashMap<_, _> = unique_entries(
         selectors
             .iter()
@@ -199,7 +196,7 @@ pub(in crate::feature) fn selected<R: AsRef<Record>>(
                 break;
             };
             let Some((found, approximation)) =
-                super::geometry::revision(ctx, edge, &by_index, subtypes)?
+                super::geometry::revision(ctx, edge, by_index, subtypes)?
             else {
                 agree = false;
                 break;
@@ -224,7 +221,7 @@ pub(in crate::feature) fn selected<R: AsRef<Record>>(
                 owners: owners.len(),
                 geometry,
                 faces: if owners.len() == 1 {
-                    super::adjacency::faces(owner, &by_index)
+                    super::adjacency::faces(owner, by_index)
                 } else {
                     None
                 },
@@ -260,24 +257,16 @@ fn controls<'a>(
     }
 }
 
-pub(crate) fn selection_sources<'a>(
-    collection: &crate::feature::PmDcFeatureProperty,
-    property: impl Fn(PmDcReference) -> Option<&'a crate::feature::PmDcFeatureProperty>,
-) -> Option<Vec<(PmDcReference, u32)>> {
-    sources(collection, property, false)
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EmptyItems {
+    Reject,
+    Skip,
 }
 
-pub(crate) fn listed_sources<'a>(
+pub(crate) fn sources<'a>(
     collection: &crate::feature::PmDcFeatureProperty,
     property: impl Fn(PmDcReference) -> Option<&'a crate::feature::PmDcFeatureProperty>,
-) -> Option<Vec<(PmDcReference, u32)>> {
-    sources(collection, property, true)
-}
-
-fn sources<'a>(
-    collection: &crate::feature::PmDcFeatureProperty,
-    property: impl Fn(PmDcReference) -> Option<&'a crate::feature::PmDcFeatureProperty>,
-    skip_empty: bool,
+    empty: EmptyItems,
 ) -> Option<Vec<(PmDcReference, u32)>> {
     let items = super::collection_items(&collection.kind).filter(|items| !items.is_empty())?;
     let mut sources = Vec::new();
@@ -292,7 +281,7 @@ fn sources<'a>(
             return None;
         };
         if index_references.values().is_empty() {
-            if skip_empty {
+            if empty == EmptyItems::Skip {
                 continue;
             }
             return None;
@@ -317,19 +306,23 @@ pub(crate) fn project(
     inventory: &crate::feature::FeatureInventory,
     states: Option<&dyn ResultStates>,
 ) -> Result<(), CodecError> {
-    join_input_states(ctx, nodes, operations, inventory, states)?;
+    let lookup = std::cell::OnceCell::new();
+    let get_lookup = || lookup.get_or_init(|| super::InventoryLookup::new(inventory));
+    join_input_states(ctx, nodes, operations, inventory, get_lookup, states)?;
     if inventory.edge_inputs.historical.is_empty()
         && inventory.edge_inputs.input_state.borrow().is_empty()
     {
         return Ok(());
     }
-    let sources = crate::record_identity::records_by_id(&inventory.features);
-    let properties = crate::record_identity::records_by_id(&inventory.properties);
-    let by_ordinal = crate::record_identity::record_index(&inventory.properties);
+    let super::InventoryLookup {
+        sources: sources_map,
+        properties,
+        by_ordinal,
+    } = get_lookup();
     let input_state = inventory.edge_inputs.input_state.borrow();
     for node in nodes {
         let (Some(Some(source)), Some(operation)) = (
-            sources.get(&node.record).copied(),
+            sources_map.get(&node.record).copied(),
             operations.get_mut(&node.record),
         ) else {
             continue;
@@ -370,12 +363,16 @@ pub(crate) fn project(
             let Some(Some(collection)) = properties.get(native.as_str()) else {
                 continue;
             };
-            let Some(selected) = listed_sources(collection, |r| {
-                by_ordinal
-                    .get(&(token, r.record_ordinal()?))?
-                    .as_ref()
-                    .copied()
-            }) else {
+            let Some(selected) = sources(
+                collection,
+                |r| {
+                    by_ordinal
+                        .get(&(token, r.record_ordinal()?))?
+                        .as_ref()
+                        .copied()
+                },
+                EmptyItems::Skip,
+            ) else {
                 continue;
             };
             let samples = selected
@@ -416,7 +413,9 @@ pub(crate) fn project(
             for (selected_source, edge, from_state) in samples {
                 revision_sources.insert((from_state, edge.owner), selected_source);
                 projected.push((from_state, edge.geometry.clone(), selected_source));
-                owners += 1;
+                owners = owners.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Inventor historical edge owner count overflow")
+                })?;
                 edges.push(InputEdge {
                     selector: selected_source,
                     sample: edge.geometry.clone(),
@@ -430,16 +429,20 @@ pub(crate) fn project(
         if owners == 0 {
             continue;
         }
-        ctx.charge_entities(1 + owners, "project Inventor historical treatment edges")?;
+        let charge = 1_u64.checked_add(owners).ok_or_else(|| {
+            CodecError::malformed("Inventor historical edge entity charge overflow")
+        })?;
+        ctx.charge_entities(charge, "project Inventor historical treatment edges")?;
     }
     Ok(())
 }
 
-fn join_input_states(
+fn join_input_states<'a>(
     ctx: &DecodeContext<'_>,
     nodes: &[Node],
     operations: &Operations,
-    inventory: &crate::feature::FeatureInventory,
+    inventory: &'a crate::feature::FeatureInventory,
+    get_lookup: impl FnOnce() -> &'a super::InventoryLookup<'a>,
     states: Option<&dyn ResultStates>,
 ) -> Result<(), CodecError> {
     let Some(join) = inventory.edge_inputs.state_join.as_ref() else {
@@ -448,9 +451,11 @@ fn join_input_states(
     let Some(closed) = states.and_then(|states| states.chain()) else {
         return Ok(());
     };
-    let sources = crate::record_identity::records_by_id(&inventory.features);
-    let properties = crate::record_identity::records_by_id(&inventory.properties);
-    let by_ordinal = crate::record_identity::record_index(&inventory.properties);
+    let super::InventoryLookup {
+        sources: sources_map,
+        properties,
+        by_ordinal,
+    } = get_lookup();
     let mut wanted = Vec::new();
     for node in nodes {
         let Some(operation) = operations.get(&node.record) else {
@@ -462,7 +467,7 @@ fn join_input_states(
         ) {
             continue;
         }
-        let Some(Some(feature)) = sources.get(&node.record).copied() else {
+        let Some(Some(feature)) = sources_map.get(&node.record).copied() else {
             continue;
         };
         if feature.identity.segment_token.as_str() != join.token {
@@ -477,12 +482,16 @@ fn join_input_states(
             let Some(Some(collection)) = properties.get(native.as_str()) else {
                 continue;
             };
-            let Some(selected) = listed_sources(collection, |reference| {
-                by_ordinal
-                    .get(&(token, reference.record_ordinal()?))?
-                    .as_ref()
-                    .copied()
-            }) else {
+            let Some(selected) = sources(
+                collection,
+                |reference| {
+                    by_ordinal
+                        .get(&(token, reference.record_ordinal()?))?
+                        .as_ref()
+                        .copied()
+                },
+                EmptyItems::Skip,
+            ) else {
                 continue;
             };
             selectors.extend(
@@ -552,36 +561,60 @@ fn features_selecting(operations: &Operations, keys: &HashSet<EdgeKey>) -> usize
         .count()
 }
 
-pub(super) fn pieces_losses(
+pub(super) fn joined_losses(
     inventory: &crate::feature::FeatureInventory,
     operations: &Operations,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let keys = joined_keys(inventory, EdgeJoin::State, |edge| edge.owners > 1);
-    crate::loss::InventorLossCode::FeatureEdgeInputStatePieces.counted(features_selecting(operations, &keys), |count| format!("{count} feature(s) select a named edge that the state before the feature holds in several pieces; the selection witnesses the piece with the lowest entity index and the other pieces of the named edge are not listed."))
-}
-
-pub(super) fn ambiguous_owner_losses(
-    inventory: &crate::feature::FeatureInventory,
-    operations: &Operations,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let keys = joined_keys(inventory, EdgeJoin::Record, |edge| edge.owners > 1);
-    crate::loss::InventorLossCode::FeatureEdgeOwnerIdenticalGeometry.counted(features_selecting(operations, &keys), |count| format!("{count} feature(s) select an input edge with several matched owner edges that agree at the start, end, interval midpoint, and midpoint tangent; agreement at these samples is taken as the same edge, the stored body state of the edge is not proven, and the owner with the lowest record index is used."))
-}
-
-pub(super) fn fitted_losses(
-    inventory: &crate::feature::FeatureInventory,
-    operations: &Operations,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let keys = joined_keys(inventory, EdgeJoin::Either, |edge| edge.fitted);
-    crate::loss::InventorLossCode::FeatureEdgeSampleFitted.counted(features_selecting(operations, &keys), |count| format!("{count} feature(s) select an input edge on a procedural carrier; the interior point and tangent of its witness come from the stored spline approximation, which is within the stored fit tolerance of the carrier."))
-}
-
-pub(super) fn qualifier_losses(
-    inventory: &crate::feature::FeatureInventory,
-    operations: &Operations,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let keys = joined_keys(inventory, EdgeJoin::Either, |edge| edge.qualifier_assumed);
-    crate::loss::InventorLossCode::FeatureEdgeMatchQualifierAssumed.counted(features_selecting(operations, &keys), |count| format!("{count} feature(s) select an input edge through a matching attribute whose last integer is not zero; the selection assumes that the qualifier does not change the matched edge."))
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    use crate::loss::InventorLossCode;
+    type LossRow = (
+        EdgeJoin,
+        fn(&SelectedEdge) -> bool,
+        InventorLossCode,
+        &'static str,
+    );
+    let rows: [LossRow; 4] = [
+        (
+            EdgeJoin::State,
+            |edge| edge.owners > 1,
+            InventorLossCode::FeatureEdgeInputStatePieces,
+            "select a named edge that the state before the feature holds in several pieces; the selection witnesses the piece with the lowest entity index and the other pieces of the named edge are not listed.",
+        ),
+        (
+            EdgeJoin::Record,
+            |edge| edge.owners > 1,
+            InventorLossCode::FeatureEdgeOwnerIdenticalGeometry,
+            "select an input edge with several matched owner edges that agree at the start, end, interval midpoint, and midpoint tangent; agreement at these samples is taken as the same edge, the stored body state of the edge is not proven, and the owner with the lowest record index is used.",
+        ),
+        (
+            EdgeJoin::Either,
+            |edge| edge.fitted,
+            InventorLossCode::FeatureEdgeSampleFitted,
+            "select an input edge on a procedural carrier; the interior point and tangent of its witness come from the stored spline approximation, which is within the stored fit tolerance of the carrier.",
+        ),
+        (
+            EdgeJoin::Either,
+            |edge| edge.qualifier_assumed,
+            InventorLossCode::FeatureEdgeMatchQualifierAssumed,
+            "select an input edge through a matching attribute whose last integer is not zero; the selection assumes that the qualifier does not change the matched edge.",
+        ),
+    ];
+    rows.into_iter()
+        .filter_map(|(join, assumed, code, detail)| {
+            let mut keys = joined_keys(inventory, join, assumed);
+            if code == InventorLossCode::FeatureEdgeSampleFitted {
+                keys.extend(
+                    inventory
+                        .edge_inputs
+                        .fitted_geometry
+                        .iter()
+                        .map(|(_, key)| *key),
+                );
+            }
+            code.counted(features_selecting(operations, &keys), |count| {
+                format!("{count} feature(s) {detail}")
+            })
+        })
+        .collect()
 }
 
 pub(super) fn native_losses(operations: &Operations) -> Option<cadmpeg_ir::report::loss::LossNote> {

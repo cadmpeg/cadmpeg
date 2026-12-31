@@ -197,16 +197,20 @@ impl Design<'_> {
 
 fn read_streams(bytes: &[u8], meta: &[u8], stated: StreamScopes) -> Removals {
     let meta = crate::metastream::parse(meta, "Design1/MetaStream.dat").unwrap();
+    read_parsed(bytes, &meta, stated)
+}
+
+fn read_parsed(bytes: &[u8], meta: &MetaStream, stated: StreamScopes) -> Removals {
     let mut out = Removals::default();
     let stream = StreamRemovals {
         bytes,
-        meta: &meta,
+        meta,
         entry: ENTRY,
         scope: STREAM,
         stated,
         magic: MODERN_SERIALIZER_MAGIC,
     };
-    stream.read(&remove_records(&meta), &mut out).unwrap();
+    stream.read(&remove_records(meta), &mut out).unwrap();
     out
 }
 
@@ -1106,6 +1110,23 @@ fn a_record_that_two_rows_register_is_unread() {
             ..Design::default()
         });
     }
+}
+
+#[test]
+fn a_record_that_its_row_lists_twice_is_one_record() {
+    let design = Design::default();
+    let (bytes, meta) = design.streams(MODERN_SERIALIZER_MAGIC);
+    let mut meta = crate::metastream::parse(&meta, "Design1/MetaStream.dat").unwrap();
+    for row in &mut meta.types {
+        let entities = row.entities.values().chain(row.entities.values());
+        row.entities = cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+            entities.copied().collect(),
+        );
+    }
+    let mut stated = StreamScopes::default();
+    stated.list(design.items.iter().copied().map(u64::from));
+    let found = read_parsed(&bytes, &meta, stated);
+    assert_eq!(outcome(&found), outcome(&design.read()));
 }
 
 #[test]

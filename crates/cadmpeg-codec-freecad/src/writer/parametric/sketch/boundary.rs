@@ -4,43 +4,16 @@
 use std::cmp::Ordering;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::planar::{orientation, segments_intersect};
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::{orientation, segments_intersect};
 
 use super::{refuse, Curve};
 
-/// Ends this near to each other are one point. `FreeCAD` joins edges to a wire
-/// within the same distance.
-const SAME_POINT_MM: f64 = 1.0e-7;
 /// Greatest angle of a chord that stands for a part of an arc.
 const CHORD_ANGLE: f64 = 0.1;
 /// The count of chords of a full turn.
 const MOST_CHORDS: u32 = 64;
-
-/// The points at the ends of the curves, each with one position, and the point
-/// at each end.
-fn joined(ends: &[Point2]) -> (Vec<Point2>, Vec<usize>) {
-    let mut order: Vec<usize> = (0..ends.len()).collect();
-    order.sort_by(|&a, &b| ends[a].u.total_cmp(&ends[b].u));
-    let mut points: Vec<Point2> = Vec::new();
-    let mut point_of = vec![0; ends.len()];
-    for at in order {
-        let end = ends[at];
-        // The points are in the order of their first coordinate.
-        let known = points
-            .iter()
-            .enumerate()
-            .rev()
-            .take_while(|(_, point)| end.u - point.u <= SAME_POINT_MM)
-            .find(|(_, point)| (end.u - point.u).hypot(end.v - point.v) <= SAME_POINT_MM)
-            .map(|(index, _)| index);
-        point_of[at] = known.unwrap_or_else(|| {
-            points.push(end);
-            points.len() - 1
-        });
-    }
-    (points, point_of)
-}
 
 /// The count of the loops of a profile.
 #[derive(Clone, Copy, Debug)]
@@ -57,6 +30,12 @@ struct Chord {
     chain: usize,
 }
 
+/// The point at an angle of a circle.
+pub(super) fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
+    let (sin, cos) = angle.sin_cos();
+    Point2::new(center.u + radius * cos, center.v + radius * sin)
+}
+
 /// The points of an arc, with its ends.
 fn arc_points(center: Point2, radius: f64, start: f64, end: f64) -> Vec<Point2> {
     let count = (2..MOST_CHORDS)
@@ -64,8 +43,8 @@ fn arc_points(center: Point2, radius: f64, start: f64, end: f64) -> Vec<Point2> 
         .unwrap_or(MOST_CHORDS);
     (0..=count)
         .map(|k| {
-            let (sin, cos) = (start + (end - start) * f64::from(k) / f64::from(count)).sin_cos();
-            Point2::new(center.u + radius * cos, center.v + radius * sin)
+            let angle = start + (end - start) * f64::from(k) / f64::from(count);
+            on_circle(center, radius, angle)
         })
         .collect()
 }
@@ -76,7 +55,7 @@ fn arc_points(center: Point2, radius: f64, start: f64, end: f64) -> Vec<Point2> 
 ///
 /// Refuses a profile with an open, branching or crossing loop, and one with a
 /// loop inside a hole.
-pub(super) fn loops(geometry: &[Curve]) -> Result<Loops, CodecError> {
+pub(super) fn loops(geometry: &[Curve], tolerance: f64) -> Result<Loops, CodecError> {
     // Each curve as a chain of points, and whether it is closed.
     let mut chains: Vec<Vec<Point2>> = Vec::new();
     let mut closed: Vec<bool> = Vec::new();
@@ -111,7 +90,8 @@ pub(super) fn loops(geometry: &[Curve]) -> Result<Loops, CodecError> {
         .iter()
         .flat_map(|chain| [chain[0], chain[chain.len() - 1]])
         .collect();
-    let (points, point_of) = joined(&tips);
+    let points = tips;
+    let point_of = PointGrid::<_, 2>::of(tolerance, points.iter().copied()).joints();
     let mut ends: Vec<Option<[usize; 2]>> = Vec::new();
     for (index, chain) in chains.iter_mut().enumerate() {
         let pair = [point_of[2 * index], point_of[2 * index + 1]];
@@ -130,7 +110,7 @@ pub(super) fn loops(geometry: &[Curve]) -> Result<Loops, CodecError> {
         return Err(refuse("profile has no curve"));
     }
     let polygons = polygons(&chains, &ends, &points)?;
-    check_crossings(&chains)?;
+    check_crossings(&chains, tolerance)?;
     Ok(Loops {
         total: polygons.len(),
         outer: outer(&polygons)?,
@@ -193,7 +173,7 @@ fn polygons(
     Ok(loops)
 }
 
-fn check_crossings(chains: &[Vec<Point2>]) -> Result<(), CodecError> {
+fn check_crossings(chains: &[Vec<Point2>], tolerance: f64) -> Result<(), CodecError> {
     let mut chords: Vec<Chord> = Vec::new();
     for (chain, points) in chains.iter().enumerate() {
         for pair in points.windows(2) {
@@ -208,7 +188,7 @@ fn check_crossings(chains: &[Vec<Point2>]) -> Result<(), CodecError> {
     chords.sort_by(|one, two| one.a.u.total_cmp(&two.a.u));
     for (at, one) in chords.iter().enumerate() {
         for two in &chords[at + 1..] {
-            if two.a.u > one.b.u {
+            if two.a.u > one.b.u + tolerance {
                 break;
             }
             let (a, b, c, d) = (one.a, one.b, two.a, two.b);
@@ -233,7 +213,7 @@ fn check_crossings(chains: &[Vec<Point2>]) -> Result<(), CodecError> {
                 {
                     return Err(refuse("overlapping profile edges"));
                 }
-            } else if segments_intersect(a, b, c, d, 0.0) {
+            } else if segments_intersect(a, b, c, d, tolerance) {
                 return Err(refuse("self-intersecting profile"));
             }
         }
@@ -278,6 +258,8 @@ mod tests {
     use super::*;
     use cadmpeg_test_support::design::point;
 
+    const LINEAR_TOLERANCE: f64 = 1.0e-6;
+
     #[test]
     fn one_connected_cycle_must_also_be_simple() {
         let polygon = |points: &[(f64, f64)]| {
@@ -296,31 +278,44 @@ mod tests {
         };
         let mut rectangle = polygon(&[(0., 0.), (3., 0.), (3., 2.), (0., 2.)]);
         rectangle.swap(0, 2);
-        loops(&rectangle).unwrap();
-        let bowtie = loops(&polygon(&[(0., 0.), (3., 2.), (3., 0.), (0., 2.)]))
-            .expect_err("self-intersecting bowtie must be refused");
+        loops(&rectangle, LINEAR_TOLERANCE).unwrap();
+        let bowtie = loops(
+            &polygon(&[(0., 0.), (3., 2.), (3., 0.), (0., 2.)]),
+            LINEAR_TOLERANCE,
+        )
+        .expect_err("self-intersecting bowtie must be refused");
         assert!(
             matches!(&bowtie, CodecError::NotImplemented(reason) if reason.contains("self-intersecting profile")),
             "{bowtie}"
         );
         // Vertex (1, 0) also touches the non-adjacent bottom edge, which is checked before the
         // shared-endpoint collinear overlap check.
-        let overlap = loops(&polygon(&[(0., 0.), (3., 0.), (1., 0.), (0., 2.)]))
-            .expect_err("overlapping collinear edges must be refused");
+        let overlap = loops(
+            &polygon(&[(0., 0.), (3., 0.), (1., 0.), (0., 2.)]),
+            LINEAR_TOLERANCE,
+        )
+        .expect_err("overlapping collinear edges must be refused");
         assert!(
             matches!(&overlap, CodecError::NotImplemented(reason) if reason.contains("self-intersecting profile")),
             "{overlap}"
         );
-        assert_eq!(loops(&rectangle).unwrap().outer, 1);
+        assert_eq!(loops(&rectangle, LINEAR_TOLERANCE).unwrap().outer, 1);
         rectangle.extend(polygon(&[(1., 0.5), (2., 0.5), (2., 1.)]));
-        assert_eq!(loops(&rectangle).unwrap().outer, 1, "a hole is no area");
+        assert_eq!(
+            loops(&rectangle, LINEAR_TOLERANCE).unwrap().outer,
+            1,
+            "a hole is no area"
+        );
         let mut nested = rectangle.clone();
         nested.extend(polygon(&[(1.5, 0.6), (1.9, 0.6), (1.9, 0.8)]));
-        assert!(loops(&nested).is_err(), "a loop inside a hole");
+        assert!(
+            loops(&nested, LINEAR_TOLERANCE).is_err(),
+            "a loop inside a hole"
+        );
         rectangle.extend(polygon(&[(5., 0.), (6., 0.), (6., 1.)]));
-        assert_eq!(loops(&rectangle).unwrap().outer, 2);
+        assert_eq!(loops(&rectangle, LINEAR_TOLERANCE).unwrap().outer, 2);
         rectangle.pop();
-        assert!(loops(&rectangle).is_err(), "an open loop");
+        assert!(loops(&rectangle, LINEAR_TOLERANCE).is_err(), "an open loop");
     }
 
     #[test]
@@ -345,14 +340,47 @@ mod tests {
                 arc(0.0, radius, std::f64::consts::FRAC_PI_2),
             ]
         };
-        assert_eq!(loops(&slot(1.0)).unwrap().outer, 1);
-        assert!(loops(&slot(1.001)).is_err(), "the arcs miss the lines");
+        assert_eq!(loops(&slot(1.0), LINEAR_TOLERANCE).unwrap().outer, 1);
+        assert!(
+            loops(&slot(1.001), LINEAR_TOLERANCE).is_err(),
+            "the arcs miss the lines"
+        );
         let mut crossed = slot(1.0);
         crossed.push(Curve::Circle {
             center: point(5.0, 0.0),
             radius: 0.5,
             construction: false,
         });
-        assert!(loops(&crossed).is_err(), "a circle crosses an arc");
+        assert!(
+            loops(&crossed, LINEAR_TOLERANCE).is_err(),
+            "a circle crosses an arc"
+        );
+    }
+
+    #[test]
+    fn closed_loop_within_linear_tolerance_is_accepted() {
+        let rectangle = vec![
+            Curve::Line {
+                start: point(0.0, 0.0),
+                end: point(3.0, 0.0),
+                construction: false,
+            },
+            Curve::Line {
+                start: point(3.0, 1.0e-12),
+                end: point(3.0, 2.0),
+                construction: false,
+            },
+            Curve::Line {
+                start: point(3.0, 2.0),
+                end: point(0.0, 2.0),
+                construction: false,
+            },
+            Curve::Line {
+                start: point(0.0, 2.0),
+                end: point(0.0, 0.0),
+                construction: false,
+            },
+        ];
+        loops(&rectangle, LINEAR_TOLERANCE).expect("endpoints differing by 1e-12 must close");
     }
 }

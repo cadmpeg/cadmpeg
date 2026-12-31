@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Match trim occurrences to a common native vertex inside their active ranges.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::convert::Infallible;
 
-use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 
 use super::{delta, Trim, ROOT_STEPS, TRIM_STEPS};
 
@@ -33,7 +35,7 @@ fn closest(trim: &Trim, tolerance: f64, at: impl Fn(f64) -> Option<f64>) -> Opti
             continue;
         }
         let previous = i.checked_sub(1).and_then(|j| samples.get(j));
-        let next = samples.get(i + 1);
+        let next = i.checked_add(1).and_then(|j| samples.get(j));
         if previous.is_some_and(|&(_, d)| d <= gap) || next.is_some_and(|&(_, d)| d < gap) {
             continue;
         }
@@ -108,7 +110,7 @@ pub(super) fn crossing(sides: [&Trim; 2], stations: [Option<f64>; 2]) -> Option<
     };
     for (i, side) in sides.into_iter().enumerate() {
         for t in side.range {
-            let other = sides[1 - i];
+            let other = sides[1_usize.checked_sub(i)?];
             if let Some(q) = project(other, side.uv(t)?) {
                 let mut candidate = [q, q];
                 candidate[i] = t;
@@ -190,8 +192,9 @@ pub(super) fn extended_join(
         if length_squared <= 0.0 {
             continue;
         }
-        let other = sides[1 - i];
-        for t in stations[1 - i].into_iter().chain(other.range) {
+        let other_index = 1_usize.checked_sub(i)?;
+        let other = sides[other_index];
+        for t in stations[other_index].into_iter().chain(other.range) {
             let offset = delta(a, other.uv(t)?);
             let q = side.range[0]
                 + (side.range[1] - side.range[0])
@@ -293,7 +296,7 @@ pub(super) fn planar_station_join(
         [false, true] => 1,
         _ => return None,
     };
-    let spline = 1 - line;
+    let spline = 1_usize.checked_sub(line)?;
     let trim = sides[spline];
     let station = trim.primary_stations[endpoint_indices[spline]]?;
     if !(trim.range[0]..=trim.range[1]).contains(&station) {
@@ -367,7 +370,7 @@ pub(super) fn primary_spline_join(
         [first, second] if first[endpoints[0]].is_none() && second[endpoints[1]].is_some() => 1,
         _ => return None,
     };
-    let other = 1 - primary;
+    let other = 1_usize.checked_sub(primary)?;
     let indirect = sides[other].stations[endpoints[other]];
     if let Some(station) = indirect {
         let side = sides[other];
@@ -446,16 +449,15 @@ pub(super) fn world_join(
     sides: [&Trim; 2],
     stations: [Option<f64>; 2],
     world: impl Fn([f64; 2]) -> Option<Point3>,
+    bounded_ranges: bool,
 ) -> Option<[f64; 2]> {
-    world_join_with_tolerance(sides, stations, &world, KNOWN_VERTEX_JOIN_MM, false)
-}
-
-pub(super) fn bounded_world_join(
-    sides: [&Trim; 2],
-    stations: [Option<f64>; 2],
-    world: impl Fn([f64; 2]) -> Option<Point3>,
-) -> Option<[f64; 2]> {
-    world_join_with_tolerance(sides, stations, &world, KNOWN_VERTEX_JOIN_MM, true)
+    world_join_with_tolerance(
+        sides,
+        stations,
+        &world,
+        KNOWN_VERTEX_JOIN_MM,
+        bounded_ranges,
+    )
 }
 
 fn world_join_with_tolerance(
@@ -474,7 +476,7 @@ fn world_join_with_tolerance(
             let mut candidate: Option<[f64; 2]> = None;
             for (i, side) in sides.iter().enumerate() {
                 for t in side.range {
-                    let other = sides[1 - i];
+                    let other = sides[1_usize.checked_sub(i)?];
                     let Some(point) = side.uv(t).and_then(world) else {
                         continue;
                     };
@@ -520,7 +522,8 @@ pub(super) fn extended_splines(
     const FITTED_JOIN_MM: f64 = 0.00095;
     let mut solution = None;
     for (i, side) in sides.into_iter().enumerate() {
-        if side.mapped_range == Some(side.range) && sides[1 - i].spline_range.is_some() {
+        let other = 1_usize.checked_sub(i)?;
+        if side.mapped_range == Some(side.range) && sides[other].spline_range.is_some() {
             continue;
         }
         let Some(range) = side.spline_range.filter(|range| *range != side.range) else {

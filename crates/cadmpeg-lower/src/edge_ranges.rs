@@ -8,14 +8,17 @@
 //! entries in its own loss vocabulary. [`state_edge_ranges`] does all of it for
 //! a writer that changes nothing else in the plan.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::record_invalid;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::{
     directed_range, forward_arc, is_full_turn, model_curve_period, seed_domain, whole_range,
@@ -28,9 +31,10 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::schema::EntityKind;
-use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, IncreasingParameterInterval, Sense};
+use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Sense};
 use cadmpeg_ir::units::binding_allowance;
 
 /// The ranges [`unstated_edge_ranges`] states, and what a writer reports for them.
@@ -382,15 +386,12 @@ pub fn unstated_edge_ranges(
                 Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_))
             );
             let single_point = matches!(solved, Some(SolvedCurveGeometry::Degenerate(_)));
-            let analytic = conic
-                || matches!(
-                    solved,
-                    Some(
-                        SolvedCurveGeometry::Line(_)
-                            | SolvedCurveGeometry::Parabola(_)
-                            | SolvedCurveGeometry::Hyperbola(_)
-                    )
-                );
+            let analytic = cadmpeg_ir::eval::edge_range::is_analytic_curve(
+                carrier
+                    .geometry
+                    .solved()
+                    .unwrap_or(&SolvedCurveGeometry::Unknown { record: None }),
+            );
             let near = |point: Point3, parameter| -> Result<bool, CodecError> {
                 Ok(gap(point, parameter)?.is_some_and(|distance| distance <= allowance))
             };

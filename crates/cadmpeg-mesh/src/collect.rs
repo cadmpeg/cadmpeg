@@ -131,7 +131,7 @@ fn stored(tessellation: &Tessellation, name: Option<String>) -> Mesh {
     mesh.positions = tessellation
         .vertices()
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
+        .map(cadmpeg_ir::scalar::FinitePoint3::get)
         .collect();
     mesh.triangles = tessellation.triangles();
     mesh.drop_invalid();
@@ -234,14 +234,14 @@ fn definition_name(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
 /// the document shows nothing else.
 pub(crate) fn collect(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Collected, CodecError> {
     let mut losses = Vec::new();
-    let placements = match cadmpeg_ir::products::placed::placements(ir) {
+    let placements = match cadmpeg_ir::queries::placed::placements(ir) {
         Ok(placements) => placements,
         Err(reason) => {
             losses.push(MeshLossCode::WriterPlacementUnresolved.note(format!(
                 "{}; each body is written once, without the placement of an occurrence",
                 reason.message()
             )));
-            cadmpeg_ir::products::placed::Placements {
+            cadmpeg_ir::queries::placed::Placements {
                 bodies: ir
                     .geometry
                     .bodies

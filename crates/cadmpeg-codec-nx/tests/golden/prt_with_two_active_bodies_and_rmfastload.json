@@ -3,10 +3,15 @@
     "ir": {
       "design": {
         "arrangements": [],
+        "cable_routes": [],
+        "configuration_rules": [],
         "configurations": [],
+        "contact_sets": [],
         "containers": [],
         "evaluations": [],
         "features": [],
+        "motion_studies": [],
+        "motion_traces": [],
         "names": [],
         "parameters": [],
         "programs": [],
@@ -19,7 +24,8 @@
         "spatial_sketch_constraints": [],
         "spatial_sketch_entities": [],
         "spatial_sketches": [],
-        "spreadsheets": []
+        "spreadsheets": [],
+        "welds": []
       },
       "fragment": false,
       "geometry": {
@@ -3611,6 +3617,7 @@
           }
         ],
         "rigid_bodies": [],
+        "saved_views": [],
         "solver_settings": [],
         "tessellations": []
       },
@@ -6120,7 +6127,7 @@
         }
       ],
       "notes": [
-        "SPLMSSTR container: file tag 0, footer offset 3616, 2 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+        "SPLMSSTR container: part offset 121, footer offset 3616, 2 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
         "embedded streams: 2 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid"
       ],
       "transfer": {
@@ -8411,7 +8418,7 @@
       },
       "codec_digests": {},
       "content_digest": "<elided: digest over tolerantly compared geometry>",
-      "decode_digest": "c1830243944317a442fde25f4852af1b6d609fd67846db4468ccdb4e12ac2ed4",
+      "decode_digest": "e611dd2eb8d0dd787f9cffda0e116e05af6c30985c66a5b236df705222d3c43e",
       "file_digests": {},
       "retained_records": {
         "nx:container:parasolid#0": {
@@ -8591,7 +8598,7 @@
       }
     ],
     "notes": [
-      "SPLMSSTR container: file tag 0, footer offset 3616, 2 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+      "SPLMSSTR container: part offset 121, footer offset 3616, 2 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
       "embedded streams: 2 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid"
     ]
   }

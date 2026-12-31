@@ -5,18 +5,20 @@
 //! curve-support/edge-incidence table, standard vertex rosters, and the
 //! inline big-endian curved-surface parameter block.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::index_from_u32;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{
     FiniteReal, NonNegativeLength, NonZeroAngle, NonZeroLength, PositiveAngle, PositiveLength,
     PositiveReal,
 };
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::families::standard::fbb::FbbPopulationLayout;
@@ -31,6 +33,12 @@ use crate::math::unit_vector;
 use crate::surface_distance::binary32_spacing;
 
 const F32_UNIT_NORM2_ROUNDING_TOLERANCE: f64 = 4.0 * 0.000_000_119_209_289_550_781_25;
+const PLANE_BOUNDS_OFFSET: usize = analytic_plane::BOUNDS - analytic_plane::MARKER;
+const CYLINDER_BOUNDS_OFFSET: usize = analytic_cylinder::BOUNDS - analytic_cylinder::MARKER;
+const CONE_BOUNDS_OFFSET: usize = analytic_cone::BOUNDS - analytic_cone::MARKER;
+const SPHERE_BOUNDS_OFFSET: usize = analytic_sphere::BOUNDS - analytic_sphere::MARKER;
+const TORUS_BOUNDS_OFFSET: usize = analytic_torus::BOUNDS - analytic_torus::MARKER;
+const ANALYTIC_MARKER_LENGTH: usize = analytic_plane::KIND + 1 - analytic_plane::MARKER;
 
 #[derive(Debug, Clone)]
 pub(super) struct PlaneParams {
@@ -49,6 +57,14 @@ pub(in crate::families) enum AnalyticSurfaceKind {
     Torus,
 }
 
+struct AnalyticLayout {
+    marker: u8,
+    prebyte: u8,
+    record_len: usize,
+    sign_offset: usize,
+    bounds_offset: usize,
+}
+
 impl AnalyticSurfaceKind {
     pub(super) fn from_marker(marker: u8) -> Option<Self> {
         match marker {
@@ -60,50 +76,47 @@ impl AnalyticSurfaceKind {
             _ => None,
         }
     }
+    const fn layout(self) -> AnalyticLayout {
+        match self {
+            Self::Plane => AnalyticLayout {
+                marker: 0x32,
+                prebyte: 0x02,
+                record_len: analytic_plane::LEN,
+                sign_offset: analytic_plane::SIGN,
+                bounds_offset: PLANE_BOUNDS_OFFSET,
+            },
+            Self::Cylinder => AnalyticLayout {
+                marker: 0x33,
+                prebyte: 0x1a,
+                record_len: analytic_cylinder::LEN,
+                sign_offset: analytic_cylinder::SIGN,
+                bounds_offset: CYLINDER_BOUNDS_OFFSET,
+            },
+            Self::Cone => AnalyticLayout {
+                marker: 0x34,
+                prebyte: 0x1a,
+                record_len: analytic_cone::LEN,
+                sign_offset: analytic_cone::SIGN,
+                bounds_offset: CONE_BOUNDS_OFFSET,
+            },
+            Self::Sphere => AnalyticLayout {
+                marker: 0x35,
+                prebyte: 0x12,
+                record_len: analytic_sphere::LEN,
+                sign_offset: analytic_sphere::SIGN,
+                bounds_offset: SPHERE_BOUNDS_OFFSET,
+            },
+            Self::Torus => AnalyticLayout {
+                marker: 0x38,
+                prebyte: 0x1e,
+                record_len: analytic_torus::LEN,
+                sign_offset: analytic_torus::SIGN,
+                bounds_offset: TORUS_BOUNDS_OFFSET,
+            },
+        }
+    }
     pub(super) const fn marker(self) -> u8 {
-        match self {
-            Self::Plane => 0x32,
-            Self::Cylinder => 0x33,
-            Self::Cone => 0x34,
-            Self::Sphere => 0x35,
-            Self::Torus => 0x38,
-        }
-    }
-    const fn prebyte(self) -> u8 {
-        match self {
-            Self::Plane => 0x02,
-            Self::Cylinder => 0x1a,
-            Self::Cone => 0x1a,
-            Self::Sphere => 0x12,
-            Self::Torus => 0x1e,
-        }
-    }
-    const fn record_len(self) -> usize {
-        match self {
-            Self::Plane => analytic_plane::LEN,
-            Self::Cylinder => analytic_cylinder::LEN,
-            Self::Cone => analytic_cone::LEN,
-            Self::Sphere => analytic_sphere::LEN,
-            Self::Torus => analytic_torus::LEN,
-        }
-    }
-    const fn sign_offset(self) -> usize {
-        match self {
-            Self::Plane => analytic_plane::SIGN,
-            Self::Cylinder => analytic_cylinder::SIGN,
-            Self::Cone => analytic_cone::SIGN,
-            Self::Sphere => analytic_sphere::SIGN,
-            Self::Torus => analytic_torus::SIGN,
-        }
-    }
-    const fn bounds_offset(self) -> usize {
-        match self {
-            Self::Plane => analytic_plane::BOUNDS - analytic_plane::MARKER,
-            Self::Cylinder => analytic_cylinder::BOUNDS - analytic_cylinder::MARKER,
-            Self::Cone => analytic_cone::BOUNDS - analytic_cone::MARKER,
-            Self::Sphere => analytic_sphere::BOUNDS - analytic_sphere::MARKER,
-            Self::Torus => analytic_torus::BOUNDS - analytic_torus::MARKER,
-        }
+        self.layout().marker
     }
 }
 
@@ -139,23 +152,32 @@ fn face_bounds_at(brep: &[u8], position: usize) -> Option<StandardFaceBounds> {
     let mut values = [0.0f32; 10];
     let mut finite = [FiniteReal::ZERO; 10];
     for (index, value) in values.iter_mut().enumerate() {
-        *value = f32_le(brep, position + 4 * index)?;
+        *value = f32_le(brep, position.checked_add(index.checked_mul(4)?)?)?;
         finite[index] = FiniteReal::new(f64::from(*value))?;
     }
     let extent = |index: usize| NonNegativeLength::new(finite[index].get());
     let aabb_half_extents = [extent(3)?, extent(4)?, extent(5)?];
     let sphere_radius = extent(9)?;
-    if (0..3).any(|axis| {
-        let containment_error = (f64::from(values[axis]) - f64::from(values[6 + axis])).abs()
-            + f64::from(values[3 + axis])
-            - f64::from(values[9]);
-        let rounding_slack = MAX_F32_CONTAINMENT_ULPS
-            * [values[axis], values[6 + axis], values[3 + axis], values[9]]
+    if [(0_usize, 3_usize, 6_usize), (1, 4, 7), (2, 5, 8)]
+        .into_iter()
+        .any(|(center, extent_at, sphere_at)| {
+            let containment_error = (f64::from(values[center]) - f64::from(values[sphere_at]))
+                .abs()
+                + f64::from(values[extent_at])
+                - f64::from(values[9]);
+            let rounding_slack = MAX_F32_CONTAINMENT_ULPS
+                * [
+                    values[center],
+                    values[sphere_at],
+                    values[extent_at],
+                    values[9],
+                ]
                 .into_iter()
                 .map(|value| binary32_spacing(f64::from(value)))
                 .fold(0.0, f64::max);
-        containment_error > rounding_slack
-    }) {
+            containment_error > rounding_slack
+        })
+    {
         return None;
     }
     Some(StandardFaceBounds {
@@ -177,25 +199,25 @@ pub(in crate::families) fn standard_face_bounds(
     match record {
         StandardSurfaceRecord::Freeform { bounds, .. } => Some(*bounds),
         StandardSurfaceRecord::Analytic(prefix) => {
-            let relative = prefix.kind.bounds_offset();
-            face_bounds_at(brep, prefix.pos + relative)
+            let relative = prefix.kind.layout().bounds_offset;
+            face_bounds_at(brep, prefix.pos.checked_add(relative)?)
                 .filter(|bounds| bounds.sphere_radius.get() > 0.0)
         }
     }
 }
 
 impl StandardSurfaceRecord {
-    fn pos(&self) -> usize {
+    fn pos(&self) -> Option<usize> {
         match self {
-            Self::Analytic(prefix) => prefix.pos - analytic_plane::MARKER,
-            Self::Freeform { pos, .. } => *pos,
+            Self::Analytic(prefix) => prefix.pos.checked_sub(analytic_plane::MARKER),
+            Self::Freeform { pos, .. } => Some(*pos),
         }
     }
 
-    fn end(&self) -> usize {
+    fn end(&self) -> Option<usize> {
         match self {
-            Self::Analytic(prefix) => self.pos() + prefix.kind.record_len(),
-            Self::Freeform { pos, .. } => pos + freeform_core::LEN,
+            Self::Analytic(prefix) => self.pos()?.checked_add(prefix.kind.layout().record_len),
+            Self::Freeform { pos, .. } => pos.checked_add(freeform_core::LEN),
         }
     }
 }
@@ -207,13 +229,12 @@ struct StandardSurfaceRecordTable {
 
 fn analytic_record_fields_are_valid(brep: &[u8], prefix: &SurfacePrefix) -> bool {
     (|| -> Option<()> {
-        let marker_length = analytic_plane::KIND + 1 - analytic_plane::MARKER;
-        let parameter_start = prefix.pos.checked_add(marker_length)?;
-        let bounds_start = prefix.pos.checked_add(prefix.kind.bounds_offset())?;
+        let parameter_start = prefix.pos.checked_add(ANALYTIC_MARKER_LENGTH)?;
+        let bounds_start = prefix.pos.checked_add(prefix.kind.layout().bounds_offset)?;
         let parameter_bytes = bounds_start.checked_sub(parameter_start)?;
         let mut view = View::over_retained(brep);
         view.seek(parameter_start)?;
-        for _ in 0..parameter_bytes / std::mem::size_of::<f32>() {
+        for _ in 0..parameter_bytes.checked_div(std::mem::size_of::<f32>())? {
             if !view.f32_be()?.is_finite() {
                 return None;
             }
@@ -229,9 +250,12 @@ fn standard_surface_record_table(brep: &[u8]) -> StandardSurfaceRecordTable {
     let mut analytic_ranges = Vec::new();
     for prefix in surface_prefixes(brep) {
         let record = StandardSurfaceRecord::Analytic(prefix);
-        analytic_ranges.push((record.pos(), record.end()));
+        let (Some(start), Some(end)) = (record.pos(), record.end()) else {
+            continue;
+        };
+        analytic_ranges.push((start, end));
         if analytic_record_fields_are_valid(brep, &prefix) {
-            records.insert(record.pos(), record);
+            records.insert(start, record);
         }
     }
     let mut next_analytic = analytic_ranges.iter().copied().peekable();
@@ -240,9 +264,13 @@ fn standard_surface_record_table(brep: &[u8]) -> StandardSurfaceRecordTable {
         None => 0..0,
     };
     for pos in candidate_positions {
-        if !freeform_mid_bytes_admitted(
-            brep.get(pos + freeform_core::ZERO_RUN..pos + freeform_core::BOUNDS),
-        ) {
+        let (Some(zero_start), Some(zero_end)) = (
+            pos.checked_add(freeform_core::ZERO_RUN),
+            pos.checked_add(freeform_core::BOUNDS),
+        ) else {
+            continue;
+        };
+        if !freeform_mid_bytes_admitted(brep.get(zero_start..zero_end)) {
             continue;
         }
         while next_analytic
@@ -251,10 +279,10 @@ fn standard_surface_record_table(brep: &[u8]) -> StandardSurfaceRecordTable {
         {
             next_analytic.next();
         }
-        if next_analytic
-            .peek()
-            .is_some_and(|(analytic_start, _)| *analytic_start < pos + freeform_core::LEN)
-        {
+        if next_analytic.peek().is_some_and(|(analytic_start, _)| {
+            pos.checked_add(freeform_core::LEN)
+                .is_none_or(|end| *analytic_start < end)
+        }) {
             continue;
         }
         if let Some(record) = freeform_record_at(brep, pos) {
@@ -267,12 +295,18 @@ fn standard_surface_record_table(brep: &[u8]) -> StandardSurfaceRecordTable {
     ordered_records.extend(records.into_values());
     let mut record_indices = HashMap::new();
     for (index, record) in ordered_records.iter().enumerate() {
-        record_indices.insert(record.pos(), index);
+        if let Some(pos) = record.pos() {
+            record_indices.insert(pos, index);
+        }
     }
     let mut successors = Vec::new();
 
     for record in &ordered_records {
-        successors.push(record_indices.get(&record.end()).copied());
+        successors.push(
+            record
+                .end()
+                .and_then(|end| record_indices.get(&end).copied()),
+        );
     }
     StandardSurfaceRecordTable {
         records: ordered_records,
@@ -296,14 +330,13 @@ impl StandardSurfaceRecordTable {
                 continued[next] = true;
                 tails.get(&next)
             });
-            tails.insert(
-                first,
-                SurfaceChain {
-                    first,
-                    faces: tail.map_or(0, |tail| tail.faces) + 1,
-                    end: tail.map_or(record.end(), |tail| tail.end),
-                },
-            );
+            let Some(faces) = tail.map_or(0_usize, |tail| tail.faces).checked_add(1) else {
+                continue;
+            };
+            let Some(end) = tail.map_or_else(|| record.end(), |tail| Some(tail.end)) else {
+                continue;
+            };
+            tails.insert(first, SurfaceChain { first, faces, end });
         }
         tails.retain(|first, _| !continued[*first]);
         tails.into_values().collect()
@@ -330,7 +363,11 @@ struct RowRuns {
 }
 
 impl RowRuns {
-    fn at(&mut self, start: usize, row: impl Fn(usize) -> Option<(usize, usize)>) -> RowRun {
+    fn at(
+        &mut self,
+        start: usize,
+        row: impl Fn(usize) -> Option<(usize, usize)>,
+    ) -> Option<RowRun> {
         let mut read = Vec::new();
         let mut position = start;
         let mut run = loop {
@@ -349,13 +386,13 @@ impl RowRuns {
         };
         for (position, faces) in read.into_iter().rev() {
             run = RowRun {
-                rows: run.rows + 1,
+                rows: run.rows.checked_add(1)?,
                 faces: run.faces.max(faces),
                 end: run.end,
             };
             self.known.insert(position, run);
         }
-        run
+        Some(run)
     }
 
     /// The number of rows of the complete `0x60` support table at `position`
@@ -366,8 +403,9 @@ impl RowRuns {
                 return None;
             }
             let (row, end) = standard_curve_support_row_at(brep, usize::MAX, position)?;
-            Some((end, row.faces[0].max(row.faces[1]) + 1))
-        });
+            let needed_faces = row.faces[0].max(row.faces[1]).checked_add(1)?;
+            Some((end, needed_faces))
+        })?;
         (run.rows != 0 && run.faces <= face_count && brep.get(run.end) != Some(&0x60))
             .then_some(run.rows)
     }
@@ -393,11 +431,23 @@ pub(crate) fn surface_roster_census(
         if brep.get(chain.end) != Some(&0x60) {
             continue;
         }
-        census.rosters += 1;
-        census.records += chain.faces;
+        census.rosters = census
+            .rosters
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("surface roster census overflow"))?;
+        census.records = census
+            .records
+            .checked_add(chain.faces)
+            .ok_or_else(|| CodecError::malformed("surface roster record count overflow"))?;
         if supports.supports(brep, chain.faces, chain.end).is_some() {
-            census.supported_rosters += 1;
-            census.supported_records += chain.faces;
+            census.supported_rosters = census
+                .supported_rosters
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("supported surface roster count overflow"))?;
+            census.supported_records = census
+                .supported_records
+                .checked_add(chain.faces)
+                .ok_or_else(|| CodecError::malformed("supported surface record count overflow"))?;
         }
     }
     Ok(census)
@@ -473,15 +523,15 @@ pub(super) fn pair_standard_populations(
             && layout.edge_count == population.edges
     };
     let mut selected = Vec::with_capacity(layouts.len());
-    let mut next = 0;
+    let mut next = 0_usize;
     for layout in layouts {
         let open = populations.get(next..)?;
-        let index = next
-            + open
-                .iter()
-                .position(|population| fits(layout, population))?;
+        let index = next.checked_add(
+            open.iter()
+                .position(|population| fits(layout, population))?,
+        )?;
         selected.push((index, index));
-        next = index + 1;
+        next = index.checked_add(1)?;
     }
     let mut end = populations.len();
     for (layout, (_, last)) in layouts.iter().zip(&mut selected).rev() {
@@ -521,21 +571,21 @@ fn analytic_record_at(brep: &[u8], rec_start: usize) -> Option<StandardSurfaceRe
 }
 
 fn freeform_record_at(brep: &[u8], pos: usize) -> Option<StandardSurfaceRecord> {
-    if !freeform_mid_bytes_admitted(
-        brep.get(pos + freeform_core::ZERO_RUN..pos + freeform_core::BOUNDS),
-    ) {
+    let zero_start = pos.checked_add(freeform_core::ZERO_RUN)?;
+    let bounds_start = pos.checked_add(freeform_core::BOUNDS)?;
+    if !freeform_mid_bytes_admitted(brep.get(zero_start..bounds_start)) {
         return None;
     }
     let tag = View::u32_le_at(brep, pos)?;
     if tag == 0 {
         return None;
     }
-    let forward = match *brep.get(pos + freeform_core::SIGN)? {
+    let forward = match *brep.get(pos.checked_add(freeform_core::SIGN)?)? {
         0x01 => true,
         0xff => false,
         _ => return None,
     };
-    let bounds = face_bounds_at(brep, pos + freeform_core::BOUNDS)?;
+    let bounds = face_bounds_at(brep, bounds_start)?;
     Some(StandardSurfaceRecord::Freeform {
         pos,
         tag,
@@ -596,10 +646,10 @@ pub(super) fn sequential_surface_records(
     surfaces: &[u8],
     face_count: usize,
 ) -> Option<Vec<StandardSurfaceRecord>> {
-    if face_count == 0 || surfaces.len() > brep.len() {
+    if face_count == 0 {
         return None;
     }
-    let base = brep.len() - surfaces.len();
+    let base = brep.len().checked_sub(surfaces.len())?;
     if brep.get(base..) != Some(surfaces) {
         return None;
     }
@@ -616,17 +666,20 @@ pub(super) fn sequential_surface_records(
     let mut records = Vec::new();
     for _ in 0..face_count {
         let record = analytic_record_at(brep, pos).or_else(|| freeform_record_at(brep, pos))?;
-        pos = record.end();
+        pos = record.end()?;
         records.push(record);
     }
     while is_null_surface_core(brep, pos) {
-        pos += freeform_core::LEN;
+        pos = pos.checked_add(freeform_core::LEN)?;
     }
     (counted || brep.get(pos) == Some(&0x60)).then_some(records)
 }
 
 fn is_null_surface_core(brep: &[u8], pos: usize) -> bool {
-    brep.get(pos..pos + freeform_core::LEN)
+    let Some(end) = pos.checked_add(freeform_core::LEN) else {
+        return false;
+    };
+    brep.get(pos..end)
         .and_then(<[u8]>::split_last)
         .is_some_and(|(sign, core)| {
             matches!(sign, 0x01 | 0xff) && core.iter().all(|byte| *byte == 0)
@@ -637,8 +690,13 @@ fn is_null_surface_core(brep: &[u8], pos: usize) -> bool {
 pub(super) fn roster_uses_ffff_freeform(brep: &[u8], records: &[StandardSurfaceRecord]) -> bool {
     records.iter().any(|record| match record {
         StandardSurfaceRecord::Freeform { pos, .. } => {
-            brep.get(pos + freeform_core::ZERO_RUN..pos + freeform_core::BOUNDS)
-                == Some(&[0xff, 0xff])
+            let (Some(start), Some(end)) = (
+                pos.checked_add(freeform_core::ZERO_RUN),
+                pos.checked_add(freeform_core::BOUNDS),
+            ) else {
+                return false;
+            };
+            brep.get(start..end) == Some(&[0xff, 0xff])
         }
         StandardSurfaceRecord::Analytic(_) => false,
     })
@@ -646,9 +704,13 @@ pub(super) fn roster_uses_ffff_freeform(brep: &[u8], records: &[StandardSurfaceR
 
 /// True when a selected support row stores the `ff ff` spline discriminator.
 pub(super) fn supports_use_ffff_spline(brep: &[u8], supports: &[StandardCurveSupport]) -> bool {
-    supports
-        .iter()
-        .any(|support| brep.get(support.pos + 5..support.pos + 7) == Some(&[0xff, 0xff]))
+    supports.iter().any(|support| {
+        let (Some(start), Some(end)) = (support.pos.checked_add(5), support.pos.checked_add(7))
+        else {
+            return false;
+        };
+        brep.get(start..end) == Some(&[0xff, 0xff])
+    })
 }
 
 pub(super) fn standard_surface_records(
@@ -661,8 +723,8 @@ pub(super) fn standard_surface_records(
     }
     let ordered_records = &table.records;
     let successors = &table.successors;
-    let remaining_steps = face_count - 1;
-    let level_count = index_from_u32(usize::BITS) - index_from_u32(remaining_steps.leading_zeros());
+    let remaining_steps = face_count.checked_sub(1)?;
+    let level_count = index_from_u32(usize::BITS.checked_sub(remaining_steps.leading_zeros())?);
     let mut jumps = Vec::new();
 
     if level_count > 0 {
@@ -683,18 +745,18 @@ pub(super) fn standard_surface_records(
     for start in 0..ordered_records.len() {
         let mut current = Some(start);
         let mut steps = remaining_steps;
-        let mut level = 0;
+        let mut level = 0_usize;
         while steps != 0 {
             if steps & 1 != 0 {
                 current = current.and_then(|index| jumps[level][index]);
             }
-            steps >>= 1;
-            level += 1;
+            steps = steps.checked_shr(1)?;
+            level = level.checked_add(1)?;
         }
         let Some(last) = current else {
             continue;
         };
-        if brep.get(ordered_records[last].end()) == Some(&0x60)
+        if ordered_records[last].end().and_then(|end| brep.get(end)) == Some(&0x60)
             && solution_start.replace(start).is_some()
         {
             return None;
@@ -706,7 +768,7 @@ pub(super) fn standard_surface_records(
 
     for ordinal in 0..face_count {
         chain.push(ordered_records[current]);
-        if ordinal + 1 < face_count {
+        if ordinal.checked_add(1)? < face_count {
             let next = successors[current]?;
             current = next;
         }
@@ -750,15 +812,19 @@ impl<'a> PointRunPopulations<'a> {
         let mut vertex_runs = RowRuns::default();
         let mut populations = Vec::new();
         for roster in table.chains(vec![false; table.records.len()]) {
-            let curves = curve_runs.at(roster.end, |position| {
+            let Some(curves) = curve_runs.at(roster.end, |position| {
                 point_run_curve_at(brep, position).map(|(_, end)| (end, 0))
-            });
-            let vertices = vertex_runs.at(curves.end, |position| {
+            }) else {
+                continue;
+            };
+            let Some(vertices) = vertex_runs.at(curves.end, |position| {
                 let end = position.checked_add(vertex_roster::LEN)?;
                 let row = brep.get(position..end)?;
                 (row[vertex_roster::MARKER] == 0x54 && row[vertex_roster::ZERO_RUN..] == [0, 0])
                     .then_some((end, 0))
-            });
+            }) else {
+                continue;
+            };
             if curves.rows != 0 && vertices.rows != 0 {
                 populations.push(PointRunPopulation {
                     roster,
@@ -798,7 +864,7 @@ fn point_run_curve_at(brep: &[u8], position: usize) -> Option<(StandardCurveGeom
 }
 
 pub(super) fn face_sense(brep: &[u8], prefix: &SurfacePrefix) -> Option<bool> {
-    let sign = prefix.kind.sign_offset();
+    let sign = prefix.kind.layout().sign_offset;
     match *brep.get(
         prefix
             .pos
@@ -813,21 +879,31 @@ pub(super) fn face_sense(brep: &[u8], prefix: &SurfacePrefix) -> Option<bool> {
 
 fn all_standard_vertex_rosters(source: &[u8]) -> Vec<Vec<u32>> {
     let mut rosters = Vec::new();
-    let mut position = 0usize;
-    while position + vertex_roster::LEN <= source.len() {
-        if source[position + vertex_roster::MARKER] != 0x54
-            || source[position + vertex_roster::ZERO_RUN..position + vertex_roster::LEN] != [0, 0]
-        {
-            position += 1;
+    let mut position = 0_usize;
+    while let Some(end) = position.checked_add(vertex_roster::LEN) {
+        let Some(row) = source.get(position..end) else {
+            break;
+        };
+        if row[vertex_roster::MARKER] != 0x54 || row[vertex_roster::ZERO_RUN..] != [0, 0] {
+            let Some(next) = position.checked_add(1) else {
+                break;
+            };
+            position = next;
             continue;
         }
         let start = position;
         let mut identities = Vec::new();
-        while position + vertex_roster::LEN <= source.len()
-            && source[position + vertex_roster::MARKER] == 0x54
-            && source[position + vertex_roster::ZERO_RUN..position + vertex_roster::LEN] == [0, 0]
-        {
-            let Some(identity) = View::u32_le_at(source, position + vertex_roster::TAG) else {
+        while let Some(end) = position.checked_add(vertex_roster::LEN) {
+            let Some(row) = source.get(position..end) else {
+                break;
+            };
+            if row[vertex_roster::MARKER] != 0x54 || row[vertex_roster::ZERO_RUN..] != [0, 0] {
+                break;
+            }
+            let Some(identity) = position
+                .checked_add(vertex_roster::TAG)
+                .and_then(|tag_at| View::u32_le_at(source, tag_at))
+            else {
                 break;
             };
             if identities
@@ -837,13 +913,16 @@ fn all_standard_vertex_rosters(source: &[u8]) -> Vec<Vec<u32>> {
                 break;
             }
             identities.push(identity);
-            position += vertex_roster::LEN;
+            position = end;
         }
         if !identities.is_empty() {
             rosters.push(identities);
         }
         if position == start {
-            position += 1;
+            let Some(next) = position.checked_add(1) else {
+                break;
+            };
+            position = next;
         }
     }
     rosters
@@ -923,7 +1002,9 @@ fn surface_prefix_at(brep: &[u8], marker: usize) -> Option<SurfacePrefix> {
         target: View::u32_le_at(brep, target_at)?,
         kind,
     };
-    (brep[marker - 1] == kind.prebyte() && face_sense(brep, &prefix).is_some()).then_some(prefix)
+    (*brep.get(marker.checked_sub(1)?)? == kind.layout().prebyte
+        && face_sense(brep, &prefix).is_some())
+    .then_some(prefix)
 }
 
 pub(super) fn plane_params<S: std::hash::BuildHasher>(
@@ -962,9 +1043,9 @@ pub(super) fn plane_params<S: std::hash::BuildHasher>(
 
 pub(super) fn decode_plane(params: &PlaneParams) -> Option<SurfaceGeometry> {
     let normal = unit_vector(Vector3::from(params.normal.get()))?;
-    let ref_direction = UnitVector3::new(cadmpeg_ir::geometry::derive_reference_direction(
-        *normal.as_raw(),
-    ))?;
+    let ref_direction = UnitVector3::new(
+        cadmpeg_ir::scalar::reference::derive_reference_direction(*normal.as_raw()),
+    )?;
     let frame = OrthonormalFrame3::from_units(normal, ref_direction)?;
     Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         cadmpeg_ir::geometry::analytic::PlaneSurface::new(params.origin, frame),
@@ -1024,7 +1105,7 @@ pub(super) fn standard_curve_supports(
     }
     let roster_end = standard_surface_records(brep, face_count)
         .or_else(|| sequential_surface_records(brep, surfaces, face_count))
-        .and_then(|records| records.last().map(StandardSurfaceRecord::end));
+        .and_then(|records| records.last().and_then(StandardSurfaceRecord::end));
     if let Some(first) = roster_end.filter(|end| brep.get(*end) == Some(&0x60)) {
         let Some(rows) = standard_curve_supports_at(brep, face_count, first) else {
             return Ok(Vec::new());
@@ -1075,7 +1156,7 @@ fn standard_curve_support_row_at(
     face_count: usize,
     position: usize,
 ) -> Option<(StandardCurveSupport, usize)> {
-    let tag = View::u32_le_at(brep, position + 1)?;
+    let tag = View::u32_le_at(brep, position.checked_add(1)?)?;
     let (geometry, refs) = curve_body_at(brep, position)?;
     let (face0, next) = face_ref(brep, refs)?;
     let (face1, end) = face_ref(brep, next)?;
@@ -1094,25 +1175,30 @@ fn curve_body_at(brep: &[u8], position: usize) -> Option<(StandardCurveGeometry,
     const LINE: [u8; 4] = [0x02, 0x00, 0x33, 0x36];
     const CIRCLE: [u8; 4] = [0x12, 0x00, 0x33, 0x37];
 
-    let header = brep.get(position + 5..position + 9);
+    let header_start = position.checked_add(5)?;
+    let header = position
+        .checked_add(9)
+        .and_then(|header_end| brep.get(header_start..header_end));
     if header == Some(&LINE) {
-        Some((StandardCurveGeometry::Line, position + 9))
+        Some((StandardCurveGeometry::Line, position.checked_add(9)?))
     } else if header == Some(&CIRCLE) {
-        let cx = View::f32_be_at(brep, position + 9)?;
-        let cy = View::f32_be_at(brep, position + 13)?;
-        let cz = View::f32_be_at(brep, position + 17)?;
-        let radius = View::f32_be_at(brep, position + 21)?;
+        let cx = View::f32_be_at(brep, position.checked_add(9)?)?;
+        let cy = View::f32_be_at(brep, position.checked_add(13)?)?;
+        let cz = View::f32_be_at(brep, position.checked_add(17)?)?;
+        let radius = View::f32_be_at(brep, position.checked_add(21)?)?;
         let center = FinitePoint3::new(Point3::new(f64::from(cx), f64::from(cy), f64::from(cz)))?;
         let radius = PositiveLength::new(f64::from(radius))?;
         Some((
             StandardCurveGeometry::Circle { center, radius },
-            position + 25,
+            position.checked_add(25)?,
         ))
     } else if matches!(
-        brep.get(position + 5..position + 7),
+        position
+            .checked_add(7)
+            .and_then(|bspline_end| brep.get(header_start..bspline_end)),
         Some([0, 0] | [0xff, 0xff])
     ) {
-        Some((StandardCurveGeometry::Bspline, position + 7))
+        Some((StandardCurveGeometry::Bspline, position.checked_add(7)?))
     } else {
         None
     }
@@ -1139,7 +1225,7 @@ fn standard_curve_support_has_predecessor(brep: &[u8], face_count: usize, start:
 /// invalid payload.
 pub(super) fn decode_curved(brep: &[u8], prefix: &SurfacePrefix) -> Option<SurfaceGeometry> {
     let mut view = View::over_retained(brep);
-    view.seek(prefix.pos + 3)?;
+    view.seek(prefix.pos.checked_add(3)?)?;
     match prefix.kind {
         AnalyticSurfaceKind::Sphere => {
             let (cx, cy, cz, r) = (
@@ -1175,13 +1261,10 @@ pub(super) fn decode_curved(brep: &[u8], prefix: &SurfacePrefix) -> Option<Surfa
             let signed_major = NonZeroLength::new(f64::from(major))?;
             let major_radius = signed_major.abs();
             let minor_radius = PositiveLength::new(f64::from(minor))?;
-            if ax * ax + ay * ay > 1.0 + 1e-4 {
-                return None;
-            }
             let axis = axis_from_xy(ax, ay, signed_major.get())?;
             let frame = OrthonormalFrame3::new(
                 *axis.as_raw(),
-                cadmpeg_ir::geometry::derive_reference_direction(*axis.as_raw()),
+                cadmpeg_ir::scalar::reference::derive_reference_direction(*axis.as_raw()),
             )?;
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
                 cadmpeg_ir::geometry::analytic::TorusSurface::new(
@@ -1204,13 +1287,10 @@ pub(super) fn decode_curved(brep: &[u8], prefix: &SurfacePrefix) -> Option<Surfa
             );
             let origin = pt(px, py, pz)?;
             let signed_radius = NonZeroLength::new(f64::from(radius))?;
-            if ax * ax + ay * ay > 1.0 + 1e-4 {
-                return None;
-            }
             let axis = axis_from_xy(ax, ay, signed_radius.get())?;
             let frame = OrthonormalFrame3::new(
                 *axis.as_raw(),
-                cadmpeg_ir::geometry::derive_reference_direction(*axis.as_raw()),
+                cadmpeg_ir::scalar::reference::derive_reference_direction(*axis.as_raw()),
             )?;
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::new(
@@ -1227,7 +1307,7 @@ pub(super) fn decode_curved(brep: &[u8], prefix: &SurfacePrefix) -> Option<Surfa
             }
             let frame = OrthonormalFrame3::new(
                 *axis.as_raw(),
-                cadmpeg_ir::geometry::derive_reference_direction(*axis.as_raw()),
+                cadmpeg_ir::scalar::reference::derive_reference_direction(*axis.as_raw()),
             )?;
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
                 cadmpeg_ir::geometry::analytic::ConeSurface::new(
@@ -1251,7 +1331,7 @@ pub(super) fn cone_axis_without_angle(
         return None;
     }
     let mut view = View::over_retained(brep);
-    view.seek(prefix.pos + 3)?;
+    view.seek(prefix.pos.checked_add(3)?)?;
     let (origin, axis, angle) = cone_fields(&mut view)?;
     (!is_half_angle(angle)).then_some((origin, axis))
 }
@@ -1272,19 +1352,21 @@ fn is_half_angle(angle: PositiveAngle) -> bool {
 /// carrier's big-endian parameter block.
 #[must_use]
 pub(super) fn standard_face_witness(brep: &[u8], marker_pos: usize) -> Option<FinitePoint3> {
-    if brep.get(marker_pos..marker_pos + 2) != Some(&[0x00, 0x33]) {
+    let kind_pos = marker_pos.checked_add(2)?;
+    if brep.get(marker_pos..kind_pos) != Some(&[0x00, 0x33]) {
         return None;
     }
-    let kind = *brep.get(marker_pos + 2)?;
+    let kind = *brep.get(kind_pos)?;
     let offset = match kind {
-        0x33 => 27,
-        0x38 => 31,
+        0x33 => 27_usize,
+        0x38 => 31_usize,
         _ => return None,
     };
+    let start = marker_pos.checked_add(offset)?;
     let values = [
-        f32_le(brep, marker_pos + offset)?,
-        f32_le(brep, marker_pos + offset + 4)?,
-        f32_le(brep, marker_pos + offset + 8)?,
+        f32_le(brep, start)?,
+        f32_le(brep, start.checked_add(4)?)?,
+        f32_le(brep, start.checked_add(8)?)?,
     ];
     pt(values[0], values[1], values[2])
 }
@@ -1293,7 +1375,14 @@ fn pt(x: f32, y: f32, z: f32) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(f64::from(x), f64::from(y), f64::from(z)))
 }
 
-fn axis_from_xy(ax: f32, ay: f32, signed: f64) -> Option<UnitVector3> {
+/// The unit axis that a standard surface record states by two components and
+/// the sign of the third one.
+pub(super) fn axis_from_xy(ax: f32, ay: f32, signed: f64) -> Option<UnitVector3> {
+    // Cylinder, cone and torus state the same planar pair. A pair this far
+    // above a unit circle is not binary32 roundoff of a unit axis.
+    if ax * ax + ay * ay > 1.0 + 1e-4 {
+        return None;
+    }
     let norm2 = f64::from(ax).mul_add(f64::from(ax), f64::from(ay) * f64::from(ay));
     let residual = 1.0 - norm2;
     let az = if residual > F32_UNIT_NORM2_ROUNDING_TOLERANCE {
@@ -1312,8 +1401,11 @@ fn f32_le(bytes: &[u8], at: usize) -> Option<f32> {
 
 fn face_ref(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
     match *bytes.get(at)? {
-        0xff => Some((index_from_u32(View::u32_le_at(bytes, at + 1)?), at + 5)),
-        value => Some((usize::from(value), at + 1)),
+        0xff => Some((
+            index_from_u32(View::u32_le_at(bytes, at.checked_add(1)?)?),
+            at.checked_add(5)?,
+        )),
+        value => Some((usize::from(value), at.checked_add(1)?)),
     }
 }
 
@@ -1378,7 +1470,7 @@ mod tests {
         bytes.extend_from_within(..);
         let normals = std::collections::HashMap::from([(
             1,
-            cadmpeg_ir::units::FiniteVector::new([0.0, 0.0, 1.0]).expect("finite plane normal"),
+            cadmpeg_ir::scalar::FiniteVector::new([0.0, 0.0, 1.0]).expect("finite plane normal"),
         )]);
         let planes = crate::test_support::with_service_context(|_ctx| {
             super::plane_params(&bytes, &records, &normals)
@@ -1534,5 +1626,15 @@ mod tests {
             super::pair_standard_vertex_rosters(&bytes, &[2, 2]),
             vec![Some(vec![10, 11]), Some(vec![20, 21])]
         );
+    }
+
+    #[test]
+    fn support_row_with_max_u32_face_ref_is_rejected_without_overflow() {
+        let mut bytes = vec![0x60, 1, 0, 0, 0, 0x02, 0x00, 0x33, 0x36];
+        bytes.push(0xff);
+        bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+        bytes.push(0);
+        let mut runs = super::RowRuns::default();
+        assert_eq!(runs.supports(&bytes, 1, 0), None);
     }
 }

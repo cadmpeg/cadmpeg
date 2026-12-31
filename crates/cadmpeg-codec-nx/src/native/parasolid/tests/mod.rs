@@ -89,12 +89,11 @@ fn membership_record(
 use super::structured_value_kind::StructuredValueKind;
 use super::topology_attribute_kind::TopologyAttributeKind;
 use super::{
-    parasolid_attribute_field_uses, parasolid_entity_51_structured_uses,
-    ParasolidAttributeClassUse, ParasolidAttributeDefinition, ParasolidAttributeFieldValueKind,
-    ParasolidEntity51NumericKind, ParasolidEntity51NumericUse, ParasolidEntity51Record,
-    ParasolidEntity51StringUse, ParasolidEntity58TagRecord, ParasolidEntity62UnicodeRecord,
-    ParasolidEntityVectorRecord, ParasolidFieldNamesRecord,
-    ParasolidTopologyAttributeListReference, ParasolidVectorValueKind,
+    parasolid_attribute_field_uses, parasolid_entity_51_value_uses, ParasolidAttributeClassUse,
+    ParasolidAttributeDefinition, ParasolidAttributeFieldValueKind, ParasolidEntity51NumericKind,
+    ParasolidEntity51NumericUse, ParasolidEntity51Record, ParasolidEntity51StringUse,
+    ParasolidEntity58TagRecord, ParasolidEntity62UnicodeRecord, ParasolidEntityVectorRecord,
+    ParasolidFieldNamesRecord, ParasolidTopologyAttributeListReference, ParasolidVectorValueKind,
 };
 use cadmpeg_core::printable::PrintableString;
 use cadmpeg_parasolid::records::group::GroupSelector;
@@ -279,15 +278,22 @@ fn structured_value_uses_require_one_same_stream_family() {
         byte_len: 36,
         inflated_offset: 80,
     };
-    let uses = {
-        parasolid_entity_51_structured_uses(
-            std::slice::from_ref(&entity),
-            std::slice::from_ref(&point),
-            &[],
-            &[],
-            &[],
-        )
+    let empty_values = || super::ParasolidEntityValueRecords {
+        integers: Vec::new(),
+        doubles: Vec::new(),
+        strings: Vec::new(),
+        vectors: Vec::new(),
+        axes: Vec::new(),
+        tags: Vec::new(),
+        unicode: Vec::new(),
     };
+    let (_, _, uses) = parasolid_entity_51_value_uses(
+        std::slice::from_ref(&entity),
+        &super::ParasolidEntityValueRecords {
+            vectors: vec![point.clone()],
+            ..empty_values()
+        },
+    );
     assert_eq!(uses.len(), 1);
     assert_eq!(uses[0].position.reference_ordinal(), 5);
     assert_eq!(uses[0].kind, StructuredValueKind::Points);
@@ -301,22 +307,30 @@ fn structured_value_uses_require_one_same_stream_family() {
         byte_len: 16,
         inflated_offset: 90,
     };
-    assert!(parasolid_entity_51_structured_uses(
+    assert!(parasolid_entity_51_value_uses(
         std::slice::from_ref(&entity),
-        std::slice::from_ref(&point),
-        &[],
-        std::slice::from_ref(&colliding_tag),
-        &[],
+        &super::ParasolidEntityValueRecords {
+            vectors: vec![point.clone()],
+            tags: vec![colliding_tag],
+            ..empty_values()
+        },
     )
+    .2
     .is_empty());
 
     let other_stream = ParasolidEntityVectorRecord {
         stream_ordinal: 3,
         ..point
     };
-    assert!(
-        parasolid_entity_51_structured_uses(&[entity], &[other_stream], &[], &[], &[]).is_empty()
-    );
+    assert!(parasolid_entity_51_value_uses(
+        &[entity],
+        &super::ParasolidEntityValueRecords {
+            vectors: vec![other_stream],
+            ..empty_values()
+        },
+    )
+    .2
+    .is_empty());
 }
 
 fn cut_partition_with_field_names(names: &[u32]) -> Vec<u8> {
@@ -735,17 +749,74 @@ fn entity_51_value_uses_exclude_fixed_leading_references() {
         inflated_offset: 400,
     }];
 
-    let numeric_uses =
-        super::parasolid_entity_51_numeric_uses(std::slice::from_ref(&entity), &integers, &[]);
+    let values = super::ParasolidEntityValueRecords {
+        integers: integers.to_vec(),
+        doubles: Vec::new(),
+        strings: strings.to_vec(),
+        vectors: Vec::new(),
+        axes: Vec::new(),
+        tags: Vec::new(),
+        unicode: Vec::new(),
+    };
+    let (numeric_uses, string_uses, _) =
+        super::parasolid_entity_51_value_uses(std::slice::from_ref(&entity), &values);
     assert_eq!(numeric_uses.len(), 1);
     assert_eq!(numeric_uses[0].position.reference_ordinal(), 5);
     assert_eq!(u32::from(numeric_uses[0].referenced_xmt), 70);
 
-    let string_uses =
-        super::parasolid_entity_51_string_uses(std::slice::from_ref(&entity), &strings);
     assert_eq!(string_uses.len(), 1);
     assert_eq!(string_uses[0].position.reference_ordinal(), 6);
     assert_eq!(u32::from(string_uses[0].referenced_xmt), 71);
+}
+
+#[test]
+fn entity_51_value_uses_reject_cross_family_xmt_collision() {
+    use super::{
+        ParasolidEntity51Record, ParasolidEntity52IntegerRecord, ParasolidEntity54StringRecord,
+    };
+
+    let entity = ParasolidEntity51Record {
+        id: "entity".into(),
+        stream_ordinal: 3,
+        xmt: NonNullXmt::try_from(50).unwrap(),
+        sequence: NonZeroU32::new(7).unwrap(),
+        definition_xmt: 34,
+        leading_references: [60, 61, 70, 71, 72],
+        trailing_references: EntityReferences::new(vec![70]).unwrap(),
+        byte_len: 28,
+        inflated_offset: 200,
+    };
+    let integers = vec![ParasolidEntity52IntegerRecord {
+        id: "integers".into(),
+        stream_ordinal: 3,
+        xmt: cadmpeg_parasolid::xmt::NonNullXmt::try_from(70).unwrap(),
+        values: cadmpeg_parasolid::xt::attribute::CountedValues::new(vec![1]).unwrap(),
+        byte_len: 12,
+        inflated_offset: 300,
+    }];
+    let strings = vec![ParasolidEntity54StringRecord {
+        id: "string".into(),
+        stream_ordinal: 3,
+        xmt: cadmpeg_parasolid::xmt::NonNullXmt::try_from(70).unwrap(),
+        value: PrintableString::new("value".to_owned()).unwrap(),
+        byte_len: 14,
+        inflated_offset: 400,
+    }];
+    let values = super::ParasolidEntityValueRecords {
+        integers,
+        doubles: Vec::new(),
+        strings,
+        vectors: Vec::new(),
+        axes: Vec::new(),
+        tags: Vec::new(),
+        unicode: Vec::new(),
+    };
+
+    let (numeric, string, structured) =
+        super::parasolid_entity_51_value_uses(std::slice::from_ref(&entity), &values);
+    assert!(numeric.is_empty());
+    assert!(string.is_empty());
+    assert!(structured.is_empty());
 }
 
 mod carrier_and_attribute_resolution;

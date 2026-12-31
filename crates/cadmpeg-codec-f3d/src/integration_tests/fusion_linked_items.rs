@@ -53,11 +53,10 @@ fn changed_body(result: &DecodeResult, feature: &Value) -> String {
 
 fn faces_of(ir: &Value, body: &str) -> BTreeSet<String> {
     let owner = |list: &str, id: &Value, field: &str| {
-        rows(&ir["geometry"][list])
-            .iter()
-            .find(|record| record["id"] == *id)
-            .unwrap_or_else(|| panic!("{list} {id}"))[field]
-            .clone()
+        let key = id
+            .as_str()
+            .unwrap_or_else(|| panic!("{list} id is not a string: {id}"));
+        cadmpeg_test_support::wire::row(&ir["geometry"][list], "id", key)[field].clone()
     };
     rows(&ir["geometry"]["faces"])
         .iter()

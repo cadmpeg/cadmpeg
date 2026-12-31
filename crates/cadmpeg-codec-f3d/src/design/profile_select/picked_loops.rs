@@ -67,25 +67,24 @@ pub(super) fn only_loop(using: &[u32]) -> Option<u32> {
     }
 }
 
+pub(super) fn sole_loop(mut using: impl Iterator<Item = u32>) -> Option<u32> {
+    let only = using.next()?;
+    using.next().is_none().then_some(only)
+}
+
 pub(super) fn member_run<'a>(
     group: &DesignExtrudeSelectionGroup,
     members: &'a [DesignExtrudeSelectionMember],
 ) -> Option<Vec<&'a DesignExtrudeSelectionMember>> {
     let stream = cadmpeg_f3d_native::ids::native_stream(&group.id);
-    let mut run: Vec<_> = members
-        .iter()
-        .filter(|member| {
+    super::stored_rings::ordered_group_members(
+        members.iter().filter(|member| {
             member.group_record_index == group.record_index
                 && cadmpeg_f3d_native::ids::native_stream(&member.id) == stream
-        })
-        .collect();
-    run.sort_by_key(|member| member.group_member_ordinal);
-    (run.len() == group.members().len()
-        && run
-            .iter()
-            .zip(group.members())
-            .all(|(member, counted)| member.record_index() == counted.value))
-    .then_some(run)
+        }),
+        group.members().iter().map(|counted| counted.value),
+        |member| (member.group_member_ordinal, member.record_index()),
+    )
 }
 
 pub(super) fn picked_curve(member: &DesignExtrudeSelectionMember) -> Option<(u64, u64)> {

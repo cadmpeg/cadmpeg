@@ -2,24 +2,26 @@
 //! Two-level history walk memoization, `WalkArena` ownership, deferred scope
 //! projections, and pre-captured `ReplayReceipt` spilling for owning scopes.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use cadmpeg_asm::history::{MemoryLedger, MemoryReservation};
 use cadmpeg_core::decode::{u64_from_index, DecodeCheckpoint, DecodeTrace};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId, FeatureId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId, UnknownId};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology_arenas;
-use cadmpeg_ir::unknown::UnknownRecord;
 
 use super::consumed::RankedWant;
 use super::steps::{
@@ -27,8 +29,8 @@ use super::steps::{
     Target,
 };
 use super::{
-    attach_bound, rewrite_unknown_references, sort, PreparedScope, PreparedScopeProjection,
-    ScopeCurrentIndex, Walk,
+    attach_bound, rewrite_unknown_references, sort, PoseGap, PreparedScope,
+    PreparedScopeProjection, ScopeCurrentIndex, Walk,
 };
 use crate::design_v11::output_states;
 use crate::design_v11::stored::consumed as stored_consumed;
@@ -134,7 +136,7 @@ impl StoredSourceMeta {
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct StoredTargetMeta {
     pub(crate) bodies: Vec<BodyId>,
-    pub(crate) named: HashSet<String>,
+    pub(crate) named: Arc<FastSet<Arc<str>>>,
     pub(crate) source: Option<StoredSourceMeta>,
 }
 
@@ -172,6 +174,7 @@ pub(crate) struct StoredWalkSteps {
     pub(crate) unnamed: bool,
     pub(crate) changes: Vec<StoredChange>,
     pub(crate) stops_at: Option<usize>,
+    pub(crate) stops_chain: bool,
 }
 
 impl StoredWalkSteps {
@@ -193,6 +196,7 @@ impl StoredWalkSteps {
             unnamed: steps.unnamed,
             changes,
             stops_at: steps.stops_at,
+            stops_chain: steps.stops_chain,
         }
     }
 
@@ -217,6 +221,7 @@ impl StoredWalkSteps {
             unnamed: walk.steps.unnamed,
             changes,
             stops_at: walk.steps.stops_at,
+            stops_chain: walk.steps.stops_chain,
         }
     }
 
@@ -248,6 +253,8 @@ impl StoredWalkSteps {
                 changes,
                 unnamed: self.unnamed,
                 stops_at: self.stops_at,
+                #[cfg(test)]
+                stops_chain: self.stops_chain,
             },
         }
     }
@@ -359,26 +366,15 @@ impl WalkArena {
     /// Trims any unused change suffix strictly past `stops_at` and shrinks the
     /// walk's [`MemoryReservation`] accordingly.
     pub(crate) fn trim_past_stops_at(&mut self, id: WalkId) -> bool {
-        let Some(slot) = self.get_mut(id) else {
+        let Some(keep) = self
+            .get(id)
+            .and_then(|slot| slot.outcome.as_ref().ok())
+            .and_then(|steps| steps.stops_at)
+            .and_then(|stop| stop.checked_add(1))
+        else {
             return false;
         };
-        let Ok(steps) = &mut slot.outcome else {
-            return false;
-        };
-        let Some(stop) = steps.stops_at else {
-            return false;
-        };
-        let Some(keep) = stop.checked_add(1) else {
-            return false;
-        };
-        if steps.changes.len() <= keep {
-            return false;
-        }
-        steps.changes.truncate(keep);
-        steps.changes.shrink_to_fit();
-        let new_bytes = estimate_walk_bytes(&slot.outcome, &slot.trace);
-        slot.reservation.shrink(new_bytes);
-        true
+        self.trim_suffix(id, keep)
     }
 
     /// Trims any unused change suffix strictly past `keep_len` (for scope-level
@@ -420,7 +416,9 @@ impl WalkArena {
             let is_memo = memo_roots.contains(&id);
             if !is_mandatory && !is_memo {
                 if slot.take().is_some() {
-                    swept += 1;
+                    if let Some(next) = swept.checked_add(1) {
+                        swept = next;
+                    }
                 }
                 continue;
             }
@@ -483,31 +481,33 @@ impl WalkArena {
         self.slots.get_mut(idx)?.take()
     }
 
-    /// Materializes a [`CompactChangeDelta`] out of the arena into `out`.
-    /// Moves uniquely owned `Arc<CompactChangeDelta>` and uniquely owned
-    /// `RowEdit::Historical(Arc<Row>)` via [`Arc::try_unwrap`] with zero
-    /// cloning; clones multiply-referenced rows and `RowEdit::Current` handles
-    /// directly from `global_geometry`.
-    pub(crate) fn materialize_change_into(
+    /// Extracts and removes the `Arc<CompactChangeDelta>` at `change` so
+    /// [`DeferredScopeProjection::materialize`] can resolve and sort items in
+    /// parallel while keeping unique `Arc::try_unwrap` moves zero-clone.
+    pub(crate) fn take_change_delta(
         &mut self,
         change: ChangeRef,
-        global_geometry: &Topology,
-        out: &mut StateDelta,
-    ) {
-        let Some(walk) = self.get_mut(change.walk) else {
-            return;
-        };
+    ) -> Option<Arc<CompactChangeDelta>> {
+        let walk = self.get_mut(change.walk)?;
         let Ok(steps) = &mut walk.outcome else {
-            return;
+            return None;
         };
         if let Some(StoredChange::Stepped { delta, .. }) = steps.changes.get_mut(change.change) {
-            if let Some(arc) = delta.take() {
-                match Arc::try_unwrap(arc) {
-                    Ok(owned) => owned.materialize_into(global_geometry, out),
-                    Err(shared) => shared.as_ref().clone_into_delta(global_geometry, out),
-                }
-            }
+            delta.take()
+        } else {
+            None
         }
+    }
+}
+
+#[inline]
+fn sub_floor_zero(total: &mut usize, delta: usize) {
+    if delta >= *total {
+        *total = 0;
+        return;
+    }
+    if let Some(left) = total.checked_sub(delta) {
+        *total = left;
     }
 }
 
@@ -609,7 +609,7 @@ impl HistoryWalkMemo {
                 .get(existing)
                 .and_then(|walk| usize::try_from(walk.reservation.bytes()).ok())
                 .unwrap_or(0);
-            self.memo_bytes -= old_bytes.min(self.memo_bytes);
+            sub_floor_zero(&mut self.memo_bytes, old_bytes);
             self.order.retain(|queued| queued != &key);
         }
         while self
@@ -625,7 +625,7 @@ impl HistoryWalkMemo {
                     .get(evicted_id)
                     .and_then(|walk| usize::try_from(walk.reservation.bytes()).ok())
                     .unwrap_or(0);
-                self.memo_bytes -= evicted_bytes.min(self.memo_bytes);
+                sub_floor_zero(&mut self.memo_bytes, evicted_bytes);
                 if let Some(next) = self.evictions.checked_add(1) {
                     self.evictions = next;
                 }
@@ -654,7 +654,7 @@ impl HistoryWalkMemo {
         self.entries.retain(|_, id| {
             if *id == walk_id {
                 removed = true;
-                self.memo_bytes -= walk_bytes.min(self.memo_bytes);
+                sub_floor_zero(&mut self.memo_bytes, walk_bytes);
                 false
             } else {
                 true
@@ -678,7 +678,7 @@ impl HistoryWalkMemo {
                     .get(*walk_id)
                     .and_then(|walk| usize::try_from(walk.reservation.bytes()).ok())
                     .unwrap_or(0);
-                self.memo_bytes -= walk_bytes.min(self.memo_bytes);
+                sub_floor_zero(&mut self.memo_bytes, walk_bytes);
                 if let Some(next) = self.evictions.checked_add(1) {
                     self.evictions = next;
                 }
@@ -712,11 +712,13 @@ impl HistoryWalkMemo {
                 .get(walk_id)
                 .and_then(|walk| usize::try_from(walk.reservation.bytes()).ok())
                 .unwrap_or(0);
-            self.memo_bytes -= walk_bytes.min(self.memo_bytes);
+            sub_floor_zero(&mut self.memo_bytes, walk_bytes);
             if let Some(next) = self.evictions.checked_add(1) {
                 self.evictions = next;
             }
-            evicted += 1;
+            if let Some(next) = evicted.checked_add(1) {
+                evicted = next;
+            }
         }
         self.order = kept_order;
         if evicted > 0 {
@@ -744,9 +746,30 @@ pub(crate) struct EvaluationHeader {
     pub(crate) native_ref: Option<Identity>,
 }
 
+/// One net history change inside [`DeferredDelta`]: an uncopied arena slot in
+/// the usual single-step case, or a per-history folded delta when sibling
+/// failures caused a history to skip intermediate steps.
+#[derive(Clone)]
+pub(crate) enum DeferredChange {
+    Arena(ChangeRef),
+    Folded(Arc<CompactChangeDelta>),
+}
+
+impl DeferredChange {
+    pub(crate) fn delta_ref<'a>(
+        &'a self,
+        arena: &'a WalkArena,
+    ) -> Option<&'a Arc<CompactChangeDelta>> {
+        match self {
+            Self::Arena(change_ref) => arena.delta_ref(*change_ref),
+            Self::Folded(delta) => Some(delta),
+        }
+    }
+}
+
 /// Deferred delta referencing [`WalkArena`] changes instead of cloning `Topology`.
 pub(crate) struct DeferredDelta {
-    pub(crate) changes: Vec<ChangeRef>,
+    pub(crate) changes: Vec<DeferredChange>,
     pub(crate) owners: BTreeMap<BodyId, Option<ProductDefinitionId>>,
     pub(crate) names: BTreeMap<EntityRef, Option<NameEntry>>,
     pub(crate) unknown_rewrites: FastMap<String, UnknownId>,
@@ -774,6 +797,8 @@ pub(crate) struct DeferredScopeProjection {
     pub(crate) projected_ends: usize,
     pub(crate) losses: Vec<LossNote>,
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
+    pub(crate) head_working: BTreeSet<BodyId>,
+    pub(crate) pose_gap: Option<PoseGap>,
     pub(crate) pairs: stored_consumed::PairBodies,
     pub(in crate::design_v11) unbound: BTreeMap<FeatureId, Vec<output_states::Reported>>,
     pub(crate) inferred: BTreeSet<FeatureId>,
@@ -801,7 +826,9 @@ impl DeferredScopeProjection {
         for item in &self.items {
             if let DeferredItem::Stepped(step) = item {
                 for change in &step.delta.changes {
-                    roots.insert(change.walk);
+                    if let DeferredChange::Arena(change) = change {
+                        roots.insert(change.walk);
+                    }
                 }
             }
         }
@@ -813,14 +840,16 @@ impl DeferredScopeProjection {
         for item in &self.items {
             if let DeferredItem::Stepped(step) = item {
                 for change in &step.delta.changes {
-                    let needed = match change.change.checked_add(1) {
-                        Some(next) => next,
-                        None => usize::MAX,
-                    };
-                    max_used
-                        .entry(change.walk)
-                        .and_modify(|cur| *cur = (*cur).max(needed))
-                        .or_insert(needed);
+                    if let DeferredChange::Arena(change) = change {
+                        let needed = match change.change.checked_add(1) {
+                            Some(next) => next,
+                            None => usize::MAX,
+                        };
+                        max_used
+                            .entry(change.walk)
+                            .and_modify(|cur| *cur = (*cur).max(needed))
+                            .or_insert(needed);
+                    }
                 }
             }
         }
@@ -838,19 +867,39 @@ impl DeferredScopeProjection {
                 None => usize::MAX,
             };
         }
+        fn mul_usize(count: usize, per_item: usize) -> usize {
+            let mut out = usize::MAX;
+            if let Some(product) = count.checked_mul(per_item) {
+                out = product;
+            }
+            out
+        }
         let mut total = std::mem::size_of::<Self>();
         add_usize(
             &mut total,
-            self.items.len() * std::mem::size_of::<DeferredItem>(),
+            mul_usize(self.items.len(), std::mem::size_of::<DeferredItem>()),
         );
         add_usize(
             &mut total,
-            self.stated_bodies.len() * std::mem::size_of::<BodyId>(),
+            mul_usize(self.stated_bodies.len(), std::mem::size_of::<BodyId>()),
         );
         for unknown in &self.carried {
             add_usize(&mut total, std::mem::size_of::<UnknownRecord>());
             add_usize(&mut total, unknown.id().as_str().len());
             add_usize(&mut total, unknown.data().map_or(0, <[u8]>::len));
+        }
+        for item in &self.items {
+            if let DeferredItem::Stepped(step) = item {
+                for change in &step.delta.changes {
+                    if let DeferredChange::Folded(delta) = change {
+                        let bytes = match usize::try_from(estimate_delta_bytes(delta)) {
+                            Ok(bytes) => bytes,
+                            Err(_) => usize::MAX,
+                        };
+                        add_usize(&mut total, bytes);
+                    }
+                }
+            }
         }
         for loss in &self.losses {
             add_usize(&mut total, std::mem::size_of::<LossNote>());
@@ -869,42 +918,133 @@ impl DeferredScopeProjection {
         arena: &mut WalkArena,
         global_geometry: &Topology,
     ) -> Result<PreparedScopeProjection, CodecError> {
-        let mut evaluations = Vec::with_capacity(self.items.len());
+        enum ExtractedItem {
+            Stepped {
+                first: EvaluationHeader,
+                rest: Vec<EvaluationHeader>,
+                deltas: Vec<Arc<CompactChangeDelta>>,
+                owners: BTreeMap<BodyId, Option<ProductDefinitionId>>,
+                names: BTreeMap<EntityRef, Option<NameEntry>>,
+                unknown_rewrites: FastMap<String, UnknownId>,
+            },
+            Empty(EvaluationHeader),
+        }
+        enum MaterializedItem {
+            One(Box<Evaluation>),
+            Many(Vec<Evaluation>),
+        }
+
+        let item_count = self.items.len();
+        let mut extracted = Vec::with_capacity(item_count);
         for item in self.items {
             match item {
                 DeferredItem::Stepped(step) => {
-                    let mut delta = StateDelta::default();
-                    for change_ref in step.delta.changes {
-                        arena.materialize_change_into(change_ref, global_geometry, &mut delta);
+                    let mut deltas = Vec::with_capacity(step.delta.changes.len());
+                    for change in step.delta.changes {
+                        let arc = match change {
+                            DeferredChange::Arena(change_ref) => {
+                                arena.take_change_delta(change_ref)
+                            }
+                            DeferredChange::Folded(delta) => Some(delta),
+                        };
+                        if let Some(arc) = arc {
+                            deltas.push(arc);
+                        }
                     }
-                    delta.owners = step.delta.owners;
-                    delta.names = step.delta.names;
-                    if !step.delta.unknown_rewrites.is_empty() {
-                        let lookup: FastMap<&str, UnknownId> = step
-                            .delta
-                            .unknown_rewrites
-                            .iter()
-                            .map(|(k, v)| (k.as_str(), v.clone()))
-                            .collect();
-                        rewrite_unknown_references(&mut delta.records, &lookup)?;
-                    }
-                    sort(&mut delta.records);
-                    evaluations.push(Evaluation {
-                        configuration: step.first.configuration,
-                        content: Some(StateContent {
-                            base: step.first.base,
-                            delta,
-                        }),
-                        native_ref: step.first.native_ref,
-                        ..Evaluation::new(
-                            step.first.id,
-                            step.first.scope,
-                            step.first.of,
-                            EvaluationStatus::Current,
-                        )
+                    extracted.push(ExtractedItem::Stepped {
+                        first: step.first,
+                        rest: step.rest,
+                        deltas,
+                        owners: step.delta.owners,
+                        names: step.delta.names,
+                        unknown_rewrites: step.delta.unknown_rewrites,
                     });
-                    for header in step.rest {
-                        evaluations.push(Evaluation {
+                }
+                DeferredItem::Empty(header) => {
+                    extracted.push(ExtractedItem::Empty(header));
+                }
+            }
+        }
+
+        let workers = cadmpeg_core::parallelism::parallelism();
+        let results: Vec<Result<MaterializedItem, CodecError>> =
+            cadmpeg_core::parallelism::Schedule::at_once(workers)
+                .when(item_count >= 2 && workers > 1)
+                .map_owned(extracted, |item| match item {
+                    ExtractedItem::Stepped {
+                        first,
+                        rest,
+                        deltas,
+                        owners,
+                        names,
+                        unknown_rewrites,
+                    } => {
+                        let mut delta = StateDelta::default();
+                        for arc in deltas {
+                            match Arc::try_unwrap(arc) {
+                                Ok(owned) => owned.materialize_into(global_geometry, &mut delta),
+                                Err(shared) => {
+                                    shared
+                                        .as_ref()
+                                        .clone_into_delta(global_geometry, &mut delta);
+                                }
+                            }
+                        }
+                        delta.owners = owners;
+                        delta.names = names;
+                        if !unknown_rewrites.is_empty() {
+                            let lookup: FastMap<&str, UnknownId> = unknown_rewrites
+                                .iter()
+                                .map(|(k, v)| (k.as_str(), v.clone()))
+                                .collect();
+                            rewrite_unknown_references(&mut delta.records, &lookup)?;
+                        }
+                        sort(&mut delta.records);
+                        let first_eval = Evaluation {
+                            configuration: first.configuration,
+                            content: Some(StateContent {
+                                base: first.base,
+                                delta,
+                            }),
+                            native_ref: first.native_ref,
+                            ..Evaluation::new(
+                                first.id,
+                                first.scope,
+                                first.of,
+                                EvaluationStatus::Current,
+                            )
+                        };
+                        if rest.is_empty() {
+                            Ok(MaterializedItem::One(Box::new(first_eval)))
+                        } else {
+                            let group_cap = rest.len().checked_add(1).ok_or_else(|| {
+                                CodecError::malformed(
+                                    "F3D deferred evaluation group exceeds usize capacity",
+                                )
+                            })?;
+                            let mut group = Vec::with_capacity(group_cap);
+                            group.push(first_eval);
+                            for header in rest {
+                                group.push(Evaluation {
+                                    configuration: header.configuration,
+                                    content: Some(StateContent {
+                                        base: header.base,
+                                        delta: StateDelta::default(),
+                                    }),
+                                    native_ref: header.native_ref,
+                                    ..Evaluation::new(
+                                        header.id,
+                                        header.scope,
+                                        header.of,
+                                        EvaluationStatus::Current,
+                                    )
+                                });
+                            }
+                            Ok(MaterializedItem::Many(group))
+                        }
+                    }
+                    ExtractedItem::Empty(header) => {
+                        Ok(MaterializedItem::One(Box::new(Evaluation {
                             configuration: header.configuration,
                             content: Some(StateContent {
                                 base: header.base,
@@ -917,25 +1057,15 @@ impl DeferredScopeProjection {
                                 header.of,
                                 EvaluationStatus::Current,
                             )
-                        });
+                        })))
                     }
-                }
-                DeferredItem::Empty(header) => {
-                    evaluations.push(Evaluation {
-                        configuration: header.configuration,
-                        content: Some(StateContent {
-                            base: header.base,
-                            delta: StateDelta::default(),
-                        }),
-                        native_ref: header.native_ref,
-                        ..Evaluation::new(
-                            header.id,
-                            header.scope,
-                            header.of,
-                            EvaluationStatus::Current,
-                        )
-                    });
-                }
+                });
+
+        let mut evaluations = Vec::with_capacity(item_count);
+        for res in results {
+            match res? {
+                MaterializedItem::One(eval) => evaluations.push(*eval),
+                MaterializedItem::Many(group) => evaluations.extend(group),
             }
         }
         Ok(PreparedScopeProjection {
@@ -944,6 +1074,8 @@ impl DeferredScopeProjection {
             projected_ends: self.projected_ends,
             losses: self.losses,
             head_consumed: self.head_consumed,
+            head_working: self.head_working,
+            pose_gap: self.pose_gap,
             pairs: self.pairs,
             unbound: self.unbound,
             inferred: self.inferred,
@@ -1033,19 +1165,15 @@ pub(crate) struct PendingScope {
 }
 
 impl PendingScope {
-    pub(crate) fn resident(
-        projection: DeferredScopeProjection,
-        receipt: ReplayReceipt,
+    pub(crate) fn new(
+        outcome: PendingOutcome,
         arena: WalkArena,
         memo: HistoryWalkMemo,
         scope_index: Option<Arc<ScopeCurrentIndex>>,
         ledger: MemoryLedger,
     ) -> Self {
         Self {
-            outcome: PendingOutcome::Resident {
-                projection: Box::new(projection),
-                receipt,
-            },
+            outcome,
             arena,
             memo,
             scope_index,
@@ -1053,29 +1181,17 @@ impl PendingScope {
         }
     }
 
-    pub(crate) fn unread(
-        loss: LossNote,
-        arena: WalkArena,
-        memo: HistoryWalkMemo,
-        scope_index: Option<Arc<ScopeCurrentIndex>>,
-        ledger: MemoryLedger,
-    ) -> Self {
-        Self {
-            outcome: PendingOutcome::Unread(loss),
-            arena,
-            memo,
-            scope_index,
-            ledger,
+    fn receipt(&self) -> Option<&ReplayReceipt> {
+        match &self.outcome {
+            PendingOutcome::Resident { receipt, .. } | PendingOutcome::Spilled(receipt) => {
+                Some(receipt)
+            }
+            PendingOutcome::Unread(_) => None,
         }
     }
 
     pub(crate) fn owed(&self) -> Option<u64> {
-        match &self.outcome {
-            PendingOutcome::Resident { receipt, .. } | PendingOutcome::Spilled(receipt) => {
-                receipt.owed
-            }
-            PendingOutcome::Unread(_) => Some(0),
-        }
+        self.receipt().map_or(Some(0), |receipt| receipt.owed)
     }
 
     #[cfg(test)]
@@ -1149,12 +1265,7 @@ impl PendingScope {
     }
 
     pub(crate) fn eval_ids(&self) -> Option<&[EvaluationId]> {
-        match &self.outcome {
-            PendingOutcome::Resident { receipt, .. } | PendingOutcome::Spilled(receipt) => {
-                Some(&receipt.eval_ids)
-            }
-            PendingOutcome::Unread(_) => None,
-        }
+        self.receipt().map(|receipt| receipt.eval_ids.as_slice())
     }
 
     pub(crate) fn keeps_eval_ids(&self, candidate: &[EvaluationId]) -> bool {
@@ -1281,26 +1392,31 @@ pub(crate) fn estimate_compact_edits_bytes(edits: &CompactTopologyEdits) -> u64 
 pub(crate) fn estimate_delta_bytes(delta: &CompactChangeDelta) -> u64 {
     let mut total = u64_from_index(std::mem::size_of::<CompactChangeDelta>());
     add_bytes(&mut total, estimate_compact_edits_bytes(&delta.records));
+    let mut per_removed =
+        u64_from_index(std::mem::size_of::<cadmpeg_ir::design::refs::RecordRef>());
+    add_bytes(&mut per_removed, 32);
     add_bytes(
         &mut total,
-        mul_bytes(
-            u64_from_index(delta.removed.len()),
-            u64_from_index(std::mem::size_of::<cadmpeg_ir::design::refs::RecordRef>()) + 32,
-        ),
+        mul_bytes(u64_from_index(delta.removed.len()), per_removed),
     );
+    if let Some(referenced) = &delta.referenced {
+        for id in referenced {
+            add_bytes(&mut total, u64_from_index(id.len()));
+            add_bytes(&mut total, 24);
+        }
+    }
     total
 }
 
 pub(crate) fn estimate_target_bytes(target: &StoredTargetMeta) -> u64 {
     let mut total = u64_from_index(std::mem::size_of::<StoredTargetMeta>());
+    let mut per_body = u64_from_index(std::mem::size_of::<BodyId>());
+    add_bytes(&mut per_body, 32);
     add_bytes(
         &mut total,
-        mul_bytes(
-            u64_from_index(target.bodies.len()),
-            u64_from_index(std::mem::size_of::<BodyId>()) + 32,
-        ),
+        mul_bytes(u64_from_index(target.bodies.len()), per_body),
     );
-    for name in &target.named {
+    for name in target.named.iter() {
         add_bytes(&mut total, u64_from_index(name.len()));
         add_bytes(&mut total, 24);
     }
@@ -1320,12 +1436,11 @@ pub(crate) fn estimate_target_bytes(target: &StoredTargetMeta) -> u64 {
                 u64_from_index(unknown.data().map_or(0, <[u8]>::len)),
             );
         }
+        let mut per_note = u64_from_index(std::mem::size_of::<Note>());
+        add_bytes(&mut per_note, 32);
         add_bytes(
             &mut total,
-            mul_bytes(
-                u64_from_index(source.notes.len()),
-                u64_from_index(std::mem::size_of::<Note>()) + 32,
-            ),
+            mul_bytes(u64_from_index(source.notes.len()), per_note),
         );
     }
     total
@@ -1347,10 +1462,23 @@ pub(crate) fn estimate_walk_bytes_with_trace_estimate(
                 &mut total,
                 u64_from_index(std::mem::size_of::<StoredWalkSteps>()),
             );
-            let head_entries = u64_from_index(steps.read.head_consumed.len())
-                + u64_from_index(steps.read.head_unnamed.len())
-                + u64_from_index(steps.read.head_working.len())
-                + u64_from_index(steps.read.head_key_lost.len());
+            let mut head_entries = 0_u64;
+            add_bytes(
+                &mut head_entries,
+                u64_from_index(steps.read.head_consumed.len()),
+            );
+            add_bytes(
+                &mut head_entries,
+                u64_from_index(steps.read.head_unnamed.len()),
+            );
+            add_bytes(
+                &mut head_entries,
+                u64_from_index(steps.read.head_working.len()),
+            );
+            add_bytes(
+                &mut head_entries,
+                u64_from_index(steps.read.head_key_lost.len()),
+            );
             add_bytes(&mut total, mul_bytes(head_entries, 64));
             if let Some(unread) = &steps.read.head_unread {
                 add_bytes(&mut total, u64_from_index(unread.len()));

@@ -2,13 +2,13 @@
 //! Certify the two end sections and changed faces of a two-sided blind Join.
 
 use super::super::{
-    changed_planes, face_cap, face_is_unchanged, parallel_plane, sample_regions,
+    changed_planes_with_gaps, face_is_unchanged, parallel_plane, sample_regions,
     HistoricalTopologyIndex, ParallelPlane, PlaneFrame, PlaneSides, Step,
 };
 use super::{changed_outline, deleted_sides, inserted_sides_agree};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+use crate::design::geometry::atomic_sketch_regions;
 use crate::design::geometry::profile_notes::ProfileNotes;
-use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::Sketch;
@@ -86,45 +86,45 @@ pub(super) fn added_candidate(
     let tolerance = resolution.linear_tolerance;
     for (index, changed) in [(&indexes[0], &old), (&indexes[1], &new)] {
         for face in changed {
-            match parallel_plane(index, *face, frame.normal) {
-                ParallelPlane::At(_) => {
-                    if face_cap(&frame, index, *face, tolerance).is_none() {
-                        return Ok(None);
-                    }
-                }
-                ParallelPlane::Unreadable => return Ok(None),
-                ParallelPlane::Elsewhere => {
-                    let Ok(Some(surface)) = index.face_surface(*face) else {
-                        return Ok(None);
-                    };
-                    if !matches!(
-                        (
-                            index.surface_plane(surface),
-                            index.surface_cylinders.at_most_one(surface)
-                        ),
-                        (Ok(Some(_)), Ok(None)) | (Ok(None), Ok(Some(_)))
-                    ) {
-                        return Ok(None);
-                    }
+            if matches!(
+                parallel_plane(index, *face, frame.normal),
+                ParallelPlane::Elsewhere
+            ) {
+                let Ok(Some(surface)) = index.face_surface(*face) else {
+                    return Ok(None);
+                };
+                if !matches!(
+                    (
+                        index.surface_plane(surface),
+                        index.surface_cylinders.at_most_one(surface)
+                    ),
+                    (Ok(Some(_)), Ok(None)) | (Ok(None), Ok(Some(_)))
+                ) {
+                    return Ok(None);
                 }
             }
         }
     }
-    let Some(planes) = changed_planes(sketch, (before, after), &faces, tolerance) else {
+    let Some((planes, gaps)) = changed_planes_with_gaps(sketch, (before, after), &faces, tolerance)
+    else {
         return Ok(None);
     };
+    if !gaps.is_empty() {
+        return Ok(None);
+    }
     let Some(travel) = travel(sweep, &planes, tolerance) else {
         return Ok(None);
     };
-    let work = ProfileGeometryWork::new();
-    let Some(regions) = atomic_sketch_regions(
+    let work = resolution.profile_work.with_isolated_flags();
+    let regions = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
         &work,
         resolution.ctx,
-    )?
-    else {
+    )?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(regions) = regions else {
         return Ok(None);
     };
     if work.assumed() != ProfileNotes::NONE {
@@ -204,6 +204,7 @@ pub(super) fn added_candidate(
     {
         return Ok(None);
     }
+    // Exact end caps and lateral carriers exclude possible islands inside the selected profile.
     let Some(ResolvedProfileSelection::Regions(regions)) =
         super::super::trimmed_selection(&sampled, &selected, tolerance)
     else {

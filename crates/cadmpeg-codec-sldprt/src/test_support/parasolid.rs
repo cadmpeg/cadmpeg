@@ -60,6 +60,18 @@ pub(crate) fn legacy_probe_payload(stream: &[u8], decoys: usize) -> Vec<u8> {
     payload
 }
 
+/// Wrapper magic plus forty overlapping stored-block zlib headers. Each
+/// candidate reads through the rest of the motif, so the consumed-byte budget
+/// runs out (`40 * 41 / 2 * 7 = 5740`, above 16 times this payload's length).
+pub(crate) fn legacy_quadratic_probe_payload() -> Vec<u8> {
+    let mut payload = b"abcdefgh".to_vec();
+    payload.extend_from_slice(&crate::layout::zlb_wrapper_header::MAGIC_VALUE);
+    for _ in 0..40 {
+        payload.extend_from_slice(&[0x78, 0x01, 0x00, 0x02, 0x00, 0xfd, 0xff]);
+    }
+    payload
+}
+
 pub(crate) fn blend_on_swept_wall_body(wall_face: bool, vertex_miss: f64) -> Vec<u8> {
     swept_wall_blend(wall_face, vertex_miss, 0.1, false, None)
 }

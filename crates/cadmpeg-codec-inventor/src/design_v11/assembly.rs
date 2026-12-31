@@ -288,19 +288,19 @@ mod tests {
     #[test]
     fn assembly_sketch_history_keeps_curves_constraints_and_grounding() {
         use crate::feature::node::{NodeKind, Nodes};
-        use crate::sketch::read::{ReadCurve, ReadEntity, ReadSketch, SketchAxes, SketchReads};
+        use crate::sketch::read::{PlaneFrame, ReadCurve, ReadEntity, ReadSketch, SketchReads};
         use cadmpeg_ir::design::construction::FrameValue;
         use cadmpeg_ir::design::feature::FeatureOperation;
         use cadmpeg_ir::design::ids::FeatureId;
         use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
         use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchRelation};
         use cadmpeg_ir::math::{Point2, Point3, Vector3};
-        use cadmpeg_ir::units::FinitePoint2;
+        use cadmpeg_ir::scalar::FinitePoint2;
 
         let owner = mint::<FeatureId>("inventor:design:feature#sketch");
         let sketch = mint::<SketchId>("inventor:design:sketch#sketch");
         let entity = mint::<SketchEntityId>("inventor:design:sketch-entity#line");
-        let axes = SketchAxes::new(
+        let axes = PlaneFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
@@ -342,7 +342,11 @@ mod tests {
                 id: sketch.clone(),
                 owner: owner.clone(),
                 name: Some("profile".into()),
-                frame: FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis),
+                frame: FrameValue::from_normal_and_u_axis(
+                    axes.origin,
+                    axes.normal.into(),
+                    axes.u_axis.into(),
+                ),
                 axes,
                 profiles: Vec::new(),
                 native_ref: Some("inventor:pmdc:sketch#profile".into()),
@@ -395,7 +399,7 @@ mod tests {
             &mut losses
         )
         .expect("projection"));
-        cadmpeg_ir::design::projection::name_sketch_owners(
+        cadmpeg_ir::changes::projection::name_sketch_owners(
             &mut ir.design,
             &cadmpeg_ir::codec_id!("inventor"),
         );
@@ -419,7 +423,7 @@ mod tests {
         );
         assert_eq!(ir.design.sketches[0].owner, owner);
         losses.clear();
-        super::super::omissions::charge_unprojected(&ir, input, &mut losses);
+        super::super::omissions::charge_unprojected(&ir, input, &[], &mut losses);
         assert!(losses.is_empty(), "{losses:?}");
         let errors = cadmpeg_check::validate::validate_neutral(&ir)
             .expect("validation")
@@ -447,10 +451,10 @@ mod tests {
             inputs: Vec::new(),
             shown: None,
             kind: NodeKind::WorkPlane(Some(cadmpeg_ir::design::construction::PlaneValue {
-                origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("origin"),
-                normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-                x_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+                normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+                x_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             })),
         };
         let nodes = [plane];
@@ -489,7 +493,7 @@ mod tests {
             &mut Vec::new()
         )
         .expect("datum projection"));
-        cadmpeg_ir::design::projection::name_sketch_owners(
+        cadmpeg_ir::changes::projection::name_sketch_owners(
             &mut plane_ir.design,
             &cadmpeg_ir::codec_id!("inventor"),
         );
@@ -508,7 +512,7 @@ mod tests {
         };
         assert_eq!(
             construction.resolved.as_ref().expect("frame").normal,
-            cadmpeg_ir::units::UnitVector3::Z_AXIS
+            cadmpeg_ir::scalar::UnitVector3::Z_AXIS
         );
         assert_eq!(plane_ir.design.sketches[0].id, sketch);
         let errors = cadmpeg_check::validate::validate_neutral(&plane_ir)
@@ -723,6 +727,7 @@ mod tests {
                 parameters: &reads,
                 ..super::super::Reads::EMPTY
             },
+            &[],
             &mut losses,
         );
         assert_eq!(losses.len(), 1);

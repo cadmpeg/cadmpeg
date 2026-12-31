@@ -82,7 +82,7 @@ fn a_chained_pose_is_placed_below_the_operation_pose_of_its_owner() {
         &mut BTreeSet::new(),
         &mut Vec::new(),
         |ir, protected, losses| {
-            super::super::super::place_contained_poses_with_protected(
+            super::place_contained_poses_with_protected(
                 &ctx,
                 ir,
                 &table_of_paths,

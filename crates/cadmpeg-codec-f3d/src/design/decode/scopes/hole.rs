@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact hole constructions and hole face selections.
 
-use super::point_data::exact_point_data;
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use super::point_data::{exact_point_data, ExactPointData, PointDataVersion};
 use super::point_direction::{
-    point_direction_carrier_at, point_direction_input_loss, PointDirectionBoundary,
+    point_direction_carrier_at, point_direction_input_loss, FrameTail, PointDirectionBoundary,
 };
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::metastream::IndexedRecordOffsets;
@@ -63,7 +65,7 @@ pub(in crate::design::decode) fn exact_hole_construction(
         let Some((type_guid, version)) = stream_types.get(u64::from(*record_index)) else {
             continue;
         };
-        if type_guid != POINT_DIRECTION_TYPE_GUID {
+        if !type_guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) {
             continue;
         }
         for (start, paired_at) in records.frames(*record_index) {
@@ -96,7 +98,13 @@ pub(in crate::design::decode) fn exact_hole_construction(
             if !carrier.inputs_complete || carrier.inputs.is_empty() {
                 continue;
             }
-            let local_input_count = carrier.local_inputs().count();
+            let mut local_input_count = 0_usize;
+            for input in carrier.local_inputs() {
+                input?;
+                local_input_count = local_input_count
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("Hole carrier input count overflow"))?;
+            }
             let mut input_records = ctx.alloc_filled(
                 local_input_count,
                 cadmpeg_f3d_native::records::identity::Located {
@@ -106,7 +114,7 @@ pub(in crate::design::decode) fn exact_hole_construction(
                 "Hole carrier inputs",
             )?;
             for (slot, input) in input_records.iter_mut().zip(carrier.local_inputs()) {
-                *slot = input;
+                *slot = input?;
             }
             let next = DesignHoleConstruction {
                 point_record_index: *record_index,
@@ -115,10 +123,15 @@ pub(in crate::design::decode) fn exact_hole_construction(
                 position_offset: cadmpeg_core::decode::u64_from_index(carrier.position_at),
                 direction,
                 direction_offset: cadmpeg_core::decode::u64_from_index(carrier.direction_at),
+                frame: carrier.placement_frame(bytes, version, records, stream_types),
                 point_parameters,
                 point_parameter_offsets: [
                     cadmpeg_core::decode::u64_from_index(carrier.point_parameters_at),
-                    cadmpeg_core::decode::u64_from_index(carrier.point_parameters_at + 8),
+                    cadmpeg_core::decode::u64_from_index(
+                        carrier.point_parameters_at.checked_add(8).ok_or_else(|| {
+                            CodecError::malformed("Hole point parameter offset overflow")
+                        })?,
+                    ),
                 ],
                 reference_type,
                 reference_type_offset: cadmpeg_core::decode::u64_from_index(
@@ -133,7 +146,11 @@ pub(in crate::design::decode) fn exact_hole_construction(
             let input_loss = point_direction_input_loss(
                 scope,
                 *record_index,
-                carrier.inputs.len() - local_input_count,
+                carrier
+                    .inputs
+                    .len()
+                    .checked_sub(local_input_count)
+                    .ok_or_else(|| CodecError::malformed("Hole carrier input count underflow"))?,
             );
             if candidate
                 .replace(ExactHole {
@@ -180,14 +197,16 @@ fn hole_locations(
     scope
         .reference_members()
         .values()
-        .filter(|record_index| {
-            stream_types
-                .get(u64::from(**record_index))
-                .is_some_and(|(type_guid, _)| type_guid == POINT_DATA_TYPE_GUID)
+        .filter_map(|record_index| {
+            let (type_guid, version) = stream_types.get(u64::from(*record_index))?;
+            (type_guid == POINT_DATA_TYPE_GUID).then_some((record_index, version))
         })
-        .map(|record_index| {
-            let (point, parameters_at) =
-                exact_point_data(bytes, records, [record_index], stream_types)?;
+        .map(|(record_index, version)| {
+            let ExactPointData {
+                construction: point,
+                parameters_at,
+                tail,
+            } = exact_point_data(bytes, records, [record_index], stream_types)?;
             let plane = match point.rule.inputs() {
                 [input] if point.rule.reference_type() == POINT_DATA_HOST_POINT => {
                     reconstructed_plane(bytes, records, stream_types, input.record_index())
@@ -212,6 +231,12 @@ fn hole_locations(
                 record_index: point.point_record_index,
                 position: point.position,
                 position_offset: point.position_offset,
+                frame: FrameTail::read(bytes, &tail).placement_frame(
+                    bytes,
+                    PointDataVersion::new(version).is_some_and(PointDataVersion::has_settled_tail),
+                    records,
+                    stream_types,
+                ),
                 reference_type: point.rule.reference_type(),
                 vertex_input: match point.rule.form() {
                     DesignWorkPointRuleForm::Vertex { input } => Some(input.clone()),
@@ -272,7 +297,7 @@ fn reconstructed_plane_at(
     let payload_at =
         super::parameter_scope::payload_prologue(bytes, name_at.checked_add(4)?, bytes.len())?;
     let frame_at = payload_at.checked_add(17)?;
-    let end = frame_at.checked_add(72 + 16)?;
+    let end = frame_at.checked_add(88)?;
     if end > bytes.len() || *bytes.get(payload_at.checked_add(16)?)? != 0 {
         return None;
     }
@@ -498,7 +523,9 @@ fn exact_hole_face_selection(
             let Ok(class_tag) = crate::design::decode::text::class_tag_from_view(class_tag) else {
                 continue;
             };
-            if after_tag != start + 7 || View::u32_le_at(bytes, after_tag) != Some(*record_index) {
+            if Some(after_tag) != start.checked_add(7)
+                || View::u32_le_at(bytes, after_tag) != Some(*record_index)
+            {
                 continue;
             }
             let Ok(start_offset) = u64::try_from(start) else {

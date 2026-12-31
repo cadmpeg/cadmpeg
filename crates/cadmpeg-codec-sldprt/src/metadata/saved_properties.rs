@@ -3,10 +3,11 @@
 //! a compound stream as an MS-OLEPS property set stream.
 
 mod oleps;
-mod xml;
+pub(crate) mod xml;
 
 use std::mem::size_of;
 
+use cadmpeg_container::property_set::{is_user_pid, PID_CODE_PAGE};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
@@ -18,7 +19,7 @@ use crate::container::Section;
 
 pub(super) const USER_DEFINED_FMTID: &str = "D5CDD505-2E9C-101B-9397-08002B2CF9AE";
 
-const LAST_RESERVED_PID: u32 = 1;
+pub(super) const FORMULA_PID: u32 = 0x0100_0000;
 
 pub(super) struct Root {
     pub(super) name: &'static str,
@@ -60,6 +61,7 @@ struct Alias {
 pub(super) struct Table {
     values: Vec<SavedValue>,
     aliases: Vec<Alias>,
+    pub(super) utf16_damaged: bool,
 }
 
 pub(super) struct Property<'a> {
@@ -101,6 +103,20 @@ impl Table {
                 (name.as_str(), selection(values, name, *pid, same))
             })
     }
+
+    pub(super) fn unnamed_pids(&self) -> Vec<u32> {
+        let named = |pid: u32| self.aliases.iter().any(|alias| alias.pid == pid);
+        let mut unnamed: Vec<u32> = self
+            .values
+            .iter()
+            .map(|value| value.pid)
+            .filter(|&pid| is_user_pid(pid))
+            .filter(|&pid| !named(pid) && (pid & FORMULA_PID == 0 || !named(pid & !FORMULA_PID)))
+            .collect();
+        unnamed.sort_unstable();
+        unnamed.dedup();
+        unnamed
+    }
 }
 
 fn selection<'a>(
@@ -116,7 +132,7 @@ fn selection<'a>(
     let stop = values.partition_point(|value| value.pid <= pid);
     match &values[start..stop] {
         [_, _, ..] => Selection::SeveralValues(pid),
-        [value] if pid > LAST_RESERVED_PID => {
+        [value] if pid > PID_CODE_PAGE => {
             let (kind, scalar) = match &value.stored {
                 Stored::Scalar { kind, value } => (*kind, Some(value)),
                 Stored::Nil(kind) => (*kind, None),
@@ -155,20 +171,29 @@ pub(super) fn attribute(
             .colon(IdentityKey::encode_segment(property.name)),
     );
     let tag = format!("{}:{}", statement.family, property.kind);
-    let text = statement
+    let mut text = 0_usize;
+    for value in &statement.values {
+        if let AttributeValue::String(s) | AttributeValue::Reference(s) = value {
+            text = text
+                .checked_add(s.len())
+                .ok_or_else(|| CodecError::malformed("saved property text length overflow"))?;
+        }
+    }
+    let records = statement
         .values
-        .iter()
-        .map(|value| match value {
-            AttributeValue::String(text) | AttributeValue::Reference(text) => text.len(),
-            _ => 0,
-        })
-        .sum::<usize>();
-    let records =
-        size_of::<SourceAttribute>() + statement.values.len() * size_of::<AttributeValue>();
-    ctx.retain_bytes(
-        u64_from_index(id.as_str().len() + tag.len() + statement.name.len() + text + records),
-        "retain saved property",
-    )?;
+        .len()
+        .checked_mul(size_of::<AttributeValue>())
+        .and_then(|values| size_of::<SourceAttribute>().checked_add(values))
+        .ok_or_else(|| CodecError::malformed("saved property record size overflow"))?;
+    let total = id
+        .as_str()
+        .len()
+        .checked_add(tag.len())
+        .and_then(|n| n.checked_add(statement.name.len()))
+        .and_then(|n| n.checked_add(text))
+        .and_then(|n| n.checked_add(records))
+        .ok_or_else(|| CodecError::malformed("saved property total size overflow"))?;
+    ctx.retain_bytes(u64_from_index(total), "retain saved property")?;
     ctx.charge_entities(1, "admit saved property")?;
     crate::annotations::note(
         annotations,
@@ -182,6 +207,26 @@ pub(super) fn attribute(
         values: statement.values.into_iter().map(Some).collect(),
         ..SourceAttribute::new(id, AttributeTarget::Document.into(), statement.name)
     })
+}
+
+pub(super) fn append_summary(
+    ctx: &DecodeContext<'_>,
+    owner: Section<'_>,
+    out: &mut Vec<SourceAttribute>,
+    annotations: &mut Annotations,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
+    if matches!(owner, Section::Compound(_))
+        && owner.name().is_some_and(|name| {
+            matches!(
+                name.trim_start_matches('\u{5}'),
+                "SummaryInformation" | "DocumentSummaryInformation"
+            )
+        })
+    {
+        return oleps::append_summary(ctx, owner, out, annotations, losses);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

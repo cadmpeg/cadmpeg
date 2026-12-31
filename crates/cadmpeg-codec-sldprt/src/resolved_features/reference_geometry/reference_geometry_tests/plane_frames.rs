@@ -2,13 +2,13 @@
 
 use super::super::super::datums::{Datums, Plane, PlaneDataForm};
 use super::super::super::NAME_MARKER;
-use super::super::{reference_planes, tagged_plane_data_frame};
+use super::super::{reference_planes, tagged_plane_data_frame, PlaneFrame};
 use crate::layout::constructed_reference_plane_matrix_frame as matrix_plane;
 use crate::records::{Feature, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId};
 use crate::resolved_features::stream_votes::StreamVotes;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
-use crate::test_support::records::history_feature;
+use crate::test_support::records::{history_feature, input_class};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_test_support::bytes::push_fields;
 
@@ -211,6 +211,88 @@ fn a_plane_takes_the_frame_of_the_active_configuration() {
     ] {
         let (origin, ..) = plane_of(&lanes, active).frame.unwrap();
         assert_eq!(origin, Point3::new(x, 0.0, 0.0));
+    }
+}
+
+/// The frame of a plane whose data object starts with the bytes `head` and stores `frame`.
+fn plane_behind(head: &[u8], class: Option<&str>, frame: &[u8]) -> Option<PlaneFrame> {
+    plane(&[lane_behind(head, class, frame)]).frame
+}
+
+fn lane_behind(head: &[u8], class: Option<&str>, frame: &[u8]) -> FeatureInputLane {
+    let mut payload = plane_name();
+    payload.extend([0xaa; 16]);
+    let at = payload.len();
+    payload.extend_from_slice(head);
+    payload.extend_from_slice(frame);
+    push_fields(&mut payload, "00*24 f64:1.0 aa*160");
+    // Another frame in the object, which a search over it also meets.
+    payload.extend_from_slice(&matrix_only(0.5));
+    payload.extend([0xaa; 16]);
+    let mut lane = plane_lane("lane", payload);
+    let class = class.map(|class| input_class("class", "lane", at.try_into().unwrap(), class));
+    lane.classes.extend(class);
+    lane
+}
+
+#[test]
+fn a_mid_plane_lies_at_its_stored_origin() {
+    let class = "moConstraintMidPlaneRefplaneData_c";
+    let mut head = vec![0xff, 0xff, 1, 0, 34, 0];
+    head.extend(class.as_bytes());
+    let whole = matrix_only(0.0125);
+    let mut broken = whole;
+    // A first row that is no unit vector.
+    broken[49..57].copy_from_slice(&3.0_f64.to_le_bytes());
+    for (frame, constructed) in [(whole, false), (broken, true)] {
+        let read = plane(&[lane_behind(&head, Some(class), &frame)]);
+        let (origin, normal, u_axis) = read.frame.unwrap();
+        assert_eq!(origin, Point3::new(12.5, 0.0, 0.0));
+        assert_eq!(normal, Vector3::new(1.0, 0.0, 0.0));
+        assert_eq!(read.constructed, constructed);
+        if !constructed {
+            assert_eq!(u_axis, Vector3::new(0.0, 1.0, 0.0));
+        }
+    }
+}
+
+#[test]
+fn a_plane_data_object_of_any_class_has_the_form_that_its_flag_states() {
+    let mut minimal = Vec::new();
+    for value in [0.0, 0.0, 0.25, 0.0, 0.0, 1.0_f64] {
+        minimal.extend(value.to_le_bytes());
+    }
+    minimal.push(0);
+    for value in [-0.0, -0.0, -0.25, 1.0_f64] {
+        minimal.extend(value.to_le_bytes());
+    }
+    let level = Some((
+        Point3::new(0.0, 0.0, 250.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    ));
+    let turned = Some((
+        Point3::new(12.5, 0.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+    ));
+    let matrix = matrix_only(0.0125);
+    for (frame, expected) in [(&minimal[..], level), (&matrix[..], turned)] {
+        for class in [
+            "moFacePtRefPlnData_c",
+            "moConstraintCoincPlaneRefplaneData_c",
+            "moConstraintCoincTwoPointsPerpPlnRefplaneData_c",
+        ] {
+            let mut head = vec![0xff, 0xff, 1, 0];
+            head.extend(u16::try_from(class.len()).unwrap().to_le_bytes());
+            head.extend(class.as_bytes());
+            assert_eq!(plane_behind(&head, Some(class), frame), expected);
+        }
+        let tag = [0xff, 0x7f, 0xf9, 0x93, 0x00, 0x80];
+        assert_eq!(plane_behind(&tag, None, frame), expected);
+        // The highest bit of a class index is set.
+        let tag = [0xff, 0x7f, 0xf9, 0x93, 0x00, 0x00];
+        assert_ne!(plane_behind(&tag, None, frame), expected);
     }
 }
 

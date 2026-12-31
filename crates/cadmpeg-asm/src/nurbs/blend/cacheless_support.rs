@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{EmbeddedBlendSurface, EmbeddedVariableBlend};
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
@@ -84,7 +85,7 @@ pub(super) fn agrees(
                         };
                         let uv = uv.get();
                         let Some(point) =
-                            evaluated(decode::surface_point_solved(ctx, surface, uv.u, uv.v))?
+                            evaluated(decode::surface_point(ctx, surface, uv.u, uv.v))?
                         else {
                             return Ok(false);
                         };

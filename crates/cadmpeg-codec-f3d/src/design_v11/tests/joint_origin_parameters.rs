@@ -82,7 +82,7 @@ pub(in crate::design_v11) fn zero(
         record_index: record + 1,
         scope_record_index: list,
         local_ordinal: ordinal,
-        evaluated_value: 0.0,
+        evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(0.0).unwrap(),
         evaluated_value_offset: 40,
         parameter_record_index: record,
         owned_ordinal: 0,

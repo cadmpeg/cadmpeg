@@ -2,6 +2,8 @@
 //! Dimension objects as PMI: the dimension, with what it measures, and the
 //! presentation that depicts it. A centre mark is a presentation alone.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension as Value;
@@ -362,6 +364,11 @@ impl Projection<'_, '_, '_> {
             return (None, None, 0);
         };
         let mut unapplied = ov.unapplied_override_count;
+        let count_unapplied = |count: &mut usize| {
+            if let Some(next) = count.checked_add(1) {
+                *count = next;
+            }
+        };
         let text_height = match (
             ov.text_height_mm,
             ov.dimension_scale,
@@ -371,18 +378,18 @@ impl Projection<'_, '_, '_> {
                 match PositiveLength::new(height.get() * scale.get()) {
                     Some(scaled) => Some(scaled),
                     None => {
-                        unapplied += 1;
+                        count_unapplied(&mut unapplied);
                         Some(height)
                     }
                 }
             }
             (Some(height), Some(_), false) => {
-                unapplied += 1;
+                count_unapplied(&mut unapplied);
                 Some(height)
             }
             (Some(height), None, _) => Some(height),
             (None, Some(_), _) => {
-                unapplied += 1;
+                count_unapplied(&mut unapplied);
                 None
             }
             (None, None, _) => None,
@@ -393,34 +400,34 @@ impl Projection<'_, '_, '_> {
         });
         let decimals = if angular {
             if ov.length_resolution.is_some() {
-                unapplied += 1;
+                count_unapplied(&mut unapplied);
             }
             ov.angle_resolution
         } else {
             if ov.angle_resolution.is_some() {
-                unapplied += 1;
+                count_unapplied(&mut unapplied);
             }
             ov.length_resolution
         };
         let round_to = if angular {
             if ov.rounding.is_some() {
-                unapplied += 1;
+                count_unapplied(&mut unapplied);
             }
             ov.angular_rounding
         } else {
             if ov.angular_rounding.is_some() {
-                unapplied += 1;
+                count_unapplied(&mut unapplied);
             }
             ov.rounding
         };
         let raw_zero = if angular {
             if ov.zero_suppression.is_some() {
-                unapplied += 1;
+                count_unapplied(&mut unapplied);
             }
             ov.angular_zero_suppression
         } else {
             if ov.angular_zero_suppression.is_some() {
-                unapplied += 1;
+                count_unapplied(&mut unapplied);
             }
             ov.zero_suppression
         };
@@ -430,11 +437,11 @@ impl Projection<'_, '_, '_> {
             Some(2) => Some(true),
             Some(3) => {
                 // Leading-zero suppression has no neutral PMI field.
-                unapplied += 1;
+                count_unapplied(&mut unapplied);
                 Some(true)
             }
             Some(_) => {
-                unapplied += 1;
+                count_unapplied(&mut unapplied);
                 None
             }
         };

@@ -81,27 +81,12 @@ impl<'a> TreatmentIndex<'a> {
             if !surfaces.contains(carrier) {
                 continue;
             }
-            let spine = match cylinder_rows.at_most_one(carrier) {
-                Ok(Some(cyl)) => cyl
-                    .axis
-                    .unit()
-                    .map(|direction| BlendSpine::Line { direction }),
-                Ok(None) => axis_rows.sole(carrier).and_then(|axis| {
-                    let finite = axis.origin.x.is_finite()
-                        && axis.origin.y.is_finite()
-                        && axis.origin.z.is_finite();
-                    if radius.is_some() && finite {
-                        axis.direction.unit().map(|direction| BlendSpine::Circle {
-                            origin: axis.origin,
-                            direction,
-                        })
-                    } else {
-                        None
-                    }
-                }),
-                Err(_) => None,
-            };
-            if let Some(spine) = spine {
+            if let Some(spine) = super::blend_spine::blend_spine_for_carrier(
+                carrier,
+                &cylinder_rows,
+                &axis_rows,
+                radius.is_some(),
+            ) {
                 self.spines.insert(carrier, spine);
             }
         }

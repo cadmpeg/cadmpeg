@@ -10,11 +10,13 @@
 //! The state at the current position is the current state, which names the
 //! history state as its native record (§5.5).
 
+use crate::native::arena;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -23,28 +25,24 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
-use serde::Serialize;
 
 use crate::feature::history_bodies::{HeldBody, Role, StateRecords};
 use crate::feature::history_states::{Binding, FeatureHistoryState, StateRef};
 use crate::loss::InventorLossCode;
 
-const HISTORY_STATES: &str = "history_states";
-
 /// One history state that an evaluation or a current state states: the
 /// native record its `native_ref` names.
-#[derive(Serialize)]
-struct HistoryState {
-    id: String,
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct HistoryState {
+    pub(crate) id: String,
     /// Position in the chain, oldest state first.
-    ordinal: u32,
+    pub(crate) ordinal: u32,
     /// Identifier that the source assigns to the state.
-    identifier: i64,
+    pub(crate) identifier: i64,
 }
 
 impl HistoryState {
@@ -296,7 +294,7 @@ pub(crate) fn project(
         let native = native.into_values().collect::<Vec<_>>();
         ir.native
             .own_mut(token)
-            .set_arena(ctx, HISTORY_STATES, &native)?;
+            .set_arena(ctx, arena::HISTORY_STATES, &native)?;
     }
     ir.design.evaluations.extend(evaluations);
     ir.design.evaluations.sort_by(|a, b| a.id.cmp(&b.id));
@@ -483,7 +481,12 @@ fn place<'a>(
 }
 
 fn stateless(ir: &CadIr, feature: &FeatureId) -> bool {
-    ir.is_stateless(feature, None).unwrap_or(false)
+    let configuration = ir
+        .design
+        .scopes
+        .first()
+        .and_then(|scope| scope.active_configuration.as_ref());
+    ir.is_stateless(feature, configuration).unwrap_or(false)
 }
 
 fn has_state(ir: &CadIr, member: &Member) -> bool {

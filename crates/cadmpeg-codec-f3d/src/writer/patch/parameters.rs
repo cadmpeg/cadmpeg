@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use cadmpeg_core::bytes::{splice, Splice};
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{evaluation_stale, value_unwritable};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
@@ -17,7 +21,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::container::ContainerScan;
 use crate::design::configurations::CellValue;
 use crate::design::decode::parameters::decode_parameter_frame;
-use crate::design::decode::record::is_fatal;
 use crate::design_v11::configurations::agree;
 use crate::design_v11::configurations::rebase::{rebased, Rebased};
 use crate::metastream::next_indexed_record_offset;
@@ -106,11 +109,7 @@ impl Parameters {
             return Ok(plan);
         };
 
-        match plan.locate(scan, native, &baseline.ir().design) {
-            Ok(()) => {}
-            Err(error) if is_fatal(&error) => return Err(error),
-            Err(_) => {}
-        }
+        readable(plan.locate(scan, native, &baseline.ir().design))?;
         for edit in plan.bulk.values().flatten() {
             plan.written.insert(
                 edit.id.clone(),
@@ -167,12 +166,6 @@ impl Parameters {
                 continue;
             }
             edits.sort_unstable_by_key(|edit| edit.frame.start);
-            if edits
-                .windows(2)
-                .any(|pair| pair[0].frame.end > pair[1].frame.start)
-            {
-                continue;
-            }
             if edits.iter().any(Replacement::resizes) {
                 if let Some(name) = scan
                     .paired_meta(&entry.name)
@@ -186,7 +179,7 @@ impl Parameters {
                         Ok(meta) => {
                             self.meta.insert(name, meta);
                         }
-                        Err(error) if is_fatal(&error) => return Err(error),
+                        Err(error) if error.is_fatal() => return Err(error),
                         Err(_) => edits.retain(|edit| !edit.resizes()),
                     }
                 }
@@ -204,11 +197,19 @@ impl Parameters {
 
     pub(super) fn rewrite_bulk(&self, name: &str, bytes: &mut Vec<u8>) -> Result<(), CodecError> {
         if let Some(edits) = self.bulk.get(name) {
-            for edit in edits.iter().rev() {
-                edit.write(bytes, 0).ok_or_else(|| {
+            let cap = edits
+                .len()
+                .checked_mul(2)
+                .ok_or_else(|| CodecError::malformed("F3D parameter patch count overflows"))?;
+            let mut splices = Vec::with_capacity(cap);
+            for edit in edits {
+                edit.push_splices(0, &mut splices).ok_or_else(|| {
                     CodecError::malformed("F3D parameter patch leaves its Design stream")
                 })?;
             }
+            *bytes = splice(bytes, &mut splices).map_err(|_| {
+                CodecError::malformed("F3D parameter patch overlaps or leaves its Design stream")
+            })?;
         }
         Ok(())
     }
@@ -234,7 +235,7 @@ impl Parameters {
             .iter()
             .map(|parameter| (&parameter.id, parameter))
             .collect::<BTreeMap<_, _>>();
-        value_unwritable(
+        ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "reads these edited Design parameters with a missing or different expression or value",
             self.changes
@@ -247,7 +248,7 @@ impl Parameters {
     }
 
     pub(super) fn unread(&self, error: &CodecError) -> Option<LossNote> {
-        value_unwritable(
+        ListedExportLoss::ValueUnwritable.note(
             "F3D",
             &format!("cannot read these edited Design parameters back ({error})"),
             self.changes.keys().map(ToString::to_string),
@@ -255,7 +256,7 @@ impl Parameters {
     }
 
     pub(super) fn stale_losses(&self, target: &CadIr, losses: &mut Vec<LossNote>) {
-        losses.extend(evaluation_stale(
+        losses.extend(ListedExportLoss::EvaluationStale.note(
             "F3D",
             "writes these parameter edits without regenerating stored geometry or history states, which may still reflect the previous values",
             self.written.keys().map(ToString::to_string),
@@ -277,7 +278,7 @@ impl Parameters {
                 })
             })
         });
-        losses.extend(evaluation_stale(
+        losses.extend(ListedExportLoss::EvaluationStale.note(
             "F3D",
             "writes these states without a stale or failure mark",
             evaluations.chain(current),
@@ -286,20 +287,28 @@ impl Parameters {
 }
 
 impl Replacement {
-    fn write(&self, bytes: &mut Vec<u8>, origin: usize) -> Option<()> {
-        let relative = |range: &Range<usize>| {
-            Some(range.start.checked_sub(origin)?..range.end.checked_sub(origin)?)
+    fn push_splices<'a>(&'a self, origin: usize, splices: &mut Vec<Splice<'a>>) -> Option<()> {
+        let mut push = |range: &Range<usize>, bytes: &'a [u8]| {
+            let range = range.start.checked_sub(origin)?..range.end.checked_sub(origin)?;
+            splices.push(Splice {
+                range,
+                with: std::borrow::Cow::Borrowed(bytes),
+            });
+            Some(())
         };
         if let Some(cache) = &self.cache {
-            bytes
-                .get_mut(relative(&cache.range)?)?
-                .copy_from_slice(&cache.bytes);
+            push(&cache.range, &cache.bytes)?;
         }
         if let Some(expression) = &self.expression {
-            let range = relative(&expression.range)?;
-            bytes.get(range.clone())?;
-            bytes.splice(range, expression.bytes.iter().copied());
+            push(&expression.range, &expression.bytes)?;
         }
+        Some(())
+    }
+
+    fn write(&self, bytes: &mut Vec<u8>, origin: usize) -> Option<()> {
+        let mut splices = Vec::with_capacity(2);
+        self.push_splices(origin, &mut splices)?;
+        *bytes = splice(bytes, &mut splices).ok()?;
         Some(())
     }
 
@@ -446,9 +455,10 @@ fn relocate(offset: u64, edits: &[Replacement]) -> Option<u64> {
         if original < field.range.end {
             return None;
         }
-        adjusted = adjusted.checked_add_signed(
-            isize::try_from(field.bytes.len()).ok()? - isize::try_from(field.range.len()).ok()?,
-        )?;
+        let delta = isize::try_from(field.bytes.len())
+            .ok()?
+            .checked_sub(isize::try_from(field.range.len()).ok()?)?;
+        adjusted = adjusted.checked_add_signed(delta)?;
     }
     u64::try_from(adjusted).ok()
 }

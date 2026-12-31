@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Embedded preview asset and inner `QuickLZ` stream inspection for `BL` blocks.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -16,9 +18,8 @@ pub(crate) const KIND_PREVIEW_CACHE: u16 = 0x0112;
 // resource-cap: MAX_QLZ_CHUNK_BYTES = 1
 pub(crate) const MAX_QLZ_CHUNK_BYTES: usize = 16 * 1024 * 1024;
 
-const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+use cadmpeg_ir::assets::{JPEG_MAGIC, PNG_MAGIC};
 const PNG_IEND: &[u8; 4] = b"IEND";
-const JPEG_MAGIC: &[u8; 3] = b"\xFF\xD8\xFF";
 const MIME_JPEG: &[u8] = b"\x0aimage/jpeg";
 
 /// Maximum preview-cache JPEG entries counted in a single `0x0112` block.
@@ -47,12 +48,15 @@ pub(crate) fn inspect_bl_block(
     block: &[u8],
     stats: &mut PayloadStats,
 ) {
-    if let Some(frame_len) = inner_qlz_csize(block) {
-        stats.inner_qlz_count += 1;
-        let slice = &block[37..37 + frame_len];
+    if let Some(slice) = inner_qlz_slice(block) {
+        if let Some(next_count) = stats.inner_qlz_count.checked_add(1) {
+            stats.inner_qlz_count = next_count;
+        }
         match quicklz::decompress_level1(ctx, slice, MAX_QLZ_CHUNK_BYTES) {
             Ok(_) => {
-                stats.inner_qlz_ok_count += 1;
+                if let Some(next_ok) = stats.inner_qlz_ok_count.checked_add(1) {
+                    stats.inner_qlz_ok_count = next_ok;
+                }
             }
             Err(err) => {
                 stats
@@ -67,7 +71,9 @@ pub(crate) fn inspect_bl_block(
     if kind == KIND_EMBEDDED_PNG {
         match find_embedded_png(block) {
             Some(png) => {
-                stats.embedded_png_count += 1;
+                if let Some(next_count) = stats.embedded_png_count.checked_add(1) {
+                    stats.embedded_png_count = next_count;
+                }
                 if let Some(next_bytes) = stats.embedded_png_bytes.checked_add(png.len) {
                     stats.embedded_png_bytes = next_bytes;
                 }
@@ -96,7 +102,7 @@ pub(crate) fn inspect_bl_block(
     }
 }
 
-fn inner_qlz_csize(block: &[u8]) -> Option<usize> {
+fn inner_qlz_slice(block: &[u8]) -> Option<&[u8]> {
     if block.len() < 46 {
         return None;
     }
@@ -106,13 +112,13 @@ fn inner_qlz_csize(block: &[u8]) -> Option<usize> {
     }
     let hdr_c = usize::from(View::u16_le_at(block, 27)?);
     let hdr_d = View::u32_le_at(block, 29)?;
-    let parsed = quicklz::parse_header(&block[37..]).ok()?;
+    let tail = block.get(37..)?;
+    let parsed = quicklz::parse_header(tail).ok()?;
     if parsed.level == 1
         && parsed.compressed_size == hdr_c
         && u64_from_index(parsed.decompressed_size) == u64::from(hdr_d)
-        && 37 + parsed.compressed_size <= block.len()
     {
-        Some(parsed.compressed_size)
+        tail.get(..parsed.compressed_size)
     } else {
         None
     }
@@ -131,10 +137,9 @@ fn find_embedded_png(block: &[u8]) -> Option<EmbeddedPngInfo> {
     if png.len() < 33 {
         return None;
     }
-    let declared_len = if pos >= 4 {
-        index_from_u32(View::u32_le_at(block, pos - 4)?)
-    } else {
-        png.len()
+    let declared_len = match pos.checked_sub(4) {
+        Some(off) => index_from_u32(View::u32_le_at(block, off)?),
+        None => png.len(),
     };
     let bounded = if declared_len >= 33 && declared_len <= png.len() {
         &png[..declared_len]
@@ -168,18 +173,28 @@ fn scan_preview_cache_jpegs(block: &[u8]) -> (usize, u64) {
         let Some(rel) = hay.windows(MIME_JPEG.len()).position(|w| w == MIME_JPEG) else {
             break;
         };
-        let len_off = cursor + rel + MIME_JPEG.len();
+        let Some(len_off) = cursor
+            .checked_add(rel)
+            .and_then(|pos| pos.checked_add(MIME_JPEG.len()))
+        else {
+            break;
+        };
         let Some(jpeg_len_u32) = View::u32_le_at(block, len_off) else {
             break;
         };
         let jpeg_len = index_from_u32(jpeg_len_u32);
-        let data_start = len_off + 4;
+        let Some(data_start) = len_off.checked_add(4) else {
+            break;
+        };
         let Some(data_end) = data_start.checked_add(jpeg_len) else {
             break;
         };
         if let Some(jpeg) = block.get(data_start..data_end) {
-            if jpeg.starts_with(JPEG_MAGIC) {
-                count += 1;
+            if jpeg.starts_with(&JPEG_MAGIC) {
+                let Some(next_count) = count.checked_add(1) else {
+                    break;
+                };
+                count = next_count;
                 if let Some(next_total) = total_bytes.checked_add(u64_from_index(jpeg_len)) {
                     total_bytes = next_total;
                 }

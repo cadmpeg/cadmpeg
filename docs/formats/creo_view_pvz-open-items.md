@@ -70,7 +70,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** What do the three-value, six-value, and ten-value `0x2f` elements of the structure stream hold, and which definitions use them?
 
-**Known.** `creo_view_pvz.md` §3.12. Type `0x04` holds three `f32`, type `0x05` holds six `f32`, and type `0x15` holds ten `f32`. The first three values of type `0x04` and the first nine values of type `0x15` are in the colour range, and the tenth value of type `0x15` is in the shininess range of §5.1.
+**Known.** `creo_view_pvz.md` §3.12. Type `0x04` holds three `f32`, type `0x05` holds six `f32`, and type `0x15` holds ten `f32`. The first three values of type `0x04` and the first nine values of type `0x15` are in the colour range, and the tenth value of type `0x15` is in the shininess range of §5.1. A structure-level type-`0x04` entry does not need to match the base or diffuse colour of the geometry member's `tag 5` appearance records.
 
 **Need.** We must know the palette semantics to apply structure-level appearance overrides.
 
@@ -120,7 +120,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** What do the 17 `tail` bytes of an appearance reference mean?
 
-**Known.** `creo_view_pvz.md` §5.2. The tail is a `u32` (`0xffffffff` or 0), one byte (0 or 1), and twelve `0xff` bytes.
+**Known.** `creo_view_pvz.md` §5.2. The tail is a `u32` (`0xffffffff` or 0), one byte (0 or 1), and twelve `0xff` bytes. The decoder parses and checks this 17-byte layout without rejecting unseen values, and still reports `pvz/attributes.appearance-tail-undecoded` because the meaning of the fields is open.
 
 **Need.** We must know whether the tail refers to textures or decals (PVZ-17).
 
@@ -144,7 +144,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** What do the tessellation records with tags `0x0100000b`, `0x0100000c`, `0x0a`, `0x01000017`, `0x01000018`, `0x26`, `0x01000021`, and `0x01000027` mean, and which records open a scope that a terminator closes?
 
-**Known.** `creo_view_pvz.md` §6.5 gives the payload lengths of the first five tags, including the 10-byte `0x01000017` layout (`u32`, `f32`, two bytes). In a stream of shaded patches, scopes nest in order `0x01000002`, `0x0100000b`, `0x0100000c`, `0x0100000d`, `0x01000016`, `0x01000017`, and `0x01000018`, each closed by one terminator; the second `u32` of tag `0x01000018` can equal the zero-based patch ordinal. The payload length of tags `0x26`, `0x01000021`, and `0x01000027` is variable, and their content is not known. §6.1 gives the line groups of a surface tessellation stream.
+**Known.** `creo_view_pvz.md` §6.5 gives the payload lengths of the first five tags, including the 10-byte `0x01000017` layout (`u32`, finite `f32` such as `-1.0`, two bytes). In a stream of shaded patches, scopes nest in order `0x01000002`, `0x0100000b`, `0x0100000c`, `0x0100000d`, `0x01000016`, `0x01000017`, and `0x01000018`, each closed by one terminator; the second `u32` of tag `0x01000018` can equal the zero-based patch ordinal. The payload length of tags `0x26`, `0x01000021`, and `0x01000027` is variable, and their content is not known. §6.1 gives the line groups of a surface tessellation stream.
 
 **Need.** We must know the scope structure to validate a tessellation stream.
 

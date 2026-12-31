@@ -8,17 +8,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::without_faces_and_bodies;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, VertexId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{
-    Body, BodyKind, Edge, Face, IncreasingParameterInterval, Point, ShellMember,
-};
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::{Body, BodyKind, Edge, Point, ShellMember};
 use cadmpeg_ir::CadIr;
 
 use super::records::{edge_allowance, TopologyIndex};
@@ -82,7 +81,7 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
         return Ok(Restated::unchanged(ir));
     }
     let index = TopologyIndex::new(ir);
-    let source = ownership::SourceOwnership::build(token, ir);
+    let source = ownership::SourceOwnership::build(ctx, token, ir)?;
     let mut free = FreeRecords::default();
     let mut restated = BTreeSet::new();
     let mut losses = Vec::new();
@@ -241,8 +240,13 @@ fn members<'ir>(index: &TopologyIndex<'ir>, body: &Body) -> Option<Vec<&'ir Shel
         }
         for shell in shells {
             let shell = index.records.shells(shell.as_str())?;
-            let holds_face = |face: &Face| face.shell == shell.id;
-            if shell.region != region.id || index.ir.geometry.faces.iter().any(holds_face) {
+            if shell.region != region.id
+                || !index
+                    .model
+                    .child_lists()
+                    .stated_shell_faces(&shell.id)
+                    .is_empty()
+            {
                 return None;
             }
             for member in &shell.members {
@@ -342,6 +346,7 @@ fn collect_constituents<'ir>(
     curve: &Curve,
     free: &mut FreeRecords<'ir>,
 ) -> Result<(), CodecError> {
+    let lookup = super::CurveLookup::new(index.ir);
     let mut found = BTreeSet::new();
     let mut constituents = Vec::new();
     let mut ranges = BTreeMap::new();
@@ -357,7 +362,7 @@ fn collect_constituents<'ir>(
         let further = listed(child);
         if further.is_empty() {
             let geometry = flatten_curve(solved_curve(child)?)?;
-            let range = curve_reference_span(ctx, index.ir, &id, &geometry)?.range;
+            let range = curve_reference_span(ctx, index.ir, &lookup, &id, &geometry)?.range;
             let range =
                 IncreasingParameterInterval::from_finite_endpoints(range).ok_or_else(|| {
                     CodecError::malformed(format_args!(

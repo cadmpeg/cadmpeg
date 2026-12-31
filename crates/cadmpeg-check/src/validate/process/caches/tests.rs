@@ -8,10 +8,10 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::process::cycle::{Cycle, CycleKind, ProbeTarget};
 use cadmpeg_ir::process::toolpath::{Motion, ToolpathContent};
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::test_support::process::document;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 
 const LINEAR: f64 = 1.0 / 1024.0;
 

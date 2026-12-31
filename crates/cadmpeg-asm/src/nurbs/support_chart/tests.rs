@@ -12,7 +12,7 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 const EPS_VERTEX_MM: f64 = 1.0e-9;
-const CM_TO_MM: f64 = 10.0;
+const CM_TO_MM: f64 = cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0;
 
 fn sense(reversed: bool) -> Token {
     if reversed {
@@ -45,7 +45,7 @@ fn assert_endpoints_hit_vertices(surface: &Record, ends: [Point2; 2], vertices: 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     for (uv, vertex) in pcurve.control_points().into_iter().zip(vertices) {
         let uv = uv.get();
-        let point = cadmpeg_ir::eval::decode::surface_point_solved(&ctx, &geometry, uv.u, uv.v)
+        let point = cadmpeg_ir::eval::decode::surface_point(&ctx, &geometry, uv.u, uv.v)
             .expect("finite surface point")
             .get();
         let miss = point.distance(vertex);
@@ -279,7 +279,7 @@ fn chart_overflow_refuses_conversion_without_changing_the_pcurve() {
 
 #[test]
 fn native_uv_offsets_translate_cartesian_poles_before_chart_conversion() {
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
     const UV_COORDINATE_TOLERANCE: f64 = 1.0e-12;
     let offset = [2.0, -3.0];
     for chart in [

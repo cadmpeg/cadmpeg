@@ -31,9 +31,7 @@ fn an_omitted_nested_placement_keeps_an_unbound_joint_native() {
         .product_definitions
         .push(cadmpeg_ir::products::ProductDefinition::new(
             occurrence.prototype.clone(),
-            cadmpeg_ir::products::Storage::External(
-                cadmpeg_ir::products::ExternalDocument::default(),
-            ),
+            cadmpeg_ir::products::Storage::External(cadmpeg_ir::ExternalDocument::default()),
         ));
     model.occurrences.push(occurrence);
     crate::tree::place_top_level(&mut model, id.clone());

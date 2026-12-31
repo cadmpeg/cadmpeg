@@ -10,8 +10,9 @@ use cadmpeg_ir::design::selection::{
     DefinitionRef, OccurrencePath, PathStep, PickContext, Picked, Picks, StepRef,
 };
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::design::test_support::synthetic_feature_timelines;
 use crate::loss::F3dLossCode;

@@ -9,6 +9,8 @@
 //! refuses one whose result adds an Error finding.
 
 #[doc(hidden)]
+pub mod checkpoint;
+#[doc(hidden)]
 pub mod draft;
 pub mod edit;
 pub mod validate;

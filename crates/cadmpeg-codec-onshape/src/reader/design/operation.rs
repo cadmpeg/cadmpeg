@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The design operation of one Part Studio feature (§6).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -25,9 +27,9 @@ use cadmpeg_ir::design::options::{
     Targets, ThinWall,
 };
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use serde_json::Value;
 
 use super::{Read, Source};
@@ -52,43 +54,12 @@ mod surface;
 
 use picks::selection;
 
-fn retained_split_tools(source: &Source<'_>, context: &Context<'_, '_>) -> Vec<String> {
-    if source.peek_tag("splitType") != Some("PART") || source.peek_flag("keepTools").unwrap_or(true)
-    {
-        return Vec::new();
-    }
-    let Ok(parameter) = features::parameter(source.record, "tool") else {
-        return Vec::new();
-    };
-    crate::reader::rows(parameter, "queries")
-        .unwrap_or_default()
-        .iter()
-        .filter(|query| {
-            matches!(query["bodyType"].as_str(), Some("SHEET" | "WIRE"))
-                || split::extruded_sheets(query, source, context).is_some()
-        })
-        .filter(|query| {
-            !matches!(
-                query["entityType"].as_str(),
-                Some("FACE" | "EDGE" | "PLANE" | "SKETCH")
-            )
-        })
-        .flat_map(|query| query["deterministicIds"].as_array().into_iter().flatten())
-        .filter_map(Value::as_str)
-        .filter(|id| !context.states_sketch(id))
-        .map(str::to_owned)
-        .collect()
-}
-
-const FULL_TURN_TOLERANCE_RAD: f64 = 1e-12;
-
 pub(super) struct Context<'c, 'a> {
     pub(super) sources: &'c super::Sources<'a>,
     pub(super) sketches: &'c BTreeSet<&'c str>,
     pub(super) entities: &'c std::collections::BTreeMap<&'c str, &'c str>,
     pub(super) preceding: &'c BTreeSet<String>,
     pub(super) seeds: &'c BTreeSet<String>,
-    pub(super) owned: &'c std::collections::BTreeMap<(&'c str, &'c str), &'c ParameterId>,
     pub(super) curves: &'c [SketchEntity<Planar>],
     pub(super) arrangements: &'c cadmpeg_ir::design::regions::Arrangements,
     pub(super) topology: &'c crate::reader::topology::Inputs<'a>,
@@ -125,12 +96,6 @@ impl Context<'_, '_> {
             _ => Err("the picked plane feature has no mapped plane".into()),
         }
     }
-
-    fn owned(&self, source: &Source<'_>, role: &str) -> Option<ParameterId> {
-        self.owned
-            .get(&(source.id.as_str(), role))
-            .map(|id| (*id).clone())
-    }
 }
 
 pub(super) struct Fallback {
@@ -148,35 +113,51 @@ fn sketch(source: &Source<'_>, context: &Context<'_, '_>) -> Option<Reading<Feat
     })
 }
 
-fn family(kind: &str) -> Option<OperationFamily> {
+pub(super) fn family(kind: &str) -> Option<OperationFamily> {
+    spec(kind).map(|(family, _)| family)
+}
+
+pub(super) fn independently_projected(record: &Value) -> bool {
+    !features::is_custom(record)
+        && record
+            .get("featureType")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| match kind {
+                "boundarySurface" | "ruledSurface" => true,
+                _ => spec(kind).is_some_and(|(_, projected)| projected),
+            })
+}
+
+fn spec(kind: &str) -> Option<(OperationFamily, bool)> {
     Some(match kind {
-        "newSketch" => OperationFamily::Sketch,
-        "cPlane" | "mateConnector" => OperationFamily::Datum,
-        "extrude" => OperationFamily::Extrude,
-        "revolve" => OperationFamily::Revolve,
-        "sweep" => OperationFamily::Sweep,
-        "loft" => OperationFamily::Loft,
-        "rib" => OperationFamily::Rib,
-        "fillet" => OperationFamily::Fillet,
-        "chamfer" => OperationFamily::Chamfer,
-        "shell" => OperationFamily::Shell,
-        "draft" => OperationFamily::Draft,
-        "thicken" => OperationFamily::Thicken,
-        "offsetSurface" => OperationFamily::Offset,
-        "hole" => OperationFamily::Hole,
-        "linearPattern" | "circularPattern" | "curvePattern" | "mirror" => OperationFamily::Pattern,
-        "booleanBodies" => OperationFamily::Combine,
-        "split" | "splitPart" => OperationFamily::Split,
-        "deleteBodies" => OperationFamily::DeleteBodies,
-        "transform" => OperationFamily::TransformBodies,
-        "moveFace" => OperationFamily::MoveFaces,
-        "deleteFace" => OperationFamily::DeleteFaces,
-        "replaceFace" => OperationFamily::ReplaceFaces,
-        "fill" => OperationFamily::Patch,
-        "extendSurface" => OperationFamily::Extend,
-        "enclose" => OperationFamily::BoundaryFill,
-        "helix" => OperationFamily::Curve,
-        kind if kind.starts_with("sheetMetal") => OperationFamily::SheetMetal,
+        "newSketch" => (OperationFamily::Sketch, false),
+        "cPlane" | "mateConnector" => (OperationFamily::Datum, false),
+        "extrude" => (OperationFamily::Extrude, true),
+        "revolve" => (OperationFamily::Revolve, true),
+        "sweep" => (OperationFamily::Sweep, true),
+        "loft" => (OperationFamily::Loft, true),
+        "rib" => (OperationFamily::Rib, true),
+        "fillet" => (OperationFamily::Fillet, true),
+        "chamfer" => (OperationFamily::Chamfer, true),
+        "shell" => (OperationFamily::Shell, true),
+        "draft" => (OperationFamily::Draft, true),
+        "thicken" => (OperationFamily::Thicken, true),
+        "offsetSurface" => (OperationFamily::Offset, true),
+        "hole" => (OperationFamily::Hole, true),
+        "linearPattern" | "circularPattern" | "mirror" => (OperationFamily::Pattern, true),
+        "curvePattern" => (OperationFamily::Pattern, false),
+        "booleanBodies" => (OperationFamily::Combine, true),
+        "split" | "splitPart" => (OperationFamily::Split, true),
+        "deleteBodies" => (OperationFamily::DeleteBodies, true),
+        "transform" => (OperationFamily::TransformBodies, true),
+        "moveFace" => (OperationFamily::MoveFaces, true),
+        "deleteFace" => (OperationFamily::DeleteFaces, true),
+        "replaceFace" => (OperationFamily::ReplaceFaces, false),
+        "fill" => (OperationFamily::Patch, true),
+        "extendSurface" => (OperationFamily::Extend, true),
+        "enclose" => (OperationFamily::BoundaryFill, true),
+        "helix" => (OperationFamily::Curve, false),
+        kind if kind.starts_with("sheetMetal") => (OperationFamily::SheetMetal, false),
         _ => return None,
     })
 }
@@ -312,7 +293,7 @@ fn read<'a>(source: &Source<'a>, context: &Context<'_, 'a>) -> Result<FeatureOpe
             Some("loft") => Some(loft(source, context)),
             Some("shell") => Some(dressup::shell(source, context)),
             Some("offsetSurface") => Some(surface::offset(source, context)),
-            Some("extendSurface") => Some(surface::extend(source, context)),
+            Some("extendSurface") => Some(surface::extend(source)),
             Some("fill" | "boundarySurface" | "ruledSurface") => {
                 return Err(surface::native(source));
             }
@@ -334,7 +315,7 @@ fn read<'a>(source: &Source<'a>, context: &Context<'_, 'a>) -> Result<FeatureOpe
     }
     match &source.read {
         Read::Plane(plane) => {
-            offset_plane(*plane, source, context).map_err(|refusal| unresolved(source, refusal))
+            offset_plane(*plane, source).map_err(|refusal| unresolved(source, refusal))
         }
         Read::Variable => Err(Fallback {
             operation: native(source, source.unread()),
@@ -376,6 +357,7 @@ fn native(source: &Source<'_>, native_options: NativeOptions) -> FeatureOperatio
         )
         .unwrap_or_else(|| cadmpeg_ir::codec_name!("onshape:feature")),
         marker: None,
+        geometry: None,
         native_options,
         source_settings: NativeOptions::new(),
     }
@@ -418,14 +400,13 @@ fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusa
         Cause::Parameters | Cause::Parameter(_) | Cause::Absent
     ) {
         OnshapeLossCode::DesignOperationUnresolved
-    } else if source.kind() == Some("hole") && refusal.reason.starts_with("versioned hole row ") {
+    } else if refusal.cause == Cause::HoleVersion {
         OnshapeLossCode::HoleVersionUnsupported
     } else if source.kind() == Some("cPlane") {
         OnshapeLossCode::PlaneNotSupported
     } else if source.kind() == Some("loft") {
         OnshapeLossCode::LoftNotSupported
-    } else if matches!(refusal.cause, Cause::Form) && refusal.reason.starts_with("centered pattern")
-    {
+    } else if refusal.cause == Cause::CenteredPattern {
         OnshapeLossCode::PatternCenteredUnresolved
     } else if matches!(source.kind(), Some("linearPattern" | "circularPattern")) {
         OnshapeLossCode::PatternNotSupported
@@ -461,6 +442,37 @@ fn applied(source: &Source<'_>, op: Option<BooleanOp>) -> Reading<Boolean> {
     })
 }
 
+pub(super) fn unread_targets(
+    source: &Source<'_>,
+    key: &'static str,
+    parameter: &serde_json::Value,
+) -> Targets {
+    source.usage.remark(key, picks::UNREADABLE);
+    let native = parameter
+        .get("queries")
+        .and_then(serde_json::Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    row.get("queryString")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|text| !text.is_empty())
+                        .map(str::to_owned)
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|texts| !texts.is_empty())
+        .or_else(|| parameter.get("queries").map(|raw| vec![raw.to_string()]))
+        .and_then(|texts| texts.try_into().ok());
+    Targets::Selected(cadmpeg_ir::design::selection::Selection {
+        native,
+        ..cadmpeg_ir::design::selection::Selection::new(
+            Anchor::Input,
+            cadmpeg_ir::design::selection::Picks::Unread,
+        )
+    })
+}
+
 fn targets(source: &Source<'_>, default: &'static str, key: &'static str) -> Reading<Targets> {
     if source.flag(default)? || features::parameter(source.record, default).is_err() {
         source.usage.account(&[key]);
@@ -471,10 +483,12 @@ fn targets(source: &Source<'_>, default: &'static str, key: &'static str) -> Rea
     };
     let ids = picks::references(source, key)?;
     if ids.is_empty() && crate::reader::query::has_unresolved_ids(parameter) {
-        source.usage.remark(key, picks::UNREADABLE);
-        return Ok(Targets::unread(Anchor::Input));
+        return Ok(unread_targets(source, key, parameter));
     }
-    Ok(Targets::Selected(picks::owned_ids(source, key, ids)?))
+    Ok(Targets::Selected(picks::native_ids(
+        &ids,
+        Some((source, key)),
+    )?))
 }
 
 fn source_profile(
@@ -505,17 +519,19 @@ fn source_profile(
     Ok(picks)
 }
 
-fn signed<Q>(
+fn signed_value<Q>(
     source: &Source<'_>,
     key: &'static str,
     parameter: Option<ParameterId>,
-    literal: impl FnOnce() -> Reading<Q>,
+    convert: impl FnOnce(f64) -> Option<Q>,
     reverse: bool,
 ) -> Reading<Dimension<Q>> {
     let dimension = match parameter {
         Some(id) if reverse => Dimension::Negated(id),
         Some(id) => Dimension::Parameter(id),
-        None => Dimension::Literal(literal()?),
+        None => Dimension::Literal(
+            source.quantity_value(key, |value| convert(if reverse { -value } else { value }))?,
+        ),
     };
     source.usage.account(&[key]);
     Ok(dimension)
@@ -523,15 +539,19 @@ fn signed<Q>(
 
 fn positive_length(
     source: &Source<'_>,
-    context: &Context<'_, '_>,
     key: &'static str,
     role: &str,
 ) -> Reading<Dimension<PositiveLength>> {
-    let literal = || source.quantity_value(key, PositiveLength::new);
     if source.quantities.contains_key(key) {
-        literal()?;
+        source.quantity_value(key, PositiveLength::new)?;
     }
-    signed(source, key, context.owned(source, role), literal, false)
+    signed_value(
+        source,
+        key,
+        source.owned_parameter(role),
+        PositiveLength::new,
+        false,
+    )
 }
 
 fn signed_length(
@@ -540,17 +560,16 @@ fn signed_length(
     parameter: Option<ParameterId>,
     reverse: bool,
 ) -> Reading<Dimension<Length>> {
-    signed(
-        source,
-        key,
-        parameter,
-        || {
-            source.quantity_value(key, |value| {
-                Length::new(if reverse { -value } else { value })
-            })
-        },
-        reverse,
-    )
+    signed_value(source, key, parameter, Length::new, reverse)
+}
+
+fn signed_angle(
+    source: &Source<'_>,
+    key: &'static str,
+    parameter: Option<ParameterId>,
+    reverse: bool,
+) -> Reading<Dimension<Angle>> {
+    signed_value(source, key, parameter, Angle::new, reverse)
 }
 
 fn second_end(
@@ -620,7 +639,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         context,
     )?;
     let distance =
-        |key, role, reverse| signed_length(source, key, context.owned(source, role), reverse);
+        |key, role, reverse| signed_length(source, key, source.owned_parameter(role), reverse);
     features::check_symmetric_bound(source.record)?;
     let symmetric = source.symmetric_extrude()?;
     let bound = source.tag("endBound");
@@ -653,11 +672,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
     let end = match bound {
         Some("BLIND" | "SYMMETRIC") => Limit::Amount(distance(
             "depth",
-            if symmetric {
-                "TotalDistance"
-            } else {
-                "AlongDistance"
-            },
+            features::extrude_depth_role(symmetric),
             false,
         )?),
         Some("THROUGH_ALL") => Limit::ThroughAll,
@@ -684,7 +699,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
                 })
                 .transpose()?;
             let plane = if offset.is_none() {
-                picks::datum_construction(source, key)?
+                picks::plane_construction(source, key, false)?
             } else {
                 None
             };
@@ -743,16 +758,15 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             "secondDirectionOffsetOppositeDirection",
         ]);
     }
-    let span = match end {
-        Limit::Amount(total) if symmetric => Span::symmetric(total, SymmetricMeasure::Total),
-        end @ Limit::ThroughAll if symmetric => Span::each_side(end),
-        end if second => Span::between(
-            second_end(source, context.owned(source, "AgainstDistance"), reversed)?
-                .ok_or("secondDirectionBound is outside the admitted extrusion limits")?,
-            end,
-        ),
-        end => Span::one_side(end),
-    };
+    let span = features::assemble_extrusion_span(
+        end,
+        symmetric,
+        second.then(|| {
+            second_end(source, source.owned_parameter("AgainstDistance"), reversed)?.ok_or_else(
+                || Refusal::from("secondDirectionBound is outside the admitted extrusion limits"),
+            )
+        }),
+    )?;
     let span_unresolved = (bound == Some("UP_TO_NEXT")
         && source.peek_flag("hasOffset") != Ok(false))
         || (second_offset_active && source.peek_flag("hasSecondDirectionOffset") != Ok(false));
@@ -769,7 +783,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             Some("ENTITY") => {
                 source.usage.account(&["startOffsetDistance"]);
                 source.usage.account(&["startOffsetOppositeDirection"]);
-                match picks::datum_construction(source, "startOffsetEntity")? {
+                match picks::plane_construction(source, "startOffsetEntity", false)? {
                     Some(plane) => ExtrudeOrigin::Plane(plane),
                     None => ExtrudeOrigin::Faces {
                         faces: picks::selected_in(
@@ -797,15 +811,8 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
     } else {
         boolean(source)?
     };
-    let draft_angle = |key, role, inward: bool| {
-        signed(
-            source,
-            key,
-            context.owned(source, role),
-            || source.quantity_value(key, |value| Angle::new(if inward { value } else { -value })),
-            !inward,
-        )
-    };
+    let draft_angle =
+        |key, role, inward: bool| signed_angle(source, key, source.owned_parameter(role), !inward);
     let end_draft = source
         .flag("hasDraft")?
         .then(|| {
@@ -921,30 +928,14 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
     let axis = axis_construction(&axis)?;
     source.usage.account(&["axis"]);
     let reverse = source.peek_flag("oppositeDirection")?;
-    let angle = |key, role, reverse| {
-        signed(
-            source,
-            key,
-            context.owned(source, role),
-            || {
-                source.quantity_value(key, |value| {
-                    Angle::new(if reverse { -value } else { value })
-                })
-            },
-            reverse,
-        )
-    };
+    let angle =
+        |key, role, reverse| signed_angle(source, key, source.owned_parameter(role), reverse);
     let revolve_type = source.peek_tag("revolveType");
-    let full = revolve_type == Some("FULL") || source.flag("fullRevolve")?;
     let end_bound = source.peek_tag("endBound");
-    let blind = revolve_type == Some("ONE_DIRECTION")
-        || end_bound == Some("BLIND")
-        || end_bound.is_none() && features::parameter(source.record, "fullRevolve").is_ok();
-    if !full
-        && source
-            .quantity_value("angle", Some)
-            .is_ok_and(|angle| angle < 0.0)
-    {
+    let extent = features::revolve_extent(source.record)?;
+    let full = matches!(extent, features::RevolveExtent::Full);
+    if !full && source.revolve_angle.is_some_and(|angle| angle < 0.0) {
+        source.usage.account(&["angle"]);
         return Err(features::negative_angle());
     }
     source.usage.ignore_false(&[
@@ -964,24 +955,20 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             source.usage.account(&["revolveType"]);
         }
         Limit::ThroughAll
-    } else if blind {
+    } else {
         if revolve_type == Some("ONE_DIRECTION") {
             source.usage.account(&["revolveType"]);
         }
         if end_bound == Some("BLIND") {
             source.usage.account(&["endBound"]);
         }
-        source.usage.account(&["oppositeDirection"]);
-        let amount = angle("angle", "AlongAngle", reverse)?;
-        if matches!(amount, Dimension::Literal(angle) if
-            (angle.get().abs() - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE_RAD)
-        {
+        source.usage.account(&["fullRevolve", "oppositeDirection"]);
+        if source.revolve_angle.is_some_and(features::is_full_turn) {
+            source.usage.account(&["angle"]);
             Limit::ThroughAll
         } else {
-            Limit::Amount(amount)
+            Limit::Amount(angle("angle", "AlongAngle", reverse)?)
         }
-    } else {
-        return Err("endBound does not name a full or blind revolve".into());
     };
     let span = match end {
         Limit::Amount(total) if source.flag("symmetric")? => {
@@ -997,11 +984,7 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             // `angleBack` runs forward to the start, so a start behind the end
             // is one turn less against the direction.
             let back = source.quantity_value("angleBack", Some);
-            let behind = back.is_ok_and(|back| {
-                source
-                    .quantity_value("angle", Some)
-                    .is_ok_and(|end| back >= end)
-            });
+            let behind = back.is_ok_and(|back| source.revolve_angle.is_some_and(|end| back >= end));
             let start = if behind {
                 Dimension::Literal(source.quantity_value("angleBack", |back| {
                     let against = std::f64::consts::TAU - back;
@@ -1068,12 +1051,11 @@ fn offset_plane(
         axis_assumed,
     }: OffsetPlane,
     source: &Source<'_>,
-    context: &Context<'_, '_>,
 ) -> Reading<FeatureOperation> {
     let resolved = support.offset(distance.get()).plane()?;
-    let parameter = context.owned(source, "OffsetDistance");
+    let parameter = source.owned_parameter("OffsetDistance");
     let reversed = source.flag("oppositeDirection")?;
-    let distance = signed(source, "offset", parameter, || Ok(distance), reversed)?;
+    let distance = signed_length(source, "offset", parameter, reversed)?;
     let support = Construction::<kinds::Plane>::new(
         picks::support(source, "entities")?,
         Some(support.plane()?),
@@ -1182,16 +1164,17 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
         orientation,
         Some(SweepOrientation::Surface(_) | SweepOrientation::Direction(_))
     );
+    source.flag("hasScale")?;
     let scaling = source
-        .flag("hasScale")?
+        .quantity_active("scaleFactor")
         .then(|| {
             Ok::<_, Refusal>(ScalingLaw::Law(Law::Linear {
                 start: Some(Dimension::Literal(FiniteReal::ONE)),
-                end: Some(signed(
+                end: Some(signed_value(
                     source,
                     "scaleFactor",
-                    context.owned(source, "ScaleFactor"),
-                    || source.quantity_value("scaleFactor", FiniteReal::new),
+                    source.owned_parameter("ScaleFactor"),
+                    FiniteReal::new,
                     false,
                 )?),
             }))
@@ -1420,13 +1403,19 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
 
 fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     use cadmpeg_ir::design::ops::swept::{Loft, LoftShape, Section, SectionForm};
-    let (body, array, entities) = match source.tag("bodyType") {
+    let (body, array, entities, entity_type) = match source.tag("bodyType") {
         Some("SOLID") => (
             BodyForm::Solid,
             "sheetProfilesArray",
             "sheetProfileEntities",
+            "VERTEX",
         ),
-        Some("SURFACE") => (BodyForm::Sheet, "wireProfilesArray", "wireProfileEntities"),
+        Some("SURFACE") => (
+            BodyForm::Sheet,
+            "wireProfilesArray",
+            "wireProfileEntities",
+            "EDGE",
+        ),
         _ => return Err(Refusal::form("bodyType: thin loft walls are unresolved")),
     };
     for key in ["startCondition", "endCondition"] {
@@ -1452,28 +1441,45 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
             "{array}: at least two profile sections are required"
         )));
     }
-    let mut record = source.record.clone();
     let mut sections = Vec::new();
+    let mut first_error = None;
     for (index, item) in items.iter().enumerate() {
-        record["featureId"] = Value::from(format!("{}:loft-section-{index}", source.id));
-        record["parameters"] = item
-            .get("parameters")
-            .cloned()
-            .ok_or("loft section parameters are missing")?;
-        let profile =
-            features::profile(&record, entities, context.topology).map_err(|refusal| {
-                Refusal::form(format!("{array}[{index}].{entities}: {}", refusal.reason))
-            })?;
+        let selection =
+            match features::profile_queries(item, entities, entity_type, context.topology)
+                .and_then(|profile| picks::profile(&profile, context).map_err(Refusal::from))
+            {
+                Ok(selection) => selection,
+                Err(refusal) => {
+                    let message = format!("{array}[{index}].{entities}: {}", refusal.reason);
+                    first_error.get_or_insert_with(|| Refusal::form(message.clone()));
+                    source.assume(OnshapeLossCode::DesignParameterUnprojected, message);
+                    cadmpeg_ir::design::selection::Selection::new(
+                        Anchor::Input,
+                        cadmpeg_ir::design::selection::Picks::Unread,
+                    )
+                }
+            };
         sections.push(Section {
             condition: if index == 0 {
-                loft_condition(source, "startCondition", "startMagnitude")?
-            } else if index + 1 == items.len() {
-                loft_condition(source, "endCondition", "endMagnitude")?
+                loft_condition(source, "startCondition", "startMagnitude", "StartMagnitude")?
+            } else if index.checked_add(1) == Some(items.len()) {
+                loft_condition(source, "endCondition", "endMagnitude", "EndMagnitude")?
             } else {
                 None
             },
-            ..Section::new(SectionForm::Profile(picks::profile(&profile, context)?))
+            ..Section::of(selection)
         });
+    }
+    if let Some(error) = first_error {
+        if sections.iter().all(|section| {
+            matches!(
+                &section.form,
+                SectionForm::Profile(selection)
+                    if matches!(selection.picks, cadmpeg_ir::design::selection::Picks::Unread)
+            )
+        }) {
+            return Err(error);
+        }
     }
     let mut guides = Vec::new();
     if source.flag("addGuides")? {
@@ -1487,19 +1493,14 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
                 .iter()
                 .enumerate()
         {
-            record["featureId"] = Value::from(format!("{}:loft-guide-{index}", source.id));
-            record["parameters"] = item
-                .get("parameters")
-                .cloned()
-                .ok_or("guidesArray item parameters are missing")?;
-            if features::value(&record, "guideDerivativeType")
-                .is_some_and(|value| value != "DEFAULT")
+            if features::value(item, "guideDerivativeType").is_some_and(|value| value != "DEFAULT")
             {
                 return Err(Refusal::form(format!(
                     "guidesArray[{index}].guideDerivativeType: guide continuity is unresolved"
                 )));
             }
-            let profile = features::profile(&record, "guideEntities", context.topology)?;
+            let profile =
+                features::profile_queries(item, "guideEntities", "EDGE", context.topology)?;
             if !matches!(profile, crate::reader::selection::Profile::Entities(_)) {
                 return Err(Refusal::form(format!(
                     "guidesArray[{index}].guideEntities: an ordered sketch curve path is required"
@@ -1556,27 +1557,37 @@ fn loft_condition(
     source: &Source<'_>,
     key: &'static str,
     magnitude: &'static str,
+    role: &str,
 ) -> Reading<Option<cadmpeg_ir::design::options::SectionCondition>> {
     use cadmpeg_ir::design::options::SectionCondition;
     use cadmpeg_ir::scalar::PositiveReal;
     Ok(match source.tag(key) {
         Some("DEFAULT") => Some(SectionCondition::Default),
-        Some("NORMAL_TO_PROFILE") => {
-            let value = features::parameter(source.record, magnitude)?;
-            let weight = crate::reader::expression::stored(
-                value,
-                crate::reader::expression::Dimension::Scalar,
+        Some("NORMAL_TO_PROFILE") if source.quantity_active(magnitude) => {
+            if source.quantities.contains_key(magnitude) {
+                source
+                    .quantity_value(magnitude, PositiveReal::new)
+                    .map_err(|_| {
+                        Refusal::form(format!(
+                            "{magnitude}: a positive scalar magnitude is required"
+                        ))
+                    })?;
+            }
+            let weight = signed_value(
+                source,
+                magnitude,
+                source.owned_parameter(role),
+                PositiveReal::new,
+                false,
             )
-            .and_then(PositiveReal::new)
-            .ok_or_else(|| {
+            .map_err(|_| {
                 Refusal::form(format!(
                     "{magnitude}: a positive scalar magnitude is required"
                 ))
             })?;
-            source.usage.account(&[magnitude]);
             Some(SectionCondition::NormalToProfile {
                 angle: None,
-                weight: Some(Dimension::Literal(weight)),
+                weight: Some(weight),
             })
         }
         _ => None,

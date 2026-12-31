@@ -22,6 +22,7 @@ mod design;
 mod dialect;
 mod drawing;
 mod drawing_content;
+mod drawing_formats;
 mod drawing_roles;
 mod element_map;
 mod enumeration;
@@ -49,28 +50,32 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, Product, View};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded, FormatId};
-use cadmpeg_ir::design::projection::project_layer;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded};
+use cadmpeg_ir::design::walk::Walk as _;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::UnknownId;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace, NativeToken};
-use cadmpeg_ir::process::toolpath::ToolpathContent;
 use cadmpeg_ir::report::{
     check::{Check, Finding, RuleName},
     Severity as FindingSeverity,
 };
-use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::ContainerSummary;
+use cadmpeg_ir::SourceMeta;
 
 use native::EntryFacts as _;
 
 const NATIVE_RECORDS: RuleName = cadmpeg_ir::rule_name!("freecad/lib.native-records");
+const NATIVE_IDENTITY: RuleName = cadmpeg_ir::rule_name!("freecad/lib.native-identity");
+const NATIVE_LINKS: RuleName = cadmpeg_ir::rule_name!("freecad/lib.native-links");
+const NATIVE_LEDGER: RuleName = cadmpeg_ir::rule_name!("freecad/lib.native-ledger");
 
 const GEOMETRY_NATIVE_NOTE: &str = "a geometry-depth decode keeps of the fcstd native records \
      only the document, its objects, and the entries of the model's assets; the source archive \
@@ -144,6 +149,7 @@ fn object_findings(objects: &[native::ObjectRecord]) -> Vec<Finding> {
     if object_ids.len() != objects.len() {
         findings.push(finding(
             Check::Identity,
+            NATIVE_IDENTITY,
             "duplicate FCStd native identity",
             None,
         ));
@@ -153,6 +159,7 @@ fn object_findings(objects: &[native::ObjectRecord]) -> Vec<Finding> {
             if !object_ids.contains(dependency.as_str()) {
                 findings.push(finding(
                     Check::ReferentialIntegrity,
+                    NATIVE_LINKS,
                     format!("{} has missing dependency {dependency}", object.id()),
                     Some(object.id().clone()),
                 ));
@@ -167,18 +174,12 @@ fn validate_native(
     token: NativeToken,
     ir: &CadIr,
 ) -> Result<Vec<Finding>, CodecError> {
-    let Some(namespace) = ir.native.own(token) else {
-        return Ok(Vec::new());
-    };
-    match native_findings(ctx, namespace, ir) {
-        Ok(findings) => Ok(findings),
-        Err(error) => {
-            Ok(vec![error.into_finding(
-                NATIVE_RECORDS,
-                "FCStd native records are invalid",
-            )?])
-        }
-    }
+    cadmpeg_ir::native::validate_own_native(
+        ir.native.own(token),
+        NATIVE_RECORDS,
+        "FCStd native records are invalid",
+        |namespace| native_findings(ctx, namespace, ir),
+    )
 }
 
 fn native_findings(
@@ -242,6 +243,7 @@ fn native_findings(
     if property_ids.len() != properties.len() || extension_ids.len() != extensions.len() {
         findings.push(finding(
             Check::Identity,
+            NATIVE_IDENTITY,
             "duplicate FCStd native identity",
             None,
         ));
@@ -255,6 +257,7 @@ fn native_findings(
     if !applications_match {
         findings.push(finding(
             Check::PayloadIntegrity,
+            cadmpeg_ir::rule_name!("freecad/lib.native-applications"),
             "FCStd application preservation records do not match authoritative bytes",
             None,
         ));
@@ -269,6 +272,7 @@ fn native_findings(
         if !object_ids.contains(attachment.object.as_str()) || missing_support {
             findings.push(finding(
                 Check::NativeLinks,
+                NATIVE_LINKS,
                 format!(
                     "{} has an invalid attachment target or frame",
                     attachment.id
@@ -280,11 +284,13 @@ fn native_findings(
     match attachment::transfer(&objects, &properties, &mut Vec::new()) {
         Ok(expected) if attachments != expected => findings.push(finding(
             Check::NativeLinks,
+            NATIVE_LINKS,
             "FCStd attachment graph does not match the application property graph",
             None,
         )),
         Err(error) => findings.push(finding(
             Check::NativeLinks,
+            NATIVE_LINKS,
             format!("FCStd attachment properties are malformed: {error}"),
             None,
         )),
@@ -299,6 +305,7 @@ fn native_findings(
     if gui_documents.len() != usize::from(has_gui_entry) {
         findings.push(finding(
             Check::Counts,
+            cadmpeg_ir::rule_name!("freecad/lib.native-counts"),
             "FCStd GUI document record does not match GuiDocument.xml presence",
             None,
         ));
@@ -312,6 +319,7 @@ fn native_findings(
         }) {
             findings.push(finding(
                 Check::NativeLinks,
+                NATIVE_LINKS,
                 format!("{} has a missing GUI state asset", document.id),
                 Some(document.id.clone()),
             ));
@@ -325,6 +333,7 @@ fn native_findings(
         {
             findings.push(finding(
                 Check::ReferentialIntegrity,
+                NATIVE_LINKS,
                 format!("{} references a missing application object", provider.id),
                 Some(provider.id.clone()),
             ));
@@ -339,6 +348,7 @@ fn native_findings(
         {
             findings.push(finding(
                 Check::ReferentialIntegrity,
+                NATIVE_LINKS,
                 format!("{} has a missing GUI owner or side entry", property.id),
                 Some(property.id.clone()),
             ));
@@ -371,6 +381,7 @@ fn native_findings(
         {
             findings.push(finding(
                 Check::ReferentialIntegrity,
+                NATIVE_LINKS,
                 format!("{} has a missing product-structure link", node.id),
                 Some(node.id.clone()),
             ));
@@ -378,6 +389,7 @@ fn native_findings(
         if cyclic_products.contains(node.object.as_str()) {
             findings.push(finding(
                 Check::NativeLinks,
+                NATIVE_LINKS,
                 format!("{} participates in a product-structure cycle", node.id),
                 Some(node.id.clone()),
             ));
@@ -394,6 +406,7 @@ fn native_findings(
         if missing_link {
             findings.push(finding(
                 Check::NativeLinks,
+                NATIVE_LINKS,
                 format!(
                     "{} has missing operands or invalid connector frames",
                     joint.id()
@@ -428,6 +441,7 @@ fn native_findings(
         if missing_object || missing_entry || missing_relationship {
             findings.push(finding(
                 Check::NativeLinks,
+                NATIVE_LINKS,
                 format!("{} has a missing drawing object or side entry", drawing.id),
                 Some(drawing.id.clone()),
             ));
@@ -457,6 +471,7 @@ fn native_findings(
         {
             findings.push(finding(
                 Check::NativeLinks,
+                NATIVE_LINKS,
                 format!(
                     "{} has a missing annotation object, target, or asset",
                     annotation.id
@@ -479,6 +494,7 @@ fn native_findings(
     {
         findings.push(finding(
             Check::Identity,
+            NATIVE_IDENTITY,
             "FCStd semantic annotation graph does not cover every annotation object exactly once",
             None,
         ));
@@ -489,6 +505,7 @@ fn native_findings(
         if !object_ids.contains(extension.owner.as_str()) {
             findings.push(finding(
                 Check::ReferentialIntegrity,
+                NATIVE_LINKS,
                 format!("{} has missing owner {}", extension.id, extension.owner),
                 Some(extension.id.clone()),
             ));
@@ -496,6 +513,7 @@ fn native_findings(
         if !extension_names.insert((extension.owner.as_str(), extension.name.as_str())) {
             findings.push(finding(
                 Check::Identity,
+                NATIVE_IDENTITY,
                 format!(
                     "{} duplicates extension name {}",
                     extension.id, extension.name
@@ -506,6 +524,7 @@ fn native_findings(
         if !extension_types.insert((extension.owner.as_str(), extension.type_name.as_str())) {
             findings.push(finding(
                 Check::Identity,
+                NATIVE_IDENTITY,
                 format!(
                     "{} duplicates extension type {}",
                     extension.id, extension.type_name
@@ -521,6 +540,7 @@ fn native_findings(
         {
             findings.push(finding(
                 Check::ReferentialIntegrity,
+                NATIVE_LINKS,
                 format!("{} has missing owner {}", property.id, property.owner),
                 Some(property.id.clone()),
             ));
@@ -534,6 +554,7 @@ fn native_findings(
             if target.starts_with("fcstd:native:object#") && !object_ids.contains(target) {
                 findings.push(finding(
                     Check::ReferentialIntegrity,
+                    NATIVE_LINKS,
                     format!("{} has missing link target {target}", property.id),
                     Some(property.id.clone()),
                 ));
@@ -553,6 +574,7 @@ fn native_findings(
             let table_id = table.id();
             findings.push(finding(
                 Check::ReferentialIntegrity,
+                NATIVE_LINKS,
                 format!("{table_id} has a missing property or side-entry link"),
                 Some(table_id),
             ));
@@ -567,6 +589,7 @@ fn native_findings(
         .chain(ir.geometry.loops.iter().map(|entity| entity.id.as_str()))
         .chain(ir.geometry.faces.iter().map(|entity| entity.id.as_str()))
         .chain(ir.geometry.shells.iter().map(|entity| entity.id.as_str()))
+        .chain(ir.geometry.regions.iter().map(|entity| entity.id.as_str()))
         .chain(ir.geometry.bodies.iter().map(|entity| entity.id.as_str()))
         .collect::<HashSet<_>>();
     for map in &element_maps {
@@ -581,6 +604,7 @@ fn native_findings(
         {
             findings.push(finding(
                 Check::ReferentialIntegrity,
+                NATIVE_LINKS,
                 format!(
                     "{} has a missing property, string table, or side entry",
                     map.id
@@ -610,6 +634,7 @@ fn native_findings(
                 if name.string_ids.iter().any(|id| !known_ids.contains(id)) {
                     findings.push(finding(
                         Check::ReferentialIntegrity,
+                        NATIVE_LINKS,
                         format!("{} references a missing persistent string id", map.id),
                         Some(map.id.clone()),
                     ));
@@ -622,6 +647,7 @@ fn native_findings(
             {
                 findings.push(finding(
                     Check::ReferentialIntegrity,
+                    NATIVE_LINKS,
                     format!("{} references missing neutral topology", map.id),
                     Some(map.id.clone()),
                 ));
@@ -673,6 +699,7 @@ fn native_findings(
             if !asset_owner_ids.contains(owner.as_str()) {
                 findings.push(finding(
                     Check::ReferentialIntegrity,
+                    NATIVE_LINKS,
                     format!("{} has missing referencing record {owner}", entry.id()),
                     Some(entry.id().to_owned()),
                 ));
@@ -689,6 +716,7 @@ fn native_findings(
         {
             findings.push(finding(
                 Check::ReferentialIntegrity,
+                NATIVE_LINKS,
                 format!("{} has a stale side-entry reference relation", entry.id()),
                 Some(entry.id().to_owned()),
             ));
@@ -697,6 +725,7 @@ fn native_findings(
     if !container::is_exact_chain(physical.iter().map(|span| span.span), None) {
         findings.push(finding(
             Check::PayloadIntegrity,
+            NATIVE_LEDGER,
             "physical archive ledger has a gap, overlap, or invalid boundary",
             None,
         ));
@@ -731,6 +760,7 @@ fn native_findings(
         if !entry_lengths.contains_key(span.entry.as_str()) || !owner_valid {
             findings.push(finding(
                 Check::PayloadIntegrity,
+                NATIVE_LEDGER,
                 format!("{} has an invalid logical entry or owner", span.id),
                 Some(span.id.clone()),
             ));
@@ -741,6 +771,7 @@ fn native_findings(
         if entry.byte_len() > 0 && !covered_entries.contains(entry.name()) {
             findings.push(finding(
                 Check::PayloadIntegrity,
+                NATIVE_LEDGER,
                 format!("logical ledger omits nonempty entry {}", entry.name()),
                 Some(entry.id().to_owned()),
             ));
@@ -753,6 +784,7 @@ fn native_findings(
         if !exact {
             findings.push(finding(
                 Check::PayloadIntegrity,
+                NATIVE_LEDGER,
                 format!("logical ledger for {name} has a gap, overlap, or invalid boundary"),
                 None,
             ));
@@ -771,6 +803,7 @@ fn native_findings(
     if coverage_records.as_slice() != [expected_coverage.clone()] || !expected_coverage.exact {
         findings.push(finding(
             Check::PayloadIntegrity,
+            NATIVE_LEDGER,
             "FCStd byte coverage report is stale or does not prove exact closure",
             None,
         ));
@@ -778,15 +811,15 @@ fn native_findings(
     Ok(findings)
 }
 
-fn finding(check: Check, message: impl Into<String>, entity: Option<String>) -> Finding {
+fn finding(
+    check: Check,
+    rule: RuleName,
+    message: impl Into<String>,
+    entity: Option<String>,
+) -> Finding {
     Finding {
         entity,
-        ..Finding::new(
-            check,
-            NATIVE_RECORDS,
-            FindingSeverity::Error,
-            message.into(),
-        )
+        ..Finding::new(check, rule, FindingSeverity::Error, message.into())
     }
 }
 
@@ -962,10 +995,13 @@ impl CodecBackend for FcstdCodec {
             product::copies::transfer(
                 ctx,
                 &mut product_layer,
-                &graph.objects,
-                &graph.properties,
-                &scan.data,
-                &entry_records,
+                product::copies::CopySources {
+                    objects: &graph.objects,
+                    properties: &graph.properties,
+                    entries: &scan.data,
+                    shapes: &entry_records,
+                },
+                design::is_design_object,
                 &mut transfer_losses,
             )?;
             let deferred = std::mem::take(&mut product_layer.deferred);
@@ -1043,13 +1079,7 @@ impl CodecBackend for FcstdCodec {
             if keeps_native {
                 namespace.set_arena(ctx, "drawings", &drawings)?;
             }
-            drawing::content::enrich(
-                ctx,
-                &mut ir.model,
-                &graph.properties,
-                &scan.data,
-                &mut scan.losses,
-            )?;
+            drawing::content::enrich(ctx, &mut ir.model, &graph.properties, &mut scan.losses)?;
             if keeps_native {
                 namespace.set_arena(ctx, "annotations", &annotations)?;
                 application::install(
@@ -1065,7 +1095,7 @@ impl CodecBackend for FcstdCodec {
             if keeps_native {
                 namespace.set_arena(ctx, "attachments", &attachments)?;
             }
-            shapes_read.install_tables(&mut ir)?;
+            shapes_read.install_tables(&mut ir);
             geometry_transferred =
                 !ir.geometry.curves.is_empty() || !ir.geometry.surfaces.is_empty();
             geometry_transferred |= application_geometry::transfer(
@@ -1077,6 +1107,14 @@ impl CodecBackend for FcstdCodec {
             )?;
             let (shape_payloads, topology_occurrences) =
                 shapes_read.install_topology(&mut ir, &mut transfer_losses);
+            let link_selections = product::selections::project(
+                ctx,
+                &mut ir,
+                product_nodes,
+                &graph.properties,
+                &entry_records,
+                &mut transfer_losses,
+            )?;
             let (mut entry_records, mut archived) = native::entry_read::Archived::split(
                 entry_records,
                 &scan.data,
@@ -1115,6 +1153,8 @@ impl CodecBackend for FcstdCodec {
                         extensions: &graph.extensions,
                         products: product_nodes,
                         topology: &topology_occurrences,
+                        dropped: &graph.dropped,
+                        consumed_path_arrays: &product_layer.consumed_path_arrays,
                     },
                     &graph.properties,
                     &shape_payloads,
@@ -1170,6 +1210,7 @@ impl CodecBackend for FcstdCodec {
                     payloads: &shape_payloads,
                     bodies: &ir.geometry.bodies,
                     tessellations: &ir.model.tessellations,
+                    selections: &link_selections,
                 },
                 deferred,
                 &mut transfer_losses,
@@ -1308,6 +1349,7 @@ impl CodecBackend for FcstdCodec {
                                 graph: &graph,
                                 read: &read,
                                 features: &read_features,
+                                entries: &scan.data,
                             },
                             &design::v11::Assembly {
                                 nodes: &product_layer,
@@ -1334,6 +1376,7 @@ impl CodecBackend for FcstdCodec {
                 source_fidelity.annotations = builder.build();
                 let read = process::project(
                     &mut ir,
+                    graph.schema,
                     &graph.objects,
                     &graph.properties,
                     &entry_records,
@@ -1371,6 +1414,7 @@ impl CodecBackend for FcstdCodec {
                     &mut ir,
                     &intermediate,
                     &design::v11::states::NameSources {
+                        schema: graph.schema,
                         objects: &graph.objects,
                         properties: &graph.properties,
                         element_maps: &element_maps,
@@ -1485,25 +1529,29 @@ impl CodecBackend for FcstdCodec {
                     stubs
                         .iter()
                         .flat_map(|stub| &stub.links)
-                        .map(cadmpeg_ir::ids::Identity::as_str)
-                        .chain(ir.process.toolpaths.iter().filter_map(|toolpath| {
-                            match &toolpath.content {
-                                ToolpathContent::Native(record) => Some(record.as_str()),
-                                ToolpathContent::Motions { .. } => None,
-                            }
-                        })),
+                        .map(cadmpeg_ir::ids::Identity::as_str),
                 );
                 let property_ids = graph
                     .properties
                     .iter()
                     .map(|property| property.id.as_str())
                     .collect::<HashSet<_>>();
-                let mut refer = |text: &str| referenced.extend(property_ids.get(text).copied());
+                let mut selections = SelectionPropertyRefs {
+                    property_ids: &property_ids,
+                    referenced: &mut referenced,
+                };
                 for feature in &design.features {
-                    string_values(feature, &mut refer)?;
+                    feature.walk(ctx, &mut selections)?;
                 }
                 for entity in &design.sketch_entities {
-                    string_values(&entity.source_settings, &mut refer)?;
+                    if let Some(cadmpeg_ir::design::options::NativeOption::Text(
+                        cadmpeg_ir::design::dimension::Dimension::Literal(text),
+                    )) = entity.source_settings.get("fcstd:external_link_property")
+                    {
+                        if let Some(&id) = property_ids.get(text.as_str()) {
+                            referenced.insert(id);
+                        }
+                    }
                 }
                 let mut properties = graph
                     .properties
@@ -1574,7 +1622,7 @@ impl CodecBackend for FcstdCodec {
         ir.state_root_definition(
             ctx,
             native::document_definition_id()?,
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )?;
         design::v11::state_unproduced(&mut ir);
         let mut body = {
@@ -1685,6 +1733,27 @@ fn parse_listed_payloads<'g>(
             && (!design::holds_intermediate(property, &intermediate)
                 || (property.name == "Shape" && listed.contains(property.owner.as_str())))
     })
+}
+
+struct SelectionPropertyRefs<'a, 'b> {
+    property_ids: &'a HashSet<&'b str>,
+    referenced: &'a mut HashSet<&'b str, cadmpeg_ir::identity_hash::FastBuildHasher>,
+}
+
+impl cadmpeg_ir::design::walk::Visit<'_> for SelectionPropertyRefs<'_, '_> {
+    fn selection<O: cadmpeg_ir::design::selection::MemberOrder>(
+        &mut self,
+        selection: &cadmpeg_ir::design::selection::Selection<O>,
+    ) -> Result<(), CodecError> {
+        if let Some(native) = &selection.native {
+            for text in native.iter() {
+                if let Some(&id) = self.property_ids.get(text.as_str()) {
+                    self.referenced.insert(id);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

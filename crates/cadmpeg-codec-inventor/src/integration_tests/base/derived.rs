@@ -5,7 +5,9 @@ use crate::test_support::base_envelope::{decoded, derived, derived_at_version};
 use crate::test_support::native_findings;
 use crate::test_support::test_fixtures::{content, push_u16, push_u32};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::report::decode::DecodeReport;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::unknown::part::record_undecoded_kind;
 use cadmpeg_ir::CadIr;
 
 fn derived_feature(ir: &CadIr) -> &Feature {
@@ -179,6 +181,96 @@ fn derived_refuses_each_changed_operand_and_pins_native_source_loss() {
             == InventorLossCode::FeatureDerivedSourceNative
                 .note("source retention")
                 .code));
+    }
+}
+
+#[test]
+fn a_null_derived_reference_keeps_the_record_and_leaves_the_feature_native() {
+    use crate::layout::pm_dc_derived_component_fields as fields;
+    for version in [19, 23, 27] {
+        let stamps = usize::from(version >= 23) + usize::from(version >= 25);
+        let source = (8, header::LEN + stamps * 4);
+        let component = |offset: usize| (9, header::LEN + offset);
+        let position = |index: usize| component(fields::REFERENCES + index * 4);
+        let (second, terminal) = (position(1), component(fields::COUNT + 4));
+        let (_, ordinary, _) = {
+            let (design, base) = derived_at_version(false, version);
+            decoded(&design, &base).into_parts()
+        };
+        let codes = |report: &DecodeReport| {
+            let mut codes = report
+                .losses
+                .iter()
+                .map(|loss| loss.code.clone())
+                .collect::<Vec<_>>();
+            codes.sort_by_key(|code| format!("{code:?}"));
+            codes
+        };
+        for (edits, accepted) in [
+            (vec![(source, 0)], true),
+            (vec![(second, 0), (terminal, 0)], true),
+            (vec![(source, 0x8000_0000)], false),
+            (vec![(source, 10)], false),
+            (vec![(second, 0)], false),
+            (vec![(terminal, 0)], false),
+            (vec![(second, 0), (terminal, 0x8000_0000)], false),
+            (vec![(second, 0x8000_0000), (terminal, 0)], false),
+            (vec![(second, 12)], false),
+            (vec![(terminal, 15)], false),
+            (vec![(position(0), 0)], false),
+            (vec![(position(2), 0)], false),
+            (vec![(position(3), 0)], false),
+        ] {
+            let case = format!("version {version}, (record, offset), value: {edits:?}");
+            let (mut design, base) = derived_at_version(false, version);
+            for ((record, offset), value) in &edits {
+                design[*record].1[*offset..*offset + 4].copy_from_slice(&u32::to_le_bytes(*value));
+            }
+            let (ir, report, _) = decoded(&design, &base).into_parts();
+            assert!(
+                matches!(
+                    &derived_feature(&ir).definition.operation,
+                    FeatureOperation::Native { .. }
+                ),
+                "{case}"
+            );
+            let mut expected = codes(&ordinary);
+            expected.push(InventorLossCode::FeatureDerivedResultNative.kind());
+            if !accepted {
+                expected.push(record_undecoded_kind());
+            }
+            expected.sort_by_key(|code| format!("{code:?}"));
+            assert_eq!(codes(&report), expected, "{case}");
+
+            let properties: Vec<crate::feature::PmDcFeatureProperty> = ir
+                .native
+                .namespace_any("inventor")
+                .expect("namespace")
+                .arena_as("pm_dc_feature_properties")
+                .expect("native properties");
+            let record = u32::try_from(edits[0].0 .0).expect("record ordinal");
+            let held = properties
+                .iter()
+                .find(|property| property.identity.record_ordinal == record)
+                .map(|property| match &property.kind {
+                    crate::feature::PmDcFeaturePropertyKind::Derived { definition } => definition
+                        .references()
+                        .iter()
+                        .map(|reference| reference.index())
+                        .collect::<Vec<_>>(),
+                    kind => panic!("{case}: {kind:?}"),
+                });
+            let stated = accepted.then(|| match record {
+                8 => vec![0],
+                _ => vec![11, 0, 13, 14, 0],
+            });
+            assert_eq!(held, stated, "{case}");
+
+            let refused = native_findings(&[], &ir)
+                .iter()
+                .any(|finding| finding.severity >= Severity::Error);
+            assert_eq!(refused, !accepted, "{case}");
+        }
     }
 }
 

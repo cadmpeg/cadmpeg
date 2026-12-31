@@ -1,116 +1,432 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Existing flat wire fields for complete column-row frames.
+//! Existing flat wire fields for complete column-row frames and shared row encodings.
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::{
-    DataBlockIndexRow, DataBlockLinkedIndexRow, DataBlockTargetIndexRow, Deserialize, IndexRow,
-    LinkedRow, Serialize, TargetRow,
+use super::{DataBlockColumnRow, IndexRow, LinkedRow, TargetRow};
+use crate::om::compact::{
+    atom, row_indices, CompactIndexAtom, CompactIndexTarget, PositionedIndex, RawCompactIndex,
 };
-use crate::om::compact::CompactIndexTarget;
-use crate::om::compact::{atom, row_indices};
+use crate::om::discriminators::{IndexRowMode, LinkedIndexDiscriminator, LinkedIndexFlag};
+use serde::{Deserialize, Serialize};
+
+pub(in crate::native::om) fn index_columns<T, R, const N: usize>(
+    indices: &[PositionedIndex<'_, T, u64>; N],
+    raw: impl Fn(CompactIndexAtom) -> R,
+) -> ([u32; N], [R; N], [u64; N]) {
+    (
+        indices.each_ref().map(|index| index.atom.value()),
+        indices.each_ref().map(|index| raw(index.atom)),
+        indices.each_ref().map(|index| index.offset),
+    )
+}
+
+pub(in crate::native) fn target_and_index_blocks<'a, T, U>(
+    target: &PositionedIndex<'a, T, u64>,
+    indices: &[PositionedIndex<'a, T, u64>; 3],
+    map: impl Fn(&'a T) -> U,
+) -> [U; 4] {
+    [
+        map(target.target),
+        map(indices[0].target),
+        map(indices[1].target),
+        map(indices[2].target),
+    ]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::native::om) struct TargetFieldsWire<R> {
+    pub(in crate::native::om) target_index: u32,
+    pub(in crate::native::om) raw_target_index: R,
+    pub(in crate::native::om) target_index_source_offset: u64,
+    pub(in crate::native::om) indices: [u32; 3],
+    pub(in crate::native::om) raw_indices: [R; 3],
+    pub(in crate::native::om) index_source_offsets: [u64; 3],
+}
+
+impl TargetFieldsWire<RawCompactIndex> {
+    fn from_borrowed<T>(
+        target: &PositionedIndex<'_, T, u64>,
+        indices: &[PositionedIndex<'_, T, u64>; 3],
+    ) -> Self {
+        let (indices, raw_indices, index_source_offsets) = index_columns(indices, RawCompactIndex);
+        Self {
+            target_index: target.atom.value(),
+            raw_target_index: RawCompactIndex(target.atom),
+            target_index_source_offset: target.offset,
+            indices,
+            raw_indices,
+            index_source_offsets,
+        }
+    }
+}
+
+#[cfg(test)]
+impl TargetFieldsWire<NativeBytes<Vec<u8>>> {
+    fn from_owned<T>(
+        target: &PositionedIndex<'_, T, u64>,
+        indices: &[PositionedIndex<'_, T, u64>; 3],
+    ) -> Self {
+        let raw = |atom: CompactIndexAtom| NativeBytes::from(atom.raw().to_vec());
+        let (indices, raw_indices, index_source_offsets) = index_columns(indices, raw);
+        Self {
+            target_index: target.atom.value(),
+            raw_target_index: raw(target.atom),
+            target_index_source_offset: target.offset,
+            indices,
+            raw_indices,
+            index_source_offsets,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::native::om) struct LinkedRowEncodingWire<R> {
+    pub(in crate::native::om) discriminator: LinkedIndexDiscriminator,
+    #[serde(flatten)]
+    pub(in crate::native::om) target: TargetFieldsWire<R>,
+    pub(in crate::native::om) flag: LinkedIndexFlag,
+    pub(in crate::native::om) mode: IndexRowMode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::native::om) struct TargetRowEncodingWire<R> {
+    #[serde(flatten)]
+    pub(in crate::native::om) target: TargetFieldsWire<R>,
+    pub(in crate::native::om) mode: IndexRowMode,
+}
+
+impl LinkedRowEncodingWire<RawCompactIndex> {
+    pub(in crate::native::om) fn from_borrowed<T>(row: &LinkedRow<T, u64>) -> Self {
+        Self {
+            discriminator: row.discriminator(),
+            target: TargetFieldsWire::from_borrowed(&row.target_index(), &row.indices()),
+            flag: row.flag(),
+            mode: row.mode(),
+        }
+    }
+}
+
+impl TargetRowEncodingWire<RawCompactIndex> {
+    pub(in crate::native::om) fn from_borrowed<T>(row: &TargetRow<T, u64>) -> Self {
+        Self {
+            target: TargetFieldsWire::from_borrowed(&row.target_index(), &row.indices()),
+            mode: row.mode(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl LinkedRowEncodingWire<NativeBytes<Vec<u8>>> {
+    pub(in crate::native::om) fn from_owned<T>(row: &LinkedRow<T, u64>) -> Self {
+        Self {
+            discriminator: row.discriminator(),
+            target: TargetFieldsWire::from_owned(&row.target_index(), &row.indices()),
+            flag: row.flag(),
+            mode: row.mode(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl TargetRowEncodingWire<NativeBytes<Vec<u8>>> {
+    pub(in crate::native::om) fn from_owned<T>(row: &TargetRow<T, u64>) -> Self {
+        Self {
+            target: TargetFieldsWire::from_owned(&row.target_index(), &row.indices()),
+            mode: row.mode(),
+        }
+    }
+}
+
+fn check_offset(actual: u64, expected: u64, label: &str) -> Result<(), String> {
+    if actual != expected {
+        return Err(format!("{label} differs from the row layout"));
+    }
+    Ok(())
+}
+
+fn check_offsets<const N: usize>(actual: [u64; N], expected: [u64; N]) -> Result<(), String> {
+    if actual != expected {
+        return Err("index_source_offsets differ from the row layout".into());
+    }
+    Ok(())
+}
+
+fn compact_targets<T, const N: usize>(
+    indices: &[u32; N],
+    raw_indices: &[NativeBytes<Vec<u8>>; N],
+    targets: [T; N],
+) -> Result<[CompactIndexTarget<T>; N], String> {
+    let atoms = row_indices(indices, raw_indices);
+    let mut targets = targets.into_iter();
+    let mut out = Vec::with_capacity(N);
+    for (atom, target) in atoms.into_iter().zip(targets.by_ref()) {
+        out.push(CompactIndexTarget {
+            atom: atom?,
+            target,
+        });
+    }
+    out.try_into()
+        .map_err(|_| "row index target count mismatch".to_owned())
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::native::om) struct IndexRowQuad<'a> {
+    pub(in crate::native::om) indices: &'a [u32; 4],
+    pub(in crate::native::om) raw: &'a [NativeBytes<Vec<u8>>; 4],
+    pub(in crate::native::om) offsets: [u64; 4],
+}
+
+pub(in crate::native::om) fn build_index_row<T>(
+    first: (u32, &[u8], u64),
+    flag: u8,
+    indices: IndexRowQuad<'_>,
+    targets: [T; 4],
+    source_offset: u64,
+) -> Result<IndexRow<T, u64>, String> {
+    let indices_out = compact_targets(indices.indices, indices.raw, targets)?;
+    let first_atom = atom(first.0, first.1, "first_index/raw_first_index")?;
+    let flag = LinkedIndexFlag::try_from(flag).map_err(|_| "flag: must be 3 or 7")?;
+    let frame = IndexRow::<T, u64>::new(first_atom, flag, indices_out, source_offset)
+        .ok_or("source_offset: row extent overflows")?;
+    check_offset(
+        frame.first_index().offset,
+        first.2,
+        "first_index_source_offset",
+    )?;
+    check_offsets(frame.indices().map(|index| index.offset), indices.offsets)?;
+    Ok(frame)
+}
+
+pub(in crate::native::om) fn build_linked_row<T>(
+    first: (u32, &[u8], &str, u64),
+    discriminator: LinkedIndexDiscriminator,
+    flag: LinkedIndexFlag,
+    (fields, mode): (&TargetFieldsWire<NativeBytes<Vec<u8>>>, IndexRowMode),
+    targets: (T, [T; 3]),
+    source_offset: u64,
+    overflow_field: &str,
+) -> Result<LinkedRow<T, u64>, String> {
+    let indices = compact_targets(&fields.indices, &fields.raw_indices, targets.1)?;
+    let first_atom = atom(first.0, first.1, first.2)?;
+    let target = CompactIndexTarget {
+        atom: atom(
+            fields.target_index,
+            &fields.raw_target_index,
+            "target_index/raw_target_index",
+        )?,
+        target: targets.0,
+    };
+    let frame = LinkedRow::<T, u64>::new(
+        first_atom,
+        discriminator,
+        target,
+        indices,
+        flag,
+        mode,
+        source_offset,
+    )
+    .ok_or_else(|| format!("{overflow_field}: row extent overflows"))?;
+    check_offset(
+        frame.first_index().offset,
+        first.3,
+        "first_index_source_offset",
+    )?;
+    check_offset(
+        frame.target_index().offset,
+        fields.target_index_source_offset,
+        "target_index_source_offset",
+    )?;
+    check_offsets(
+        frame.indices().map(|index| index.offset),
+        fields.index_source_offsets,
+    )?;
+    Ok(frame)
+}
+
+pub(in crate::native::om) fn build_target_row<T>(
+    fields: &TargetFieldsWire<NativeBytes<Vec<u8>>>,
+    mode: IndexRowMode,
+    targets: (T, [T; 3]),
+    source_offset: u64,
+    overflow_field: &str,
+) -> Result<TargetRow<T, u64>, String> {
+    let indices = compact_targets(&fields.indices, &fields.raw_indices, targets.1)?;
+    let target = CompactIndexTarget {
+        atom: atom(
+            fields.target_index,
+            &fields.raw_target_index,
+            "target_index/raw_target_index",
+        )?,
+        target: targets.0,
+    };
+    let frame = TargetRow::<T, u64>::new(target, indices, mode, source_offset)
+        .ok_or_else(|| format!("{overflow_field}: row extent overflows"))?;
+    check_offset(
+        frame.target_index().offset,
+        fields.target_index_source_offset,
+        "target_index_source_offset",
+    )?;
+    check_offsets(
+        frame.indices().map(|index| index.offset),
+        fields.index_source_offsets,
+    )?;
+    Ok(frame)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ColumnRowMetaWire {
+    id: String,
+    section_ordinal: u32,
+    ordinal: u32,
+    source_entry: String,
+    opening_data_block: String,
+    opening_block_offset: u32,
+    source_offset: u64,
+}
+
+#[cfg(test)]
+impl ColumnRowMetaWire {
+    fn from_parts(
+        id: String,
+        section_ordinal: u32,
+        ordinal: u32,
+        source_entry: String,
+        opening_data_block: String,
+        opening_block_offset: u32,
+        source_offset: u64,
+    ) -> Self {
+        Self {
+            id,
+            section_ordinal,
+            ordinal,
+            source_entry,
+            opening_data_block,
+            opening_block_offset,
+            source_offset,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct TargetAndIndicesWire {
+    #[serde(flatten)]
+    encoding: TargetRowEncodingWire<NativeBytes<Vec<u8>>>,
+    data_blocks: [String; 4],
+}
+
+#[cfg(test)]
+impl TargetAndIndicesWire {
+    fn from_parts(
+        target: &PositionedIndex<'_, String, u64>,
+        indices: &[PositionedIndex<'_, String, u64>; 3],
+        mode: IndexRowMode,
+    ) -> Self {
+        Self {
+            encoding: TargetRowEncodingWire {
+                target: TargetFieldsWire::from_owned(target, indices),
+                mode,
+            },
+            data_blocks: target_and_index_blocks(target, indices, Clone::clone),
+        }
+    }
+}
+
+fn split_target_blocks(blocks: [String; 4]) -> (String, [String; 3]) {
+    let [target, a, b, c] = blocks;
+    (target, [a, b, c])
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct DataBlockIndexRowWire {
-    /// Globally unique row identity.
-    id: String,
-    /// Zero-based indexed-section ordinal within the container.
-    section_ordinal: u32,
-    /// Zero-based row order within the section's column storage.
-    ordinal: u32,
-    /// First non-null compact index.
+    #[serde(flatten)]
+    meta: ColumnRowMetaWire,
     first_index: u32,
-    /// Exact serialized leading-index token.
     raw_first_index: NativeBytes<Vec<u8>>,
-    /// Serialized `03` or `07` row flag.
     flag: u8,
-    /// Four ordered non-null compact indices after the row flag.
     indices: [u32; 4],
-    /// Exact serialized four-index tokens in row order.
     raw_indices: [NativeBytes<Vec<u8>>; 4],
-    /// Four same-section blocks addressed by the compact indices.
     data_blocks: [String; 4],
-    /// Directory entry containing the offset-only store.
-    source_entry: String,
-    /// Column block containing the row's opening byte.
-    opening_data_block: String,
-    /// Byte offset of the row opening within `opening_data_block`.
-    opening_block_offset: u32,
-    /// Absolute file offset of the opening discriminator.
-    source_offset: u64,
-    /// Absolute file offset of the first compact index.
     first_index_source_offset: u64,
-    /// Four ordered absolute file offsets of the compact indices.
     index_source_offsets: [u64; 4],
 }
 
-impl TryFrom<DataBlockIndexRowWire> for DataBlockIndexRow {
+impl<'de> Deserialize<'de> for DataBlockColumnRow<IndexRow<String, u64>> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        DataBlockIndexRowWire::deserialize(deserializer)?
+            .try_into()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl<'de> Deserialize<'de> for DataBlockColumnRow<LinkedRow<String, u64>> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        DataBlockLinkedIndexRowWire::deserialize(deserializer)?
+            .try_into()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl<'de> Deserialize<'de> for DataBlockColumnRow<TargetRow<String, u64>> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        DataBlockTargetIndexRowWire::deserialize(deserializer)?
+            .try_into()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl TryFrom<DataBlockIndexRowWire> for DataBlockColumnRow<IndexRow<String, u64>> {
     type Error = String;
     fn try_from(wire: DataBlockIndexRowWire) -> Result<Self, Self::Error> {
-        let [a, b, c, d] = row_indices(&wire.indices, &wire.raw_indices);
-        let [a_block, b_block, c_block, d_block] = wire.data_blocks;
-        let indices = [
-            CompactIndexTarget {
-                atom: a?,
-                target: a_block,
+        let frame = build_index_row(
+            (
+                wire.first_index,
+                &wire.raw_first_index,
+                wire.first_index_source_offset,
+            ),
+            wire.flag,
+            IndexRowQuad {
+                indices: &wire.indices,
+                raw: &wire.raw_indices,
+                offsets: wire.index_source_offsets,
             },
-            CompactIndexTarget {
-                atom: b?,
-                target: b_block,
-            },
-            CompactIndexTarget {
-                atom: c?,
-                target: c_block,
-            },
-            CompactIndexTarget {
-                atom: d?,
-                target: d_block,
-            },
-        ];
-        let first = atom(
-            wire.first_index,
-            &wire.raw_first_index,
-            "first_index/raw_first_index",
+            wire.data_blocks,
+            wire.meta.source_offset,
         )?;
-        let flag = crate::om::discriminators::LinkedIndexFlag::try_from(wire.flag)
-            .map_err(|_| "flag: must be 3 or 7")?;
-        let frame = IndexRow::<String, u64>::new(first, flag, indices, wire.source_offset)
-            .ok_or("source_offset: row extent overflows")?;
-        if frame.first_index().offset != wire.first_index_source_offset {
-            return Err("first_index_source_offset differs from the row layout".into());
-        }
-        if frame.indices().map(|index| index.offset) != wire.index_source_offsets {
-            return Err("index_source_offsets differ from the row layout".into());
-        }
         Ok(Self {
             frame,
-            id: wire.id,
-            section_ordinal: wire.section_ordinal,
-            ordinal: wire.ordinal,
-            source_entry: wire.source_entry,
-            opening_data_block: wire.opening_data_block,
-            opening_block_offset: wire.opening_block_offset,
+            id: wire.meta.id,
+            section_ordinal: wire.meta.section_ordinal,
+            ordinal: wire.meta.ordinal,
+            source_entry: wire.meta.source_entry,
+            opening_data_block: wire.meta.opening_data_block,
+            opening_block_offset: wire.meta.opening_block_offset,
         })
     }
 }
+
 #[cfg(test)]
-impl From<DataBlockIndexRow> for DataBlockIndexRowWire {
-    fn from(value: DataBlockIndexRow) -> Self {
+impl From<DataBlockColumnRow<IndexRow<String, u64>>> for DataBlockIndexRowWire {
+    fn from(value: DataBlockColumnRow<IndexRow<String, u64>>) -> Self {
+        let first = value.frame.first_index();
+        let (indices, raw_indices, index_source_offsets) =
+            index_columns(&value.frame.indices(), |atom| atom.raw().to_vec().into());
         Self {
-            id: value.id,
-            section_ordinal: value.section_ordinal,
-            ordinal: value.ordinal,
-            source_entry: value.source_entry,
-            opening_data_block: value.opening_data_block,
-            opening_block_offset: value.opening_block_offset,
-            source_offset: value.frame.offset(),
-            first_index: value.frame.first_index().atom.value(),
-            raw_first_index: (value.frame.first_index().atom.raw().to_vec()).into(),
-            first_index_source_offset: value.frame.first_index().offset,
-            indices: value.frame.indices().map(|index| index.atom.value()),
-            raw_indices: (value.frame.indices().map(|index| index.atom.raw().to_vec()))
-                .map(Into::into),
-            index_source_offsets: value.frame.indices().map(|index| index.offset),
+            meta: ColumnRowMetaWire::from_parts(
+                value.id,
+                value.section_ordinal,
+                value.ordinal,
+                value.source_entry,
+                value.opening_data_block,
+                value.opening_block_offset,
+                value.frame.offset(),
+            ),
+            first_index: first.atom.value(),
+            raw_first_index: first.atom.raw().to_vec().into(),
+            first_index_source_offset: first.offset,
+            indices,
+            raw_indices,
+            index_source_offsets,
             data_blocks: value.frame.indices().map(|index| index.target.clone()),
             flag: u8::from(value.frame.flag()),
         }
@@ -119,249 +435,122 @@ impl From<DataBlockIndexRow> for DataBlockIndexRowWire {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct DataBlockLinkedIndexRowWire {
-    /// Globally unique row identity.
-    id: String,
-    /// Zero-based indexed-section ordinal within the container.
-    section_ordinal: u32,
-    /// Zero-based row order within the section's column storage.
-    ordinal: u32,
-    /// Unresolved leading compact index.
+    #[serde(flatten)]
+    meta: ColumnRowMetaWire,
     first_index: u32,
-    /// Exact serialized leading-index token.
     raw_first_index: NativeBytes<Vec<u8>>,
-    /// Serialized `16`, `17`, or `18` discriminator.
-    discriminator: crate::om::discriminators::LinkedIndexDiscriminator,
-    /// Target compact block index.
-    target_index: u32,
-    /// Exact serialized target-index token.
-    raw_target_index: NativeBytes<Vec<u8>>,
-    /// Three compact block indices after `ff ff 90 fe`.
-    indices: [u32; 3],
-    /// Exact serialized post-marker tokens in row order.
-    raw_indices: [NativeBytes<Vec<u8>>; 3],
-    /// Target block followed by the three post-marker blocks.
-    data_blocks: [String; 4],
-    /// Serialized `03` or `07` flag.
-    flag: crate::om::discriminators::LinkedIndexFlag,
-    /// Serialized `04` or `07` mode.
-    mode: crate::om::discriminators::IndexRowMode,
-    /// Directory entry containing the store.
-    source_entry: String,
-    /// Column block containing the row's opening byte.
-    opening_data_block: String,
-    /// Byte offset of the row opening within `opening_data_block`.
-    opening_block_offset: u32,
-    /// Absolute file offset of the opening discriminator.
-    source_offset: u64,
-    /// Absolute file offset of the leading compact index.
+    discriminator: LinkedIndexDiscriminator,
+    #[serde(flatten)]
+    tail: TargetAndIndicesWire,
+    flag: LinkedIndexFlag,
     first_index_source_offset: u64,
-    /// Absolute file offset of the target compact index.
-    target_index_source_offset: u64,
-    /// Absolute file offsets of the three post-marker indices.
-    index_source_offsets: [u64; 3],
 }
 
-impl TryFrom<DataBlockLinkedIndexRowWire> for DataBlockLinkedIndexRow {
+impl TryFrom<DataBlockLinkedIndexRowWire> for DataBlockColumnRow<LinkedRow<String, u64>> {
     type Error = String;
     fn try_from(wire: DataBlockLinkedIndexRowWire) -> Result<Self, Self::Error> {
-        let [a, b, c] = row_indices(&wire.indices, &wire.raw_indices);
-        let [target_block, a_block, b_block, c_block] = wire.data_blocks;
-        let indices = [
-            CompactIndexTarget {
-                atom: a?,
-                target: a_block,
-            },
-            CompactIndexTarget {
-                atom: b?,
-                target: b_block,
-            },
-            CompactIndexTarget {
-                atom: c?,
-                target: c_block,
-            },
-        ];
-        let first = atom(
-            wire.first_index,
-            &wire.raw_first_index,
-            "first_index/raw_first_index",
-        )?;
-        let target = CompactIndexTarget {
-            atom: atom(
-                wire.target_index,
-                &wire.raw_target_index,
-                "target_index/raw_target_index",
-            )?,
-            target: target_block,
-        };
-        let frame = LinkedRow::<String, u64>::new(
-            first,
+        let frame = build_linked_row(
+            (
+                wire.first_index,
+                &wire.raw_first_index,
+                "first_index/raw_first_index",
+                wire.first_index_source_offset,
+            ),
             wire.discriminator,
-            target,
-            indices,
             wire.flag,
-            wire.mode,
-            wire.source_offset,
-        )
-        .ok_or("source_offset: row extent overflows")?;
-        if frame.first_index().offset != wire.first_index_source_offset {
-            return Err("first_index_source_offset differs from the row layout".into());
-        }
-        if frame.target_index().offset != wire.target_index_source_offset {
-            return Err("target_index_source_offset differs from the row layout".into());
-        }
-        if frame.indices().map(|index| index.offset) != wire.index_source_offsets {
-            return Err("index_source_offsets differ from the row layout".into());
-        }
+            (&wire.tail.encoding.target, wire.tail.encoding.mode),
+            split_target_blocks(wire.tail.data_blocks),
+            wire.meta.source_offset,
+            "source_offset",
+        )?;
         Ok(Self {
             frame,
-            id: wire.id,
-            section_ordinal: wire.section_ordinal,
-            ordinal: wire.ordinal,
-            source_entry: wire.source_entry,
-            opening_data_block: wire.opening_data_block,
-            opening_block_offset: wire.opening_block_offset,
+            id: wire.meta.id,
+            section_ordinal: wire.meta.section_ordinal,
+            ordinal: wire.meta.ordinal,
+            source_entry: wire.meta.source_entry,
+            opening_data_block: wire.meta.opening_data_block,
+            opening_block_offset: wire.meta.opening_block_offset,
         })
     }
 }
+
 #[cfg(test)]
-impl From<DataBlockLinkedIndexRow> for DataBlockLinkedIndexRowWire {
-    fn from(value: DataBlockLinkedIndexRow) -> Self {
+impl From<DataBlockColumnRow<LinkedRow<String, u64>>> for DataBlockLinkedIndexRowWire {
+    fn from(value: DataBlockColumnRow<LinkedRow<String, u64>>) -> Self {
+        let first = value.frame.first_index();
         Self {
-            id: value.id,
-            section_ordinal: value.section_ordinal,
-            ordinal: value.ordinal,
-            source_entry: value.source_entry,
-            opening_data_block: value.opening_data_block,
-            opening_block_offset: value.opening_block_offset,
-            source_offset: value.frame.offset(),
-            first_index: value.frame.first_index().atom.value(),
-            raw_first_index: (value.frame.first_index().atom.raw().to_vec()).into(),
-            first_index_source_offset: value.frame.first_index().offset,
-            target_index: value.frame.target_index().atom.value(),
-            raw_target_index: (value.frame.target_index().atom.raw().to_vec()).into(),
-            target_index_source_offset: value.frame.target_index().offset,
-            indices: value.frame.indices().map(|index| index.atom.value()),
-            raw_indices: (value.frame.indices().map(|index| index.atom.raw().to_vec()))
-                .map(Into::into),
-            index_source_offsets: value.frame.indices().map(|index| index.offset),
-            data_blocks: [
-                value.frame.target_index().target.clone(),
-                value.frame.indices()[0].target.clone(),
-                value.frame.indices()[1].target.clone(),
-                value.frame.indices()[2].target.clone(),
-            ],
+            meta: ColumnRowMetaWire::from_parts(
+                value.id,
+                value.section_ordinal,
+                value.ordinal,
+                value.source_entry,
+                value.opening_data_block,
+                value.opening_block_offset,
+                value.frame.offset(),
+            ),
+            first_index: first.atom.value(),
+            raw_first_index: first.atom.raw().to_vec().into(),
+            first_index_source_offset: first.offset,
             discriminator: value.frame.discriminator(),
             flag: value.frame.flag(),
-            mode: value.frame.mode(),
+            tail: TargetAndIndicesWire::from_parts(
+                &value.frame.target_index(),
+                &value.frame.indices(),
+                value.frame.mode(),
+            ),
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct DataBlockTargetIndexRowWire {
-    /// Globally unique row identity.
-    id: String,
-    /// Zero-based indexed-section ordinal within the container.
-    section_ordinal: u32,
-    /// Zero-based row order within the section's column storage.
-    ordinal: u32,
-    /// Target compact block index.
-    target_index: u32,
-    /// Exact serialized target-index token.
-    raw_target_index: NativeBytes<Vec<u8>>,
-    /// Three compact block indices after `ff ff 90 fe`.
-    indices: [u32; 3],
-    /// Exact serialized post-marker tokens in row order.
-    raw_indices: [NativeBytes<Vec<u8>>; 3],
-    /// Target block followed by the three post-marker blocks.
-    data_blocks: [String; 4],
-    /// Serialized `04` or `07` mode.
-    mode: crate::om::discriminators::IndexRowMode,
-    /// Directory entry containing the store.
-    source_entry: String,
-    /// Column block containing the row's opening byte.
-    opening_data_block: String,
-    /// Byte offset of the row opening within `opening_data_block`.
-    opening_block_offset: u32,
-    /// Absolute file offset of the opening discriminator.
-    source_offset: u64,
-    /// Absolute file offset of the target compact index.
-    target_index_source_offset: u64,
-    /// Absolute file offsets of the three post-marker indices.
-    index_source_offsets: [u64; 3],
+    #[serde(flatten)]
+    meta: ColumnRowMetaWire,
+    #[serde(flatten)]
+    tail: TargetAndIndicesWire,
 }
 
-impl TryFrom<DataBlockTargetIndexRowWire> for DataBlockTargetIndexRow {
+impl TryFrom<DataBlockTargetIndexRowWire> for DataBlockColumnRow<TargetRow<String, u64>> {
     type Error = String;
     fn try_from(wire: DataBlockTargetIndexRowWire) -> Result<Self, Self::Error> {
-        let [a, b, c] = row_indices(&wire.indices, &wire.raw_indices);
-        let [target_block, a_block, b_block, c_block] = wire.data_blocks;
-        let indices = [
-            CompactIndexTarget {
-                atom: a?,
-                target: a_block,
-            },
-            CompactIndexTarget {
-                atom: b?,
-                target: b_block,
-            },
-            CompactIndexTarget {
-                atom: c?,
-                target: c_block,
-            },
-        ];
-        let target = CompactIndexTarget {
-            atom: atom(
-                wire.target_index,
-                &wire.raw_target_index,
-                "target_index/raw_target_index",
-            )?,
-            target: target_block,
-        };
-        let frame = TargetRow::<String, u64>::new(target, indices, wire.mode, wire.source_offset)
-            .ok_or("source_offset: row extent overflows")?;
-        if frame.target_index().offset != wire.target_index_source_offset {
-            return Err("target_index_source_offset differs from the row layout".into());
-        }
-        if frame.indices().map(|index| index.offset) != wire.index_source_offsets {
-            return Err("index_source_offsets differ from the row layout".into());
-        }
+        let frame = build_target_row(
+            &wire.tail.encoding.target,
+            wire.tail.encoding.mode,
+            split_target_blocks(wire.tail.data_blocks),
+            wire.meta.source_offset,
+            "source_offset",
+        )?;
         Ok(Self {
             frame,
-            id: wire.id,
-            section_ordinal: wire.section_ordinal,
-            ordinal: wire.ordinal,
-            source_entry: wire.source_entry,
-            opening_data_block: wire.opening_data_block,
-            opening_block_offset: wire.opening_block_offset,
+            id: wire.meta.id,
+            section_ordinal: wire.meta.section_ordinal,
+            ordinal: wire.meta.ordinal,
+            source_entry: wire.meta.source_entry,
+            opening_data_block: wire.meta.opening_data_block,
+            opening_block_offset: wire.meta.opening_block_offset,
         })
     }
 }
+
 #[cfg(test)]
-impl From<DataBlockTargetIndexRow> for DataBlockTargetIndexRowWire {
-    fn from(value: DataBlockTargetIndexRow) -> Self {
+impl From<DataBlockColumnRow<TargetRow<String, u64>>> for DataBlockTargetIndexRowWire {
+    fn from(value: DataBlockColumnRow<TargetRow<String, u64>>) -> Self {
         Self {
-            id: value.id,
-            section_ordinal: value.section_ordinal,
-            ordinal: value.ordinal,
-            source_entry: value.source_entry,
-            opening_data_block: value.opening_data_block,
-            opening_block_offset: value.opening_block_offset,
-            source_offset: value.frame.offset(),
-            target_index: value.frame.target_index().atom.value(),
-            raw_target_index: (value.frame.target_index().atom.raw().to_vec()).into(),
-            target_index_source_offset: value.frame.target_index().offset,
-            indices: value.frame.indices().map(|index| index.atom.value()),
-            raw_indices: (value.frame.indices().map(|index| index.atom.raw().to_vec()))
-                .map(Into::into),
-            index_source_offsets: value.frame.indices().map(|index| index.offset),
-            data_blocks: [
-                value.frame.target_index().target.clone(),
-                value.frame.indices()[0].target.clone(),
-                value.frame.indices()[1].target.clone(),
-                value.frame.indices()[2].target.clone(),
-            ],
-            mode: value.frame.mode(),
+            meta: ColumnRowMetaWire::from_parts(
+                value.id,
+                value.section_ordinal,
+                value.ordinal,
+                value.source_entry,
+                value.opening_data_block,
+                value.opening_block_offset,
+                value.frame.offset(),
+            ),
+            tail: TargetAndIndicesWire::from_parts(
+                &value.frame.target_index(),
+                &value.frame.indices(),
+                value.frame.mode(),
+            ),
         }
     }
 }

@@ -267,13 +267,19 @@ fn wire_merge_preserves_standard_records_and_charges_one_unlinked_note() {
     );
     crate::test_support::with_service_context(|ctx| {
         let scan = crate::families::scan::FamilyScan::read(ctx, bytes).expect("complete container");
-        let fallback = crate::families::try_decode_wire_fallback(
+        let mut fallback = crate::families::try_decode_wire_fallback(
             ctx,
             &scan,
             &mut crate::nurbs::LaneRefusals::new(),
         )
         .expect("wire decode")
         .expect("wire result");
+        let vertex = fallback.ir.geometry.vertices[0].id.clone();
+        let cause = cadmpeg_ir::unknown::part::Cause::Undecoded;
+        fallback.report.losses.push(
+            cadmpeg_ir::unknown::part::GivenUpRecord::new(vertex.clone(), cause, "no reading")
+                .loss(),
+        );
         let mut ir = fallback.ir.clone();
         ir.geometry.edges.clear();
         let shell = &ir.geometry.shells[0];
@@ -327,6 +333,14 @@ fn wire_merge_preserves_standard_records_and_charges_one_unlinked_note() {
                 note.code == crate::loss::CatiaLossCode::TopologyStandardPointsUnlinked.kind()
             })
             .collect();
+        let given_up = output
+            .report
+            .losses
+            .iter()
+            .find(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
+            .expect("the loss of the wire part");
+        let moved = vertex.as_str().replacen('#', "#wire-merge-1/", 1);
+        assert!(given_up.message.contains(&moved), "{}", given_up.message);
         assert_eq!(notes.len(), 1);
         assert_eq!(
             notes[0].message,
@@ -371,6 +385,10 @@ fn every_transferred_vertex_needs_a_stored_row_and_not_the_reverse() {
     ] {
         assert!(!on_rows(&[miss]));
     }
+    assert_eq!(
+        super::points_lie_on_rows_bounded(rows.iter().copied(), &rows, 1.0e-5, 1),
+        super::RowCheck::Bounded
+    );
 }
 
 #[test]
@@ -441,4 +459,112 @@ fn author_with_control_character_is_stripped_and_charged() {
         .filter(|note| note.code == crate::loss::CatiaLossCode::HeaderControlsOmitted.kind())
         .collect();
     assert_eq!(losses.len(), 1, "{:?}", decoded.report().losses);
+}
+
+#[test]
+fn merge_standard_with_wire_renames_released_ids_on_given_up_parts() {
+    use cadmpeg_ir::ids::{Identity, VertexId};
+    use cadmpeg_ir::unknown::part::{Cause, DecodeParts, Part};
+
+    let colliding = VertexId::mint("catia:test:vertex#0").expect("vertex id");
+    let renamed = VertexId::mint("catia:wire:vertex#0").expect("renamed id");
+    let mut standard = crate::families::FamilyOutput {
+        ir: cadmpeg_ir::CadIr::empty(),
+        report: cadmpeg_ir::codec::DecodeBody::new(
+            cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {},
+        ),
+        annotations: cadmpeg_ir::Annotations::default(),
+        unknowns: Vec::new(),
+        given_up: Vec::new(),
+        admitted_model_entities: 0,
+        face_families: crate::face_family::FaceFamilies::default(),
+    };
+    standard
+        .ir
+        .geometry
+        .vertices
+        .push(cadmpeg_ir::topology::Vertex::new(
+            colliding.clone(),
+            cadmpeg_ir::ids::PointId::mint("catia:test:point#0").expect("point id"),
+        ));
+    let mut fallback = crate::families::FamilyOutput {
+        ir: cadmpeg_ir::CadIr::empty(),
+        report: cadmpeg_ir::codec::DecodeBody::new(
+            cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {},
+        ),
+        annotations: cadmpeg_ir::Annotations::default(),
+        unknowns: Vec::new(),
+        given_up: Vec::new(),
+        admitted_model_entities: 0,
+        face_families: crate::face_family::FaceFamilies::default(),
+    };
+    fallback
+        .ir
+        .geometry
+        .vertices
+        .push(cadmpeg_ir::topology::Vertex::new(
+            colliding.clone(),
+            cadmpeg_ir::ids::PointId::mint("catia:test:point#0").expect("point id"),
+        ));
+    let part = crate::test_support::with_service_context(|ctx| {
+        ctx.give_up_part(
+            Part::at(
+                "catia",
+                "wire-part",
+                0,
+                b"wire",
+                [cadmpeg_core::decode::ArenaClass::Model],
+            )
+            .dropping([Identity::from(colliding.clone())]),
+            Cause::Undecoded,
+            cadmpeg_core::CodecError::malformed("wire part failed"),
+        )
+    })
+    .expect("given up part");
+    fallback.given_up.push(part);
+
+    let merged = crate::test_support::with_service_context(|ctx| {
+        super::merge_standard_with_wire(ctx, standard, fallback)
+    })
+    .expect("merge succeeds");
+    assert_eq!(merged.given_up.len(), 1);
+    let loss_message = &merged.given_up[0].loss().message;
+    assert!(
+        !loss_message.contains(colliding.as_str()),
+        "colliding id leaked into merged given-up part: {loss_message}"
+    );
+    assert!(
+        loss_message.contains("catia:") && loss_message.contains('#'),
+        "expected rewritten id in given-up part loss: {loss_message}"
+    );
+    let _ = renamed;
+}
+
+#[test]
+fn dropped_legacy_run_count_tracks_runs_omitted_from_inventory() {
+    assert_eq!(
+        super::dropped_legacy_run_count(3, 2).expect("one dropped"),
+        1
+    );
+    assert_eq!(
+        super::dropped_legacy_run_count(2, 2).expect("none dropped"),
+        0
+    );
+    assert!(super::dropped_legacy_run_count(1, 2).is_err());
+}
+
+#[test]
+fn three_untransferred_pmi_tolerances_carry_their_count() {
+    let transfer = crate::pmi::geometric_tolerance::Transfer {
+        unresolved_candidates: 3,
+        ..Default::default()
+    };
+    let notes = super::tolerance_losses(&transfer);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].count, Some(3));
+    assert_eq!(
+        notes[0].code.local_code(),
+        "attributes.pmi-tolerance-untransferred"
+    );
+    assert!(notes[0].message.contains('3'));
 }

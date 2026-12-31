@@ -3,6 +3,8 @@
 //! states it: the shape and the size of the cut, and the two bends that meet
 //! at its corner (`docs/formats/sldprt.md` §2, sheet metal).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::sheet_classes::BEND_CLASS;
 use crate::sheet_classes::CORNER_RELIEF_CLASS;
 use std::collections::HashMap;
@@ -12,6 +14,7 @@ use cadmpeg_core::decode::View;
 
 use super::is_class_token;
 use super::lane_objects::{declared, from_object, DECLARATION_PREFIX};
+use crate::carchive::rules::feature::is_version;
 use crate::layout::{
     corner_relief_bend_component as component, corner_relief_round_parameters as round,
     corner_relief_round_parameters_long as round_long, corner_relief_square_parameters as square,
@@ -32,10 +35,6 @@ const ENDS_PER_CORNER: u16 = 2;
 const COUNT_BYTES: usize = 2;
 /// The greatest size, in metres, that a relief states.
 const SIZE_CEILING: f64 = 1.0;
-/// The range of the version number of a component, and the number that
-/// divides each of them (§2.3).
-const VERSIONS: std::ops::RangeInclusive<u32> = 7000..=40000;
-const VERSION_STEP: u32 = 100;
 
 /// The shape and the size, in metres, of a relief's cut.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -123,7 +122,11 @@ fn reading(
 ) -> Reading {
     let counted = |class: &str, count: u16| {
         let end = declared(lane, window.clone(), class)?;
-        let at = end.checked_sub(class.len() + DECLARATION_PREFIX + COUNT_BYTES)?;
+        let header_len = class
+            .len()
+            .checked_add(DECLARATION_PREFIX)?
+            .checked_add(COUNT_BYTES)?;
+        let at = end.checked_sub(header_len)?;
         (window.contains(&at) && View::u16_le_at(&lane.native_payload, at)? == count).then_some(end)
     };
     if counted(CORNER_CLASS, 1).is_none() {
@@ -227,17 +230,21 @@ fn bends(ends: &[u8], by_source: &HashMap<u32, Option<&Feature>>) -> Option<[Str
 /// The bend that the component at `at` names.
 fn bend_at(ends: &[u8], at: usize) -> Option<u32> {
     let zeros = |field: usize, end: usize| {
-        ends.get(at + field..at + end)
+        at.checked_add(field)
+            .zip(at.checked_add(end))
+            .and_then(|(start, stop)| ends.get(start..stop))
             .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
     };
-    let version = View::u32_le_at(ends, at + component::VERSION)?;
-    (View::u16_le_at(ends, at + component::COMPONENT_TAG).is_some_and(is_class_token)
-        && View::u16_le_at(ends, at + component::FORM)? == component::FORM_VALUE
+    let version = View::u32_le_at(ends, at.checked_add(component::VERSION)?)?;
+    (View::u16_le_at(ends, at.checked_add(component::COMPONENT_TAG)?).is_some_and(is_class_token)
+        && View::u16_le_at(ends, at.checked_add(component::FORM)?)? == component::FORM_VALUE
         && zeros(component::ZEROS_FIRST, component::FF_RUN)
         && zeros(component::ZEROS_SECOND, component::VERSION)
-        && VERSIONS.contains(&version)
-        && version % VERSION_STEP == 0)
-        .then(|| View::u32_le_at(ends, at + component::FEATURE))?
+        && is_version(version))
+    .then(|| {
+        at.checked_add(component::FEATURE)
+            .and_then(|pos| View::u32_le_at(ends, pos))
+    })?
 }
 
 #[cfg(test)]

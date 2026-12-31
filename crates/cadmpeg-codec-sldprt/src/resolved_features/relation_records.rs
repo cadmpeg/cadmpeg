@@ -1,5 +1,7 @@
 //! Relation instance records and scalar roles.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::bindings::history_metadata_ids;
 use super::measure;
 use super::parameter_classes::{
@@ -266,7 +268,7 @@ fn relation_measures_its_value(
             .iter()
             .find(|entity| entity.id() == entity_ref && is_finite_point(entity))?
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
     };
     let [first, second] = relation.operands.as_slice() else {
         return false;
@@ -677,12 +679,16 @@ pub(super) fn relation_instances(
             continue;
         }
         tried.insert(scalar.id.clone());
-        if let Some(driving) = lane.scalars.get(position + 1).filter(|driving| {
-            scalar.role == FeatureInputScalarRole::Display
-                && driving.role == FeatureInputScalarRole::Driving
-                && driving.feature_ref == scalar.feature_ref
-                && same_operand_cells(&scalar.operands, &driving.operands)
-        }) {
+        if let Some(driving) = position
+            .checked_add(1)
+            .and_then(|next| lane.scalars.get(next))
+            .filter(|driving| {
+                scalar.role == FeatureInputScalarRole::Display
+                    && driving.role == FeatureInputScalarRole::Driving
+                    && driving.feature_ref == scalar.feature_ref
+                    && same_operand_cells(&scalar.operands, &driving.operands)
+            })
+        {
             tried.insert(driving.id.clone());
         }
     }
@@ -831,7 +837,11 @@ impl<'l> LaneForms<'l, '_> {
                     })
                     .map(|group| group.class_ref);
                 let token_pair = declared_class
-                    .and(lane.scalars.get(scalar_index + 1))
+                    .and_then(|_| {
+                        scalar_index
+                            .checked_add(1)
+                            .and_then(|next| lane.scalars.get(next))
+                    })
                     .filter(|driving| {
                         !candidate_scalars.contains_key(driving.id.as_str())
                             && relation_class_offsets
@@ -862,7 +872,7 @@ impl<'l> LaneForms<'l, '_> {
                     continue;
                 };
                 let same_scope = group.feature_ref == feature_ref
-                    && *last_index + 1 == scalar_index
+                    && last_index.checked_add(1) == Some(scalar_index)
                     && relation_class_offsets
                         .get(
                             relation_class_offsets
@@ -914,7 +924,7 @@ impl<'l> LaneForms<'l, '_> {
             group.feature_ref == feature_ref
                 && (group.family == declaration.family || promote_class)
                 && (group.class_ref == declaration.class_ref || promote_class)
-                && matches!(group.scalars.as_slice(), [(index, _)] if *index + 1 == scalar_index)
+                && matches!(group.scalars.as_slice(), [(index, _)] if index.checked_add(1) == Some(scalar_index))
                 && same_operand_cells(group.operands, &scalar.operands)
         });
             if let Some(group) = append {
@@ -1032,10 +1042,7 @@ pub(super) fn bind_circle_dimension_centers(
     for scalar in &lane.scalars {
         scalars.insert(scalar.id.as_str(), scalar);
     }
-    let mut names = HashMap::new();
-    for name in &lane.names {
-        names.insert(name.id.as_str(), name.value.as_str());
-    }
+    let names = super::scalars::name_values(lane);
     for relation in relations.iter_mut().filter(|relation| {
         relation.family == FeatureInputRelationFamily::CircleDiameter
             && relation.operands.len() == 1
@@ -1070,8 +1077,10 @@ pub(super) fn bind_circle_dimension_centers(
                             && candidate.entity_index == first.entity_index)
             })
             .collect::<Vec<_>>();
-        if candidates.first().map(|candidate| candidate.0) != Some(display_index + 1)
-            || candidates.windows(2).any(|pair| pair[1].0 != pair[0].0 + 1)
+        if candidates.first().map(|candidate| candidate.0) != display_index.checked_add(1)
+            || candidates
+                .windows(2)
+                .any(|pair| pair[0].0.checked_add(1) != Some(pair[1].0))
         {
             continue;
         }
@@ -1153,10 +1162,7 @@ impl<'a> CircleHandleDrivers<'a> {
     pub(super) fn new(lane: &'a FeatureInputLane) -> Self {
         let mut sorted = lane.scalars.iter().collect::<Vec<_>>();
         sorted.sort_unstable_by_key(|left| left.offset);
-        let mut names = HashMap::new();
-        for name in &lane.names {
-            names.insert(name.id.as_str(), name.value.as_str());
-        }
+        let names = super::scalars::name_values(lane);
         let mut scalars = HashMap::new();
         for scalar in &sorted {
             scalars.entry(scalar.id.as_str()).or_insert(*scalar);
@@ -1246,10 +1252,7 @@ pub(super) fn bind_detached_relation_drivers(
     for scalar in &lane.scalars {
         scalars.insert(scalar.id.as_str(), scalar);
     }
-    let mut names = HashMap::new();
-    for name in &lane.names {
-        names.insert(name.id.as_str(), name.value.as_str());
-    }
+    let names = super::scalars::name_values(lane);
     let mut claimed = HashSet::new();
     for id in relations
         .iter()
@@ -1486,9 +1489,7 @@ impl<'a> RelationOperandIndex<'a> {
             }
         }
         for entities in feature_entities.values_mut() {
-            entities.sort_unstable_by(|left, right| {
-                (left.offset(), left.ordinal()).cmp(&(right.offset(), right.ordinal()))
-            });
+            super::endpoints::sort_markers_by_position(entities);
         }
         Self {
             scalar_values,
@@ -1824,25 +1825,28 @@ fn bind_relation_geometry(
     }
 }
 
+fn slice_at(payload: &[u8], base: usize, start: usize, end: usize) -> Option<&[u8]> {
+    payload.get(base.checked_add(start)?..base.checked_add(end)?)
+}
+
 pub(super) fn scalar_role(payload: &[u8], trailer_offset: usize) -> FeatureInputScalarRole {
     let shifted_layout = shifted_value_only_scalar_trailer(payload, trailer_offset);
-    let fixed_layout = payload.get(trailer_offset..trailer_offset + 3) == Some(&[0, 0, 0])
-        && payload
-            .get(trailer_offset + 7..trailer_offset + 21)
+    let fixed_layout = slice_at(payload, trailer_offset, 0, 3) == Some(&[0, 0, 0])
+        && slice_at(payload, trailer_offset, 7, 21)
             .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
-        && payload.get(trailer_offset + 24..trailer_offset + 29) == Some(&[0, 0, 0, 2, 0]);
+        && slice_at(payload, trailer_offset, 24, 29) == Some(&[0, 0, 0, 2, 0]);
     let role_offset = if shifted_layout {
-        trailer_offset + shifted_trailer::ROLE
+        trailer_offset.checked_add(shifted_trailer::ROLE)
     } else if compact_scalar_layout(payload, trailer_offset) {
-        trailer_offset + 27
+        trailer_offset.checked_add(27)
     } else if fixed_layout {
-        trailer_offset + 29
+        trailer_offset.checked_add(29)
     } else if legacy_scalar_layout(payload, trailer_offset) {
-        trailer_offset + 30
+        trailer_offset.checked_add(30)
     } else {
         return FeatureInputScalarRole::Native;
     };
-    match payload.get(role_offset) {
+    match role_offset.and_then(|offset| payload.get(offset)) {
         Some(0) => FeatureInputScalarRole::Driving,
         Some(1) => FeatureInputScalarRole::Display,
         _ => FeatureInputScalarRole::Native,
@@ -1850,58 +1854,62 @@ pub(super) fn scalar_role(payload: &[u8], trailer_offset: usize) -> FeatureInput
 }
 
 pub(super) fn shifted_value_only_scalar_trailer(payload: &[u8], trailer_offset: usize) -> bool {
-    payload.get(
-        trailer_offset + shifted_trailer::ZERO_PREFIX..trailer_offset + shifted_trailer::OBJECT_ID,
+    slice_at(
+        payload,
+        trailer_offset,
+        shifted_trailer::ZERO_PREFIX,
+        shifted_trailer::OBJECT_ID,
     ) == Some(&[0, 0, 0])
-        && payload
-            .get(
-                trailer_offset + shifted_trailer::ZERO_OBJECT_TAIL
-                    ..trailer_offset + shifted_trailer::LAYOUT_MARKER,
-            )
-            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
-        && payload.get(
-            trailer_offset + shifted_trailer::LAYOUT_MARKER..trailer_offset + shifted_trailer::ROLE,
+        && slice_at(
+            payload,
+            trailer_offset,
+            shifted_trailer::ZERO_OBJECT_TAIL,
+            shifted_trailer::LAYOUT_MARKER,
+        )
+        .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && slice_at(
+            payload,
+            trailer_offset,
+            shifted_trailer::LAYOUT_MARKER,
+            shifted_trailer::ROLE,
         ) == Some(&[1, 0, 0, 0, 2, 0])
-        && payload
-            .get(trailer_offset + shifted_trailer::ROLE)
+        && trailer_offset
+            .checked_add(shifted_trailer::ROLE)
+            .and_then(|offset| payload.get(offset))
             .is_some_and(|role| *role <= 1)
-        && payload
-            .get(trailer_offset + shifted_trailer::ZERO_TAIL..trailer_offset + shifted_trailer::LEN)
-            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && slice_at(
+            payload,
+            trailer_offset,
+            shifted_trailer::ZERO_TAIL,
+            shifted_trailer::LEN,
+        )
+        .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
 }
 
 fn shifted_value_only_scalar_layout(payload: &[u8], trailer_offset: usize) -> bool {
     shifted_value_only_scalar_trailer(payload, trailer_offset)
-        && payload
-            .get(trailer_offset + 35..trailer_offset + 47)
-            .is_some_and(|cell| {
-                cell[0..2] != [0, 0]
-                    && cell[0..2] != [0xff, 0xff]
-                    && cell[4..8] == [0xff; 4]
-                    && cell[8..12] == [0; 4]
-            })
+        && slice_at(payload, trailer_offset, 35, 47).is_some_and(|cell| {
+            cell[0..2] != [0, 0]
+                && cell[0..2] != [0xff, 0xff]
+                && cell[4..8] == [0xff; 4]
+                && cell[8..12] == [0; 4]
+        })
 }
 
 pub(super) fn compact_scalar_layout(payload: &[u8], trailer_offset: usize) -> bool {
     !shifted_value_only_scalar_layout(payload, trailer_offset)
-        && payload.get(trailer_offset..trailer_offset + 3) == Some(&[0, 0, 0])
-        && payload
-            .get(trailer_offset + 7..trailer_offset + 21)
-            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
-        && payload.get(trailer_offset + 21..trailer_offset + 27) == Some(&[1, 0, 0, 0, 2, 0])
-        && payload
-            .get(trailer_offset + 28..trailer_offset + 35)
-            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
-        && payload.get(trailer_offset + 39..trailer_offset + 43) == Some(&[0xff; 4])
-        && payload.get(trailer_offset + 47..trailer_offset + 51) == Some(&[0xff; 4])
+        && slice_at(payload, trailer_offset, 0, 3) == Some(&[0, 0, 0])
+        && slice_at(payload, trailer_offset, 7, 21) == Some(&[0; 14])
+        && slice_at(payload, trailer_offset, 21, 27) == Some(&[1, 0, 0, 0, 2, 0])
+        && slice_at(payload, trailer_offset, 28, 35) == Some(&[0; 7])
+        && slice_at(payload, trailer_offset, 39, 43) == Some(&[0xff; 4])
+        && slice_at(payload, trailer_offset, 47, 51) == Some(&[0xff; 4])
 }
 
 pub(super) fn legacy_scalar_layout(payload: &[u8], trailer_offset: usize) -> bool {
-    payload.get(trailer_offset..trailer_offset + 3) == Some(&[0, 0, 0])
-        && payload
-            .get(trailer_offset + 7..trailer_offset + 24)
-            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
-        && payload.get(trailer_offset + 24..trailer_offset + 30) == Some(&[0x0f, 0, 0, 0, 2, 0])
+    slice_at(payload, trailer_offset, 0, 3) == Some(&[0, 0, 0])
+        && slice_at(payload, trailer_offset, 7, 24) == Some(&[0; 17])
+        && slice_at(payload, trailer_offset, 24, 30) == Some(&[0x0f, 0, 0, 0, 2, 0])
 }
 
 #[cfg(test)]

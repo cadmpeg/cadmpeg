@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded spline fits of evaluated CATIA surface charts.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_ir::eval::jet_section::RollingBallJetSection;
@@ -9,7 +11,7 @@ use cadmpeg_ir::geometry::nurbs::bezier::cubic_through;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::super::bezier::{quintic_poles, segment_knots, BezierPatch};
 use super::interval_parameter as parameter;
@@ -37,7 +39,7 @@ pub(super) fn offset_point(
     v: f64,
 ) -> Option<Point3> {
     let partials =
-        eval::nurbs_surface_partials(EvaluationAdmission::Standard, surface, u, v).ok()?;
+        eval::nurbs_surface_partials(EvaluationAdmission::Standard, surface, u, v, None).ok()?;
     let normal =
         UnitVector3::normalized_by_largest_component(partials.du.get().cross(partials.dv.get()))?;
     Some(partials.point.get().translated(*normal.as_raw(), distance))
@@ -101,7 +103,18 @@ fn first_points(breaks: &[f64], spans: usize) -> Option<Vec<f64>> {
     let [lo, inner @ .., hi] = breaks else {
         return None;
     };
-    let step = inner.len().div_ceil(spans).max(1);
+    if spans == 0 {
+        return None;
+    }
+    let step = if inner.is_empty() {
+        1
+    } else {
+        inner
+            .len()
+            .checked_sub(1)?
+            .checked_div(spans)?
+            .checked_add(1)?
+    };
     let mut points = vec![*lo];
     points.extend(inner.iter().step_by(step));
     points.push(*hi);
@@ -136,7 +149,7 @@ fn refined(points: &[f64], breaks: &[f64], splits: &BTreeSet<usize>) -> Option<V
 }
 
 fn spline_axis(points: &[f64], degree: usize) -> Option<NurbsSurfaceAxis> {
-    let knots = segment_knots(points, degree);
+    let knots = segment_knots(points, degree)?;
     Some(NurbsSurfaceAxis::new(
         u32::try_from(degree).ok()?,
         knots,
@@ -293,11 +306,12 @@ fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, V
     if degree == 0 || !(lo..=hi).contains(&t) || lo >= hi {
         return None;
     }
-    let mut span = degree
-        + knots
-            .get(degree + 1..count)?
-            .partition_point(|&knot| knot <= t);
-    while knots[span] >= knots[span + 1] {
+    let mut span = degree.checked_add(
+        knots
+            .get(degree.checked_add(1)?..count)?
+            .partition_point(|&knot| knot <= t),
+    )?;
+    while *knots.get(span)? >= *knots.get(span.checked_add(1)?)? {
         span = span.checked_sub(1).filter(|&span| span >= degree)?;
     }
     let scale = f64::from(u32::try_from(degree).ok()?);
@@ -305,7 +319,9 @@ fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, V
     for level in 1..=degree {
         let [mut carried, mut slope] = [0.0; 2];
         for (index, spline) in splines.iter_mut().enumerate() {
-            let (left, right) = (knots[span + 1 + index - level], knots[span + 1 + index]);
+            let right_index = span.checked_add(1)?.checked_add(index)?;
+            let left_index = right_index.checked_sub(level)?;
+            let (left, right) = (*knots.get(left_index)?, *knots.get(right_index)?);
             let share = spline[0] / (right - left);
             *spline = [(right - t).mul_add(share, carried), slope - scale * share];
             carried = (t - left) * share;
@@ -313,7 +329,7 @@ fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, V
         }
         splines.push([carried, slope]);
     }
-    Some((span - degree, splines))
+    Some((span.checked_sub(degree)?, splines))
 }
 
 pub(in crate::families::freeform) fn rolling(
@@ -372,7 +388,7 @@ fn rolling_sections(
                 section
                     .point(v)
                     .ok()
-                    .map(cadmpeg_ir::units::FinitePoint3::get)
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get)
             }
         })
     };
@@ -482,7 +498,7 @@ fn fit<const V: usize, R: Fn(f64) -> Option<Point3>>(
         if u_splits.is_empty() && v_splits.is_empty() {
             return NurbsSurface::new(
                 spline_axis(&u_points, U_DEGREE)?,
-                spline_axis(&v_points, V - 1)?,
+                spline_axis(&v_points, V.checked_sub(1)?)?,
                 NurbsPoleGrid::Polynomial { rows },
                 false,
             )
@@ -505,7 +521,7 @@ mod tests {
         use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
         use cadmpeg_ir::math::Point3;
         use cadmpeg_ir::scalar::FiniteReal;
-        use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+        use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
         let finite = |value| FiniteReal::new(value).expect("finite");
         let point = |x, y, z| FinitePoint3::new(Point3::new(x, y, z)).expect("finite");
@@ -633,7 +649,7 @@ mod tests {
             offset(&source, 1.0, [[one_ulp_below, 40.0], [0.0, 1.0]]).expect("sliver is snapped");
         let expected = offset_point(&source, 1.0, 39.5, 0.5).expect("offset midpoint");
         let actual =
-            eval::nurbs_surface_partials(EvaluationAdmission::Standard, &fitted, 39.5, 0.5)
+            eval::nurbs_surface_partials(EvaluationAdmission::Standard, &fitted, 39.5, 0.5, None)
                 .expect("evaluated fitted surface")
                 .point
                 .get();

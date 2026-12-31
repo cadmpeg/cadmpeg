@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -147,9 +148,14 @@ fn read_construction(
     }
     let context_placement = read_placement(prefix, origin, &mut at)?;
     let guid_at = at;
-    let (guid, guid_end) =
-        cadmpeg_f3d_native::bytes::lp_utf16_bounded(prefix, guid_at + guid_trailer::GUID, 36..=36)
-            .ok_or(ReadError::Form)?;
+    let (guid, guid_end) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(
+        prefix,
+        guid_at
+            .checked_add(guid_trailer::GUID)
+            .ok_or(ReadError::Form)?,
+        36..=36,
+    )
+    .ok_or(ReadError::Form)?;
     ctx.retain_bytes(u64_from_index(guid.len()), "F3D derived trailer GUID")?;
     let trailer_guid = DesignRelaxedGuidText::try_from(guid).map_err(|_| ReadError::Form)?;
     if guid_at.checked_add(guid_trailer::LEN) != Some(prefix.len())
@@ -213,6 +219,7 @@ fn read_construction(
         context_placement,
         trailer_guid,
         sources,
+        component_mirror: None,
     })
 }
 
@@ -232,10 +239,7 @@ fn members<T: Clone>(
 }
 
 fn take<'a>(bytes: &'a [u8], at: &mut usize, count: usize) -> ReadResult<&'a [u8]> {
-    let end = at.checked_add(count).ok_or(ReadError::Form)?;
-    let value = bytes.get(*at..end).ok_or(ReadError::Form)?;
-    *at = end;
-    Ok(value)
+    cadmpeg_core::bytes::take_at(bytes, at, count).ok_or(ReadError::Form)
 }
 
 fn read_count(bytes: &[u8], at: &mut usize, minimum: usize) -> ReadResult<usize> {
@@ -316,9 +320,7 @@ fn read_relation(
     record_index: u32,
     occurrences: &[DesignComponentOccurrence],
 ) -> ReadResult<Option<DesignDerivedInstanceRelation>> {
-    let owned = |step: &OccurrenceStepView<'_>| {
-        step.is_settled() && step.is_of(scope.record_index, SCOPE_TYPE_GUID)
-    };
+    let owned = |step: &OccurrenceStepView<'_>| step.is_of(scope.record_index, SCOPE_TYPE_GUID);
     let Some(found) = sole(relations(bytes, records, record_index, bytes.len(), owned)) else {
         return Ok(None);
     };
@@ -365,6 +367,7 @@ fn read_relation(
 pub(in crate::design::decode) struct OccurrenceStep {
     pub(in crate::design::decode) relation: DesignDerivedInstanceRelation,
     pub(in crate::design::decode) member_byte: bool,
+    /// The no-result flag and the rolled-back flag of the item.
     pub(in crate::design::decode) flags: [bool; 2],
 }
 
@@ -391,7 +394,7 @@ pub(in crate::design::decode) struct OccurrenceStepView<'a> {
 }
 
 /// The readings of `frame` as an occurrence relation, without and with the
-/// member byte.
+/// member byte. The item can be suppressed or rolled back.
 fn step_views(frame: &[u8]) -> impl Iterator<Item = OccurrenceStepView<'_>> {
     [false, true].into_iter().filter_map(|member_byte| {
         if frame.get(header_layout::LEN..prefix_layout::REFERENCE_MARKER)? != [0; 10] {

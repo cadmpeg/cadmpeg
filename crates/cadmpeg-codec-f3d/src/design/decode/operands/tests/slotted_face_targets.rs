@@ -30,22 +30,24 @@ fn two_target_extrude(operation: DesignExtrudeOperation, reversed: bool) -> Desi
         slot.get_or_insert_with(Default::default).extrude_prologue =
             Some(DesignExtrudePrologue::ReferenceAware {
                 reference: None,
-                operation,
-                operation_offset: 28,
-                direction_face_extend_values: [2, 0],
-                side_extent_discriminators: [2, 2],
-                side_extent_discriminator_offsets: [117, 140],
+                common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+                    operation,
+                    operation_offset: 28,
+                    direction_face_extend_values: [2, 0],
+                    side_extent_discriminators: [2, 2],
+                    side_extent_discriminator_offsets: [117, 140],
+                    direction_face_extend_offsets: [32, 36],
+                    direction_reversed: reversed,
+                    direction_reversed_offset: 40,
+                    solid_operation: true,
+                    solid_operation_offset: 41,
+                    start: DesignExtrudeStart::ProfilePlane,
+                    start_offset: 42,
+                },
                 first_side_target_ordinal: None,
                 distance_tail: None,
                 opaque_distance_word: None,
                 extent: DesignExtrudeExtent::TwoSidedToTargetsOptionZero,
-                direction_face_extend_offsets: [32, 36],
-                direction_reversed: reversed,
-                direction_reversed_offset: 40,
-                solid_operation: true,
-                solid_operation_offset: 41,
-                start: DesignExtrudeStart::ProfilePlane,
-                start_offset: 42,
             });
     }
     scope

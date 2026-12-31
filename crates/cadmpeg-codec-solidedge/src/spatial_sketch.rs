@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 3D sketches (`JMSketch3DFeatureRecompute`) and curves by table
 //! (`JMCurveByTableFeatureAssocFunc`) (`docs/formats/solidedge.md` §12.1).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -20,8 +21,8 @@ use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use crate::counted_rows;
 use crate::extents::slot;
@@ -127,7 +128,7 @@ fn read_sketch_3d(
     };
     ctx.charge_entities(1, "project Solid Edge spatial sketch")?;
     ctx.charge_entities(
-        u64_from_index(ids.len() / 4),
+        u64_from_index(ids.chunks_exact(4).len()),
         "project Solid Edge spatial sketch members",
     )?;
     let sketch_id = spatial_sketch_id(sketch_obj_id);
@@ -137,23 +138,22 @@ fn read_sketch_3d(
         let Some(member_id) = View::u32_le_at(id, 0) else {
             return Ok(Err("a 3D sketch member identifier is missing".to_owned()));
         };
-        let Some((member, member_class)) =
-            named(cluster, types, member_id, "3D sketch member").ok()
-        else {
-            unread += 1;
+        let curve = named(cluster, types, member_id, "3D sketch member")
+            .ok()
+            .filter(|(_, member_class)| *member_class == LINE_CLASS)
+            .and_then(|(member, _)| read_line(&member));
+        if let Some(curve) = curve {
+            entities.push(SketchEntity::<Spatial>::new(
+                spatial_entity_id(member_id),
+                sketch_id.clone(),
+                EntityDefinition::Free(curve),
+            ));
             continue;
-        };
-        if member_class == LINE_CLASS {
-            if let Some(curve) = read_line(&member) {
-                entities.push(SketchEntity::<Spatial>::new(
-                    spatial_entity_id(member_id),
-                    sketch_id.clone(),
-                    EntityDefinition::Free(curve),
-                ));
-                continue;
-            }
         }
-        unread += 1;
+        let Some(next) = unread.checked_add(1) else {
+            return Ok(Err("the unread 3D sketch member count overflows".to_owned()));
+        };
+        unread = next;
     }
     let sketch = SpatialSketch::new(
         sketch_id,
@@ -193,13 +193,13 @@ fn read_curve_by_table(
     }
     let Some((rows, _)) =
         crate::counted_rows(set_obj.bytes, point_set::COUNT, POINT_SET_POINTS, POINT_LEN)
-            .filter(|(rows, _)| rows.len() >= 2 * POINT_LEN)
+            .filter(|(rows, _)| rows.chunks_exact(POINT_LEN).len() >= 2)
     else {
         return Ok(Err(
             "the point set does not hold a valid point list".to_owned()
         ));
     };
-    let count = rows.len() / POINT_LEN;
+    let count = rows.chunks_exact(POINT_LEN).len();
     ctx.charge_entities(
         u64_from_index(count),
         "project Solid Edge curve-by-table points",
@@ -215,15 +215,9 @@ fn read_curve_by_table(
             pt.z * MM_PER_M,
         ));
     }
-    let closed = if count >= 4 {
-        let first = raw_points[0];
-        let last = raw_points[count - 1];
-        let dx = last.x - first.x;
-        let dy = last.y - first.y;
-        let dz = last.z - first.z;
-        (dx * dx + dy * dy + dz * dz).sqrt() <= EPS_CLOSED_MM
-    } else {
-        false
+    let closed = match (raw_points.first(), raw_points.last()) {
+        (Some(first), Some(last)) if count >= 4 => first.distance(*last) <= EPS_CLOSED_MM,
+        _ => false,
     };
     if closed {
         raw_points.pop();

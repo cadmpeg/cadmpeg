@@ -76,3 +76,111 @@ fn numerical_followup_slot_requires_one_tangent_radius() {
         }
     }
 }
+
+#[test]
+fn round_constant_radius_keeps_stated_dimension_when_cylinder_disagrees() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.surfaces.rows.push(crate::test_support::surface_row(
+        1,
+        crate::surface::SurfaceKind::Cylinder,
+        50,
+        0,
+    ));
+    scan.features
+        .legacy_rounds
+        .push(crate::legacy_feature::LegacyRoundFeature {
+            feature_id: 50,
+            radius: crate::feature::dimensions::RoundDimensionRadius::Constant(
+                cadmpeg_ir::scalar::PositiveReal::new(2.0).expect("radius"),
+            ),
+            edge_ids: None,
+            offset: 0,
+        });
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let surface = crate::test_support::model_surface(
+        1,
+        crate::test_support::cylinder_geometry(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            3.0,
+        ),
+    );
+    ir.geometry.surfaces.push(surface);
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let radius = crate::decode::with_service_context(|ctx| {
+        super::round_constant_radius(ctx, &scan, &ir, &carriers, 50)
+    })
+    .expect("round radius");
+    let second = crate::decode::with_service_context(|ctx| {
+        super::round_constant_radius(ctx, &scan, &ir, &carriers, 50)
+    })
+    .expect("second round radius call");
+    assert_eq!(radius, Some(2.0));
+    assert_eq!(second, Some(2.0));
+    let losses = carriers.take_losses();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::CreoLossCode::FeatureRoundRadiusAssumed.kind()
+    );
+}
+
+#[test]
+fn round_constant_radius_keeps_direct_radius_when_placed_cylinder_disagrees() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.surfaces.rows.push(crate::test_support::surface_row(
+        1,
+        crate::surface::SurfaceKind::Cylinder,
+        51,
+        0,
+    ));
+    let params = crate::surface::SurfaceParameterRecord {
+        surface_id: 1,
+        body: vec![0x53, 0, 0, 0, 0, 0, 0],
+        scalar_tokens: vec![crate::surface::SurfaceParameterScalar {
+            value: Some(2.0),
+            raw: cadmpeg_ir::native::bytes::NativeBytes::from(vec![0x53, 0, 0, 0, 0, 0, 0]),
+            offset: 0,
+        }],
+        opaque_spans: Vec::new(),
+        scalar_frames: Vec::new(),
+        carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
+            crate::surface::SurfaceKind::Cylinder,
+        ),
+        boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
+        offset: 0,
+        type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
+        body_offset: 0,
+    };
+    scan.surfaces.parameters.push(params);
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    ir.geometry
+        .surfaces
+        .push(crate::test_support::model_surface(
+            1,
+            crate::test_support::cylinder_geometry(
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                3.0,
+            ),
+        ));
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let radius = crate::decode::with_service_context(|ctx| {
+        super::round_constant_radius(ctx, &scan, &ir, &carriers, 51)
+    })
+    .expect("round radius");
+    let second = crate::decode::with_service_context(|ctx| {
+        super::round_constant_radius(ctx, &scan, &ir, &carriers, 51)
+    })
+    .expect("second round radius call");
+    assert_eq!(radius, Some(2.0));
+    assert_eq!(second, Some(2.0));
+    let losses = carriers.take_losses();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::CreoLossCode::FeatureRoundRadiusAssumed.kind()
+    );
+}

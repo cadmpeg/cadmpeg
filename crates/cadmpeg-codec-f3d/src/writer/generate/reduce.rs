@@ -18,6 +18,8 @@
 //! records it names and each record that needs them, then the next part of
 //! the design scope's form, then the design scope.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -25,14 +27,15 @@ use std::rc::Rc;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::{
-    leave_out, output_empty, partial_topology_omitted, record_invalid, MissingStateForm,
-    NativeDisposition, NativeDispositions,
+    leave_out, output_empty, partial_topology_omitted, record_invalid, sorted_unique_ids,
+    MissingStateForm, NativeDisposition, NativeDispositions,
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::closure;
 use cadmpeg_ir::geometry::{
@@ -44,17 +47,17 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::body_reach::BodyIndex;
 use cadmpeg_ir::queries::carrier_use::reach_bodies;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::string_values::{string_values, strings_in};
-use cadmpeg_ir::topology::body_reach::BodyIndex;
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::{
     BodyKind, Color, EdgeCarrier, EdgeEnds, FaceLoops, LoopBoundary, Point, ShellMember, Vertex,
 };
 use cadmpeg_ir::units::binding_allowance;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_lower::curve_fits::{with_fitted_curves, FittedCurves};
 use cadmpeg_lower::edge_ranges::{unstated_edge_ranges, vertex_positions};
 use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
@@ -324,7 +327,7 @@ enum SketchShapes<'a> {
     Undecided,
     Omitted {
         before: Box<Reduction<'a>>,
-        sketches: BTreeSet<String>,
+        shapes: Vec<(String, String)>,
     },
     Written,
 }
@@ -502,7 +505,7 @@ impl<'a> Reduction<'a> {
         self.drop_past_tags();
         self.drop_rolled_back_native_design();
         self.write_sketches_beside_empty_native();
-        self.drop_native_design_beside_neutral_timeline();
+        self.drop_native_design_beside_neutral_timeline()?;
         self.drop_unwritable_asm_histories();
         if !self.writes_design() && !self.writes_neutral_design() {
             let dropped = self.remove_native_arenas(|arena| arena == "design_configurations");
@@ -525,8 +528,9 @@ impl<'a> Reduction<'a> {
         self.write_attributes_in_their_native_form();
         self.fit_edge_curves()?;
         self.reduce_procedural_carriers()?;
+        self.fit_cacheless_curves();
         self.open_shells_over_unwritable_carriers()?;
-        self.drop_unwritable_pcurves();
+        self.write_pcurves()?;
         self.allocate_appearance_guids();
         self.drop_unwritable_appearances();
         self.separate_shared_appearance_guids();
@@ -544,7 +548,7 @@ impl<'a> Reduction<'a> {
             culprit,
             native,
         } = failure;
-        if matches!(error, CodecError::ResourceLimit(_)) {
+        if error.is_fatal() {
             return Err(error);
         }
         if native.is_some_and(|unwritable| self.drop_unwritable(&unwritable)) {
@@ -558,7 +562,7 @@ impl<'a> Reduction<'a> {
                     Some(culprit) => self.drop_records(&reason, &culprit)?,
                     None => false,
                 };
-                named || self.drop_design_part(&reason) || self.drop_neutral_design(&reason)
+                named || self.drop_design_part(&reason)? || self.drop_neutral_design(&reason)
             }
             Stage::Brep => {
                 self.drop_unwritable_bodies(&reason, Stage::Brep, &writes_alone)?
@@ -995,48 +999,56 @@ impl<'a> Reduction<'a> {
         if !matches!(self.sketch_shapes, SketchShapes::Undecided) || !self.writes_neutral_design() {
             return Ok(());
         }
-        let (shapes, sketches): (Vec<_>, BTreeSet<_>) =
-            stored_sketch_shapes(&self.ir, &self.fallback)
-                .into_iter()
-                .unzip();
+        let shapes = stored_sketch_shapes(&self.ir, &self.fallback);
+        if shapes.is_empty() || shapes.len() == self.ir.geometry.bodies.len() {
+            return Ok(());
+        }
+        self.omit_sketch_shapes(shapes)
+    }
+
+    /// Leave out the bodies of `shapes`, pairs of a body and its sketch, and
+    /// keep the state before for [`Self::restore_sketch_shapes`].
+    fn omit_sketch_shapes(&mut self, shapes: Vec<(String, String)>) -> Result<(), CodecError> {
+        let omitted = shapes
+            .iter()
+            .map(|(body, _)| body.clone())
+            .collect::<Vec<_>>();
+        let omitted_ids = omitted.iter().map(String::as_str).collect::<HashSet<_>>();
         let bodies = self
             .ir
             .geometry
             .bodies
             .iter()
             .map(|body| body.id.to_string())
+            .filter(|body| !omitted_ids.contains(body.as_str()))
             .collect::<Vec<_>>();
-        if shapes.is_empty() || shapes.len() == bodies.len() {
-            return Ok(());
-        }
         self.sketch_shapes = SketchShapes::Omitted {
             before: Box::new(self.clone()),
-            sketches,
+            shapes,
         };
-        let kept = bodies
-            .iter()
-            .filter(|body| !shapes.contains(body))
-            .map(String::as_str)
-            .collect();
         self.retain_reporting_bodies(
-            &kept,
-            &shapes,
+            &bodies.iter().map(String::as_str).collect(),
+            &omitted,
             "it is the stored shape of a sketch, and the Sketch item holds its curves",
         )
     }
 
     fn restore_sketch_shapes(&mut self) -> Result<(), CodecError> {
-        let SketchShapes::Omitted { sketches, .. } = &self.sketch_shapes else {
+        let SketchShapes::Omitted { shapes, .. } = &self.sketch_shapes else {
             return Ok(());
         };
-        if self.writes_neutral_design() {
+        let still_omitted = if self.writes_neutral_design() {
             let written = super::design::written_sketch_records(&self.ir, &self.fallback);
-            if sketches
+            shapes
                 .iter()
-                .all(|sketch| written.contains(sketch.as_str()))
-            {
-                return Ok(());
-            }
+                .filter(|(_, sketch)| written.contains(sketch.as_str()))
+                .cloned()
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        if still_omitted.len() == shapes.len() {
+            return Ok(());
         }
         if let SketchShapes::Omitted { before, .. } =
             std::mem::replace(&mut self.sketch_shapes, SketchShapes::Written)
@@ -1045,6 +1057,9 @@ impl<'a> Reduction<'a> {
                 sketch_shapes: SketchShapes::Written,
                 ..*before
             };
+        }
+        if !still_omitted.is_empty() {
+            self.omit_sketch_shapes(still_omitted)?;
         }
         self.prepare()
     }
@@ -1183,27 +1198,43 @@ impl<'a> Reduction<'a> {
             return;
         }
         let geometry = &mut self.ir.to_mut().geometry;
+        let curve_positions = geometry
+            .curves
+            .iter()
+            .enumerate()
+            .map(|(index, curve)| (curve.id.clone(), index))
+            .collect::<HashMap<_, _>>();
+        let mut constructions = HashSet::new();
+        let mut messages = Vec::new();
         for subset in unlowered {
-            let Some(curve) = geometry
-                .curves
-                .iter_mut()
-                .find(|curve| curve.id == subset.curve)
-            else {
+            let Some(&position) = curve_positions.get(&subset.curve) else {
                 continue;
             };
+            let curve = &mut geometry.curves[position];
             let Some(solved) = curve.geometry.solved_cache().cloned() else {
                 continue;
             };
             curve.geometry = CurveGeometry::Solved(solved);
-            geometry
-                .procedural_curves
-                .retain(|row| row.id != subset.construction);
-            self.losses
-                .push(F3dLossCode::WriterProceduralReduced.note(format!(
+            constructions.insert(subset.construction.clone());
+            messages.push(format!(
                 "procedural construction {} was reduced to the solved geometry of carrier {}: {}",
                 subset.construction, subset.curve, subset.error
-            )));
+            ));
         }
+        if !constructions.is_empty() {
+            geometry
+                .procedural_curves
+                .retain(|row| !constructions.contains(&row.id));
+            self.charge_procedural_reduced(messages);
+        }
+    }
+
+    fn charge_procedural_reduced(&mut self, messages: impl IntoIterator<Item = String>) {
+        self.losses.extend(
+            messages
+                .into_iter()
+                .map(|message| F3dLossCode::WriterProceduralReduced.note(message)),
+        );
     }
 
     fn fit_edge_curves(&mut self) -> Result<(), CodecError> {
@@ -1292,8 +1323,9 @@ impl<'a> Reduction<'a> {
             geometry
                 .procedural_curves
                 .retain(|row| !constructions.contains(row.id.as_str()));
-            for reduction in reductions {
-                let message = match &reduction.carrier {
+            let messages = reductions
+                .into_iter()
+                .map(|reduction| match &reduction.carrier {
                     Carrier::None => format!(
                         "procedural construction {} was not written: {}",
                         reduction.construction, reduction.reason
@@ -1302,10 +1334,77 @@ impl<'a> Reduction<'a> {
                         "procedural construction {} was reduced to the solved geometry of carrier {id}: {}",
                         reduction.construction, reduction.reason
                     ),
-                };
-                self.losses
-                    .push(F3dLossCode::WriterProceduralReduced.note(message));
+                })
+                .collect::<Vec<_>>();
+            self.charge_procedural_reduced(messages);
+        }
+    }
+
+    fn fit_cacheless_curves(&mut self) {
+        let model = Carriers::new(&self.ir.geometry);
+        let ranges = super::smbh::edge_curve_ranges(&self.ir.geometry);
+        let candidates = self
+            .ir
+            .geometry
+            .curves
+            .iter()
+            .filter(|curve| {
+                matches!(
+                    curve.geometry,
+                    CurveGeometry::Procedural { cache: None, .. }
+                ) && matches!(
+                    super::smbh::curve_has_no_form(&model, curve, ranges.get(&curve.id).copied()),
+                    Ok(true)
+                )
+            })
+            .map(|curve| curve.id.clone())
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            return;
+        }
+        let mut approx = cadmpeg_ir::eval::approximation::Approximator::new(&self.ir, self.ctx);
+        let mut fitted = Vec::new();
+        for id in candidates {
+            if let Some(solved) = approx
+                .exact_intersection(id.as_str())
+                .or_else(|| approx.curve(id.as_str()))
+            {
+                fitted.push((id, solved));
             }
+        }
+        if fitted.is_empty() {
+            return;
+        }
+        let geometry = &mut self.ir.to_mut().geometry;
+        let curve_positions = geometry
+            .curves
+            .iter()
+            .enumerate()
+            .map(|(index, curve)| (curve.id.clone(), index))
+            .collect::<HashMap<_, _>>();
+        let mut constructions = HashSet::new();
+        let mut messages = Vec::new();
+        for (curve_id, solved) in fitted {
+            let Some(&position) = curve_positions.get(&curve_id) else {
+                continue;
+            };
+            let CurveGeometry::Procedural { construction, .. } =
+                &geometry.curves[position].geometry
+            else {
+                continue;
+            };
+            let construction_id = construction.clone();
+            geometry.curves[position].geometry = CurveGeometry::Solved(solved);
+            constructions.insert(construction_id.clone());
+            messages.push(format!(
+                "cacheless procedural curve {curve_id} ({construction_id}) was fitted as a spline carrier"
+            ));
+        }
+        if !constructions.is_empty() {
+            geometry
+                .procedural_curves
+                .retain(|row| !constructions.contains(&row.id));
+            self.charge_procedural_reduced(messages);
         }
     }
 
@@ -1358,10 +1457,69 @@ impl<'a> Reduction<'a> {
         Ok(())
     }
 
-    fn drop_unwritable_pcurves(&mut self) {
-        let unwritable = super::smbh::unwritable_pcurves(&self.ir.geometry);
+    fn write_pcurves(&mut self) -> Result<(), CodecError> {
+        if self.ir.geometry.pcurves.is_empty() {
+            return Ok(());
+        }
+        let native = self
+            .ir
+            .native
+            .own(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec))
+            .and_then(|namespace| {
+                cadmpeg_f3d_native::native::F3dNative::load_inner(self.ctx, namespace).ok()
+            });
+        self.separate_pcurve_uses(native.as_ref())?;
+        self.drop_unwritable_pcurves(native.as_ref())
+    }
+
+    /// Gives each use its own copy of a pcurve that two edges cover at different
+    /// parameters.
+    fn separate_pcurve_uses(
+        &mut self,
+        native: Option<&cadmpeg_f3d_native::native::F3dNative>,
+    ) -> Result<(), CodecError> {
+        let shared = super::smbh::pcurves_with_different_uses(&self.ir.geometry, native)?;
+        if shared.is_empty() {
+            return Ok(());
+        }
+        let geometry = &mut self.ir.to_mut().geometry;
+        let sources = geometry
+            .pcurves
+            .iter()
+            .filter(|pcurve| shared.contains(&pcurve.id))
+            .map(|pcurve| (pcurve.id.clone(), pcurve.clone()))
+            .collect::<HashMap<_, _>>();
+        let mut uses = HashMap::<PcurveId, usize>::new();
+        for use_ in geometry
+            .coedges
+            .iter_mut()
+            .flat_map(|coedge| &mut coedge.pcurves)
+        {
+            let Some(source) = sources.get(&use_.pcurve) else {
+                continue;
+            };
+            let earlier = uses.entry(source.id.clone()).or_default();
+            if *earlier > 0 {
+                let mut copy = source.clone();
+                copy.id = PcurveId::mint(format!("{}/use-{earlier}", source.id))
+                    .map_err(CodecError::malformed)?;
+                use_.pcurve.clone_from(&copy.id);
+                geometry.pcurves.push(copy);
+            }
+            *earlier = earlier.checked_add(1_usize).ok_or_else(|| {
+                CodecError::NotImplemented("pcurve copy count overflows usize".into())
+            })?;
+        }
+        Ok(())
+    }
+
+    fn drop_unwritable_pcurves(
+        &mut self,
+        native: Option<&cadmpeg_f3d_native::native::F3dNative>,
+    ) -> Result<(), CodecError> {
+        let unwritable = super::smbh::unwritable_pcurves(&self.ir.geometry, native)?;
         if unwritable.is_empty() {
-            return;
+            return Ok(());
         }
         let ids = unwritable
             .iter()
@@ -1390,6 +1548,7 @@ impl<'a> Reduction<'a> {
                 ids.into_iter().collect::<Vec<_>>().join(", ")
             )));
         }
+        Ok(())
     }
 
     fn allocate_appearance_guids(&mut self) {
@@ -1412,13 +1571,7 @@ impl<'a> Reduction<'a> {
                 }
             }
         }
-        if !allocated.is_empty() {
-            self.losses.push(F3dLossCode::WriterAppearanceGuidAllocated.note(format!(
-                "{} appearance(s) state no asset GUID; each Protein asset is written under a GUID the writer allocates from the appearance id: {}",
-                allocated.len(),
-                allocated.join(", ")
-            )));
-        }
+        self.losses.extend(F3dLossCode::WriterAppearanceGuidAllocated.note_named_list(&allocated, "appearance(s) state no asset GUID; each Protein asset is written under a GUID the writer allocates from the appearance id"));
     }
 
     fn drop_unwritable_appearances(&mut self) {
@@ -1494,13 +1647,7 @@ impl<'a> Reduction<'a> {
                 replaced.push(format!("{} from {stated} to {guid}", appearance.id));
             }
         }
-        if !replaced.is_empty() {
-            self.losses.push(F3dLossCode::WriterAppearanceGuidAllocated.note(format!(
-                "{} appearance(s) state a GUID that an earlier appearance holds for a different asset; each is written under a GUID the writer allocates from its id: {}",
-                replaced.len(),
-                replaced.join(", ")
-            )));
-        }
+        self.losses.extend(F3dLossCode::WriterAppearanceGuidAllocated.note_named_list(&replaced, "appearance(s) state a GUID that an earlier appearance holds for a different asset; each is written under a GUID the writer allocates from its id"));
     }
 
     /// Write no native Design record from here on. A native Design states
@@ -1693,32 +1840,42 @@ impl<'a> Reduction<'a> {
 
     /// Write a timeline from the neutral records (W2). A scope that states
     /// no timeline keeps its native Design records.
-    fn drop_native_design_beside_neutral_timeline(&mut self) {
+    fn drop_native_design_beside_neutral_timeline(&mut self) -> Result<(), CodecError> {
         if !self.writes_design() || !super::design::states_timeline(&self.ir) {
-            return;
+            return Ok(());
         }
         let rebased = rebased_features(&self.ir);
         let ir = rebased.as_ref().unwrap_or(&self.ir);
-        let timeline = super::design::plan(ir, self.missing_states, &self.fallback)
-            .ok()
-            .flatten()
-            .is_some_and(|plan| plan.writes_timeline() || plan.writes_features());
+        let timeline = match super::design::plan(
+            ir,
+            self.missing_states,
+            &self.ctx.policy().limits,
+            &self.fallback,
+        ) {
+            Ok(plan) => plan.is_some_and(|plan| plan.writes_timeline() || plan.writes_features()),
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(_) => false,
+        };
         if timeline {
             self.drop_design_stream(
                 "of the Design stream, which the generator writes from the design's neutral records because it writes the design's timeline only from them",
             );
         }
+        Ok(())
     }
 
-    fn drop_design_part(&mut self, reason: &str) -> bool {
+    fn drop_design_part(&mut self, reason: &str) -> Result<bool, CodecError> {
         let dropped = self.writes_neutral_design()
-            && self
-                .fallback
-                .drop_next(&self.ir, self.missing_states, reason);
+            && self.fallback.drop_next(
+                &self.ir,
+                self.missing_states,
+                &self.ctx.policy().limits,
+                reason,
+            )?;
         if dropped && self.fallback.drops_items() {
             self.unhold();
         }
-        dropped
+        Ok(dropped)
     }
 
     fn drop_records(&mut self, reason: &str, culprit: &Culprit) -> Result<bool, CodecError> {
@@ -1726,10 +1883,13 @@ impl<'a> Reduction<'a> {
             return Ok(false);
         }
         let earlier = self.fallback.clone();
-        if !self
-            .fallback
-            .drop_records(&self.ir, self.missing_states, culprit, reason)
-        {
+        if !self.fallback.drop_records(
+            &self.ir,
+            self.missing_states,
+            &self.ctx.policy().limits,
+            culprit,
+            reason,
+        )? {
             return Ok(false);
         }
         if self.fallback.drops_items() {
@@ -1749,9 +1909,11 @@ impl<'a> Reduction<'a> {
             &self.ir,
             scope,
             self.missing_states,
+            &self.ctx.policy().limits,
             earlier,
             &self.fallback,
-        ) else {
+        )?
+        else {
             return Ok(());
         };
         if self.unheld.is_none() {
@@ -1887,7 +2049,10 @@ impl<'a> Reduction<'a> {
                 continue;
             }
             let whole = Some(Rc::new(alone));
-            let (first, second) = group.split_at(group.len() / 2);
+            let mid = group.len().checked_div(2_usize).ok_or_else(|| {
+                CodecError::NotImplemented("body split midpoint overflows usize".into())
+            })?;
+            let (first, second) = group.split_at(mid);
             pending.push((second, whole.clone()));
             pending.push((first, whole));
         }
@@ -2169,10 +2334,17 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
         .filter(|surface| matches!(super::smbh::surface_has_no_form(&model, surface), Ok(true)))
         .map(|surface| surface.id.as_str())
         .collect::<HashSet<_>>();
+    let curve_ranges = super::smbh::edge_curve_ranges(geometry);
     let curves = geometry
         .curves
         .iter()
-        .filter(|curve| matches!(super::smbh::curve_has_no_form(&model, curve), Ok(true)))
+        .filter(|curve| {
+            let range = curve_ranges.get(&curve.id).copied();
+            matches!(
+                super::smbh::curve_has_no_form(&model, curve, range),
+                Ok(true)
+            )
+        })
         .map(|curve| curve.id.as_str())
         .collect::<HashSet<_>>();
     if surfaces.is_empty() && curves.is_empty() {
@@ -2294,14 +2466,23 @@ fn split_shells(geometry: &mut Topology, shells: &BTreeSet<ShellId>) {
     .split_shells(
         Join::EdgeOrVertex,
         |shell| shells.contains(&shell.id),
-        |shell, mut ordinal, _| loop {
-            let id = ShellId::from(Identity::from(shell).with_key_tail(
-                &IdentityKeyTail::percent_encode(&format!("/component-{ordinal}")),
-            ));
-            if used.insert(id.clone()) {
-                break id;
+        |shell, mut ordinal, _| {
+            let mut extra = String::new();
+            loop {
+                let id = ShellId::from(Identity::from(shell).with_key_tail(
+                    &IdentityKeyTail::percent_encode(&format!("/component-{ordinal}{extra}")),
+                ));
+                if used.insert(id.clone()) {
+                    break id;
+                }
+                match ordinal.checked_add(1_usize) {
+                    Some(next) => ordinal = next,
+                    None => {
+                        extra.push_str("-next");
+                        ordinal = 0_usize;
+                    }
+                }
             }
-            ordinal += 1;
         },
     );
 }
@@ -2318,11 +2499,7 @@ pub(super) fn named_loss<I: IntoIterator<Item = String>>(
     reason: &str,
     ids: I,
 ) -> Option<LossNote> {
-    let mut ids = ids.into_iter().collect::<Vec<_>>();
-    if ids.is_empty() {
-        return None;
-    }
-    ids.sort_unstable();
+    let ids = sorted_unique_ids(ids)?;
     Some(code.note(format!(
         "{} {family} record(s) were not written, because {reason}: {}",
         ids.len(),
@@ -2515,7 +2692,7 @@ pub(super) fn geometry_records_outside(geometry: &Topology, kept: &Topology) -> 
             let outside = geometry
                 .$field
                 .iter()
-                .filter(|row| !by_id.get(row.id.as_str()).is_some_and(|rows| rows.contains(row)))
+                .filter(|row| by_id.get(row.id.as_str()).is_none_or(|rows| !rows.contains(row)))
                 .map(|row| row.id.as_str())
                 .collect::<Vec<_>>();
             if !outside.is_empty() {
@@ -2685,5 +2862,167 @@ mod tests {
             .count();
             assert_eq!(lists, 1, "{arena}");
         }
+    }
+
+    #[test]
+    fn restore_sketch_shapes_restores_only_unwritten_sketch_wires() {
+        use super::{Reduction, SketchShapes};
+        use cadmpeg_ir::codec::write::MissingStateForm;
+        use cadmpeg_ir::design::construction::{
+            Construction, ConstructionInput, FrameValue, InputReference, InputRole, Relation,
+            Subject,
+        };
+        use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+        use cadmpeg_ir::design::evaluation::EvaluationStatus;
+        use cadmpeg_ir::design::feature::FeatureOperation;
+        use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
+        use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane, SketchSolve};
+        use cadmpeg_ir::design::refs::Member;
+        use cadmpeg_ir::design::scope::DesignScope;
+        use cadmpeg_ir::design::selection::{
+            Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
+        };
+        use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
+        use cadmpeg_ir::math::{Point3, Vector3};
+        use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+        use cadmpeg_ir::topology::{Body, BodyKind};
+
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+        let wire_a = BodyId::mint("test:brep:body#wire-a").unwrap();
+        let wire_b = BodyId::mint("test:brep:body#wire-b").unwrap();
+        ir.geometry
+            .bodies
+            .push(Body::new(wire_a.clone(), BodyKind::Wire));
+        ir.geometry
+            .bodies
+            .push(Body::new(wire_b.clone(), BodyKind::Wire));
+
+        let def_id = ProductDefinitionId::mint("test:design:def#0").unwrap();
+        let timeline_id = ContainerId::mint("test:design:container#timeline").unwrap();
+        let frame = FrameValue {
+            origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            x_axis: UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+            y_axis: UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+            z_axis: UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+        };
+        let xy_input = ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Coincident,
+            }),
+            reference: Some(InputReference::Picks(Selection::new(
+                Anchor::Input,
+                Picks::Named(
+                    Members::new(vec![Picked::new(PickTarget::Principal {
+                        entity: PrincipalEntity::XyPlane,
+                        container: None,
+                    })])
+                    .expect("one pick"),
+                ),
+            ))),
+            ..ConstructionInput::new()
+        };
+        let make_sketch = |name: &str, placed_feature: bool| {
+            let fid = FeatureId::mint(format!("test:design:feature#{name}")).unwrap();
+            let sid = SketchId::mint(format!("test:design:sketch#{name}")).unwrap();
+            let mut feat = cadmpeg_test_support::design::bare_feature(
+                fid.clone(),
+                FeatureOperation::Sketch(sid.clone()),
+            );
+            if placed_feature {
+                feat.placement = Some(Box::new(Construction {
+                    inputs: Vec::new(),
+                    after: Vec::new(),
+                    solution: None,
+                    mode: None,
+                    resolved: Some(frame.clone()),
+                    resolved_in: std::collections::BTreeMap::new(),
+                }));
+            }
+            let mut sketch = Sketch::new(
+                sid,
+                fid.clone(),
+                SketchPlane::Placed(Box::new(Construction {
+                    inputs: vec![xy_input.clone()],
+                    resolved: Some(frame.clone()),
+                    after: Vec::new(),
+                    solution: None,
+                    mode: None,
+                    resolved_in: std::collections::BTreeMap::new(),
+                })),
+                SketchSolve::new(EvaluationStatus::Current),
+            );
+            sketch.native_ref = Some(Identity::new(format!("f3d:design:sketch#{name}")).unwrap());
+            (fid, feat, sketch)
+        };
+        let (fid_a, feat_a, sketch_a) = make_sketch("a", false);
+        let (fid_b, feat_b, sketch_b) = make_sketch("b", true);
+        ir.design.features.extend([feat_a, feat_b]);
+        ir.design.sketches.extend([sketch_a, sketch_b]);
+        ir.design.containers.push(Container::Ordered {
+            name: None,
+            id: timeline_id.clone(),
+            kind: OrderedKind::Timeline,
+            members: vec![Member::Feature(fid_a), Member::Feature(fid_b)],
+            folders: Vec::new(),
+            rollback: Some(Rollback::End),
+            placement: None,
+        });
+        let mut scope = DesignScope::new(def_id);
+        scope.roots.push(timeline_id);
+        ir.design.scopes.push(scope);
+
+        let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
+        let mut omitted_ir = ir.clone();
+        omitted_ir
+            .geometry
+            .bodies
+            .retain(|body| body.id != wire_a && body.id != wire_b);
+
+        crate::test_support::with_decode_context(|ctx| {
+            let before = Reduction::new(ctx, token, &ir, MissingStateForm::GeometryTrue);
+            let mut reduction =
+                Reduction::new(ctx, token, &omitted_ir, MissingStateForm::GeometryTrue);
+            reduction.sketch_shapes = SketchShapes::Omitted {
+                before: Box::new(before),
+                shapes: vec![
+                    (wire_a.to_string(), "f3d:design:sketch#a".to_owned()),
+                    (wire_b.to_string(), "f3d:design:sketch#b".to_owned()),
+                ],
+            };
+            reduction
+                .restore_sketch_shapes()
+                .expect("partial sketch-shape restore");
+            let remaining = reduction
+                .ir
+                .geometry
+                .bodies
+                .iter()
+                .map(|body| body.id.as_str())
+                .collect::<Vec<_>>();
+            assert!(
+                !remaining.contains(&wire_a.as_str()),
+                "written sketch wire should stay omitted: {remaining:?}"
+            );
+            assert!(
+                remaining.contains(&wire_b.as_str()),
+                "unwritten sketch wire should be restored: {remaining:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn named_loss_deduplicates_repeated_ids() {
+        let note = super::named_loss(
+            crate::loss::F3dLossCode::WriterDesignRecordOmitted,
+            "test",
+            "repeated",
+            ["b".to_owned(), "a".to_owned(), "b".to_owned()],
+        )
+        .expect("nonempty loss");
+        assert_eq!(
+            note.message,
+            "2 test record(s) were not written, because repeated: a, b"
+        );
     }
 }

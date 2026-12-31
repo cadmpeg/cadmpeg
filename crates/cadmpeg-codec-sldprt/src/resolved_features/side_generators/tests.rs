@@ -13,7 +13,7 @@ use crate::records::{
     FeatureInputLane, LineSides, SketchInputEntity, SketchInputKind,
 };
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 fn entity(name: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("synthetic:test:id#{name}")).expect("identity grammar")

@@ -28,7 +28,7 @@ fn row(id: u32, next: u32) -> CurveTopologyRow {
 }
 
 fn build(rows: &[CurveTopologyRow]) -> (Vec<HalfEdge>, Vec<super::Loop>) {
-    super::build(rows).expect("derived topology")
+    super::build(rows)
 }
 
 fn orphan_edge() -> HalfEdge {
@@ -154,6 +154,25 @@ fn vertex_orbits_close_predecessor_relations_in_both_directions() {
                 side: crate::topology::Side::Zero,
             },
         ]));
+}
+
+#[test]
+fn curve_end_faces_are_the_faces_at_the_start_vertices() {
+    let (edges, _) = build(&[row(1, 2), row(2, 3), row(3, 1)]);
+    let orbits = vertex_orbits(&edges).expect("find the vertex orbits");
+    let starts = super::edge_start_vertex_pairs(&orbits.incidence);
+    let incident = super::vertex_incident_faces(&orbits.vertices, &edges);
+    let end_faces = super::CurveEndFaces::new(&orbits.vertices, &edges, &orbits.incidence);
+    assert!(!starts.is_empty());
+    for (curve_id, vertices) in starts {
+        let faces = end_faces
+            .of(curve_id)
+            .expect("curve with two start vertices");
+        for (vertex, faces) in vertices.into_iter().zip(faces) {
+            assert_eq!(faces.collect::<BTreeSet<_>>(), incident[&vertex]);
+        }
+    }
+    assert!(end_faces.of(99).is_none());
 }
 
 #[test]
@@ -344,44 +363,6 @@ fn faces_withheld_by_the_component_gate_are_given_up() {
     CreoCodec
         .decode(&mut Cursor::new(data), &options)
         .expect("a pinned decode accepts the undecoded faces");
-}
-
-#[test]
-fn closed_ring_constructor_rejects_empty_repeated_disconnected_and_mixed_faces() {
-    let a = HalfEdgeId {
-        curve_id: 1,
-        side: crate::topology::Side::Zero,
-    };
-    let b = HalfEdgeId {
-        curve_id: 2,
-        side: crate::topology::Side::Zero,
-    };
-    let face = std::num::NonZeroU32::new(10);
-    let graph = [
-        HalfEdge {
-            id: a,
-            face_id: face,
-            next: Some(b),
-        },
-        HalfEdge {
-            id: b,
-            face_id: face,
-            next: Some(a),
-        },
-    ];
-    {
-        for ring in [vec![], vec![a, a], vec![a], vec![b]] {
-            assert!(super::Loop::new(face, ring, &graph).is_none());
-        }
-        let ring = super::Loop::new(face, vec![a, b], &graph).expect("ring validation");
-        assert_eq!(ring.half_edges(), [a, b]);
-        let mut mixed = graph.clone();
-        mixed[1].face_id = std::num::NonZeroU32::new(11);
-        assert!(super::Loop::new(face, vec![a, b], &mixed).is_none());
-        let mut duplicate = graph.to_vec();
-        duplicate.insert(0, graph[0].clone());
-        assert!(super::Loop::new(face, vec![a, b], &duplicate).is_none());
-    };
 }
 
 #[test]

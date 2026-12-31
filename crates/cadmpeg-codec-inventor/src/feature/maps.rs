@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::TrimmedUse;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 
 use super::ProjectionIndex;
 

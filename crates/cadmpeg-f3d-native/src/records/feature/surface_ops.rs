@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface operations: stitch, extend, offset, trim, rule and patch.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::records::{
     feature::direction_frame::DesignDirectionFrame, feature::scope::DesignWorkPlaneInputSelection,
     feature::work_geometry::POINT_DIRECTION_TYPE_GUID, identity::NonEmptyVec,
@@ -323,26 +325,6 @@ pub struct DesignSurfaceTrimOperation {
     pub removed_pieces: Vec<DesignSurfaceTrimPiece>,
 }
 
-#[derive(Serialize)]
-struct DesignSurfaceTrimOperationRef<'a> {
-    id: &'a str,
-    scope_record_index: u32,
-    chain_records: &'a [DesignSurfaceTrimChainRecord; 2],
-    cell_table_record_index: u32,
-    cell_table_byte_offset: u64,
-    cell_table_class_tag: &'a str,
-    cell_table_frame_length: u64,
-    cell_table_paired_class_tag: &'a str,
-    cell_table_paired_byte_offset: u64,
-    cell_count_offset: u64,
-    cell_entries: &'a [DesignSurfaceTrimCellEntry],
-    trailing_value: u32,
-    trailing_value_offset: u64,
-    trailing_zero_offset: u64,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    removed_pieces: &'a [DesignSurfaceTrimPiece],
-}
-
 impl Serialize for DesignSurfaceTrimOperation {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         DesignSurfaceTrimOperationRef {
@@ -366,39 +348,44 @@ impl Serialize for DesignSurfaceTrimOperation {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-pub struct DesignSurfaceTrimOperationWire {
-    /// Globally unique deterministic identifier for this native carrier.
-    pub id: String,
-    /// Owning `SurfaceTrim` parameter-scope record index.
-    pub scope_record_index: u32,
-    /// The scope's record-timestamp table and the indexed record that follows it.
-    pub chain_records: [DesignSurfaceTrimChainRecord; 2],
-    /// Indexed record carrying the counted cell table.
-    pub cell_table_record_index: u32,
-    /// Byte offset of the cell-table primary header.
-    pub cell_table_byte_offset: u64,
-    /// Dynamic class tag of the cell-table primary frame.
-    pub cell_table_class_tag: DesignClassTag,
-    /// Bytes from the cell-table primary header to its paired header.
-    pub cell_table_frame_length: u64,
-    /// Dynamic class tag of the cell-table paired frame.
-    pub cell_table_paired_class_tag: DesignClassTag,
-    /// Byte offset of the cell-table paired header.
-    pub cell_table_paired_byte_offset: u64,
-    /// Byte offset of the cell-table count.
-    pub cell_count_offset: u64,
-    /// Ordered cell-table entries.
-    pub cell_entries: Vec<DesignSurfaceTrimCellEntry>,
-    /// Trailing value that bounds every entry value.
-    pub trailing_value: u32,
-    /// Byte offset of `trailing_value`.
-    pub trailing_value_offset: u64,
-    /// Byte offset of the zero value after `trailing_value`.
-    pub trailing_zero_offset: u64,
-    /// Pieces that the operation removes, in region and list order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub removed_pieces: Vec<DesignSurfaceTrimPiece>,
+crate::wire_forms::wire_forms! {
+    #[derive(Deserialize)]
+    pub struct DesignSurfaceTrimOperationWire;
+    #[derive(Serialize)]
+    struct DesignSurfaceTrimOperationRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native carrier.
+        pub id: String => &'a str,
+        /// Owning `SurfaceTrim` parameter-scope record index.
+        pub scope_record_index: u32,
+        /// The scope's record-timestamp table and the indexed record that follows it.
+        pub chain_records: [DesignSurfaceTrimChainRecord; 2] => &'a [DesignSurfaceTrimChainRecord; 2],
+        /// Indexed record carrying the counted cell table.
+        pub cell_table_record_index: u32,
+        /// Byte offset of the cell-table primary header.
+        pub cell_table_byte_offset: u64,
+        /// Dynamic class tag of the cell-table primary frame.
+        pub cell_table_class_tag: DesignClassTag => &'a str,
+        /// Bytes from the cell-table primary header to its paired header.
+        pub cell_table_frame_length: u64,
+        /// Dynamic class tag of the cell-table paired frame.
+        pub cell_table_paired_class_tag: DesignClassTag => &'a str,
+        /// Byte offset of the cell-table paired header.
+        pub cell_table_paired_byte_offset: u64,
+        /// Byte offset of the cell-table count.
+        pub cell_count_offset: u64,
+        /// Ordered cell-table entries.
+        pub cell_entries: Vec<DesignSurfaceTrimCellEntry> => &'a [DesignSurfaceTrimCellEntry],
+        /// Trailing value that bounds every entry value.
+        pub trailing_value: u32,
+        /// Byte offset of `trailing_value`.
+        pub trailing_value_offset: u64,
+        /// Byte offset of the zero value after `trailing_value`.
+        pub trailing_zero_offset: u64,
+        /// Pieces that the operation removes, in region and list order.
+        #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+        pub removed_pieces: Vec<DesignSurfaceTrimPiece> => &'a [DesignSurfaceTrimPiece],
+    }
 }
 
 impl TryFrom<DesignSurfaceTrimOperationWire> for DesignSurfaceTrimOperation {
@@ -423,29 +410,6 @@ impl TryFrom<DesignSurfaceTrimOperationWire> for DesignSurfaceTrimOperation {
             trailing_zero_offset: wire.trailing_zero_offset,
             removed_pieces: wire.removed_pieces,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignSurfaceTrimOperation> for DesignSurfaceTrimOperationWire {
-    fn from(value: DesignSurfaceTrimOperation) -> Self {
-        Self {
-            id: value.id,
-            scope_record_index: value.scope_record_index,
-            chain_records: value.chain_records,
-            cell_table_record_index: value.cell_table_record_index,
-            cell_table_byte_offset: value.cell_table_byte_offset,
-            cell_table_class_tag: value.cell_table_class_tag,
-            cell_table_frame_length: value.cell_table_frame_length,
-            cell_table_paired_class_tag: value.cell_table_paired_class_tag,
-            cell_table_paired_byte_offset: value.cell_table_paired_byte_offset,
-            cell_count_offset: value.cell_count_offset,
-            cell_entries: value.cell_entries.into_vec(),
-            trailing_value: value.trailing_value,
-            trailing_value_offset: value.trailing_value_offset,
-            trailing_zero_offset: value.trailing_zero_offset,
-            removed_pieces: value.removed_pieces,
-        }
     }
 }
 
@@ -525,8 +489,13 @@ pub struct DesignRuledSurfaceOperation {
 
 impl DesignRuledSurfaceOperation {
     pub fn controls_offset(&self) -> usize {
-        let property_block = if self.property_block { 4 } else { 0 };
-        crate::layout::surface_ruled_scope_header::LEN + property_block
+        const WITHOUT_PROPERTY_BLOCK: usize = crate::layout::surface_ruled_scope_header::LEN;
+        const WITH_PROPERTY_BLOCK: usize = crate::layout::surface_ruled_scope_header::LEN + 4;
+        if self.property_block {
+            WITH_PROPERTY_BLOCK
+        } else {
+            WITHOUT_PROPERTY_BLOCK
+        }
     }
 
     pub fn header_holds(&self) -> bool {
@@ -589,7 +558,7 @@ impl DesignRuledSurfaceOperation {
             .iter()
             .enumerate()
             .filter(|(ordinal, input)| {
-                let last = ordinal + 1 == self.input_record_indices.len();
+                let last = ordinal.checked_add(1) == Some(self.input_record_indices.len());
                 let direction = last && Some(**input) == carrier;
                 let repeated = *ordinal == 0 && repeats_first_edge(**input);
                 !(direction || repeated)

@@ -9,10 +9,10 @@ use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, WeightedPole2,
 };
 use cadmpeg_ir::geometry::periods::LoopWalk;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector};
 use cadmpeg_ir::topology::Edge;
-use cadmpeg_ir::units::{FinitePoint2, FiniteVector};
 
 use super::PcurveEnds;
 
@@ -172,7 +172,7 @@ pub(super) fn bounded_spline_use(geometry: &PcurveGeometry, edge: &Edge) -> Opti
         return None;
     };
     let range = edge.param_range()?.get();
-    let domain = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+    let domain = cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
         nurbs.degree(),
         nurbs.knots(),
         nurbs.control_points().len(),

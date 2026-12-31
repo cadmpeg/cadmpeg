@@ -4,6 +4,8 @@
 //! role fixes, written from its layout template or its stated form, and the
 //! archive members around them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod act;
 mod bodies;
 mod browser;
@@ -22,7 +24,7 @@ pub(super) mod values;
 mod views;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::record_residual_unavailable;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
@@ -180,40 +182,33 @@ impl<'a> ItemRecords<'a> {
         }
     }
 
-    pub(in crate::writer::generate::design) fn owners(&self) -> Vec<u32> {
+    fn topology(&self) -> swept::SweptTopology {
         match &self.kind {
-            ItemKind::Extrude { records, .. } => records.owners(),
-            ItemKind::Revolve { records, .. } => records.owners(),
+            ItemKind::Extrude { records, .. } => records.topology(),
+            ItemKind::Revolve { records, .. } => records.topology(),
         }
+    }
+
+    pub(in crate::writer::generate::design) fn owners(&self) -> Vec<u32> {
+        self.topology()
+            .owners(matches!(&self.kind, ItemKind::Revolve { .. }))
     }
 
     /// The members the `B65B5682` record lists for the item, in its order.
     pub(in crate::writer::generate::design) fn context_members(&self) -> Vec<u32> {
-        match &self.kind {
-            ItemKind::Extrude { records, .. } => records.context_members(),
-            ItemKind::Revolve { records, .. } => records.context_members(),
-        }
+        self.topology().context_members()
     }
 
     fn parameters(&self) -> Vec<u32> {
-        match &self.kind {
-            ItemKind::Extrude { records, .. } => records.parameters(),
-            ItemKind::Revolve { records, .. } => records.parameters(),
-        }
+        self.topology().param_ids
     }
 
     pub(in crate::writer::generate::design) fn dependencies(
         &self,
         component: u32,
         profile: u32,
-    ) -> (
-        Vec<super::base_feature::Dependency>,
-        Vec<super::base_feature::Dependency>,
-    ) {
-        match &self.kind {
-            ItemKind::Extrude { records, .. } => records.dependencies(component, profile),
-            ItemKind::Revolve { records, .. } => records.dependencies(component, profile),
-        }
+    ) -> Vec<super::base_feature::Dependency> {
+        self.topology().dependencies(component, profile)
     }
 
     fn ancestors(&self) -> &'static [TypeRow] {
@@ -286,12 +281,15 @@ pub(super) struct Roster<'a> {
     rows: Vec<(u32, TypeRow)>,
 }
 
-fn row_of(index: u32) -> Result<TypeRow, CodecError> {
-    rows::ONE_BODY
-        .iter()
+fn find_row(rows: &[(u32, TypeRow)], index: u32, label: &str) -> Result<TypeRow, CodecError> {
+    rows.iter()
         .find(|(at, _)| *at == index)
         .map(|(_, row)| *row)
-        .ok_or_else(|| CodecError::malformed(format_args!("roster row {index}")))
+        .ok_or_else(|| CodecError::malformed(format_args!("{label} {index}")))
+}
+
+fn row_of(index: u32) -> Result<TypeRow, CodecError> {
+    find_row(&rows::ONE_BODY, index, "roster row")
 }
 
 struct Allocation<'a, 'r> {
@@ -444,7 +442,8 @@ impl<'a> Roster<'a> {
             parameter_indices.push(next);
             next = next.checked_add(1).ok_or_else(overflow)?;
         }
-        let mut geometry = Vec::<Geometry<'a>>::with_capacity(items.len() + rolled.len());
+        let geometry_len = items.len().checked_add(rolled.len()).ok_or_else(overflow)?;
+        let mut geometry = Vec::<Geometry<'a>>::with_capacity(geometry_len);
         for (preceding, item) in (super::history::ROOT_STATE..).zip(items) {
             let body = result_bodies
                 .iter()
@@ -552,7 +551,8 @@ impl<'a> Roster<'a> {
 
 pub(super) struct RosterBody<'a> {
     pub(super) id: &'a BodyId,
-    pub(super) entities: usize,
+    pub(super) faces: usize,
+    pub(super) edges: usize,
     pub(super) sheet: bool,
     pub(super) node_guid: String,
     pub(super) parameter_guid: String,
@@ -770,13 +770,7 @@ impl Context<'_> {
     }
 
     pub(super) fn class_of(&self, index: u32) -> Result<DesignClassTag, CodecError> {
-        let row = self
-            .roster
-            .rows
-            .iter()
-            .find(|(at, _)| *at == index)
-            .map(|(_, row)| row)
-            .ok_or_else(|| CodecError::malformed(format_args!("no roster record {index}")))?;
+        let row = find_row(&self.roster.rows, index, "no roster record")?;
         self.table.class(row.guid)
     }
 
@@ -886,8 +880,8 @@ pub(super) fn archive(
             .collect(),
         next_entity: ctx.table.next_entity()?,
     };
-    let act = act::Act::new(ctx)?;
-    let browser = browser::Browser::new()?;
+    let act = act::build(ctx)?;
+    let browser = browser::build()?;
     let mut members = Vec::new();
     for segment in [design, act.segment(), browser.segment()] {
         members.extend(segment.members()?);
@@ -925,7 +919,7 @@ fn losses(ctx: &Context<'_>) -> Vec<LossNote> {
     for item in ctx.roster.geometry() {
         notes.extend(item.losses(ctx));
     }
-    notes.extend(record_residual_unavailable(
+    notes.extend(ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         "writes these items after the timeline marker with no history state in the tail that f3d.md §3.1 gives such a feature (\"In every form, the state bytes\"), and the rolled-back body of each as a body-reference record that the bodies root lists last, whose Scene records store the box of the parameter-side Scene records, and a hidden browser node; f3d-open-items.md DR-1032 leaves open the result-body records of a rolled-back feature that makes a body and holds no state",
         ctx.roster.rolled.iter().map(|item| {
@@ -940,13 +934,13 @@ fn losses(ctx: &Context<'_>) -> Vec<LossNote> {
     ));
     notes.extend(sketches::dimensions::losses(ctx));
     if let ContextValue::Chosen { value, outside } = &ctx.timeline_value {
-        notes.extend(record_residual_unavailable(
+        notes.extend(ListedExportLoss::RecordResidualUnavailable.note(
             "F3D",
             "writes the timeline context value where f3d.md §3.1 states it (\"Records the timeline context names\" and \"Design records of Sketch items\"), and f3d-open-items.md DR-882 leaves the value of other designs open",
             [format!("record {CONTEXT} (timeline context: context value {value}, the largest source ordinal of an owned parameter; {outside})")],
         ));
     }
-    notes.extend(record_residual_unavailable(
+    notes.extend(ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         &format!(
             "writes these user parameters with family discriminator {}, the value of every parameter record in a Design stream whose component naming space is record {NAMING_SPACE} (f3d-open-items.md DR-911)",
@@ -957,21 +951,23 @@ fn losses(ctx: &Context<'_>) -> Vec<LossNote> {
             .iter()
             .map(|record| format!("record {record} (user parameter)")),
     ));
-    notes.extend(record_residual_unavailable(
-        "F3D",
-        FIXED_CLOCK,
-        ctx.roster
-            .rows()
-            .iter()
-            .filter(|(_, row)| row.guid == super::types::RECORD_TIMESTAMPS.guid)
-            .map(|(record, _)| format!("record {record} (record-timestamp table)")),
-    ));
+    notes.extend(
+        ListedExportLoss::RecordResidualUnavailable.note(
+            "F3D",
+            FIXED_CLOCK,
+            ctx.roster
+                .rows()
+                .iter()
+                .filter(|(_, row)| row.guid == super::types::RECORD_TIMESTAMPS.guid)
+                .map(|(record, _)| format!("record {record} (record-timestamp table)")),
+        ),
+    );
     if let Some(fallback) = ctx.values.unit_system_fallback {
         let label = match fallback {
             values::UnitFallback::Unmodeled(unit) => format!("length unit {unit:?}"),
             values::UnitFallback::Undeclared => "no declared length unit".to_owned(),
         };
-        notes.extend(record_residual_unavailable(
+        notes.extend(ListedExportLoss::RecordResidualUnavailable.note(
             "F3D",
             &format!(
                 "writes MmMKS (unit system 67) for {label}: Fusion's custom unit-system table models only mm, cm, m, in and ft"
@@ -979,7 +975,7 @@ fn losses(ctx: &Context<'_>) -> Vec<LossNote> {
             ["record 0 (AssetSettings)".to_owned()],
         ));
     }
-    notes.extend(record_residual_unavailable(
+    notes.extend(ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         "fits the HOME camera, the AssetSettings view blocks and the scene radius to the body boxes by a rule f3d-open-items.md DR-896 leaves open",
         [
@@ -987,12 +983,12 @@ fn losses(ctx: &Context<'_>) -> Vec<LossNote> {
             "record 170 (HOME camera)".to_owned(),
         ],
     ));
-    notes.extend(record_residual_unavailable(
+    notes.extend(ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         "writes no display scene; f3d-open-items.md DR-914 leaves its layout open",
         ["OGS.BlobFolder".to_owned()],
     ));
-    notes.extend(record_residual_unavailable(
+    notes.extend(ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         "writes no Protein package for the asset manager (record 1) to name; f3d-open-items.md DR-905 leaves the text of its schema documents open and protein.md states no byte form of its value-block carriers",
         [format!(
@@ -1000,7 +996,7 @@ fn losses(ctx: &Context<'_>) -> Vec<LossNote> {
             component::Assets::new(ctx).package
         )],
     ));
-    notes.extend(record_residual_unavailable(
+    notes.extend(ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         "writes these further or sheet result bodies by a record allocation and owner form that f3d-open-items.md DR-915 leaves open",
         ctx.bodies
@@ -1015,7 +1011,7 @@ fn losses(ctx: &Context<'_>) -> Vec<LossNote> {
         .first()
         .map_or("Base Feature", ItemRecords::family);
     if !ctx.roster.sketches.is_empty() {
-        notes.extend(record_residual_unavailable(
+        notes.extend(ListedExportLoss::RecordResidualUnavailable.note(
             "F3D",
             &format!(
                 "writes the Sketch items before the {item} with these records and bytes by the majority of Fusion's Sketch designs; f3d-open-items.md DR-901 leaves their rule open"
@@ -1052,7 +1048,7 @@ fn losses(ctx: &Context<'_>) -> Vec<LossNote> {
             "record 11 (construction collection: its entities in timeline order)".to_owned(),
             "parameter source ordinals (one counter from 1 over the WorkPlane and Sketch items in timeline order: each WorkPlane item's AlongDistance parameter takes the ordinal after the parameters of the WorkPlane and Sketch items before it, the dimension parameters of the Sketch item after it continue from its ExtraOffset parameter's ordinal plus one, and an Extrude item's two parameters take the last two ordinals)".to_owned(),
         ];
-        notes.extend(record_residual_unavailable(
+        notes.extend(ListedExportLoss::RecordResidualUnavailable.note(
             "F3D",
             &format!(
                 "writes the WorkPlane items of the timeline whose geometry item is the {item} with these values where f3d-open-items.md DR-1004 leaves their meaning open and DR-901 leaves the rule of items before a timeline's geometry item open"
@@ -1060,7 +1056,7 @@ fn losses(ctx: &Context<'_>) -> Vec<LossNote> {
             entries,
         ));
     }
-    notes.extend(record_residual_unavailable(
+    notes.extend(ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         "stores the unit box in the Scene records of these bodies, whose geometry has no measured extent",
         ctx.bodies
@@ -1069,7 +1065,7 @@ fn losses(ctx: &Context<'_>) -> Vec<LossNote> {
             .filter(|(_, measured)| measured.is_none())
             .map(|(body, _)| body.id.to_string()),
     ));
-    notes.extend(record_residual_unavailable(
+    notes.extend(ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         "stores the box of the vertices of these bodies, one of whose faces has no measured box, in the Scene records, the HOME camera and the scene radius; a curved face can extend past its vertices",
         ctx.values.boxed_by_vertices.iter().cloned(),

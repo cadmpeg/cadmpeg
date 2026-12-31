@@ -56,7 +56,10 @@ pub fn extras_from_records(primary: &PrimaryRecords<'_>) -> PrimaryExtras {
     for node in primary.nodes() {
         match node.kind() {
             node_type::BODY => {
-                if let Some(kind) = node.byte("body_type") {
+                if let Some(kind) = node
+                    .byte("body_type")
+                    .or_else(|| node.integer("body_type").and_then(|v| u8::try_from(v).ok()))
+                {
                     body_types.insert(node.index(), kind);
                 }
             }
@@ -125,7 +128,9 @@ pub fn extras_from_records(primary: &PrimaryRecords<'_>) -> PrimaryExtras {
     }
     let wire_bodies = body_types
         .into_iter()
-        .filter(|(_, kind)| *kind == 2)
+        .filter(|(_, kind)| {
+            crate::records::stored_body_kind(*kind) == Some(cadmpeg_ir::topology::BodyKind::Wire)
+        })
         .map(|(xmt, _)| xmt)
         .collect();
     let mut wire_shells = Vec::new();

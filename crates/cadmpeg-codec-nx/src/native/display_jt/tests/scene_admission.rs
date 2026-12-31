@@ -73,10 +73,9 @@ fn tessellate_scene(
     leading_mesh_header: Option<&str>,
 ) -> (usize, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use super::super::{
-        DisplayJtCompressedElement, DisplayJtCompressedElementWire,
-        DisplayJtCompressedVertexRecordsHeader, DisplayJtGroupNodeData, DisplayJtPolygonMesh,
-        DisplayJtPolygonMeshWire, DisplayJtShapeLodBinding, DisplayJtShapeLodElement,
-        DisplayJtTriStripShapeNode, DisplayJtVertexCoordinateArrayHeader,
+        DisplayJtCompressedElement, DisplayJtCompressedVertexRecordsHeader, DisplayJtGroupNodeData,
+        DisplayJtPolygonMesh, DisplayJtPolygonMeshWire, DisplayJtShapeLodBinding,
+        DisplayJtShapeLodElement, DisplayJtTriStripShapeNode, DisplayJtVertexCoordinateArrayHeader,
         DisplayJtVertexCoordinates,
     };
     use cadmpeg_jt::elements::{JtArea, JtBounds, JtVertexVersion};
@@ -129,6 +128,7 @@ fn tessellate_scene(
         ordinal: 0,
         object_type_id: [0; 16].into(),
         object_id: 7,
+        object_base_type: crate::native::ConstU8,
         body_byte_len: 0,
         body_sha256: "00".repeat(32).try_into().expect("valid digest"),
         source_offset: 0,
@@ -168,7 +168,7 @@ fn tessellate_scene(
         color_quantization_bits: 0,
         source_offset: 0,
     };
-    let compressed: DisplayJtCompressedElement = DisplayJtCompressedElementWire {
+    let compressed = DisplayJtCompressedElement {
         id: "scene-element".into(),
         segment: "scene-segment".into(),
         segment_type: 1,
@@ -176,13 +176,11 @@ fn tessellate_scene(
         object_type_id: [0; 16].into(),
         object_base_type: 2,
         object_id: 9,
-        body_byte_len: 0,
+        body_byte_len: 0.try_into().expect("valid len"),
         body_sha256: "00".repeat(32).try_into().expect("valid digest"),
         inflated_offset: 0,
         source_offset: 0,
-    }
-    .try_into()
-    .expect("valid element");
+    };
     let mut base_nodes = vec![base_node("base-9".into(), "scene-element", 9)];
     let mut group_nodes = Vec::new();
     let mut children = vec![9];
@@ -282,6 +280,54 @@ fn jt_tessellations_report_a_bounded_shape_node_once() {
 }
 
 #[test]
+fn jt_v2_material_emits_display_color_unresolved_loss() {
+    let material = crate::native::display_jt::DisplayJtMaterialAttribute {
+        id: "mat-v2".into(),
+        element: "scene-element".into(),
+        object_id: 99,
+        state_flags: 0,
+        field_inhibit_flags: 0,
+        version: cadmpeg_jt::elements::JtMaterialVersion::try_from((2, Some(0.5))).unwrap(),
+        data_flags: 0,
+        ambient: crate::native::display_jt::jt_rgba_from_wire([0.1, 0.2, 0.3, 1.0]).unwrap(),
+        diffuse: crate::native::display_jt::jt_rgba_from_wire([0.4, 0.5, 0.6, 1.0]).unwrap(),
+        specular: crate::native::display_jt::jt_rgba_from_wire([0.7, 0.8, 0.9, 1.0]).unwrap(),
+        emission: crate::native::display_jt::jt_rgba_from_wire([0.0, 0.0, 0.0, 1.0]).unwrap(),
+        shininess: cadmpeg_jt::elements::JtShininess::new(16.0).unwrap(),
+        source_offset: 0,
+    };
+    let inputs = crate::native::display_jt::DisplayJtTessellationInputs {
+        meshes: &[],
+        coordinates: &[],
+        normals: &[],
+        colors: &[],
+        texture_coordinates: &[],
+        vertex_flags: &[],
+        vertex_headers: &[],
+        coordinate_headers: &[],
+        shape_elements: &[],
+        bindings: &[],
+        shape_nodes: &[],
+        base_nodes: &[],
+        group_nodes: &[],
+        instance_nodes: &[],
+        transforms: &[],
+        materials: std::slice::from_ref(&material),
+        compressed_elements: &[],
+    };
+    let mut losses = Vec::new();
+    let tessellations = crate::test_support::with_decode_context(|ctx| {
+        crate::native::display_jt::display_jt_tessellations(ctx, &inputs, &mut losses)
+    })
+    .unwrap();
+    assert!(tessellations.is_empty());
+    assert!(losses.iter().any(|loss| {
+        loss.code == crate::loss::NxLossCode::DisplayColorUnresolved.kind()
+            && loss.message.contains("JT version-2")
+    }));
+}
+
+#[test]
 fn jt_tessellations_report_an_unresolved_mesh_as_dropped() {
     let (tessellations, losses) = tessellate_scene(2, false, None);
     assert_eq!(tessellations, 0);
@@ -308,8 +354,8 @@ fn jt_tessellations_skip_only_the_unresolved_mesh() {
 #[test]
 fn jt_scene_graph_deduplicates_repeated_child_edges_in_one_group() {
     use super::super::{
-        DisplayJtCompressedElement, DisplayJtCompressedElementWire, DisplayJtGroupNodeData,
-        DisplayJtTessellationInputs, JtSceneGraph,
+        DisplayJtCompressedElement, DisplayJtGroupNodeData, DisplayJtTessellationInputs,
+        JtSceneGraph,
     };
     use std::collections::{BTreeSet, HashMap};
 
@@ -326,21 +372,18 @@ fn jt_scene_graph_deduplicates_repeated_child_edges_in_one_group() {
         family_data_sha256: "00".repeat(32).try_into().expect("valid digest"),
         source_offset: 0,
     };
-    let elem = |id: &str, object_id: u32| {
-        DisplayJtCompressedElement::try_from(DisplayJtCompressedElementWire {
-            id: id.into(),
-            segment: "scene".into(),
-            segment_type: 1,
-            ordinal: object_id,
-            object_type_id: [0; 16].into(),
-            object_base_type: 1,
-            object_id,
-            body_byte_len: 0,
-            body_sha256: "00".repeat(32).try_into().expect("valid digest"),
-            inflated_offset: 0,
-            source_offset: 0,
-        })
-        .expect("valid element")
+    let elem = |id: &str, object_id: u32| DisplayJtCompressedElement {
+        id: id.into(),
+        segment: "scene".into(),
+        segment_type: 1,
+        ordinal: object_id,
+        object_type_id: [0; 16].into(),
+        object_base_type: 1,
+        object_id,
+        body_byte_len: 0.try_into().expect("valid len"),
+        body_sha256: "00".repeat(32).try_into().expect("valid digest"),
+        inflated_offset: 0,
+        source_offset: 0,
     };
     let compressed = [elem("elem-group", 1), elem("elem-shape", 2)];
     let elements: HashMap<&str, &DisplayJtCompressedElement> =

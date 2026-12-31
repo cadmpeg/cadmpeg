@@ -37,9 +37,6 @@ zero_free!(
     std::num::NonZeroI64,
     cadmpeg_core::text::CodecId,
     cadmpeg_core::text::NonBlankString,
-    crate::ids::Identity,
-    crate::ids::IdentityKey,
-    crate::ids::NativeId,
 );
 
 macro_rules! floats {
@@ -145,39 +142,6 @@ impl<T: OneZero + ?Sized> OneZero for Box<T> {
     }
 }
 
-/// Normalizes floating-point `-0.0` across `ir` in parallel across arenas and chunks.
-pub(crate) fn one_zero_ir(ir: &mut crate::CadIr) {
-    let workers = cadmpeg_core::parallelism();
-    if workers <= 1 {
-        ir.one_zero();
-        return;
-    }
-    ir.tolerances.one_zero();
-    ir.design.names.one_zero();
-
-    let mut tasks: Vec<Box<dyn FnOnce() + Send + '_>> = Vec::new();
-    macro_rules! push_arenas {
-        ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
-            $(
-                let chunk_size = if matches!(stringify!($field), "evaluations" | "states") {
-                    2
-                } else {
-                    512
-                };
-                if ir.$home.$field.len() < chunk_size {
-                    ir.$home.$field.one_zero();
-                } else {
-                    for chunk in ir.$home.$field.chunks_mut(chunk_size) {
-                        tasks.push(Box::new(move || chunk.one_zero()));
-                    }
-                }
-            )*
-        };
-    }
-    crate::document::every_arena_registry!(push_arenas);
-    cadmpeg_core::parallelism::Schedule::at_once(workers).map_owned(tasks, |task| task());
-}
-
 #[cfg(test)]
 mod tests {
     use super::OneZero;
@@ -269,7 +233,7 @@ mod tests {
             kinds, AnyConstruction, Construction, ConstructionInput, InputReference,
         };
         use crate::math::Point3;
-        use crate::units::FinitePoint3;
+        use crate::scalar::FinitePoint3;
         use std::collections::BTreeMap;
 
         std::thread::Builder::new()

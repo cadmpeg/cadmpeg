@@ -251,7 +251,7 @@ fn an_unreferenced_unverified_member_still_charges_its_dialect_loss_once() {
     assert_eq!(losses.len(), 1);
     assert!(losses[0]
         .message
-        .contains("archive member unreferenced.f3d"));
+        .contains("archive member \"unreferenced.f3d\""));
 
     let carrier_losses = decoded
         .report()
@@ -262,7 +262,7 @@ fn an_unreferenced_unverified_member_still_charges_its_dialect_loss_once() {
     assert_eq!(carrier_losses.len(), 1);
     assert!(carrier_losses[0]
         .message
-        .contains("archive member unparseable.f3d"));
+        .contains("archive member \"unparseable.f3d\""));
 }
 
 #[test]
@@ -293,7 +293,7 @@ fn an_unreadable_unreferenced_member_is_retained_without_refusing_the_root() {
         .expect("the unreadable retained member is given up");
     assert!(
         loss.message
-            .contains("xref broken.f3d: member could not be scanned as an F3D document"),
+            .contains("xref \"broken.f3d\": member could not be scanned as an F3D document"),
         "{}",
         loss.message
     );

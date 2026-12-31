@@ -9,7 +9,7 @@ use crate::native::{
     PmGraphicsFaceRecord, PmGraphicsPrimaryColorStyleRecord, PmGraphicsStyleCollectionRecord,
 };
 use crate::presentation::{default_style_id, graphics_face_id, PresentationInventory};
-use crate::record_issue::{RecordIssue, RecordIssueFamily};
+use crate::record_issue::{admit_or_issue, RecordIssue, RecordIssueFamily};
 
 pub(super) struct PresentationNativeProjection {
     pub(super) default_styles: Vec<PmAppDefaultStyleRecord>,
@@ -59,18 +59,7 @@ pub(super) fn project(
             ),
             segment_token: token.to_owned(),
             record_ordinal: style.identity.record_ordinal,
-            segment_version_major: style.segment_version_major,
-            header_value: style.header_value,
-            header_id: style.header_id,
-            state: style.state,
-            flags: style.flags,
-            values: style.values,
-            default_state: style.default_state,
-            value: style.value,
-            name_reference: style.name_reference,
-            name: style.name.clone(),
-            comment: style.comment.clone(),
-            long_name: style.long_name.clone(),
+            core: style.core.clone(),
             style_state: extension.map(|value| value.style_state),
             style_label: extension.map(|value| value.style_label.clone()),
             asset_guid: extension.map(|value| value.asset_guid.clone()),
@@ -83,21 +72,23 @@ pub(super) fn project(
                 style.suffix.window(),
             )),
         };
-        match PmAppRenderingStyleRecord::try_from(wire) {
-            Ok(record) => {
-                ctx.charge_entities(1, "admit Inventor native rendering style")?;
-                projection.rendering_styles.push(record);
-            }
-            Err(detail) => {
+        if let Some(record) = admit_or_issue(
+            ctx,
+            PmAppRenderingStyleRecord::try_from(wire),
+            "admit Inventor native rendering style",
+            |detail| {
                 ctx.charge_entities(1, "admit Inventor rendering conversion issue")?;
-                inventory.issues.push(RecordIssue {
+                Ok(RecordIssue {
                     family: RecordIssueFamily::Presentation,
                     segment_token: cadmpeg_ir::ids::IdentityKey::try_new(token.to_owned())
                         .map_err(CodecError::malformed)?,
                     record_ordinal: style.identity.record_ordinal,
                     detail,
-                });
-            }
+                })
+            },
+            &mut inventory.issues,
+        )? {
+            projection.rendering_styles.push(record);
         }
     }
     for face in &inventory.graphics_faces {

@@ -25,11 +25,14 @@
 //! has no evaluation, which §5.4 reads as not read, and charges a loss of
 //! its configuration.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -39,7 +42,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::queries::ExtentIndex;
 use cadmpeg_ir::report::loss::LossNote;
@@ -86,7 +89,7 @@ pub(super) fn configuration_states(
 ) -> Result<States, CodecError> {
     let current = scope.current.iter().collect::<HashSet<_>>();
     let mut evaluations = Vec::new();
-    let mut records = 0;
+    let mut records = 0_usize;
     let mut inactive = Inactive::default();
     for configuration in scope.configurations {
         if Some(&configuration.id) == scope.active {
@@ -101,19 +104,26 @@ pub(super) fn configuration_states(
         let bodies = native.and_then(|native| native.bodies.as_deref());
         let content = match bodies {
             Some(bodies) => {
-                if let Some(note) = shared_bodies(&configuration.id, bodies, &current) {
-                    losses.push(note);
+                let Some(topology) = inactive.hold_bodies(
+                    &ir.geometry,
+                    &configuration.id,
+                    bodies,
+                    &current,
+                    losses,
+                    |extents| extents.records(bodies).map(sorted),
+                )?
+                else {
                     continue;
-                }
+                };
                 let base = BaseChain::new(StateBase::Empty, 0, &ctx.policy().limits)
                     .link(evaluation_id(&configuration.id))?;
-                let topology = inactive
-                    .extents(&ir.geometry)?
-                    .records(bodies)
-                    .map(sorted)
-                    .map_err(CodecError::malformed)?;
                 let table = names.entries(&topology, bodies, |feature| depended.contains(feature));
-                records += topology_len(&topology) + table.len();
+                let added = topology_len(&topology)
+                    .and_then(|n| n.checked_add(table.len()))
+                    .ok_or_else(|| CodecError::malformed("state record count overflow"))?;
+                records = records
+                    .checked_add(added)
+                    .ok_or_else(|| CodecError::malformed("state record count overflow"))?;
                 topology_ids(&topology, |id| {
                     inactive.hold(id.as_str(), &configuration.id);
                 });
@@ -185,6 +195,23 @@ impl<'g> Inactive<'g> {
         }
     }
 
+    fn hold_bodies<T>(
+        &mut self,
+        geometry: &'g Topology,
+        owner: &ConfigurationId,
+        bodies: &[BodyId],
+        current: &HashSet<&BodyId>,
+        losses: &mut Vec<LossNote>,
+        read: impl FnOnce(&ExtentIndex<'g>) -> Result<T, cadmpeg_ir::queries::EditError>,
+    ) -> Result<Option<T>, CodecError> {
+        if let Some(note) = shared_bodies(owner, bodies, current) {
+            losses.push(note);
+            return Ok(None);
+        }
+        let value = read(self.extents(geometry)?).map_err(CodecError::malformed)?;
+        Ok(Some(value))
+    }
+
     fn retired(self, current: &[BodyId]) -> Result<BTreeMap<String, ConfigurationId>, CodecError> {
         let mut held = self.held;
         if let Some(extents) = self.extents.filter(|_| !held.is_empty()) {
@@ -241,12 +268,18 @@ pub(super) fn retired_records(
             continue;
         };
         let owner = neutral_configuration_id(&configuration.id)?;
-        if let Some(note) = shared_bodies(&owner, bodies, &current_ids) {
-            losses.push(note);
+        let Some(held) = inactive.hold_bodies(
+            &ir.geometry,
+            &owner,
+            bodies,
+            &current_ids,
+            losses,
+            |extents| extents.ids(bodies),
+        )?
+        else {
             continue;
-        }
-        let held = inactive.extents(&ir.geometry)?.ids(bodies);
-        for id in held.map_err(CodecError::malformed)? {
+        };
+        for id in held {
             inactive.hold(id, &owner);
         }
     }
@@ -408,9 +441,11 @@ fn take_state(geometry: Topology, bodies: &[BodyId]) -> Result<Topology, CodecEr
         .map_err(CodecError::malformed)
 }
 
-fn topology_len(topology: &Topology) -> usize {
+fn topology_len(topology: &Topology) -> Option<usize> {
     macro_rules! count {
-        ($($field:ident $arm:ident),*) => { 0 $(+ topology.$field.len())* };
+        ($($field:ident $arm:ident),*) => {
+            Some(0_usize) $(.and_then(|n| n.checked_add(topology.$field.len())))*
+        };
     }
     cadmpeg_ir::topology_arenas!(count)
 }

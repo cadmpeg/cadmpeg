@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validate the common settings carrier's indexed and typed links.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{design_stream, Ctx};
 use crate::layout::sheet_metal_settings_prefix as settings_prefix;
@@ -18,9 +19,7 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
         let stream = design_stream(settings.id());
         let rows = type_table(&ctx.native.design_types, stream);
         let typed = |index: u64, guid: &str| {
-            rows.iter().any(|row| {
-                row.is_type(guid) && row.entities.values().any(|entity| *entity == index)
-            })
+            crate::metastream::registered_as(rows.iter().map(|row| &***row), index, guid)
         };
         let unique = indices.insert((stream, settings.record_index));
         let header = u32::try_from(settings.record_index)
@@ -33,15 +32,16 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
             });
         let expected_pair = header.and_then(|header| {
             let header_width =
-                cadmpeg_core::decode::u64_from_index(header.class_tag.as_str().len()) + 8;
+                cadmpeg_core::decode::u64_from_index(header.class_tag.as_str().len())
+                    .checked_add(8)?;
             let version_flags = settings.inputs.rule_reference_tail_width();
             let delta = header_width
-                + cadmpeg_core::decode::u64_from_index(settings_prefix::LEN)
-                + settings.inputs.optional_width()
-                + settings.inputs.inline_type_width()
-                + 33
-                + version_flags
-                + 1;
+                .checked_add(cadmpeg_core::decode::u64_from_index(settings_prefix::LEN))?
+                .checked_add(settings.inputs.optional_width())?
+                .checked_add(settings.inputs.inline_type_width())?
+                .checked_add(33)?
+                .checked_add(version_flags)?
+                .checked_add(1)?;
             header.byte_offset.checked_add(delta)
         });
         let references_resolve = settings.record_references().all(|index| {

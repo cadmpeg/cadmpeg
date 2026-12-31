@@ -16,10 +16,10 @@ use crate::F3dCodec;
 const TOLERANCE: f64 = 1e-9;
 
 fn record<'a>(list: &'a Value, id: &Value) -> &'a Value {
-    rows(list)
-        .iter()
-        .find(|record| record["id"] == *id)
-        .unwrap_or_else(|| panic!("the record {id}"))
+    let key = id
+        .as_str()
+        .unwrap_or_else(|| panic!("record id is not a string: {id}"));
+    cadmpeg_test_support::wire::row(list, "id", key)
 }
 
 fn assert_profile_face(bytes: &[u8], outward: f64, end: f64) {

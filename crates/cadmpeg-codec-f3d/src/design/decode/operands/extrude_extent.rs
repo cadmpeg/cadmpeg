@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admission of Extrude extents after their operand groups have been decoded.
 
-use std::collections::HashMap;
-
+use crate::design::scope_members::ScopeGroups;
 use crate::loss::F3dLossCode;
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
@@ -17,13 +15,7 @@ pub(crate) fn report_missing_terminations(
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
 ) -> Vec<LossNote> {
-    let mut groups_of_scope = HashMap::<_, Vec<_>>::new();
-    for group in groups {
-        groups_of_scope
-            .entry((native_stream(&group.id), group.scope_record_index))
-            .or_default()
-            .push(group);
-    }
+    let groups = ScopeGroups::of(groups);
     let mut losses = Vec::new();
     for scope in scopes {
         let Some(prologue) = scope.extrude_prologue() else {
@@ -32,8 +24,7 @@ pub(crate) fn report_missing_terminations(
         if prologue.extent() != Some(DesignExtrudeExtent::OneSidedToFace) {
             continue;
         }
-        let key = (native_stream(&scope.id), scope.record_index);
-        let scope_groups = groups_of_scope.get(&key).map_or(&[][..], Vec::as_slice);
+        let scope_groups = groups.of_scope(scope);
         let count = |role| {
             let of_role =
                 |group: &&&DesignConstructionOperandGroup| group.extrude_face_role() == Some(role);

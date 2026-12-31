@@ -13,7 +13,11 @@ use cadmpeg_ir::scalar::{Angle, Length};
 
 use crate::test_support::{decode, encode, solver_value};
 
+mod articulations;
+mod chains;
+mod couplings;
 mod joint_frames;
+mod unread;
 
 const FLOAT_TOLERANCE: f64 = 1e-6;
 
@@ -362,8 +366,8 @@ def Xform "Robot" {
         .iter()
         .map(|joint| {
             [
-                crate::joint::side(&joint.connectors[0]).unwrap(),
-                crate::joint::side(&joint.connectors[1]).unwrap(),
+                joint.connectors[0].component_frame().unwrap(),
+                joint.connectors[1].component_frame().unwrap(),
             ]
         })
         .collect();
@@ -491,7 +495,7 @@ fn physics_records_decode_in_ir_units() {
         panic!("rotation limits");
     };
     assert!(close(maximum.get(), std::f64::consts::FRAC_PI_2));
-    let (_, frame) = crate::joint::side(&joint.connectors[0]).unwrap();
+    let (_, frame) = joint.connectors[0].component_frame().unwrap();
     let rows = frame.affine_rows();
     assert!(close(rows[0][3], 10.0) && close(rows[2][3], 30.0));
     let drive = &drives[0];
@@ -536,8 +540,8 @@ fn physics_records_survive_a_write() {
     assert!(close(stiffness(one), stiffness(two)));
     let turn = crate::joint::alignment(DesignAxis::X);
     for (left, right) in one.connectors.iter().zip(&two.connectors) {
-        let (_, left) = crate::joint::side(left).unwrap();
-        let (_, right) = crate::joint::side(right).unwrap();
+        let (_, left) = left.component_frame().unwrap();
+        let (_, right) = right.component_frame().unwrap();
         let expected = left.compose(turn).unwrap();
         for (row_left, row_right) in expected.affine_rows().iter().zip(right.affine_rows()) {
             for (a, b) in row_left.iter().zip(row_right) {
@@ -765,7 +769,7 @@ fn physics_joints_are_design_joint_features() {
     assert_eq!(report.error_count(), 0, "{:#?}", report.findings);
 }
 
-fn decode_at(
+pub(super) fn decode_at(
     text: &str,
     depth: cadmpeg_core::decode::DecodeDepth,
 ) -> cadmpeg_ir::codec::DecodeResult {
@@ -779,7 +783,7 @@ fn decode_at(
         .expect("decode")
 }
 
-fn depth_losses(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<&str> {
+pub(super) fn depth_losses(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<&str> {
     cadmpeg_test_support::losses::charged(&result.report().losses, "decode/depth.not-delivered")
 }
 
@@ -1219,7 +1223,7 @@ fn box_with_mass() -> cadmpeg_ir::CadIr {
             target: PhysicsTarget::Body { body }.into(),
             mass: cadmpeg_ir::scalar::PositiveReal::new(2.0),
             density: None,
-            center_of_mass: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            center_of_mass: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 5.0, 10.0, 15.0,
             )),
             inertia: None,
@@ -1254,7 +1258,7 @@ fn a_group_body_carries_its_mass() {
     let (text, report) = encode(&box_with_mass());
     let group = text
         .split("def Xform")
-        .find(|prim| prim.contains("def BrepArray"))
+        .find(|prim| prim.contains("def PrelimBrep"))
         .expect("the body's group prim");
     let head = group.split('{').next().unwrap_or_default();
     assert!(head.contains("PhysicsMassAPI"), "{text}");
@@ -1739,4 +1743,64 @@ fn spherical_options_survive_a_write() {
             None => assert!(!text.contains("physics:axis"), "{text}"),
         }
     }
+}
+
+#[test]
+fn a_finite_joint_limit_that_overflows_in_millimetres_is_reported() {
+    let prismatic = r#"#usda 1.0
+(
+    metersPerUnit = 1
+)
+def Xform "A"
+{
+}
+def Xform "B"
+{
+}
+def PhysicsPrismaticJoint "Slide"
+{
+    rel physics:body0 = </A>
+    rel physics:body1 = </B>
+    double physics:upperLimit = 1e306
+}
+"#;
+    let decoded = decode(prismatic);
+    let losses = &decoded.report().losses;
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code == crate::loss::UsdLossCode::JointPropertyNotTransferred.kind()
+                && loss.message.contains("physics:upperLimit")
+        }),
+        "{losses:#?}"
+    );
+
+    let generic = r#"#usda 1.0
+(
+    metersPerUnit = 1
+)
+def Xform "A"
+{
+}
+def Xform "B"
+{
+}
+def PhysicsJoint "Gen" (
+    prepend apiSchemas = ["PhysicsLimitAPI:transX"]
+)
+{
+    rel physics:body0 = </A>
+    rel physics:body1 = </B>
+    double limit:transX:physics:low = 0
+    double limit:transX:physics:high = 1e306
+}
+"#;
+    let decoded = decode(generic);
+    let losses = &decoded.report().losses;
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code == crate::loss::UsdLossCode::JointPropertyNotTransferred.kind()
+                && loss.message.contains("limit:transX:physics:high")
+        }),
+        "{losses:#?}"
+    );
 }

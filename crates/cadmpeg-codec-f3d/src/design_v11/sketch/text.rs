@@ -7,8 +7,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve, SketchEntity,
-    SketchText, TextAlign, TextContent, TextLayout,
+    EntityForm, Planar, PlanarCurve, SketchEntity, SketchText, TextAlign, TextContent, TextLayout,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -22,6 +21,7 @@ use crate::design::sketches::{
 };
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::sketch_geometry::{SketchText as Record, SketchTextLayout};
 
 pub(super) struct Layouts<'a> {
@@ -104,24 +104,18 @@ impl<'a> Layouts<'a> {
             None => return native("has no anchor, frame or path", losses),
         };
         if let Some(placement) = stored.placement() {
-            let Ok(anchor) = SketchEntityId::mint(format!("{id}:anchor")) else {
+            let Some(anchor) = SketchEntity::text_anchor_id(id) else {
                 return native("has no valid anchor identity", losses);
             };
             if points.contains(&anchor) {
                 return native("has an occupied anchor identity", losses);
             }
-            out.entities.push(SketchEntity {
-                roles: vec![EntityRole {
-                    of: id.clone(),
-                    role: DefiningRole::Anchor,
-                }],
-                construction: Some(true),
-                ..SketchEntity::new(
-                    anchor,
-                    entity.sketch.clone(),
-                    EntityDefinition::Free(PlanarCurve::Point(placement.anchor)),
-                )
-            });
+            out.entities.push(SketchEntity::text_anchor(
+                anchor,
+                id.clone(),
+                entity.sketch.clone(),
+                placement.anchor,
+            ));
         }
         if let Some(Some(constraint)) = relation {
             self.consumed.insert(&constraint.id);
@@ -168,21 +162,29 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
         SketchTextLayout::TextexTag {
             second_reference: Some(index),
             ..
-        } => return Err(format!("has content driven by parameter record {index}")),
+        } => {
+            return Err(format!(
+                "has content driven by the parameter of owner record {index}"
+            ))
+        }
         SketchTextLayout::TextexTag {
             first_reference: Some(index),
             ..
         } => {
-            let parameter = cadmpeg_f3d_native::ids::neutral_parameter_id_of(&stored.id, index);
-            let value = scope.records.stored_value(&parameter, Quantity::LENGTH);
-            if !value.is_some_and(|v| scalar_close(v.get(), stored.height.get()))
+            let parameter = native_stream(&stored.id)
+                .and_then(|stream| scope.records.owned_by(stream, index))
+                .ok_or_else(|| {
+                    format!("names the height owner {index}, which owns no single parameter")
+                })?;
+            let value = scope.records.stored_value(parameter, Quantity::LENGTH);
+            if value.is_none_or(|v| !scalar_close(v.get(), stored.height.get()))
                 || !scope.parameters.iter().any(|p| {
-                    p.id == parameter && p.kind == Some(ValueKind::Quantity(Quantity::LENGTH))
+                    p.id == *parameter && p.kind == Some(ValueKind::Quantity(Quantity::LENGTH))
                 })
             {
                 return Err(format!("cannot bind its height to {parameter}"));
             }
-            Dimension::Parameter(parameter)
+            Dimension::Parameter(parameter.clone())
         }
         _ => Dimension::Literal(Length::new(stored.height.get()).ok_or("has invalid height")?),
     };

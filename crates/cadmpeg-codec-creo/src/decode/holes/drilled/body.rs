@@ -5,16 +5,16 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface};
-use cadmpeg_ir::geometry::{parallel, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 use super::super::super::sketch::equations_coordinate::approximately_equal;
 use super::super::counterbore::{cylinder_plane_boundary_circles, BoundaryCircle};
 use crate::container::ContainerScan;
 use crate::decode::source_carriers::SourceUnitCarriers;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 /// Sine of the largest angle between two directions of one axis: their cosine
 /// is within `1e-9` of one.
@@ -31,9 +31,7 @@ pub(in crate::decode) struct BoundaryDrilledHole {
 }
 
 fn close(first: f64, second: f64) -> bool {
-    FiniteReal::new(first)
-        .zip(FiniteReal::new(second))
-        .is_some_and(|(first, second)| approximately_equal(first, second))
+    approximately_equal(first, second)
 }
 
 /// Whether two axes, each a point and a direction, are one line.

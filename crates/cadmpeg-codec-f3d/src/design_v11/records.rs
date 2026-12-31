@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored records that the design layer of a Fusion document reads.
 
+use crate::design::scope_histories::ScopeHistories;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -10,12 +11,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeNamespace;
 
 use crate::design::decode::body_reference_tails::TailBodyNodes;
+use crate::design::decode::operands::lost_references::LostReferences;
 use crate::design::decode::placement_construction::work_planes::foot_origin_placements;
 use crate::design::features::Feature;
 use crate::design::sketches::{Sketches, Sources};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{
-    effective_scope_previous_history_state_id, histories_of_scope, pair_holders, HistoryLinks,
+    agreed_previous, effective_scope_previous_history_state_id, histories_of_scope, pair_holders,
+    HistoryLinks,
 };
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
@@ -85,13 +88,14 @@ pub(super) struct IndexedStateBodySlots {
     pub(super) bodies: Option<Vec<i64>>,
 }
 
-/// What the ASM histories of merged documents state and their stored native
-/// records omit.
+/// What the ASM histories and the Design streams of merged documents state and
+/// their stored native records omit.
 #[derive(Debug, Default)]
 pub(crate) struct HistoryFacts {
     pub(crate) body_states: BTreeSet<String>,
     body_slots: BodySlotIndex,
     histories: Vec<AsmHistory>,
+    lost_references: LostReferences,
     pub(crate) items: ItemHistories,
 }
 
@@ -105,6 +109,8 @@ impl HistoryFacts {
                 history.id = map_id(&history.id);
                 history
             }));
+        self.lost_references
+            .merge_mapped(other.lost_references, &map_id);
         self.items.merge(other.items.mapped(map_id));
     }
 }
@@ -212,18 +218,14 @@ impl BodySlotIndex {
     pub(super) fn previous_state(
         &self,
         scope: &DesignParameterScope,
-        bound: Option<&String>,
+        bound: Option<&str>,
     ) -> Option<i64> {
         scope.previous_history_state_id().or_else(|| {
-            let state_id = scope.history_state_id()?;
-            let mut holders = self.of_document(&scope.id).filter(|(_, history)| {
-                bound.is_none_or(|id| *id == history.id) && history.links.state(state_id).is_some()
-            });
-            let (_, holder) = holders.next()?;
-            holders
-                .next()
-                .is_none()
-                .then(|| holder.links.previous(state_id))?
+            let histories = self
+                .of_document(&scope.id)
+                .filter(|(_, history)| bound.is_none_or(|id| *id == history.id))
+                .map(|(_, history)| &history.links);
+            agreed_previous(histories, scope.history_state_id()?)
         })
     }
 
@@ -248,6 +250,34 @@ impl BodySlotIndex {
         Some((index, state, previous))
     }
 
+    /// The body slots that the states of `scope` insert after the state before
+    /// it, where one history holds both states.
+    pub(super) fn inserted(
+        &self,
+        scope: &DesignParameterScope,
+        bound: Option<&str>,
+    ) -> Option<Vec<i64>> {
+        let last = scope.history_state_id()?;
+        let previous = self.previous_state(scope, bound)?;
+        let index = match bound {
+            Some(id) => self
+                .histories
+                .iter()
+                .position(|history| history.id == *id)?,
+            None => self.unique_history_state_pair(&scope.id, last, previous)?.0,
+        };
+        let history = &self.histories[index];
+        history.links.pair(last, previous)?;
+        let mut inserted = Vec::new();
+        let mut state = last;
+        while state != previous {
+            let slots = history.states.get(history.links.state(state)?)?;
+            inserted.extend_from_slice(&slots.inserted);
+            state = history.links.previous(state)?;
+        }
+        Some(inserted)
+    }
+
     pub(super) fn build(
         histories: &[AsmHistory],
         scopes: &[DesignParameterScope],
@@ -265,7 +295,7 @@ impl BodySlotIndex {
             });
             IndexedHistoryBodySlots {
                 id: history.id.clone(),
-                links: HistoryLinks::new(history),
+                links: history.links().clone(),
                 states: states.collect(),
             }
         };
@@ -448,9 +478,14 @@ macro_rules! declare_records {
             pub(super) design_configurations: Vec<DesignConfiguration>,
             pub(super) histories: Vec<AsmHistory>,
             pub(crate) removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets,
+            pub(crate) lost_references: LostReferences,
             pub(super) body_slots: BodySlotIndex,
             pub(super) stored_histories: bool,
             pub(super) body_states: BTreeSet<String>,
+            /// The operation tables of the document by Design stream. A
+            /// merged archive states none.
+            pub(crate) pose_histories:
+                std::collections::BTreeMap<String, crate::xref::operation_pose::StreamPoseHistories>,
             pub(super) item_histories: ItemHistories,
             pub(crate) component_paths: Vec<cadmpeg_f3d_native::records::component_path::DesignComponentPath>,
         }
@@ -494,11 +529,13 @@ macro_rules! declare_records {
                         .iter()
                         .any(|(name, records)| name.as_str() == HISTORIES && !records.is_empty()),
                     body_states,
+                    pose_histories: std::collections::BTreeMap::new(),
                     item_histories: ItemHistories::default(),
                     component_paths: Vec::new(),
                     histories,
                     body_slots: BodySlotIndex::default(),
                     removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets::default(),
+                    lost_references: LostReferences::default(),
                 };
                 records.compact_histories(&[], None);
                 Ok(records)
@@ -554,11 +591,13 @@ macro_rules! declare_records {
                         .flat_map(AsmHistory::body_states)
                         .map(str::to_owned)
                         .collect(),
+                    pose_histories: std::collections::BTreeMap::new(),
                     item_histories,
                     component_paths: native.design_component_paths,
                     histories: native.asm_histories,
                     body_slots: BodySlotIndex::default(),
                     removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets::default(),
+                    lost_references: LostReferences::default(),
                 }
             }
         }
@@ -612,11 +651,11 @@ declare_records! {
     body_visibilities: BodyVisibility, load_body_visibilities, |record| record.id();
 }
 
-struct ByDocument<'a, T>(HashMap<&'a str, Vec<&'a [T]>>);
+pub(crate) struct ByDocument<'a, T>(BTreeMap<&'a str, Vec<&'a [T]>>);
 
 impl<'a, T: Clone> ByDocument<'a, T> {
-    fn new(records: &'a [T], id: impl Fn(&T) -> &str) -> Self {
-        let mut runs = HashMap::<_, Vec<_>>::new();
+    pub(crate) fn new(records: &'a [T], id: impl Fn(&T) -> &str) -> Self {
+        let mut runs = BTreeMap::<_, Vec<_>>::new();
         for run in
             records.chunk_by(|left, right| document_prefix(id(left)) == document_prefix(id(right)))
         {
@@ -627,12 +666,24 @@ impl<'a, T: Clone> ByDocument<'a, T> {
         Self(runs)
     }
 
-    fn of(&self, document: &str) -> Cow<'a, [T]> {
+    pub(crate) fn of(&self, document: &str) -> Cow<'a, [T]> {
         match self.0.get(document).map(Vec::as_slice) {
             None => Cow::Borrowed(&[]),
             Some([run]) => Cow::Borrowed(run),
             Some(runs) => Cow::Owned(runs.concat()),
         }
+    }
+
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &&'a str> {
+        self.0.keys()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&&'a str, &Vec<&'a [T]>)> {
+        self.0.iter()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
     }
 }
 
@@ -640,15 +691,15 @@ impl Records {
     pub(super) fn previous_state(
         &self,
         scope: &DesignParameterScope,
-        scope_histories: &HashMap<String, String>,
+        scope_histories: &ScopeHistories,
     ) -> Option<i64> {
         if self.body_slots.is_populated() {
             self.body_slots
-                .previous_state(scope, scope_histories.get(&scope.id))
+                .previous_state(scope, scope_histories.of(&scope.id))
         } else {
             effective_scope_previous_history_state_id(
                 scope,
-                histories_of_scope(&scope.id, scope_histories, self.histories_of(&scope.id)),
+                histories_of_scope(scope_histories.of(&scope.id), self.histories_of(&scope.id)),
             )
         }
     }
@@ -658,6 +709,7 @@ impl Records {
             body_states: std::mem::take(&mut self.body_states),
             body_slots: std::mem::take(&mut self.body_slots),
             histories: std::mem::take(&mut self.histories),
+            lost_references: std::mem::take(&mut self.lost_references),
             items: std::mem::take(&mut self.item_histories),
         }
     }
@@ -666,6 +718,8 @@ impl Records {
         self.body_states.extend(facts.body_states);
         self.body_slots
             .merge_mapped(&facts.body_slots, str::to_owned);
+        self.lost_references
+            .merge_mapped(facts.lost_references, str::to_owned);
         self.item_histories.merge(facts.items);
         self.histories.extend(facts.histories);
         self.histories
@@ -685,7 +739,7 @@ impl Records {
             .unwrap_or_default()
     }
 
-    fn histories_needed_for_scopes(&self, scope_histories: &HashMap<String, String>) -> Vec<bool> {
+    fn histories_needed_for_scopes(&self, scope_histories: &ScopeHistories) -> Vec<bool> {
         let mut keep = vec![false; self.histories.len()];
         let by_id = self.histories.iter().enumerate().fold(
             FastMap::<&str, Option<usize>>::default(),
@@ -698,7 +752,7 @@ impl Records {
             if !scope_needs_combine_history(scope) && !scope_needs_move_face_history(scope) {
                 continue;
             }
-            let bound = scope_histories.get(&scope.id);
+            let bound = scope_histories.of(&scope.id);
             let states = scope
                 .history_state_id()
                 .zip(self.body_slots.previous_state(scope, bound));
@@ -706,16 +760,12 @@ impl Records {
                 continue;
             };
             let index = if let Some(bound) = bound {
-                by_id
-                    .get(bound.as_str())
-                    .copied()
-                    .flatten()
-                    .filter(|&index| {
-                        self.body_slots.histories[index]
-                            .links
-                            .pair(state_id, previous_state_id)
-                            .is_some()
-                    })
+                by_id.get(bound).copied().flatten().filter(|&index| {
+                    self.body_slots.histories[index]
+                        .links
+                        .pair(state_id, previous_state_id)
+                        .is_some()
+                })
             } else {
                 self.body_slots
                     .unique_history_state_pair(&scope.id, state_id, previous_state_id)
@@ -748,7 +798,7 @@ impl Records {
     pub(crate) fn compact_histories(
         &mut self,
         tail_nodes: &[TailBodyNodes],
-        scope_histories: Option<&HashMap<String, String>>,
+        scope_histories: Option<&ScopeHistories>,
     ) {
         if !self.body_slots.is_populated() {
             self.body_slots = BodySlotIndex::build(
@@ -826,7 +876,7 @@ impl Records {
         let recipe_records =
             ByDocument::new(&self.design_dimension_recipe_records, |record| &record.id);
         let mut out = Sketches::default();
-        for &document in placements.0.keys().collect::<BTreeSet<_>>() {
+        for &document in placements.keys() {
             let read = crate::design::sketches::read(
                 ctx,
                 &Sources {
@@ -904,7 +954,10 @@ mod tests {
                 10,
             );
             let scope = move_face_scope(1, state_id, previous_state_id);
-            let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
+            let scope_histories = crate::test_support::history::settled_histories([(
+                scope.id.clone(),
+                history.id.clone(),
+            )]);
             let mut records = Records {
                 design_parameter_scopes: vec![scope],
                 histories: vec![history],
@@ -1000,7 +1053,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let scope_histories = HashMap::from([(
+        let scope_histories = crate::test_support::history::settled_histories([(
             move_scope.id.clone(),
             "f3d:BREP.move.smbh:asm-history#1".to_owned(),
         )]);

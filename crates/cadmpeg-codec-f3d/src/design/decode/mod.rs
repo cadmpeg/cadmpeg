@@ -29,7 +29,9 @@ pub(crate) mod mesh;
 pub(crate) mod mesh_operations;
 pub(crate) mod meta;
 pub(crate) mod new_component;
+pub(crate) mod occurrence_path;
 pub(crate) mod operands;
+pub(crate) mod own_reference;
 pub(crate) mod parameters;
 mod patch;
 pub(crate) mod placement_construction;
@@ -50,17 +52,40 @@ pub(crate) mod timeline_group;
 pub(crate) mod units;
 pub(crate) mod up_axis;
 
-fn sampled_fingerprint<T>(items: &[T], mix: impl Fn(u64, &T) -> u64) -> u64 {
-    let last = items.len().checked_sub(1);
-    [
-        Some(0),
-        Some(items.len() / 4),
-        Some(items.len() / 2),
-        Some(items.len() * 3 / 4),
-        last,
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(|idx| items.get(idx))
-    .fold(cadmpeg_core::decode::u64_from_index(items.len()), mix)
+pub(super) struct SliceCache<V> {
+    entry: Option<(usize, usize, u64, V)>,
+}
+
+impl<V> SliceCache<V> {
+    pub(super) const fn new() -> Self {
+        Self { entry: None }
+    }
+
+    pub(super) fn with<T, R>(
+        &mut self,
+        items: &[T],
+        fingerprint: impl FnOnce(&[T]) -> u64,
+        build: impl FnOnce() -> V,
+        read: impl FnOnce(&mut V) -> R,
+    ) -> R {
+        let key = (items.as_ptr().addr(), items.len(), fingerprint(items));
+        let entry = match self.entry.take() {
+            Some(entry) if (entry.0, entry.1, entry.2) == key => entry,
+            _ => (key.0, key.1, key.2, build()),
+        };
+        let slot = self.entry.insert(entry);
+        read(&mut slot.3)
+    }
+}
+
+pub(super) fn decode_design_bulk_streams(
+    scan: &crate::container::ContainerScan<'_>,
+    mut visit: impl FnMut(usize, &str, &[u8]) -> Result<(), cadmpeg_core::CodecError>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    for (entry_ordinal, entry) in scan.entries.iter().enumerate().filter(|(_, entry)| {
+        scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
+    }) {
+        visit(entry_ordinal, &entry.name, scan.entry_bytes(&entry.name)?)?;
+    }
+    Ok(())
 }

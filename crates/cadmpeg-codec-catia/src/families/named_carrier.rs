@@ -2,12 +2,14 @@
 //! Planes, lines, and points that a record outside the B-rep names by record
 //! identity or allocation address (`docs/formats/catia.md` §3.7.8).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 
 use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::consolidated::plane_record::plane_record;
@@ -159,12 +161,12 @@ fn consolidated_carriers(
 }
 
 fn line(body: &[u8]) -> Option<NamedCarrier> {
-    let at = |offset: usize| offset - b5_line::POINT;
-    (body.len() == at(b5_line::LEN)).then_some(())?;
-    (f64_le(body, at(b5_line::ONE))?.get() == 1.0).then_some(())?;
-    let direction = f64_vector(body, at(b5_line::DIRECTION))?;
+    let at = |offset: usize| offset.checked_sub(b5_line::POINT);
+    (body.len() == at(b5_line::LEN)?).then_some(())?;
+    (f64_le(body, at(b5_line::ONE)?)?.get() == 1.0).then_some(())?;
+    let direction = f64_vector(body, at(b5_line::DIRECTION)?)?;
     Some(NamedCarrier::Line {
-        origin: f64_point(body, at(b5_line::POINT))?,
+        origin: f64_point(body, at(b5_line::POINT)?)?,
         direction: UnitVector3::new(direction.get())?,
     })
 }

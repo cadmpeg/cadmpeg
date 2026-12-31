@@ -527,7 +527,7 @@ fn a_composite_mirror_or_scale_stage_counts_its_coordinate_from_zero() {
 }
 
 #[test]
-fn a_path_run_with_unread_sides_reaches_its_seed() {
+fn a_path_run_with_unread_sides_bounds_at_last() {
     let run = |seed: Value| {
         let mut run = json!({
             "spacing": {"kind": "pitch", "value": {"count": {"kind": "literal", "value": 2}, "pitch": literal(1.0)}},
@@ -540,13 +540,19 @@ fn a_path_run_with_unread_sides_reaches_its_seed() {
     };
     let refused = "design.instance-name-feature-names-no-implicit";
     let parameter = run(json!({"kind": "parameter", "value": "test:design:parameter#n"}));
-    assert_no_finding(&path_patterned(&parameter, &[2]), refused);
     assert_no_finding(&path_patterned(&parameter, &[-5]), refused);
-    let seeded = run(json!({"kind": "literal", "value": 3}));
-    assert_no_finding(&path_patterned(&seeded, &[3]), refused);
+    assert_no_finding(&path_patterned(&parameter, &[1]), refused);
+    assert_finding(
+        &path_patterned(&parameter, &[2]),
+        Check::Design,
+        Severity::Error,
+        refused,
+    );
+    let seeded = run(json!({"kind": "literal", "value": 1}));
+    assert_no_finding(&path_patterned(&seeded, &[1]), refused);
     assert_no_finding(&path_patterned(&seeded, &[-5]), refused);
     assert_finding(
-        &path_patterned(&seeded, &[4]),
+        &path_patterned(&seeded, &[2]),
         Check::Design,
         Severity::Error,
         refused,

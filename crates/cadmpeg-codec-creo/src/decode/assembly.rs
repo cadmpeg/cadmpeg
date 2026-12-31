@@ -3,18 +3,19 @@
 //! component features
 //! ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#9-assembly-component-table)).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::assembly::{Components, Member, MemberKind, MemberTable, MemberTableStop, RowFault};
@@ -28,6 +29,17 @@ pub(super) fn declares_assembly(version_line: &str) -> bool {
     version_line.split_ascii_whitespace().nth(1) == Some("ASSEMBLY")
 }
 
+pub(in crate::decode) fn member_occurrence_key(
+    identifiers: &mut BTreeSet<u32>,
+    member: &Member,
+) -> String {
+    if identifiers.insert(member.id) {
+        format!("member-{}", member.id)
+    } else {
+        format!("member-{}@{}", member.id, member.offset)
+    }
+}
+
 pub(super) fn transfer_assembly_members(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -37,7 +49,7 @@ pub(super) fn transfer_assembly_members(
     source_carriers: &SourceUnitCarriers,
 ) -> Result<(), CodecError> {
     let Some(components) = scan.assembly.as_ref() else {
-        if declares_assembly(&scan.framing.version_line) && member_sections(scan).next().is_none() {
+        if declares_assembly(&scan.framing.version_line) && member_sections(scan)?.is_empty() {
             transfer_losses.push(CreoLossCode::AssemblyMemberTableUnread.note(
                 "the header declares an assembly, but the file holds neither a NeuAsmSld component \
                  table nor a legacy feature list; no component occurrence transferred",
@@ -46,7 +58,7 @@ pub(super) fn transfer_assembly_members(
         return Ok(());
     };
     match components {
-        Components::Table(table) => record_table_stop(scan, table, transfer_losses),
+        Components::Table(table) => record_table_stop(scan, table, transfer_losses)?,
         Components::Features(features) => {
             transfer_losses.extend(features.unread.iter().map(|component| {
                 CreoLossCode::AssemblyMemberTableUnread.note(format!(
@@ -67,11 +79,7 @@ pub(super) fn transfer_assembly_members(
     let mut unplaced = Vec::new();
     let mut identifiers = BTreeSet::new();
     for member in components.members() {
-        let key = if identifiers.insert(member.id) {
-            format!("member-{}", member.id)
-        } else {
-            format!("member-{}@{}", member.id, member.offset)
-        };
+        let key = member_occurrence_key(&mut identifiers, member);
         let id = crate::identity::compose_checked::<OccurrenceId>(
             &crate::identity::MODEL_OCCURRENCE,
             &key,
@@ -82,7 +90,9 @@ pub(super) fn transfer_assembly_members(
                     unresolved_placements.push(id);
                     continue;
                 };
-                placed += 1;
+                placed = placed
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("Creo assembly member count overflow"))?;
                 Some(transform)
             }
             None => {
@@ -200,16 +210,19 @@ fn record_table_stop(
     scan: &ContainerScan,
     table: &MemberTable,
     transfer_losses: &mut Vec<LossNote>,
-) {
+) -> Result<(), CodecError> {
     let Some(stop) = &table.stop else {
-        return;
+        return Ok(());
     };
+    if rows_given_up(scan, table, stop)? {
+        return Ok(());
+    }
     let code = match stop.row {
-        _ if rows_given_up(scan, table, stop) => return,
         None | Some(RowFault::Broken) => CreoLossCode::AssemblyMemberTableIncomplete,
         Some(RowFault::Unread) => CreoLossCode::AssemblyMemberTableUnread,
     };
     transfer_losses.push(code.note(table_stop(table, stop)));
+    Ok(())
 }
 
 fn table_stop(table: &MemberTable, stop: &MemberTableStop) -> String {
@@ -223,24 +236,41 @@ fn table_stop(table: &MemberTable, stop: &MemberTableStop) -> String {
     )
 }
 
-fn member_sections<'a>(
-    scan: &'a ContainerScan<'_>,
-) -> impl Iterator<Item = (usize, Vec<usize>, &'a [u8], usize)> + 'a {
-    scan.framing.sections.iter().filter_map(|section| {
+type MemberSection<'a> = (usize, Vec<usize>, &'a [u8], usize);
+
+fn member_sections<'a>(scan: &'a ContainerScan<'_>) -> Result<Vec<MemberSection<'a>>, CodecError> {
+    let mut sections = Vec::new();
+    for section in &scan.framing.sections {
         if section.name() != "NeuAsmSld" {
-            return None;
+            continue;
         }
-        let region = crate::container::section_region(&scan.framing.data, section)?;
+        let Some(region) = crate::container::section_region(&scan.framing.data, section) else {
+            continue;
+        };
         let fields = crate::assembly::member_fields(region).collect::<Vec<_>>();
-        let first = section.offset() + *fields.first()?;
-        Some((first, fields, region, section.end()))
-    })
+        let Some(&relative) = fields.first() else {
+            continue;
+        };
+        let first = section
+            .offset()
+            .checked_add(relative)
+            .ok_or_else(|| CodecError::malformed("Creo assembly section offset overflow"))?;
+        sections.push((first, fields, region, section.end()));
+    }
+    Ok(sections)
 }
 
-fn rows_given_up(scan: &ContainerScan, table: &MemberTable, stop: &MemberTableStop) -> bool {
-    stop.row.is_some()
-        && member_sections(scan)
-            .any(|(field, _, _, end)| field == table.offset && stop.offset < end)
+fn rows_given_up(
+    scan: &ContainerScan,
+    table: &MemberTable,
+    stop: &MemberTableStop,
+) -> Result<bool, CodecError> {
+    if stop.row.is_none() {
+        return Ok(false);
+    }
+    Ok(member_sections(scan)?
+        .into_iter()
+        .any(|(field, _, _, end)| field == table.offset && stop.offset < end))
 }
 
 pub(super) fn give_up_unread_tables(
@@ -249,14 +279,16 @@ pub(super) fn give_up_unread_tables(
 ) -> Result<Vec<GivenUpPart>, CodecError> {
     let transferred = scan.assembly.as_ref().and_then(Components::table);
     let mut given_up = Vec::new();
-    for (field, fields, region, end) in member_sections(scan) {
+    for (field, fields, region, end) in member_sections(scan)? {
         let (kind, offset, cause, why) = match transferred.filter(|table| table.offset == field) {
-            Some(table) => match table
-                .stop
-                .as_ref()
-                .filter(|stop| rows_given_up(scan, table, stop))
-            {
-                Some(stop) => (
+            Some(table) => {
+                let Some(stop) = table.stop.as_ref() else {
+                    continue;
+                };
+                if !rows_given_up(scan, table, stop)? {
+                    continue;
+                }
+                (
                     "component-rows",
                     stop.offset,
                     match stop.row {
@@ -264,9 +296,8 @@ pub(super) fn give_up_unread_tables(
                         _ => Cause::Unreadable,
                     },
                     table_stop(table, stop),
-                ),
-                None => continue,
-            },
+                )
+            }
             None => (
                 "component-table",
                 field,

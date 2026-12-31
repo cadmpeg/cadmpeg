@@ -19,6 +19,8 @@
 //! [`CadIr::design_dependencies`](crate::CadIr::design_dependencies) indexes
 //! the history, dependency edges, and states for read-only queries.
 
+pub mod body_placement;
+pub mod body_reach;
 pub mod carrier_display;
 pub mod carrier_use;
 pub mod configured;
@@ -26,14 +28,21 @@ pub mod design;
 pub(crate) mod effective;
 #[doc(hidden)]
 pub mod entities;
+pub mod followers;
 pub mod formulas;
 pub mod history;
+pub mod joint_sides;
+pub mod joint_trees;
 pub mod listed;
+pub mod outputs;
+pub mod placed;
+pub mod presence;
 pub mod process;
 pub(crate) mod resolve;
 pub mod state_view;
 pub mod states;
 pub mod symmetric;
+pub mod timeline;
 pub(crate) mod wire;
 
 use crate::design::dimension::ParameterRef;
@@ -44,7 +53,7 @@ use crate::design::refs::Member;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::report::check::{Finding, ValidationReport};
 
-pub use effective::ResolvedOccurrence;
+pub use effective::{DisplayQueries, ResolvedOccurrence};
 pub use entities::{ExtentIndex, GlobalRowHandle, TopologyArena};
 
 /// What drives a parameter whose value cannot be set.

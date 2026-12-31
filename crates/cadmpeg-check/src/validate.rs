@@ -30,6 +30,7 @@ pub(crate) mod evaluation_cycles;
 mod geometry_consistency;
 mod geometry_payloads;
 mod identity_order;
+mod json_walk;
 mod native_links;
 mod physics;
 mod pmi;
@@ -37,8 +38,10 @@ mod point_clouds;
 mod presentation;
 pub(crate) mod process;
 mod products;
-mod referential_integrity;
+pub(crate) mod referential_integrity;
+mod tolerances;
 mod topology;
+mod views;
 
 use annotations_native::{check_annotations, check_native_links};
 use carriers_parameterization::{check_carrier_reachability, check_parameter_domains};
@@ -57,22 +60,82 @@ use topology::graphs::{
 use topology::procedural_owners::check_procedural_owners;
 use topology::{check_subdivision_schemes, check_tolerances, check_topology_tolerances};
 
-/// Whether `message` names the record `id`: holds it as a word of its own,
-/// which punctuation can enclose.
-fn message_names(message: &str, id: &str) -> bool {
-    message.match_indices(id).any(|(at, _)| {
-        let (before, after) = (&message[..at], &message[at + id.len()..]);
-        before
-            .chars()
-            .rev()
-            .take_while(|next| !next.is_whitespace())
-            .all(|next| "([{,;:'\"`".contains(next))
-            && (after
-                .chars()
-                .take_while(|next| !next.is_whitespace())
-                .all(|next| ")]},;:.'\"`".contains(next))
-                || after.starts_with("'s "))
-    })
+/// The ids that each entity names and that a finding of one check already
+/// reports as missing.
+struct OwnerFindings {
+    check: Check,
+    missing: std::collections::HashMap<String, std::collections::HashSet<String>>,
+    seen: usize,
+}
+
+impl OwnerFindings {
+    fn of(check: Check) -> Self {
+        Self {
+            check,
+            missing: std::collections::HashMap::new(),
+            seen: 0,
+        }
+    }
+
+    fn names(&mut self, findings: &[Finding], owner: &str, target: &str) -> bool {
+        self.add_new(findings);
+        self.holds(owner, target)
+    }
+
+    /// Takes in the findings added to `findings` since the last call.
+    fn add_new(&mut self, findings: &[Finding]) {
+        for finding in findings.iter().skip(self.seen) {
+            if finding.check != self.check {
+                continue;
+            }
+            if let (Some(entity), Some(missing)) = (&finding.entity, &finding.missing) {
+                self.missing
+                    .entry(entity.clone())
+                    .or_default()
+                    .insert(missing.clone());
+            }
+        }
+        self.seen = findings.len();
+    }
+
+    fn holds(&self, owner: &str, target: &str) -> bool {
+        self.missing
+            .get(owner)
+            .is_some_and(|missing| missing.contains(target))
+    }
+}
+
+/// Keys present in both `native_options` and `source_settings` of one record.
+pub(super) fn shared_option_keys<'a>(
+    native: &'a cadmpeg_ir::design::options::NativeOptions,
+    settings: &'a cadmpeg_ir::design::options::NativeOptions,
+) -> impl Iterator<Item = &'a str> {
+    native
+        .keys()
+        .filter(|key| settings.contains_key(*key))
+        .map(cadmpeg_ir::design::names::CodecName::as_str)
+}
+
+fn check_native_ref(
+    ids: &cadmpeg_ir::index::ModelIndex<'_>,
+    check: Check,
+    rule: &cadmpeg_ir::report::check::RuleName,
+    owner: &str,
+    target: &str,
+    findings: &mut Vec<Finding>,
+) {
+    if !ids.native_record_owns(target) {
+        record_finding(
+            findings,
+            check,
+            Severity::Error,
+            Some(owner),
+            Ruled {
+                rule,
+                message: format_args!("native_ref `{target}` does not resolve"),
+            },
+        );
+    }
 }
 
 fn record_finding(
@@ -92,6 +155,45 @@ fn record_finding(
             std::fmt::format(message.message),
         )
     });
+}
+
+pub(super) fn record_error(
+    findings: &mut Vec<Finding>,
+    check: Check,
+    entity: &str,
+    message: Ruled<'_>,
+) {
+    record_finding(findings, check, Severity::Error, Some(entity), message);
+}
+
+/// Records that `entity` names `target`, which the document does not hold where
+/// `entity` needs it.
+pub(super) fn record_missing(
+    findings: &mut Vec<Finding>,
+    check: Check,
+    entity: &str,
+    target: &str,
+    message: Ruled<'_>,
+) {
+    findings.push(Finding {
+        entity: Some(entity.to_owned()),
+        missing: Some(target.to_owned()),
+        ..Finding::new(
+            check,
+            message.rule.clone(),
+            Severity::Error,
+            std::fmt::format(message.message),
+        )
+    });
+}
+
+pub(super) fn record_warning(
+    findings: &mut Vec<Finding>,
+    check: Check,
+    entity: &str,
+    message: Ruled<'_>,
+) {
+    record_finding(findings, check, Severity::Warning, Some(entity), message);
 }
 
 fn record_related_finding(
@@ -253,7 +355,7 @@ type Detached = (
     cadmpeg_core::decode::DecodeTrace,
 );
 
-fn run_detached(
+pub(super) fn run_detached(
     checkpoint: &cadmpeg_core::decode::DecodeCheckpoint,
     run: impl FnOnce(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError>,
 ) -> Detached {
@@ -339,7 +441,9 @@ fn run_passes_on(
         if run_serial(ctx, scope, &passes[next], findings)? {
             return Ok(());
         }
-        next += 1;
+        next = next
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("validation pass index overflow"))?;
     }
     if next == passes.len() {
         return Ok(());
@@ -488,7 +592,12 @@ fn check_families(pass: &Pass<'_>, findings: &[Finding]) {
     );
 }
 
-const STATE_READERS: &[&str] = &["geometry_payloads", "referential_integrity", "products"];
+const STATE_READERS: &[&str] = &[
+    "geometry_payloads",
+    "referential_integrity",
+    "products",
+    "topology",
+];
 
 fn warm_shared(
     workers: usize,
@@ -529,17 +638,11 @@ fn validate_model_findings_with_index<'ir>(
     warm_shared(cadmpeg_core::parallelism(), ids, scope, || {
         states();
     });
-    let doc_records = std::sync::OnceLock::new();
     let appearance_findings = std::sync::OnceLock::new();
     let get_appearance_findings = || -> &Vec<Finding> {
         appearance_findings.get_or_init(|| {
             let mut found = Vec::new();
-            appearance_attributes::check_appearance_attributes_with(
-                ir,
-                ids,
-                &doc_records,
-                &mut found,
-            );
+            appearance_attributes::check_appearance_attributes_with(ir, ids, &mut found);
             found
         })
     };
@@ -552,8 +655,8 @@ fn validate_model_findings_with_index<'ir>(
         Pass::plain(&["topology"], |findings| {
             check_tolerances(ir, findings);
         }),
-        Pass::new(&["topology"], |ctx, findings| {
-            topology::check_references_with(ctx, ir, ids, &doc_records, findings)
+        Pass::plain(&["topology"], |findings| {
+            topology::check_non_entity_references(ir, ids, findings);
         })
         .first(),
         Pass::plain(&["topology"], |findings| {
@@ -564,7 +667,7 @@ fn validate_model_findings_with_index<'ir>(
         })
         .first(),
         Pass::plain(&["pmi"], |findings| {
-            check_pmi(ir, findings);
+            check_pmi(ids, findings);
         }),
         Pass::new(TOPOLOGY_FAMILIES, |ctx, findings| {
             let defaults = cadmpeg_core::parallelism::Schedule::default();
@@ -594,13 +697,16 @@ fn validate_model_findings_with_index<'ir>(
             geometry_payloads::check_tessellations_with(ids, states(), findings);
         }),
         Pass::plain(&["products"], |findings| {
-            products::check_products_with(ir, &design_records, findings);
+            products::check_products_with(ids, &design_records, findings);
         }),
         Pass::plain(&["physics"], |findings| {
-            physics::check_physics(ir, findings);
+            physics::check_physics(ids, findings);
         }),
         Pass::plain(&["point_clouds"], |findings| {
             point_clouds::check_point_clouds(ir, findings);
+        }),
+        Pass::plain(&["saved_views"], |findings| {
+            views::check_saved_views(ir, findings);
         }),
         Pass::plain(&["presentation"], |findings| {
             check_presentation(ids, findings);
@@ -612,9 +718,9 @@ fn validate_model_findings_with_index<'ir>(
             native_links::check_native_links(ir, ids, findings);
         }),
         Pass::plain(&["drawings"], |findings| {
-            drawings::check_drawings(ir, findings);
+            drawings::check_drawings(ids, findings);
         }),
-        Pass::new(&["referential_integrity"], |ctx, findings| {
+        Pass::new(&["referential_integrity", "topology"], |ctx, findings| {
             referential_integrity::check_typed_references_sync_with(
                 ctx,
                 ir,
@@ -686,7 +792,7 @@ fn validate_model_with_index<'ir>(
 fn check_topology_rules(
     ctx: &DecodeContext<'_>,
     index: &cadmpeg_ir::index::ModelIndex<'_>,
-    reach: cadmpeg_ir::native::view::NativeView<'_>,
+    reach: cadmpeg_ir::document::native_view::NativeView<'_>,
     caches: bool,
     scope: Scope<'_>,
     schedule: Option<cadmpeg_core::parallelism::Schedule>,
@@ -742,7 +848,7 @@ fn check_topology_rules(
         )
         .first(),
         Pass::new(&["carriers_parameterization"], move |ctx, findings| {
-            check_parameter_domains(ctx, ir, findings)
+            check_parameter_domains(ctx, index, findings)
         })
         .first(),
         Pass::plain(&["geometry_consistency"], move |findings| {
@@ -836,20 +942,12 @@ fn validate_with_annotations<'a, 's>(
         let checkpoint = ctx.checkpoint();
         let ann_out = std::sync::Mutex::new(None);
         let ann_task = || {
-            let arena = DecodeArena::new();
-            let ann_ctx = checkpoint.resume(&arena);
-            let mut findings = Vec::new();
-            let result = check_annotations(
-                &ann_ctx,
-                ids.native_view(),
-                annotations,
-                &all_ids,
-                &mut findings,
-            );
+            let detached = run_detached(&checkpoint, |ann_ctx, findings| {
+                check_annotations(ann_ctx, ids.native_view(), annotations, &all_ids, findings)
+            });
             *ann_out
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some((result, findings, ann_ctx.take_trace()));
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(detached);
         };
         let mut report = cadmpeg_core::parallelism::join_pool(1, &ann_task, || model(ctx))?;
         if let Some((Ok(()), mut ann_findings, trace)) = ann_out
@@ -940,6 +1038,9 @@ pub fn validate_neutral_for_decode(
     ir: &CadIr,
 ) -> Result<ValidationReport, CodecError> {
     let index = cadmpeg_ir::index::ModelIndex::build(ir);
+    if cadmpeg_core::parallelism() > 1 {
+        index.warm_geometry();
+    }
     validate_neutral_with_index_for_decode(ctx, ir, &index)
 }
 
@@ -951,6 +1052,9 @@ pub fn validate_neutral_errors_for_decode(
     ir: &CadIr,
 ) -> Result<Vec<Finding>, CodecError> {
     let index = cadmpeg_ir::index::ModelIndex::build(ir);
+    if cadmpeg_core::parallelism() > 1 {
+        index.warm_geometry();
+    }
     let mut findings = validate_model_findings_with_index(ctx, ir, &index, Scope::ErrorsOnly)?;
     findings.retain(|finding| finding.severity >= Severity::Error);
     Ok(findings)

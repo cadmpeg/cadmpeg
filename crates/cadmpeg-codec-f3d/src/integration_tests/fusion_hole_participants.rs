@@ -9,11 +9,10 @@ use crate::test_support::design_facts::{
 };
 
 fn owner<'a>(ir: &'a Value, list: &str, id: &Value, field: &str) -> &'a Value {
-    let record = rows(&ir["geometry"][list])
-        .iter()
-        .find(|record| record["id"] == *id)
-        .unwrap_or_else(|| panic!("{list} {id}"));
-    &record[field]
+    let key = id
+        .as_str()
+        .unwrap_or_else(|| panic!("{list} id is not a string: {id}"));
+    &cadmpeg_test_support::wire::row(&ir["geometry"][list], "id", key)[field]
 }
 
 fn face_count(ir: &Value, body: &str) -> usize {

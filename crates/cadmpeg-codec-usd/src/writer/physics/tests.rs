@@ -89,15 +89,26 @@ fn overflowed_break_torque_is_not_written_as_inf() {
             cadmpeg_ir::scalar::FiniteReal::new(1e305).expect("finite"),
         )),
     );
+    if let cadmpeg_ir::design::ops::shared::JointKind::Motion { drives, .. } = &mut joint.kind {
+        let big = cadmpeg_ir::scalar::NonNegativeReal::new(1e308).expect("non-negative");
+        drives.push(cadmpeg_ir::design::ops::shared::JointDrive {
+            stiffness: Some(big),
+            damping: Some(big),
+            max_force: Some(big),
+            ..cadmpeg_ir::design::ops::shared::JointDrive::new(
+                cadmpeg_ir::design::ops::shared::DriveAxis::Rotation {
+                    axis: cadmpeg_ir::design::construction::FrameAxis::Z,
+                },
+                cadmpeg_ir::design::ops::shared::DriveMode::Force,
+            )
+        });
+    }
     let scene = SceneOptions {
         meters_per_unit: Some(PositiveReal::new(1e-9).expect("positive")),
         ..SceneOptions::DEFAULT
     };
     let (text, report) = crate::test_support::encode_with(&ir, scene);
-    assert!(
-        !text.contains("breakTorque = inf"),
-        "wrote literal inf:\n{text}"
-    );
+    assert!(!text.contains("inf"), "wrote literal inf:\n{text}");
     assert!(
         report
             .losses
@@ -116,8 +127,8 @@ fn overflowed_scaled_physics_values_are_not_written_as_inf() {
     use cadmpeg_ir::physics::{
         MassProperties, PhysicalMaterial, PhysicsScene, PhysicsTarget, PrincipalInertia, RigidBody,
     };
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
     use cadmpeg_ir::scalar::{NonNegativeReal, PositiveReal};
-    use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
     let source = crate::test_support::decode(
         "#usda 1.0\n\

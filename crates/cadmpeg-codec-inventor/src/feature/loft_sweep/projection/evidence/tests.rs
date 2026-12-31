@@ -116,8 +116,8 @@ fn cylinder_model(radius: f64) -> CadIr {
     model
 }
 
-fn line_span() -> PathCurve {
-    PathCurve::Line {
+fn line_span() -> SweepCurve {
+    SweepCurve::Line {
         start: Point3::new(0.0, 0.0, 0.0),
         end: Point3::new(0.0, 0.0, 5.0),
     }
@@ -147,19 +147,20 @@ fn a_line_joined_span_requires_a_cylinder_on_the_line() {
     let ends = [Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 5.0)];
     let model = model();
     assert!(sweep(&model, 17, false, 2.0, 8, &[(9, Some(line_span()))], ends).is_some());
-    let off_axis = Some(PathCurve::Line {
+    let off_axis = Some(SweepCurve::Line {
         start: Point3::new(1.0, 0.0, 0.0),
         end: Point3::new(1.0, 0.0, 5.0),
     });
     assert!(sweep(&model, 17, false, 2.0, 8, &[(9, off_axis)], ends).is_none());
-    let skew = Some(PathCurve::Line {
+    let skew = Some(SweepCurve::Line {
         start: Point3::new(0.0, 0.0, 0.0),
         end: Point3::new(1.0, 0.0, 5.0),
     });
     assert!(sweep(&model, 17, false, 2.0, 8, &[(9, skew)], ends).is_none());
-    let arc = Some(PathCurve::Arc {
+    let arc = Some(SweepCurve::Arc {
         center: Point3::new(0.0, 0.0, 0.0),
         radius: 6.0,
+        normal: cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
     });
     assert!(sweep(&model, 17, false, 2.0, 8, &[(9, arc)], ends).is_none());
     let torus = torus_model(Point3::new(0.0, 0.0, 0.0));
@@ -169,22 +170,40 @@ fn a_line_joined_span_requires_a_cylinder_on_the_line() {
 #[test]
 fn an_arc_joined_span_requires_a_torus_about_the_arc() {
     let ends = [Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 5.0)];
-    let arc = |center: Point3, radius: f64| Some(PathCurve::Arc { center, radius });
+    let arc = |center: Point3, radius: f64, normal: cadmpeg_ir::math::Vector3| {
+        Some(SweepCurve::Arc {
+            center,
+            radius,
+            normal,
+        })
+    };
+    let z = cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0);
+    let x = cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0);
     let torus = torus_model(Point3::new(1.0, 2.0, 3.0));
     let center = Point3::new(1.0, 2.0, 3.0);
-    assert!(sweep(&torus, 17, false, 2.0, 8, &[(9, arc(center, 6.0))], ends).is_some());
+    assert!(sweep(&torus, 17, false, 2.0, 8, &[(9, arc(center, 6.0, z))], ends).is_some());
+    assert!(sweep(&torus, 17, false, 2.0, 8, &[(9, arc(center, 6.0, x))], ends).is_none());
     assert!(sweep(
         &torus,
         17,
         false,
         2.0,
         8,
-        &[(9, arc(Point3::new(1.0, 2.0, 4.0), 6.0))],
+        &[(9, arc(Point3::new(1.0, 2.0, 4.0), 6.0, z))],
         ends
     )
     .is_none());
-    assert!(sweep(&torus, 17, false, 2.0, 8, &[(9, arc(center, 5.0))], ends).is_none());
-    assert!(sweep(&model(), 17, false, 2.0, 8, &[(9, arc(center, 6.0))], ends).is_none());
+    assert!(sweep(&torus, 17, false, 2.0, 8, &[(9, arc(center, 5.0, z))], ends).is_none());
+    assert!(sweep(
+        &model(),
+        17,
+        false,
+        2.0,
+        8,
+        &[(9, arc(center, 6.0, z))],
+        ends
+    )
+    .is_none());
 }
 
 #[test]
@@ -457,6 +476,18 @@ fn legacy_loft_refuses_a_cap_side_or_name_that_is_not_the_positional_form() {
         .values
         .insert(10, Some(AttributeValue::Integer(-1)));
     assert!(check(&shared).is_none());
+    let mut foreign_damaged = base.clone();
+    let mut damaged = foreign_damaged.model.attributes[0].clone();
+    damaged.target =
+        AttributeTarget::Face(json::from_value(json!("test:model:face#f3")).expect("face id"))
+            .into();
+    damaged.values[7] = Some(AttributeValue::Integer(99));
+    damaged.values.truncate(9);
+    foreign_damaged.model.attributes.push(damaged);
+    assert!(
+        check(&foreign_damaged).is_some(),
+        "damaged legacy cap name of another feature must not refuse loft"
+    );
     let mut curved = base.clone();
     curved.geometry.surfaces[2].geometry = model().geometry.surfaces[2].geometry.clone();
     assert!(check(&curved).is_none());
@@ -1522,4 +1553,64 @@ fn a_joined_loft_needs_one_solid_before_it_with_the_foreign_faces() {
     };
     assert!(proof(model()).is_ok());
     assert!(matches!(proof(two_bodies()), Err(Unproved::NotJoined)));
+}
+
+#[test]
+fn joined_current_loft_allows_split_planar_cap() {
+    use cadmpeg_ir::geometry::{
+        nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis},
+        ProceduralSurface, SurfaceGeometry,
+    };
+    let mut model = model();
+    for (i, attribute) in model.model.attributes.iter_mut().enumerate() {
+        attribute.values.truncate(11);
+        let (family, values) = match i {
+            0 => ("INV_NMX_GEN_TAG", vec![0, 19, 260]),
+            1 => ("INV_NMX_GEN_TAG", vec![0, 19, 260]),
+            _ => (
+                "INV_NMX_ORDERED_GEN_TAG",
+                vec![2, 8, 19, 258, 0, 0, 3, 23, 258, 4, 1],
+            ),
+        };
+        attribute.values[5] = Some(AttributeValue::String(family.into()));
+        attribute.values.extend(
+            values
+                .into_iter()
+                .map(|value| Some(AttributeValue::Integer(value))),
+        );
+    }
+    let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let poles = NurbsPoleGrid::from_lanes(
+        vec![
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+            vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 1.0)],
+        ],
+        None,
+    )
+    .expect("grid");
+    let nurbs = NurbsSurface::new(axis(), axis(), poles, false).expect("surface");
+    let id = mint::<cadmpeg_ir::ids::ProceduralSurfaceId>("test:model:procedural-surface#loft");
+    let payload = json::from_value(loft_payload()).expect("payload");
+    model
+        .geometry
+        .procedural_surfaces
+        .push(ProceduralSurface::new(
+            id.clone(),
+            ProceduralSurfaceDefinition::Loft(payload),
+            None,
+        ));
+    model.geometry.surfaces[2].geometry = SurfaceGeometry::Procedural {
+        construction: id,
+        cache: Some(SolvedSurfaceGeometry::Nurbs(nurbs)),
+    };
+    assert!(loft_in(
+        (&model).into(),
+        17,
+        [19, 23],
+        |section, name| [(0, 8), (1, 3)].contains(&(section, name)),
+        no_points,
+        |_, _| false,
+        true
+    )
+    .is_some());
 }

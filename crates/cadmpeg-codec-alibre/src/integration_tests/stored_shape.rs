@@ -17,7 +17,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::Exactness;
 
 use super::history::operation;
@@ -561,6 +561,59 @@ fn a_state_that_does_not_read_leaves_the_settings_open() {
     history.first_unread = Some(4);
     let (loft, _) = projected_loft(&history, |_| {});
     assert_open_loft(&loft);
+}
+
+#[test]
+fn loft_keeps_unread_section_and_refuses_without_false_loss_when_all_fail() {
+    let project_with = |sections: Vec<usize>| {
+        let mut history = loft_history();
+        let Operation::Loft {
+            sections: target, ..
+        } = &mut history.features[3].operation
+        else {
+            panic!("loft");
+        };
+        *target = sections;
+        let decoded = decode(LOFT);
+        let mut ir = CadIr::empty();
+        ir.tolerances = decoded.ir().tolerances;
+        ir.geometry = decoded.ir().geometry.clone();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let definition = ProductDefinitionId::compose(
+            &cadmpeg_ir::identity_namespace!("alibre", "model", "product-definition"),
+            cadmpeg_ir::identity_key!("root"),
+        );
+        let mut losses = Vec::new();
+        let res = crate::design::project(&ctx, &mut ir, &history, None, &definition, &mut losses);
+        (res, ir, losses)
+    };
+
+    let (partial_res, partial_ir, partial_losses) = project_with(vec![1, 99]);
+    partial_res.expect("partial loft must succeed");
+    let FeatureOperation::Loft(partial_loft) =
+        partial_ir.design.features[3].definition.operation.clone()
+    else {
+        panic!("expected partial loft");
+    };
+    assert_eq!(partial_loft.sections.len(), 2);
+    let cadmpeg_ir::design::ops::swept::SectionForm::Profile(unread) =
+        &partial_loft.sections[1].form
+    else {
+        panic!("expected profile section");
+    };
+    assert_eq!(unread.picks, cadmpeg_ir::design::selection::Picks::Unread);
+    assert!(partial_losses.iter().any(|loss| {
+        loss.code == AlibreLossCode::HistoryOperationUnmapped.kind()
+            && loss.message.contains("1 loft section(s)")
+    }));
+
+    let (all_bad_res, _, all_bad_losses) = project_with(vec![98, 99]);
+    assert!(all_bad_res.is_err());
+    assert!(!all_bad_losses
+        .iter()
+        .any(|loss| loss.message.contains("were kept as unread")));
 }
 
 #[test]

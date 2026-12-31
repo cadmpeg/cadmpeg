@@ -2,6 +2,8 @@
 //! Source-less pre-write validators for the neutral `CadIr` and its F3D native
 //! extension.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 
@@ -44,7 +46,12 @@ pub(super) fn validate_source_less_recipes(native: &F3dNative) -> Result<(), Cod
                 recipe.id, recipe.recipe_index
             )));
         }
-        *expected += 1;
+        *expected = expected.checked_add(1_u64).ok_or_else(|| {
+            CodecError::InvalidInput(format!(
+                "F3D construction recipe {} group index overflows u64",
+                recipe.id
+            ))
+        })?;
     }
     Ok(())
 }
@@ -480,11 +487,11 @@ fn shared<K, T: Clone + PartialEq>(
 }
 
 pub(super) fn reads_as_use_curve_range(
-    range: cadmpeg_ir::units::FiniteVector<2>,
+    range: cadmpeg_ir::scalar::FiniteVector<2>,
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
-    use_range: cadmpeg_ir::topology::ParameterInterval,
+    use_range: cadmpeg_ir::scalar::ParameterInterval,
 ) -> bool {
-    cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(range)
+    cadmpeg_ir::scalar::ParameterInterval::from_finite_endpoints(range)
         .map(|range| cadmpeg_asm::brep::emit::clamp_to_knot_domain(range, curve))
         .is_ok_and(|range| range.endpoints() == use_range.endpoints())
 }
@@ -543,7 +550,7 @@ pub(super) fn unwritable_tolerant_coedges(
                 };
                 let use_range = use_curve.parameter_range;
                 let stored = parameter_range.unwrap_or(parameters.parameter_range);
-                let regenerated = cadmpeg_ir::units::FiniteVector::new(use_range.endpoints());
+                let regenerated = cadmpeg_ir::scalar::FiniteVector::new(use_range.endpoints());
                 if !reads_as_use_curve_range(stored, curve, use_range)
                     && !regenerated
                         .is_some_and(|range| reads_as_use_curve_range(range, curve, use_range))
@@ -826,7 +833,7 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
             }
             Some(SketchCurveGeometry::Ellipse { .. }) | None => None,
         };
-        if !expected.is_some_and(|expected| curve_type.is_registered_as(expected)) {
+        if expected.is_none_or(|expected| !curve_type.is_registered_as(expected)) {
             other_form.insert(id);
             continue;
         }
@@ -1079,7 +1086,7 @@ pub(super) fn unwritable_topology_metadata(
 }
 
 pub(super) fn validate_source_less_body_kinds(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     double_sided: impl Fn(&FaceId) -> bool,
 ) -> Result<(), CodecError> {
     let kinds = derived_body_kinds(geometry, double_sided);
@@ -1096,7 +1103,7 @@ pub(super) fn validate_source_less_body_kinds(
 
 /// A face without a loop for which `double_sided` holds does not close its body.
 pub(super) fn derived_body_kinds(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     double_sided: impl Fn(&FaceId) -> bool,
 ) -> Vec<cadmpeg_ir::topology::BodyKind> {
     let records = TopologyRecords::new(geometry);

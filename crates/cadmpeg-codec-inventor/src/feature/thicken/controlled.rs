@@ -33,10 +33,13 @@ pub(super) fn operation<'a>(
         .and_then(PmDcFeatureProperty::part_operation)
         .filter(|value| matches!(value, 1 | 2 | 3 | 5))
         .ok_or(NativeReason::Slot(1))?;
-    let thickness = super::selected_length(source, &property, &parameter, dimension)?.distance;
-    let (_, ParameterValue::Real(_)) = parameter(slots[12]).ok_or(NativeReason::Slot(12))? else {
+    let selected = super::selected_length(source, &property, &parameter, dimension)?;
+    super::validate_face_collection(&property, selected.faces)?;
+    let thickness = selected.distance;
+    let (raw_control, control) = parameter(slots[12]).ok_or(NativeReason::Slot(12))?;
+    if !matches!(control, ParameterValue::Real(value) if *value == raw_control.model_value) {
         return Err(NativeReason::Slot(12));
-    };
+    }
     let faces = FaceRead::Native(property(slots[0]).ok_or(NativeReason::Slot(0))?.id());
     if op == 5 {
         if symmetric {
@@ -64,6 +67,6 @@ pub(super) fn operation<'a>(
     Ok(Operation::Thicken {
         faces,
         thickness,
-        controls: Some((if symmetric { 2 } else { u16::from(negative) }, op)),
+        controls: Some((Some(if symmetric { 2 } else { u16::from(negative) }), op)),
     })
 }

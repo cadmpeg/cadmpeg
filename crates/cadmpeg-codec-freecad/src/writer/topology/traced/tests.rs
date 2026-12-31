@@ -4,7 +4,7 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
-use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv};
+use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv};
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, SphereSurface, TorusSurface,
 };
@@ -98,9 +98,7 @@ fn an_oblique_arc_has_an_image_that_follows_it() {
         for step in 0..=97 {
             let t = (range[1] - range[0]).mul_add(f64::from(step) / 97.0, range[0]);
             let uv = pcurve_uv(Standard, &image, t).expect("a point").get();
-            let on_curve = curve_point_solved(Standard, &curve, t)
-                .expect("a point")
-                .get();
+            let on_curve = curve_point(Standard, &curve, t).expect("a point").get();
             let gap = place(&form, uv).distance(on_curve);
             assert!(gap <= 1.5 * GAP, "{name} at {t}: {gap}");
         }
@@ -131,9 +129,7 @@ fn a_curve_beside_a_cone_is_traced_at_its_nearest_points() {
         .expect("no limit")
         .expect("an image");
     let uv = pcurve_uv(Standard, &image, 0.5).expect("a point").get();
-    let on_curve = curve_point_solved(Standard, &curve, 0.5)
-        .expect("a point")
-        .get();
+    let on_curve = curve_point(Standard, &curve, 0.5).expect("a point").get();
     let gap = place(&form, uv).distance(on_curve);
     assert!((gap - BESIDE * 0.5_f64.sqrt()).abs() <= GAP, "{gap}");
 }
@@ -154,9 +150,7 @@ fn an_edge_that_ends_beside_the_tip_of_a_cone_keeps_its_angle() {
     for part in 0..=64 {
         let t = RADIUS * f64::from(part) / 64.0;
         let uv = pcurve_uv(Standard, &image, t).expect("a point").get();
-        let on_curve = curve_point_solved(Standard, &line, t)
-            .expect("a point")
-            .get();
+        let on_curve = curve_point(Standard, &line, t).expect("a point").get();
         let gap = place(&form, uv).distance(on_curve);
         assert!(
             gap <= 2.0 * BESIDE && uv.u.abs() <= 0.01,

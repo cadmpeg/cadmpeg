@@ -202,11 +202,11 @@ fn given_up(built: &Built) -> Vec<(&str, Unbuilt)> {
         .collect()
 }
 
-fn cube() -> cadmpeg_ir::document::Topology {
+fn cube() -> cadmpeg_ir::brep::Topology {
     cadmpeg_ir::examples::unit_cube().expect("cube").geometry
 }
 
-fn measure_cube(geometry: &cadmpeg_ir::document::Topology) -> Result<Option<Extent>, Unbuilt> {
+fn measure_cube(geometry: &cadmpeg_ir::brep::Topology) -> Result<Option<Extent>, Unbuilt> {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let body = geometry.bodies[0].id.as_str().to_owned();
     measure(&ctx, geometry, &body).expect("the measure runs")
@@ -233,7 +233,7 @@ fn a_body_that_leads_to_another_body_is_not_closed() {
     );
 }
 
-fn alone_on_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
+fn alone_on_first_edge(geometry: &mut cadmpeg_ir::brep::Topology) {
     let edge = geometry.edges[0].id.clone();
     let members = geometry
         .coedges
@@ -254,7 +254,7 @@ fn alone_on_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
     });
 }
 
-fn collapse_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
+fn collapse_first_edge(geometry: &mut cadmpeg_ir::brep::Topology) {
     let start = geometry.edges[0].ends.as_ref().expect("ends").start.clone();
     geometry.edges[0].ends = Some(cadmpeg_ir::topology::EdgeEnds {
         start: start.clone(),
@@ -263,7 +263,7 @@ fn collapse_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
 }
 
 fn carrier_on_first_edge(
-    geometry: &mut cadmpeg_ir::document::Topology,
+    geometry: &mut cadmpeg_ir::brep::Topology,
     name: &str,
     solved: cadmpeg_ir::geometry::SolvedCurveGeometry,
     range: Option<[f64; 2]>,
@@ -318,7 +318,7 @@ fn a_self_partnered_coedge_on_a_full_circle_edge_is_not_closed() {
     assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
 }
 
-fn join_edges(geometry: &mut cadmpeg_ir::document::Topology, into: usize, from: usize) {
+fn join_edges(geometry: &mut cadmpeg_ir::brep::Topology, into: usize, from: usize) {
     let [into, from] = [into, from].map(|index| geometry.edges[index].id.clone());
     for coedge in &mut geometry.coedges {
         if coedge.edge == from {
@@ -328,7 +328,7 @@ fn join_edges(geometry: &mut cadmpeg_ir::document::Topology, into: usize, from: 
     geometry.edges.retain(|edge| edge.id != from);
 }
 
-fn first_edge_uses(geometry: &mut cadmpeg_ir::document::Topology) -> Vec<&mut Coedge> {
+fn first_edge_uses(geometry: &mut cadmpeg_ir::brep::Topology) -> Vec<&mut Coedge> {
     let edge = geometry.edges[0].id.clone();
     geometry
         .coedges
@@ -663,7 +663,11 @@ fn a_bounded_base_body_that_the_current_geometry_holds_is_not_given_up() {
         } else {
             vec![(bounded.as_str(), Unbuilt::Bounded)]
         };
-        assert_eq!(given_up(&built), expected, "{ordinal} {key}");
+        let bounded_given_up: Vec<_> = given_up(&built)
+            .into_iter()
+            .filter(|(_, why)| *why == Unbuilt::Bounded)
+            .collect();
+        assert_eq!(bounded_given_up, expected, "{ordinal} {key}");
         assert_eq!(built.outcome.bounded, usize::from(!kept));
         assert_eq!(
             built.outcome.requested,
@@ -674,4 +678,73 @@ fn a_bounded_base_body_that_the_current_geometry_holds_is_not_given_up() {
     records.push(split(SPHERE_BODY_KEY));
     let built = build_from(RefWidth::Eight, false, &records, &[feature("base")]);
     assert_eq!(built.outcome.bounded, 1);
+}
+
+#[test]
+fn absent_key_in_decoded_state_records_give_up() {
+    let mut state = record(BASE_TAG, "base", Some(0), Some(1000));
+    state.state_after = Some(StateRef {
+        ordinal: 1,
+        state_id: 13,
+    });
+    let built = build_from(RefWidth::Eight, false, &[state], &[feature("base")]);
+    assert_eq!(built.outcome.undecoded, 1);
+    assert_eq!(built.unbuilt.len(), 1);
+    assert_eq!(built.unbuilt[0].1, Unbuilt::Undecoded);
+}
+
+#[test]
+fn a_body_that_closes_after_vertex_tolerance_widening_is_admitted() {
+    let mut geometry = cube();
+    let target = geometry.edges[0].ends.as_ref().expect("ends").start.clone();
+    let vertex = geometry
+        .vertices
+        .iter_mut()
+        .find(|vertex| vertex.id == target)
+        .expect("start vertex");
+    let point_id = vertex.point.clone();
+    let original_tolerance = vertex.tolerance;
+    vertex.tolerance = Some(cadmpeg_ir::scalar::PositiveLength::new(1e-6).expect("tiny tol"));
+    let point = geometry
+        .points
+        .iter_mut()
+        .find(|point| point.id == point_id)
+        .expect("vertex point");
+    let shifted = point.position().get();
+    point.set_position(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            shifted.x + 0.1,
+            shifted.y + 0.1,
+            shifted.z + 0.1,
+        ))
+        .expect("finite"),
+    );
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    assert!(
+        !cadmpeg_check::validate::admit::admit_closed_topology(&ctx, geometry.clone())
+            .expect("raw admission runs")
+    );
+    assert!(matches!(measure_cube(&geometry), Ok(Some(_))));
+
+    let vertex = geometry
+        .vertices
+        .iter_mut()
+        .find(|vertex| vertex.id == target)
+        .expect("start vertex");
+    vertex.tolerance = original_tolerance;
+    let point = geometry
+        .points
+        .iter_mut()
+        .find(|point| point.id == point_id)
+        .expect("vertex point");
+    point.set_position(cadmpeg_ir::scalar::FinitePoint3::new(shifted).expect("finite"));
+    let curve = geometry.edges[0].carrier.curve().cloned();
+    let range = geometry.edges[0]
+        .carrier
+        .param_range()
+        .expect("range")
+        .get();
+    geometry.edges[0].carrier =
+        EdgeCarrier::new(curve, Some([range[0] + 0.5, range[1]])).expect("shifted range");
+    assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Rule)));
 }

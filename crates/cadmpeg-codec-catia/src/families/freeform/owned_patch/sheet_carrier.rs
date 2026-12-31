@@ -5,24 +5,23 @@ use std::borrow::Cow;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::revolved::{revolved_circle, RevolvedForm};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
+use crate::analytic::charts::{ConeChart, CylinderChart, SphereChart, TorusChart};
 use crate::analytic::ChartMap;
 use crate::families::a5a8::records::A5FreeformCurve;
-use crate::families::b2::records::{
-    b2_sphere_geometry, b2_torus_geometry, cylinder_range_origin, B2Cone, B2Sphere, B2Torus,
-};
+use crate::families::b2::records::{b2_sphere_geometry, b2_torus_geometry};
 use crate::families::consolidated::plane_record::plane_record;
 use crate::families::offset_record::OffsetRecord;
 use crate::wire::bytes::{allocation_reference, AllocationReference};
@@ -35,8 +34,6 @@ use super::{near, surface_fit, SheetSurfaceFit};
 // resource-cap: MAX_ROLLING_EXTENSION_MM = N
 const MAX_ROLLING_EXTENSION_MM: f64 = 0.005;
 
-pub(super) const SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE: f64 = 1.0e-5;
-
 pub(super) enum Carrier<'a> {
     RollingBall(&'a ProceduralSurfaceDefinition, f64),
     OwnedRollingBall {
@@ -47,10 +44,10 @@ pub(super) enum Carrier<'a> {
         result_bounds: Option<[[f64; 2]; 2]>,
         max_rail_shift_mm: f64,
     },
-    Cylinder(SpatialCylinder),
-    Cone(B2Cone, bool),
-    Torus(B2Torus, bool),
-    Sphere(B2Sphere),
+    Cylinder(CylinderChart),
+    Cone(ConeChart),
+    Torus(TorusChart),
+    Sphere(SphereChart),
     RevolvedArc(RevolvedArc),
     Plane(SpatialPlane),
     Tensor(&'a NurbsSurface),
@@ -142,28 +139,39 @@ impl Carrier<'_> {
                 let SolvedSurfaceGeometry::Cylinder(surface) = surface else {
                     return None;
                 };
-                Some(Self::Cylinder(SpatialCylinder {
+                Some(Self::Cylinder(CylinderChart {
                     surface,
-                    bounds,
+                    bounds: [
+                        IncreasingParameterInterval::new(bounds[0])?,
+                        IncreasingParameterInterval::new(bounds[1])?,
+                    ],
                     ..cylinder
                 }))
             }
-            Self::Sphere(sphere) => Some(Self::Sphere(B2Sphere {
+            Self::Sphere(sphere) => Some(Self::Sphere(SphereChart {
                 radius: PositiveLength::new(sphere.radius.get() + distance)?,
                 ..sphere
             })),
-            Self::Cone(cone, reversed) => {
-                let outward = if reversed { -distance } else { distance };
-                Some(Self::Cone(cone.offset(outward)?, reversed))
+            Self::Cone(cone) => {
+                let outward = if cone.is_left_handed() {
+                    -distance
+                } else {
+                    distance
+                };
+                Some(Self::Cone(cone.offset(outward)?))
             }
-            Self::Torus(torus, reversed) => {
-                let outward = if reversed { -distance } else { distance };
+            Self::Torus(torus) => {
+                let outward = if torus.is_left_handed() {
+                    -distance
+                } else {
+                    distance
+                };
                 let minor_radius = PositiveLength::new(torus.minor_radius.get() + outward)?;
-                let torus = B2Torus {
+                let torus = TorusChart {
                     minor_radius,
                     ..torus
                 };
-                Some(Self::Torus(torus, reversed))
+                Some(Self::Torus(torus))
             }
             _ => None,
         }
@@ -171,24 +179,29 @@ impl Carrier<'_> {
 
     /// This carrier with every point moved by `transform`.
     pub(super) fn moved(self, transform: &Transform) -> Option<Self> {
-        let (mut surface, turn) = match self {
-            Self::Tensor(surface) | Self::CachedTensor(surface) => (surface.clone(), None),
-            Self::OwnedTensor(surface) | Self::Extrusion(surface) => (*surface, None),
-            Self::Revolution { surface, turn, .. } => (*surface, Some(turn)),
-            _ => return None,
+        let transform_surface = |mut surface: NurbsSurface| {
+            surface
+                .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
+                .ok()?;
+            Some(Box::new(surface))
         };
-        surface
-            .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
-            .ok()?;
-        let surface = Box::new(surface);
-        Some(match turn {
-            Some(turn) => Self::Revolution {
+        match self {
+            Self::Tensor(surface) | Self::CachedTensor(surface) => {
+                Some(Self::OwnedTensor(transform_surface(surface.clone())?))
+            }
+            Self::OwnedTensor(surface) => Some(Self::OwnedTensor(transform_surface(*surface)?)),
+            Self::Extrusion(surface) => Some(Self::Extrusion(transform_surface(*surface)?)),
+            Self::Revolution {
                 surface,
                 turn,
-                fitted: false,
-            },
-            None => Self::OwnedTensor(surface),
-        })
+                fitted,
+            } => Some(Self::Revolution {
+                surface: transform_surface(*surface)?,
+                turn,
+                fitted,
+            }),
+            _ => None,
+        }
     }
 
     pub(super) fn untransferred_plane_bounds(&self) -> Option<[[f64; 2]; 2]> {
@@ -222,8 +235,10 @@ impl Carrier<'_> {
                     [0.0, upper],
                 ])
             }
-            Self::Cylinder(cylinder) => Some(cylinder.bounds),
-            Self::Cone(cone, _) => Some([
+            Self::Cylinder(cylinder) => {
+                Some(cylinder.bounds.map(IncreasingParameterInterval::endpoints))
+            }
+            Self::Cone(cone) => Some([
                 cone.angular_domain
                     .endpoints()
                     .map(|u| u * cone.angular_scale.get()),
@@ -232,7 +247,7 @@ impl Carrier<'_> {
                     f64::INFINITY,
                 ],
             ]),
-            Self::Torus(torus, _) => Some([
+            Self::Torus(torus) => Some([
                 torus
                     .major_angular_domain
                     .endpoints()
@@ -282,12 +297,9 @@ impl Carrier<'_> {
             Self::RollingBall(_, chart_end) | Self::OwnedRollingBall { chart_end, .. } => {
                 ChartMap::arc_lengths(1.0, [1.0, *chart_end])
             }
-            Self::Cylinder(cylinder) => ChartMap {
-                factor: [cylinder.angle_scale, 1.0],
-                ..ChartMap::IDENTITY
-            },
-            Self::Cone(cone, _) => cone.chart(),
-            Self::Torus(torus, _) => torus.chart(),
+            Self::Cylinder(cylinder) => cylinder.chart,
+            Self::Cone(cone) => cone.chart(),
+            Self::Torus(torus) => torus.chart(),
             Self::Sphere(sphere) => sphere.chart(),
             _ => ChartMap::IDENTITY,
         }
@@ -323,8 +335,12 @@ impl Carrier<'_> {
     }
 
     pub(super) fn reversed(&self) -> bool {
-        matches!(self, Self::Cone(_, true) | Self::Torus(_, true))
-            || matches!(self, Self::RevolvedArc(arc) if arc.direction > 0.0)
+        match self {
+            Self::Cone(cone) => cone.is_left_handed(),
+            Self::Torus(torus) => torus.is_left_handed(),
+            Self::RevolvedArc(arc) => arc.direction > 0.0,
+            _ => false,
+        }
     }
 
     pub(super) fn point(&self, [u, v]: [f64; 2]) -> [f64; 2] {
@@ -343,18 +359,16 @@ impl Carrier<'_> {
             Self::RollingBall(..) | Self::OwnedRollingBall { .. } => {
                 let (definition, _) = self.rolling_definition()?;
                 let end = self.extended_rolling_span().unwrap_or(1.0);
-                let point = if matches!(
+                let variable_radius = matches!(
                     self,
                     Self::OwnedRollingBall {
                         variable_radius: true,
                         ..
                     }
-                ) {
-                    eval::variable_rolling_ball_jet_point_on_span(definition, u, v, end)
-                } else {
-                    eval::rolling_ball_jet_point_on_span(definition, u, v, end)
-                };
-                point.ok().map(FinitePoint3::get)
+                );
+                eval::rolling_ball_jet_point_on_span(definition, u, v, end, variable_radius)
+                    .ok()
+                    .map(FinitePoint3::get)
             }
             Self::Ruled(ruled) => ruled.point(u, v),
             Self::OffsetTensor(surface, _, distance) => {
@@ -374,7 +388,7 @@ impl Carrier<'_> {
             }
             _ => {
                 let geometry = self.solved([[u, u], [v, v]])?;
-                eval::decode::surface_point_solved(admission, &geometry, u, v)
+                eval::decode::surface_point(admission, &geometry, u, v)
                     .ok()
                     .map(FinitePoint3::get)
             }
@@ -387,7 +401,7 @@ impl Carrier<'_> {
                 native_v_upper: Some(upper),
                 chart_end,
                 ..
-            } => Some(upper * chart_end.recip()),
+            } => Some(upper / chart_end),
             _ => None,
         }
     }
@@ -438,8 +452,8 @@ impl Carrier<'_> {
                 surface_fit::rolling(definition, false, limits).map(SolvedSurfaceGeometry::Nurbs)
             }
             Self::Cylinder(cylinder) => Some(SolvedSurfaceGeometry::Cylinder(cylinder.surface)),
-            Self::Cone(cone, _) => Some(SolvedSurfaceGeometry::Cone(cone.surface)),
-            Self::Torus(torus, _) => match b2_torus_geometry(torus) {
+            Self::Cone(cone) => Some(SolvedSurfaceGeometry::Cone(cone.surface)),
+            Self::Torus(torus) => match b2_torus_geometry(torus) {
                 SurfaceGeometry::Solved(geometry) => Some(geometry),
                 SurfaceGeometry::Procedural { .. } => None,
             },
@@ -509,36 +523,6 @@ impl SpatialPlane {
         let (surface, bounds) = plane_record(payload)?;
         Some(Self { surface, bounds })
     }
-}
-
-pub(super) fn carrier_bridge(bytes: &[u8]) -> Option<(AllocationReference, u8)> {
-    if bytes.first() != Some(&0x81) {
-        return None;
-    }
-    let mut at = 1;
-    let carrier = allocation_reference(bytes, &mut at)?;
-    let mut view = View::over_retained(bytes.get(at..)?);
-    let control = view.take(3)?;
-    if matches!(control, [0x05, 0x01 | 0x05, 0x09]) && view.is_empty() {
-        return Some((carrier, 0x29));
-    }
-    if !matches!(control, [0x05, 0x01 | 0x05, 0x05]) || !near(view.f64_le()?, 1.0) {
-        return None;
-    }
-    IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
-    let u = view.f64_le()?;
-    let v = view.f64_le()?;
-    if !(u.is_finite() && near(v, 1.0) || near(u.hypot(v), 1.0)) {
-        return None;
-    }
-    IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
-    view.is_empty().then_some((carrier, 0x27))
-}
-
-pub(super) struct SpatialCylinder {
-    surface: CylinderSurface,
-    bounds: [[f64; 2]; 2],
-    angle_scale: f64,
 }
 
 pub(super) struct RevolutionChart {
@@ -681,7 +665,12 @@ impl RevolvedArc {
         let [x, y] = [pdx, pdy].map(|direction| *UnitVector3::from(direction).as_raw());
         let normal = UnitVector3::normalized(x.cross(y))?;
         let middle = chart.prof_bounds[0].midpoint(chart.prof_bounds[1]) / radius.get();
-        let at_middle = x.scale(middle.cos()) + y.scale(middle.sin());
+        let (cos, sin) = (middle.cos(), middle.sin());
+        let at_middle = cadmpeg_ir::math::Vector3::new(
+            x.x * cos + y.x * sin,
+            x.y * cos + y.y * sin,
+            x.z * cos + y.z * sin,
+        );
         let surface = revolved_circle(
             FinitePoint3::new(center)?,
             radius,
@@ -715,128 +704,6 @@ impl RevolvedArc {
         let is_sphere = matches!(arc.surface, SolvedSurfaceGeometry::Sphere(_));
         (!(is_sphere && past_pole)).then_some(arc)
     }
-}
-
-impl SpatialCylinder {
-    pub(super) fn read(bytes: &[u8]) -> Option<Self> {
-        let mut view = View::over_retained(bytes);
-        let origin =
-            FinitePoint3::new(Point3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?))?;
-        let mask = view.u8()?;
-        if mask >> 6 != 0 {
-            return None;
-        }
-        let mut direction = |offset: u32| {
-            let mut component = |i: u32| {
-                if mask & (1u8 << i) == 0u8 {
-                    view.f64_le()
-                } else {
-                    Some(0.0)
-                }
-            };
-            UnitVector3::new(Vector3::new(
-                component(offset)?,
-                component(offset + 1)?,
-                component(offset + 2)?,
-            ))
-        };
-        let frame = OrthonormalFrame3::completing(direction(0)?, direction(3)?)?;
-        let radius = PositiveLength::new(view.f64_le()?)?;
-        let mut interval = || IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?]);
-        let u = interval()?.endpoints();
-        let v = interval()?.endpoints();
-        let angle_scale = match view.u8()? {
-            3 => {
-                let shift = view.f64_le()?;
-                near(shift, cylinder_range_origin(radius.get(), u))
-                    .then_some(radius.get().recip())?
-            }
-            6 => {
-                let factor = view.f64_le()?;
-                (factor.is_finite() && factor > 0.0).then_some(factor / radius.get())?
-            }
-            7 if view.is_empty() => radius.get().recip(),
-            _ => return None,
-        };
-        if !view.is_empty()
-            || (u[1] - u[0]) * angle_scale > std::f64::consts::TAU + super::CHART_TOLERANCE
-        {
-            return None;
-        }
-        Some(Self {
-            surface: CylinderSurface::new(origin, frame, radius),
-            bounds: [u, v],
-            angle_scale,
-        })
-    }
-
-    pub(super) fn matches_radius(&self, radius: f64) -> bool {
-        near(self.surface.radius().get(), radius)
-    }
-}
-
-pub(super) fn analytic_bridge(bytes: &[u8]) -> Option<(AllocationReference, u8, f64)> {
-    if bytes.first()? != &0x85 {
-        return None;
-    }
-    let mut at = 1;
-    let carrier = allocation_reference(bytes, &mut at)?;
-    for _ in 0..4 {
-        allocation_reference(bytes, &mut at)?;
-    }
-    let tail = bytes.get(at..)?;
-    if tail.len() == 28 {
-        let mut view = View::over_retained(tail);
-        let class = match view.u16_le()? {
-            1 => 0x28,
-            2 => 0x2b,
-            3 => 0x2a,
-            _ => return None,
-        };
-        if view.u16_le()? != 1 {
-            return None;
-        }
-        let radius = PositiveLength::new(view.f64_le()?)?;
-        let s1 = view.i16_le()?;
-        let s2 = view.i16_le()?;
-        let zero = view.take(8)?;
-        let order = view.u16_le()?;
-        let closure = view.u16_le()?;
-        if !matches!(s1, -1 | 1)
-            || !matches!(s2, -1 | 1)
-            || zero != [0; 8]
-            || !matches!(order, 0 | 1)
-            || !(closure == 1 || (class == 0x2a && closure == 4))
-            || !view.is_empty()
-        {
-            return None;
-        }
-        return Some((carrier, class, radius.get()));
-    }
-    let mut view = View::over_retained(tail);
-    let class = match view.u8()? {
-        0x05 => 0x28,
-        0x09 => 0x2b,
-        0x0d => 0x2a,
-        _ => return None,
-    };
-    if view.u8()? != 0x05 {
-        return None;
-    }
-    let radius = PositiveLength::new(view.f64_le()?)?;
-    if !matches!(
-        (class, view.take(2)?),
-        (0x28, [0x01, 0x03 | 0x05]) | (_, [0x03 | 0x05, 0x03 | 0x05])
-    ) || view.take(8)? != [0; 8]
-        || !matches!(
-            (class, view.take(2)?),
-            (0x2a, [0x05, 0x81 | 0x09] | [0x01, 0x11 | 0x81]) | (0x28 | 0x2b, [0x01 | 0x05, 0x05])
-        )
-        || view.remaining() != 0
-    {
-        return None;
-    }
-    Some((carrier, class, radius.get()))
 }
 
 #[cfg(test)]

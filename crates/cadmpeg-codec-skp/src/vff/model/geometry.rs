@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! VFF geometry, component definitions, instances, guides, and section planes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 
@@ -39,8 +41,8 @@ use super::super::tlv::{
 };
 
 use super::{
-    DrawingHeader, PendingCurve, PendingEdge, PendingEdgeUse, PendingFace, PendingGuideRefs,
-    PendingInstance, PendingSectionRefs, VffBuilder, ELLIPSE_RADIUS_REL_TOL,
+    add_depth, DrawingHeader, PendingCurve, PendingEdge, PendingEdgeUse, PendingFace,
+    PendingGuideRefs, PendingInstance, PendingSectionRefs, VffBuilder, ELLIPSE_RADIUS_REL_TOL,
 };
 
 impl VffBuilder {
@@ -56,7 +58,7 @@ impl VffBuilder {
         let _d = ctx.enter_nested("skp root entities")?;
         while let Some((tag, val)) = self.next_tlv(&mut payload, "entities") {
             if tag == TAG_DEF_CONTAINER {
-                self.parse_def_container(ctx, DefIdx::ROOT, val, depth + 1)?;
+                self.parse_def_container(ctx, DefIdx::ROOT, val, add_depth(depth, 1)?)?;
             }
         }
         Ok(())
@@ -82,7 +84,7 @@ impl VffBuilder {
                 }
                 while let Some((dt, dval)) = self.next_tlv(&mut list, "definition list") {
                     if dt == TAG_DEFINITION {
-                        self.parse_definition(ctx, dval, depth + 3)?;
+                        self.parse_definition(ctx, dval, add_depth(depth, 3)?)?;
                     }
                 }
             }
@@ -159,11 +161,11 @@ impl VffBuilder {
                 }
                 TAG_DEF_BEHAVIOUR => {
                     self.model.definitions[def_idx.index()].behaviour =
-                        self.parse_behaviour(ctx, val, depth + 1)?;
+                        self.parse_behaviour(ctx, val, add_depth(depth, 1)?)?;
                 }
                 TAG_DEF_THUMBNAIL => {
                     self.model.definitions[def_idx.index()].thumbnail_path =
-                        self.parse_def_thumbnail_path(ctx, val, depth + 1)?;
+                        self.parse_def_thumbnail_path(ctx, val, add_depth(depth, 1)?)?;
                 }
                 TAG_DEF_CONTAINER => pending_container = Some(val),
                 0x1588 => {
@@ -175,7 +177,7 @@ impl VffBuilder {
             }
         }
         if let Some(container) = pending_container {
-            self.parse_def_container(ctx, def_idx, container, depth + 1)?;
+            self.parse_def_container(ctx, def_idx, container, add_depth(depth, 1)?)?;
         }
         let eid = self.model.definitions[def_idx.index()].entity_id;
         self.model.index_entity(eid, EntityRef::Definition(def_idx));
@@ -267,7 +269,7 @@ impl VffBuilder {
         while let Some((tag, mut val)) = self.next_tlv(&mut payload, "def container") {
             match tag {
                 TAG_DRAWING => {
-                    let hdr = self.parse_drawing_header(ctx, val, depth + 1, None)?;
+                    let hdr = self.parse_drawing_header(ctx, val, add_depth(depth, 1)?, None)?;
                     let def = &mut self.model.definitions[def_idx.index()];
                     if def_idx != DefIdx::ROOT && hdr.entity_id != 0 {
                         def.entity_id = hdr.entity_id;
@@ -294,35 +296,41 @@ impl VffBuilder {
                 TAG_VERTICES => {
                     while let Some((vt, vval)) = self.next_tlv(&mut val, "vertices") {
                         if vt == TAG_VERTEX {
-                            self.parse_vertex(ctx, def_idx, vval, depth + 2)?;
+                            self.parse_vertex(ctx, def_idx, vval, add_depth(depth, 2)?)?;
                         }
                     }
                 }
                 TAG_EDGES => {
                     while let Some((et, eval)) = self.next_tlv(&mut val, "edges") {
                         if et == TAG_EDGE {
-                            self.parse_edge(ctx, def_idx, eval, depth + 2)?;
+                            self.parse_edge(ctx, def_idx, eval, add_depth(depth, 2)?)?;
                         }
                     }
                 }
                 TAG_FACES => {
                     while let Some((ft, fval)) = self.next_tlv(&mut val, "faces") {
                         if ft == TAG_FACE {
-                            self.parse_face(ctx, def_idx, fval, depth + 2)?;
+                            self.parse_face(ctx, def_idx, fval, add_depth(depth, 2)?)?;
                         }
                     }
                 }
                 TAG_CURVES => {
                     while let Some((ct, cval)) = self.next_tlv(&mut val, "curves") {
                         if ct == TAG_CURVE {
-                            self.parse_curve(ctx, def_idx, cval, CurveKind::Plain, depth + 2)?;
+                            self.parse_curve(
+                                ctx,
+                                def_idx,
+                                cval,
+                                CurveKind::Plain,
+                                add_depth(depth, 2)?,
+                            )?;
                         }
                     }
                 }
                 TAG_ARC_CURVES => {
                     while let Some((ct, cval)) = self.next_tlv(&mut val, "arc curves") {
                         if ct == TAG_ARC_CURVE {
-                            self.parse_arc_curve(ctx, def_idx, cval, depth + 2)?;
+                            self.parse_arc_curve(ctx, def_idx, cval, add_depth(depth, 2)?)?;
                         }
                     }
                 }
@@ -334,7 +342,7 @@ impl VffBuilder {
                                 def_idx,
                                 InstanceKind::Component,
                                 ival,
-                                depth + 2,
+                                add_depth(depth, 2)?,
                             )?;
                         }
                     }
@@ -349,7 +357,7 @@ impl VffBuilder {
                                         def_idx,
                                         InstanceKind::Group,
                                         ival,
-                                        depth + 3,
+                                        add_depth(depth, 3)?,
                                     )?;
                                 }
                             }
@@ -366,7 +374,7 @@ impl VffBuilder {
                                         def_idx,
                                         InstanceKind::Image,
                                         ival,
-                                        depth + 3,
+                                        add_depth(depth, 3)?,
                                     )?;
                                 }
                             }
@@ -376,42 +384,42 @@ impl VffBuilder {
                 TAG_GUIDE_LINES => {
                     while let Some((gt, gval)) = self.next_tlv(&mut val, "guide lines") {
                         if gt == TAG_GUIDE_LINE {
-                            self.parse_guide_line(ctx, def_idx, gval, depth + 2)?;
+                            self.parse_guide_line(ctx, def_idx, gval, add_depth(depth, 2)?)?;
                         }
                     }
                 }
                 TAG_GUIDE_POINTS => {
                     while let Some((gt, gval)) = self.next_tlv(&mut val, "guide points") {
                         if gt == TAG_GUIDE_POINT {
-                            self.parse_guide_point(ctx, def_idx, gval, depth + 2)?;
+                            self.parse_guide_point(ctx, def_idx, gval, add_depth(depth, 2)?)?;
                         }
                     }
                 }
                 TAG_SECTION_PLANES => {
                     while let Some((st, sval)) = self.next_tlv(&mut val, "section planes") {
                         if st == TAG_SECTION_PLANE {
-                            self.parse_section_plane(ctx, def_idx, sval, depth + 2)?;
+                            self.parse_section_plane(ctx, def_idx, sval, add_depth(depth, 2)?)?;
                         }
                     }
                 }
                 TAG_TEXTS => {
                     while let Some((tt, tval)) = self.next_tlv(&mut val, "texts") {
                         if tt == TAG_TEXT {
-                            self.parse_text(ctx, def_idx, tval, depth + 2)?;
+                            self.parse_text(ctx, def_idx, tval, add_depth(depth, 2)?)?;
                         }
                     }
                 }
                 TAG_DIMENSIONS => {
                     while let Some((dt, dval)) = self.next_tlv(&mut val, "dimensions") {
                         if dt == TAG_DIMENSION {
-                            self.parse_dimension(ctx, def_idx, dval, depth + 2)?;
+                            self.parse_dimension(ctx, def_idx, dval, add_depth(depth, 2)?)?;
                         }
                     }
                 }
                 TAG_DIM_RADIALS => {
                     while let Some((dt, dval)) = self.next_tlv(&mut val, "radial dimensions") {
                         if dt == TAG_DIM_RADIAL {
-                            self.parse_radial_dimension(ctx, def_idx, dval, depth + 2)?;
+                            self.parse_radial_dimension(ctx, def_idx, dval, add_depth(depth, 2)?)?;
                         }
                     }
                 }
@@ -472,7 +480,7 @@ impl VffBuilder {
         while let Some((tag, val)) = self.next_tlv(&mut payload, "vertex") {
             match tag {
                 TAG_ENTITY_BASE => {
-                    let (id, _) = self.parse_entity_base(ctx, val, depth + 1, None)?;
+                    let (id, _) = self.parse_entity_base(ctx, val, add_depth(depth, 1)?, None)?;
                     eid = id;
                 }
                 TAG_VERTEX_POINT => pos = read_f64_array::<3>(val.window()),
@@ -526,7 +534,9 @@ impl VffBuilder {
         let mut curve_id: Option<u64> = None;
         while let Some((tag, val)) = self.next_tlv(&mut payload, "edge") {
             match tag {
-                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1, None)?,
+                TAG_DRAWING => {
+                    hdr = self.parse_drawing_header(ctx, val, add_depth(depth, 1)?, None)?;
+                }
                 TAG_EDGE_START => start_vid = read_var_le_u64(val.window()),
                 TAG_EDGE_END => end_vid = read_var_le_u64(val.window()),
                 TAG_EDGE_CURVE => curve_id = read_var_le_u64(val.window()),
@@ -567,7 +577,12 @@ impl VffBuilder {
         while let Some((tag, mut val)) = self.next_tlv(&mut payload, "face") {
             match tag {
                 TAG_DRAWING => {
-                    hdr = self.parse_drawing_header(ctx, val, depth + 1, Some(&mut uv_mappings))?;
+                    hdr = self.parse_drawing_header(
+                        ctx,
+                        val,
+                        add_depth(depth, 1)?,
+                        Some(&mut uv_mappings),
+                    )?;
                 }
                 TAG_FACE_PLANE => plane = read_f64_array::<4>(val.window()),
                 TAG_FACE_BACK_MATERIAL => back_mat_id = read_var_le_u64(val.window()),
@@ -678,7 +693,8 @@ impl VffBuilder {
         while let Some((tag, val)) = self.next_tlv(&mut payload, "curve") {
             match tag {
                 TAG_ENTITY_BASE => {
-                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1, None)?;
+                    let (id, attrs) =
+                        self.parse_entity_base(ctx, val, add_depth(depth, 1)?, None)?;
                     eid = id;
                     attr_dicts = attrs;
                 }
@@ -720,7 +736,8 @@ impl VffBuilder {
         while let Some((tag, val)) = self.next_tlv(&mut payload, "arc curve") {
             match tag {
                 TAG_CURVE => {
-                    curve_slot = self.parse_curve(ctx, def_idx, val, CurveKind::Arc, depth + 1)?;
+                    curve_slot =
+                        self.parse_curve(ctx, def_idx, val, CurveKind::Arc, add_depth(depth, 1)?)?;
                 }
                 TAG_ARC_FRAME => {
                     if let Some(v) = read_f64_array::<16>(val.window()) {
@@ -787,7 +804,9 @@ impl VffBuilder {
         while let Some((tag, val)) = self.next_tlv(&mut payload, "instance") {
             let bytes = val.window();
             match tag {
-                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1, None)?,
+                TAG_DRAWING => {
+                    hdr = self.parse_drawing_header(ctx, val, add_depth(depth, 1)?, None)?;
+                }
                 TAG_INSTANCE_NAME => {
                     name = read_utf8_charged(ctx, bytes, &mut self.model, "skp instance name")
                         .filter(|s| !s.is_empty());
@@ -855,7 +874,8 @@ impl VffBuilder {
                 TAG_ANNOTATION_BASE => {
                     while let Some((bt, bval)) = self.next_tlv(&mut val, "guide base") {
                         if bt == TAG_DRAWING {
-                            hdr = self.parse_drawing_header(ctx, bval, depth + 2, None)?;
+                            hdr =
+                                self.parse_drawing_header(ctx, bval, add_depth(depth, 2)?, None)?;
                         }
                     }
                 }
@@ -924,7 +944,8 @@ impl VffBuilder {
                 TAG_ANNOTATION_BASE => {
                     while let Some((bt, bval)) = self.next_tlv(&mut val, "guide point base") {
                         if bt == TAG_DRAWING {
-                            hdr = self.parse_drawing_header(ctx, bval, depth + 2, None)?;
+                            hdr =
+                                self.parse_drawing_header(ctx, bval, add_depth(depth, 2)?, None)?;
                         }
                     }
                 }
@@ -991,7 +1012,9 @@ impl VffBuilder {
         let mut symbol: Option<String> = None;
         while let Some((tag, val)) = self.next_tlv(&mut payload, "section plane") {
             match tag {
-                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1, None)?,
+                TAG_DRAWING => {
+                    hdr = self.parse_drawing_header(ctx, val, add_depth(depth, 1)?, None)?;
+                }
                 TAG_SECTION_PLANE_EQ => plane = read_f64_array::<4>(val.window()),
                 TAG_SECTION_NAME => {
                     name =

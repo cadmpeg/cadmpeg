@@ -31,6 +31,54 @@ pub struct Look<'a> {
     pub appearance: Option<&'a Appearance>,
 }
 
+/// The colour and visibility stated directly on a record.
+pub type OwnDisplay = (Option<Color>, Option<bool>);
+
+/// The owning definition id and directly stated display of a definition mesh.
+#[must_use]
+pub fn mesh_display(mesh: &crate::tessellation::Tessellation) -> Option<(&Identity, OwnDisplay)> {
+    let Meshed::Definition {
+        definition,
+        color,
+        visible,
+        ..
+    } = &mesh.of
+    else {
+        return None;
+    };
+    Some((definition.as_ref(), (*color, *visible)))
+}
+
+/// The colour and visibility stated directly on `entity`.
+pub fn own_display<'m>(
+    model: &'m crate::document::Model,
+    topology: &crate::brep::Topology,
+    entity: &AppearanceTarget,
+    mesh: impl FnOnce(&crate::ids::TessellationId) -> Option<&'m crate::tessellation::Tessellation>,
+) -> OwnDisplay {
+    match entity {
+        AppearanceTarget::Body(id) => topology
+            .bodies
+            .iter()
+            .find(|r| &r.id == id)
+            .map_or((None, None), |r| (r.color, r.visible)),
+        AppearanceTarget::Face(id) => topology
+            .faces
+            .iter()
+            .find(|r| &r.id == id)
+            .map_or((None, None), |r| (r.color, None)),
+        AppearanceTarget::Tessellation(id) => mesh(id)
+            .and_then(mesh_display)
+            .map_or((None, None), |(_, own)| own),
+        AppearanceTarget::Record { arena, id } if arena.as_str() == "point_clouds" => model
+            .point_clouds
+            .iter()
+            .find(|c| c.id.as_ref() == id)
+            .map_or((None, None), |c| (c.color, c.visible)),
+        _ => (None, None),
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 struct Displayed<'a> {
     color: Option<Color>,
@@ -59,13 +107,19 @@ impl<'a> DisplayIndex<'a> {
     /// Indexes what `ir` states of the display of its records.
     #[must_use]
     pub fn of(ir: &'a CadIr) -> Self {
-        let mut bindings: ById<'a, Vec<&'a AppearanceBinding>> = HashMap::default();
+        let mut bindings: ById<'a, Vec<&'a AppearanceBinding>> = HashMap::with_capacity_and_hasher(
+            ir.model.appearance_bindings.len(),
+            FastBuildHasher::default(),
+        );
         for binding in &ir.model.appearance_bindings {
             if let Some(target) = binding.target.current().and_then(target_record) {
                 bindings.entry(target).or_default().push(binding);
             }
         }
-        let mut appearances: ById<'a, &'a Appearance> = HashMap::default();
+        let mut appearances: ById<'a, &'a Appearance> = HashMap::with_capacity_and_hasher(
+            ir.model.appearances.len(),
+            FastBuildHasher::default(),
+        );
         for appearance in &ir.model.appearances {
             appearances
                 .entry(appearance.id.as_ref())
@@ -116,19 +170,27 @@ impl<'a> DisplayIndex<'a> {
     /// What the record `id` and the bindings on it state, without what it
     /// inherits: the colour of the record, else the first binding.
     pub fn stated(&self, id: &impl AsRef<Identity>) -> Option<Look<'a>> {
-        self.stated_on(id.as_ref(), self.record(id.as_ref()).color)
+        match self.records.get_key_value(id.as_ref()) {
+            Some((&on, record)) => self.stated_on(on, record.color),
+            None => self.stated_on_unbound(id.as_ref()),
+        }
     }
 
     /// The statement that colours the record `id`: the one on the record, else
     /// the one on its body, else the one on the definition that owns it.
     pub fn look(&self, id: &impl AsRef<Identity>) -> Option<Look<'a>> {
-        let record = self.record(id.as_ref());
-        self.stated_on(id.as_ref(), record.color)
+        let Some((&on, record)) = self.records.get_key_value(id.as_ref()) else {
+            return self.stated_on_unbound(id.as_ref());
+        };
+        self.stated_on(on, record.color)
             .or_else(|| {
                 let body = record.body?;
-                self.stated_on(body, self.record(body).color)
+                match self.records.get_key_value(body) {
+                    Some((&body_on, body_record)) => self.stated_on(body_on, body_record.color),
+                    None => self.stated_on_unbound(body),
+                }
             })
-            .or_else(|| self.stated_on(record.definition?, None))
+            .or_else(|| self.stated_on_unbound(record.definition?))
     }
 
     /// The colour that the record `id` shows.
@@ -175,10 +237,25 @@ impl<'a> DisplayIndex<'a> {
         self.records.get(id).copied().unwrap_or_default()
     }
 
-    fn stated_on(&self, id: &Identity, own: Option<Color>) -> Option<Look<'a>> {
-        let bound = self.bindings.get_key_value(id);
+    fn stated_on_unbound(&self, id: &Identity) -> Option<Look<'a>> {
+        if self.bindings.is_empty() {
+            return None;
+        }
+        let (&on, bound) = self.bindings.get_key_value(id)?;
+        let appearance = self.appearance(bound.first()?);
+        Some(Look {
+            color: appearance.and_then(|appearance| appearance.base_color),
+            appearance,
+            ..Look::new(on)
+        })
+    }
+
+    fn stated_on(&self, on: &'a Identity, own: Option<Color>) -> Option<Look<'a>> {
+        let bound = (!self.bindings.is_empty())
+            .then(|| self.bindings.get(on))
+            .flatten();
         let Some(shown) = own else {
-            let (&on, bound) = bound?;
+            let bound = bound?;
             let appearance = self.appearance(bound.first()?);
             return Some(Look {
                 color: appearance.and_then(|appearance| appearance.base_color),
@@ -186,8 +263,7 @@ impl<'a> DisplayIndex<'a> {
                 ..Look::new(on)
             });
         };
-        let (&on, _) = self.records.get_key_value(id)?;
-        let appearance = bound.and_then(|(_, bound)| {
+        let appearance = bound.and_then(|bound| {
             bound
                 .iter()
                 .filter_map(|binding| self.appearance(binding))
@@ -282,37 +358,39 @@ fn records<'a>(ir: &'a CadIr) -> ById<'a, Displayed<'a>> {
             .and_then(|body| body.definition),
         ..Displayed::default()
     };
+    let mut shell_inherited: HashMap<&'a str, Displayed<'a>, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(ir.geometry.shells.len(), FastBuildHasher::default());
     for shell in &ir.geometry.shells {
         let inherited = inherit(
             &records,
             owners.of_shell(&shell.id).map(AsRef::<Identity>::as_ref),
         );
+        shell_inherited.insert(shell.id.as_str(), inherited);
         for subd in shell.subds() {
             records.entry(subd.as_ref()).or_insert(inherited);
         }
     }
     records.reserve(ir.geometry.faces.len());
     for face in &ir.geometry.faces {
-        let inherited = inherit(
-            &records,
-            owners.of_face(face).map(AsRef::<Identity>::as_ref),
-        );
+        let inherited = shell_inherited
+            .get(face.shell.as_str())
+            .copied()
+            .unwrap_or_else(|| {
+                inherit(
+                    &records,
+                    owners.of_face(face).map(AsRef::<Identity>::as_ref),
+                )
+            });
         let color = face.color;
         records.insert(face.id.as_ref(), Displayed { color, ..inherited });
     }
     for mesh in &ir.model.tessellations {
-        if let Meshed::Definition {
-            definition,
-            color,
-            visible,
-            ..
-        } = &mesh.of
-        {
+        if let Some((definition, (color, visible))) = mesh_display(mesh) {
             records.entry(mesh.id.as_ref()).or_insert(Displayed {
-                color: *color,
-                visible: *visible,
+                color,
+                visible,
                 body: None,
-                definition: Some(definition.as_ref()),
+                definition: Some(definition),
             });
         }
     }

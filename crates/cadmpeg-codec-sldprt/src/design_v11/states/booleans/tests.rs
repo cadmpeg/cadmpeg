@@ -6,15 +6,15 @@ use cadmpeg_core::{json, serde_erase::json};
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::topology::{Face, Unstated};
+use cadmpeg_ir::topology::{Body, BodyKind, Face, Unstated};
 
 use super::super::super::ops::UNREAD_BOOLEAN;
-use super::{settle, sole_makers, Settled};
+use super::{separate_joins, settle, sole_makers, Settled};
 use std::collections::{HashMap, HashSet};
 
 fn id(name: &str) -> FeatureId {
@@ -80,6 +80,7 @@ fn second(current: &[BodyId], second: Vec<RecordRef>, first: Vec<RecordRef>) -> 
             evaluations: states.iter().collect(),
             configuration: None,
             current: (&after("Third"), current),
+            current_status: EvaluationStatus::Current,
             faces: &[],
             alone: HashSet::new(),
         },
@@ -135,6 +136,7 @@ fn a_feature_without_a_state_before_it_stays_unread() {
         evaluations: Vec::new(),
         configuration: None,
         current: (&at, &bodies),
+        current_status: EvaluationStatus::Current,
         faces: &[],
         alone: HashSet::new(),
     };
@@ -199,6 +201,7 @@ fn a_feature_that_adds_a_body_and_changes_another_stays_unread() {
             evaluations: vec![&first],
             configuration: None,
             current: (&at, &bodies),
+            current_status: EvaluationStatus::Current,
             faces: &[],
             alone: HashSet::new(),
         },
@@ -238,6 +241,7 @@ fn restated_face(second_loop: &str) -> bool {
             evaluations: vec![&first],
             configuration: None,
             current: (&at, &bodies),
+            current_status: EvaluationStatus::Current,
             faces: &[face("now", "1")],
             alone: HashSet::new(),
         },
@@ -277,6 +281,7 @@ fn a_feature_that_made_every_face_of_a_body_made_the_body() {
             evaluations: Vec::new(),
             configuration: None,
             current: (&after("Second"), &[]),
+            current_status: EvaluationStatus::Current,
             faces: &[],
             alone,
         },
@@ -313,6 +318,7 @@ fn the_stored_states_come_before_the_maker_of_every_face() {
             evaluations: vec![&first],
             configuration: None,
             current: (&at, &bodies),
+            current_status: EvaluationStatus::Current,
             faces: &[],
             alone: HashSet::from([id("Second")]),
         },
@@ -354,6 +360,7 @@ fn a_curve_before_a_feature_leaves_the_state_before_the_curve() {
             evaluations: vec![&first],
             configuration: None,
             current: (&at, &[body("a"), body("b")]),
+            current_status: EvaluationStatus::Current,
             faces: &[],
             alone: HashSet::new(),
         },
@@ -369,4 +376,129 @@ fn a_curve_before_a_feature_leaves_the_state_before_the_curve() {
         .unwrap()
         .boolean;
     assert_eq!(*boolean, Some(Boolean::NewBody));
+}
+
+/// A thicken and an extrusion can ask for a merge where the state before them holds only sheets.
+#[test]
+fn a_feature_joins_only_a_stored_solid() {
+    let thicken = |name: &str| {
+        json::from_value::<Feature>(json!({
+            "id": format!("sldprt:model:feature#{name}"),
+            "definition": {"operation": {"kind": "thicken", "value": {
+                "faces": {"at": {"kind": "input"}, "picks": {"kind": "unread"}},
+                "boolean": {"kind": "apply", "op": {"kind": "join"}},
+                "native_options": {},
+                "source_settings": {},
+            }}},
+        }))
+        .unwrap()
+    };
+    let joined = |name: &str| {
+        let mut feature = revolve(name);
+        let output = feature.definition.operation.solid_output_mut().unwrap();
+        output.boolean = Some(Boolean::Apply {
+            op: BooleanOp::Join,
+            targets: None,
+        });
+        feature
+    };
+    let separate = |second: Feature, kind: Option<BodyKind>| {
+        let mut features = vec![revolve("First"), second];
+        let at = after("Second");
+        let bodies = [body("a")];
+        let scope = super::super::super::root_definition();
+        let first = state("First", StateBase::Current(at.clone()), Vec::new());
+        let states = Settled {
+            scope: &scope,
+            evaluations: kind.iter().map(|_| &first).collect(),
+            configuration: None,
+            current: (&at, &bodies),
+            current_status: EvaluationStatus::Current,
+            faces: &[],
+            alone: HashSet::new(),
+        };
+        let stored = Body {
+            id: body("a"),
+            kind: kind.unwrap_or_default(),
+            ..json::from_value(json!({"id": "sldprt:brep:body#a", "kind": "solid"})).unwrap()
+        };
+        let limits = ResourceLimits::default();
+        let separate = separate_joins(&mut features, &states, &limits, &[stored]);
+        let boolean = match &features[1].definition.operation {
+            FeatureOperation::Thicken(thicken) => &thicken.boolean,
+            operation => &operation.solid_output().unwrap().boolean,
+        };
+        let own = *boolean == Some(Boolean::NewBody);
+        let separate = separate.into_iter().map(|(feature, _)| feature);
+        assert_eq!(own, separate.eq([id("Second")]));
+        own
+    };
+    for second in [thicken("Second"), joined("Second")] {
+        assert!(separate(second.clone(), Some(BodyKind::Sheet)));
+        assert!(!separate(second.clone(), Some(BodyKind::Solid)));
+        // No stored state tells what stands before the feature.
+        assert!(!separate(second, None));
+    }
+}
+
+#[test]
+fn a_current_evaluation_on_a_stale_base_is_not_used_for_boolean() {
+    let scope = super::super::super::root_definition();
+    let at = after("First");
+    let bodies = [body("a")];
+    let mut stale_base = state("First", StateBase::Current(at.clone()), Vec::new());
+    stale_base.status = EvaluationStatus::Stale;
+    let leaf = state(
+        "Second",
+        StateBase::Evaluation(stale_base.id.clone()),
+        Vec::new(),
+    );
+    let states = Settled {
+        scope: &scope,
+        evaluations: vec![&stale_base, &leaf],
+        configuration: None,
+        current: (&at, &bodies),
+        current_status: EvaluationStatus::Current,
+        faces: &[],
+        alone: HashSet::new(),
+    };
+    let limits = ResourceLimits::default();
+    assert!(!super::states_after(&states, &limits).contains_key(&id("Second")));
+}
+
+#[test]
+fn a_current_evaluation_on_a_stale_root_is_not_used_for_boolean() {
+    let scope = super::super::super::root_definition();
+    let at = after("First");
+    let bodies = [body("a")];
+    let leaf = state("Second", StateBase::Current(at.clone()), Vec::new());
+    let states = Settled {
+        scope: &scope,
+        evaluations: vec![&leaf],
+        configuration: None,
+        current: (&at, &bodies),
+        current_status: EvaluationStatus::Stale,
+        faces: &[],
+        alone: HashSet::new(),
+    };
+    let limits = ResourceLimits::default();
+    assert!(!super::states_after(&states, &limits).contains_key(&id("Second")));
+}
+
+#[test]
+fn a_stale_root_current_state_gives_no_bodies_to_states_after() {
+    let scope = super::super::super::root_definition();
+    let at = after("First");
+    let bodies = [body("a")];
+    let states = Settled {
+        scope: &scope,
+        evaluations: Vec::new(),
+        configuration: None,
+        current: (&at, &bodies),
+        current_status: EvaluationStatus::Stale,
+        faces: &[],
+        alone: HashSet::new(),
+    };
+    let limits = ResourceLimits::default();
+    assert!(super::states_after(&states, &limits).is_empty());
 }

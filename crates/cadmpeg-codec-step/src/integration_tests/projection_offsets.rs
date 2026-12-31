@@ -20,8 +20,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Point, Shell};
-use cadmpeg_ir::units::FinitePoint3;
 
 fn document(kind: u8, offset: bool, singular: bool) -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();

@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Model-space reference entities from `MdlRefInfo`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::find_in;
-use cadmpeg_core::CodecError;
 
 use crate::scalar::{self, ScalarCache};
-use crate::vecmath::{dot, normalize_with_length};
+use crate::vecmath::{dot, local_system_lanes, normalize_with_length};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 const EPS_ELLIPSE_FRAME_ORTHONORMAL: f64 = 1.0e-9;
 const EPS_ENDPOINT_AGREEMENT: f64 = 1.0e-9;
@@ -45,18 +46,18 @@ impl ReferenceLine {
         end: FinitePoint3,
         offset: usize,
     ) -> Option<Self> {
+        let first: [f64; 3] = start.get().into();
+        let last: [f64; 3] = end.get().into();
+        let distance = (0..3).fold(0.0_f64, |norm, axis| norm.hypot(last[axis] - first[axis]));
+        if !distance.is_finite() || distance <= EPS_LINE_NONZERO {
+            return None;
+        }
         if let ReferenceLineKind::Line3d {
             original_length, ..
         } = &kind
         {
-            let first: [f64; 3] = start.get().into();
-            let last: [f64; 3] = end.get().into();
-            let distance = (0..3).fold(0.0_f64, |norm, axis| norm.hypot(last[axis] - first[axis]));
             let scale = distance.max(original_length.get()).max(1.0);
-            if !distance.is_finite()
-                || distance <= EPS_LINE_NONZERO
-                || (distance - original_length.get()).abs() > EPS_ENDPOINT_AGREEMENT * scale
-            {
+            if (distance - original_length.get()).abs() > EPS_ENDPOINT_AGREEMENT * scale {
                 return None;
             }
         }
@@ -227,7 +228,7 @@ pub(crate) struct ReferenceConic {
     pub(crate) parameter_end: Option<FiniteReal>,
     pub(crate) coefficient_1: FiniteReal,
     pub(crate) coefficient_2: FiniteReal,
-    pub(crate) local_system: Option<cadmpeg_ir::units::FiniteVector<12>>,
+    pub(crate) local_system: Option<cadmpeg_ir::scalar::FiniteVector<12>>,
     pub(crate) body: Vec<u8>,
     pub(crate) offset: usize,
 }
@@ -286,164 +287,134 @@ impl ReferenceEllipse {
     }
 }
 
-pub(crate) fn ellipse_carriers(conics: &[ReferenceConic]) -> Vec<ReferenceEllipse> {
-    let mut result = Vec::new();
-    for conic in conics {
-        if conic.type_id != ConicType::Ellipse {
-            continue;
-        }
-        let Some(frame) = conic.local_system else {
-            continue;
-        };
-        let Some(center_checked) = frame.three_at(9).map(FinitePoint3::from) else {
-            continue;
-        };
-        let frame = frame.get();
-        let center = [frame[9], frame[10], frame[11]];
-        let first_frame = [frame[0], frame[1], frame[2]];
-        let second_frame = [frame[3], frame[4], frame[5]];
-        let Some((first_frame_unit, first_length)) = normalize_with_length(first_frame) else {
-            continue;
-        };
-        let Some((second_frame_unit, second_length)) = normalize_with_length(second_frame) else {
-            continue;
-        };
-        let first_frame: [f64; 3] = (*first_frame_unit.as_raw()).into();
-        let second_frame: [f64; 3] = (*second_frame_unit.as_raw()).into();
-        let endpoints: [[f64; 3]; 2] = [conic.start.get().into(), conic.end.get().into()];
-        let scale = center
-            .iter()
-            .chain(endpoints[0].iter())
-            .chain(endpoints[1].iter())
-            .map(|value| value.abs())
-            .fold(1.0_f64, f64::max);
-        if (first_length - 1.0).abs() > EPS_ELLIPSE_FRAME_ORTHONORMAL
-            || (second_length - 1.0).abs() > EPS_ELLIPSE_FRAME_ORTHONORMAL
-            || dot(first_frame, second_frame).abs() > EPS_ELLIPSE_FRAME_ORTHONORMAL
-        {
-            continue;
-        }
-        let Some((axis_unit, _)) = normalize_with_length(<[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(first_frame)
-                .cross(cadmpeg_ir::math::Vector3::from(second_frame)),
-        )) else {
-            continue;
-        };
-        let axis: [f64; 3] = (*axis_unit.as_raw()).into();
-        let (Some(first_coefficient), Some(second_coefficient)) = (
-            PositiveLength::new(conic.coefficient_1.get().abs()),
-            PositiveLength::new(conic.coefficient_2.get().abs()),
-        ) else {
-            continue;
-        };
-        let (major_radius, minor_radius) = if first_coefficient.get() >= second_coefficient.get() {
-            (first_coefficient, second_coefficient)
-        } else {
-            (second_coefficient, first_coefficient)
-        };
-        let radii = [first_coefficient.get(), second_coefficient.get()];
-        let endpoint_deltas =
-            endpoints.map(|endpoint| std::array::from_fn(|index| endpoint[index] - center[index]));
-        let antipodal_major_direction = (|| {
-            let (first_direction, first_radius) = normalize_with_length(endpoint_deltas[0])?;
-            let first_direction_raw: [f64; 3] = (*first_direction.as_raw()).into();
-            let (_, second_radius) = normalize_with_length(endpoint_deltas[1])?;
-            ((0..3).all(|index| {
-                (endpoint_deltas[0][index] + endpoint_deltas[1][index]).abs()
-                    <= EPS_ENDPOINT_AGREEMENT * scale
-            }) && dot(first_direction_raw, axis).abs() <= EPS_ENDPOINT_AGREEMENT
-                && (first_radius - second_radius).abs() <= EPS_RADIUS_AGREEMENT * scale)
-                .then_some(())?;
-            let radius_scale = major_radius.get().max(1.0);
-            if (first_radius - major_radius.get()).abs() <= EPS_RADIUS_AGREEMENT * radius_scale {
-                Some(first_direction)
-            } else if (first_radius - minor_radius.get()).abs()
-                <= EPS_RADIUS_AGREEMENT * radius_scale
-            {
-                normalize_with_length(<[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(first_direction_raw)
-                        .cross(cadmpeg_ir::math::Vector3::from(axis)),
-                ))
+/// The ellipse that a conic row states, when its frame, radii and end points agree.
+pub(crate) fn ellipse_carrier(conic: &ReferenceConic) -> Option<ReferenceEllipse> {
+    if conic.type_id != ConicType::Ellipse {
+        return None;
+    }
+    let frame = conic.local_system?;
+    let center_checked = frame.three_at(9).map(FinitePoint3::from)?;
+    let frame = frame.get();
+    let [first_frame, second_frame, _, center] = local_system_lanes(frame);
+    let (first_frame_unit, first_length) = normalize_with_length(first_frame)?;
+    let (second_frame_unit, second_length) = normalize_with_length(second_frame)?;
+    let first_frame: [f64; 3] = (*first_frame_unit.as_raw()).into();
+    let second_frame: [f64; 3] = (*second_frame_unit.as_raw()).into();
+    let endpoints: [[f64; 3]; 2] = [conic.start.get().into(), conic.end.get().into()];
+    let scale = center
+        .iter()
+        .chain(endpoints[0].iter())
+        .chain(endpoints[1].iter())
+        .map(|value| value.abs())
+        .fold(1.0_f64, f64::max);
+    if (first_length - 1.0).abs() > EPS_ELLIPSE_FRAME_ORTHONORMAL
+        || (second_length - 1.0).abs() > EPS_ELLIPSE_FRAME_ORTHONORMAL
+        || dot(first_frame, second_frame).abs() > EPS_ELLIPSE_FRAME_ORTHONORMAL
+    {
+        return None;
+    }
+    let (axis_unit, _) = normalize_with_length(crate::vecmath::cross(first_frame, second_frame))?;
+    let axis: [f64; 3] = (*axis_unit.as_raw()).into();
+    let first_coefficient = PositiveLength::new(conic.coefficient_1.get().abs())?;
+    let second_coefficient = PositiveLength::new(conic.coefficient_2.get().abs())?;
+    let (major_radius, minor_radius) = if first_coefficient.get() >= second_coefficient.get() {
+        (first_coefficient, second_coefficient)
+    } else {
+        (second_coefficient, first_coefficient)
+    };
+    let radii = [first_coefficient.get(), second_coefficient.get()];
+    let endpoint_deltas =
+        endpoints.map(|endpoint| std::array::from_fn(|index| endpoint[index] - center[index]));
+    let antipodal_major_direction = (|| {
+        let (first_direction, first_radius) = normalize_with_length(endpoint_deltas[0])?;
+        let first_direction_raw: [f64; 3] = (*first_direction.as_raw()).into();
+        let (_, second_radius) = normalize_with_length(endpoint_deltas[1])?;
+        ((0..3).all(|index| {
+            (endpoint_deltas[0][index] + endpoint_deltas[1][index]).abs()
+                <= EPS_ENDPOINT_AGREEMENT * scale
+        }) && dot(first_direction_raw, axis).abs() <= EPS_ENDPOINT_AGREEMENT
+            && (first_radius - second_radius).abs() <= EPS_RADIUS_AGREEMENT * scale)
+            .then_some(())?;
+        let radius_scale = major_radius.get().max(1.0);
+        if (first_radius - major_radius.get()).abs() <= EPS_RADIUS_AGREEMENT * radius_scale {
+            Some(first_direction)
+        } else if (first_radius - minor_radius.get()).abs() <= EPS_RADIUS_AGREEMENT * radius_scale {
+            normalize_with_length(crate::vecmath::cross(first_direction_raw, axis))
                 .map(|(direction, _)| direction)
-            } else {
-                None
-            }
-        })();
-        if let Some(major_direction) = antipodal_major_direction {
-            if let Some(value) = ReferenceEllipse::try_new(
-                conic.entity_id,
-                center_checked,
-                axis_unit,
-                major_direction,
-                [major_radius, minor_radius],
-                conic.offset,
-            ) {
-                result.push(value);
-            }
-            continue;
-        }
-        let mapping_is_valid = |first_radius: f64, second_radius: f64| {
-            endpoints.iter().all(|endpoint| {
-                let delta = std::array::from_fn(|index| endpoint[index] - center[index]);
-                let first = dot(delta, first_frame);
-                let second = dot(delta, second_frame);
-                let plane = dot(delta, axis);
-                plane.abs() <= EPS_PLANE_RESIDUAL * scale
-                    && ((first / first_radius).powi(2) + (second / second_radius).powi(2) - 1.0)
-                        .abs()
-                        <= EPS_PLANE_RESIDUAL
-            })
-        };
-        let direct = mapping_is_valid(radii[0], radii[1]);
-        let swapped = mapping_is_valid(radii[1], radii[0]);
-        let equal_radii =
-            (radii[0] - radii[1]).abs() <= EPS_EQUAL_RADII_RELATIVE * radii[0].max(radii[1]);
-        let (first_radius, second_radius) = if direct && (!swapped || equal_radii) {
-            (radii[0], radii[1])
-        } else if swapped && !direct {
-            (radii[1], radii[0])
         } else {
-            continue;
-        };
-        let mut major_direction = if first_radius >= second_radius {
-            first_frame_unit
-        } else {
-            second_frame_unit
-        };
-        let orientation = endpoints
-            .iter()
-            .map(|endpoint| {
-                dot(
-                    std::array::from_fn(|index| endpoint[index] - center[index]),
-                    (*major_direction.as_raw()).into(),
-                )
-            })
-            .find(|projection| projection.abs() > EPS_ORIENTATION_NONZERO * scale);
-        if orientation.is_some_and(f64::is_sign_negative) {
-            major_direction = major_direction.reversed();
+            None
         }
-        if let Some(value) = ReferenceEllipse::try_new(
+    })();
+    let ellipse = |major_direction| {
+        ReferenceEllipse::try_new(
             conic.entity_id,
             center_checked,
             axis_unit,
             major_direction,
             [major_radius, minor_radius],
             conic.offset,
-        ) {
-            result.push(value);
-        }
+        )
+    };
+    if let Some(major_direction) = antipodal_major_direction {
+        return ellipse(major_direction);
     }
-    result.as_mut_slice().sort_by_key(|left| left.offset);
-    result
+    let mapping_is_valid = |first_radius: f64, second_radius: f64| {
+        endpoints.iter().all(|endpoint| {
+            let delta = std::array::from_fn(|index| endpoint[index] - center[index]);
+            let first = dot(delta, first_frame);
+            let second = dot(delta, second_frame);
+            let plane = dot(delta, axis);
+            plane.abs() <= EPS_PLANE_RESIDUAL * scale
+                && ((first / first_radius).powi(2) + (second / second_radius).powi(2) - 1.0).abs()
+                    <= EPS_PLANE_RESIDUAL
+        })
+    };
+    let direct = mapping_is_valid(radii[0], radii[1]);
+    let swapped = mapping_is_valid(radii[1], radii[0]);
+    let equal_radii =
+        (radii[0] - radii[1]).abs() <= EPS_EQUAL_RADII_RELATIVE * radii[0].max(radii[1]);
+    let (first_radius, second_radius) = if direct && (!swapped || equal_radii) {
+        (radii[0], radii[1])
+    } else if swapped && !direct {
+        (radii[1], radii[0])
+    } else {
+        return None;
+    };
+    let mut major_direction = if first_radius >= second_radius {
+        first_frame_unit
+    } else {
+        second_frame_unit
+    };
+    let orientation = endpoints
+        .iter()
+        .map(|endpoint| {
+            dot(
+                std::array::from_fn(|index| endpoint[index] - center[index]),
+                (*major_direction.as_raw()).into(),
+            )
+        })
+        .find(|projection| projection.abs() > EPS_ORIENTATION_NONZERO * scale);
+    if orientation.is_some_and(f64::is_sign_negative) {
+        major_direction = major_direction.reversed();
+    }
+    ellipse(major_direction)
+}
+
+fn coordinate_with(
+    data: &[u8],
+    offset: usize,
+    decode: impl Fn(&[u8], usize) -> Option<(f64, usize)>,
+) -> Option<(f64, usize)> {
+    match crate::psb::zero_prefix(data, offset, |next| decode(data, next).is_some()) {
+        Some(next) => Some((0.0, next)),
+        None => decode(data, offset),
+    }
 }
 
 fn coordinate(data: &[u8], offset: usize, cache: &ScalarCache) -> Option<(f64, usize)> {
-    if data.get(offset) == Some(&0x18)
-        && scalar::decode_model_reference_coordinate(data, offset + 1, cache).is_some()
-    {
-        return Some((0.0, offset + 1));
-    }
-    scalar::decode_model_reference_coordinate(data, offset, cache)
+    coordinate_with(data, offset, |data, pos| {
+        scalar::decode_model_reference_coordinate(data, pos, cache)
+    })
 }
 
 pub(crate) fn arc_z_coordinate(
@@ -454,14 +425,10 @@ pub(crate) fn arc_z_coordinate(
     // Arc rows use the first-coordinate lane for every stored coordinate.
     // Its overlapping prefixes have different mappings in the model-reference
     // lane, so that lane is only a fallback for tokens with no arc form.
-    if data.get(offset) == Some(&0x18)
-        && (scalar::decode_tabulated_cylinder_first_coordinate(data, offset + 1, cache).is_some()
-            || scalar::decode_model_reference_coordinate(data, offset + 1, cache).is_some())
-    {
-        return Some((0.0, offset + 1));
-    }
-    scalar::decode_tabulated_cylinder_first_coordinate(data, offset, cache)
-        .or_else(|| scalar::decode_model_reference_coordinate(data, offset, cache))
+    coordinate_with(data, offset, |data, pos| {
+        scalar::decode_tabulated_cylinder_first_coordinate(data, pos, cache)
+            .or_else(|| scalar::decode_model_reference_coordinate(data, pos, cache))
+    })
 }
 
 fn scalar_suffix<const COUNT: usize>(row: &[u8], cache: &ScalarCache) -> Option<[f64; COUNT]> {
@@ -499,38 +466,37 @@ const CONIC_FIELD_HEADERS: [&[u8]; 10] = [
     b"\xe0\x02local_sys\0",
 ];
 
-fn next_conic_field(data: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
+fn next_conic_field(block: &[u8], start: usize) -> Option<(usize, usize)> {
     CONIC_FIELD_HEADERS
         .iter()
         .enumerate()
         .filter_map(|(field, header)| {
-            find_in(data, header, start, end).map(|offset| (offset, field))
+            find_in(block, header, start, block.len()).map(|offset| (offset, field))
         })
         .min_by_key(|(offset, _)| *offset)
 }
 
-fn expected_conic_field(data: &[u8], start: usize, end: usize, expected: usize) -> Option<usize> {
-    let (offset, field) = next_conic_field(data, start, end)?;
-    (field == expected).then_some(offset)
+/// The offset of the value of `field`, when it is the next field from `start`.
+fn conic_field(block: &[u8], start: usize, field: usize) -> Option<usize> {
+    let (offset, next) = next_conic_field(block, start)?;
+    if next == field {
+        offset.checked_add(CONIC_FIELD_HEADERS[field].len())
+    } else {
+        None
+    }
 }
 
 fn conic_point_at(
     data: &[u8],
-    label_offset: usize,
-    end: usize,
+    array_open: usize,
     cache: &ScalarCache,
 ) -> Option<(FinitePoint3, usize)> {
-    let array_open = label_offset + CONIC_FIELD_HEADERS[3].len();
-    (array_open < end && data.get(array_open) == Some(&crate::psb::token::ARRAY_OPEN))
-        .then_some(())?;
-    let (count, after_count) = crate::psb::compact_int(data, array_open + 1);
-    (count == 3 && after_count > array_open + 1).then_some(())?;
+    let (count, after_count) = crate::psb::array_count_at(data, array_open)?;
+    (count == 3).then_some(())?;
     let mut cursor = crate::psb::Cursor::at(data, after_count);
     let mut values = [0.0; 3];
     for value in &mut values {
-        let decoded = cursor.take_with(|data, pos| coordinate(data, pos, cache))?;
-        (cursor.pos() <= end).then_some(())?;
-        *value = decoded;
+        *value = cursor.take_with(|data, pos| coordinate(data, pos, cache))?;
     }
     Some((FinitePoint3::new(values.into())?, cursor.pos()))
 }
@@ -566,14 +532,16 @@ fn conic_frame_run(
         scalar::decode_model_reference_coordinate(data, off, cache)
             .or_else(|| scalar::decode_tabulated_cylinder_frame_coordinate(data, off, cache))
     };
-    if data.get(offset..offset + 2) == Some(&[0x18, 0xe5]) {
-        return Some((ConicFrameRun::triple([0.0, 1.0, 0.0]), offset + 2));
+    if let Some(pair_end) = offset
+        .checked_add(2)
+        .filter(|&pair_end| data.get(offset..pair_end) == Some(&[0x18, 0xe5]))
+    {
+        return Some((ConicFrameRun::triple([0.0, 1.0, 0.0]), pair_end));
     }
-    if data.get(offset) == Some(&0x18) && offset + 1 == data.len() {
-        return Some((ConicFrameRun::single(0.0), offset + 1));
-    }
-    if data.get(offset) == Some(&0x18) && frame_coordinate(offset + 1).is_some() {
-        return Some((ConicFrameRun::single(0.0), offset + 1));
+    if let Some(next) = crate::psb::zero_prefix(data, offset, |next| {
+        next == data.len() || frame_coordinate(next).is_some()
+    }) {
+        return Some((ConicFrameRun::single(0.0), next));
     }
     let (value, next) = frame_coordinate(offset)?;
     Some((ConicFrameRun::single(value), next))
@@ -582,7 +550,7 @@ fn conic_frame_run(
 fn conic_local_system(
     body: &[u8],
     cache: &ScalarCache,
-) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
+) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
     if let Some(slots) = scalar::decode_explicit_local_system_slots(body, cache) {
         return Some(slots);
     }
@@ -598,29 +566,35 @@ fn conic_local_system(
     if cursor.pos() != body.len() || count != values.len() {
         return None;
     }
-    cadmpeg_ir::units::FiniteVector::new(values)
+    cadmpeg_ir::scalar::FiniteVector::new(values)
 }
 
 fn named_conic_local_system(
     data: &[u8],
     start: usize,
-    end: usize,
     cache: &ScalarCache,
-) -> Option<(usize, Option<cadmpeg_ir::units::FiniteVector<12>>)> {
+) -> Option<(usize, Option<cadmpeg_ir::scalar::FiniteVector<12>>)> {
     const TERMINATOR: &[u8] = &[0xf2, crate::psb::token::ENTITY_REF];
     // resource-cap: MAX_FRAME_BYTES = 1
     const MAX_FRAME_BYTES: usize = 12 * 9;
-    let mut marker_count = 0;
-    let mut only_marker = 0;
+    let mut marker_count = 0_usize;
+    let mut only_marker = 0_usize;
     let mut complete_frame = None;
     let mut competing_frame = false;
-    for candidate in start..end {
-        if data.get(candidate..candidate + TERMINATOR.len()) != Some(TERMINATOR) {
+    for candidate in start..data.len() {
+        if candidate
+            .checked_add(TERMINATOR.len())
+            .and_then(|end| data.get(candidate..end))
+            != Some(TERMINATOR)
+        {
             continue;
         }
-        marker_count += 1;
+        marker_count = marker_count.checked_add(1)?;
         only_marker = candidate;
-        if candidate - start <= MAX_FRAME_BYTES {
+        if candidate
+            .checked_sub(start)
+            .is_some_and(|len| len <= MAX_FRAME_BYTES)
+        {
             if let Some(frame) = conic_local_system(&data[start..candidate], cache) {
                 competing_frame |= complete_frame.is_some();
                 complete_frame = Some((candidate, frame));
@@ -633,7 +607,7 @@ fn named_conic_local_system(
         }
     }
     match marker_count {
-        0 => Some((end, conic_local_system(&data[start..end], cache))),
+        0 => Some((data.len(), conic_local_system(&data[start..], cache))),
         1 => Some((
             only_marker,
             conic_local_system(&data[start..only_marker], cache),
@@ -642,178 +616,80 @@ fn named_conic_local_system(
     }
 }
 
-pub(crate) fn named_conics(payload: &[u8]) -> Vec<ReferenceConic> {
+/// Why a row of a reference list gives no entity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnreadRow {
+    /// The `flip` prefix of a positional ellipse is no complete compact integer.
+    EllipseFlipPrefix,
+    /// The fields do not read, or they state no entity of the list's kind.
+    Fields,
+}
+
+fn named_conic(
+    block: &[u8],
+    id_start: usize,
+    offset: usize,
+    cache: &ScalarCache,
+) -> Option<ReferenceConic> {
+    let integer = |field, from| crate::psb::compact_int(block, conic_field(block, from, field)?);
+    let real = |field, from| {
+        let (value, next) = coordinate(block, conic_field(block, from, field)?, cache)?;
+        Some((FiniteReal::new(value)?, next))
+    };
+    let (entity_id, next) = crate::psb::compact_int(block, id_start)?;
+    let (type_id, next) = integer(1, next)?;
+    let (flip, next) = integer(2, next)?;
+    let (start, next) = conic_point_at(block, conic_field(block, next, 3)?, cache)?;
+    let (end, mut next) = conic_point_at(block, conic_field(block, next, 4)?, cache)?;
+    let mut parameter_start = None;
+    if let Some(at) = conic_field(block, next, 5) {
+        (parameter_start, next) = conic_parameter(block, at, None, cache)?;
+    }
+    let mut parameter_end = None;
+    if let Some(at) = conic_field(block, next, 6) {
+        (parameter_end, next) = conic_parameter(block, at, parameter_start, cache)?;
+    }
+    let (coefficient_1, next) = real(7, next)?;
+    let (coefficient_2, next) = real(8, next)?;
+    let local_opener = conic_field(block, next, 9)?;
+    let local_start = local_opener.checked_add(crate::psb::token::LOCAL_SYSTEM_PREFIX.len())?;
+    (block.get(local_opener..local_start) == Some(&crate::psb::token::LOCAL_SYSTEM_PREFIX))
+        .then_some(())?;
+    let (local_end, local_system) = named_conic_local_system(block, local_start, cache)?;
+    next_conic_field(block, local_end).is_none().then_some(())?;
+    Some(ReferenceConic {
+        entity_id,
+        type_id: ConicType::from(type_id),
+        flip,
+        start,
+        end,
+        parameter_start,
+        parameter_end,
+        coefficient_1,
+        coefficient_2,
+        local_system,
+        body: block[id_start..local_end].to_vec(),
+        offset,
+    })
+}
+
+/// The conic lists whose first record names its fields.
+pub(crate) fn named_conics(payload: &[u8]) -> Vec<Result<ReferenceConic, UnreadRow>> {
     const LIST: &[u8] = b"ent_list(conic)\0";
     const NEXT_LIST: &[u8] = b"\xe0\x00ent_list(";
     let cache = ScalarCache::from_section(payload);
     let mut result = Vec::new();
     let mut search = 0;
     while let Some(offset) = find_in(payload, LIST, search, payload.len()) {
-        let fields_start = offset + LIST.len();
-        let block_end =
-            find_in(payload, NEXT_LIST, fields_start, payload.len()).unwrap_or(payload.len());
-        let Some(id_label) = expected_conic_field(payload, fields_start, block_end, 0) else {
-            search = block_end.max(fields_start);
-            continue;
+        let Some(fields_start) = offset.checked_add(LIST.len()) else {
+            break;
         };
-        let (entity_id, after_id) =
-            crate::psb::compact_int(payload, id_label + CONIC_FIELD_HEADERS[0].len());
-        if after_id == id_label + CONIC_FIELD_HEADERS[0].len() {
-            search = block_end.max(fields_start);
-            continue;
+        search = find_in(payload, NEXT_LIST, fields_start, payload.len()).unwrap_or(payload.len());
+        let block = &payload[fields_start..search];
+        if let Some(id_start) = conic_field(block, 0, 0) {
+            result.push(named_conic(block, id_start, offset, &cache).ok_or(UnreadRow::Fields));
         }
-        let Some(type_label) = expected_conic_field(payload, after_id, block_end, 1) else {
-            search = block_end.max(fields_start);
-            continue;
-        };
-        let (type_id, after_type) =
-            crate::psb::compact_int(payload, type_label + CONIC_FIELD_HEADERS[1].len());
-        if after_type == type_label + CONIC_FIELD_HEADERS[1].len() {
-            search = block_end.max(fields_start);
-            continue;
-        }
-        let Some(flip_label) = expected_conic_field(payload, after_type, block_end, 2) else {
-            search = block_end.max(fields_start);
-            continue;
-        };
-        let (flip, after_flip) =
-            crate::psb::compact_int(payload, flip_label + CONIC_FIELD_HEADERS[2].len());
-        if after_flip == flip_label + CONIC_FIELD_HEADERS[2].len() {
-            search = block_end.max(fields_start);
-            continue;
-        }
-        let Some(end1_label) = expected_conic_field(payload, after_flip, block_end, 3) else {
-            search = block_end.max(fields_start);
-            continue;
-        };
-        let Some((start, after_end1)) = conic_point_at(payload, end1_label, block_end, &cache)
-        else {
-            search = block_end.max(fields_start);
-            continue;
-        };
-        let Some(end2_label) = expected_conic_field(payload, after_end1, block_end, 4) else {
-            search = block_end.max(fields_start);
-            continue;
-        };
-        let Some((end, mut cursor)) = conic_point_at(payload, end2_label, block_end, &cache) else {
-            search = block_end.max(fields_start);
-            continue;
-        };
-        let mut parameter_start = None;
-        let mut parameter_end = None;
-        if let Some((label, 5)) = next_conic_field(payload, cursor, block_end) {
-            let Some((value, next)) =
-                coordinate(payload, label + CONIC_FIELD_HEADERS[5].len(), &cache)
-            else {
-                search = block_end.max(fields_start);
-                continue;
-            };
-            let Some(value) = FiniteReal::new(value) else {
-                search = block_end.max(fields_start);
-                continue;
-            };
-            if next > block_end {
-                search = block_end.max(fields_start);
-                continue;
-            }
-            parameter_start = Some(value);
-            cursor = next;
-        }
-        if let Some((label, 6)) = next_conic_field(payload, cursor, block_end) {
-            let value_offset = label + CONIC_FIELD_HEADERS[6].len();
-            if payload.get(value_offset) == Some(&0x11) {
-                let Some(value) = parameter_start else {
-                    search = block_end.max(fields_start);
-                    continue;
-                };
-                let Some(opposite) = FiniteReal::new(value.get() + std::f64::consts::PI) else {
-                    search = block_end.max(fields_start);
-                    continue;
-                };
-                parameter_end = Some(opposite);
-                cursor = value_offset + 1;
-            } else if let Some((value, next)) = coordinate(payload, value_offset, &cache) {
-                let Some(value) = FiniteReal::new(value) else {
-                    search = block_end.max(fields_start);
-                    continue;
-                };
-                if next > block_end {
-                    search = block_end.max(fields_start);
-                    continue;
-                }
-                parameter_end = Some(value);
-                cursor = next;
-            } else {
-                search = block_end.max(fields_start);
-                continue;
-            }
-        }
-        let Some(c1_label) = expected_conic_field(payload, cursor, block_end, 7) else {
-            search = block_end.max(fields_start);
-            continue;
-        };
-        let Some((coefficient_1, after_c1)) =
-            coordinate(payload, c1_label + CONIC_FIELD_HEADERS[7].len(), &cache)
-        else {
-            search = block_end.max(fields_start);
-            continue;
-        };
-        let Some(c2_label) = expected_conic_field(payload, after_c1, block_end, 8) else {
-            search = block_end.max(fields_start);
-            continue;
-        };
-        let Some((coefficient_2, after_c2)) =
-            coordinate(payload, c2_label + CONIC_FIELD_HEADERS[8].len(), &cache)
-        else {
-            search = block_end.max(fields_start);
-            continue;
-        };
-        let Some(local_label) = expected_conic_field(payload, after_c2, block_end, 9) else {
-            search = block_end.max(fields_start);
-            continue;
-        };
-        let local_opener = local_label + CONIC_FIELD_HEADERS[9].len();
-        if payload.get(local_opener..local_opener + 3)
-            != Some(&crate::psb::token::LOCAL_SYSTEM_PREFIX)
-        {
-            search = block_end.max(fields_start);
-            continue;
-        }
-        let local_start = local_opener + 3;
-        let Some((local_end, local_system)) =
-            named_conic_local_system(payload, local_start, block_end, &cache)
-        else {
-            search = block_end.max(fields_start);
-            continue;
-        };
-        let (Some(coefficient_1), Some(coefficient_2)) = (
-            FiniteReal::new(coefficient_1),
-            FiniteReal::new(coefficient_2),
-        ) else {
-            search = block_end.max(fields_start);
-            continue;
-        };
-        if next_conic_field(payload, local_end, block_end).is_some() {
-            search = block_end.max(fields_start);
-            continue;
-        }
-        result.push(ReferenceConic {
-            entity_id,
-            type_id: ConicType::from(type_id),
-            flip,
-            start,
-            end,
-            parameter_start,
-            parameter_end,
-            coefficient_1,
-            coefficient_2,
-            local_system,
-            body: payload[id_label + CONIC_FIELD_HEADERS[0].len()..local_end].to_vec(),
-            offset,
-        });
-        search = block_end.max(fields_start);
     }
-    result.as_mut_slice().sort_by_key(|left| left.offset);
     result
 }
 
@@ -828,7 +704,7 @@ fn conic_parameter(
             Some(value) => Some(FiniteReal::new(value.get() + std::f64::consts::PI)?),
             None => None,
         };
-        return Some((opposite, offset + 1));
+        return Some((opposite, offset.checked_add(1)?));
     }
     let (value, next) = coordinate(body, offset, cache)?;
     Some((Some(FiniteReal::new(value)?), next))
@@ -838,7 +714,7 @@ fn positional_conic_local_system(
     body: &[u8],
     local_start: usize,
     cache: &ScalarCache,
-) -> Option<(usize, cadmpeg_ir::units::FiniteVector<12>)> {
+) -> Option<(usize, cadmpeg_ir::scalar::FiniteVector<12>)> {
     // resource-cap: MAX_FRAME_BYTES = 1
     const MAX_FRAME_BYTES: usize = 12 * 9;
     let first_end = local_start.checked_add(1)?;
@@ -861,28 +737,32 @@ fn positional_conic_local_system(
 
 const POSITIONAL_CONIC_GENERAL_INFO: &[u8] = &[0x02, 0x48, 0x10, 0x00, 0xeb, 0x10, 0, 0, 0, 0];
 
-fn unresolved_ellipse_flip_prefix(body: &[u8], type_id: u32) -> bool {
-    ConicType::from(type_id) == ConicType::Ellipse
-        && body.starts_with(POSITIONAL_CONIC_GENERAL_INFO)
-        && crate::psb::complete_compact_int(body, POSITIONAL_CONIC_GENERAL_INFO.len()).is_none()
+fn positional_conic(
+    row: &EntityListRow<'_>,
+    cache: &ScalarCache,
+) -> Result<ReferenceConic, UnreadRow> {
+    if !row.body.starts_with(POSITIONAL_CONIC_GENERAL_INFO) {
+        return Err(UnreadRow::Fields);
+    }
+    let type_id = ConicType::from(row.type_id);
+    let flip = crate::psb::compact_int(row.body, POSITIONAL_CONIC_GENERAL_INFO.len());
+    let Some((flip, fields)) = flip else {
+        return Err(match type_id {
+            ConicType::Ellipse => UnreadRow::EllipseFlipPrefix,
+            ConicType::Other(_) => UnreadRow::Fields,
+        });
+    };
+    positional_conic_fields(row, type_id, flip, fields, cache).ok_or(UnreadRow::Fields)
 }
 
-fn positional_conic_body(
-    body: &[u8],
-    entity_id: u32,
-    type_id: u32,
-    offset: usize,
+fn positional_conic_fields(
+    row: &EntityListRow<'_>,
+    type_id: ConicType,
+    flip: u32,
+    mut cursor: usize,
     cache: &ScalarCache,
-) -> Option<Result<ReferenceConic, CodecError>> {
-    body.starts_with(POSITIONAL_CONIC_GENERAL_INFO)
-        .then_some(())?;
-    let (flip, mut cursor) = if ConicType::from(type_id) == ConicType::Ellipse {
-        crate::psb::complete_compact_int(body, POSITIONAL_CONIC_GENERAL_INFO.len())?
-    } else {
-        let (flip, cursor) = crate::psb::compact_int(body, POSITIONAL_CONIC_GENERAL_INFO.len());
-        (cursor > POSITIONAL_CONIC_GENERAL_INFO.len()).then_some(())?;
-        (flip, cursor)
-    };
+) -> Option<ReferenceConic> {
+    let body = row.body;
     let mut endpoints = [[0.0; 3]; 2];
     for point in &mut endpoints {
         for value in point {
@@ -903,9 +783,9 @@ fn positional_conic_body(
     let end = FinitePoint3::new(endpoints[1].into())?;
     let coefficient_1 = FiniteReal::new(coefficient_1)?;
     let coefficient_2 = FiniteReal::new(coefficient_2)?;
-    Some(Ok(ReferenceConic {
-        entity_id,
-        type_id: ConicType::from(type_id),
+    Some(ReferenceConic {
+        entity_id: row.entity_id,
+        type_id,
         flip,
         start,
         end,
@@ -915,30 +795,15 @@ fn positional_conic_body(
         coefficient_2,
         local_system: Some(local_system),
         body: body[..local_end].to_vec(),
-        offset,
-    }))
+        offset: row.offset(),
+    })
 }
 
-pub(crate) fn positional_conics(
-    payload: &[u8],
-    unresolved_flip_prefix: &mut bool,
-) -> Result<Vec<ReferenceConic>, CodecError> {
-    let cache = ScalarCache::from_section(payload);
-    let mut result = Vec::new();
-    for row in entity_list_rows(payload, b"ent_list(conic)\0") {
-        *unresolved_flip_prefix |= unresolved_ellipse_flip_prefix(row.body, row.type_id);
-        if let Some(conic) =
-            positional_conic_body(row.body, row.entity_id, row.type_id, row.close + 1, &cache)
-        {
-            result.push(conic?);
-        }
-    }
-    result.as_mut_slice().sort_by_key(|left| left.offset);
-    result.dedup_by_key(|conic| conic.offset);
-    Ok(result)
+pub(crate) fn positional_conics(payload: &[u8]) -> Vec<Result<ReferenceConic, UnreadRow>> {
+    read_entity_list(payload, b"ent_list(conic)\0", positional_conic)
 }
 
-pub(crate) fn lines(payload: &[u8]) -> Vec<ReferenceLine> {
+pub(crate) fn lines(payload: &[u8]) -> Vec<Result<ReferenceLine, UnreadRow>> {
     const PROTOTYPE: &[u8] = b"ent_list(line)\0";
     const LIST: &[u8] = b"\xe0\x00ent_list(";
     const INSTANCE: &[u8] = b"\xe0\x00entity(line)\0";
@@ -949,7 +814,9 @@ pub(crate) fn lines(payload: &[u8]) -> Vec<ReferenceLine> {
     let mut result = Vec::new();
     let mut search = 0;
     while let Some(prototype) = cadmpeg_core::bytes::find_from(payload, PROTOTYPE, search) {
-        let instance_search = prototype + PROTOTYPE.len();
+        let Some(instance_search) = prototype.checked_add(PROTOTYPE.len()) else {
+            break;
+        };
         let prototype_end =
             cadmpeg_core::bytes::find_from(payload, LIST, instance_search).unwrap_or(payload.len());
         let Some(instance) =
@@ -958,7 +825,9 @@ pub(crate) fn lines(payload: &[u8]) -> Vec<ReferenceLine> {
             search = prototype_end.max(instance_search);
             continue;
         };
-        let rows_start = instance + INSTANCE.len();
+        let Some(rows_start) = instance.checked_add(INSTANCE.len()) else {
+            break;
+        };
         let block_end =
             cadmpeg_core::bytes::find_from(payload, ENTITY, rows_start).unwrap_or(payload.len());
         let mut starts = Vec::new();
@@ -973,10 +842,20 @@ pub(crate) fn lines(payload: &[u8]) -> Vec<ReferenceLine> {
             {
                 starts.push(start);
             }
-            cursor = start + ROW_START.len();
+            let Some(next_cursor) = start.checked_add(ROW_START.len()) else {
+                break;
+            };
+            cursor = next_cursor;
         }
-        for (index, start) in starts.iter().copied().enumerate() {
-            let end = starts.get(index + 1).map_or(block_end, |next| next - 1);
+        let mut starts_iter = starts.iter().copied().peekable();
+        while let Some(start) = starts_iter.next() {
+            let end = match starts_iter.peek().copied() {
+                Some(next) => match next.checked_sub(1) {
+                    Some(before) => before,
+                    None => continue,
+                },
+                None => block_end,
+            };
             let end = match end.checked_sub(1) {
                 Some(before) if payload.get(before) == Some(&0xe3) => before,
                 Some(_) | None => end,
@@ -984,26 +863,20 @@ pub(crate) fn lines(payload: &[u8]) -> Vec<ReferenceLine> {
             if start >= end {
                 continue;
             }
-            let Some([first_x, first_y, first_z, last_x, last_y, last_z]) =
-                scalar_suffix::<6>(&payload[start..end], &cache)
-            else {
-                continue;
-            };
-            let (Some(first), Some(last)) = (
-                FinitePoint3::new([first_x, first_y, first_z].into()),
-                FinitePoint3::new([last_x, last_y, last_z].into()),
-            ) else {
-                continue;
-            };
-            if let Some(value) = ReferenceLine::try_new(ReferenceLineKind::Line, first, last, start)
-            {
-                result.push(value);
-            }
+            let line = scalar_suffix::<6>(&payload[start..end], &cache).and_then(
+                |[first_x, first_y, first_z, last_x, last_y, last_z]| {
+                    ReferenceLine::try_new(
+                        ReferenceLineKind::Line,
+                        FinitePoint3::new([first_x, first_y, first_z].into())?,
+                        FinitePoint3::new([last_x, last_y, last_z].into())?,
+                        start,
+                    )
+                },
+            );
+            result.push(line.ok_or(UnreadRow::Fields));
         }
         search = block_end.max(instance_search);
     }
-    result.as_mut_slice().sort_by_key(|left| left.offset);
-    result.dedup_by_key(|line| line.offset);
     result
 }
 
@@ -1035,18 +908,34 @@ fn line3d_fields(
         )?;
         Some((start, first_checked, second_checked, stored_length))
     });
-    let mut candidates = candidates;
-    let (_, first, second, stored_length) = candidates.next()?;
-    candidates.next().is_none().then_some(())?;
+    let (_, first, second, stored_length) = cadmpeg_core::decode::exactly_one(candidates)?;
     Some((first, second, stored_length))
 }
 
 struct EntityListRow<'a> {
-    /// Offset of the `0xe3` that closes the preceding reference.
-    close: usize,
+    offset: usize,
     entity_id: u32,
     type_id: u32,
     body: &'a [u8],
+}
+
+impl EntityListRow<'_> {
+    fn offset(&self) -> usize {
+        self.offset
+    }
+}
+
+/// Read every positional row of `list`, in stored order.
+fn read_entity_list<T>(
+    payload: &[u8],
+    list: &[u8],
+    read: impl Fn(&EntityListRow<'_>, &ScalarCache) -> Result<T, UnreadRow>,
+) -> Vec<Result<T, UnreadRow>> {
+    let cache = ScalarCache::from_section(payload);
+    entity_list_rows(payload, list)
+        .iter()
+        .map(|row| read(row, &cache))
+        .collect()
 }
 
 fn entity_list_rows<'a>(payload: &'a [u8], list: &[u8]) -> Vec<EntityListRow<'a>> {
@@ -1054,7 +943,9 @@ fn entity_list_rows<'a>(payload: &'a [u8], list: &[u8]) -> Vec<EntityListRow<'a>
     let mut rows = Vec::new();
     let mut search = 0;
     while let Some(prototype) = find_in(payload, list, search, payload.len()) {
-        let rows_start = prototype + list.len();
+        let Some(rows_start) = prototype.checked_add(list.len()) else {
+            break;
+        };
         let block_end =
             find_in(payload, NEXT_LIST, rows_start, payload.len()).unwrap_or(payload.len());
         let mut headers = Vec::new();
@@ -1062,24 +953,33 @@ fn entity_list_rows<'a>(payload: &'a [u8], list: &[u8]) -> Vec<EntityListRow<'a>
             if payload.get(close) != Some(&0xe3) {
                 continue;
             }
-            let Ok((entity_id, after_id)) = crate::psb::reference_id(payload, close + 1) else {
+            let Some(row_offset) = close.checked_add(1) else {
+                continue;
+            };
+            let Ok((entity_id, after_id)) = crate::psb::reference_id(payload, row_offset) else {
                 continue;
             };
             if !matching_row_id(payload, close, entity_id) {
                 continue;
             }
-            let (type_id, after_type) = crate::psb::compact_int(payload, after_id);
-            if after_type == after_id || payload.get(after_type) != Some(&0xe2) {
+            let Some((type_id, after_type)) = crate::psb::compact_int(payload, after_id) else {
+                continue;
+            };
+            if payload.get(after_type) != Some(&0xe2) {
                 continue;
             }
-            headers.push((close, entity_id, type_id, after_type + 1));
+            let Some(body_start) = after_type.checked_add(1) else {
+                continue;
+            };
+            headers.push((close, row_offset, entity_id, type_id, body_start));
         }
-        for (index, &(close, entity_id, type_id, body_start)) in headers.iter().enumerate() {
-            let body_end = headers
-                .get(index + 1)
-                .map_or(block_end, |(next_close, _, _, _)| *next_close);
+        let mut headers_iter = headers.into_iter().peekable();
+        while let Some((_, offset, entity_id, type_id, body_start)) = headers_iter.next() {
+            let body_end = headers_iter
+                .peek()
+                .map_or(block_end, |&(next_close, _, _, _, _)| next_close);
             rows.push(EntityListRow {
-                close,
+                offset,
                 entity_id,
                 type_id,
                 body: &payload[body_start..body_end],
@@ -1107,34 +1007,23 @@ fn matching_row_id(payload: &[u8], close: usize, id: u32) -> bool {
                 return false;
             }
             after == close
-                || (payload.get(after) == Some(&crate::psb::token::ENTITY_REF)
-                    && crate::psb::reference_id(payload, after + 1)
-                        .is_ok_and(|(_, reference_end)| reference_end == close))
+                || crate::psb::entity_ref(payload, after)
+                    .is_some_and(|(_, reference_end)| reference_end == close)
         })
 }
 
-pub(crate) fn line3d_lines(payload: &[u8]) -> Vec<ReferenceLine> {
-    let cache = ScalarCache::from_section(payload);
-    let mut result = Vec::new();
-    for row in entity_list_rows(payload, b"ent_list(line3d)\0") {
-        let Some((start, end, original_length)) = line3d_fields(row.body, &cache) else {
-            continue;
-        };
-        if let Some(value) = ReferenceLine::try_new(
-            ReferenceLineKind::Line3d {
-                entity_id: row.entity_id,
-                original_length,
-            },
-            start,
-            end,
-            row.close + 1,
-        ) {
-            result.push(value);
-        }
-    }
-    result.as_mut_slice().sort_by_key(|left| left.offset);
-    result.dedup_by_key(|line| line.offset);
-    result
+pub(crate) fn line3d_lines(payload: &[u8]) -> Vec<Result<ReferenceLine, UnreadRow>> {
+    read_entity_list(payload, b"ent_list(line3d)\0", |row, cache| {
+        line3d_fields(row.body, cache)
+            .and_then(|(start, end, original_length)| {
+                let kind = ReferenceLineKind::Line3d {
+                    entity_id: row.entity_id,
+                    original_length,
+                };
+                ReferenceLine::try_new(kind, start, end, row.offset())
+            })
+            .ok_or(UnreadRow::Fields)
+    })
 }
 
 fn arc_z_fields(body: &[u8], cache: &ScalarCache, entity_id: u32) -> Option<ReferenceCircle> {
@@ -1165,11 +1054,7 @@ fn arc_z_fields(body: &[u8], cache: &ScalarCache, entity_id: u32) -> Option<Refe
                 .iter()
                 .fold(0.0_f64, |norm, value| norm.hypot(*value));
             let scale = radius.max(first_distance).max(second_distance).max(1.0);
-            let normal = [
-                first_delta[1] * second_delta[2] - first_delta[2] * second_delta[1],
-                first_delta[2] * second_delta[0] - first_delta[0] * second_delta[2],
-                first_delta[0] * second_delta[1] - first_delta[1] * second_delta[0],
-            ];
+            let normal = crate::vecmath::cross(first_delta, second_delta);
             let normal_length = normal
                 .iter()
                 .fold(0.0_f64, |norm, value| norm.hypot(*value));
@@ -1221,24 +1106,16 @@ fn arc_z_fields(body: &[u8], cache: &ScalarCache, entity_id: u32) -> Option<Refe
             start,
         )
     });
-    let mut candidates = explicit.chain(diametric);
-    let circle = candidates.next()?;
-    candidates.next().is_none().then_some(circle)
+    let candidates = explicit.chain(diametric);
+    cadmpeg_core::decode::exactly_one(candidates)
 }
 
-pub(crate) fn arc_z_circles(payload: &[u8]) -> Vec<ReferenceCircle> {
-    let cache = ScalarCache::from_section(payload);
-    let mut result = Vec::new();
-    for row in entity_list_rows(payload, b"ent_list(arc_z)\0") {
-        let Some(mut circle) = arc_z_fields(row.body, &cache, row.entity_id) else {
-            continue;
-        };
-        circle.offset = row.close + 1;
-        result.push(circle);
-    }
-    result.as_mut_slice().sort_by_key(|left| left.offset);
-    result.dedup_by_key(|circle| circle.offset);
-    result
+pub(crate) fn arc_z_circles(payload: &[u8]) -> Vec<Result<ReferenceCircle, UnreadRow>> {
+    read_entity_list(payload, b"ent_list(arc_z)\0", |row, cache| {
+        let mut circle = arc_z_fields(row.body, cache, row.entity_id).ok_or(UnreadRow::Fields)?;
+        circle.offset = row.offset();
+        Ok(circle)
+    })
 }
 
 #[cfg(test)]

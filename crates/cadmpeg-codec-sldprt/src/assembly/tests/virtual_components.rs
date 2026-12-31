@@ -279,6 +279,40 @@ fn a_placed_virtual_document_with_an_unread_partition_chooses_no_active_partitio
 }
 
 #[test]
+fn a_body_of_a_placed_virtual_document_that_is_not_transferred_is_counted() {
+    use crate::test_support::container::{make_block, outer_header};
+    use cadmpeg_ir::codec::Codec as _;
+    let mut part = outer_header();
+    part.extend(make_block(
+        0x20,
+        "Contents/Config-0-Partition",
+        &crate::test_support::parasolid::sequence::body_without_a_stored_surface(),
+    ));
+    let mut source = outer_header();
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/COMPINSTANCETREE",
+        virtual_tree().as_bytes(),
+    ));
+    source.extend(make_block(0x42, "VirtualComp/Box-sldprt", &part));
+    let decoded = crate::SldprtCodec
+        .decode(
+            &mut std::io::Cursor::new(source),
+            &cadmpeg_ir::codec::DecodeOptions::default(),
+        )
+        .expect("decode");
+    assert_eq!(virtual_box_bodies(&decoded), 0);
+    let code = SldprtLossCode::GeometryBodiesNotTransferred.kind();
+    let counted = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .collect::<Vec<_>>();
+    assert_eq!(counted.len(), 1, "{:#?}", decoded.report().losses);
+}
+
+#[test]
 fn a_virtual_component_section_without_a_body_is_reported() {
     let sections =
         std::collections::BTreeMap::from([("box-sldprt".to_string(), Some("block@7".to_string()))]);

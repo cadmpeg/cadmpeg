@@ -2,6 +2,7 @@
 use super::*;
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_histories::ScopeHistories;
 use crate::history::face_operand_history::{
     bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition,
 };
@@ -253,7 +254,7 @@ fn run_steps(
             operands: std::slice::from_mut(&mut operand),
             own_names: &mut own_names,
             histories: &histories,
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             linear_tolerance: LINEAR_TOLERANCE,
             angular_tolerance: ANGULAR_TOLERANCE,
         },
@@ -318,7 +319,7 @@ fn a_target_offset_runs_along_the_outward_normal_of_its_face() {
             assert_eq!(
                 select_target(
                     &BTreeSet::from([10]),
-                    &before,
+                    (&before, &FacePlanes::new(&before)),
                     &[&cap_plane],
                     None,
                     Vector3::new(0.0, 0.0, up),
@@ -464,7 +465,7 @@ fn a_target_cap_from_an_earlier_link_of_the_state_chain_selects_the_recipe_face(
             operands: std::slice::from_mut(&mut operand),
             own_names: &mut Vec::new(),
             histories: &[history],
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             linear_tolerance: LINEAR_TOLERANCE,
             angular_tolerance: ANGULAR_TOLERANCE,
         },
@@ -482,4 +483,26 @@ fn plane_of(topology: &mut AsmHistoricalTopology, face: i64) -> &mut AsmHistoric
         .iter_mut()
         .find(|plane| plane.surface == face + 10000)
         .unwrap()
+}
+
+#[test]
+fn share_plane_rejects_planes_tilted_beyond_angular_tolerance() {
+    let angle = 1.0e-5_f64;
+    let mut topology = AsmHistoricalTopology::default();
+    for (face, normal) in [
+        (1, Vector3::new(0.0, 0.0, 1.0)),
+        (2, Vector3::new(angle.sin(), 0.0, angle.cos())),
+    ] {
+        topology.faces.push(face);
+        topology.face_surfaces.push(AsmHistoricalCarrierBinding {
+            entity: face,
+            carrier: face + 100,
+        });
+        topology.surface_planes.push(AsmHistoricalPlane {
+            surface: face + 100,
+            origin: Point3::new(0.0, 0.0, 0.0),
+            normal,
+        });
+    }
+    assert!(!share_plane(&[1, 2], &topology, (1.0e-8, 1.0e-10)));
 }

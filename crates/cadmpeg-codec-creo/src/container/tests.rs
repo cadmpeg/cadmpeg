@@ -86,7 +86,44 @@ fn duplicate_two_chart_rows_are_recorded_as_ambiguous() {
     let scan = crate::decode::with_service_context(|ctx| {
         super::two_chart_pcurves_with_modes(
             ctx,
-            &super::curve_sections(&sections, &BTreeSet::from([10, 11])),
+            &super::curve_sections(
+                &sections,
+                &BTreeSet::from([10, 11]),
+                crate::loss::CreoLossCode::VisibGeomCurveUntransferred,
+                &mut Vec::new(),
+            ),
+            &mut Vec::new(),
+        )
+    })
+    .expect("scan rows");
+    assert!(scan.samples.is_empty());
+    assert_eq!(scan.ambiguous_ids, BTreeSet::from([7]));
+}
+
+#[test]
+fn same_section_duplicate_two_chart_rows_are_recorded_as_ambiguous() {
+    use std::collections::BTreeSet;
+
+    let mut payload = b"topol_ref_data\0".to_vec();
+    let row = [
+        7, 0, 4, 1, 0xf6, 0xfc, 3, 0x0f, 0xe4, 0x0d, 0x18, 0xe4, 0x0f, 0x18, 0x0d, 0x0d, 0x18,
+        0xe4, 0x0f, 10, 11, 8, 9, 0, 0, 0xe3, 0xe1, 0xe3,
+    ];
+    payload.extend_from_slice(&row);
+    payload.extend_from_slice(&row);
+    let sections = [
+        super::Section::scan("body".to_string(), 0, payload.len(), None, &payload)
+            .expect("single section"),
+    ];
+    let scan = crate::decode::with_service_context(|ctx| {
+        super::two_chart_pcurves_with_modes(
+            ctx,
+            &super::curve_sections(
+                &sections,
+                &BTreeSet::from([10, 11]),
+                crate::loss::CreoLossCode::VisibGeomCurveUntransferred,
+                &mut Vec::new(),
+            ),
             &mut Vec::new(),
         )
     })
@@ -115,5 +152,27 @@ fn duplicate_primitive_section_namespace_is_refused() {
     };
 }
 
+mod datum_admission;
 mod parent_features;
 mod unit_selection;
+
+#[test]
+fn a_scan_ends_a_feature_row_at_the_row_of_an_unlisted_sketch() {
+    // Extrusion 42 is listed. No other record names sketch 41.
+    let scan = super::scan_bytes_ok(crate::test_support::build_prt(
+        "c",
+        &[
+            (
+                "AllFeatur",
+                b"\x2a\xeb\x04\xe3\xf6\x83\x95\xe1\x01\xe3\x29\xeb\x04\xe3\xf6\x83\xb5\xe1\x01\xe3"
+                    .to_vec(),
+            ),
+            ("MdlStatus", b"Protrusion id 42\0".to_vec()),
+        ],
+    ));
+    let [row] = scan.features.rows.as_slice() else {
+        panic!("one feature row: {:?}", scan.features.rows);
+    };
+    assert_eq!(row.feature_id, 42);
+    assert_eq!(*row.body, *b"\xeb\x04\xe3\xf6\x83\x95\xe1\x01\xe3");
+}

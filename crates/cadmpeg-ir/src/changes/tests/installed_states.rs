@@ -36,7 +36,7 @@ fn retiring_a_body_keeps_the_records_that_another_body_reaches() {
         .retire_bodies(&BTreeSet::from([id("body", 1)]))
         .unwrap();
 
-    assert_eq!(document.geometry, crate::document::Topology::default());
+    assert_eq!(document.geometry, crate::brep::Topology::default());
     assert!(document.design.names.entries().is_empty());
     assert!(document.model.product_definitions[0].bodies.is_empty());
 }

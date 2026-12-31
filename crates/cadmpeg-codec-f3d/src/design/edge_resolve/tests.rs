@@ -11,6 +11,8 @@ use super::resolved_edge_operand;
 use super::surface_patch_grouped_recipe_edges;
 use super::treatment_edges;
 use super::SurfacePatchRecipeEdges;
+use crate::design::scope_histories::ScopeHistories;
+use crate::design::scope_members::Operands;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -18,7 +20,6 @@ use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOpera
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::ids::EdgeId;
-use std::collections::HashMap;
 
 fn identity(record_index: u32, candidates: &[(i64, f64)]) -> DesignEdgeIdentityOperand {
     json::from_value(cadmpeg_core::json!({
@@ -136,7 +137,10 @@ fn a_group_takes_the_edges_that_its_records_show() {
             parameters: &[],
             boundaries: &[],
         },
-        (&[], &HashMap::new()),
+        (
+            &[],
+            &crate::design::scope_histories::HistoryDraft::default(),
+        ),
         &mut Vec::new(),
     )
     .into_groups();
@@ -146,7 +150,7 @@ fn a_group_takes_the_edges_that_its_records_show() {
         &super::group_edges::BindInputs {
             scopes: &scopes,
             histories: &[],
-            scope_histories: &std::collections::HashMap::default(),
+            scope_histories: &ScopeHistories::default(),
             selected: &resolved,
             operands: &[],
             identities: &identities,
@@ -180,8 +184,8 @@ fn only_edge_treatments_use_single_member_transition_chains() {
         super::edge_group(
             &group,
             std::slice::from_ref(&group),
-            &[],
-            &[generic_identity],
+            &Operands::of(&[]),
+            &Operands::of(&[generic_identity]),
             Some(7),
         ),
         GroupEdges::Unread
@@ -399,9 +403,9 @@ fn treatment_corner_context_admits_only_edge_endpoints_and_collapses_recipe_repe
                 &selection_group,
                 crate::design::edge_resolve::EdgeTreatmentInputs {
                     groups: std::slice::from_ref(&selection_group),
-                    operands: &edges,
-                    identity_operands: &[],
-                    vertex_operands: &corners,
+                    operands: &Operands::of(&edges),
+                    identity_operands: &Operands::of(&[]),
+                    vertex_operands: &Operands::of(&corners),
                     histories: std::slice::from_ref(&history),
                     previous_state_id: Some(7),
                     treatment_radius: None,
@@ -419,9 +423,9 @@ fn treatment_corner_context_admits_only_edge_endpoints_and_collapses_recipe_repe
             &selection_group,
             crate::design::edge_resolve::EdgeTreatmentInputs {
                 groups: std::slice::from_ref(&selection_group),
-                operands: &[first_edge, repeated_edge],
-                identity_operands: &[],
-                vertex_operands: &invalid_corners,
+                operands: &Operands::of(&[first_edge, repeated_edge]),
+                identity_operands: &Operands::of(&[]),
+                vertex_operands: &Operands::of(&invalid_corners),
                 histories: std::slice::from_ref(&history),
                 previous_state_id: Some(7),
                 treatment_radius: None,
@@ -499,8 +503,8 @@ fn grouped_surface_patch_recipe_projects_historical_edges() {
     let selection = super::surface_patch_edges(
         &group,
         std::slice::from_ref(&group),
-        &[first, second],
-        &[],
+        &Operands::of(&[first, second]),
+        &Operands::of(&[]),
         &[],
         Some(7),
     );
@@ -526,8 +530,8 @@ fn contradictory_surface_patch_references_suppress_generic_resolution() {
         super::surface_patch_edges(
             &group,
             std::slice::from_ref(&group),
-            std::slice::from_ref(&operand),
-            &[],
+            &Operands::of(std::slice::from_ref(&operand)),
+            &Operands::of(&[]),
             &[],
             Some(7),
         ),
@@ -789,8 +793,8 @@ fn edge_flange_uses_one_updated_edge_without_recipe_context() {
     let selection = super::edge_flange_edges(
         &group,
         std::slice::from_ref(&group),
-        &[operand],
-        &[],
+        &Operands::of(&[operand]),
+        &Operands::of(&[]),
         Some(7),
         &mut losses,
     );
@@ -815,8 +819,8 @@ fn edge_flange_does_not_choose_an_ambiguous_updated_boundary() {
         super::edge_flange_edges(
             &group,
             std::slice::from_ref(&group),
-            &[operand],
-            &[],
+            &Operands::of(&[operand]),
+            &Operands::of(&[]),
             Some(7),
             &mut Vec::new(),
         ),
@@ -968,8 +972,8 @@ fn compact_edge_treatment_group_selects_exact_deleted_edge_cardinality() {
         super::edge_group(
             &selection_group,
             std::slice::from_ref(&selection_group),
-            &[],
-            &[first.clone(), second.clone()],
+            &Operands::of(&[]),
+            &Operands::of(&[first.clone(), second.clone()]),
             Some(7),
         ),
         GroupEdges::Unread

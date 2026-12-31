@@ -37,6 +37,8 @@ use parameters::{Bound, Sheet};
 pub(super) struct Written {
     /// The `PartDesign::Body` object names, in creation order.
     pub(super) bodies: Vec<String>,
+    /// The last solid feature of each body, whose shape the body shows.
+    pub(super) tips: Vec<String>,
     /// The spreadsheet object name, when the sheet has cells.
     pub(super) sheet: Option<String>,
     /// Ids of the design records that the history holds.
@@ -461,6 +463,9 @@ impl Out<'_> {
             )?;
         }
         Ok(Written {
+            tips: (bodies.iter())
+                .filter_map(|(_, _, tip)| tip.clone())
+                .collect(),
             bodies: bodies.into_iter().map(|(name, _, _)| name).collect(),
             sheet,
             held: self.held,

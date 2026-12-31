@@ -2315,6 +2315,10 @@
         "root": {
           "description": "The root: a body in the tree, or an occurrence or a definition that\nholds the tree.",
           "$ref": "#/$defs/PhysicsTargetInstanceTarget"
+        },
+        "joint": {
+          "description": "The joint that holds the root to the world as a joint of the tree;\n`None` where the source states the root alone.",
+          "$ref": "#/$defs/FeatureId"
         }
       },
       "additionalProperties": false,
@@ -4819,6 +4823,153 @@
       },
       "additionalProperties": false
     },
+    "CableRoute": {
+      "description": "A cable, wire, or hose led through points of placed parts. It follows the\nparts as they move.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The route's identity.",
+          "$ref": "#/$defs/CableRouteId"
+        },
+        "scope": {
+          "description": "The product definition whose scope holds the route.",
+          "$ref": "#/$defs/ProductDefinitionId"
+        },
+        "name": {
+          "description": "The route's name.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "section": {
+          "description": "The cable's cross-section.",
+          "$ref": "#/$defs/CableSection"
+        },
+        "anchors": {
+          "description": "The points the cable passes, from its first end to its last.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RouteAnchor"
+          }
+        },
+        "span_lengths": {
+          "description": "The cable's length between each two consecutive anchors. Empty where\nthe route is a path and holds no length.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PositiveLength"
+          }
+        },
+        "installed": {
+          "description": "The shape the user accepted for the placement the parts then had.",
+          "$ref": "#/$defs/InstalledCable"
+        },
+        "native_options": {
+          "description": "Source options whose effect is not established.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        },
+        "source_settings": {
+          "description": "Source options that select how the source computes or shows the\nresult.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        },
+        "native_ref": {
+          "description": "The source's own reference to the record.",
+          "$ref": "#/$defs/Identity"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "scope",
+        "anchors",
+        "span_lengths",
+        "native_options",
+        "source_settings"
+      ]
+    },
+    "CableRouteId": {
+      "description": "Identifies a cable route.",
+      "$ref": "#/$defs/Identity"
+    },
+    "CableSection": {
+      "description": "The cross-section of a cable.",
+      "oneOf": [
+        {
+          "description": "A round cable.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "round"
+            },
+            "diameter": {
+              "description": "The outside diameter.",
+              "$ref": "#/$defs/PositiveLength"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "diameter"
+          ]
+        },
+        {
+          "description": "A flat cable, which bends over its face.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ribbon"
+            },
+            "width": {
+              "description": "The width across the face.",
+              "$ref": "#/$defs/PositiveLength"
+            },
+            "thickness": {
+              "description": "The thickness through the face.",
+              "$ref": "#/$defs/PositiveLength"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "width",
+            "thickness"
+          ]
+        }
+      ]
+    },
+    "CableSpan": {
+      "description": "The centreline of one span of a cable.",
+      "type": "object",
+      "properties": {
+        "length": {
+          "description": "The span's length.",
+          "$ref": "#/$defs/PositiveLength"
+        },
+        "points": {
+          "description": "The points of the centreline.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FinitePoint3"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "length",
+        "points"
+      ]
+    },
     "CacheContract_CacheFirstCurveForm": {
       "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
       "oneOf": [
@@ -5049,6 +5200,111 @@
         "extension"
       ]
     },
+    "Cam": {
+      "description": "A cam and its follower.",
+      "type": "object",
+      "properties": {
+        "profile": {
+          "description": "The closed profile of the cam. `None` where the source keeps only\n`lift`.",
+          "$ref": "#/$defs/OrderedSelection"
+        },
+        "follower": {
+          "description": "What touches the profile.",
+          "$ref": "#/$defs/CamFollower"
+        },
+        "axis": {
+          "description": "The coordinate of the second joint that the cam moves.",
+          "$ref": "#/$defs/DriveAxis"
+        },
+        "tip": {
+          "description": "The follower's tip or roller centre, where the follower swings about\nits joint's axis.",
+          "$ref": "#/$defs/JointConnector"
+        },
+        "reversed": {
+          "description": "Whether the follower comes to the cam from the opposite side of its\nline, or swings to it the other way.",
+          "type": "boolean"
+        },
+        "lift": {
+          "description": "The second joint's coordinate at equal steps of one turn of the\nfirst joint, from its zero, in radians or millimetres: a cache of\nthe profile. Empty where the source stores none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FiniteReal"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "follower",
+        "axis",
+        "reversed",
+        "lift"
+      ]
+    },
+    "CamFollower": {
+      "description": "What touches the profile of a cam.",
+      "oneOf": [
+        {
+          "description": "A point.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "knife"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A roller.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "roller"
+            },
+            "radius": {
+              "description": "The roller's radius.",
+              "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "A flat face square to the follower's line.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "flat"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A follower that the source does not state.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unread"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "CanonicalAngleUnit": {
       "description": "The unit of angle in a document.",
       "oneOf": [
@@ -5116,6 +5372,367 @@
         "angle",
         "mass",
         "time"
+      ]
+    },
+    "CellBoundary": {
+      "description": "What becomes of a cell that an edge crosses.",
+      "oneOf": [
+        {
+          "description": "It is left out.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "whole"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The edge moves to the nearest line of the lattice and cuts the cell\nalong a chord.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "snapped"
+            },
+            "inset": {
+              "description": "How many lines of the lattice further inward the edge moves.",
+              "$ref": "#/$defs/Dimension_FiniteReal_ParameterId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The edge as drawn trims it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "trimmed"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "CellField": {
+      "description": "A field of repeated cells, cut into or raised on bodies inside closed\nprofiles of a sketch.",
+      "type": "object",
+      "properties": {
+        "region": {
+          "description": "The profiles. An outer loop bounds the field, and a loop inside it\nkeeps cells out.",
+          "$ref": "#/$defs/OrderedSelection"
+        },
+        "cells": {
+          "description": "The cells and how they are laid out.",
+          "$ref": "#/$defs/CellShape"
+        },
+        "web": {
+          "description": "The wall between neighbouring cells.",
+          "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+        },
+        "angle": {
+          "description": "The rotation of the lattice in the sketch's plane.",
+          "$ref": "#/$defs/Dimension_Angle_ParameterId"
+        },
+        "anchor": {
+          "description": "A point where a cell has its centre. `None` where the source uses\nthe sketch's origin.",
+          "$ref": "#/$defs/PointConstruction"
+        },
+        "boundary": {
+          "description": "What becomes of a cell that the field's edge crosses.",
+          "$ref": "#/$defs/CellBoundary"
+        },
+        "keep_out_boundary": {
+          "description": "What becomes of a cell that the edge of a keep-out crosses. `None`\nwhere it is as `boundary`.",
+          "$ref": "#/$defs/CellBoundary"
+        },
+        "margin": {
+          "description": "The least distance from a whole cell to an edge.",
+          "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+        },
+        "form": {
+          "description": "Whether the cells are cut or raised.",
+          "$ref": "#/$defs/CellForm"
+        },
+        "extent": {
+          "description": "How far the cells go from the sketch's plane.",
+          "$ref": "#/$defs/LengthSpan"
+        },
+        "targets": {
+          "description": "The bodies.",
+          "$ref": "#/$defs/Targets"
+        },
+        "native_options": {
+          "description": "Source options whose effect is not established.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        },
+        "source_settings": {
+          "description": "Source options that select how the source computes or shows the\nresult.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "region",
+        "cells",
+        "native_options",
+        "source_settings"
+      ]
+    },
+    "CellForm": {
+      "description": "Whether cells are cut or raised.",
+      "oneOf": [
+        {
+          "description": "The cells are cut from the bodies.",
+          "type": "string",
+          "const": "cut"
+        },
+        {
+          "description": "The cells are material joined to the bodies.",
+          "type": "string",
+          "const": "raised"
+        }
+      ]
+    },
+    "CellLattice": {
+      "description": "A lattice of cell centres.",
+      "oneOf": [
+        {
+          "description": "Rows offset by half a pitch.",
+          "type": "string",
+          "const": "hexagonal"
+        },
+        {
+          "description": "A square lattice.",
+          "type": "string",
+          "const": "square"
+        }
+      ]
+    },
+    "CellShape": {
+      "description": "The cells of a field.",
+      "oneOf": [
+        {
+          "description": "Regular hexagons.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "hexagon"
+            },
+            "size": {
+              "description": "The diameter of the inscribed circle.",
+              "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Squares.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "square"
+            },
+            "size": {
+              "description": "The side.",
+              "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Equilateral triangles that point up and down in turn.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "triangle"
+            },
+            "size": {
+              "description": "The diameter of the inscribed circle.",
+              "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Circles.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "circle"
+            },
+            "size": {
+              "description": "The diameter.",
+              "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+            },
+            "lattice": {
+              "description": "The lattice of the centres.",
+              "$ref": "#/$defs/CellLattice"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Regular polygons.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "polygon"
+            },
+            "size": {
+              "description": "The diameter of the inscribed circle.",
+              "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+            },
+            "sides": {
+              "description": "The number of sides.",
+              "$ref": "#/$defs/Dimension_Count_ParameterId"
+            },
+            "lattice": {
+              "description": "The lattice of the centres.",
+              "$ref": "#/$defs/CellLattice"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The Voronoi cells of a hexagonal lattice whose centres are each moved\nby a pseudo-random offset.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "voronoi"
+            },
+            "size": {
+              "description": "The diameter of the inscribed circle of the regular cell.",
+              "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+            },
+            "seed": {
+              "description": "The seed of the offsets.",
+              "$ref": "#/$defs/Dimension_FiniteReal_ParameterId"
+            },
+            "irregularity": {
+              "description": "The offset as a part of the greatest one.",
+              "$ref": "#/$defs/Dimension_Fraction_ParameterId"
+            },
+            "corner_radius": {
+              "description": "The radius of the cells' corners.",
+              "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "A closed profile repeated in rows.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "profile"
+            },
+            "profile": {
+              "description": "The profile of one cell.",
+              "$ref": "#/$defs/OrderedSelection"
+            },
+            "origin": {
+              "description": "The cell's origin in the coordinates of its sketch. `None` where\nit is the centroid.",
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Dimension_Length_ParameterId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "pitch": {
+              "description": "The distance between origins along a row, and between rows.",
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "stagger": {
+              "description": "The shift of each row along itself, as a part of the first pitch.",
+              "$ref": "#/$defs/Dimension_FiniteReal_ParameterId"
+            },
+            "angle": {
+              "description": "The turn of each cell about its origin.",
+              "$ref": "#/$defs/Dimension_Angle_ParameterId"
+            },
+            "alternate_mirrored": {
+              "description": "Whether every other cell is mirrored.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "profile",
+            "origin",
+            "pitch",
+            "alternate_mirrored"
+          ]
+        }
       ]
     },
     "CenterSource": {
@@ -7085,6 +7702,41 @@
         "curve"
       ]
     },
+    "Comparison": {
+      "description": "A comparison of a parameter on the left with a value on the right.",
+      "oneOf": [
+        {
+          "description": "Equal, within the source's own tolerance.",
+          "type": "string",
+          "const": "equal"
+        },
+        {
+          "description": "Not equal, within the source's own tolerance.",
+          "type": "string",
+          "const": "not_equal"
+        },
+        {
+          "description": "Less.",
+          "type": "string",
+          "const": "less"
+        },
+        {
+          "description": "Less or equal.",
+          "type": "string",
+          "const": "less_equal"
+        },
+        {
+          "description": "Greater.",
+          "type": "string",
+          "const": "greater"
+        },
+        {
+          "description": "Greater or equal.",
+          "type": "string",
+          "const": "greater_equal"
+        }
+      ]
+    },
     "Compensation": {
       "description": "The side of the drive contour that the finishing pass runs on, seen along\nthe travel.",
       "oneOf": [
@@ -7752,6 +8404,27 @@
       "description": "Identifies a neutral design configuration.",
       "$ref": "#/$defs/Identity"
     },
+    "ConfigurationKey": {
+      "description": "A configuration put in force from one step on.",
+      "type": "object",
+      "properties": {
+        "step": {
+          "description": "The step.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "configuration": {
+          "description": "The configuration.",
+          "$ref": "#/$defs/ConfigurationRef"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "step",
+        "configuration"
+      ]
+    },
     "ConfigurationRef": {
       "description": "A configuration, of this document or by the source's name for it.",
       "oneOf": [
@@ -7792,6 +8465,85 @@
           "additionalProperties": false
         }
       ]
+    },
+    "ConfigurationRule": {
+      "description": "One conditional rule.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The rule's name.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "active": {
+          "description": "Whether the source applies the rule.",
+          "type": "boolean"
+        },
+        "enforcement": {
+          "description": "When a restriction is checked.",
+          "$ref": "#/$defs/RuleEnforcement"
+        },
+        "condition": {
+          "description": "When the rule has its effect.",
+          "$ref": "#/$defs/RuleCondition"
+        },
+        "effect": {
+          "description": "The effect.",
+          "$ref": "#/$defs/RuleEffect"
+        },
+        "native_options": {
+          "description": "Source options whose effect is not established.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "active",
+        "enforcement",
+        "condition",
+        "effect",
+        "native_options"
+      ]
+    },
+    "ConfigurationRules": {
+      "description": "The conditional rules of a scope. Where a configuration is put in force,\nits rules apply in order after its own values.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The identity of the list.",
+          "$ref": "#/$defs/ConfigurationRulesId"
+        },
+        "scope": {
+          "description": "The product definition whose scope holds the rules.",
+          "$ref": "#/$defs/ProductDefinitionId"
+        },
+        "rules": {
+          "description": "The rules, in the order they apply.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConfigurationRule"
+          }
+        },
+        "native_ref": {
+          "description": "The source's own reference to the record.",
+          "$ref": "#/$defs/Identity"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "scope",
+        "rules"
+      ]
+    },
+    "ConfigurationRulesId": {
+      "description": "Identifies the configuration rules of a scope.",
+      "$ref": "#/$defs/Identity"
     },
     "ConicShape": {
       "description": "How a conic fillet section is sized.",
@@ -7995,6 +8747,129 @@
         }
       },
       "additionalProperties": false
+    },
+    "ContactMembers": {
+      "description": "The parts of a contact set.",
+      "oneOf": [
+        {
+          "description": "Every part of the scope's definition.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "all"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The picked parts and bodies.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "selected"
+            },
+            "at": {
+              "description": "The state the picks resolve in.",
+              "$ref": "#/$defs/Anchor"
+            },
+            "picks": {
+              "description": "The picks, or the rule that gives them.",
+              "$ref": "#/$defs/UnorderedPicks"
+            },
+            "native": {
+              "description": "The source's group-level selection record, where it has one.",
+              "$ref": "#/$defs/NativeSelections"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "at",
+            "picks"
+          ]
+        }
+      ]
+    },
+    "ContactPurpose": {
+      "description": "What a contact set means.",
+      "oneOf": [
+        {
+          "description": "The parts stop one another where they touch as joints move.",
+          "type": "string",
+          "const": "stop"
+        },
+        {
+          "description": "The parts touch or overlap by design, so an interference check does\nnot report them.",
+          "type": "string",
+          "const": "intended"
+        }
+      ]
+    },
+    "ContactSet": {
+      "description": "Parts whose contact the source treats apart from that of all others.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The contact set's identity.",
+          "$ref": "#/$defs/ContactSetId"
+        },
+        "scope": {
+          "description": "The product definition whose scope holds the contact set.",
+          "$ref": "#/$defs/ProductDefinitionId"
+        },
+        "name": {
+          "description": "The contact set's name.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "purpose": {
+          "description": "What the contact means.",
+          "$ref": "#/$defs/ContactPurpose"
+        },
+        "members": {
+          "description": "The parts.",
+          "$ref": "#/$defs/ContactMembers"
+        },
+        "active": {
+          "description": "Whether the source applies the set.",
+          "type": "boolean"
+        },
+        "reason": {
+          "description": "Why the parts are in contact, in the user's words.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "native_options": {
+          "description": "Source options whose effect is not established.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        },
+        "native_ref": {
+          "description": "The source's own reference to the record.",
+          "$ref": "#/$defs/Identity"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "scope",
+        "purpose",
+        "members",
+        "active",
+        "native_options"
+      ]
+    },
+    "ContactSetId": {
+      "description": "Identifies a contact set.",
+      "$ref": "#/$defs/Identity"
     },
     "Container": {
       "description": "A container of features: an ordered history that builds one cumulative\nstate, or an unordered set whose members each have their own result.",
@@ -9074,6 +9949,66 @@
         "connectors"
       ]
     },
+    "CountSubject": {
+      "description": "The subject of a declared control count.",
+      "oneOf": [
+        {
+          "description": "Direct occurrences owned by an assembly definition.",
+          "type": "string",
+          "const": "children"
+        },
+        {
+          "description": "Presentation annotations of a part or document.",
+          "type": "string",
+          "const": "annotations"
+        },
+        {
+          "description": "Semantic location dimensions.",
+          "type": "string",
+          "const": "dimensional_locations"
+        },
+        {
+          "description": "Semantic size dimensions.",
+          "type": "string",
+          "const": "dimensional_sizes"
+        },
+        {
+          "description": "Semantic geometric tolerance records, including composite segments.",
+          "type": "string",
+          "const": "geometric_tolerances"
+        },
+        {
+          "description": "Distinct composite tolerance upper segments with lower segments.",
+          "type": "string",
+          "const": "composite_tolerances"
+        },
+        {
+          "description": "Distinct datums established by datum features only (excluding datums\nestablished solely by datum targets).",
+          "type": "string",
+          "const": "datums"
+        },
+        {
+          "description": "Semantic datum target records.",
+          "type": "string",
+          "const": "datum_targets"
+        },
+        {
+          "description": "Saved views.",
+          "type": "string",
+          "const": "views"
+        },
+        {
+          "description": "User-defined attributes.",
+          "type": "string",
+          "const": "attributes"
+        },
+        {
+          "description": "Plies of a composite layup.",
+          "type": "string",
+          "const": "plies"
+        }
+      ]
+    },
     "Coupling": {
       "description": "A coupling of the rotations or translations of two members.",
       "oneOf": [
@@ -9211,6 +10146,67 @@
                 }
               },
               "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The second joint's coordinate is `ratio` times the first's, plus\n`offset`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "linear"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "axes": {
+                  "description": "The coordinate of each joint that the relation couples.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/DriveAxis"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "ratio": {
+                  "description": "The change of the second coordinate per unit of the first, in\nradians or millimetres.",
+                  "$ref": "#/$defs/FiniteReal"
+                },
+                "offset": {
+                  "description": "The second coordinate where the first is zero, in radians or\nmillimetres.",
+                  "$ref": "#/$defs/FiniteReal"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "axes",
+                "ratio",
+                "offset"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A cam that turns with the first joint and a follower that moves with\nthe second, held in contact.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "cam"
+            },
+            "value": {
+              "$ref": "#/$defs/Cam"
             }
           },
           "required": [
@@ -11793,6 +12789,32 @@
             "kind",
             "value"
           ]
+        },
+        {
+          "description": "An exact nonnegative whole count of the named subject.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "count"
+            },
+            "subject": {
+              "description": "The counted subject.",
+              "$ref": "#/$defs/CountSubject"
+            },
+            "value": {
+              "description": "The stated count.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "subject",
+            "value"
+          ]
         }
       ]
     },
@@ -11838,6 +12860,25 @@
           "required": [
             "kind",
             "bodies"
+          ]
+        },
+        {
+          "description": "One placed occurrence, in the coordinates of the root definition\nchain that places it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "occurrence"
+            },
+            "occurrence": {
+              "description": "The occurrence.",
+              "$ref": "#/$defs/OccurrenceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "occurrence"
           ]
         },
         {
@@ -13431,6 +14472,48 @@
             "$ref": "#/$defs/Evaluation"
           }
         },
+        "welds": {
+          "description": "The welds of the scopes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Weld"
+          }
+        },
+        "cable_routes": {
+          "description": "The cable routes of the scopes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CableRoute"
+          }
+        },
+        "motion_studies": {
+          "description": "The motion studies of the scopes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MotionStudy"
+          }
+        },
+        "motion_traces": {
+          "description": "The curves that points trace under a motion.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MotionTrace"
+          }
+        },
+        "contact_sets": {
+          "description": "The contact sets of the scopes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContactSet"
+          }
+        },
+        "configuration_rules": {
+          "description": "The conditional configuration rules, one list per scope that has rules.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConfigurationRules"
+          }
+        },
         "names": {
           "description": "The names of the entities of the current geometry.",
           "$ref": "#/$defs/NameTable"
@@ -13455,6 +14538,12 @@
         "arrangements",
         "publications",
         "evaluations",
+        "welds",
+        "cable_routes",
+        "motion_studies",
+        "motion_traces",
+        "contact_sets",
+        "configuration_rules",
         "names"
       ]
     },
@@ -16783,6 +17872,84 @@
         "edge"
       ]
     },
+    "ElasticModel": {
+      "description": "The constants of linear elasticity.",
+      "oneOf": [
+        {
+          "description": "The same in every direction.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "isotropic"
+            },
+            "young_modulus": {
+              "description": "Young's modulus in pascals.",
+              "$ref": "#/$defs/PositiveReal"
+            },
+            "poisson_ratio": {
+              "description": "Poisson's ratio.",
+              "$ref": "#/$defs/FiniteReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "young_modulus",
+            "poisson_ratio"
+          ]
+        },
+        {
+          "description": "Symmetric about three axes.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "orthotropic"
+            },
+            "axes": {
+              "description": "The axes.",
+              "$ref": "#/$defs/MaterialAxes"
+            },
+            "young_moduli": {
+              "description": "Young's moduli E1, E2, and E3 in pascals.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PositiveReal"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "shear_moduli": {
+              "description": "Shear moduli G12, G23, and G31 in pascals.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PositiveReal"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "poisson_ratios": {
+              "description": "Poisson's ratios ν12, ν23, and ν31.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FiniteReal"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "axes",
+            "young_moduli",
+            "shear_moduli",
+            "poisson_ratios"
+          ]
+        }
+      ]
+    },
     "Emboss": {
       "description": "Raises or sinks a profile, often text, by a depth, or imprints it.",
       "type": "object",
@@ -19197,6 +20364,60 @@
           "additionalProperties": false
         },
         {
+          "description": "A field of repeated cells (§6.4).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "cell_field"
+            },
+            "value": {
+              "$ref": "#/$defs/CellField"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A living hinge (§6.4).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "living_hinge"
+            },
+            "value": {
+              "$ref": "#/$defs/LivingHinge"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A joint of plates (§6.4).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "plate_joint"
+            },
+            "value": {
+              "$ref": "#/$defs/PlateJoint"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "A move of faces (§6.5).",
           "type": "object",
           "properties": {
@@ -19721,6 +20942,10 @@
                 "marker": {
                   "description": "The known effect of a non-modeling timeline item, if established.",
                   "$ref": "#/$defs/TimelineMarker"
+                },
+                "geometry": {
+                  "description": "What the source states about the feature's geometry, including\nbodies, faces, edges, and sketches. An absent field means unknown.",
+                  "$ref": "#/$defs/NativeGeometry"
                 },
                 "native_options": {
                   "description": "Options whose meaning is not established.",
@@ -22604,6 +23829,211 @@
       "description": "Format-local name of a dialect grammar, for example `sch-sw-33103`.\n\nThe namespace is the owning [`DialectMatch`]'s, so a grammar cannot name a\nforeign format by construction. The name holds the character class a\n[`DialectId`] admits after its separator, which excludes the separator\nitself: a full id has no spelling as a grammar name.\n\nSerializes and deserializes as the plain string. `try_from` is the mint, so\nno read path reaches the field without the check. serde refuses\n`transparent` beside `try_from`; a newtype struct writes its inner string\nwith no wrapper of its own, which is the same wire form.",
       "type": "string"
     },
+    "GrooveShape": {
+      "description": "The preparation of a groove weld.",
+      "oneOf": [
+        {
+          "description": "Square edges.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "square"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A single V.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "v"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A single bevel.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "bevel"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A single U.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "u"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A single J.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "j"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A single V with a broad root face.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "y"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A single bevel with a broad root face.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "half_y"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A double V, an X.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "double_v"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A double bevel, a K.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "double_bevel"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A double U.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "double_u"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A double J.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "double_j"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A round against a flat face.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "flare_bevel"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Two rounds side by side.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "flare_v"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A source shape whose meaning is not established.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "value": {
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "GroupKind": {
       "description": "The kind of a group.",
       "oneOf": [
@@ -22746,6 +24176,41 @@
           "description": "Turns opposite to the right-hand rule.",
           "type": "string",
           "const": "left"
+        }
+      ]
+    },
+    "HardnessScale": {
+      "description": "A hardness scale.",
+      "oneOf": [
+        {
+          "description": "Brinell.",
+          "type": "string",
+          "const": "brinell"
+        },
+        {
+          "description": "Vickers.",
+          "type": "string",
+          "const": "vickers"
+        },
+        {
+          "description": "Rockwell B.",
+          "type": "string",
+          "const": "rockwell_b"
+        },
+        {
+          "description": "Rockwell C.",
+          "type": "string",
+          "const": "rockwell_c"
+        },
+        {
+          "description": "Shore A.",
+          "type": "string",
+          "const": "shore_a"
+        },
+        {
+          "description": "Shore D.",
+          "type": "string",
+          "const": "shore_d"
         }
       ]
     },
@@ -24020,6 +25485,26 @@
           "description": "From the shape's triangulation: every curve is a chain of line\nsegments.",
           "type": "string",
           "const": "polygonal"
+        }
+      ]
+    },
+    "HingeBoundary": {
+      "description": "What becomes of a hinge slot that an edge crosses.",
+      "oneOf": [
+        {
+          "description": "Every other row runs out through the edge, and the slots of the rows\nbetween are shortened.",
+          "type": "string",
+          "const": "run_out"
+        },
+        {
+          "description": "It is shortened, so that a border stays along the edge.",
+          "type": "string",
+          "const": "shortened"
+        },
+        {
+          "description": "It is left out.",
+          "type": "string",
+          "const": "whole"
         }
       ]
     },
@@ -25512,6 +26997,46 @@
         "relation"
       ]
     },
+    "InstalledCable": {
+      "description": "A cable's shape in the coordinates of the scope's definition, at one\nplacement of the parts.",
+      "type": "object",
+      "properties": {
+        "spans": {
+          "description": "The centreline between each two consecutive anchors.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CableSpan"
+          }
+        },
+        "anchors": {
+          "description": "Where each anchor then was.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FinitePoint3"
+          }
+        },
+        "directions": {
+          "description": "The direction that each anchor then stated. Empty where none did.",
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/UnitVector3"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spans",
+        "anchors",
+        "directions"
+      ]
+    },
     "InstanceAppearance": {
       "description": "The appearance an arrangement sets on an instance, and how it stands\nagainst what the instance's prototype states (§5.11, §8).",
       "type": "object",
@@ -25789,6 +27314,37 @@
       "type": "number",
       "format": "double"
     },
+    "IntermittentWeld": {
+      "description": "The elements of an intermittent weld.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "description": "The number of elements.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "length": {
+          "description": "The length of one element.",
+          "$ref": "#/$defs/PositiveLength"
+        },
+        "pitch": {
+          "description": "The distance between the centres of consecutive elements.",
+          "$ref": "#/$defs/PositiveLength"
+        },
+        "staggered": {
+          "description": "Whether the elements of the two sides alternate.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "length",
+        "pitch",
+        "staggered"
+      ]
+    },
     "Interpolation": {
       "description": "How a value or a section changes between consecutive stations or\nsections.",
       "oneOf": [
@@ -26024,6 +27580,10 @@
         "alignment": {
           "description": "The relative sense of the connectors' z axes or normals; its only home.",
           "$ref": "#/$defs/Alignment"
+        },
+        "outside_articulation": {
+          "description": "Whether a solver keeps the joint out of the articulation of the\ncomponents that it connects, as a joint that closes a loop of it.",
+          "type": "boolean"
         },
         "native_options": {
           "description": "Source options whose effect is not established.",
@@ -26833,6 +28393,20 @@
             "value"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "Two axes coincide, and neither component turns about them against the\nother.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "concentric_locked"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -27054,6 +28628,41 @@
         }
       },
       "additionalProperties": false
+    },
+    "JointTrack": {
+      "description": "The course of one joint coordinate. Before the first key and after the\nlast the coordinate keeps the value of that key.",
+      "type": "object",
+      "properties": {
+        "joint": {
+          "description": "The joint.",
+          "$ref": "#/$defs/FeatureId"
+        },
+        "axis": {
+          "description": "The joint's freedom.",
+          "$ref": "#/$defs/DriveAxis"
+        },
+        "keys": {
+          "description": "The keys, by increasing step. Two keys at one step are a jump.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MotionKey"
+          }
+        },
+        "segments": {
+          "description": "How the coordinate runs between each two consecutive keys: one entry\nper pair, or none where every segment is linear.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MotionSegment"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "joint",
+        "axis",
+        "keys",
+        "segments"
+      ]
     },
     "KFactorRow": {
       "description": "A row of a K-factor table.",
@@ -29785,6 +31394,78 @@
       },
       "additionalProperties": false
     },
+    "LivingHinge": {
+      "description": "Rows of staggered slots cut through a plate inside closed profiles of a\nsketch, so that the plate bends there about the direction of the slots.",
+      "type": "object",
+      "properties": {
+        "region": {
+          "description": "The profiles. An outer loop bounds the hinge, and a loop inside it\nkeeps slots out.",
+          "$ref": "#/$defs/OrderedSelection"
+        },
+        "slot_length": {
+          "description": "The length of a slot from tip to tip.",
+          "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+        },
+        "bridge": {
+          "description": "The material between two slots of a row.",
+          "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+        },
+        "row_spacing": {
+          "description": "The distance between the centre lines of neighbouring rows.",
+          "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+        },
+        "slot_width": {
+          "description": "The width of a slot. `None` where the source uses its own default.",
+          "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+        },
+        "angle": {
+          "description": "The direction of the slots in the sketch's plane, from its x axis.",
+          "$ref": "#/$defs/Dimension_Angle_ParameterId"
+        },
+        "anchor": {
+          "description": "A point where a slot of the first row has its centre. `None` where\nthe rows are centred.",
+          "$ref": "#/$defs/PointConstruction"
+        },
+        "boundary": {
+          "description": "What becomes of a slot that an edge crosses.",
+          "$ref": "#/$defs/HingeBoundary"
+        },
+        "margin": {
+          "description": "The least material between the end of a slot and an edge.",
+          "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+        },
+        "targets": {
+          "description": "The plates.",
+          "$ref": "#/$defs/Targets"
+        },
+        "native_options": {
+          "description": "Source options whose effect is not established.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        },
+        "source_settings": {
+          "description": "Source options that select how the source computes or shows the\nresult.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "region",
+        "native_options",
+        "source_settings"
+      ]
+    },
     "Locus": {
       "description": "A point on a seed.",
       "oneOf": [
@@ -31209,6 +32890,274 @@
       "description": "Identifies a [`crate::physics::MassProperties`] record.",
       "$ref": "#/$defs/Identity"
     },
+    "MaterialAxes": {
+      "description": "The axes that a direction-dependent property refers to.",
+      "oneOf": [
+        {
+          "description": "The material's axes 1, 2, and 3.",
+          "type": "string",
+          "const": "principal"
+        },
+        {
+          "description": "Along the grain, radial, and tangential to the growth rings.",
+          "type": "string",
+          "const": "wood_grain"
+        }
+      ]
+    },
+    "MaterialBasis": {
+      "description": "The statistical basis of a value.",
+      "oneOf": [
+        {
+          "description": "A minimum.",
+          "type": "string",
+          "const": "minimum"
+        },
+        {
+          "description": "A typical value.",
+          "type": "string",
+          "const": "typical"
+        },
+        {
+          "description": "A nominal value.",
+          "type": "string",
+          "const": "nominal"
+        },
+        {
+          "description": "A characteristic value.",
+          "type": "string",
+          "const": "characteristic"
+        },
+        {
+          "description": "At least 99 % of the population exceeds it with 95 % confidence.",
+          "type": "string",
+          "const": "a_basis"
+        },
+        {
+          "description": "At least 90 % of the population exceeds it with 95 % confidence.",
+          "type": "string",
+          "const": "b_basis"
+        },
+        {
+          "description": "A maximum.",
+          "type": "string",
+          "const": "maximum"
+        }
+      ]
+    },
+    "MaterialConditions": {
+      "description": "The conditions a property holds under. A condition that is absent is not\nstated.",
+      "type": "object",
+      "properties": {
+        "temperature": {
+          "description": "Temperature in kelvins.",
+          "$ref": "#/$defs/PositiveReal"
+        },
+        "temperature_range": {
+          "description": "Least and greatest temperature in kelvins over which the property\napplies. Absent when both bounds are `None`.",
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PositiveReal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "moisture": {
+          "description": "Mass of water divided by the dry mass.",
+          "$ref": "#/$defs/NonNegativeReal"
+        },
+        "strain_rate": {
+          "description": "Strain rate per second.",
+          "$ref": "#/$defs/NonNegativeReal"
+        },
+        "state": {
+          "description": "Treatment or temper.",
+          "type": "string"
+        },
+        "method": {
+          "description": "Test method.",
+          "type": "string"
+        },
+        "direction": {
+          "description": "Direction of the load or of the measurement.",
+          "$ref": "#/$defs/MaterialDirection"
+        },
+        "product_form": {
+          "description": "Form of the product.",
+          "$ref": "#/$defs/ProductForm"
+        },
+        "thickness": {
+          "description": "Least and greatest thickness.",
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NonNegativeLength"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "thickness"
+      ]
+    },
+    "MaterialData": {
+      "description": "The engineering data that a source keeps for a material.",
+      "type": "object",
+      "properties": {
+        "designation": {
+          "description": "Designation of the material.",
+          "type": "string"
+        },
+        "family": {
+          "description": "Family of the material.",
+          "$ref": "#/$defs/MaterialFamily"
+        },
+        "description": {
+          "description": "Description.",
+          "type": "string"
+        },
+        "other_designations": {
+          "description": "Other designations of the same material.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "similar_to": {
+          "description": "Designations of similar materials.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sources": {
+          "description": "Sources that the properties cite.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MaterialSource"
+          }
+        },
+        "properties": {
+          "description": "Properties. Several entries of one kind hold under different\nconditions or on different bases.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MaterialProperty"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "other_designations",
+        "similar_to",
+        "sources",
+        "properties"
+      ]
+    },
+    "MaterialDirection": {
+      "description": "A direction in a material.",
+      "oneOf": [
+        {
+          "description": "Axis 1.",
+          "type": "string",
+          "const": "axis1"
+        },
+        {
+          "description": "Axis 2.",
+          "type": "string",
+          "const": "axis2"
+        },
+        {
+          "description": "Axis 3.",
+          "type": "string",
+          "const": "axis3"
+        },
+        {
+          "description": "Along the grain or the rolling direction.",
+          "type": "string",
+          "const": "longitudinal"
+        },
+        {
+          "description": "Radial to the growth rings.",
+          "type": "string",
+          "const": "radial"
+        },
+        {
+          "description": "Tangential to the growth rings.",
+          "type": "string",
+          "const": "tangential"
+        },
+        {
+          "description": "In the plane of the layers.",
+          "type": "string",
+          "const": "xy"
+        },
+        {
+          "description": "In a plane normal to the layers.",
+          "type": "string",
+          "const": "xz"
+        },
+        {
+          "description": "Normal to the layers.",
+          "type": "string",
+          "const": "z"
+        },
+        {
+          "description": "Across the rolling direction, in the width.",
+          "type": "string",
+          "const": "long_transverse"
+        },
+        {
+          "description": "Across the rolling direction, in the thickness.",
+          "type": "string",
+          "const": "short_transverse"
+        }
+      ]
+    },
+    "MaterialFamily": {
+      "description": "A family of materials.",
+      "oneOf": [
+        {
+          "description": "Wood.",
+          "type": "string",
+          "const": "wood"
+        },
+        {
+          "description": "A polymer.",
+          "type": "string",
+          "const": "polymer"
+        },
+        {
+          "description": "A glass.",
+          "type": "string",
+          "const": "glass"
+        },
+        {
+          "description": "A metal.",
+          "type": "string",
+          "const": "metal"
+        },
+        {
+          "description": "Another family.",
+          "type": "string",
+          "const": "other"
+        }
+      ]
+    },
     "MaterialOverride": {
       "description": "A material that overrides the base material in a configuration.",
       "type": "object",
@@ -31225,6 +33174,33 @@
       "additionalProperties": false,
       "required": [
         "material"
+      ]
+    },
+    "MaterialProperty": {
+      "description": "One property of a material, with the conditions it holds under.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "description": "The property.",
+          "$ref": "#/$defs/MaterialValue"
+        },
+        "conditions": {
+          "description": "The conditions.",
+          "$ref": "#/$defs/MaterialConditions"
+        },
+        "basis": {
+          "description": "The statistical basis of the value.",
+          "$ref": "#/$defs/MaterialBasis"
+        },
+        "source": {
+          "description": "Key of the cited source.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "conditions"
       ]
     },
     "MaterialRef": {
@@ -31265,6 +33241,502 @@
             "value"
           ],
           "additionalProperties": false
+        }
+      ]
+    },
+    "MaterialSource": {
+      "description": "A source of material data.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "description": "Key of the source within the material.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Title.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Kind of the source.",
+          "$ref": "#/$defs/MaterialSourceKind"
+        },
+        "license": {
+          "description": "License of the data.",
+          "type": "string"
+        },
+        "reference": {
+          "description": "Citation or address.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key"
+      ]
+    },
+    "MaterialSourceKind": {
+      "description": "The kind of a source of material data.",
+      "oneOf": [
+        {
+          "description": "Supplied by the user.",
+          "type": "string",
+          "const": "user_supplied"
+        },
+        {
+          "description": "A measurement.",
+          "type": "string",
+          "const": "measurement"
+        },
+        {
+          "description": "A published reference.",
+          "type": "string",
+          "const": "public_reference"
+        },
+        {
+          "description": "Values for illustration only.",
+          "type": "string",
+          "const": "illustrative"
+        }
+      ]
+    },
+    "MaterialValue": {
+      "description": "The value of a material property, in SI units. A per-axis value names the\nmaterial axes that it refers to.",
+      "oneOf": [
+        {
+          "description": "Mass per unit volume.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "density"
+            },
+            "density": {
+              "description": "Density in kilograms per cubic millimetre.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "density"
+          ]
+        },
+        {
+          "description": "Linear elasticity.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "elasticity"
+            },
+            "model": {
+              "description": "The elastic constants.",
+              "$ref": "#/$defs/ElasticModel"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "model"
+          ]
+        },
+        {
+          "description": "Ultimate tensile strength.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tensile_strength"
+            },
+            "pressure": {
+              "description": "Stress in pascals.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "pressure"
+          ]
+        },
+        {
+          "description": "Ultimate compressive strength.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "compressive_strength"
+            },
+            "pressure": {
+              "description": "Stress in pascals.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "pressure"
+          ]
+        },
+        {
+          "description": "Yield strength.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "yield_strength"
+            },
+            "pressure": {
+              "description": "Stress in pascals.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "pressure"
+          ]
+        },
+        {
+          "description": "Ultimate shear strength.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "shear_strength"
+            },
+            "pressure": {
+              "description": "Stress in pascals.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "pressure"
+          ]
+        },
+        {
+          "description": "Thermal conductivity.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "thermal_conductivity"
+            },
+            "axes": {
+              "description": "The axes.",
+              "$ref": "#/$defs/MaterialAxes"
+            },
+            "conductivity": {
+              "description": "Conductivity along each axis, in watts per metre kelvin.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PositiveReal"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "axes",
+            "conductivity"
+          ]
+        },
+        {
+          "description": "Linear thermal expansion.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "thermal_expansion"
+            },
+            "axes": {
+              "description": "The axes.",
+              "$ref": "#/$defs/MaterialAxes"
+            },
+            "expansion": {
+              "description": "Coefficient along each axis, per kelvin.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FiniteReal"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "axes",
+            "expansion"
+          ]
+        },
+        {
+          "description": "Specific heat capacity.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "specific_heat"
+            },
+            "heat": {
+              "description": "Heat capacity in joules per kilogram kelvin.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "heat"
+          ]
+        },
+        {
+          "description": "Elongation at break.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "break_elongation"
+            },
+            "strain": {
+              "description": "Strain as a ratio.",
+              "$ref": "#/$defs/NonNegativeReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "strain"
+          ]
+        },
+        {
+          "description": "Stress under the proof load of a fastener.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "proof_stress"
+            },
+            "pressure": {
+              "description": "Stress in pascals.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "pressure"
+          ]
+        },
+        {
+          "description": "Hardness.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "hardness"
+            },
+            "scale": {
+              "description": "The scale.",
+              "$ref": "#/$defs/HardnessScale"
+            },
+            "number": {
+              "description": "The hardness number.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "scale",
+            "number"
+          ]
+        },
+        {
+          "description": "Heat deflection temperature.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "heat_deflection"
+            },
+            "temperature": {
+              "description": "Temperature in kelvins.",
+              "$ref": "#/$defs/PositiveReal"
+            },
+            "load": {
+              "description": "Load in pascals.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "temperature"
+          ]
+        },
+        {
+          "description": "Flexural strength.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "flexural_strength"
+            },
+            "pressure": {
+              "description": "Stress in pascals.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "pressure"
+          ]
+        },
+        {
+          "description": "Flexural modulus.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "flexural_modulus"
+            },
+            "pressure": {
+              "description": "Stress in pascals.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "pressure"
+          ]
+        },
+        {
+          "description": "Tensile modulus.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tensile_modulus"
+            },
+            "pressure": {
+              "description": "Stress in pascals.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "pressure"
+          ]
+        },
+        {
+          "description": "Compressive yield strength.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "compressive_yield_strength"
+            },
+            "pressure": {
+              "description": "Stress in pascals.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "pressure"
+          ]
+        },
+        {
+          "description": "Ultimate bearing strength.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "bearing_ultimate_strength"
+            },
+            "pressure": {
+              "description": "Stress in pascals.",
+              "$ref": "#/$defs/PositiveReal"
+            },
+            "edge_distance_ratio": {
+              "description": "Edge distance divided by the hole's diameter.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "pressure"
+          ]
+        },
+        {
+          "description": "Bearing yield strength.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "bearing_yield_strength"
+            },
+            "pressure": {
+              "description": "Stress in pascals.",
+              "$ref": "#/$defs/PositiveReal"
+            },
+            "edge_distance_ratio": {
+              "description": "Edge distance divided by the hole's diameter.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "pressure"
+          ]
+        },
+        {
+          "description": "Modulus in compression.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "compression_modulus"
+            },
+            "pressure": {
+              "description": "Stress in pascals.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "pressure"
+          ]
+        },
+        {
+          "description": "Shear modulus.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "shear_modulus"
+            },
+            "pressure": {
+              "description": "Stress in pascals.",
+              "$ref": "#/$defs/PositiveReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "pressure"
+          ]
         }
       ]
     },
@@ -32626,6 +35098,13 @@
           "items": {
             "$ref": "#/$defs/PointCloud"
           }
+        },
+        "saved_views": {
+          "description": "Saved view arena.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SavedView"
+          }
         }
       },
       "required": [
@@ -32647,7 +35126,8 @@
         "physics_scenes",
         "solver_settings",
         "declared_measures",
-        "point_clouds"
+        "point_clouds",
+        "saved_views"
       ]
     },
     "ModifierKind": {
@@ -32732,6 +35212,300 @@
       "required": [
         "class"
       ]
+    },
+    "MotionKey": {
+      "description": "The value of a joint coordinate at one step.",
+      "type": "object",
+      "properties": {
+        "step": {
+          "description": "The step.",
+          "$ref": "#/$defs/FiniteReal"
+        },
+        "value": {
+          "description": "The coordinate, in radians or millimetres.",
+          "$ref": "#/$defs/FiniteReal"
+        },
+        "expression": {
+          "description": "The expression that gives the value.",
+          "$ref": "#/$defs/Expression_ParameterRef"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "step",
+        "value"
+      ]
+    },
+    "MotionSegment": {
+      "description": "How a joint coordinate runs between two keys, over the fraction t of the\nsegment from 0 to 1.",
+      "oneOf": [
+        {
+          "description": "The fraction of the change is t.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "linear"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The fraction of the change is t².",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ease_in"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The fraction of the change is 1 − (1 − t)².",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ease_out"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The fraction of the change is t²(3 − 2t).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ease_in_out"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The coordinate keeps the first key's value up to the second key.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "hold"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The source's formula of the coordinate over the segment.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "formula"
+            },
+            "text": {
+              "description": "The text of the formula.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "easing": {
+              "description": "The easing that the source stores beside the formula and does not\nuse.",
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "description": "A source course whose meaning is not established.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "name": {
+              "description": "The source's name for it.",
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name"
+          ]
+        }
+      ]
+    },
+    "MotionStudy": {
+      "description": "A timeline along which joints, configurations, and parameters follow keys.\nThe timeline runs over real steps from 0 to `steps`.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The study's identity.",
+          "$ref": "#/$defs/MotionStudyId"
+        },
+        "scope": {
+          "description": "The product definition whose scope holds the study.",
+          "$ref": "#/$defs/ProductDefinitionId"
+        },
+        "name": {
+          "description": "The study's name.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "steps": {
+          "description": "The last step of the timeline.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "step_duration": {
+          "description": "The duration of one step in seconds. `None` where the source states\nno time.",
+          "$ref": "#/$defs/PositiveReal"
+        },
+        "joints": {
+          "description": "The keyed joint coordinates.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JointTrack"
+          }
+        },
+        "configurations": {
+          "description": "The configurations put in force, by step.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConfigurationKey"
+          }
+        },
+        "parameters": {
+          "description": "The parameter values put in force, by step.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ParameterKey"
+          }
+        },
+        "native_options": {
+          "description": "Source options whose effect is not established.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        },
+        "native_ref": {
+          "description": "The source's own reference to the record.",
+          "$ref": "#/$defs/Identity"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "scope",
+        "steps",
+        "joints",
+        "configurations",
+        "parameters",
+        "native_options"
+      ]
+    },
+    "MotionStudyId": {
+      "description": "Identifies a motion study.",
+      "$ref": "#/$defs/Identity"
+    },
+    "MotionTrace": {
+      "description": "The path of a point of a placed part under a motion, held as an entity of\na sketch.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The trace's identity.",
+          "$ref": "#/$defs/MotionTraceId"
+        },
+        "scope": {
+          "description": "The product definition whose scope holds the trace.",
+          "$ref": "#/$defs/ProductDefinitionId"
+        },
+        "sketch": {
+          "description": "The sketch that holds the traced curve.",
+          "$ref": "#/$defs/SketchId"
+        },
+        "curve": {
+          "description": "The source's name for the curve in the sketch.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "path": {
+          "description": "The placed part that carries the point, outermost occurrence first.\nEmpty for the scope's own definition.",
+          "$ref": "#/$defs/OccurrencePath"
+        },
+        "point": {
+          "description": "The traced point.",
+          "$ref": "#/$defs/JointConnector"
+        },
+        "motion": {
+          "description": "The motion.",
+          "$ref": "#/$defs/TracedMotion"
+        },
+        "samples": {
+          "description": "The number of positions sampled along the motion.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "positions": {
+          "description": "The points that the source cached along the curve, in the coordinates\nof the scope's definition. The curve is the smooth curve through them.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FinitePoint3"
+          }
+        },
+        "native_options": {
+          "description": "Source options whose effect is not established.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        },
+        "native_ref": {
+          "description": "The source's own reference to the record.",
+          "$ref": "#/$defs/Identity"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "scope",
+        "sketch",
+        "curve",
+        "path",
+        "point",
+        "motion",
+        "positions",
+        "native_options"
+      ]
+    },
+    "MotionTraceId": {
+      "description": "Identifies a motion trace.",
+      "$ref": "#/$defs/Identity"
     },
     "MotionValue": {
       "description": "A typed value of a toolpath attribute or cycle parameter.",
@@ -33803,6 +36577,21 @@
           "$ref": "#/$defs/NativeNamespace"
         }
       }
+    },
+    "NativeGeometry": {
+      "description": "What the source states about a native feature's geometric result.",
+      "oneOf": [
+        {
+          "description": "The source states no geometry for the feature.",
+          "type": "string",
+          "const": "none"
+        },
+        {
+          "description": "The source states geometry for the feature that the decoder did not read.",
+          "type": "string",
+          "const": "unread"
+        }
+      ]
     },
     "NativeName": {
       "description": "The source's own name for an entity or a state, tagged with its codec.",
@@ -35843,6 +38632,21 @@
           "const": "flex"
         },
         {
+          "description": "A field of repeated cells.",
+          "type": "string",
+          "const": "cell_field"
+        },
+        {
+          "description": "A living hinge.",
+          "type": "string",
+          "const": "living_hinge"
+        },
+        {
+          "description": "A joint of plates.",
+          "type": "string",
+          "const": "plate_joint"
+        },
+        {
           "description": "A move of faces.",
           "type": "string",
           "const": "move_faces"
@@ -36446,6 +39250,32 @@
       },
       "minItems": 2,
       "maxItems": 2
+    },
+    "ParameterKey": {
+      "description": "A parameter value put in force from one step on.",
+      "type": "object",
+      "properties": {
+        "step": {
+          "description": "The step.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "parameter": {
+          "description": "The parameter.",
+          "$ref": "#/$defs/ParameterId"
+        },
+        "value": {
+          "description": "The value.",
+          "$ref": "#/$defs/Expression_ParameterRef"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "step",
+        "parameter",
+        "value"
+      ]
     },
     "ParameterOverride": {
       "description": "A configuration's value of one parameter. It states at least one of\n`expression` and `value`.",
@@ -38484,6 +41314,10 @@
         "restitution": {
           "description": "Coefficient of restitution.",
           "$ref": "#/$defs/NonNegativeReal"
+        },
+        "data": {
+          "description": "Engineering data of the material.",
+          "$ref": "#/$defs/MaterialData"
         }
       },
       "additionalProperties": false,
@@ -41946,6 +44780,143 @@
         "origin",
         "normal",
         "x_axis"
+      ]
+    },
+    "PlateJoint": {
+      "description": "A joint of plates cut into interlocking parts.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "The joint.",
+          "$ref": "#/$defs/PlateJointKind"
+        },
+        "clearance": {
+          "description": "The room between two mating faces.",
+          "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+        },
+        "native_options": {
+          "description": "Source options whose effect is not established.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        },
+        "source_settings": {
+          "description": "Source options that select how the source computes or shows the\nresult.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "native_options",
+        "source_settings"
+      ]
+    },
+    "PlateJointKind": {
+      "description": "The form of a plate joint.",
+      "oneOf": [
+        {
+          "description": "Alternating cuts through the intersection of two crossing plates.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "finger"
+            },
+            "plates": {
+              "description": "The two plates.",
+              "$ref": "#/$defs/OrderedSelection"
+            },
+            "count": {
+              "description": "The number of fingers.",
+              "$ref": "#/$defs/Dimension_Count_ParameterId"
+            },
+            "inverted": {
+              "description": "Whether the first finger is on the second plate.",
+              "type": "boolean"
+            },
+            "edge_offset": {
+              "description": "The distance of the fingers from the ends of the intersection.",
+              "$ref": "#/$defs/Dimension_Length_ParameterId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "plates",
+            "inverted"
+          ]
+        },
+        {
+          "description": "Tabs on the edges of plates that stand in slots of other plates.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tab_slot"
+            },
+            "tabbed": {
+              "description": "The plates that carry the tabs.",
+              "$ref": "#/$defs/OrderedSelection"
+            },
+            "slotted": {
+              "description": "The plates that carry the slots.",
+              "$ref": "#/$defs/OrderedSelection"
+            },
+            "count": {
+              "description": "The number of tabs on each contact.",
+              "$ref": "#/$defs/Dimension_Count_ParameterId"
+            },
+            "spacing": {
+              "description": "The distance between the centres of neighbouring tabs.",
+              "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+            },
+            "tab_width": {
+              "description": "The width of a tab.",
+              "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+            },
+            "end_distance": {
+              "description": "The distance from the end of a contact to the nearest tab.",
+              "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+            },
+            "thickness_clearance": {
+              "description": "The room across the thickness of a tab. `None` where it is the\nclearance.",
+              "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+            },
+            "protrusion": {
+              "description": "How far a tab stands out of the far face.",
+              "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+            },
+            "tip_chamfer": {
+              "description": "The chamfer of the outer corners of a tab.",
+              "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+            },
+            "variation": {
+              "description": "The pseudo-random variation of the widths.",
+              "$ref": "#/$defs/TabVariation"
+            },
+            "relief": {
+              "description": "The relief of the inside corners for a round cutter.",
+              "$ref": "#/$defs/TabRelief"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "tabbed",
+            "slotted"
+          ]
+        }
       ]
     },
     "PlungeKind": {
@@ -47872,6 +50843,56 @@
         }
       ]
     },
+    "ProductForm": {
+      "description": "The form of a product.",
+      "oneOf": [
+        {
+          "description": "Sheet.",
+          "type": "string",
+          "const": "sheet"
+        },
+        {
+          "description": "Plate.",
+          "type": "string",
+          "const": "plate"
+        },
+        {
+          "description": "Bar.",
+          "type": "string",
+          "const": "bar"
+        },
+        {
+          "description": "Wire.",
+          "type": "string",
+          "const": "wire"
+        },
+        {
+          "description": "Tube.",
+          "type": "string",
+          "const": "tube"
+        },
+        {
+          "description": "Extrusion.",
+          "type": "string",
+          "const": "extrusion"
+        },
+        {
+          "description": "Die forging.",
+          "type": "string",
+          "const": "forging"
+        },
+        {
+          "description": "Hand forging.",
+          "type": "string",
+          "const": "hand_forging"
+        },
+        {
+          "description": "Casting.",
+          "type": "string",
+          "const": "casting"
+        }
+      ]
+    },
     "ProfileCurve": {
       "description": "A solved curve of an operation's profile.",
       "type": "object",
@@ -52355,6 +55376,358 @@
         }
       ]
     },
+    "RouteAnchor": {
+      "description": "One point of a cable route. Its coordinates are those of the definition\nthat `path` reaches from the scope's definition.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The placed part that carries the point, outermost occurrence first.\nEmpty for the scope's own definition.",
+          "$ref": "#/$defs/OccurrencePath"
+        },
+        "point": {
+          "description": "The point.",
+          "$ref": "#/$defs/FinitePoint3"
+        },
+        "bend_radius": {
+          "description": "The smallest bend radius at the point.",
+          "$ref": "#/$defs/PositiveLength"
+        },
+        "rounded": {
+          "description": "Whether the cable may pass the corner at its bend radius and not\nthrough the point.",
+          "type": "boolean"
+        },
+        "sliding": {
+          "description": "Whether the cable slides through the point, so that length moves\nbetween the spans beside it.",
+          "type": "boolean"
+        },
+        "direction": {
+          "description": "The cable's direction at the point, from the first anchor towards\nthe last.",
+          "$ref": "#/$defs/UnitVector3"
+        },
+        "face_normal": {
+          "description": "The normal of a ribbon's face at the point.",
+          "$ref": "#/$defs/UnitVector3"
+        },
+        "native_options": {
+          "description": "Source options whose effect is not established.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "point",
+        "rounded",
+        "sliding",
+        "native_options"
+      ]
+    },
+    "RuleCondition": {
+      "description": "A condition over the parameters and features of a scope.",
+      "oneOf": [
+        {
+          "description": "Always holds.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "always"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Holds where every condition does.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "all"
+            },
+            "conditions": {
+              "description": "The conditions.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RuleCondition"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "conditions"
+          ]
+        },
+        {
+          "description": "Holds where one condition does.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "any"
+            },
+            "conditions": {
+              "description": "The conditions.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RuleCondition"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "conditions"
+          ]
+        },
+        {
+          "description": "Holds where the condition does not.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "not"
+            },
+            "condition": {
+              "description": "The condition.",
+              "$ref": "#/$defs/RuleCondition"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "condition"
+          ]
+        },
+        {
+          "description": "Holds where a parameter compares with a value.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "compare"
+            },
+            "parameter": {
+              "description": "The parameter.",
+              "$ref": "#/$defs/ParameterId"
+            },
+            "operator": {
+              "description": "The comparison.",
+              "$ref": "#/$defs/Comparison"
+            },
+            "value": {
+              "description": "The value.",
+              "$ref": "#/$defs/Expression_ParameterRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "parameter",
+            "operator",
+            "value"
+          ]
+        },
+        {
+          "description": "Holds where a feature is suppressed, or is not.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "suppression"
+            },
+            "feature": {
+              "description": "The feature.",
+              "$ref": "#/$defs/FeatureId"
+            },
+            "suppressed": {
+              "description": "The suppression that the condition asks for.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "feature",
+            "suppressed"
+          ]
+        }
+      ]
+    },
+    "RuleEffect": {
+      "description": "What a rule does where its condition holds.",
+      "oneOf": [
+        {
+          "description": "Gives a parameter a value.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "set_parameter"
+            },
+            "parameter": {
+              "description": "The parameter.",
+              "$ref": "#/$defs/ParameterId"
+            },
+            "value": {
+              "description": "The value.",
+              "$ref": "#/$defs/Expression_ParameterRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "parameter",
+            "value"
+          ]
+        },
+        {
+          "description": "Suppresses a feature, or takes its suppression away.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "set_suppression"
+            },
+            "feature": {
+              "description": "The feature.",
+              "$ref": "#/$defs/FeatureId"
+            },
+            "suppressed": {
+              "description": "The suppression.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "feature",
+            "suppressed"
+          ]
+        },
+        {
+          "description": "Restricts a parameter to a closed range.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "range"
+            },
+            "parameter": {
+              "description": "The parameter.",
+              "$ref": "#/$defs/ParameterId"
+            },
+            "minimum": {
+              "description": "The least value.",
+              "$ref": "#/$defs/Expression_ParameterRef"
+            },
+            "maximum": {
+              "description": "The greatest value.",
+              "$ref": "#/$defs/Expression_ParameterRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "parameter"
+          ]
+        },
+        {
+          "description": "Restricts a parameter to listed values.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "allowed"
+            },
+            "parameter": {
+              "description": "The parameter.",
+              "$ref": "#/$defs/ParameterId"
+            },
+            "values": {
+              "description": "The values.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Expression_ParameterRef"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "parameter",
+            "values"
+          ]
+        }
+      ]
+    },
+    "RuleEnforcement": {
+      "description": "When a rule that restricts a parameter is checked.",
+      "oneOf": [
+        {
+          "description": "Where a configuration is put in force.",
+          "type": "string",
+          "const": "activation"
+        },
+        {
+          "description": "There, and at each edit of a parameter.",
+          "type": "string",
+          "const": "edit"
+        }
+      ]
+    },
+    "SavedView": {
+      "description": "A named view that the source keeps: a camera, a section, or both.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Globally unique view identity.",
+          "$ref": "#/$defs/SavedViewId"
+        },
+        "definition": {
+          "description": "The product definition whose coordinates the view uses. `None` for\nthe document's own.",
+          "$ref": "#/$defs/ProductDefinitionId"
+        },
+        "name": {
+          "description": "Name stored in the source.",
+          "type": "string"
+        },
+        "home": {
+          "description": "Whether the view is the one that the source opens or returns to.",
+          "type": "boolean"
+        },
+        "camera": {
+          "description": "The camera. `None` leaves the camera as it is.",
+          "$ref": "#/$defs/ViewCamera"
+        },
+        "section": {
+          "description": "The section. `None` leaves the section as it is.",
+          "$ref": "#/$defs/ViewSection"
+        },
+        "native_ref": {
+          "description": "Format-native record supplying the view.",
+          "$ref": "#/$defs/Identity"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "home"
+      ]
+    },
+    "SavedViewId": {
+      "description": "Identifies a [`crate::views::SavedView`].",
+      "$ref": "#/$defs/Identity"
+    },
     "ScalarDimension": {
       "description": "The value of a construction input.",
       "oneOf": [
@@ -53423,6 +56796,34 @@
         }
       ]
     },
+    "SectionPlane": {
+      "description": "One cutting plane of a view.",
+      "type": "object",
+      "properties": {
+        "origin": {
+          "description": "Point on the plane.",
+          "$ref": "#/$defs/FinitePoint3"
+        },
+        "normal": {
+          "description": "Unit normal, which points to the hidden side.",
+          "$ref": "#/$defs/UnitVector3"
+        },
+        "active": {
+          "description": "Whether the plane cuts.",
+          "type": "boolean"
+        },
+        "thickness": {
+          "description": "Thickness of the slab about the plane that stays visible, with both\nsides hidden. `None` hides only the side that the normal points to.",
+          "$ref": "#/$defs/PositiveLength"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "normal",
+        "active"
+      ]
+    },
     "SectionShape": {
       "description": "A section shape stated by size.",
       "oneOf": [
@@ -54131,7 +57532,7 @@
                 },
                 "inside_radius": {
                   "description": "The inside radius.",
-                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                  "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
                 },
                 "relief": {
                   "description": "The bend relief.",
@@ -63675,6 +67076,43 @@
         }
       ]
     },
+    "TabRelief": {
+      "description": "The relief of the inside corners of a tab and slot joint.",
+      "type": "object",
+      "properties": {
+        "style": {
+          "description": "The form of the relief.",
+          "$ref": "#/$defs/TabReliefStyle"
+        },
+        "diameter": {
+          "description": "The cutter's diameter.",
+          "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+        },
+        "tab_roots": {
+          "description": "Whether the roots of the tabs are relieved too. `None` where the\nsource uses its own default.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "style"
+      ]
+    },
+    "TabReliefStyle": {
+      "description": "The form of a corner relief.",
+      "oneOf": [
+        {
+          "description": "A round across the corner.",
+          "type": "string",
+          "const": "dogbone"
+        },
+        {
+          "description": "A round into one wall of the corner.",
+          "type": "string",
+          "const": "t_bone"
+        }
+      ]
+    },
     "TabShape": {
       "description": "The shape of a tab.",
       "oneOf": [
@@ -63689,6 +67127,21 @@
           "const": "triangular"
         }
       ]
+    },
+    "TabVariation": {
+      "description": "A pseudo-random variation of the widths of tabs.",
+      "type": "object",
+      "properties": {
+        "width": {
+          "description": "The greatest change of a width either way.",
+          "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+        },
+        "seed": {
+          "description": "The seed.",
+          "$ref": "#/$defs/Dimension_FiniteReal_ParameterId"
+        }
+      },
+      "additionalProperties": false
     },
     "TableLookup": {
       "description": "How a bend takes its K-factor from a K-factor table.",
@@ -67609,6 +71062,64 @@
         }
       ]
     },
+    "TracedMotion": {
+      "description": "The motion that a trace follows.",
+      "oneOf": [
+        {
+          "description": "One joint coordinate run from one value to another.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "joint"
+            },
+            "joint": {
+              "description": "The joint.",
+              "$ref": "#/$defs/FeatureId"
+            },
+            "axis": {
+              "description": "The joint's freedom.",
+              "$ref": "#/$defs/DriveAxis"
+            },
+            "from": {
+              "description": "The first value, in radians or millimetres.",
+              "$ref": "#/$defs/FiniteReal"
+            },
+            "to": {
+              "description": "The last value, in radians or millimetres.",
+              "$ref": "#/$defs/FiniteReal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "joint",
+            "axis",
+            "from",
+            "to"
+          ]
+        },
+        {
+          "description": "A motion study.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "study"
+            },
+            "study": {
+              "description": "The study.",
+              "$ref": "#/$defs/MotionStudyId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "study"
+          ]
+        }
+      ]
+    },
     "Transform": {
       "description": "A row-major affine transform applied to a body's geometry.\n\nThe three stored rows preserve the source coefficients. The bottom row\n`[0, 0, 0, 1]` is a fact of the type: it is produced by [`Self::rows`] and\nis neither carried nor compared.",
       "type": "array",
@@ -68628,7 +72139,7 @@
       ]
     },
     "UnknownId": {
-      "description": "Identifies a passthrough [`crate::unknown::UnknownRecord`].",
+      "description": "Identifies a passthrough [`crate::native::unknown::UnknownRecord`].",
       "$ref": "#/$defs/Identity"
     },
     "UnorderedKind": {
@@ -70206,6 +73717,58 @@
             "curve",
             "curve_endpoints"
           ]
+        },
+        {
+          "description": "Exact 3D boundary curve paired with its unit-offset normal curve.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "exact"
+            },
+            "curve": {
+              "description": "Boundary curve.",
+              "$ref": "#/$defs/CurveId"
+            },
+            "curve_endpoints": {
+              "description": "Optional native curve parameter endpoints stored by the\nrevision-gated layout.",
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "offset_curve": {
+              "description": "Offset curve displaced along the adjacent surface normal\n(`curve + normal`).",
+              "$ref": "#/$defs/CurveId"
+            },
+            "offset_curve_endpoints": {
+              "description": "Optional native offset-curve parameter endpoints stored by the\nrevision-gated layout.",
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "curve",
+            "curve_endpoints",
+            "offset_curve",
+            "offset_curve_endpoints"
+          ]
         }
       ]
     },
@@ -70332,6 +73895,35 @@
         }
       ]
     },
+    "ViewCamera": {
+      "description": "A camera at a point, looking at another.",
+      "type": "object",
+      "properties": {
+        "eye": {
+          "description": "Position of the eye in millimetres.",
+          "$ref": "#/$defs/FinitePoint3"
+        },
+        "target": {
+          "description": "Point that the camera looks at, and that it orbits.",
+          "$ref": "#/$defs/FinitePoint3"
+        },
+        "up": {
+          "description": "Upward direction of the image, normal to the line of sight.",
+          "$ref": "#/$defs/UnitVector3"
+        },
+        "projection": {
+          "description": "Projection.",
+          "$ref": "#/$defs/ViewProjection"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "eye",
+        "target",
+        "up",
+        "projection"
+      ]
+    },
     "ViewDerivation": {
       "description": "How a view is derived from another. An arm with no `of` is a view whose\nparent the source does not name or the document does not hold.",
       "oneOf": [
@@ -70456,6 +74048,71 @@
           ],
           "additionalProperties": false
         }
+      ]
+    },
+    "ViewProjection": {
+      "description": "The projection of a camera.",
+      "oneOf": [
+        {
+          "description": "A perspective projection.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "perspective"
+            },
+            "field_of_view": {
+              "description": "Angle that the height of the image subtends, in radians.",
+              "$ref": "#/$defs/InteriorAngle"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "field_of_view"
+          ]
+        },
+        {
+          "description": "A parallel projection.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "orthographic"
+            },
+            "height": {
+              "description": "Height of the image in model millimetres.",
+              "$ref": "#/$defs/PositiveLength"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "height"
+          ]
+        }
+      ]
+    },
+    "ViewSection": {
+      "description": "Cutting planes that hide part of the model in a view. They change no\ngeometry.",
+      "type": "object",
+      "properties": {
+        "planes": {
+          "description": "Planes, each of which hides its own part.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SectionPlane"
+          }
+        },
+        "hatched": {
+          "description": "Whether the cut faces are hatched.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "planes",
+        "hatched"
       ]
     },
     "WallSide": {
@@ -70827,6 +74484,920 @@
       "required": [
         "point",
         "weight"
+      ]
+    },
+    "Weld": {
+      "description": "A weld between members of a scope: its joint, the weld on each side of the\njoint, and what its symbol and its procedure state. A weld is no member of\na container; it stands on the current geometry of its scope.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The weld's identity.",
+          "$ref": "#/$defs/WeldId"
+        },
+        "scope": {
+          "description": "The product definition whose scope holds the weld.",
+          "$ref": "#/$defs/ProductDefinitionId"
+        },
+        "name": {
+          "description": "The label the source shows for the weld in place of its number.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "number": {
+          "description": "The weld's number in its scope.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "position": {
+          "description": "The weld's place, from 0, in the welding sequence of its scope.\n`None` where the sequence does not list it.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "suppressed": {
+          "description": "Whether the weld is kept without being made.",
+          "type": "boolean"
+        },
+        "operands": {
+          "description": "What the weld joins or runs along, one entry per role.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WeldOperand"
+          }
+        },
+        "arrow_side": {
+          "description": "The weld on the side of the joint that the symbol's arrow points to.",
+          "$ref": "#/$defs/WeldSide"
+        },
+        "other_side": {
+          "description": "The weld on the opposite side of the joint.",
+          "$ref": "#/$defs/WeldSide"
+        },
+        "preparation": {
+          "description": "The joint preparation and the root.",
+          "$ref": "#/$defs/WeldPreparation"
+        },
+        "run": {
+          "description": "How the weld runs along its joint.",
+          "$ref": "#/$defs/WeldRun"
+        },
+        "passes": {
+          "description": "The number of passes of each layer, the root layer first. Empty\nwhere the source states none.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "symbol": {
+          "description": "What the weld's symbol states besides its sizes.",
+          "$ref": "#/$defs/WeldSymbol"
+        },
+        "procedure": {
+          "description": "How the weld is made and examined.",
+          "$ref": "#/$defs/WeldProcedure"
+        },
+        "bodies": {
+          "description": "The features that hold a copy of one of the weld's beads as bodies.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FeatureId"
+          }
+        },
+        "native_options": {
+          "description": "Source options whose effect is not established.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        },
+        "source_settings": {
+          "description": "Source options that select how the source computes or shows the\nresult.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        },
+        "native_ref": {
+          "description": "The source's own reference to the record.",
+          "$ref": "#/$defs/Identity"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "scope",
+        "suppressed",
+        "operands",
+        "preparation",
+        "run",
+        "passes",
+        "symbol",
+        "procedure",
+        "bodies",
+        "native_options",
+        "source_settings"
+      ]
+    },
+    "WeldContour": {
+      "description": "The shape of a weld's finished face.",
+      "oneOf": [
+        {
+          "description": "Flat.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "flat"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Convex.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "convex"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Concave.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "concave"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A source contour whose meaning is not established.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "value": {
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "WeldCorner": {
+      "description": "How a weld turns a corner of its path.",
+      "oneOf": [
+        {
+          "description": "Each run goes on to a sharp mitre.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "mitred"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The weld bends about the inside of the corner.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "rounded"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The section turns about the corner.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "wrapped"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A source corner whose meaning is not established.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "value": {
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "WeldEnd": {
+      "description": "The shape of an end of a weld.",
+      "oneOf": [
+        {
+          "description": "Square.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "square"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Tapered.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tapered"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Rounded.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "rounded"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A source shape whose meaning is not established.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "value": {
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "WeldExamination": {
+      "description": "One non-destructive examination of a weld.",
+      "type": "object",
+      "properties": {
+        "method": {
+          "description": "The method, such as VT, PT, MT, UT, or RT.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "extent": {
+          "description": "The examined part of the weld's length.",
+          "$ref": "#/$defs/Fraction"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "extent"
+      ]
+    },
+    "WeldExtent": {
+      "description": "A part of a joint's path.",
+      "type": "object",
+      "properties": {
+        "start": {
+          "description": "The distance of the weld's start from the start of the path.",
+          "$ref": "#/$defs/NonNegativeLength"
+        },
+        "length": {
+          "description": "The length of the weld.",
+          "$ref": "#/$defs/PositiveLength"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "length"
+      ]
+    },
+    "WeldId": {
+      "description": "Identifies a weld.",
+      "$ref": "#/$defs/Identity"
+    },
+    "WeldKind": {
+      "description": "The elementary type of a weld.",
+      "oneOf": [
+        {
+          "description": "A fillet weld.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "fillet"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A groove (butt) weld.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "groove"
+            },
+            "value": {
+              "$ref": "#/$defs/GrooveShape"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "An edge weld.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "edge"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A seam weld.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "seam"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A plug or slot weld.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "plug"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Spot welds.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "spot"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Stud welds.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "stud"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A surfacing (overlay) weld.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "surfacing"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Tack welds.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tack"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A source type whose meaning is not established.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "value": {
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "WeldOperand": {
+      "description": "What a weld takes in one role: picked geometry, points, or both.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "description": "The source's name for the role.",
+          "$ref": "#/$defs/CodecName"
+        },
+        "selection": {
+          "description": "The picked faces, edges, and sketch entities.",
+          "$ref": "#/$defs/OrderedSelection"
+        },
+        "points": {
+          "description": "The stated points, in the coordinates of the scope's definition.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FinitePoint3"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "points"
+      ]
+    },
+    "WeldPenetration": {
+      "description": "How far a groove weld penetrates.",
+      "oneOf": [
+        {
+          "description": "Through the joint.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "full"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Part of the joint's depth.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "partial"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A source penetration whose meaning is not established.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "value": {
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "WeldPreparation": {
+      "description": "The preparation of a welded joint and its root.",
+      "type": "object",
+      "properties": {
+        "root": {
+          "description": "How the root is finished.",
+          "$ref": "#/$defs/WeldRoot"
+        },
+        "root_gap": {
+          "description": "The gap at the root.",
+          "$ref": "#/$defs/NonNegativeLength"
+        },
+        "root_face": {
+          "description": "The height of the root face.",
+          "$ref": "#/$defs/NonNegativeLength"
+        },
+        "root_radius": {
+          "description": "The radius at the root of a U or a J.",
+          "$ref": "#/$defs/NonNegativeLength"
+        },
+        "angle": {
+          "description": "The groove's opening or bevel angle, or the angle between the legs\nof a fillet.",
+          "$ref": "#/$defs/Angle"
+        }
+      },
+      "additionalProperties": false
+    },
+    "WeldProcedure": {
+      "description": "How a weld is made and examined, in the terms of the standards that the\ntexts name.",
+      "type": "object",
+      "properties": {
+        "process": {
+          "description": "The welding process: an ISO 4063 number, or the source's name.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "position": {
+          "description": "The welding position, as ISO 6947 names it.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "quality": {
+          "description": "The quality standard and level.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "specification": {
+          "description": "The welding procedure specification.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "filler": {
+          "description": "The filler metal's designation.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "preheat": {
+          "description": "The preheat and the interpass temperature.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "post_heat": {
+          "description": "The heat treatment after welding.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "low_hydrogen": {
+          "description": "Whether low-hydrogen consumables and practice are required.",
+          "type": "boolean"
+        },
+        "density": {
+          "description": "The density of the weld metal, in kilograms per cubic millimetre.",
+          "$ref": "#/$defs/PositiveReal"
+        },
+        "examinations": {
+          "description": "The non-destructive examinations.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WeldExamination"
+          }
+        },
+        "examination_note": {
+          "description": "A note on the examinations.",
+          "$ref": "#/$defs/NonBlankString"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "low_hydrogen",
+        "examinations"
+      ]
+    },
+    "WeldRoot": {
+      "description": "How the root of a weld is finished.",
+      "oneOf": [
+        {
+          "description": "As welded.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "as_welded"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Melted through.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "melt_through"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "With a backing run.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "backing_run"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "On a backing that stays.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "permanent_backing"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "On a backing that is removed.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "removable_backing"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A source root whose meaning is not established.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "value": {
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "WeldRun": {
+      "description": "How a weld runs along its joint.",
+      "type": "object",
+      "properties": {
+        "intermittent": {
+          "description": "The elements of an intermittent weld. `None` for a continuous weld.",
+          "$ref": "#/$defs/IntermittentWeld"
+        },
+        "extent": {
+          "description": "The part of the joint that the weld covers. `None` for the whole\njoint.",
+          "$ref": "#/$defs/WeldExtent"
+        },
+        "corners": {
+          "description": "How the weld turns the corners of its path.",
+          "$ref": "#/$defs/WeldCorner"
+        },
+        "start": {
+          "description": "The shape of the start.",
+          "$ref": "#/$defs/WeldEnd"
+        },
+        "end": {
+          "description": "The shape of the end.",
+          "$ref": "#/$defs/WeldEnd"
+        }
+      },
+      "additionalProperties": false
+    },
+    "WeldSide": {
+      "description": "The weld on one side of a joint.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "The elementary type.",
+          "$ref": "#/$defs/WeldKind"
+        },
+        "penetration": {
+          "description": "How far a groove weld penetrates.",
+          "$ref": "#/$defs/WeldPenetration"
+        },
+        "contour": {
+          "description": "The shape of the finished face.",
+          "$ref": "#/$defs/WeldContour"
+        },
+        "size": {
+          "description": "The stated sizes.",
+          "$ref": "#/$defs/WeldSize"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "size"
+      ]
+    },
+    "WeldSize": {
+      "description": "The sizes of a weld. A size that is absent is not stated.",
+      "type": "object",
+      "properties": {
+        "throat": {
+          "description": "The throat thickness of a fillet.",
+          "$ref": "#/$defs/NonNegativeLength"
+        },
+        "leg": {
+          "description": "The leg length of a fillet: the first leg where `second_leg` is\npresent, else both.",
+          "$ref": "#/$defs/NonNegativeLength"
+        },
+        "second_leg": {
+          "description": "The leg length on the second member.",
+          "$ref": "#/$defs/NonNegativeLength"
+        },
+        "depth": {
+          "description": "The depth of penetration into the members.",
+          "$ref": "#/$defs/NonNegativeLength"
+        },
+        "height": {
+          "description": "The height of the reinforcement, or of a plug.",
+          "$ref": "#/$defs/NonNegativeLength"
+        },
+        "second_height": {
+          "description": "The height of the second half's reinforcement.",
+          "$ref": "#/$defs/NonNegativeLength"
+        },
+        "diameter": {
+          "description": "The diameter of a spot or a stud.",
+          "$ref": "#/$defs/NonNegativeLength"
+        },
+        "width": {
+          "description": "The width.",
+          "$ref": "#/$defs/NonNegativeLength"
+        },
+        "thickness": {
+          "description": "The thickness of an overlay, or of the plate a groove is cut in.",
+          "$ref": "#/$defs/NonNegativeLength"
+        },
+        "length": {
+          "description": "The length of one tack or seam element.",
+          "$ref": "#/$defs/NonNegativeLength"
+        },
+        "pitch": {
+          "description": "The distance between the centres of consecutive elements.",
+          "$ref": "#/$defs/NonNegativeLength"
+        },
+        "count": {
+          "description": "The number of elements.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "inset": {
+          "description": "The distance of a row of spots from its edge.",
+          "$ref": "#/$defs/NonNegativeLength"
+        },
+        "by_leg": {
+          "description": "Whether the symbol states the leg length and not the throat.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "by_leg"
+      ]
+    },
+    "WeldSymbol": {
+      "description": "What a weld's symbol states besides its sizes.",
+      "type": "object",
+      "properties": {
+        "all_around": {
+          "description": "Whether it states a weld all around the joint.",
+          "type": "boolean"
+        },
+        "field_weld": {
+          "description": "Whether it states a weld made on site.",
+          "type": "boolean"
+        },
+        "standard": {
+          "description": "The standard that the symbol follows.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "tail": {
+          "description": "The free text of the tail.",
+          "$ref": "#/$defs/NonBlankString"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "all_around",
+        "field_weld"
       ]
     },
     "WidthMode": {

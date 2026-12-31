@@ -161,7 +161,7 @@ fn a_bore_of_the_minor_diameter_verifies_the_thread_note() {
         for (name, length) in [
             (
                 cadmpeg_ir::codec_name!("inventor:hole_diameter"),
-                bore * 10.0,
+                bore * crate::units::MM_PER_CM,
             ),
             (cadmpeg_ir::codec_name!("inventor:hole_depth"), 20.0),
             (cadmpeg_ir::codec_name!("inventor:thread_depth"), 20.0),
@@ -184,4 +184,21 @@ fn a_thread_note_without_the_minor_diameter_or_with_a_tolerance_stays_assumed() 
         ));
         assert!(dimension_of(&annotation).tolerance.is_none());
     }
+}
+
+#[test]
+fn a_thread_hole_note_accepts_decimal_comma_and_flags_ambiguous_grouping() {
+    let (nominal, _) = read(&thread_fixture(&thread("12,5", "M12,5x1,5")));
+    assert!(close(nominal, 12.5));
+
+    let (annotations, outcome) = run(&thread_fixture(&thread("12", "M12x1,250")), OWNER_AT);
+    let dimension = dimension_of(&annotations[0]);
+    assert!(close(
+        dimension.literal_nominal().expect("nominal").value.get(),
+        12.0
+    ));
+    assert!(has_note(
+        &outcome,
+        InventorLossCode::PmiThreadDecimalCommaAssumed
+    ));
 }

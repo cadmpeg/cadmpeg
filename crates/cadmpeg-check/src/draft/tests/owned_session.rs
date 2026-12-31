@@ -32,14 +32,14 @@ fn staged_unknown_cache_moves_source_facts_and_extends_only_new_slots() {
     let first_id = format!("test:source:unknown#{}", "a".repeat(16384));
     let second_id = format!("test:source:unknown#{}", "b".repeat(16384));
     let image = vec![7; 65536];
-    let first = cadmpeg_ir::unknown::UnknownRecord::retained(
+    let first = cadmpeg_ir::native::unknown::UnknownRecord::retained(
         first_id.as_str().try_into().unwrap(),
         17,
         image,
         Vec::new(),
     );
     let image_pointer = first.data().unwrap().as_ptr();
-    let second = cadmpeg_ir::unknown::UnknownRecord::unavailable(
+    let second = cadmpeg_ir::native::unknown::UnknownRecord::unavailable(
         second_id.as_str().try_into().unwrap(),
         29,
         31,
@@ -76,13 +76,28 @@ fn staged_unknown_cache_moves_source_facts_and_extends_only_new_slots() {
     ctx.finish_session().unwrap();
 }
 
+fn unknown_surface_draft(surface_id: &str, unknown_id: &str) -> crate::draft::ModelDraft {
+    let mut draft = crate::draft::ModelDraft::new();
+    draft
+        .insert(cadmpeg_ir::geometry::Surface::new(
+            surface_id.try_into().unwrap(),
+            cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Unknown {
+                    record: Some(unknown_id.try_into().unwrap()),
+                },
+            ),
+        ))
+        .unwrap();
+    draft
+}
+
 #[test]
 fn staged_unknown_cache_resolves_draft_references_and_rejects_identity_collisions() {
     let target = "test:source:unknown#native";
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut session = CommitSession::new(CadIr::empty(), &ctx, None).unwrap();
     session
-        .push_unknown(cadmpeg_ir::unknown::UnknownRecord::retained(
+        .push_unknown(cadmpeg_ir::native::unknown::UnknownRecord::retained(
             target.try_into().unwrap(),
             0,
             Vec::new(),
@@ -94,20 +109,22 @@ fn staged_unknown_cache_resolves_draft_references_and_rejects_identity_collision
         .commit_model(super::point_draft(target))
         .unwrap()
         .is_err());
+    assert!(session
+        .commit_model(super::vertex_draft("test:model:vertex#wrong-kind", target))
+        .unwrap()
+        .is_err());
     session
-        .commit_model(super::vertex_draft("test:model:vertex#first", target))
+        .commit_model(unknown_surface_draft("test:model:surface#first", target))
         .unwrap()
         .unwrap();
     session
-        .commit_model(super::vertex_draft("test:model:vertex#second", target))
+        .commit_model(unknown_surface_draft("test:model:surface#second", target))
         .unwrap()
         .unwrap();
     let (ir, records) = session.into_parts();
-    assert_eq!(ir.geometry.vertices.len(), 2);
+    assert_eq!(ir.geometry.surfaces.len(), 2);
     assert!(ir.geometry.points.is_empty());
     assert_eq!(records.len(), 1);
-    assert_eq!(ir.geometry.vertices[0].point.as_str(), target);
-    assert_eq!(ir.geometry.vertices[1].point.as_str(), target);
     ctx.finish_session().unwrap();
 }
 
@@ -143,14 +160,14 @@ fn owned_source_session_replaces_native_unknown_identity_floor() {
     assert!(session.contains(other).unwrap());
     assert!(session.contains(staged).unwrap());
     assert!(session
-        .commit_model(super::vertex_draft("test:model:vertex#old", old))
+        .commit_model(unknown_surface_draft("test:model:surface#old", old))
         .unwrap()
         .is_err());
     session
-        .commit_model(super::vertex_draft("test:model:vertex#staged", staged))
+        .commit_model(unknown_surface_draft("test:model:surface#staged", staged))
         .unwrap()
         .unwrap();
-    assert_eq!(session.document().geometry.vertices.len(), 1);
+    assert_eq!(session.document().geometry.surfaces.len(), 1);
     assert_eq!(
         session
             .document()
@@ -211,7 +228,7 @@ fn speculative_session_append_reuses_source_cache_across_candidates() {
     let source_pointer = session.unknowns()[0].data().unwrap().as_ptr();
     assert!(session.contains(source).unwrap());
     for identity in ["test:model:point#first", "test:model:point#second"] {
-        let geometry = cadmpeg_ir::document::Topology {
+        let geometry = cadmpeg_ir::brep::Topology {
             points: vec![super::point(identity)],
             ..Default::default()
         };
@@ -264,7 +281,7 @@ fn speculative_session_append_extends_native_cache_and_preserves_rejected_positi
             );
         session
             .try_append(
-                cadmpeg_ir::document::Topology::default(),
+                cadmpeg_ir::brep::Topology::default(),
                 cadmpeg_ir::document::Model::default(),
                 native,
                 |_, _| Ok(Ok::<_, ()>(())),
@@ -276,7 +293,7 @@ fn speculative_session_append_extends_native_cache_and_preserves_rejected_positi
     }
     let rejected = "test:model:point#rejected";
     let before = session.document().clone();
-    let geometry = cadmpeg_ir::document::Topology {
+    let geometry = cadmpeg_ir::brep::Topology {
         points: vec![super::point(rejected)],
         ..Default::default()
     };
@@ -307,7 +324,7 @@ fn speculative_session_append_keeps_original_resource_refusal_and_model() {
         .unwrap()
         .unwrap();
     let before = session.document().clone();
-    let geometry = cadmpeg_ir::document::Topology {
+    let geometry = cadmpeg_ir::brep::Topology {
         points: vec![super::point("test:model:point#refused")],
         ..Default::default()
     };

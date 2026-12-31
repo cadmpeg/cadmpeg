@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Partial Sweep definitions with source selections and parameter bindings.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -9,39 +11,27 @@ use cadmpeg_ir::design::options::{BodyForm, Boolean, SolidOutput};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use super::operations::selections::{path_selection, profile_selection, SketchData};
-use super::partial_operands::{Kind, Operands, Partial, Records};
-use super::Reads;
-use crate::design::PmDcParameter;
+use super::operations::selections::{resolved_selection, SelectionKind};
+use super::partial_operands::{Kind, Operands, Partial};
+use super::FinishIndex;
 use crate::feature::loft_sweep::ResolvedSelection;
 use crate::feature::{
-    FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily,
+    PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
 use crate::loss::InventorLossCode;
 
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    inventory: &FeatureInventory,
-    parameters: &[PmDcParameter],
-    reads: Reads<'_>,
+    index: &FinishIndex<'_>,
     selection_reads: &std::collections::BTreeMap<String, ResolvedSelection>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let sketches = SketchData {
-        sketches: &reads.sketches.sketches,
-        entities: &reads.sketches.entities,
-        arrangements: None,
-    };
+    let sketches = index.sketches;
     super::partial_operands::project(
         ctx,
         ir,
-        Records {
-            inventory,
-            parameters,
-            reads: reads.parameters,
-        },
+        index,
         &Kind {
             native: "inventor:Sweep",
             word: "sweep",
@@ -55,18 +45,24 @@ pub(super) fn project(
              source_settings: settings,
              ..
          }| {
-            let Some((profile, profile_resolved)) =
-                profile_selection(partial.profile, selection_reads, sketches)
-            else {
+            let Some((profile, profile_resolved)) = resolved_selection(
+                partial.profile,
+                selection_reads,
+                SelectionKind::Profile(sketches),
+            ) else {
                 return Ok(None);
             };
-            let Some((path, path_resolved)) = path_selection(partial.path, selection_reads) else {
+            let Some((path, path_resolved)) =
+                resolved_selection(partial.path, selection_reads, SelectionKind::Path)
+            else {
                 return Ok(None);
             };
             let mut guides = Vec::new();
             let mut rail_read = false;
             if let Some(rail) = partial.rail {
-                let Some((path, read)) = path_selection(rail, selection_reads) else {
+                let Some((path, read)) =
+                    resolved_selection(rail, selection_reads, SelectionKind::Path)
+                else {
                     return Ok(None);
                 };
                 rail_read = read;
@@ -113,7 +109,7 @@ pub(super) fn project(
             };
             let further = match partial.further_sections {
                 0 => String::new(),
-                count => format!("; it leaves {count} further section selection(s) unread"),
+                count => format!("; it leaves {count} further rings of the profile unread"),
             };
             losses.push(InventorLossCode::FeatureSweepDefinitionPartial.note(format!(
             "{retained}{further}; the path law, orientation, controls, and result topology remain unresolved."
@@ -185,7 +181,7 @@ pub(super) fn sweep_operands<'a>(
         None
     };
     Some(PartialSweep {
-        further_sections: items.references().len() - 1,
+        further_sections: items.references().len().checked_sub(1)?,
         profile,
         path,
         rail,

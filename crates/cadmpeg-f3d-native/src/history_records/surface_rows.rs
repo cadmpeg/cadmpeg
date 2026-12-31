@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Plane, cylinder and cone rows of the faces of one historical state.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::fast_map::FastMap;
 use super::keyed_rows::unique_rows;
@@ -7,9 +8,9 @@ use super::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalTopology,
 };
-use cadmpeg_ir::geometry::parallel;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::UnitVector3;
 
 #[derive(Clone, Copy)]
 pub enum Carrier<'a> {
@@ -37,7 +38,7 @@ impl Carrier<'_> {
                     UnitVector3::normalized(right.axis)?,
                     sine,
                 )?;
-                if sense != Sense::Forward || !close(right.half_angle - left.half_angle) {
+                if sense != Sense::Forward || (right.half_angle - left.half_angle).abs() > sine {
                     return None;
                 }
                 (sense, right.apex.vector_from(left.apex).norm())

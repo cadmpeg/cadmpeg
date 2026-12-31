@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! glTF 2.0, JSON and binary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use base64::Engine as _;
 use cadmpeg_core::bytes::{assemble_f32_le, assemble_u16_le, assemble_u32_le};
 use cadmpeg_core::decode::{index_from_u32, CompanionLoad, DecodeContext};
@@ -35,25 +37,24 @@ pub(crate) fn confidence(bytes: &[u8]) -> Confidence {
 }
 
 fn word(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(assemble_u32_le(bytes.get(at..at + 4)?.try_into().ok()?))
+    Some(assemble_u32_le(*bytes.get(at..)?.first_chunk()?))
 }
 
 fn chunks(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>), CodecError> {
-    let mut at = 12;
+    let mut rest = bytes.get(12..).unwrap_or_default();
     let mut json = None;
     let mut binary = None;
-    while let (Some(length), Some(kind)) = (word(bytes, at), word(bytes, at + 4)) {
-        let start = at + 8;
-        let end = start + index_from_u32(length);
-        let chunk = bytes
-            .get(start..end)
+    while let (Some(length), Some(kind)) = (word(rest, 0), word(rest, 4)) {
+        let (chunk, after) = rest
+            .get(8..)
+            .and_then(|content| content.split_at_checked(index_from_u32(length)))
             .ok_or_else(|| malformed("a glTF chunk ends after the file"))?;
         match kind {
             JSON_CHUNK => json = json.or(Some(chunk)),
             BINARY_CHUNK => binary = binary.or(Some(chunk)),
             _ => {}
         }
-        at = end;
+        rest = after;
     }
     Ok((
         json.ok_or_else(|| malformed("the binary glTF holds no JSON chunk"))?,
@@ -139,7 +140,7 @@ impl Scene<'_> {
         }
         let count = index(accessor, "count").unwrap_or(0);
         let kind = index(accessor, "componentType").unwrap_or(0);
-        let size = match kind {
+        let size: usize = match kind {
             5120 | 5121 => 1,
             5122 | 5123 => 2,
             5125 | 5126 => 4,
@@ -161,22 +162,30 @@ impl Scene<'_> {
             .buffers
             .get(index(view, "buffer").ok_or_else(absent)?)
             .ok_or_else(absent)?;
-        let stride = index(view, "byteStride").unwrap_or(size * width);
-        let start =
-            index(view, "byteOffset").unwrap_or(0) + index(accessor, "byteOffset").unwrap_or(0);
         let short = || malformed("a glTF accessor ends after its buffer");
-        let end = count
-            .checked_mul(stride)
-            .and_then(|length| length.checked_add(start))
+        let row_bytes = size.checked_mul(width).ok_or_else(short)?;
+        let stride = index(view, "byteStride")
+            .filter(|stride| *stride > 0)
+            .unwrap_or(row_bytes);
+        if stride < row_bytes || row_bytes == 0 {
+            return Err(malformed("the rows of a glTF buffer view overlap"));
+        }
+        let start = index(view, "byteOffset")
+            .unwrap_or(0)
+            .checked_add(index(accessor, "byteOffset").unwrap_or(0))
             .ok_or_else(short)?;
-        if count > 0 && end > bytes.len() + stride {
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        // The last row can end before a whole stride.
+        let rows = bytes.get(start..).ok_or_else(short)?.chunks(stride);
+        if rows.len() < count {
             return Err(short());
         }
-        let mut values = Vec::with_capacity(count * width);
-        for row in 0..count {
-            for column in 0..width {
-                let at = start + row * stride + column * size;
-                let raw = bytes.get(at..at + size).ok_or_else(short)?;
+        let mut values = Vec::with_capacity(count.checked_mul(width).ok_or_else(short)?);
+        for row in rows.take(count) {
+            let row = row.get(..row_bytes).ok_or_else(short)?;
+            for raw in row.chunks_exact(size) {
                 let (value, limit) = match (kind, raw) {
                     (5120, [a]) => (f64::from(a.cast_signed()), 127.0),
                     (5121, [a]) => (f64::from(*a), 255.0),
@@ -287,7 +296,15 @@ fn quaternion([x, y, z, w]: [f64; 4]) -> [[f64; 3]; 3] {
 
 fn local(node: &Value) -> Result<Transform, CodecError> {
     let rows = if let Some(m) = numbers::<16>(node.get("matrix")) {
-        [0, 1, 2].map(|row| [m[row], m[row + 4], m[row + 8], m[row + 12]])
+        let (columns, _) = m.as_chunks::<4>();
+        [0, 1, 2].map(|row| {
+            [
+                columns[0][row],
+                columns[1][row],
+                columns[2][row],
+                columns[3][row],
+            ]
+        })
     } else {
         let t = numbers::<3>(node.get("translation")).unwrap_or([0.0; 3]);
         let r = quaternion(numbers::<4>(node.get("rotation")).unwrap_or([0.0, 0.0, 0.0, 1.0]));
@@ -389,7 +406,7 @@ pub(crate) fn read(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<ReadFile, Co
             pending.push((
                 child.ok_or_else(|| malformed("a glTF node names no valid child"))?,
                 placement,
-                depth + 1,
+                depth.saturating_add(1),
             ));
         }
     }

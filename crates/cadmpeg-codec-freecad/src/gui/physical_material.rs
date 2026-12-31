@@ -3,15 +3,9 @@
 
 use std::collections::HashMap;
 
-use super::plan::{provider_identity_key, AppearancePlan};
+use super::plan::{provider_identity_key, shape_appearance_provider, AppearancePlan};
 use super::Graph;
 use crate::native::PropertyRecord;
-
-const FACE_LISTS: [&str; 3] = [
-    "fcstd:appearance:shape-material#",
-    "fcstd:appearance:face#",
-    "fcstd:appearance:tip-material#",
-];
 
 /// Puts the material UUID of each object on the shape appearances of its view
 /// provider.
@@ -44,15 +38,9 @@ pub(super) fn assign(plan: &mut AppearancePlan, graph: &Graph, properties: &[Pro
         })
         .collect::<HashMap<_, _>>();
     for appearance in &mut plan.appearances {
-        let id = appearance.id.as_str();
-        let provider = id.strip_prefix("fcstd:appearance:object#").or_else(|| {
-            FACE_LISTS
-                .iter()
-                .find_map(|list| id.strip_prefix(list))?
-                .rsplit_once(':')
-                .map(|(provider, _)| provider)
-        });
-        if let Some(material) = provider.and_then(|provider| by_provider.get(provider)) {
+        if let Some(material) =
+            shape_appearance_provider(&appearance.id).and_then(|provider| by_provider.get(provider))
+        {
             appearance.physical_token = Some((*material).to_owned());
         }
     }

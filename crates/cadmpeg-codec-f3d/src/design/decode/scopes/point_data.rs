@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact point-data levels and work-point constructions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::parameter_scope::payload_prologue;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
@@ -13,6 +15,7 @@ use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointConstruc
 use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointInput;
 use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointRule;
 use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
+use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PointDataVersion(u32);
@@ -44,6 +47,11 @@ impl PointDataVersion {
             Member::Tangent => self.0 >= 3,
             Member::Parameters | Member::Position | Member::ReferenceType => true,
         })
+    }
+
+    /// Whether the bytes after the input run have a settled frame.
+    pub(super) fn has_settled_tail(self) -> bool {
+        self.0 == 3
     }
 }
 
@@ -83,8 +91,12 @@ pub(super) fn point_data_places(
     version: PointDataVersion,
 ) -> Option<PointDataPlaces> {
     let (_, after_tag) = lp_ascii_filtered_view(bytes, start, 0..=2000, u8::is_ascii_graphic)?;
-    let (_, payload_at) =
-        lp_ascii_filtered_view(bytes, after_tag + 8, 0..=256, u8::is_ascii_graphic)?;
+    let (_, payload_at) = lp_ascii_filtered_view(
+        bytes,
+        after_tag.checked_add(8)?,
+        0..=256,
+        u8::is_ascii_graphic,
+    )?;
     let mut places = PointDataPlaces::default();
     let mut cursor = payload_prologue(bytes, payload_at, end)?;
     for member in version.members() {
@@ -125,6 +137,18 @@ struct PointDataLevel {
     reference_type: u32,
     reference_type_at: usize,
     inputs: Vec<DesignWorkPointInput>,
+    /// Byte offset of the end of the input run.
+    inputs_end: usize,
+}
+
+/// A point-data record and the places of its members that the construction
+/// does not hold.
+pub(super) struct ExactPointData {
+    pub(super) construction: DesignWorkPointConstruction,
+    /// Byte offset of the two point parameters.
+    pub(super) parameters_at: usize,
+    /// The bytes after the input run.
+    pub(super) tail: Range<usize>,
 }
 
 fn point_data_level(
@@ -162,6 +186,7 @@ fn point_data_level(
         reference_type,
         reference_type_at: places.reference_type,
         inputs,
+        inputs_end: cursor,
     })
 }
 
@@ -198,15 +223,16 @@ pub(in crate::design::decode) fn exact_point_data_construction<'a>(
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignWorkPointConstruction> {
     exact_point_data(bytes, records, point_record_indices, stream_types)
-        .map(|(construction, _)| construction)
+        .map(|point| point.construction)
 }
 
+/// The one point-data record among `point_record_indices`.
 pub(super) fn exact_point_data<'a>(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     point_record_indices: impl IntoIterator<Item = &'a u32>,
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
-) -> Option<(DesignWorkPointConstruction, usize)> {
+) -> Option<ExactPointData> {
     let mut candidate = None;
     for record_index in point_record_indices {
         for (start, paired) in records.frames(*record_index) {
@@ -257,7 +283,11 @@ pub(super) fn exact_point_data<'a>(
                         .ok()?,
                     reference_type_offset: u64::try_from(level.reference_type_at).ok()?,
                 };
-                let located = (construction, level.parameters_at);
+                let located = ExactPointData {
+                    construction,
+                    parameters_at: level.parameters_at,
+                    tail: level.inputs_end..paired,
+                };
                 if candidate.replace(located).is_some() {
                     return None;
                 }

@@ -45,7 +45,7 @@ fn an_ascii_file_keeps_the_mesh() {
         positions: source.model.tessellations[0]
             .vertices()
             .into_iter()
-            .map(cadmpeg_ir::units::FinitePoint3::get)
+            .map(cadmpeg_ir::scalar::FinitePoint3::get)
             .collect(),
         triangles: source.model.tessellations[0].triangles(),
     }];

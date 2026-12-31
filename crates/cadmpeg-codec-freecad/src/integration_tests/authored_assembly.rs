@@ -6,7 +6,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{AxisLimits, JointKind, JointMotion};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::{construction::FrameAxis, dimension::Dimension};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::FcstdCodec;

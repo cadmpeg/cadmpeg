@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::shared::{Law, ToolDisposition};
 use super::sketch::TextContent;
 use super::swept::{CornerTransition, Helix, SpineLimits};
+use crate::brep::Topology;
 use crate::design::construction::{kinds, Construction};
 use crate::design::dimension::Dimension;
 use crate::design::ids::SketchId;
@@ -23,7 +24,6 @@ use crate::design::options::{
     SheetOutput, SolidOutput,
 };
 use crate::design::selection::{Continuity, OrderedSelection, SetSelection};
-use crate::document::Topology;
 use crate::scalar::{Angle, Fraction, Length, NonNegativeLength, PositiveLength, PositiveReal};
 
 /// A patch: a sheet spanning a closed boundary, optionally through passing

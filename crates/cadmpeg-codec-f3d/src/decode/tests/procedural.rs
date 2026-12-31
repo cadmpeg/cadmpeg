@@ -827,7 +827,7 @@ fn generated_sub_surfaces_decode_and_write_exact_support_graphs() {
         let support = definition_payload.support();
         let parameter_ranges = definition_payload.parameter_ranges();
         assert_eq!(
-            parameter_ranges.map(cadmpeg_ir::units::FiniteVector::get),
+            parameter_ranges.map(cadmpeg_ir::scalar::FiniteVector::get),
             [[-1.0, 2.0], [-3.0, 4.0]]
         );
         assert!(matches!(decoded
@@ -880,7 +880,7 @@ fn generated_sub_surfaces_decode_and_write_exact_support_graphs() {
                 ProceduralSurfaceDefinition::SubSurface(matched_payload) => matches!(
                     (&matched_payload
                         .parameter_ranges()
-                        .map(cadmpeg_ir::units::FiniteVector::get),),
+                        .map(cadmpeg_ir::scalar::FiniteVector::get),),
                     ([[-1.0, 2.0], [-3.0, 4.0]],)
                 ),
                 _ => false,

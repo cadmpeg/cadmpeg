@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::history::settled_histories;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
@@ -217,10 +218,10 @@ fn member_with_created_component(held: bool) -> (Vec<String>, Vec<String>) {
         .iter_mut()
         .find(|member| member.id() == "part.f3d")
         .unwrap();
-    part.walk.scope_histories.insert(
+    part.walk.scope_histories = settled_histories([(
         format!("{STREAM}:design-parameter-scope#102"),
         history.id.clone(),
-    );
+    )]);
     if held {
         part.walk.facts.body_states.insert(first);
     }
@@ -665,10 +666,11 @@ fn an_archive_root_keeps_its_history_bindings_without_a_walk_of_its_states() {
         });
         if bound {
             let history = "f3d:BREP.synthetic.smbh:asm-history#0";
-            root.walk.scope_histories = scopes
-                .iter()
-                .map(|scope| (scope.id.clone(), history.to_owned()))
-                .collect();
+            root.walk.scope_histories = settled_histories(
+                scopes
+                    .iter()
+                    .map(|scope| (scope.id.clone(), history.to_owned())),
+            );
         }
         let decoded = root.decoded.as_mut().unwrap().as_mut().unwrap();
         let namespace = decoded

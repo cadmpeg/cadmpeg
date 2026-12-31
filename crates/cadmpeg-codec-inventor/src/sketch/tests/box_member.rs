@@ -97,6 +97,7 @@ fn box_inventory(frame_sketch: u32, group: [u32; 7]) -> SketchInventory {
             sketch: reference_to(frame_sketch),
         }),
         role_failures: Vec::new(),
+        parsed: None,
     });
     inventory.text_members.push(TextMember {
         segment_token: token,
@@ -105,6 +106,7 @@ fn box_inventory(frame_sketch: u32, group: [u32; 7]) -> SketchInventory {
             references: group.map(reference_to),
         }),
         role_failures: Vec::new(),
+        parsed: None,
     });
     list_member(&mut inventory, FRAME_ORDINAL);
     list_member(&mut inventory, GROUP_ORDINAL);

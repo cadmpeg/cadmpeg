@@ -23,56 +23,34 @@ pub(super) use swept::boolean;
 
 pub(super) use selections::{datum_feature, edge_witness, projected_source};
 
-#[derive(Clone, Copy)]
-pub(super) struct Records<'a> {
-    pub(super) features: &'a [crate::feature::PmDcFeature],
-    pub(super) patterns: &'a [crate::feature::PmDcPatternFeature],
-    pub(super) properties: &'a [crate::feature::PmDcFeatureProperty],
-}
-
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    records: Records<'_>,
-    parameters: &[crate::design::PmDcParameter],
-    reads: super::Reads<'_>,
+    property_records: &[crate::feature::PmDcFeatureProperty],
+    nodes: crate::feature::node::Nodes<'_>,
+    index: &super::FinishIndex<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let Records {
-        features: records,
-        patterns,
-        properties,
-    } = records;
     if ir.model.product_definitions.is_empty() {
         return Ok(());
     }
-    let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
-    let curves = reads.sketches.curve_entities();
-    let records = crate::record_identity::records_by_id(records);
-    let patterns = crate::record_identity::records_by_id(patterns);
-    let property_records = properties;
-    let properties = crate::record_identity::record_index(properties);
-    let parameters = crate::design::ParameterIndex::new(parameters, reads.parameters);
+    let records = &index.sources;
+    let patterns = &index.patterns;
+    let properties = &index.properties;
+    let parameters = &index.parameters;
     let tolerances = ir.tolerances;
-    for (node, recorded) in reads.nodes.stated() {
-        let index = ir
+    for (node, recorded) in nodes.stated() {
+        let feature_index = ir
             .design
             .features
             .binary_search_by(|item| item.id.cmp(&node.id))
             .map_err(|_| {
                 CodecError::malformed("Inventor v11 feature is absent from its history")
             })?;
-        let target = &mut ir.design.features[index];
+        let target = &mut ir.design.features[feature_index];
         ctx.charge_entities(1, "project Inventor v11 operation")?;
-        let (mut operation, reason, partial) = recorded::stated_with_nodes(
-            recorded,
-            selections::SketchData {
-                sketches: &reads.sketches.sketches,
-                entities: curves.as_ref(),
-                arrangements: Some(&arrangements),
-            },
-            reads.nodes,
-        );
+        let (mut operation, reason, partial) =
+            recorded::stated_with_nodes(recorded, index.sketches, nodes);
         if withhold_planes(&mut operation, &tolerances) {
             losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
                 "Feature {} has an incomplete operation: a plane it names {}.",

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Offset directrices in allocation-owned extrusion result charts.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::checked::ExactUnitVector3;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::families::consolidated::records::class25::{self, Class25SourceRelation};
 use crate::wire::bytes::{allocation_reference, compact_int, AllocationReference};
@@ -374,7 +376,7 @@ pub(super) fn uncompressed_3d_jet(bytes: &[u8]) -> Option<NurbsCurve> {
     let lo = view.f64_le()?;
     let hi = view.f64_le()?;
     let k_first = knots[0];
-    let k_last = knots[count - 1];
+    let k_last = *knots.last()?;
     let k_scale = 1.0_f64.max(k_first.abs()).max(k_last.abs());
     if !lo.is_finite()
         || !hi.is_finite()

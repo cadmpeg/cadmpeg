@@ -95,11 +95,11 @@ fn symmetric_measures_write_both_conventions_and_edit() {
 
 #[test]
 fn unstated_symmetric_measure_requires_evaluation_proof() {
+    use cadmpeg_ir::brep::Topology;
     use cadmpeg_ir::design::evaluation::{
         Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
     };
     use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
-    use cadmpeg_ir::document::Topology;
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};
@@ -207,6 +207,7 @@ fn a_canvas_is_omitted_without_a_step_import() {
         FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("f3d:Canvas"),
             marker: Some(cadmpeg_ir::design::feature::TimelineMarker::ReferenceImage),
+            geometry: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         },
@@ -361,6 +362,7 @@ fn canvas_operation() -> FeatureOperation {
     FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("f3d:Canvas"),
         marker: Some(cadmpeg_ir::design::feature::TimelineMarker::ReferenceImage),
+        geometry: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }
@@ -508,6 +510,44 @@ fn post_cut_canvas_keeps_feature_outcomes_counts_exact() {
 }
 
 #[test]
+fn a_marker_without_a_record_is_omitted_and_the_loss_names_its_options() {
+    use cadmpeg_ir::design::feature::TimelineMarker;
+    use cadmpeg_ir::design::options::NativeOption;
+
+    for marker in [
+        TimelineMarker::ReferenceImage,
+        TimelineMarker::Weldment,
+        TimelineMarker::BodyExport,
+    ] {
+        let mut ir = rectangle(10.0);
+        design::push_feature(
+            &mut ir,
+            "Marker",
+            FeatureOperation::Native {
+                kind: cadmpeg_ir::codec_name!("f3d:Marker"),
+                marker: Some(marker),
+                geometry: None,
+                native_options: NativeOptions::from([(
+                    cadmpeg_ir::codec_name!("f3d:unread"),
+                    NativeOption::Bool(Dimension::Literal(true)),
+                )]),
+                source_settings: NativeOptions::new(),
+            },
+        );
+        let (_, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        let id = design::feature_id("Marker");
+        let named = losses
+            .iter()
+            .filter(|loss| loss.entity.as_deref() == Some(id.as_str()))
+            .filter(|loss| {
+                let fields = loss.fields().unwrap_or_default();
+                matches!(fields, [name] if &**name == "f3d:unread")
+            });
+        assert_eq!(named.count(), 1, "{marker:?}");
+    }
+}
+
+#[test]
 fn weldment_and_body_export_markers_are_omitted_with_a_loss() {
     use cadmpeg_ir::design::feature::TimelineMarker;
 
@@ -528,6 +568,7 @@ fn weldment_and_body_export_markers_are_omitted_with_a_loss() {
             FeatureOperation::Native {
                 kind: kind.clone(),
                 marker: Some(marker),
+                geometry: None,
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
             },

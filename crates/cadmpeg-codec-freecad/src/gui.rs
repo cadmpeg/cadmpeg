@@ -33,14 +33,14 @@ use cadmpeg_ir::SourceProvenance;
 use crate::brep::ShapePayloadMeta;
 use crate::loss::FreecadLossCode;
 use crate::native::{
-    parse_bool, GuiDocumentRecord, GuiPropertyRecord, GuiViewProviderRecord, ObjectRecord,
+    property_bool_word, GuiDocumentRecord, GuiPropertyRecord, GuiViewProviderRecord, ObjectRecord,
     PropertyRecord,
 };
 use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 use color::{convert_packed_alpha, decode_color};
 use lists::validate_gui_list_payloads;
 use material::MaterialElement;
-use native_records::{append_native_provider, gui_state, unique_child};
+use native_records::{append_native_provider, gui_state};
 use plan::{
     binding_id, object_appearance_id, provider_identity_key, push_body_update, AppearancePlan,
     Assignment, PlanStart,
@@ -315,7 +315,12 @@ fn transfer_schema_one(
             &mut native_providers,
             &mut native_properties,
         )?;
-        let properties_node = unique_child(provider, "Properties")?.ok_or_else(|| {
+        let properties_node = crate::native::unique_child_element(
+            provider,
+            "Properties",
+            "GUI record has multiple child containers",
+        )?
+        .ok_or_else(|| {
             CodecError::malformed(format_args!("ViewProvider {name} has no Properties"))
         })?;
         let mut property_nodes = Vec::new();
@@ -394,7 +399,7 @@ fn transfer_schema_one(
         let visibility = values
             .get("Visibility")
             .and_then(|value| value.attribute("value"))
-            .and_then(parse_bool);
+            .and_then(property_bool_word);
         let transparency = values
             .get("Transparency")
             .and_then(|value| value.attribute("value"))
@@ -408,6 +413,18 @@ fn transfer_schema_one(
         let material = values
             .get("ShapeMaterial")
             .map(|node| MaterialElement::new(*node, requires_alpha_conversion));
+        let shape_color = match packed_color {
+            Some(packed) => Some(decode_color(packed, transparency)?),
+            None => match &material {
+                Some(material) => material.base_color_or_opaque(
+                    name,
+                    "ShapeMaterial",
+                    &mut losses,
+                    property_provenance("ShapeMaterial", "App::PropertyMaterial"),
+                )?,
+                None => None,
+            },
+        };
         let shape_payloads = payloads_by_owner
             .get(object_id)
             .into_iter()
@@ -421,9 +438,7 @@ fn transfer_schema_one(
                 &mut plan,
                 body_id,
                 visibility.map_or(Assignment::Keep, |visible| Assignment::Set(Some(visible))),
-                packed_color
-                    .map(|packed| decode_color(packed, transparency))
-                    .transpose(),
+                Ok(shape_color),
             )?;
         }
         if let Some(file) = values
@@ -573,10 +588,6 @@ fn transfer_schema_one(
                 property_provenance(property, "App::PropertyMaterial"),
             );
         }
-        let Some(packed_color) = packed_color else {
-            continue;
-        };
-        let appearance_id = object_appearance_id(&provider_key)?;
         if material.as_ref().is_some_and(MaterialElement::has_image) {
             material::charge_images(
                 &mut losses,
@@ -586,6 +597,10 @@ fn transfer_schema_one(
                 property_provenance("ShapeMaterial", "App::PropertyMaterial"),
             );
         }
+        let Some(shape_color) = shape_color else {
+            continue;
+        };
+        let appearance_id = object_appearance_id(&provider_key)?;
         plan.appearances.push(Appearance {
             name: Some(format!("{name} shape appearance")),
             asset_guid: material.as_ref().and_then(MaterialElement::uuid),
@@ -596,7 +611,7 @@ fn transfer_schema_one(
             ..Appearance::of_color(
                 appearance_id.clone(),
                 "FCStd ViewProvider ShapeMaterial",
-                decode_color(packed_color, transparency)?,
+                shape_color,
             )
         });
         for (index, body) in body_ids.into_iter().enumerate() {

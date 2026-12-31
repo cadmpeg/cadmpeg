@@ -236,6 +236,7 @@ fn unresolved_plane_chart_keeps_envelope_geometry_out_of_endpoint_evidence() {
             ctx,
             &scan,
             &ModelSurfaceIndex::new(&ir.geometry.surfaces),
+            &super::unresolved_plane_chart_ids(&scan, &carriers),
             &samples,
             &carriers,
         )
@@ -263,7 +264,14 @@ fn single_face_angular_two_chart_retains_one_sided_endpoint_evidence() {
     assert!(scan.curves.legacy_compatible_angular_curve_ids.is_empty());
     let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
     let mapped = crate::decode::with_service_context(|ctx| {
-        mapped_two_chart_endpoint_sets(ctx, &scan, &model_surfaces, &samples, &carriers)
+        mapped_two_chart_endpoint_sets(
+            ctx,
+            &scan,
+            &model_surfaces,
+            &super::unresolved_plane_chart_ids(&scan, &carriers),
+            &samples,
+            &carriers,
+        )
     })
     .expect("map single-face angular chart");
     assert_eq!(
@@ -273,7 +281,14 @@ fn single_face_angular_two_chart_retains_one_sided_endpoint_evidence() {
 
     samples.faces = [10, 11];
     let mapped = crate::decode::with_service_context(|ctx| {
-        mapped_two_chart_endpoint_sets(ctx, &scan, &model_surfaces, &samples, &carriers)
+        mapped_two_chart_endpoint_sets(
+            ctx,
+            &scan,
+            &model_surfaces,
+            &super::unresolved_plane_chart_ids(&scan, &carriers),
+            &samples,
+            &carriers,
+        )
     })
     .expect("map two-face angular chart");
     assert!(mapped.is_none());
@@ -752,6 +767,7 @@ fn two_chart_samples_validate_every_point_and_extend_a_nurbs_boundary_span() {
             &evaluation_ctx,
             &scan,
             &model_surfaces,
+            &BTreeSet::new(),
             &pcurve,
             &crate::decode::source_carriers::SourceUnitCarriers::default()
         )
@@ -767,6 +783,7 @@ fn two_chart_samples_validate_every_point_and_extend_a_nurbs_boundary_span() {
         &evaluation_ctx,
         &scan,
         &model_surfaces,
+        &BTreeSet::new(),
         &pcurve,
         &crate::decode::source_carriers::SourceUnitCarriers::default(),
     )
@@ -783,6 +800,7 @@ fn two_chart_samples_validate_every_point_and_extend_a_nurbs_boundary_span() {
         &evaluation_ctx,
         &scan,
         &model_surfaces,
+        &BTreeSet::new(),
         &pcurve,
         &crate::decode::source_carriers::SourceUnitCarriers::default()
     )
@@ -813,6 +831,7 @@ fn non_angular_two_chart_mapping_and_evidence_accept_stored_sample_rounding() {
             ctx,
             &scan,
             &ModelSurfaceIndex::new(&ir.geometry.surfaces),
+            &BTreeSet::new(),
             &samples,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
         )?;
@@ -1015,7 +1034,7 @@ fn short_fc02_path_supplies_one_sided_endpoint_evidence() {
         curve_id: 846,
         type_byte: 0,
         scalar_tokens,
-        reference_geometry: [0, 0],
+        reference_geometry: [Some(0); 2],
         opaque_spans: vec![
             crate::curve::CurveParameterOpaqueSpan {
                 raw: vec![0xfc, 0x02],
@@ -1324,6 +1343,93 @@ fn sampled_planar_circle_carrier_fits_stored_sample_precision_arcs_and_refuses_l
         offset: 0,
     };
     assert!(super::sampled_planar_circle_carrier(&plane, &nearly_collinear, 0).is_none());
+}
+
+#[test]
+fn transfer_analytic_pcurve_carriers_rejects_incompatible_large_circle_and_line() {
+    let radius = 500_000.0_f64;
+    let h = (radius * radius - 50.0_f64 * 50.0).sqrt();
+    let circle_center = [50.0, -h, 0.0];
+    let circle_point = |x: f64| [x, (radius * radius - (x - 50.0).powi(2)).sqrt() - h];
+    let angle = |x: f64| {
+        let p = circle_point(x);
+        (p[1] - circle_center[1]).atan2(p[0] - circle_center[0])
+    };
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.curves
+        .topology_rows
+        .push(crate::curve::CurveTopologyRow {
+            id: 7,
+            type_byte: 0,
+            feature_id: 0,
+            directions: [0x01, 0xf6],
+            faces: [std::num::NonZeroU32::new(11), std::num::NonZeroU32::new(10)],
+            next_edges: [7, 7],
+            offset: 0,
+        });
+    // Linear candidate on plane 11 (from (0,0) to (100,0) along +X), pushed via bound_prototype_pcurves.
+    // Wait: push the circle candidate FIRST by placing two_chart_pcurves? No: candidates Vec order is:
+    // pcurves, bound_prototype_pcurves, two_chart_pcurves! So put the circle in pcurves (Wait: pcurves is linear).
+    // Instead, put the line in two_chart_pcurves with samples on plane 11? No, bound_prototype_pcurves is checked BEFORE two_chart_pcurves.
+    // To put circle first in candidates, make the first candidate (from two_chart_pcurves) have planar_face = true
+    // and the second (from bound_prototype_pcurves) have planar_face = false!
+    // Face 11 is the XY plane (planar_face = true); face 12 is the XZ plane y=0 (Wait: also planar_face = true).
+    // Actually cylinder 10 intersects plane 11 in the circle (face 11 -> planar_face = true).
+    // And a cylinder along +X through (0,0,0) with ruling at z=0 gives the line on face 13 (planar_face = false)!
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.extend([
+        model_surface(
+            10,
+            cylinder_geometry(circle_center, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], radius),
+        ),
+        model_surface(
+            11,
+            plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ),
+        model_surface(
+            13,
+            cylinder_geometry([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0], 1.0),
+        ),
+    ]);
+    // Line on cylinder 13: u=0 is (0,0,0) + v*(1,0,0), v in [0, 100].
+    scan.curves
+        .bound_prototype_pcurves
+        .push(crate::curve::BoundPrototypePcurve {
+            curve_id: 7,
+            faces: [std::num::NonZeroU32::new(13), None],
+            face_0_endpoints: [[0.0, 0.0], [0.0, 100.0]],
+            face_1_endpoints: [[0.0, 0.0], [0.0, 0.0]],
+            offset: 0,
+        });
+    // Circle from plane 11 x cylinder 10.
+    scan.curves
+        .two_chart_pcurves
+        .push(crate::curve::TwoChartPcurveSamples {
+            curve_id: 7,
+            faces: [11, 10],
+            samples: [0.0, 50.0, 100.0]
+                .map(|x| [circle_point(x), [angle(x), 0.0]])
+                .to_vec(),
+            offset: 0,
+        });
+    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
+    let mut losses = Vec::new();
+    let mut source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let transferred = crate::decode::with_service_context(|ctx| {
+        transfer_analytic_pcurve_carriers(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut annotations,
+            &mut losses,
+            &mut source_carriers,
+        )
+    })
+    .expect("transfer analytic pcurve carriers");
+    assert!(
+        transferred.is_empty(),
+        "R=500000 circle and line over 100mm diverge by 2.5e-3 at midpoint and must be rejected"
+    );
 }
 
 mod overflowing_and_envelope;

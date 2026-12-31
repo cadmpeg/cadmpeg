@@ -7,6 +7,7 @@ use cadmpeg_core::xml::{push_xml, XmlPlace};
 use super::extrude::DEPTH_NAME;
 use super::sketch::Dimension;
 use super::{nodes, Facts, Feature, TIME_STAMP};
+use crate::equation::Mark;
 use crate::records::SketchRelationKind;
 use crate::stored::NATIVE_TO_IR;
 
@@ -25,7 +26,7 @@ struct Record<'a> {
     dimensions: Vec<(&'a str, String)>,
 }
 
-pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
+pub(super) fn keywords(facts: &Facts<'_>) -> (Vec<u8>, bool) {
     let numbered = facts.numbering.nodes();
     let mut records = nodes::DEFAULT
         .iter()
@@ -81,14 +82,15 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
         (left.tag, left.id.to_string()).cmp(&(right.tag, right.id.to_string()))
     });
     let mut xml = String::from(XML_DECLARATION);
+    let mut dropped = false;
     xml.push_str("<Keywords id=\"");
     xml.push_str(&TIME_STAMP.to_string());
     xml.push_str("\" Name=\"");
-    push_xml(&mut xml, facts.name, XmlPlace::Attribute);
+    dropped |= push_xml(&mut xml, facts.name, XmlPlace::Attribute);
     xml.push_str("\"><Configuration id=\"0\" Name=\"");
-    push_xml(&mut xml, facts.active, XmlPlace::Attribute);
+    dropped |= push_xml(&mut xml, facts.active, XmlPlace::Attribute);
     xml.push_str("\" Type=\"ConfigurationManager\" Material=\"");
-    push_xml(&mut xml, nodes::MATERIAL.name, XmlPlace::Attribute);
+    dropped |= push_xml(&mut xml, nodes::MATERIAL.name, XmlPlace::Attribute);
     xml.push_str("\"/>");
     for record in &records {
         xml.push('<');
@@ -96,11 +98,11 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
         xml.push_str(" id=\"");
         xml.push_str(&record.id.to_string());
         xml.push_str("\" Name=\"");
-        push_xml(&mut xml, record.name, XmlPlace::Attribute);
+        dropped |= push_xml(&mut xml, record.name, XmlPlace::Attribute);
         xml.push('"');
         if !record.label.is_empty() {
             xml.push_str(" Type=\"");
-            push_xml(&mut xml, record.label, XmlPlace::Attribute);
+            dropped |= push_xml(&mut xml, record.label, XmlPlace::Attribute);
             xml.push('"');
         }
         if record.dissectable {
@@ -113,9 +115,9 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
         xml.push('>');
         for (name, text) in &record.dimensions {
             xml.push_str("<Dimension Name=\"");
-            push_xml(&mut xml, name, XmlPlace::Attribute);
+            dropped |= push_xml(&mut xml, name, XmlPlace::Attribute);
             xml.push_str("\">");
-            push_xml(&mut xml, text, XmlPlace::Content);
+            dropped |= push_xml(&mut xml, text, XmlPlace::Content);
             xml.push_str("</Dimension>");
         }
         xml.push_str("</");
@@ -125,7 +127,7 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
     xml.push_str("</Keywords>");
     let mut payload = vec![KEYWORDS_LEAD];
     payload.extend_from_slice(xml.as_bytes());
-    payload
+    (payload, dropped)
 }
 
 fn millimetres(metres: f64) -> String {
@@ -137,7 +139,7 @@ fn display(dimension: &Dimension) -> String {
     let sign = if dimension.code == SketchRelationKind::Radius.native_code() {
         "R"
     } else if dimension.code == SketchRelationKind::Diameter.native_code() {
-        "<MOD-DIAM>"
+        Mark::Diameter.tokens()[0]
     } else {
         ""
     };
@@ -147,25 +149,26 @@ fn display(dimension: &Dimension) -> String {
 /// `swXmlContents/Features`: the `swSolidWorks` document listing the file,
 /// its model and its configuration. The `swVersion` attribute is left out:
 /// the writer's synthesis catalog is `sldprt:unknown`, which declares none.
-pub(super) fn features(facts: &Facts<'_>) -> Vec<u8> {
+pub(super) fn features(facts: &Facts<'_>) -> (Vec<u8>, bool) {
     let path = format!("{}.SLDPRT", facts.name);
     let mut xml = String::from(XML_DECLARATION);
+    let mut dropped = false;
     xml.push_str("<swSolidWorks xmlns=\"");
     xml.push_str(FEATURES_NAMESPACE);
     xml.push_str("\" swObjCount=\"3\"><swHeader swObjCount=\"1\"><swFile id=\"3\" swDocType=\"PART\" swCreationTime=\"");
     xml.push_str(&TIME_STAMP.to_string());
     xml.push_str("\" swPath=\"");
-    push_xml(&mut xml, &path, XmlPlace::Attribute);
+    dropped |= push_xml(&mut xml, &path, XmlPlace::Attribute);
     xml.push_str("\"/></swHeader><swModelList swObjCount=\"1\"><swModel id=\"2\" swName=\"");
-    push_xml(&mut xml, &path, XmlPlace::Attribute);
+    dropped |= push_xml(&mut xml, &path, XmlPlace::Attribute);
     xml.push_str("\" swConfigurationName=\"");
-    push_xml(&mut xml, facts.active, XmlPlace::Attribute);
+    dropped |= push_xml(&mut xml, facts.active, XmlPlace::Attribute);
     xml.push_str("\" swConfigurationId=\"0\" swLastModifiedStamp=\"1\" swConfigurationFlags=\"0\" swFileRef=\"3\"/></swModelList><swConfigurationList swObjCount=\"1\"><swConfiguration id=\"1\" swName=\"");
-    push_xml(&mut xml, facts.active, XmlPlace::Attribute);
+    dropped |= push_xml(&mut xml, facts.active, XmlPlace::Attribute);
     xml.push_str("\" swID=\"0\" swReference=\"");
-    push_xml(&mut xml, facts.name, XmlPlace::Attribute);
+    dropped |= push_xml(&mut xml, facts.name, XmlPlace::Attribute);
     xml.push_str("\" swMostRecentConfiguration=\"YES\" swConfigurationNeedsUpdate=\"NO\" swModelRef=\"2\"/></swConfigurationList><swExtFeatureList swObjCount=\"0\"/></swSolidWorks>");
-    xml.into_bytes()
+    (xml.into_bytes(), dropped)
 }
 
 pub(super) fn view_orientations() -> Vec<u8> {
@@ -175,5 +178,5 @@ pub(super) fn view_orientations() -> Vec<u8> {
 /// `Contents/CnfgObjs` of a part with no configuration objects: u32 `0` and
 /// an empty `CString`.
 pub(super) fn configuration_objects() -> Vec<u8> {
-    vec![0, 0, 0, 0, 0xff, 0xfe, 0xff, 0]
+    [&[0; 4][..], &cadmpeg_core::mfc_string::EMPTY].concat()
 }

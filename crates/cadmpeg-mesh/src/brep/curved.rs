@@ -234,9 +234,10 @@ impl<'a> Curved<'a> {
                 .smooth
                 .sort_by(|&a, &b| areas[b].total_cmp(&areas[a]).then(a.cmp(&b)));
         }
-        let mut around = vec![0; mesh.pos.len()];
+        let mut around = vec![0_u32; mesh.pos.len()];
         for &v in mesh.tris.iter().flatten() {
-            *around.slot_mut(to_usize(v)?)? += 1;
+            let count = around.slot_mut(to_usize(v)?)?;
+            *count = count.saturating_add(1);
         }
         Ok(Self {
             mesh,
@@ -382,7 +383,7 @@ impl<'a> Curved<'a> {
             .flatten()
             .filter(|&&v| {
                 let count = met.entry(v).or_insert(0);
-                *count += 1;
+                *count = count.saturating_add(1);
                 usize::try_from(v)
                     .ok()
                     .and_then(|v| self.around.get(v))
@@ -405,7 +406,7 @@ impl<'a> Curved<'a> {
                         let patch = self.reached(start, shape, FIT_TOLERANCE_MM, &mut reached);
                         if patch.is_none() && reached.len() >= LARGE_PATCH {
                             for misses in reached.iter().filter_map(|&f| self.misses.get(f)) {
-                                misses.set(MAX_MISSES.min(misses.get() + 1));
+                                misses.set(MAX_MISSES.min(misses.get().saturating_add(1)));
                             }
                         }
                         patch
@@ -489,11 +490,11 @@ impl<'a> Curved<'a> {
         let mut best: Option<Patch> = None;
         let mut tried = 0;
         for (index, &a) in free.iter().enumerate() {
-            for &c in &free[index + 1..] {
+            for &c in free.iter().skip(index).skip(1) {
                 if tried == NEIGHBOUR_PAIRS {
                     return best;
                 }
-                tried += 1;
+                tried = tried.saturating_add(1);
                 let seed = BTreeSet::from([a, middle, c]);
                 let points = self.points(seed.iter());
                 let planes = [a, middle, c].map(|f| (self.facets[f].middle, self.facets[f].normal));
@@ -546,7 +547,7 @@ impl<'a> Curved<'a> {
             .collect();
         let mut seeds = Vec::new();
         for (index, &a) in free.iter().enumerate() {
-            for &c in &free[index + 1..] {
+            for &c in free.iter().skip(index).skip(1) {
                 if seeds.len() < TURNED_PAIRS {
                     seeds.push(BTreeSet::from([a, middle, c]));
                 }

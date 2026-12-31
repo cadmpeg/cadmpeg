@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face boundary loops.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use super::geom::{to_u32, to_usize, Slot, NONE};
@@ -94,7 +96,11 @@ fn outer(
 }
 
 pub(super) fn trace(mesh: &Mesh, twin: &[u32], regions: &Regions) -> Result<Loops, MeshBrepError> {
-    let half_edges = mesh.tris.len() * 3;
+    let half_edges = mesh
+        .tris
+        .len()
+        .checked_mul(3)
+        .ok_or(MeshBrepError::Internal("half-edge count overflow"))?;
     let mut boundary: Vec<bool> = (0..half_edges).map(|_| false).collect();
     for (he, flag) in boundary.iter_mut().enumerate() {
         let other = *twin.slot(he)?;
@@ -153,7 +159,7 @@ fn next_boundary(
 ) -> Result<usize, MeshBrepError> {
     let mut current = he;
     for _ in 0..=limit {
-        let candidate = next_in_triangle(current);
+        let candidate = next_in_triangle(current)?;
         if *boundary.slot(candidate)? {
             return Ok(candidate);
         }

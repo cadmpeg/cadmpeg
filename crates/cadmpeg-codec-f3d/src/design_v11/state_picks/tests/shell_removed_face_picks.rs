@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::dressup::{BlendControls, Chamfer, ChamferSet, ShellFeature};
 use cadmpeg_ir::design::options::{Thickness, WallSide};
@@ -188,7 +189,7 @@ fn box_extrude_shell_removing_top_face_and_two_edge_chamfers_resolve_against_inp
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -292,7 +293,7 @@ fn shell_outside_thickness_and_unresolved_removed_faces_report_explicit_losses()
             &records,
             &definition,
             &Inputs {
-                scope_histories: &HashMap::new(),
+                scope_histories: &ScopeHistories::default(),
                 body_tails: &[],
                 bound_move_faces: &BTreeSet::new(),
             },

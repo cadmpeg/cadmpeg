@@ -6,9 +6,10 @@
 //! uses the rule lists defined by each production route.
 
 use cadmpeg_ir::ids::{PointId, ProductDefinitionId, RegionId, ShellId, VertexId};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::topology::{Point, Shell, Vertex};
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 /// Failure while assembling a frozen admissibility fixture.
 #[derive(Debug, thiserror::Error)]
@@ -42,7 +43,7 @@ pub fn rejected_missing_region(prefix: &str) -> Result<CadIr, FixtureError> {
     let point = PointId::mint(format!("{prefix}:point#0"))?;
     let vertex = VertexId::mint(format!("{prefix}:vertex#0"))?;
     let position =
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
             .ok_or(Point::NON_FINITE_POSITION)
             .map_err(FixtureError::Geometry)?;
     ir.geometry

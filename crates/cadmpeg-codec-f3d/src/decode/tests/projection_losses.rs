@@ -310,7 +310,7 @@ fn dimension() -> F3dNative {
         record_index: 21,
         scope_record_index: 10,
         local_ordinal: 0,
-        evaluated_value: 0.2,
+        evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(0.2).unwrap(),
         evaluated_value_offset: 40,
         parameter_record_index: parameter.record_index,
         owned_ordinal: 0,

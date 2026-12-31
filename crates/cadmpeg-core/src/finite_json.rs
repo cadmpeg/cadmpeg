@@ -745,4 +745,94 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, super::FiniteJsonError::Serialize(_)));
     }
+
+    #[test]
+    fn pretty_map_keys_reject_some_and_always_quote_inside_raw_value() {
+        use super::{write_pretty_json_erased, FiniteJsonError, JsonFloats, PrettyBatch};
+        use serde::ser::SerializeMap as _;
+        use std::collections::BTreeMap;
+
+        #[derive(serde::Serialize)]
+        enum Key {
+            Alpha,
+        }
+
+        struct RawMap;
+        impl serde::Serialize for RawMap {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                let mut m = s.serialize_map(Some(2))?;
+                m.serialize_entry("raw_key", &1_u8)?;
+                m.serialize_entry(&Key::Alpha, &2_u8)?;
+                m.end()
+            }
+        }
+
+        struct RawWrappedMap;
+        impl serde::Serialize for RawWrappedMap {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeStruct as _;
+                let mut st = s.serialize_struct("$serde_json::private::RawValue", 1)?;
+                st.serialize_field("$serde_json::private::RawValue", &RawMap)?;
+                st.end()
+            }
+        }
+
+        let map = BTreeMap::from([(Some("k"), 1_u8)]);
+        let mut batch = PrettyBatch::new(JsonFloats::Canonical);
+
+        let mut vec_out = Vec::new();
+        let err = batch
+            .render_at(0, &mut vec_out, &|s| serde::Serialize::serialize(&map, s))
+            .unwrap_err();
+        assert!(
+            matches!(err, FiniteJsonError::Serialize(ref e) if e.to_string().contains("key must be a string")),
+            "render_at accepted Some key: {vec_out:?} / {err:?}"
+        );
+
+        vec_out.clear();
+        let err = batch
+            .render_serialize_at(0, &mut vec_out, &map)
+            .unwrap_err();
+        assert!(
+            matches!(err, FiniteJsonError::Serialize(ref e) if e.to_string().contains("key must be a string")),
+            "render_serialize_at accepted Some key: {vec_out:?} / {err:?}"
+        );
+
+        let mut str_out = String::new();
+        let err = batch
+            .render_serialize_str_at(0, &mut str_out, &map)
+            .unwrap_err();
+        assert!(
+            matches!(err, FiniteJsonError::Serialize(ref e) if e.to_string().contains("key must be a string")),
+            "render_serialize_str_at accepted Some key: {str_out:?} / {err:?}"
+        );
+
+        let expected = "{\n  \"raw_key\": 1,\n  \"Alpha\": 2\n}";
+        vec_out.clear();
+        batch
+            .render_at(0, &mut vec_out, &|s| {
+                serde::Serialize::serialize(&RawWrappedMap, s)
+            })
+            .unwrap();
+        assert_eq!(std::str::from_utf8(&vec_out).unwrap(), expected);
+
+        vec_out.clear();
+        batch
+            .render_serialize_at(0, &mut vec_out, &RawWrappedMap)
+            .unwrap();
+        assert_eq!(std::str::from_utf8(&vec_out).unwrap(), expected);
+
+        str_out.clear();
+        batch
+            .render_serialize_str_at(0, &mut str_out, &RawWrappedMap)
+            .unwrap();
+        assert_eq!(str_out, expected);
+
+        vec_out.clear();
+        write_pretty_json_erased(None, JsonFloats::Canonical, None, &mut vec_out, &|s| {
+            serde::Serialize::serialize(&RawWrappedMap, s)
+        })
+        .unwrap();
+        assert_eq!(std::str::from_utf8(&vec_out).unwrap(), expected);
+    }
 }

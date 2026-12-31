@@ -1,5 +1,8 @@
 //! Named scalar records, operands and feature object names.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use super::names::name_end;
 use super::parameter_classes::{ambiguous_count_cell, count_cell, count_trailer};
 use super::relation_records::{
     compact_scalar_layout, legacy_scalar_layout, scalar_role, shifted_value_only_scalar_trailer,
@@ -14,6 +17,7 @@ use crate::records::{
     FeatureInputOperandKind, FeatureInputScalar, FeatureInputScalarRole,
 };
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::{HashMap, HashSet};
@@ -42,9 +46,6 @@ pub(crate) fn stating<T>(
     scalars
 }
 
-/// The start of a counted UTF-16 string.
-const STRING_MARKER: &[u8] = &[0xff, 0xfe, 0xff];
-
 pub(crate) fn named_scalars(
     payload: &[u8],
     parent: &str,
@@ -64,7 +65,7 @@ pub(crate) fn named_scalars(
         // The value of a string parameter is a string, which no dimension holds.
         if payload
             .get(value_offset..)
-            .is_some_and(|value| value.starts_with(STRING_MARKER))
+            .is_some_and(|value| value.starts_with(&STRING_MARKER))
         {
             continue;
         }
@@ -147,17 +148,7 @@ pub(super) fn short_header_witnesses(
         let Some(name_offset) = usize::try_from(name.offset).ok() else {
             continue;
         };
-        let Some(units) = name_offset
-            .checked_add(NAME_MARKER.len())
-            .and_then(|at| payload.get(at))
-            .copied()
-        else {
-            continue;
-        };
-        let Some(header) = name_offset
-            .checked_add(NAME_MARKER.len() + 1)
-            .and_then(|at| at.checked_add(usize::from(units).checked_mul(2)?))
-        else {
+        let Some(header) = name_end(payload, name_offset) else {
             continue;
         };
         let Some(value) = scalar_value_offset(payload, name_offset, padded) else {
@@ -195,7 +186,9 @@ pub(super) fn short_header_witnesses(
         {
             continue;
         }
-        let end = declaration.body();
+        let Some(end) = declaration.body() else {
+            continue;
+        };
         let Some(token_at) = end.checked_add(4) else {
             continue;
         };
@@ -214,14 +207,13 @@ pub(super) fn short_header_witnesses(
 pub(super) fn is_loose(payload: &[u8], name: &FeatureInputName) -> bool {
     let read = || {
         let at = usize::try_from(name.offset).ok()?;
-        let units = usize::from(*payload.get(at.checked_add(NAME_MARKER.len())?)?);
-        let header = at + NAME_MARKER.len() + 1 + units * 2;
+        let header = name_end(payload, at)?;
         let after = payload.get(header..)?.strip_prefix(SCALAR_HEADER)?;
         let trailer = after.get(size_of::<f64>()..)?;
         let next = trailer.get(class_reference::CLASS_REFERENCE..)?;
         let head = if let Some(declared) = next.strip_prefix(CLASS_MARKER) {
             let length = usize::from(View::u16_le_at(declared, 0)?);
-            declared.get(2 + length..)?
+            declared.get(2_usize.checked_add(length)?..)?
         } else {
             is_class_token(View::u16_le_at(next, 0)?).then_some(next.get(2..)?)?
         };
@@ -238,10 +230,7 @@ pub(super) fn scalar_value_offset(
     name_offset: usize,
     padded: bool,
 ) -> Option<usize> {
-    let units = usize::from(*payload.get(name_offset.checked_add(NAME_MARKER.len())?)?);
-    let header_offset = name_offset
-        .checked_add(NAME_MARKER.len() + 1)?
-        .checked_add(units.checked_mul(2)?)?;
+    let header_offset = name_end(payload, name_offset)?;
     if let Some(value_offset) = scalar_header_end(payload, header_offset) {
         return Some(value_offset);
     }
@@ -251,18 +240,18 @@ pub(super) fn scalar_value_offset(
     {
         return Some(compact_value_offset);
     }
-    let value_only_offset = header_offset.checked_add(VALUE_ONLY_SCALAR_HEADER.len())?;
-    let shifted_value_offset = value_only_offset.checked_add(4)?;
-    let shifted_trailer_offset = shifted_value_offset.checked_add(8)?;
-    if payload.get(header_offset..value_only_offset) == Some(VALUE_ONLY_SCALAR_HEADER)
-        && payload.get(value_only_offset..shifted_value_offset) == Some(&[0; 4])
-        && View::f64_le_at(payload, shifted_value_offset).is_some_and(f64::is_finite)
-        && shifted_value_only_scalar_trailer(payload, shifted_trailer_offset)
-    {
-        return Some(shifted_value_offset);
+    if let Some(value_only_offset) = value_only_header_end_at(payload, header_offset) {
+        let shifted_value_offset = value_only_offset.checked_add(4)?;
+        let shifted_trailer_offset = shifted_value_offset.checked_add(8)?;
+        if payload.get(value_only_offset..shifted_value_offset) == Some(&[0; 4])
+            && View::f64_le_at(payload, shifted_value_offset).is_some_and(f64::is_finite)
+            && shifted_value_only_scalar_trailer(payload, shifted_trailer_offset)
+        {
+            return Some(shifted_value_offset);
+        }
+        return Some(value_only_value_offset(payload, value_only_offset, padded));
     }
-    (payload.get(header_offset..value_only_offset) == Some(VALUE_ONLY_SCALAR_HEADER))
-        .then(|| value_only_value_offset(payload, value_only_offset, padded))
+    None
 }
 
 /// Whether the lane `payload` whose object names are `names` writes the
@@ -282,11 +271,9 @@ pub(super) fn padded_header(payload: &[u8], names: &[FeatureInputName]) -> bool 
         };
         let eighteen = header_end.checked_add(padded::VALUE);
         if value_only_value_offset(payload, header_end, false) != header_end
-            && eighteen.is_some_and(|value| {
-                payload
-                    .get(value..value + size_of::<u32>())
-                    .is_some_and(|low| low != [0; 4])
-            })
+            && eighteen
+                .and_then(|value| payload.get(value..value.checked_add(size_of::<u32>())?))
+                .is_some_and(|low| low != [0; 4])
         {
             return false;
         }
@@ -295,13 +282,13 @@ pub(super) fn padded_header(payload: &[u8], names: &[FeatureInputName]) -> bool 
     witness
 }
 
-fn value_only_header_end(payload: &[u8], name_offset: usize) -> Option<usize> {
-    let units = usize::from(*payload.get(name_offset.checked_add(NAME_MARKER.len())?)?);
-    let header_offset = name_offset
-        .checked_add(NAME_MARKER.len() + 1)?
-        .checked_add(units.checked_mul(2)?)?;
+pub(super) fn value_only_header_end_at(payload: &[u8], header_offset: usize) -> Option<usize> {
     let header_end = header_offset.checked_add(VALUE_ONLY_SCALAR_HEADER.len())?;
     (payload.get(header_offset..header_end) == Some(VALUE_ONLY_SCALAR_HEADER)).then_some(header_end)
+}
+
+fn value_only_header_end(payload: &[u8], name_offset: usize) -> Option<usize> {
+    value_only_header_end_at(payload, name_end(payload, name_offset)?)
 }
 
 /// The value offset behind the zero-padded 22-byte header whose 14-byte
@@ -322,7 +309,7 @@ fn unambiguous_padded_value(payload: &[u8], header_end: usize) -> bool {
         let short_count = header_end.checked_add(size_of::<i32>());
         !count_trailer(payload, value)
             && !class_reference_trailer(payload, value)
-            && !short_count.is_some_and(|at| count_trailer(payload, at))
+            && short_count.is_none_or(|at| !count_trailer(payload, at))
     })
 }
 
@@ -453,7 +440,13 @@ fn operand_cells(
     let second = if compact {
         43
     } else {
-        first + operand_cell::LEN
+        const SECOND_DEFAULT: usize = 35 + operand_cell::LEN;
+        const SECOND_LEGACY: usize = 36 + operand_cell::LEN;
+        if legacy_scalar_layout(payload, trailer_offset) {
+            SECOND_LEGACY
+        } else {
+            SECOND_DEFAULT
+        }
     };
     [first, second].map(|relative| {
         let offset = trailer_offset.checked_add(relative)?;
@@ -515,8 +508,9 @@ fn padded_sketch_trailer(payload: &[u8], trailer_offset: usize) -> bool {
         && payload
             .get(tail..marker)
             .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
-        && payload
-            .get(marker + 1..flag)
+        && marker
+            .checked_add(1)
+            .and_then(|after| payload.get(after..flag))
             .is_some_and(|bytes| matches!(bytes, [0, 0, 0, 2 | 3, 0]))
         && matches!(payload.get(flag), Some(0 | 1))
         && payload
@@ -752,6 +746,14 @@ impl<'a> LaneObjects<'a> {
             .filter_map(|(lane, objects)| Some(read(lane, objects.span(feature)?)));
         unanimous(readings).flatten()
     }
+}
+
+/// A stream's name records by their identity.
+pub(crate) fn name_values(lane: &FeatureInputLane) -> HashMap<&str, &str> {
+    lane.names
+        .iter()
+        .map(|name| (name.id.as_str(), name.value.as_str()))
+        .collect()
 }
 
 /// A stream with the index of its object names.

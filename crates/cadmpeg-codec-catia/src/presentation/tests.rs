@@ -11,15 +11,17 @@ use cadmpeg_ir::topology::{Body, BodyKind, Color};
 use cadmpeg_ir::{AnnotationBuilder, CadIr};
 
 use super::{
-    body_colors, materials, places, standard_population_index, state_bodies, state_materials,
+    body_colors, body_name, body_visible, materials, places, state_bodies, state_materials,
     Lacking, Materials, Part, Place,
 };
 use crate::container::scene_tree::SceneTree;
+use crate::face_family::FaceFamilies;
 use crate::native::display::BlockDisplay;
 use crate::native::material::{Described, Rendering, StoredDensity, StoredRendering};
 use crate::native::named_records::NamedRecords;
 use crate::native::CatiaNative;
 use crate::object_graph::ModelingGraphScope;
+use crate::test_support::test_face_family::face_families;
 use crate::test_support::test_feature_tree::{
     display_value, displayed_part, DISPLAYED, VP_GLOBAL, VP_LINE, VP_MESH,
 };
@@ -69,8 +71,9 @@ fn with_places<T>(
     let displays = BlockDisplay::all(&native);
     let part = Part::read(&native, &displays, &ModelingGraphScope::Unscoped).expect("one part");
     let tree = mds.map(|mds| SceneTree::read(mds).expect("the tree has a reading"));
-    let starts = mds.map(face_starts).unwrap_or_default();
-    let places = places(ir, tree.as_ref(), Some(&part), &starts);
+    let mut families = face_families(ir);
+    families.population_starts = mds.map(face_starts).unwrap_or_default();
+    let places = places(ir, tree.as_ref(), Some(&part), &families);
     read(&part, &places)
 }
 
@@ -390,18 +393,54 @@ fn one_material_record_serves_each_target_of_its_name() {
 }
 
 #[test]
-fn unbound_points_body_is_not_standard_population_zero() {
-    assert_eq!(standard_population_index("catia:standard:body#0"), Some(0));
+fn an_e5_body_uses_its_unique_allocation_end_scene_chain() {
+    let rep = |allocation_end: u32| {
+        let mut inner = vec![0x04, 0xfd, 0xff];
+        inner.extend(1_u32.to_be_bytes());
+        inner.extend([0; 21]);
+        inner.extend(allocation_end.to_le_bytes());
+        let mut span = vec![0x00, 0x95, u8::try_from(inner.len()).expect("short rep")];
+        span.extend(inner);
+        span
+    };
+    let mut root = scene_node(
+        2,
+        true,
+        &[
+            scene_node(3, true, &[scene_node(5, true, &[rep(40)])]),
+            scene_node(8, false, &[scene_node(6, true, &[rep(300)])]),
+        ],
+    );
+    root.extend(1.0_f32.to_le_bytes());
+    let mds = mds_from_body(root);
+    let stream = displayed_part(None, &[]);
+    let ir = model(&[
+        ("catia:e5:body#42", BodyKind::Solid),
+        ("catia:e5:body#302", BodyKind::Solid),
+    ]);
+    let mut families = FaceFamilies::default();
+    families.record_e5_allocation(ir.geometry.bodies[0].id.clone(), 40);
+    families.record_e5_allocation(ir.geometry.bodies[1].id.clone(), 300);
+    let tree = SceneTree::read(&mds).expect("scene tree");
+    let native = CatiaNative::decode(&stream);
+    let part = Part::read(&native, &[], &ModelingGraphScope::Unscoped);
+    let found = places(&ir, Some(&tree), part.as_ref(), &families);
+    assert_eq!(found[0].owner, Some(3));
+    assert_eq!(found[1].owner, Some(8));
     assert_eq!(
-        standard_population_index("catia:standard:population-2/body#0"),
-        Some(2)
+        body_name(part.as_ref().expect("part"), &found[0]),
+        Some("Rotor")
     );
     assert_eq!(
-        standard_population_index("catia:standard:body#unbound-points"),
-        None
+        body_name(part.as_ref().expect("part"), &found[1]),
+        Some("Import1")
     );
     assert_eq!(
-        standard_population_index("catia:standard:population-2/body#unbound-points"),
-        Some(2)
+        body_visible(part.as_ref().expect("part"), &found[0]),
+        Some(true)
+    );
+    assert_eq!(
+        body_visible(part.as_ref().expect("part"), &found[1]),
+        Some(false)
     );
 }

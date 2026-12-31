@@ -9,12 +9,11 @@ use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::{CadIr, SourceMeta};
-use cadmpeg_ir::ids::{IdentityNamespace, ProductDefinitionId};
-use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::{IdentityNamespace, ProductDefinitionId, TessellationId};
 use cadmpeg_ir::report::decode::DecodeTransfer;
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
-use cadmpeg_ir::{ContainerKind, ContainerSummary, SourceFidelity};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+use cadmpeg_ir::{ContainerKind, ContainerSummary, ExternalDocument, SourceFidelity, SourceMeta};
 
 use crate::read::ReadFile;
 
@@ -45,7 +44,7 @@ pub fn inspect(file: ReadFile) -> ContainerSummary {
             ]),
         })
         .collect();
-    ContainerSummary::classified(
+    ContainerSummary::new(
         DialectLayers::of(DialectMatch::admitted(file.dialect)),
         ContainerKind::Stream,
         entries,

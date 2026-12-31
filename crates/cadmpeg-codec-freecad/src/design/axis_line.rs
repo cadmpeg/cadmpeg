@@ -8,11 +8,12 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{parallel, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{ReadLinePick, ReadSelection};
 use super::sketch_curve::SketchCurve;
@@ -31,8 +32,9 @@ const LINE_CARRIERS: [&str; 7] = [
     "PullDirection",
     "ReferenceAxis",
 ];
-const COINCIDENT_DISTANCE: f64 = 1.0e-6;
-const PARALLEL_SINE: f64 = 1.0e-9;
+use crate::native::{
+    COINCIDENT_MM as COINCIDENT_DISTANCE, PERPENDICULAR_TOLERANCE as PARALLEL_SINE,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Selector {
@@ -42,27 +44,11 @@ enum Selector {
 
 impl Selector {
     fn read(name: &str) -> Option<Self> {
-        let indexed = match name.rsplit_once('.') {
-            Some((path, indexed)) => path
-                .rsplit('.')
-                .next()
-                .is_some_and(|segment| segment.starts_with(';'))
-                .then_some(indexed)?,
-            None => name,
-        };
-        let number = |digits: &str| {
-            digits
-                .bytes()
-                .all(|digit| digit.is_ascii_digit())
-                .then(|| digits.parse::<usize>().ok())
-                .flatten()
-        };
-        if let Some(digits) = indexed.strip_prefix("Axis") {
-            return number(digits).map(Self::Axis);
+        match super::indexed_subelement(name)? {
+            ("Axis", index) => Some(Self::Axis(index)),
+            ("Edge", index) if index > 0 => Some(Self::Edge(index)),
+            _ => None,
         }
-        number(indexed.strip_prefix("Edge")?)
-            .filter(|index| *index > 0)
-            .map(Self::Edge)
     }
 }
 
@@ -121,25 +107,7 @@ impl<'a> Shapes<'a> {
                 id,
             );
         }
-        let keys = payloads
-            .iter()
-            .map(|payload| {
-                (
-                    crate::native::id_key(&payload.id),
-                    payload.property.as_str(),
-                )
-            })
-            .collect::<HashMap<_, _>>();
-        for body in &ir.geometry.bodies {
-            let property =
-                crate::native::payload_of(body.id.as_str(), |key| keys.contains_key(key))
-                    .and_then(|key| keys.get(key));
-            let Some(property) = property else {
-                continue;
-            };
-            let placement = body.transform.unwrap_or_else(Transform::identity);
-            insert_consistent(&mut shapes.placements, *property, placement);
-        }
+        shapes.placements = super::body_placements_by_property(&ir.geometry.bodies, payloads);
         shapes
     }
 
@@ -245,7 +213,7 @@ fn selected(
         return Ok(None);
     }
     let owned = required!(properties_by_owner.get(target).map(Vec::as_slice));
-    let sketch = if super::is_sketch(&object.type_name) {
+    let sketch = if crate::type_names::is_sketch(&object.type_name) {
         Some(required!(sketch_lines(ctx, object, owned)?))
     } else {
         None
@@ -312,8 +280,20 @@ pub(super) fn stored_pick(
         Some(Selector::Axis(_)) => ReadLinePick::Unread,
         _ => ReadLinePick::None,
     };
-    let Some(axis) = selected_axis(ctx, property, references, Edges::Lines)? else {
-        return Ok(unread);
+    let axis = match super::linked_frame_axis(property, references) {
+        Some((origin, direction, super::FrameAxis::Axis)) => ReadAxis {
+            origin,
+            direction,
+            pick: ReadLinePick::Read {
+                entity: None,
+                opposite: false,
+            },
+        },
+        Some((_, _, super::FrameAxis::PlaneNormal)) => return Ok(ReadLinePick::None),
+        None => match selected_axis(ctx, property, references, Edges::Lines)? {
+            Some(axis) => axis,
+            None => return Ok(unread),
+        },
     };
     if !collinear((origin, direction), (axis.origin, axis.direction)) {
         return Ok(ReadLinePick::Unread);
@@ -391,7 +371,7 @@ fn sketch_lines(
             continue;
         }
         let attributes: BTreeMap<String, String> = super::sketch_attributes(Some(carrier));
-        let construction = super::is_construction_geometry(node);
+        let construction = crate::native::is_construction_geometry(node);
         let line = match super::sketch_geometry(kind, &attributes, &mut Vec::new())? {
             SketchCurve::Line { start, end } => {
                 let (start, end) = (place(start), place(end));

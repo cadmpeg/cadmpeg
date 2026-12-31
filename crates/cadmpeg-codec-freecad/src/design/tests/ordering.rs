@@ -192,6 +192,7 @@ fn orderings(graph: &crate::persistence::Graph) -> (Ordering, Ordering) {
         owned_ordering(super::super::feature_ordinals(
             &graph.objects,
             &properties_by_owner,
+            &std::collections::HashSet::new(),
             &Names::new(&graph.objects, &graph.properties),
             &parent_by_member,
             &std::collections::HashSet::new(),
@@ -407,6 +408,7 @@ fn design_object_ordering_is_linear_in_a_reverse_dependency_chain() {
     let (ordinals, in_cycle) = super::super::feature_ordinals(
         &graph.objects,
         &properties_by_owner,
+        &std::collections::HashSet::new(),
         &Names::new(&graph.objects, &graph.properties),
         &HashMap::new(),
         &std::collections::HashSet::new(),

@@ -17,7 +17,7 @@ use crate::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use crate::geometry::SolvedCurveGeometry;
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
-use crate::units::{NonzeroPoint2, OrthonormalFrame3};
+use crate::scalar::{NonzeroPoint2, OrthonormalFrame3};
 
 const EPS_FRAME_TILT: f64 = 1.0e-9;
 const EPS_POLE: f64 = 1.0e-12;

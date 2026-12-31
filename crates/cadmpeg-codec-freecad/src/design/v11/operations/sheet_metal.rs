@@ -21,8 +21,8 @@ use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::NonNegativeLength;
-use cadmpeg_ir::units::FinitePoint2;
 
 use crate::design::sheet_metal::{ReadBaseWall, ReadFold, NEUTRAL_FACTOR};
 use crate::design::sketch_curve::ReadEntity;
@@ -35,7 +35,7 @@ use super::{
     Transform,
 };
 
-const CORNER_TOLERANCE: f64 = 1.0e-6;
+use crate::native::COINCIDENT_MM as CORNER_TOLERANCE;
 
 const PROFILE_CURVE_LIMIT: usize = 512;
 
@@ -66,7 +66,7 @@ pub(super) fn fold(
     let stated = match read.refold {
         Some(Ok(())) => refold(read, stating, losses),
         Some(Err(cause)) => Err(cause),
-        None => bend(read, stating),
+        None => bend(read, stating, losses),
     };
     match stated {
         Ok(operation) => Some((operation, false)),
@@ -166,7 +166,11 @@ fn contour_flange(
     Ok((operation, shown.radius_side.is_some()))
 }
 
-fn bend(read: &ReadFold, stating: &Stating<'_>) -> Result<FeatureOperation, &'static str> {
+fn bend(
+    read: &ReadFold,
+    stating: &Stating<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<FeatureOperation, &'static str> {
     if read.unfold {
         return Err("it shows the sheet unfolded");
     }
@@ -202,12 +206,22 @@ fn bend(read: &ReadFold, stating: &Stating<'_>) -> Result<FeatureOperation, &'st
         line_face: Some(shown.line_face),
         fixed_side: Some(shown.fixed_side),
     };
-    let allowance = BendAllowance::KFactor(stating.dimension(
+    let mut native_options = BTreeMap::new();
+    let mut dropped = Vec::new();
+    let allowance = super::bend_wall::k_factor_allowance(
+        stating,
         NEUTRAL_FACTOR,
+        cadmpeg_ir::codec_name!("fcstd:kfactor"),
         read.neutral_factor,
-        read.neutral_factor.get(),
-    ));
-    Ok(sheet_metal(kind, Some(allowance)))
+        &mut native_options,
+        &mut dropped,
+    );
+    stating.note(&dropped, losses);
+    Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
+        allowance,
+        native_options,
+        ..SheetMetal::new(kind)
+    })))
 }
 
 fn refold(
@@ -222,36 +236,41 @@ fn refold(
     };
     let line = Members::new(vec![pick(PickTarget::SketchEntity(line.id.clone()), None)])
         .map_err(|_| "its bend line is not selected")?;
-    stating.note(&["bend line", "bend angle", "bend radius"], losses);
-    let allowance = BendAllowance::KFactor(stating.dimension(
+    let mut dropped = vec!["bend line", "bend angle", "bend radius"];
+    let mut native_options = BTreeMap::from([
+        (
+            cadmpeg_ir::codec_name!("fcstd:BendLine"),
+            NativeOption::Selection(Selection::new(stating.anchor.clone(), Picks::Named(line))),
+        ),
+        (
+            cadmpeg_ir::codec_name!("fcstd:angle"),
+            NativeOption::Angle(stating.dimension(
+                "angle",
+                Angle::from(read.angle),
+                read.angle.get(),
+            )),
+        ),
+        (
+            cadmpeg_ir::codec_name!("fcstd:radius"),
+            NativeOption::Length(stating.dimension(
+                "radius",
+                Length::from(read.radius),
+                read.radius.get(),
+            )),
+        ),
+    ]);
+    let allowance = super::bend_wall::k_factor_allowance(
+        stating,
         NEUTRAL_FACTOR,
+        cadmpeg_ir::codec_name!("fcstd:kfactor"),
         read.neutral_factor,
-        read.neutral_factor.get(),
-    ));
+        &mut native_options,
+        &mut dropped,
+    );
+    stating.note(&dropped, losses);
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        allowance: Some(allowance),
-        native_options: BTreeMap::from([
-            (
-                cadmpeg_ir::codec_name!("fcstd:BendLine"),
-                NativeOption::Selection(Selection::new(stating.anchor.clone(), Picks::Named(line))),
-            ),
-            (
-                cadmpeg_ir::codec_name!("fcstd:angle"),
-                NativeOption::Angle(stating.dimension(
-                    "angle",
-                    Angle::from(read.angle),
-                    read.angle.get(),
-                )),
-            ),
-            (
-                cadmpeg_ir::codec_name!("fcstd:radius"),
-                NativeOption::Length(stating.dimension(
-                    "radius",
-                    Length::from(read.radius),
-                    read.radius.get(),
-                )),
-            ),
-        ]),
+        allowance,
+        native_options,
         ..SheetMetal::new(SheetMetalKind::Refold {
             bends: Some(BendSet::All),
         })

@@ -56,10 +56,10 @@ fn thin_extrude(ir: &Value) -> (&Value, &Value) {
 }
 
 fn record<'a>(ir: &'a Value, arena: &str, id: &Value) -> &'a Value {
-    rows(&ir["design"][arena])
-        .iter()
-        .find(|record| record["id"] == *id)
-        .unwrap_or_else(|| panic!("{arena} record {id}"))
+    let key = id
+        .as_str()
+        .unwrap_or_else(|| panic!("{arena} record id is not a string: {id}"));
+    cadmpeg_test_support::wire::row(&ir["design"][arena], "id", key)
 }
 
 fn vector(value: &Value) -> [f64; 3] {
@@ -513,7 +513,7 @@ fn body_box(ir: &cadmpeg_ir::CadIr) -> ([f64; 3], [f64; 3]) {
         .as_ref()
         .and_then(|vertices| vertices.measured())
         .expect("a measured vertex box");
-    let corner = |at: cadmpeg_ir::units::FinitePoint3| {
+    let corner = |at: cadmpeg_ir::scalar::FinitePoint3| {
         let at = at.get();
         [at.x, at.y, at.z]
     };

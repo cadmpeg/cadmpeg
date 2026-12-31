@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CATIA V4 `.model` document decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::report::decode::DecodeTransfer;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::container::{self, MAX_SCAN_WORK};
@@ -196,16 +198,24 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 }
             }
 
-            let geom_count = inv.prefix_counts.get("VOL").copied().unwrap_or(0)
-                + inv.prefix_counts.get("FAC").copied().unwrap_or(0)
-                + inv.prefix_counts.get("SUR").copied().unwrap_or(0)
-                + inv.prefix_counts.get("CRV").copied().unwrap_or(0)
-                + inv.prefix_counts.get("PLN").copied().unwrap_or(0);
-            if geom_count > 0 || inv.body_count > 0 || inv.record_count > 0 {
-                losses.push(CatiaV4LossCode::GeometryPending.note(format!(
-                    "data chunk contains {} record(s) ({} named element(s), {} geometric element(s)); B-rep and wireframe geometry decoding is pending",
-                    inv.record_count, inv.named_element_count, geom_count
-                )));
+            let geom_count = ["VOL", "FAC", "SUR", "CRV", "PLN"]
+                .into_iter()
+                .map(|prefix| inv.prefix_counts.get(prefix).copied().unwrap_or(0))
+                .try_fold(0u64, u64::checked_add);
+            match geom_count {
+                Some(count) if count > 0 || inv.body_count > 0 || inv.record_count > 0 => {
+                    losses.push(CatiaV4LossCode::GeometryPending.note(format!(
+                        "data chunk contains {} record(s) ({} named element(s), {count} geometric element(s)); B-rep and wireframe geometry decoding is pending",
+                        inv.record_count, inv.named_element_count
+                    )));
+                }
+                Some(_) => {}
+                None => {
+                    losses.push(CatiaV4LossCode::GeometryPending.note(format!(
+                        "data chunk contains {} record(s) ({} named element(s), geometric element count overflowed u64); B-rep and wireframe geometry decoding is pending",
+                        inv.record_count, inv.named_element_count
+                    )));
+                }
             }
         }
 

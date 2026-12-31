@@ -18,7 +18,8 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::{EdgeCarrier, ParameterInterval};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::EdgeCarrier;
 
 use super::history::{face_of_name, has_loss, operation};
 use super::{decode, specimens, BOX_HALF_X, BOX_HALF_Y, BOX_HEIGHT, P04D};

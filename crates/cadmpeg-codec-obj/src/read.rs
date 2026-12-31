@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Wavefront OBJ.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::math::Point3;
@@ -28,7 +30,9 @@ pub(crate) fn confidence(start: &[u8]) -> Confidence {
         match tokens.next() {
             None => {}
             Some(word) if word.starts_with('#') => {}
-            Some("v") if point(&mut tokens).is_some() => vertices += 1,
+            Some("v") if point(&mut tokens).is_some() => {
+                vertices = usize::saturating_add(vertices, 1);
+            }
             Some(word) if STATEMENTS.contains(&word) => {}
             Some(_) => return Confidence::No,
         }
@@ -97,7 +101,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<ReadFile, CodecError> {
                 if whole && ring.len() >= 3 {
                     mesh.push_polygon(&ring);
                 } else {
-                    skipped += 1;
+                    skipped = usize::saturating_add(skipped, 1);
                 }
             }
             Some("o") => {

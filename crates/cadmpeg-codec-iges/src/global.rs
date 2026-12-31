@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Global delimiters, count-driven Hollerith values, units, and metadata.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::card::{counted_string, CardScan, CountedStringFault, Section};
+use crate::card::{counted_string, CardScan, CardWidth, CountedStringFault, Section};
 use crate::loss::IgesLossCode;
 use crate::version::{DialectRecovery, UnverifiedDialectRecovery, VersionFlag};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 
@@ -403,7 +405,7 @@ fn global_loss_note(
 ) -> LossNote {
     let message = format!(
         "IGES Global field {} ({}) is {}; {consequence}",
-        index + 1,
+        index.checked_add(1).unwrap_or(index),
         field_name(index),
         defect.as_str()
     );
@@ -419,7 +421,7 @@ fn recovered_real_loss_note(index: usize, source: &str, value: f64) -> LossNote 
         "IGES Global field {} ({}) uses noncanonical real syntax {source:?}; the \
          decoder recovered finite value {value}; \
          {REAL_SYNTAX_RECOVERY_CONSEQUENCE}",
-        index + 1,
+        index.checked_add(1).unwrap_or(index),
         field_name(index)
     );
     admitted_global_loss(IgesLossCode::GlobalNumericSyntaxRecovered, message)
@@ -454,10 +456,6 @@ const fn prohibited_delimiter_byte(byte: u8) -> bool {
         || matches!(byte, b' ' | b'+' | b'-' | b'.' | b'D' | b'E' | b'H')
 }
 
-fn source_span_crosses_card(start: usize, end: usize) -> bool {
-    end > start && start / 72 != (end - 1) / 72
-}
-
 fn hollerith(bytes: &[u8], start: usize) -> Result<Option<(&[u8], usize)>, GlobalFault> {
     let Some(string) = counted_string(bytes, start) else {
         return Ok(None);
@@ -476,12 +474,17 @@ fn first_delimiter(bytes: &[u8]) -> Result<(u8, usize), GlobalFault> {
         .position(|byte| *byte != b' ')
         .unwrap_or(bytes.len());
     if bytes.get(start) == Some(&b',') {
-        return Ok((b',', start + 1));
+        let next = start
+            .checked_add(1)
+            .ok_or_else(|| defect("Global delimiter offset overflows"))?;
+        return Ok((b',', next));
     }
     let Some((payload, cursor)) = hollerith(bytes, start)? else {
         let mut digit_end = start;
         while bytes.get(digit_end).is_some_and(u8::is_ascii_digit) {
-            digit_end += 1;
+            digit_end = digit_end
+                .checked_add(1)
+                .ok_or_else(|| defect("Global delimiter digit offset overflows"))?;
         }
         let file_ended =
             bytes.get(start).is_none() || (digit_end != start && bytes.get(digit_end).is_none());
@@ -491,7 +494,10 @@ fn first_delimiter(bytes: &[u8]) -> Result<(u8, usize), GlobalFault> {
             defect("parameter delimiter is not a Hollerith string")
         });
     };
-    if source_span_crosses_card(start, cursor - payload.len()) {
+    let header_end = cursor
+        .checked_sub(payload.len())
+        .ok_or_else(|| defect("Hollerith header offset underflows"))?;
+    if CardWidth::GLOBAL.crosses(start..header_end) {
         return Err(defect(
             "parameter delimiter is not a valid one-card Hollerith string",
         ));
@@ -501,7 +507,12 @@ fn first_delimiter(bytes: &[u8]) -> Result<(u8, usize), GlobalFault> {
     }
     let delimiter = payload[0];
     match bytes.get(cursor) {
-        Some(byte) if *byte == delimiter => Ok((delimiter, cursor + 1)),
+        Some(byte) if *byte == delimiter => {
+            let next = cursor
+                .checked_add(1)
+                .ok_or_else(|| defect("Global delimiter offset overflows"))?;
+            Ok((delimiter, next))
+        }
         Some(_) => Err(defect(
             "parameter delimiter does not terminate its Global field",
         )),
@@ -523,22 +534,33 @@ fn delimited_value(
             "IGES Global value offset exceeds input",
         ))
     })?;
+    let leading = bytes[start..]
+        .iter()
+        .position(|byte| *byte != b' ')
+        .unwrap_or(remaining);
     let value_start = start
-        + bytes[start..]
-            .iter()
-            .position(|byte| *byte != b' ')
-            .unwrap_or(remaining);
+        .checked_add(leading)
+        .ok_or_else(|| defect("Global value offset overflows"))?;
     if bytes.get(value_start) == Some(&parameter_delimiter) {
-        return Ok((Value::Omitted, value_start + 1, false));
+        let next = value_start
+            .checked_add(1)
+            .ok_or_else(|| defect("Global value offset overflows"))?;
+        return Ok((Value::Omitted, next, false));
     }
     if record_delimiter.is_some_and(|delimiter| bytes.get(value_start) == Some(&delimiter)) {
-        return Ok((Value::Omitted, value_start + 1, true));
+        let next = value_start
+            .checked_add(1)
+            .ok_or_else(|| defect("Global value offset overflows"))?;
+        return Ok((Value::Omitted, next, true));
     }
     let (value, end, allow_padding_after) =
         if let Some((payload, end)) = hollerith(bytes, value_start)? {
+            let header_end = end
+                .checked_sub(payload.len())
+                .ok_or_else(|| defect("Hollerith header offset underflows"))?;
             if !retain {
                 (Value::Omitted, end, true)
-            } else if source_span_crosses_card(value_start, end - payload.len()) {
+            } else if CardWidth::GLOBAL.crosses(value_start..header_end) {
                 (Value::Malformed(payload.to_vec()), end, true)
             } else {
                 (Value::String(payload.to_vec()), end, true)
@@ -550,9 +572,12 @@ fn delimited_value(
                 .and_then(|relative| value_start.checked_add(relative))
                 .ok_or_else(|| ended("record delimiter is missing"))?;
             let atom = &bytes[value_start..end];
+            let atom_end = end
+                .checked_add(1)
+                .ok_or_else(|| defect("Global value offset overflows"))?;
             if !retain || atom.iter().all(|byte| *byte == b' ') {
                 (Value::Omitted, end, false)
-            } else if source_span_crosses_card(value_start, end + 1) {
+            } else if CardWidth::GLOBAL.crosses(value_start..atom_end) {
                 (Value::Malformed(atom.to_vec()), end, false)
             } else {
                 (Value::Atom(atom.to_vec()), end, false)
@@ -562,19 +587,27 @@ fn delimited_value(
         let remaining = bytes.len().checked_sub(end).ok_or_else(|| {
             GlobalFault::Defect(CodecError::malformed("IGES Global separator exceeds input"))
         })?;
-        end + bytes[end..]
+        let padding = bytes[end..]
             .iter()
             .position(|byte| *byte != b' ')
-            .unwrap_or(remaining)
+            .unwrap_or(remaining);
+        end.checked_add(padding)
+            .ok_or_else(|| defect("Global separator offset overflows"))?
     } else {
         end
     };
     match bytes.get(separator_start).copied() {
         Some(separator) if separator == parameter_delimiter => {
-            Ok((value, separator_start + 1, false))
+            let next = separator_start
+                .checked_add(1)
+                .ok_or_else(|| defect("Global separator offset overflows"))?;
+            Ok((value, next, false))
         }
         Some(separator) if record_delimiter == Some(separator) => {
-            Ok((value, separator_start + 1, true))
+            let next = separator_start
+                .checked_add(1)
+                .ok_or_else(|| defect("Global separator offset overflows"))?;
+            Ok((value, next, true))
         }
         Some(_) => Err(defect("value is not followed by a delimiter")),
         None => Err(ended("value is not followed by a delimiter")),
@@ -805,47 +838,48 @@ fn date_value_is_valid(bytes: &[u8], accepts_four_digit_date: bool) -> bool {
     {
         return false;
     }
-    let number = |start: usize, end: usize| {
-        std::str::from_utf8(&bytes[start..end])
+    let number = |start: usize| {
+        let end = start.checked_add(2)?;
+        std::str::from_utf8(bytes.get(start..end)?)
             .ok()
             .and_then(|value| value.parse::<u32>().ok())
     };
     let (month_start, day_start, hour_start, minute_start, second_start) = if dot == 6 {
-        (2, 4, 7, 9, 11)
+        (2_usize, 4_usize, 7_usize, 9_usize, 11_usize)
     } else {
-        (4, 6, 9, 11, 13)
+        (4_usize, 6_usize, 9_usize, 11_usize, 13_usize)
     };
-    number(month_start, month_start + 2).is_some_and(|month| (1..=12).contains(&month))
-        && number(day_start, day_start + 2).is_some_and(|day| (1..=31).contains(&day))
-        && number(hour_start, hour_start + 2).is_some_and(|hour| hour < 24)
-        && number(minute_start, minute_start + 2).is_some_and(|minute| minute < 60)
-        && number(second_start, second_start + 2).is_some_and(|second| second < 60)
+    number(month_start).is_some_and(|month| (1..=12).contains(&month))
+        && number(day_start).is_some_and(|day| (1..=31).contains(&day))
+        && number(hour_start).is_some_and(|hour| hour < 24)
+        && number(minute_start).is_some_and(|minute| minute < 60)
+        && number(second_start).is_some_and(|second| second < 60)
 }
 
 fn delegated_unit_factor_mm(name: &str) -> Option<f64> {
     match name.as_bytes() {
         b"A" => Some(0.000_000_1),
-        b"in" => Some(25.4),
-        b"ft" => Some(304.8),
-        b"mi" => Some(1_609_344.0),
+        b"in" => Some(UnitSymbol::In.canonical().0),
+        b"ft" => Some(UnitSymbol::Ft.canonical().0),
+        b"mi" => Some(UnitSymbol::Mi.canonical().0),
         b"mil" => Some(0.0254),
         b"uin" => Some(0.000_025_4),
-        b"yd" => Some(914.4),
+        b"yd" => Some(UnitSymbol::Yd.canonical().0),
         b"nmi" => Some(1_852_000.0),
         b"dam" => Some(10_000.0),
         b"hm" => Some(100_000.0),
-        b"km" => Some(1_000_000.0),
+        b"km" => Some(UnitSymbol::Km.canonical().0),
         b"Mm" => Some(1_000_000_000.0),
         b"Gm" => Some(1_000_000_000_000.0),
         b"Tm" => Some(1_000_000_000_000_000.0),
         b"Pm" => Some(1_000_000_000_000_000_000.0),
         b"Em" => Some(1_000_000_000_000_000_000_000.0),
-        b"m" => Some(1_000.0),
+        b"m" => Some(UnitSymbol::M.canonical().0),
         b"dm" => Some(100.0),
-        b"cm" => Some(10.0),
-        b"mm" => Some(1.0),
-        b"um" => Some(0.001),
-        b"nm" => Some(0.000_001),
+        b"cm" => Some(UnitSymbol::Cm.canonical().0),
+        b"mm" => Some(UnitSymbol::Mm.canonical().0),
+        b"um" => Some(UnitSymbol::Um.canonical().0),
+        b"nm" => Some(UnitSymbol::Nm.canonical().0),
         b"pm" => Some(0.000_000_001),
         b"fm" => Some(0.000_000_000_001),
         b"am" => Some(0.000_000_000_000_001),
@@ -865,15 +899,15 @@ pub(crate) fn drawing_unit_factor_mm(flag: i64, name: &[u8]) -> Option<f64> {
 
 const fn enumerated_unit_factor_mm(flag: i64) -> Option<f64> {
     match flag {
-        1 => Some(25.4),
-        2 => Some(1.0),
-        4 => Some(304.8),
-        5 => Some(1_609_344.0),
-        6 => Some(1_000.0),
-        7 => Some(1_000_000.0),
+        1 => Some(UnitSymbol::In.canonical().0),
+        2 => Some(UnitSymbol::Mm.canonical().0),
+        4 => Some(UnitSymbol::Ft.canonical().0),
+        5 => Some(UnitSymbol::Mi.canonical().0),
+        6 => Some(UnitSymbol::M.canonical().0),
+        7 => Some(UnitSymbol::Km.canonical().0),
         8 => Some(0.0254),
-        9 => Some(0.001),
-        10 => Some(10.0),
+        9 => Some(UnitSymbol::Um.canonical().0),
+        10 => Some(UnitSymbol::Cm.canonical().0),
         11 => Some(0.000_025_4),
         _ => None,
     }
@@ -908,11 +942,26 @@ fn numeric_text(bytes: &[u8]) -> Option<&str> {
         .flatten()
 }
 
-fn parse_real_text(text: &str) -> Option<FiniteReal> {
-    if !text.bytes().any(|byte| matches!(byte, b'D' | b'd')) {
+pub(crate) fn parse_real_text(text: &str) -> Option<FiniteReal> {
+    let bytes = text.as_bytes();
+    if !bytes.iter().any(|byte| matches!(byte, b'D' | b'd')) {
         return text.parse::<f64>().ok().and_then(FiniteReal::new);
     }
-    let mut normalized = text.as_bytes().to_vec();
+    if bytes.len() <= 64 {
+        let mut buffer = [0_u8; 64];
+        for (dst, &src) in buffer[..bytes.len()].iter_mut().zip(bytes) {
+            *dst = if matches!(src, b'D' | b'd') {
+                b'E'
+            } else {
+                src
+            };
+        }
+        return std::str::from_utf8(&buffer[..bytes.len()])
+            .ok()
+            .and_then(|value| value.parse::<f64>().ok())
+            .and_then(FiniteReal::new);
+    }
+    let mut normalized = bytes.to_vec();
     for byte in &mut normalized {
         if matches!(byte, b'D' | b'd') {
             *byte = b'E';
@@ -924,15 +973,12 @@ fn parse_real_text(text: &str) -> Option<FiniteReal> {
         .and_then(FiniteReal::new)
 }
 
-fn recovered_real_text(text: &str) -> Option<FiniteReal> {
+pub(crate) fn recovered_real_prefix(text: &str) -> Option<&str> {
     let prefix = text.strip_suffix('.')?;
-    if !prefix
+    prefix
         .bytes()
         .any(|byte| matches!(byte, b'E' | b'e' | b'D' | b'd'))
-    {
-        return None;
-    }
-    parse_real_text(prefix)
+        .then_some(prefix)
 }
 
 impl Resolution {
@@ -1018,7 +1064,7 @@ impl Resolution {
                 if let Some(value) = parse_real_text(text) {
                     return SuppliedReal::Value(value);
                 }
-                if let Some(value) = recovered_real_text(text) {
+                if let Some(value) = recovered_real_prefix(text).and_then(parse_real_text) {
                     return SuppliedReal::Recovered(value);
                 }
                 SuppliedReal::Malformed
@@ -1216,6 +1262,8 @@ impl Resolution {
         maximum_coordinate: Option<PositiveReal>,
         minimum_resolution: NonNegativeReal,
     ) -> NonNegativeReal {
+        const MINIMUM_RESOLUTION_FIELD_NUMBER: usize = FIELD_MINIMUM_RESOLUTION + 1;
+        const MAXIMUM_COORDINATE_FIELD_NUMBER: usize = FIELD_MAXIMUM_COORDINATE + 1;
         let (Some(length_factor_mm), Some(maximum_coordinate)) =
             (length_factor_mm, maximum_coordinate)
         else {
@@ -1238,10 +1286,10 @@ impl Resolution {
             .push(IgesLossCode::GlobalResolutionUnitAssumed.note(format!(
             "IGES Global field {} ({}) is read in metres: SolidWorks states {:e} in every model \
                  unit and converts only field {}",
-            FIELD_MINIMUM_RESOLUTION + 1,
+            MINIMUM_RESOLUTION_FIELD_NUMBER,
             field_name(FIELD_MINIMUM_RESOLUTION),
             minimum_resolution.get(),
-            FIELD_MAXIMUM_COORDINATE + 1,
+            MAXIMUM_COORDINATE_FIELD_NUMBER,
         )));
         resolution
     }
@@ -1324,6 +1372,8 @@ impl Resolution {
     }
 
     fn length_unit(&mut self, global_table: GlobalTable) -> LengthUnit {
+        const MODEL_SCALE_FIELD_NUMBER: usize = FIELD_MODEL_SCALE + 1;
+        const UNITS_FLAG_FIELD_NUMBER: usize = FIELD_UNITS_FLAG + 1;
         let (scale, scale_defect) = match self.supplied_real(FIELD_MODEL_SCALE) {
             SuppliedReal::Absent => (global_table.default_model_scale(), None),
             SuppliedReal::Value(value) => match PositiveReal::try_from(value) {
@@ -1402,9 +1452,9 @@ impl Resolution {
                 ),
                 None => {
                     let message = format!("IGES Global fields {} ({}) and {} ({}) produce no finite positive millimetre length factor; {LENGTH_CONSEQUENCE}",
-                    FIELD_MODEL_SCALE + 1,
+                    MODEL_SCALE_FIELD_NUMBER,
                     field_name(FIELD_MODEL_SCALE),
-                    FIELD_UNITS_FLAG + 1,
+                    UNITS_FLAG_FIELD_NUMBER,
                     field_name(FIELD_UNITS_FLAG));
                     let note =
                         admitted_global_loss(IgesLossCode::GlobalLengthUnitUnresolved, message);
@@ -1457,7 +1507,7 @@ fn resolve(raw: RawGlobal) -> (ResolvedGlobal, Vec<LossNote>) {
             "IGES Global field {} ({}) at Global byte {offset} has an unreadable \
              suffix: {error}; preceding interpretation fields retained, remaining \
              metadata left source-only",
-            field_count + 1,
+            field_count.checked_add(1).unwrap_or(field_count),
             field_name(field_count)
         );
         let note = admitted_global_loss(IgesLossCode::GlobalNoncanonicalFraming, message);

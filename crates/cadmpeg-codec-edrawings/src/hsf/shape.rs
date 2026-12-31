@@ -10,6 +10,10 @@
 //! shell and reuses its strips unchanged. Lengths leave this module in
 //! millimetres.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::Cause;
 
 use super::mesh_decode::{decode_faces, decode_normals, decode_points, transform_normal};
@@ -86,6 +90,7 @@ pub(super) fn apply(matrix: &[f32; 12], point: [f64; 3]) -> [f64; 3] {
     ]
 }
 
+#[cfg(test)]
 pub(super) fn determinant(matrix: &[f32; 12]) -> f64 {
     let [r0, r1, r2, r3, r4, r5, r6, r7, r8, _, _, _] = matrix.map(f64::from);
     r0 * (r4 * r8 - r5 * r7) - r1 * (r3 * r8 - r5 * r6) + r2 * (r3 * r7 - r4 * r6)
@@ -134,7 +139,7 @@ fn resolve<'a>(tree: &SegmentTree<'a>, id: u32) -> Result<ResolvedShell<'a>, She
 pub(super) fn append_shell_with_attrs<'a>(
     tree: &SegmentTree<'a>,
     id: u32,
-    world: Option<&[f32; 12]>,
+    world: Option<Transform>,
     unit_scale: f64,
     limits: (usize, usize),
     mesh: &mut MeshData,
@@ -151,7 +156,7 @@ pub(super) fn append_shell_with_attrs<'a>(
 #[derive(Clone, Copy)]
 struct Placement<'a> {
     affine: Option<&'a [f32; 12]>,
-    world: Option<&'a [f32; 12]>,
+    world: Option<Transform>,
     unit_scale: f64,
 }
 
@@ -183,7 +188,7 @@ fn append_decoded(
         return Err(ShellError::TooLarge);
     }
     let base = u32::try_from(mesh.positions.len()).map_err(|_| ShellError::TooLarge)?;
-    let flip = world.is_some_and(|matrix| determinant(matrix) < 0.0);
+    let flip = world.is_some_and(|matrix| matrix.orientation().is_some_and(|sign| sign < 0.0));
     let was_empty = mesh.positions.is_empty();
     for point in points {
         let local = match affine {
@@ -191,7 +196,13 @@ fn append_decoded(
             None => point,
         };
         let placed = match world {
-            Some(matrix) => apply(matrix, local),
+            Some(matrix) => {
+                let p = matrix
+                    .apply_point(Point3::from(local))
+                    .ok_or(ShellError::Points)?
+                    .get();
+                [p.x, p.y, p.z]
+            }
             None => local,
         };
         mesh.positions.push(placed.map(|v| v * unit_scale));
@@ -206,7 +217,14 @@ fn append_decoded(
                     None => normal,
                 };
                 let placed = match world {
-                    Some(matrix) => transform_normal(matrix, local, flip),
+                    Some(matrix) => {
+                        matrix
+                            .apply_normal(Vector3::from(local))
+                            .map_or(local, |unit| {
+                                let raw = unit.as_raw();
+                                [raw.x, raw.y, raw.z]
+                            })
+                    }
                     None => local,
                 };
                 target.push(placed);
@@ -226,7 +244,7 @@ fn append_decoded(
 pub(super) fn append_shell_data(
     shell: &Shell<'_>,
     affine: Option<&[f32; 12]>,
-    world: Option<&[f32; 12]>,
+    world: Option<Transform>,
     unit_scale: f64,
     limits: (usize, usize),
     mesh: &mut MeshData,
@@ -258,7 +276,10 @@ pub(super) fn append_shell_data(
     )?;
     if let Some(error) = dropped_normal {
         mesh.normals = None;
-        mesh.dropped_normal_shells += 1;
+        mesh.dropped_normal_shells = mesh
+            .dropped_normal_shells
+            .checked_add(1)
+            .ok_or(ShellError::TooLarge)?;
         mesh.dropped_normals_error.get_or_insert(error);
     }
     Ok(())
@@ -268,7 +289,7 @@ pub(super) fn append_shell_data(
 pub(super) fn append_shell(
     tree: &SegmentTree<'_>,
     id: u32,
-    world: Option<&[f32; 12]>,
+    world: Option<Transform>,
     unit_scale: f64,
     limits: (usize, usize),
     mesh: &mut MeshData,

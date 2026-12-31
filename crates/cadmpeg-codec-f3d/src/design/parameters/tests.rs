@@ -165,7 +165,7 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
     let owners = [DesignParameterOwner::try_from(DesignParameterOwnerWire {
         frame_length: 99,
         class_tag: "302".to_owned().try_into().unwrap(),
-        evaluated_value: 2.0,
+        evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap(),
         parameter_record_index: 29,
         variant: None,
         companion_record_index: 31,
@@ -243,7 +243,7 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
         DesignParameterOwner::try_from(DesignParameterOwnerWire {
             frame_length: 99,
             class_tag: "302".to_owned().try_into().unwrap(),
-            evaluated_value: 0.4,
+            evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(0.4).unwrap(),
             parameter_record_index: record - 1,
             variant: None,
             companion_record_index: record + 1,
@@ -331,7 +331,7 @@ fn an_axis_parameter_with_an_ambiguous_owner_is_a_loss_and_keeps_its_definition(
             frame_length: 99,
             class_tag: "302".to_owned().try_into().unwrap(),
             local_ordinal,
-            evaluated_value: 2.0,
+            evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap(),
             parameter_record_index: parameter,
             variant: None,
             companion_record_index: record + 1,
@@ -453,7 +453,7 @@ mod joint_origins {
             frame_length: if scope == 0 { 68 } else { 99 },
             class_tag: "302".to_owned().try_into().unwrap(),
             local_ordinal,
-            evaluated_value: 2.0,
+            evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap(),
             parameter_record_index: record - 1,
             variant: None,
             companion_record_index: record + 1,
@@ -930,4 +930,56 @@ mod joint_origins {
         };
         assert_eq!(of(&scopes[3]).dependencies, [of(&scopes[0]).id.clone()]);
     }
+}
+
+#[test]
+fn a_parameter_with_no_units_token_has_real_quantity() {
+    use cadmpeg_ir::design::units::Quantity;
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    let value = FiniteReal::new(4.0).unwrap();
+    let parameter = super::Parameter {
+        id: cadmpeg_ir::design::ids::ParameterId::mint("f3d:Design:param#1").unwrap(),
+        record: "f3d:Design/BulkStream.dat:design-parameter#1".into(),
+        owner: Owner::Document,
+        ordinal: 1,
+        name: "steps".into(),
+        expression: "4".into(),
+        value: super::Value::Number {
+            value,
+            unit: Some("No Units".into()),
+        },
+        display: None,
+        dependencies: Vec::new(),
+        role: None,
+        host: None,
+        comment: None,
+        driven: None,
+    };
+    assert_eq!(parameter.quantity(), Some((Quantity::REAL, value)));
+}
+
+#[test]
+fn breaking_a_parameter_dependency_cycle_emits_a_loss_note() {
+    let records = [parameter(1, "A", "B", None), parameter(2, "B", "A", None)];
+    let mut losses = Vec::new();
+    let stated = read(
+        &Inputs {
+            parameters: &records,
+            ..Inputs::default()
+        },
+        &mut losses,
+    );
+    assert!(
+        stated
+            .iter()
+            .any(|parameter| parameter.dependencies.is_empty()),
+        "expected cycle-closing edge to be dropped: {stated:?}"
+    );
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code == crate::loss::F3dLossCode::ParameterDependencyCycleBroken.kind()
+        }),
+        "expected ParameterDependencyCycleBroken loss note when a cyclic parameter dependency is dropped: {losses:?}"
+    );
 }

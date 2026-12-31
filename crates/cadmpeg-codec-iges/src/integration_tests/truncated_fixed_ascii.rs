@@ -7,12 +7,11 @@ use std::io::Cursor;
 use cadmpeg_core::dialect::Admission;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeFailure, DecodeOptions, DecodeResult};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::only_match;
 use crate::test_support::test_cards::{card, card_with_ending, global_payloads};
+use crate::test_support::{loss_count, only_match};
 use crate::IgesCodec;
 
 const GLOBAL: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
@@ -200,13 +199,6 @@ fn assert_codec_error(bytes: &[u8], label: &str, pred: impl FnOnce(&CodecError) 
         Err(DecodeFailure::Codec(error)) if pred(&error) => {}
         other => panic!("{label}: {other:?}"),
     }
-}
-
-fn loss_count(losses: &[LossNote], code: IgesLossCode) -> usize {
-    losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .count()
 }
 
 fn directory_count(decoded: &DecodeResult) -> usize {
@@ -427,11 +419,7 @@ fn complete_synthetic_file_decodes_without_framing_or_dialect_loss() {
     assert_eq!(outcome.curves, 0);
     assert_eq!(outcome.framing, 0);
     assert_eq!(outcome.dialect_unverified, 0);
-    assert!(
-        decoded.report().losses.is_empty(),
-        "{:#?}",
-        decoded.report().losses
-    );
+    crate::test_support::assert_lossless(&decoded);
     let complete_bytes = file.bytes();
     let scan = crate::card::scan(&complete_bytes).expect("the complete file scans");
     assert_eq!(scan.recoveries.absent_terminate(), None);
@@ -518,12 +506,7 @@ fn one_start_card_decodes_to_an_empty_unverified_model() {
             scan.source_end,
             crate::card::SourceEnd::EndsIn(crate::card::OpenSection::Start)
         );
-        let summary = IgesCodec
-            .inspect(
-                &mut Cursor::new(bytes),
-                &cadmpeg_core::decode::InspectOptions::default(),
-            )
-            .expect("one Start card inspects");
+        let summary = crate::test_support::inspect_default(&bytes);
         assert_eq!(
             only_match(summary.dialects()).dialect().as_str(),
             "iges:unknown"
@@ -649,12 +632,7 @@ fn a_file_that_ends_inside_global_publishes_no_global_value() {
         decoded.ir().tolerances,
         cadmpeg_ir::units::Tolerances::default()
     );
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .expect("a cut Global record inspects");
+    let summary = crate::test_support::inspect_default(&bytes);
     let declared = only_match(summary.dialects()).declared();
     for key in [
         "version_flag",

@@ -2,18 +2,19 @@
 //! Resolved states (§5.4, §5.5): an evaluation with content is its chain of
 //! bases with each delta applied, down to `Empty` or to the extent of a
 //! current state.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
-use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
+use crate::brep::Topology;
 use crate::design::names::{NameEntry, NameKind};
 use crate::design::refs::{EntityRef, RecordRef};
-use crate::document::Topology;
+use crate::design::scope::at_most_one;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::BodyId;
 use crate::index::identities::IdentitySet;
@@ -47,7 +48,7 @@ macro_rules! topology_arenas {
 
 macro_rules! declare_arenas {
     ($($field:ident: $arena:ident,)*) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum Arena {
             $($arena,)*
         }
@@ -56,6 +57,13 @@ macro_rules! declare_arenas {
             pub const fn label(self) -> &'static str {
                 match self {
                     $(Self::$arena => stringify!($field),)*
+                }
+            }
+
+            pub fn from_label(label: &str) -> Option<Self> {
+                match label {
+                    $(stringify!($field) => Some(Self::$arena),)*
+                    _ => None,
                 }
             }
 
@@ -140,7 +148,33 @@ impl Arena {
             _ => None,
         }
     }
+
+    /// Bit flag identifying this arena in a `u16` arena mask.
+    #[must_use]
+    pub const fn bit(self) -> u16 {
+        match self {
+            Self::Body => 1 << 0,
+            Self::Region => 1 << 1,
+            Self::Shell => 1 << 2,
+            Self::Face => 1 << 3,
+            Self::Loop => 1 << 4,
+            Self::Coedge => 1 << 5,
+            Self::Edge => 1 << 6,
+            Self::Vertex => 1 << 7,
+            Self::Point => 1 << 8,
+            Self::Surface => 1 << 9,
+            Self::Curve => 1 << 10,
+            Self::Subd => 1 << 11,
+            Self::Pcurve => 1 << 12,
+            Self::ProceduralSurface => 1 << 13,
+            Self::ProceduralCurve => 1 << 14,
+        }
+    }
 }
+
+/// Bitmask covering the 12 topology and geometry arenas (excluding pcurves and
+/// procedural constructions).
+pub const TOPOLOGY_ARENAS_MASK: u16 = (1 << 12) - 1;
 
 impl fmt::Display for Arena {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -166,35 +200,27 @@ type SlotNames<'a> = HashMap<u32, Vec<(&'a EntityRef, &'a NameEntry)>>;
 pub struct Resolver<'a, 'g, 'c> {
     index: &'c DesignRecords<'a>,
     pub graph: &'g RefGraph<'g>,
-    geom_first: u32,
-    geom_len: usize,
     geom_slot_by_id: Vec<Option<u32>>,
-    derived_child_offsets: Vec<u32>,
-    derived_child_slots: Vec<u32>,
+    shared_extent: Option<&'c super::ExtentIndex<'a>>,
+    own_extent: OnceLock<Result<super::ExtentIndex<'a>, super::EditError>>,
     names_by_slot: OnceLock<SlotNames<'g>>,
 }
 
 impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
     pub fn new(index: &'c DesignRecords<'a>, graph: &'g RefGraph<'g>) -> Self {
+        Self::with_extent(index, graph, None)
+    }
+
+    pub fn with_extent(
+        index: &'c DesignRecords<'a>,
+        graph: &'g RefGraph<'g>,
+        shared_extent: Option<&'c super::ExtentIndex<'a>>,
+    ) -> Self {
         let ir = index.ir;
         let geom = &ir.geometry;
         let geom_first = graph.first_slot(geom).unwrap_or(0);
         let geom_len = if graph.first_slot(geom).is_some() {
-            geom.bodies.len()
-                + geom.regions.len()
-                + geom.shells.len()
-                + geom.faces.len()
-                + geom.loops.len()
-                + geom.coedges.len()
-                + geom.edges.len()
-                + geom.vertices.len()
-                + geom.points.len()
-                + geom.surfaces.len()
-                + geom.curves.len()
-                + geom.subds.len()
-                + geom.pcurves.len()
-                + geom.procedural_surfaces.len()
-                + geom.procedural_curves.len()
+            geom.entity_count()
         } else {
             0
         };
@@ -202,7 +228,9 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
             std::iter::repeat_n(None, graph.record_count()).collect();
         if let Ok(geom_len_u32) = u32::try_from(geom_len) {
             for offset in 0..geom_len_u32 {
-                let slot = geom_first + offset;
+                let Some(slot) = geom_first.checked_add(offset) else {
+                    break;
+                };
                 let own = index_from_u32(graph.own(slot));
                 if let Some(entry) = geom_slot_by_id.get_mut(own) {
                     if entry.is_none() {
@@ -211,16 +239,12 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
                 }
             }
         }
-        let (derived_child_offsets, derived_child_slots) =
-            build_derived_children_csr(geom, graph, geom_first, geom_len, &geom_slot_by_id);
         Self {
             index,
             graph,
-            geom_first,
-            geom_len,
             geom_slot_by_id,
-            derived_child_offsets,
-            derived_child_slots,
+            shared_extent,
+            own_extent: OnceLock::new(),
             names_by_slot: OnceLock::new(),
         }
     }
@@ -253,99 +277,51 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
         self.geom_slot_for_id(self.graph.id(id)?)
     }
 
-    #[inline]
-    fn derived_children_slots(&self, slot: u32) -> &[u32] {
-        let local = index_from_u32(slot - self.geom_first);
-        let start = index_from_u32(self.derived_child_offsets[local]);
-        let end = index_from_u32(self.derived_child_offsets[local + 1]);
-        &self.derived_child_slots[start..end]
+    fn extent_index(&self) -> Result<&super::ExtentIndex<'a>, CodecError> {
+        if let Some(index) = self.shared_extent {
+            return Ok(index);
+        }
+        self.own_extent
+            .get_or_init(|| super::ExtentIndex::new(&self.index.ir.geometry))
+            .as_ref()
+            .map_err(CodecError::malformed)
     }
 }
 
-const CHILD_CHUNK: usize = 2048;
-
-fn build_derived_children_csr(
-    geom: &Topology,
-    graph: &RefGraph<'_>,
-    geom_first: u32,
-    geom_len: usize,
-    geom_slot_by_id: &[Option<u32>],
-) -> (Vec<u32>, Vec<u32>) {
-    if geom_len == 0 {
-        return (vec![0], Vec::new());
+impl<'a> Resolver<'a, '_, '_> {
+    pub fn graph_for_deltas(
+        ctx: &DecodeContext<'_>,
+        index: &DesignRecords<'a>,
+        ids: Option<&ModelIndex<'_>>,
+        deltas: impl Iterator<Item = &'a crate::design::evaluation::StateDelta>,
+    ) -> Result<RefGraph<'a>, CodecError> {
+        RefGraph::new(
+            ctx,
+            std::iter::once(&index.ir.geometry).chain(delta_records(deltas)),
+            ids,
+        )
     }
-    let lookup_slot = |id: &str| -> Option<u32> {
-        graph
-            .id(id)
-            .and_then(|idx| geom_slot_by_id.get(index_from_u32(idx)).copied().flatten())
-    };
-    let (Ok(body_count_u32), Ok(region_count_u32), Ok(shell_count_u32)) = (
-        u32::try_from(geom.bodies.len()),
-        u32::try_from(geom.regions.len()),
-        u32::try_from(geom.shells.len()),
-    ) else {
-        return (
-            std::iter::repeat_n(0_u32, geom_len + 1).collect(),
-            Vec::new(),
-        );
-    };
-    let region_base = geom_first + body_count_u32;
-    let face_base = region_base + region_count_u32 + shell_count_u32;
-    let pair = |parent: &str, arena: Arena, base: u32, at: usize| -> Option<(u32, u32)> {
-        let parent_slot = lookup_slot(parent)?;
-        if graph.located(parent_slot).arena != arena {
-            return None;
-        }
-        let own = index_from_u32(graph.own(base + u32::try_from(at).ok()?));
-        let child_slot = geom_slot_by_id.get(own).copied().flatten()?;
-        Some((parent_slot - geom_first, child_slot))
-    };
-    let children = geom.regions.len() + geom.faces.len();
-    let pairs = Schedule::at_once(cadmpeg_core::parallelism())
-        .when(children >= 8192)
-        .map(children.div_ceil(CHILD_CHUNK), |chunk| {
-            let start = chunk * CHILD_CHUNK;
-            (start..children.min(start + CHILD_CHUNK))
-                .filter_map(|at| match at.checked_sub(geom.regions.len()) {
-                    None => pair(geom.regions[at].body.as_str(), Arena::Body, region_base, at),
-                    Some(at) => pair(geom.faces[at].shell.as_str(), Arena::Shell, face_base, at),
-                })
-                .collect::<Vec<_>>()
-        })
-        .concat();
-    let mut offsets: Vec<u32> = std::iter::repeat_n(0_u32, geom_len + 1).collect();
-    for &(parent_local, _) in &pairs {
-        offsets[index_from_u32(parent_local) + 1] += 1;
-    }
-    let mut running = 0_u32;
-    for slot in &mut offsets[1..] {
-        running += *slot;
-        *slot = running;
-    }
-    let mut slots = vec![0_u32; pairs.len()];
-    let mut cursor = offsets[..geom_len].to_vec();
-    for (parent_local, child_slot) in pairs {
-        let local_idx = index_from_u32(parent_local);
-        let pos = index_from_u32(cursor[local_idx]);
-        slots[pos] = child_slot;
-        cursor[local_idx] += 1;
-    }
-    (offsets, slots)
 }
 
 impl<'a: 'g, 'g> Resolver<'a, 'g, '_> {
-    pub fn bottom(&self, checks: bool, bottom: Bottom<'_>) -> Option<State<'g>> {
+    pub fn bottom(
+        &self,
+        checks: bool,
+        bottom: Bottom<'_>,
+    ) -> Result<Option<State<'g>>, CodecError> {
         let Bottom::Current(scope, position) = bottom else {
-            return Some(State::empty(self.graph));
+            return Ok(Some(State::empty(self.graph)));
         };
-        let current = self.index.scopes.get(scope).and_then(|scope| {
-            scope
-                .current
-                .iter()
-                .find(|current| PositionKey::of(&current.at) == position)
-        })?;
-        let extent = self.geometry_extent(&current.bodies, checks);
-        Some(State::bottom_slots(
+        let Some(current) = self.index.scopes.get(scope).and_then(|scope| {
+            let states = scope.current.iter();
+            at_most_one(states.filter(|current| PositionKey::of(&current.at) == position))
+                .ok()
+                .flatten()
+        }) else {
+            return Ok(None);
+        };
+        let extent = self.geometry_extent(&current.bodies, checks)?;
+        Ok(Some(State::bottom_slots(
             checks,
             self.graph,
             &extent.slots,
@@ -355,58 +331,36 @@ impl<'a: 'g, 'g> Resolver<'a, 'g, '_> {
             } else {
                 BTreeMap::new()
             },
-        ))
+        )))
     }
 
     pub fn geometry_extent<'b>(
         &self,
         bodies: impl IntoIterator<Item = &'b BodyId>,
         include_names: bool,
-    ) -> ExtentSlots<'g> {
-        let mut visited: Vec<u64> =
-            std::iter::repeat_n(0_u64, self.geom_len.div_ceil(64)).collect();
-        let mut reached_slots = Vec::new();
-        let mut pending: Vec<u32> = Vec::new();
-        let mark_and_push = |slot: u32, visited: &mut [u64], pending: &mut Vec<u32>, first: u32| {
-            let local = index_from_u32(slot - first);
-            let word = local >> 6;
-            let mask = 1_u64 << (local & 63);
-            if (visited[word] & mask) == 0 {
-                visited[word] |= mask;
-                pending.push(slot);
-            }
-        };
-        for body in bodies {
-            if let Some(slot) = self.geom_slot(body.as_str()) {
-                mark_and_push(slot, &mut visited, &mut pending, self.geom_first);
-            }
-        }
-        while let Some(slot) = pending.pop() {
-            reached_slots.push(slot);
-            for &child in self.derived_children_slots(slot) {
-                mark_and_push(child, &mut visited, &mut pending, self.geom_first);
-            }
-            for &target in self.graph.targets(slot) {
-                if let Some(target_slot) = self.geom_slot_for_id(target) {
-                    mark_and_push(target_slot, &mut visited, &mut pending, self.geom_first);
-                }
-            }
-        }
+    ) -> Result<ExtentSlots<'g>, CodecError> {
+        let reached_slots: Vec<u32> = self
+            .extent_index()?
+            .ids(bodies)
+            .map_err(CodecError::malformed)?
+            .into_iter()
+            .filter_map(|id| self.geom_slot(id))
+            .collect();
         let mut names = BTreeMap::new();
         if !include_names {
-            return ExtentSlots {
+            return Ok(ExtentSlots {
                 slots: reached_slots,
                 names,
-            };
+            });
         }
         let by_slot = self.names_by_slot();
         for slot in &reached_slots {
             names.extend(by_slot.get(slot).into_iter().flatten().copied());
         }
-        ExtentSlots {
+        Ok(ExtentSlots {
             slots: reached_slots,
             names,
-        }
+        })
     }
 }
 

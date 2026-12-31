@@ -102,13 +102,13 @@ pub fn surface_values(
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere))
             if sphere.radius().get() < 0.0 =>
         {
+            // In-place patching overwrites trailing reals only and cannot flip the sense byte.
             return refused("compact sphere carriers require a positive radius");
         }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
-            let minor = torus.minor_radius().get();
-            if !(torus.major_radius().get() > minor && minor > 0.0) {
-                return refused("compact torus carriers require major > minor > 0");
-            }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus))
+            if !(torus.major_radius().get() > 0.0 && torus.minor_radius().get() > 0.0) =>
+        {
+            return refused("compact torus carriers require positive major and minor radii");
         }
         _ => {}
     }

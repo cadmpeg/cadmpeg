@@ -3,7 +3,7 @@
 
 use cadmpeg_core::dialect::{DialectId, DialectLayers};
 use cadmpeg_core::target::{TargetCatalog, TargetDescriptor};
-use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::ids::FormatId;
 
 use crate::disposition::ReadDisposition;
 use crate::encoders::catalog_of;

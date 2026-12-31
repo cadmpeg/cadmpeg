@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode MetaStream-bounded common sheet-metal settings frames.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::sheet_metal_rule_record;
 use crate::container::ContainerScan;
@@ -100,17 +101,7 @@ pub(crate) fn decode_settings(
         if !has_supported_settings(&meta) {
             continue;
         }
-        let mut by_entity = crate::design::decode::meta::StreamTypes::default();
-        for row in &meta.types {
-            for &id in row.entities.values() {
-                if by_entity.contains_key(id) {
-                    return Err(CodecError::Malformed(
-                        "F3D settings type registration repeats an entity ID".into(),
-                    ));
-                }
-                by_entity.insert(id, (row.type_guid.as_str(), row.version));
-            }
-        }
+        let by_entity = super::meta::StreamTypes::of(&meta.types);
         let bytes = scan.entry_bytes(&entry.name)?;
         let frames = primary_record_frames(&meta, bytes.len())?;
         let primary =
@@ -377,13 +368,13 @@ fn parse_order(
     } else {
         None
     };
-    let mut inline_types = 0;
+    let mut inline_types = 0_u32;
     let mut reference = |view: &mut View<'_>| -> Option<Option<u64>> {
         if version != 1 {
             return local(view).ok();
         }
         let (target, inline_type) = typed_local(view, types)?;
-        inline_types += u32::from(inline_type);
+        inline_types = inline_types.checked_add(u32::from(inline_type))?;
         Some(target)
     };
     let (mask, mut inputs, rule) = match version {

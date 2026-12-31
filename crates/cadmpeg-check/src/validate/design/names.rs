@@ -6,6 +6,8 @@
 //! evaluation's state. The rules on what an `Instance` name or a hole role
 //! names apply to every name, those of picks included.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -23,7 +25,7 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::ops::sketch::{SketchPatternLayout, SketchSpace};
 use cadmpeg_ir::design::options::SymmetricMeasure;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated};
-use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget};
 use cadmpeg_ir::queries::states::Arena;
 use cadmpeg_ir::report::check::Finding;
 
@@ -315,12 +317,40 @@ fn valid_pattern_index(
     instance: &InstanceIndex,
 ) -> Option<bool> {
     let expected = layout_coordinates(records, layout)?;
-    Some(
-        instance.0.iter().any(|coordinate| *coordinate != 0)
-            && expected.counts(instance)
-            && expected.in_range(instance)
-            && expected.seed_only(instance),
-    )
+    let mut valid = true;
+    check_pattern_index(Some(&expected), instance, |_| valid = false);
+    Some(valid)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum IndexFault {
+    AllZeros,
+    Count,
+    Range,
+    SeedOnly,
+}
+
+pub(super) fn check_pattern_index(
+    expected: Option<&LayoutCoordinates<'_>>,
+    instance: &InstanceIndex,
+    mut on_fault: impl FnMut(IndexFault),
+) {
+    if instance.0.iter().all(|&coordinate| coordinate == 0) {
+        on_fault(IndexFault::AllZeros);
+    }
+    let Some(expected) = expected else {
+        return;
+    };
+    if !expected.counts(instance) {
+        on_fault(IndexFault::Count);
+        return;
+    }
+    if !expected.in_range(instance) {
+        on_fault(IndexFault::Range);
+    }
+    if !expected.seed_only(instance) {
+        on_fault(IndexFault::SeedOnly);
+    }
 }
 
 pub(super) struct LayoutCoordinates<'a> {
@@ -383,25 +413,19 @@ impl LayoutCoordinates<'_> {
         if layout.second.is_some() && matches!(layout.seed_only, Some(Dimension::Literal(true))) {
             self.seed_only.push(self.coordinates.len());
         }
-        self.coordinates
-            .push(run_coordinate(&layout.first.run, false));
+        self.coordinates.push(run_coordinate(&layout.first.run));
         self.coordinates.extend(
             layout
                 .second
                 .iter()
-                .map(|second| run_coordinate(&second.run, false)),
+                .map(|second| run_coordinate(&second.run)),
         );
     }
 
     fn circular(&mut self, layout: &CircularLayout) {
+        self.coordinates.push(run_coordinate(&layout.angular));
         self.coordinates
-            .push(run_coordinate(&layout.angular, false));
-        self.coordinates.extend(
-            layout
-                .radial
-                .iter()
-                .map(|radial| run_coordinate(radial, false)),
-        );
+            .extend(layout.radial.iter().map(run_coordinate));
     }
 
     fn mirror(&mut self) {
@@ -413,7 +437,7 @@ impl LayoutCoordinates<'_> {
             .count
             .as_ref()
             .and_then(Dimension::literal)
-            .map(|count| i64::from(count) - 1);
+            .and_then(|count| i64::from(count).checked_sub(1_i64));
         self.coordinates.push(Coordinate::Range(Some(0), last));
     }
 }
@@ -433,12 +457,9 @@ pub(super) fn layout_coordinates<'l, 'a: 'l>(
     match layout {
         PatternLayout::Linear(linear) => found.linear(linear),
         PatternLayout::Circular(circular) => found.circular(circular),
-        PatternLayout::Path { run, .. } => found.coordinates.push(run_coordinate(run, true)),
+        PatternLayout::Path { run, .. } => found.coordinates.push(run_coordinate(run)),
         PatternLayout::Points { points, .. } => {
-            let last = match &points.picks {
-                Picks::Named(picks) => i64::try_from(picks.as_slice().len()).ok(),
-                _ => None,
-            };
+            let last = super::ops::picks::count(points).and_then(|count| i64::try_from(count).ok());
             found.coordinates.push(Coordinate::Range(Some(1), last));
         }
         PatternLayout::Dimensions(runs) => {
@@ -446,9 +467,8 @@ pub(super) fn layout_coordinates<'l, 'a: 'l>(
                 run.count
                     .as_ref()
                     .and_then(Dimension::literal)
-                    .map_or(Coordinate::ANY, |count| {
-                        Coordinate::between(0, i64::from(count) - 1)
-                    })
+                    .and_then(|count| i64::from(count).checked_sub(1_i64))
+                    .map_or(Coordinate::ANY, |last| Coordinate::between(0, last))
             }));
         }
         PatternLayout::Table(table) => found.coordinates.push(Coordinate::Row(table)),
@@ -494,17 +514,13 @@ fn followed_layout<'a>(
 /// The coordinate range of a run whose count, and seed where `sides` reads
 /// it, are literal (§6.5, Coordinate range). A run whose `sides` is not
 /// stated reaches at most `last` and has no lower bound: an unread side may
-/// be a `Reverse` arm whose count the run does not state. In a `Path` run
-/// (`on_path`) an unread side may also be `Against`, which reaches the seed,
-/// so the bound is the greater of `last` and the seed, and there is none for
-/// a seed that is not literal. That carve-out is interim, gap
-/// 20261119-ERR1-C-H6-2: §6.5 does not yet state it.
-fn run_coordinate<'a, Q>(run: &PatternRun<Q>, on_path: bool) -> Coordinate<'a> {
+/// be a `Reverse` arm whose count the run does not state.
+fn run_coordinate<'a, Q>(run: &PatternRun<Q>) -> Coordinate<'a> {
     let seed = match &run.seed {
         None => Some(0),
         Some(seed) => seed.literal().map(i64::from),
     };
-    sided_coordinate(&run.spacing, run.sides.as_ref(), seed, on_path)
+    sided_coordinate(&run.spacing, run.sides.as_ref(), seed)
 }
 
 /// The coordinates of an instance index of a sketch pattern's `layout`, whose
@@ -515,10 +531,10 @@ pub(super) fn sketch_layout_coordinates<S: SketchSpace>(
     let coordinates = match layout {
         SketchPatternLayout::Linear { directions } => directions
             .iter()
-            .map(|axis| sided_coordinate(&axis.spacing, axis.sides.as_ref(), Some(0), false))
+            .map(|axis| sided_coordinate(&axis.spacing, axis.sides.as_ref(), Some(0)))
             .collect(),
         SketchPatternLayout::Circular { spacing, sides, .. } => {
-            vec![sided_coordinate(spacing, sides.as_ref(), Some(0), false)]
+            vec![sided_coordinate(spacing, sides.as_ref(), Some(0))]
         }
         SketchPatternLayout::Native(_) => return None,
     };
@@ -532,31 +548,49 @@ fn sided_coordinate<'a, Q>(
     spacing: &Spacing<Q>,
     sides: Option<&RunSides<Q>>,
     seed: Option<i64>,
-    on_path: bool,
 ) -> Coordinate<'a> {
-    let Some(last) = literal_count(spacing).map(|count| i64::from(count) - 1) else {
+    let Some(last) = literal_count(spacing).and_then(|count| i64::from(count).checked_sub(1_i64))
+    else {
         return Coordinate::ANY;
     };
     match sides {
         Some(RunSides::One) => seed.map_or(Coordinate::ANY, |seed| {
-            Coordinate::between(-seed, last - seed)
+            let (Some(low), Some(high)) = (seed.checked_neg(), last.checked_sub(seed)) else {
+                return Coordinate::ANY;
+            };
+            Coordinate::between(low, high)
         }),
         Some(RunSides::Against) => seed.map_or(Coordinate::ANY, |seed| {
-            Coordinate::between(seed - last, seed)
+            let Some(low) = seed.checked_sub(last) else {
+                return Coordinate::ANY;
+            };
+            Coordinate::between(low, seed)
         }),
         Some(RunSides::Symmetric {
             count: Some(SymmetricMeasure::Total),
             ..
         }) => {
             let reverse = last.div_euclid(2);
-            Coordinate::between(-reverse, last - reverse)
+            let (Some(low), Some(high)) = (reverse.checked_neg(), last.checked_sub(reverse)) else {
+                return Coordinate::ANY;
+            };
+            Coordinate::between(low, high)
         }
-        Some(RunSides::Symmetric { .. }) => Coordinate::between(-last, last),
+        Some(RunSides::Symmetric { .. }) => {
+            let Some(low) = last.checked_neg() else {
+                return Coordinate::ANY;
+            };
+            Coordinate::between(low, last)
+        }
         Some(RunSides::Reverse(reverse)) => seed.map_or(Coordinate::ANY, |seed| {
-            let low = literal_count(reverse).map(|count| (1 - i64::from(count)).min(-seed));
-            Coordinate::Range(low, Some(last - seed))
+            let (Some(neg_seed), Some(high)) = (seed.checked_neg(), last.checked_sub(seed)) else {
+                return Coordinate::ANY;
+            };
+            let low = literal_count(reverse)
+                .and_then(|count| 1_i64.checked_sub(i64::from(count)))
+                .map(|rev_low| rev_low.min(neg_seed));
+            Coordinate::Range(low, Some(high))
         }),
-        None if on_path => Coordinate::Range(None, seed.map(|seed| last.max(seed))),
         None => Coordinate::Range(None, Some(last)),
     }
 }

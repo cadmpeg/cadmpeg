@@ -37,7 +37,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 ### EDR-03. Records with unknown meaning
 **Question.** What do these fields mean: the shell flag bits `0x02` and `0x04`, shell attribute `28` (`f32` tuples of width `2` and `5` in `20.90` shells), visibility mask bit `26` (`0x04000000`), the flag byte of the `&` record, the symbol codes of `@`, and the fields inside the application-data header block, the camera, and the texture matrix?
 
-**Known.** `edrawings.md` §3.3 and §3.6.1 frame every listed record. Shell attribute `28` matches attribute `27` (a width byte followed by `vertex_count * width` little-endian `f32` values), and visibility bit `26` carries no additional operand byte. The colour mask of `~`, the `i32` priority of `0`, the `0xff` named-pattern flag of `-`, `0x0d`, and `@`, the view projection bits of `}`, and the `0xbe` application-data envelope framing are settled. The decoder checks record lengths and ignores unused values.
+**Known.** `edrawings.md` §3.3 and §3.6.1 frame every listed record. Shell attribute `28` matches attribute `27` (a width byte followed by `vertex_count * width` little-endian `f32` values), and visibility bit `26` carries no additional operand byte. The colour mask of `~`, the `i32` priority of `0`, the `0xff` named-pattern flag of `-`, `0x0d`, and `@`, the orthographic camera fields (`projection == 0`: position, target, up, field width, field height) and view projection bits of `}`, and the `0xbe` application-data envelope framing are settled. The decoder checks record lengths and ignores unused values; non-zero camera projection bits remain unprojected.
 
 **Need.** We must know whether an unobserved flag value, attribute `28`, or visibility bit `26` changes how we read the geometry, appearance, visibility, or placement.
 
@@ -105,7 +105,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 ### EDR-18. Non-drawing annotation semantics
 **Question.** How do the primitive and image records inside reopened segments outside drawing sheets map to 3D annotations?
 
-**Known.** `edrawings.md` §3.12 decodes `0x10` poly-polylines and other 2D primitives inside drawing sheet `view<M>` and `borderview<M>` subtrees into CADIR drawing curves and texts. `edrawings.md` §3.9.2 decodes reopened `l`, `L`, `G`, and `C` strokes attached to a `layer*` segment inside `dim_annot` into model-space `Polyline` and `Circle` curves referenced from `Presentation.curves` and the matching `PresentationLayer`. Other geometry and image records in reopened segments outside drawing sheets remain reported as `edrawings/annotation.not-transferred`.
+**Known.** `edrawings.md` §3.12 decodes `0x10` poly-polylines and other 2D primitives inside drawing sheet `view<M>` and `borderview<M>` subtrees into CADIR drawing curves and texts. `edrawings.md` §3.9.2 decodes reopened `l`, `L`, `G`, `0x10`, and `C` strokes and `X` markers attached to a `layer*` segment inside `dim_annot` or an active configuration's `view*/2dmodel` subtree, and `a_perim` slots inside referenced library bodies transformed by each active placement, into model-space `Polyline` and `Circle` curves and `Point` records referenced from the matching `PresentationLayer` (and, for curves inside `dim_annot`, `Presentation.curves`). Other geometry and image records in reopened segments outside drawing sheets remain reported as `edrawings/annotation.not-transferred`.
 
 **Need.** We must define the mapping for 3D annotations and markups outside drawing sheets.
 

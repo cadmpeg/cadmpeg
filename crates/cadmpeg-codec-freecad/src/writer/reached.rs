@@ -12,7 +12,7 @@ use std::f64::consts::FRAC_PI_2;
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -79,8 +79,7 @@ impl Along<'_> {
                     if beside < *start || beside > *end {
                         continue;
                     }
-                    let point =
-                        finite_or_refusal(curve_point_solved(admission, self.curve, beside))?;
+                    let point = finite_or_refusal(curve_point(admission, self.curve, beside))?;
                     if let Some(wider) =
                         (point.and_then(|point| gap(&point.get()))).filter(|wider| *wider > peak)
                     {
@@ -153,7 +152,7 @@ impl Reached {
             let mut points_along = Vec::new();
             for part in 0..=PARTS {
                 let at = (end - start).mul_add(f64::from(part) / f64::from(PARTS), start);
-                let point = curve_point_solved(admission, geometry, at);
+                let point = curve_point(admission, geometry, at);
                 points_along.extend(finite_or_refusal(point)?.map(|point| (at, point.get())));
             }
             if let (Some(ends), Some(&first), Some(&last)) =

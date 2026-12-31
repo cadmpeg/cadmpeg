@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Framed entity revisions from the active carrier and its history archive.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::kernel::ActiveCarrier;
 use cadmpeg_asm::history::{after_state_separator, read_delta_state, DELTA_STATE_MARKER};
@@ -52,10 +53,18 @@ fn snapshot_start(bytes: &[u8], mut start: usize, width: RefWidth) -> Result<usi
     let mut marker =
         state_marker(start).ok_or_else(|| CodecError::malformed("Inventor ASM delta name"))?;
     loop {
-        let (header, boards_end) = read_delta_state(bytes, marker, width, |_| {})
-            .ok()
-            .flatten()
-            .ok_or_else(|| CodecError::malformed("Inventor ASM delta state"))?;
+        let Some((header, boards_end)) = read_delta_state(bytes, marker, width, |_| {})
+            .map_err(|_| CodecError::malformed("Inventor ASM delta state"))?
+        else {
+            // A delta_state marker with no byte after it is not a state (docs/formats/asm.md §3.2).
+            if marker
+                .checked_add(DELTA_STATE_MARKER.len())
+                .is_none_or(|end| end >= bytes.len())
+            {
+                return Ok(bytes.len());
+            }
+            return Err(CodecError::malformed("Inventor ASM delta state"));
+        };
         if header.version_flag != 1 || header.state_flag != 0 {
             return Err(CodecError::malformed("Inventor ASM delta form"));
         }
@@ -122,7 +131,11 @@ fn branch_records(
                 .is_some_and(|record| record.offset.checked_add(record.len) == Some(bytes.len()));
         return Ok((records, complete));
     };
-    let start = snapshot_start(bytes, preamble.offset + preamble.len, width)?;
+    let preamble_end = preamble
+        .offset
+        .checked_add(preamble.len)
+        .ok_or_else(|| CodecError::malformed("Inventor kernel archive preamble overflow"))?;
+    let start = snapshot_start(bytes, preamble_end, width)?;
     records.pop();
     let base = records.len();
     let mut archive = sab::frame_history(ctx, bytes, start, bytes.len(), width)
@@ -145,7 +158,9 @@ fn branch_records(
     }
     archive.pop();
     for record in &mut archive {
-        record.index += base;
+        record.index = record.index.checked_add(base).ok_or_else(|| {
+            CodecError::malformed("Inventor kernel archive record index overflow")
+        })?;
     }
     records.extend(archive);
     Ok((records, true))
@@ -266,5 +281,16 @@ mod tests {
                 "field {field}"
             );
         }
+    }
+
+    #[test]
+    fn snapshot_start_skips_trailing_bodyless_delta_state_marker() {
+        let mut bytes = empty_chain();
+        bytes.pop();
+        bytes.extend_from_slice(DELTA_STATE_MARKER);
+        assert_eq!(
+            snapshot_start(&bytes, 1, RefWidth::Four).expect("trailing bodyless marker"),
+            bytes.len()
+        );
     }
 }

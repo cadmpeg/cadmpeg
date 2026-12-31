@@ -9,6 +9,8 @@
 //! of the sketch's arrangement that the two take, and what the curves outside
 //! the stored loops bound. It only reports: the pick stays the `Sketch` pick.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
 
@@ -16,10 +18,12 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
 };
-use cadmpeg_ir::design::regions::{ArrangedEntity, Arrangement, Face, FaceUse};
+use cadmpeg_ir::design::regions::{ArrangedEntity, Arrangement, EntityRole, Face, FaceUse};
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picked, SketchRegion};
 
 use super::sketch::selection;
+
+pub(super) mod contours;
 
 #[cfg(test)]
 mod tests;
@@ -88,26 +92,29 @@ pub(crate) fn curves<'a>(
         })
         .collect::<HashSet<_>>();
     let mut curves = HashMap::new();
-    for entity in entities
-        .iter()
-        .filter(|entity| &entity.sketch == sketch && entity.construction != Some(true))
-    {
-        let curve = match &entity.definition {
-            EntityDefinition::Free(curve) => curve,
-            EntityDefinition::Defined { form, .. }
-                if matches!(form.as_ref(), EntityForm::BlockInstance(_)) =>
-            {
-                if represented_instances.contains(&entity.id) {
-                    continue;
+    for entity in entities.iter().filter(|entity| &entity.sketch == sketch) {
+        let arranged = ArrangedEntity::from(entity);
+        match arranged.role() {
+            EntityRole::Construction | EntityRole::Point => {}
+            role @ (EntityRole::NonCurve | EntityRole::Curve) => {
+                if role == EntityRole::NonCurve
+                    && matches!(
+                        &entity.definition,
+                        EntityDefinition::Defined { form, .. }
+                            if matches!(form.as_ref(), EntityForm::BlockInstance(_))
+                    )
+                {
+                    if represented_instances.contains(&entity.id) {
+                        continue;
+                    }
+                    return Err(Unchecked::BlockInstance);
                 }
-                return Err(Unchecked::BlockInstance);
+                let curve = entity
+                    .definition
+                    .solved_curve()
+                    .ok_or(Unchecked::Unplaced)?;
+                curves.insert(&entity.id, curve);
             }
-            EntityDefinition::Defined { solved, .. } => {
-                solved.as_ref().ok_or(Unchecked::Unplaced)?
-            }
-        };
-        if !matches!(curve, PlanarCurve::Point(_)) {
-            curves.insert(&entity.id, curve);
         }
     }
     Ok(curves)
@@ -127,6 +134,8 @@ impl<'a> From<&'a Drawn<'_>> for ArrangedEntity<'a> {
             id: drawn.id,
             sketch: drawn.sketch,
             construction: false,
+            point: false,
+            non_curve: false,
             curve: Some(std::borrow::Cow::Borrowed(drawn.curve)),
         }
     }
@@ -137,16 +146,30 @@ pub(crate) fn arrange(
     curves: &Curves<'_>,
     first: impl Fn(&SketchEntityId) -> bool,
 ) -> Result<Arrangement, Unchecked> {
+    let round = |curve: &PlanarCurve| {
+        matches!(
+            curve,
+            PlanarCurve::Line { .. } | PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. }
+        )
+    };
+    if !curves.values().all(|curve| round(curve)) {
+        return Err(Unchecked::CurveKind);
+    }
+    arrange_all(sketch, curves, first)
+}
+
+/// The arrangement of `curves`, of which some can be ellipses and splines.
+fn arrange_all(
+    sketch: &SketchId,
+    curves: &Curves<'_>,
+    first: impl Fn(&SketchEntityId) -> bool,
+) -> Result<Arrangement, Unchecked> {
     let mut drawn = Vec::with_capacity(curves.len());
     for (&id, &curve) in curves {
-        match curve {
-            PlanarCurve::Line { .. } | PlanarCurve::Circle { .. } => {}
-            PlanarCurve::Arc { start, end, .. } => {
-                if (end.get() - start.get()).rem_euclid(TAU) == 0.0 {
-                    return Err(Unchecked::Unplaced);
-                }
+        if let PlanarCurve::Arc { start, end, .. } = curve {
+            if f64::rem_euclid(end.get() - start.get(), TAU) == 0.0 {
+                return Err(Unchecked::Unplaced);
             }
-            _ => return Err(Unchecked::CurveKind),
         }
         drawn.push(Drawn { id, sketch, curve });
     }
@@ -340,10 +363,9 @@ pub(super) fn stored_regions(
         regions.push((outer, holes));
     }
     regions.sort_unstable();
-    let held = regions
-        .iter()
-        .map(|(_, holes)| 1 + holes.len())
-        .sum::<usize>();
+    let held = regions.iter().try_fold(0_usize, |acc, (_, holes)| {
+        holes.len().checked_add(1).and_then(|n| acc.checked_add(n))
+    })?;
     if regions.is_empty() || held != loops.len() {
         return None;
     }
@@ -359,6 +381,22 @@ pub(super) fn stored_regions(
         ..SketchRegion::new()
     });
     Some(regions.collect())
+}
+
+fn face_region(face: &Face) -> SketchRegion {
+    let uses = |ring: &Vec<FaceUse>| {
+        let uses = ring.iter().map(|usage| BoundaryUse {
+            fragment: usage.fragment,
+            reversed: Some(usage.reversed),
+            ..BoundaryUse::new(usage.entity.clone())
+        });
+        uses.collect::<Vec<_>>()
+    };
+    SketchRegion {
+        outer: uses(&face.outer),
+        holes: face.holes.iter().map(uses).collect(),
+        ..SketchRegion::new()
+    }
 }
 
 pub(super) fn bounded_regions(
@@ -380,27 +418,10 @@ pub(super) fn bounded_regions(
     if bounded.is_empty() {
         return None;
     }
-    let uses = |ring: &Vec<FaceUse>| {
-        ring.iter()
-            .map(|usage| BoundaryUse {
-                fragment: usage.fragment,
-                reversed: Some(usage.reversed),
-                ..BoundaryUse::new(usage.entity.clone())
-            })
-            .collect::<Vec<_>>()
-    };
-    let regions = bounded
-        .into_iter()
-        .map(|face| {
-            let face = faces.get(face)?;
-            Some(SketchRegion {
-                outer: uses(&face.outer),
-                holes: face.holes.iter().map(uses).collect(),
-                ..SketchRegion::new()
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(regions)
+    let regions = bounded.into_iter();
+    regions
+        .map(|face| faces.get(face).map(face_region))
+        .collect()
 }
 
 pub(super) fn needed<'a>(

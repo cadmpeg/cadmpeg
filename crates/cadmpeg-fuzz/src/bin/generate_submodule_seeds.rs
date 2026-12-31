@@ -5,6 +5,7 @@ use std::fs;
 use std::io::Write as _;
 
 use cadmpeg_fuzz::seed_paths::seed_dir;
+use cadmpeg_fuzz::seeds::solidedge;
 use cadmpeg_ir::codec::write::Encoder;
 
 const EPS_SEED_GEOMETRY_COARSE_GEOMETRY: f64 = 1.0e-6;
@@ -369,6 +370,9 @@ fn generate_nx_submodule_seeds() -> Result<(), SeedError> {
 }
 
 fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
+    for (name, bytes) in solidedge::documents() {
+        write_seed("seeds/solidedge_codec", name, &bytes)?;
+    }
     let cfb = synthetic_cfb_seed()?;
     write_seed("seeds/inventor_codec", "minimal", &cfb)?;
     write_seed(
@@ -385,10 +389,49 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     let prc = synthetic_prc_seed()?;
     write_seed("seeds/prc_codec", "minimal", &prc)?;
     write_seed("seeds/prc_codec", "pdf3d", &synthetic_3d_pdf_seed(&prc))?;
+    let u3d = synthetic_u3d_seed();
+    write_seed("seeds/u3d_codec", "minimal", &u3d)?;
+    write_seed("seeds/u3d_codec", "pdf3d", &synthetic_u3d_3d_pdf_seed(&u3d))?;
     write_seed("seeds/rvt_codec", "minimal", &synthetic_rvt_seed()?)?;
     write_seed("seeds/jt_codec", "minimal", &synthetic_jt_seed()?)?;
     write_seed("seeds/dwg_codec", "minimal", &synthetic_dwg_seed())?;
+    write_seed("seeds/dwf_codec", "minimal", &synthetic_dwf_seed()?)?;
+    write_seed("seeds/fbx_codec", "minimal", SYNTHETIC_FBX_SEED)?;
+    write_seed("seeds/vda_codec", "minimal", SYNTHETIC_VDA_SEED)?;
+
+    write_seed("seeds/nwd_codec", "minimal", &synthetic_nwd_seed()?)?;
+    write_seed("seeds/mjcf_codec", "minimal", b"<mujoco model=\"seed\"><worldbody><body><joint/><geom size=\"1\"/></body></worldbody></mujoco>\n")?;
+    write_seed("seeds/urdf_codec", "minimal", b"<robot name=\"seed\"><link name=\"a\"/><link name=\"b\"/><joint name=\"c\" type=\"fixed\"><parent link=\"a\"/><child link=\"b\"/></joint></robot>\n")?;
+    write_seed("seeds/ckd_codec", "minimal", &synthetic_ckd_seed())?;
+
+    write_seed("seeds/kompas_codec", "minimal", &synthetic_kompas_seed()?)?;
+
+    write_seed("seeds/c3d_codec", "minimal", &synthetic_c3d_seed()?)?;
+
+    write_seed(
+        "seeds/topsolid_codec",
+        "minimal",
+        &synthetic_topsolid_seed()?,
+    )?;
     write_seed("seeds/ifc_codec", "minimal", &synthetic_ifc_seed())?;
+    write_seed("seeds/idf_codec", "minimal", &synthetic_idf_seed())?;
+
+    write_seed("seeds/idx_codec", "minimal", &synthetic_idx_seed())?;
+
+    write_seed("seeds/qif_codec", "minimal", &synthetic_qif_seed())?;
+
+    write_seed(
+        "seeds/svg_codec",
+        "minimal",
+        b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" width=\"100mm\" height=\"50mm\" viewBox=\"0 0 100 50\"><g id=\"layer1\"><rect x=\"5\" y=\"5\" width=\"20\" height=\"10\" rx=\"2\"/><path d=\"M30 5 L50 5 A10 10 0 0 1 60 15 Z\"/></g></svg>\n",
+    )?;
+    write_seed(
+        "seeds/cocreate_codec",
+        "minimal",
+        &synthetic_cocreate_seed(),
+    )?;
+
+    write_seed("seeds/brlcad_codec", "minimal", &synthetic_brlcad_seed())?;
     write_seed("seeds/onshape_codec", "minimal", &synthetic_onshape_seed()?)?;
     write_seed("seeds/xt_codec", "minimal", SYNTHETIC_XT_SEED)?;
     write_seed("seeds/xt_codec", "cube", &synthetic_xt_cube()?)?;
@@ -437,6 +480,11 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/dxf_codec", "minimal", &synthetic_dxf_seed())?;
     write_seed("seeds/pln_codec", "minimal", &synthetic_pln_seed())?;
     write_seed("seeds/slvs_codec", "minimal", &synthetic_slvs_seed())?;
+    write_seed(
+        "seeds/openscad_codec",
+        "minimal",
+        &synthetic_openscad_seed(),
+    )?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -948,6 +996,139 @@ fn synthetic_3dxml_seed() -> std::io::Result<Vec<u8>> {
     Ok(cursor.into_inner())
 }
 
+fn synthetic_dwf_seed() -> std::io::Result<Vec<u8>> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .last_modified_time(zip::DateTime::default());
+        writer
+            .start_file("manifest.xml", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(
+            &mut writer,
+            br#"<?xml version="1.0" encoding="utf-8"?><dwf:Manifest version="6.0" xmlns:dwf="http://schemas.autodesk.com/dwf/2003/manifest"><dwf:Sections><dwf:Section type="com.autodesk.dwf.eModel" name="com.autodesk.dwf.eModel_01" title="Seed"><dwf:Toc><dwf:Resource role="descriptor" mime="text/xml" href="com.autodesk.dwf.eModel_01/descriptor.xml"/><dwf:Resource role="3d graphics" mime="application/x-w3d" href="com.autodesk.dwf.eModel_01/model.w3d"/></dwf:Toc></dwf:Section></dwf:Sections></dwf:Manifest>"#,
+        )?;
+        writer
+            .start_file("com.autodesk.dwf.eModel_01/descriptor.xml", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(
+            &mut writer,
+            br#"<?xml version="1.0" encoding="utf-8"?><eModel:Section version="1.0" name="com.autodesk.dwf.eModel_01" title="Seed" xmlns:eModel="http://schemas.autodesk.com/dwf/eModel"><eModel:Units type="millimeters"/></eModel:Section>"#,
+        )?;
+        writer
+            .start_file("com.autodesk.dwf.eModel_01/model.w3d", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(&mut writer, b";; HSF V10.00 \nZseed")?;
+        writer.finish().map_err(std::io::Error::other)?;
+    }
+    let mut out = b"(DWF V06.00)".to_vec();
+    out.extend_from_slice(&cursor.into_inner());
+    Ok(out)
+}
+
+const SYNTHETIC_FBX_SEED: &[u8] = concat!(
+    "; FBX 7.4.0 project file\n",
+    "FBXHeaderExtension: {\n",
+    "\tFBXHeaderVersion: 1003\n",
+    "\tFBXVersion: 7400\n",
+    "}\n",
+    "GlobalSettings: {\n",
+    "\tProperties70: {\n",
+    "\t\tP: \"UnitScaleFactor\", \"double\", \"Number\", \"\",1\n",
+    "\t}\n",
+    "}\n",
+    "Objects: {\n",
+    "\tGeometry: 100, \"Geometry::Tri\", \"Mesh\" {\n",
+    "\t\tVertices: *9 {\n",
+    "\t\t\ta: 0,0,0,1,0,0,0,1,0\n",
+    "\t\t}\n",
+    "\t\tPolygonVertexIndex: *3 {\n",
+    "\t\t\ta: 0,1,-3\n",
+    "\t\t}\n",
+    "\t}\n",
+    "\tModel: 200, \"Model::Tri\", \"Mesh\" {\n",
+    "\t\tProperties70: {\n",
+    "\t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\", 1, 2, 3\n",
+    "\t\t}\n",
+    "\t}\n",
+    "}\n",
+    "Connections: {\n",
+    "\tC: \"OO\",100,200\n",
+    "\tC: \"OO\",200,0\n",
+    "}\n",
+)
+.as_bytes();
+
+const SYNTHETIC_VDA_SEED: &[u8] = concat!(
+    "H1      = HEADER / 2                                                    00000010\n",
+    "VDA-FS 2.0 FUZZ SEED                                                    00000020\n",
+    "UNIT = MM                                                               00000030\n",
+    "P1      = POINT / 0.0, 0.0, 0.0                                         00000040\n",
+    "C1      = CURVE / 1, 0.0, 1.0, 2, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0         00000050\n",
+    "S1      = SURF / 1, 1, 0.0, 1.0, 0.0, 1.0, 2, 2,                        00000060\n",
+    "          0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0  00000070\n",
+    "END                                                                     00000080\n",
+)
+.as_bytes();
+
+fn synthetic_nwd_seed() -> std::io::Result<Vec<u8>> {
+    let mut out =
+        b"#LcUStream-V1.1 binary double release C lichunk-007 navisworks:448 lizlib\n".to_vec();
+    out.extend_from_slice(b"LcOpPublish\0Title=Seed Model\0Author=Seed\0");
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(
+        &mut encoder,
+        b"LcOaPartition\0LcOaGeometry\0LcOpViewpoint\0LcClTest\0LcOaProperty\0",
+    )?;
+    out.extend_from_slice(&encoder.finish()?);
+    Ok(out)
+}
+
+fn synthetic_ckd_seed() -> Vec<u8> {
+    let mut out = b"KeyCreator CKD V2024.0\n".to_vec();
+    out.extend_from_slice(
+        b"Title=Seed Block\0Author=Seed\0Units=mm\0EntityTable\0LevelTable\0LayoutData\0NotesData\0",
+    );
+    out.extend_from_slice(b"ACIS BinaryFile");
+    for word in [21_800_u32, 0, 1, 0] {
+        out.extend_from_slice(&word.to_le_bytes());
+    }
+    out.extend_from_slice(b"\x0d\x04body\x0c\xff\xff\xff\xff\x11\x0d\x10End-of-ACIS-data");
+    out
+}
+
+fn synthetic_kompas_seed() -> std::io::Result<Vec<u8>> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .last_modified_time(zip::DateTime::default());
+        writer
+            .start_file("MetaInfo", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(
+            &mut writer,
+            br#"<?xml version="1.0" encoding="utf-8"?><MetaInfo kompasVersion="V22.0" docType="part"/>"#,
+        )?;
+        writer
+            .start_file("MetaProductInfo", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(
+            &mut writer,
+            br#"<?xml version="1.0" encoding="utf-8"?><MetaProductInfo docType="m3d" designation="SEED.001" name="Seed Part" material="Steel 45" mass="1.0 kg"/>"#,
+        )?;
+        writer
+            .start_file("Model", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(&mut writer, b"C3D\x00Math3D\x00MbSolid\x00seed")?;
+        writer.finish().map_err(std::io::Error::other)?;
+    }
+    Ok(cursor.into_inner())
+}
+
 fn push_skp_mfc_utf16(out: &mut Vec<u8>, text: &str) {
     let units: Vec<u16> = text.encode_utf16().collect();
     out.extend_from_slice(&[0xFF, 0xFE, 0xFF]);
@@ -1117,6 +1298,63 @@ fn synthetic_3d_pdf_seed(prc: &[u8]) -> Vec<u8> {
     pdf.extend_from_slice(prc.len().to_string().as_bytes());
     pdf.extend_from_slice(b" >>\nstream\n");
     pdf.extend_from_slice(prc);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+    pdf
+}
+
+fn synthetic_u3d_seed() -> Vec<u8> {
+    // Minimal ECMA-363 File Header Block (no-compression + defined-units = 0x0c,
+    // 32-byte data section, 0.001 m/unit) followed by a 1-triangle CLOD Base Mesh
+    // Continuation block (0xFFFFFF3B).
+    let mut mesh_data = Vec::new();
+    push_u16(&mut mesh_data, 3);
+    mesh_data.extend_from_slice(b"Tri");
+    push_u32(&mut mesh_data, 0); // chain index
+    push_u32(&mut mesh_data, 1); // base face count
+    push_u32(&mut mesh_data, 3); // base position count
+    push_u32(&mut mesh_data, 0); // base normal count
+    push_u32(&mut mesh_data, 0); // diffuse
+    push_u32(&mut mesh_data, 0); // specular
+    push_u32(&mut mesh_data, 0); // texcoord
+    for coord in [0.0_f32, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0] {
+        mesh_data.extend_from_slice(&coord.to_le_bytes());
+    }
+    for word in [0_u32, 0, 1, 2] {
+        push_u32(&mut mesh_data, word);
+    }
+
+    let mut mesh_block = Vec::new();
+    push_u32(&mut mesh_block, 0xFFFF_FF3B);
+    push_u32(&mut mesh_block, u32::try_from(mesh_data.len()).unwrap_or(0));
+    push_u32(&mut mesh_block, 0);
+    mesh_block.extend_from_slice(&mesh_data);
+    while !mesh_block.len().is_multiple_of(4) {
+        mesh_block.push(0);
+    }
+
+    let header_len: usize = 12 + 32;
+    let total_len = header_len + mesh_block.len();
+    let mut out = Vec::with_capacity(total_len);
+    out.extend_from_slice(b"U3D\0");
+    push_u32(&mut out, 32); // data_size
+    push_u32(&mut out, 0); // meta_size
+    out.extend_from_slice(&0_i16.to_le_bytes()); // major
+    out.extend_from_slice(&0_i16.to_le_bytes()); // minor
+    push_u32(&mut out, 0x0000_000c); // no-compression + defined-units
+    push_u32(&mut out, u32::try_from(header_len).unwrap_or(44));
+    out.extend_from_slice(&(u64::try_from(total_len).unwrap_or(44)).to_le_bytes());
+    push_u32(&mut out, 106); // UTF-8
+    out.extend_from_slice(&0.001_f64.to_le_bytes()); // mm
+    out.extend_from_slice(&mesh_block);
+    out
+}
+
+fn synthetic_u3d_3d_pdf_seed(u3d: &[u8]) -> Vec<u8> {
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.7\n1 0 obj\n<< /Type /3D /Subtype /U3D /Length ");
+    pdf.extend_from_slice(u3d.len().to_string().as_bytes());
+    pdf.extend_from_slice(b" >>\nstream\n");
+    pdf.extend_from_slice(u3d);
     pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
     pdf
 }
@@ -1808,4 +2046,235 @@ fn synthetic_pln_seed() -> Vec<u8> {
     file[0x3B..0x3F].copy_from_slice(&0x14_u32.to_le_bytes());
     file[0x3F..0x43].copy_from_slice(&0x8236_u32.to_le_bytes());
     file
+}
+
+fn synthetic_idf_seed() -> Vec<u8> {
+    concat!(
+        ".HEADER\n",
+        "BOARD_FILE 3.0 \"FuzzECAD\" 2026/01/01.00:00:00 1\n",
+        "\"SEED_BRD\" MM\n",
+        ".END_HEADER\n",
+        ".BOARD_OUTLINE\n",
+        "MCAD\n",
+        "1.6\n",
+        "0 0.0 0.0 0.0\n",
+        "0 20.0 0.0 0.0\n",
+        "0 20.0 10.0 0.0\n",
+        "0 0.0 10.0 0.0\n",
+        "0 0.0 0.0 0.0\n",
+        ".END_BOARD_OUTLINE\n",
+        ".DRILLED_HOLES\n",
+        "1.0 5.0 5.0 PTH BOARD VIA ECAD\n",
+        ".END_DRILLED_HOLES\n",
+        ".PLACEMENT\n",
+        "\"R0603\" \"RES10K\" \"R1\"\n",
+        "10.0 5.0 0.0 0.0 TOP PLACED\n",
+        ".END_PLACEMENT\n",
+    )
+    .as_bytes()
+    .to_vec()
+}
+
+fn synthetic_idx_seed() -> Vec<u8> {
+    concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<foundation:EDMDDataSet xmlns:foundation=\"http://www.prostep.org/EDMD/Foundation\" ",
+        "xmlns:pdm=\"http://www.prostep.org/EDMD/PDM\" ",
+        "xmlns:d2=\"http://www.prostep.org/EDMD/D2\" ",
+        "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n",
+        "  <foundation:Header>\n",
+        "    <foundation:Version>4.5</foundation:Version>\n",
+        "    <foundation:GlobalUnitLength>UNIT_MM</foundation:GlobalUnitLength>\n",
+        "  </foundation:Header>\n",
+        "  <foundation:Body>\n",
+        "    <d2:CurveSet2d id=\"CS1\" xsi:type=\"d2:EDMDCurveSet2d\">\n",
+        "      <d2:LowerBound>0.0</d2:LowerBound>\n",
+        "      <d2:UpperBound>1.6</d2:UpperBound>\n",
+        "      <d2:DetailedGeometricModelElement xsi:type=\"d2:EDMDPolyLine\" Closed=\"true\">\n",
+        "        <d2:Point><d2:X>0</d2:X><d2:Y>0</d2:Y></d2:Point>\n",
+        "        <d2:Point><d2:X>20</d2:X><d2:Y>0</d2:Y></d2:Point>\n",
+        "        <d2:Point><d2:X>20</d2:X><d2:Y>10</d2:Y></d2:Point>\n",
+        "        <d2:Point><d2:X>0</d2:X><d2:Y>10</d2:Y></d2:Point>\n",
+        "      </d2:DetailedGeometricModelElement>\n",
+        "    </d2:CurveSet2d>\n",
+        "    <pdm:ShapeElement id=\"SE1\"><pdm:DefiningShape>CS1</pdm:DefiningShape></pdm:ShapeElement>\n",
+        "    <pdm:Item id=\"BOARD\" ItemType=\"single\" geometryType=\"BOARD_OUTLINE\"><pdm:Shape>SE1</pdm:Shape></pdm:Item>\n",
+        "  </foundation:Body>\n",
+        "  <foundation:ProcessInstruction xsi:type=\"foundation:SendInformation\"/>\n",
+        "</foundation:EDMDDataSet>\n",
+    )
+    .as_bytes()
+    .to_vec()
+}
+
+fn synthetic_openscad_seed() -> Vec<u8> {
+    b"$fn = 24;\nw = 10;\ndifference() {\n  cube([w, 8, 4], center = true);\n  translate([0, 0, -3]) cylinder(h = 6, r = 2);\n}\npolyhedron(points = [[0,0,0],[2,0,0],[0,2,0],[0,0,2]], faces = [[0,2,1],[0,1,3],[1,2,3],[2,0,3]]);\n".to_vec()
+}
+
+fn synthetic_qif_seed() -> Vec<u8> {
+    br#"<?xml version="1.0" encoding="UTF-8"?>
+<QIFDocument xmlns="http://qifstandards.org/xsd/qif3" versionQIF="3.0.0" idMax="6">
+  <QPId>a1b2c3d4-e5f6-4789-80ab-cdef01234567</QPId>
+  <Header><Application><Name>Seed</Name></Application></Header>
+  <FileUnits><PrimaryUnits><LinearUnit><SIUnitName>meter</SIUnitName><UnitName>mm</UnitName><UnitConversion><Factor>0.001</Factor></UnitConversion></LinearUnit></PrimaryUnits></FileUnits>
+  <Product>
+    <PartSet n="1"><Part id="1"><Name>P1</Name><DefinitionInternal id="2"><BodyIds n="1"><Id>3</Id></BodyIds></DefinitionInternal></Part></PartSet>
+    <TopologySet><FaceSet n="1"><FaceMesh id="4"><Surface><Id>5</Id></Surface><Triangles>0 1 2</Triangles></FaceMesh></FaceSet><BodySet n="1"><Body id="3"><FaceIds n="1"><Id>4</Id></FaceIds></Body></BodySet></TopologySet>
+    <GeometrySet><SurfaceSet n="1"><SurfaceMesh id="5"><Vertices>0 0 0 1 0 0 0 1 0</Vertices></SurfaceMesh></SurfaceSet></GeometrySet>
+  </Product>
+</QIFDocument>
+"#
+    .to_vec()
+}
+
+fn synthetic_cocreate_seed() -> Vec<u8> {
+    concat!(
+        "SD-Package 3.0\n",
+        "product: Creo Elements/Direct Modeling 20.5\n",
+        "release: 20.5.0.0\n",
+        "units: mm\n",
+        "model_name: SeedPart\n",
+        "BEGIN contents\n",
+        "member body.sdpc type=part size=8\n",
+        "END contents\n",
+        "part P1 name=\"SeedPart\"\n",
+        "BREP solid_01\n",
+        "FEATURE blend_01\n",
+    )
+    .as_bytes()
+    .to_vec()
+}
+
+fn synthetic_brlcad_seed() -> Vec<u8> {
+    fn pack_v5_record(
+        major: u8,
+        minor: u8,
+        name: &str,
+        attrs: Option<&[u8]>,
+        body: Option<&[u8]>,
+    ) -> Vec<u8> {
+        let mut name_bytes = name.as_bytes().to_vec();
+        name_bytes.push(0);
+        let mut interior = Vec::new();
+        interior.push(u8::try_from(name_bytes.len()).expect("name len"));
+        interior.extend_from_slice(&name_bytes);
+        let aflags = if let Some(a) = attrs {
+            interior.push(u8::try_from(a.len()).expect("attr len"));
+            interior.extend_from_slice(a);
+            0x20
+        } else {
+            0x00
+        };
+        let bflags = if let Some(b) = body {
+            interior.push(u8::try_from(b.len()).expect("body len"));
+            interior.extend_from_slice(b);
+            0x20
+        } else {
+            0x00
+        };
+        let raw_len = 6 + 1 + interior.len() + 1;
+        let total = raw_len.div_ceil(8) * 8;
+        let chunks = u8::try_from(total / 8).expect("chunks");
+        let mut rec = Vec::with_capacity(total);
+        rec.extend_from_slice(&[0x76, 0x20, aflags, bflags, major, minor, chunks]);
+        rec.extend_from_slice(&interior);
+        while rec.len() + 1 < total {
+            rec.push(0);
+        }
+        rec.push(0x35);
+        rec
+    }
+
+    let mut out = Vec::new();
+    // 8-byte BRL-CAD v5 Header Object.
+    out.extend_from_slice(&[0x76, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x35]);
+    // _GLOBAL metadata record.
+    let global_avs = b"title\0Seed\0units\01.0\0\0";
+    out.extend_from_slice(&pack_v5_record(2, 0, "_GLOBAL", Some(global_avs), None));
+    // Single-triangle f32 ID_BOT mesh.
+    let mut bot = Vec::new();
+    bot.extend_from_slice(&3_u32.to_be_bytes());
+    bot.extend_from_slice(&1_u32.to_be_bytes());
+    bot.push(2); // CCW
+    bot.push(2); // Solid
+    bot.extend_from_slice(&0x0004_u16.to_be_bytes()); // RT_BOT_USE_FLOATS
+    for v in [0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        bot.extend_from_slice(&v.to_be_bytes());
+    }
+    for idx in [0_u32, 1, 2] {
+        bot.extend_from_slice(&idx.to_be_bytes());
+    }
+    out.extend_from_slice(&pack_v5_record(1, 30, "tri.bot", None, Some(&bot)));
+    out
+}
+
+fn synthetic_c3d_seed() -> std::io::Result<Vec<u8>> {
+    let tag = b"C3D-Seed-2024";
+    let mut out = Vec::new();
+    out.extend_from_slice(b"C3D\0");
+    out.push(0x0A); // LE | zlib | double | extended header
+    out.push(0x01); // binary mode
+    out.extend_from_slice(&2024_u16.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&2_u16.to_le_bytes());
+    out.extend_from_slice(
+        &u16::try_from(tag.len())
+            .expect("tag fits u16")
+            .to_le_bytes(),
+    );
+    out.extend_from_slice(tag);
+
+    let meta = b"MbModel\0Name=SeedModel\0Units=mm\0";
+    out.extend_from_slice(b"C3DS");
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(
+        &u32::try_from(meta.len())
+            .expect("meta fits u32")
+            .to_le_bytes(),
+    );
+    out.extend_from_slice(meta);
+
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(
+        &mut encoder,
+        b"MbSolid\0MbFace\0MbSurface\0MbCurve3D\0MbAssembly\0MbInstance\0MbAttribute\0",
+    )?;
+    let compressed = encoder.finish()?;
+    out.extend_from_slice(b"C3DS");
+    out.extend_from_slice(&2_u16.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(
+        &u32::try_from(compressed.len())
+            .expect("compressed fits u32")
+            .to_le_bytes(),
+    );
+    out.extend_from_slice(&compressed);
+    Ok(out)
+}
+
+fn synthetic_topsolid_seed() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    use zip::write::SimpleFileOptions;
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .last_modified_time(zip::DateTime::default());
+        writer.start_file("TopSolid/manifest.xml", opts)?;
+        writer.write_all(
+            br#"<?xml version="1.0" encoding="UTF-8"?><TopSolidDocument Version="7.18" DocumentType="Part"><Header><Application>TopSolid 7.18</Application><Author>Seed</Author><Title>Bracket</Title></Header><FeatureTree/></TopSolidDocument>"#,
+        )?;
+        writer.start_file("TopSolid/PdmProperties.xml", opts)?;
+        writer.write_all(
+            br#"<?xml version="1.0" encoding="UTF-8"?><PdmProperties><Property Name="PartNumber" Value="TS-001"/></PdmProperties>"#,
+        )?;
+        writer.start_file("TopSolid/BrepData.x_t", opts)?;
+        writer.write_all(
+            b"**ABCDEFGHIJKLMNOPQRSTUVWXYZ**\n**PART1;MC=TopSolid;SCH=SCH_3401176_13006;\n**END_OF_HEADER**\nbody\n**END_OF_DATA**\n",
+        )?;
+        writer.finish()?;
+    }
+    Ok(cursor.into_inner())
 }

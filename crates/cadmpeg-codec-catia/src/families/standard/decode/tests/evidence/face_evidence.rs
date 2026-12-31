@@ -95,7 +95,7 @@ fn a_native_endpoint_pair_reads_from_the_finite_support_when_its_partner_overflo
             Point::new(
                 PointId::mint(format!("catia:test:point#overflow-{index}"))
                     .expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(angle.cos(), angle.sin(), 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(angle.cos(), angle.sin(), 0.0))
                     .expect("a finite position is a point"),
                 None,
             )
@@ -136,7 +136,7 @@ fn a_native_endpoint_pair_reads_from_the_finite_support_when_its_placed_partner_
             Point::new(
                 PointId::mint(format!("catia:test:point#placed-overflow-{index}"))
                     .expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(angle.cos(), angle.sin(), 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(angle.cos(), angle.sin(), 0.0))
                     .expect("a finite position is a point"),
                 None,
             )

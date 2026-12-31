@@ -4,8 +4,8 @@
 use super::{uses_along, Curve};
 use crate::design::geometry::ProfileGeometryWork;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::HashSet;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};

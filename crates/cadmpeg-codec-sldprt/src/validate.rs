@@ -1,6 +1,6 @@
 //! Native lane validation findings.
 
-use crate::resolved_features::assembly::is_supplemental_config_lane;
+use crate::native::lanes::MarkerFault;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeToken;
@@ -15,22 +15,28 @@ pub(crate) fn validate_native(
     token: NativeToken,
     ir: &cadmpeg_ir::CadIr,
 ) -> Result<Vec<Finding>, CodecError> {
-    let Some(namespace) = ir.native.own(token) else {
-        return Ok(Vec::new());
-    };
-    let native = match crate::native::SldprtNative::load_with_context(
-        ctx,
-        namespace,
-        ir.tolerances.linear,
-    ) {
-        Ok(native) => native,
-        Err(error) => {
-            return Ok(vec![error.into_finding(
-                cadmpeg_ir::rule_name!("sldprt/validate.invalid-solidworks-native-namespace"),
-                "invalid SolidWorks native namespace",
-            )?]);
-        }
-    };
+    const RULE: cadmpeg_ir::report::check::RuleName =
+        cadmpeg_ir::rule_name!("sldprt/validate.invalid-solidworks-native-namespace");
+    cadmpeg_ir::native::validate_own_native(
+        ir.native.own(token),
+        RULE,
+        "invalid SolidWorks native namespace",
+        |namespace| {
+            let native = crate::native::SldprtNative::load_with_context(
+                ctx,
+                namespace,
+                ir.tolerances.linear,
+            )?;
+            validate_loaded(ctx, ir, &native)
+        },
+    )
+}
+
+fn validate_loaded(
+    ctx: &DecodeContext<'_>,
+    ir: &cadmpeg_ir::CadIr,
+    native: &crate::native::SldprtNative,
+) -> Result<Vec<Finding>, cadmpeg_ir::NativeConvertError> {
     let mut findings = Vec::new();
     for history in &native.feature_histories {
         if let Err(error) = crate::history::validate_feature_graph(&history.features) {
@@ -169,70 +175,30 @@ pub(crate) fn validate_native(
             }
         }
     }
-    let history_lanes = native
-        .feature_input_lanes
-        .iter()
-        .filter(|lane| !is_supplemental_config_lane(lane))
-        .collect::<Vec<_>>();
-    let expected_classes = crate::resolved_features::classes::history_classes(
-        &native.feature_histories,
-        &history_lanes,
-    );
-    for (feature, expected_class) in native
-        .feature_histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .zip(expected_classes.classes)
+    for (lane, expected_lane) in
+        crate::native::lanes::expected_lanes(ctx, native, ir.tolerances.linear)?
     {
-        if feature.input_class.as_deref() != expected_class {
-            findings.push(Finding {
-                entity: Some(feature.id.clone()),
-                ..Finding::new(
+        for (entity, fault) in crate::native::lanes::marker_faults(lane, &expected_lane) {
+            let (check, rule, message) = match fault {
+                MarkerFault::Feature => (
                     Check::NativeLinks,
                     cadmpeg_ir::rule_name!(
-                        "sldprt/validate.solidworks-history-feature-class-does-not"
+                        "sldprt/validate.solidworks-sketch-input-marker-inconsistent-feature"
                     ),
-                    Severity::Error,
-                    "SolidWorks history feature class does not match its feature-input index"
-                        .into(),
-                )
+                    "SolidWorks sketch-input marker has inconsistent feature ownership",
+                ),
+                MarkerFault::Links => (
+                    Check::NativeLinks,
+                    cadmpeg_ir::rule_name!(
+                        "sldprt/validate.solidworks-sketch-input-marker-inconsistent-local"
+                    ),
+                    "SolidWorks sketch-input marker has inconsistent local links",
+                ),
+            };
+            findings.push(Finding {
+                entity: Some(entity.id().to_owned()),
+                ..Finding::new(check, rule, Severity::Error, message.into())
             });
-        }
-    }
-    for (lane, expected_lane) in
-        crate::native::lanes::expected_lanes(ctx, &native, ir.tolerances.linear)?
-    {
-        for (entity, expected_entity) in lane
-            .sketch_entities
-            .iter()
-            .zip(&expected_lane.sketch_entities)
-        {
-            if entity.feature_ref != expected_entity.feature_ref {
-                findings.push(Finding {
-                    entity: Some(entity.id().to_owned()),
-                    ..Finding::new(
-                        Check::NativeLinks,
-                        cadmpeg_ir::rule_name!(
-                            "sldprt/validate.solidworks-sketch-input-marker-inconsistent-feature"
-                        ),
-                        Severity::Error,
-                        "SolidWorks sketch-input marker has inconsistent feature ownership".into(),
-                    )
-                });
-            }
-            if entity.links != expected_entity.links {
-                findings.push(Finding {
-                    entity: Some(entity.id().to_owned()),
-                    ..Finding::new(
-                        Check::NativeLinks,
-                        cadmpeg_ir::rule_name!(
-                            "sldprt/validate.solidworks-sketch-input-marker-inconsistent-local"
-                        ),
-                        Severity::Error,
-                        "SolidWorks sketch-input marker has inconsistent local links".into(),
-                    )
-                });
-            }
         }
     }
 

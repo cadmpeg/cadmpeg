@@ -17,8 +17,9 @@ use crate::SldprtCodec;
 /// Content the target cannot hold).
 #[test]
 fn an_unbakeable_placement_drops_only_its_body_and_tessellation() {
+    use cadmpeg_ir::ids::TessellationId;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
     use cadmpeg_ir::transform::Transform;
 
     let body = triangle_sheet(&[owned_triangle(0, 700, 0.0), owned_triangle(200, 701, 10.0)])

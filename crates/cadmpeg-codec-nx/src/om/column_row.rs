@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact-index column rows with positions derived from their wire layout.
 
-use super::compact::{CompactIndexAtom, CompactIndexTarget, LocatedCompactIndex, PositionedIndex};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use super::compact::{
+    CheckedOffset, CompactIndexAtom, CompactIndexTarget, LocatedCompactIndex, PositionedIndex,
+};
 use super::discriminators::{
     u8_discriminator, IndexRowMode, LinkedIndexDiscriminator, LinkedIndexFlag,
 };
-use std::ops::Add;
 
 pub(crate) mod scan;
 
@@ -38,25 +41,19 @@ const TARGET_PREFIX_LEN: u8 = 5;
 const TARGET_MIDDLE_LEN: u8 = 4;
 const ROW_SUFFIX_LEN: u8 = 5;
 
-fn positions<T, O: Copy + Add<Output = O> + From<u8>, const N: usize>(
+fn checked_positions<T, O: CheckedOffset, const N: usize>(
     indices: &[CompactIndexTarget<T>; N],
-    mut offset: O,
-) -> [PositionedIndex<'_, T, O>; N] {
-    std::array::from_fn(|i| {
-        let index = &indices[i];
-        let position = PositionedIndex {
-            atom: index.atom,
-            target: &index.target,
-            offset,
-        };
-        offset = offset + O::from(index.atom.byte_len());
-        position
-    })
+    offset: O,
+) -> Option<[O; N]> {
+    super::compact::compact_offsets(indices, offset, |index| usize::from(index.atom.byte_len()))
+        .map(|(positions, _)| positions)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct IndexRow<T = (), O = usize> {
     offset: O,
+    first_index_offset: O,
+    index_offsets: [O; 4],
     first_index: CompactIndexAtom,
     flag: LinkedIndexFlag,
     indices: [CompactIndexTarget<T>; 4],
@@ -64,53 +61,65 @@ pub(crate) struct IndexRow<T = (), O = usize> {
 
 impl<T, O> IndexRow<T, O> {
     fn indices_start(&self) -> u8 {
-        INDEX_PREFIX_LEN + self.first_index.byte_len() + INDEX_MIDDLE_LEN + 1
+        [
+            INDEX_PREFIX_LEN,
+            self.first_index.byte_len(),
+            INDEX_MIDDLE_LEN,
+            1_u8,
+        ]
+        .into_iter()
+        .sum()
     }
-    fn byte_len(&self) -> u8 {
-        self.indices_start()
-            + self
-                .indices
-                .iter()
-                .map(|index| index.atom.byte_len())
-                .sum::<u8>()
-            + INDEX_SUFFIX_LEN
+    fn byte_len(&self) -> u16 {
+        [
+            u16::from(self.indices_start()),
+            super::compact::compact_targets_byte_len(self.indices.iter().map(Some)),
+            u16::from(INDEX_SUFFIX_LEN),
+        ]
+        .into_iter()
+        .sum()
     }
     pub(crate) fn flag(&self) -> LinkedIndexFlag {
         self.flag
     }
 }
 
-impl<T, O: Copy + Add<Output = O> + From<u8>> IndexRow<T, O> {
+impl<T, O: Copy> IndexRow<T, O> {
     pub(crate) fn offset(&self) -> O {
         self.offset
     }
     pub(crate) fn first_index(&self) -> LocatedCompactIndex<O> {
         LocatedCompactIndex {
             atom: self.first_index,
-            offset: self.offset + O::from(INDEX_PREFIX_LEN),
+            offset: self.first_index_offset,
         }
     }
     pub(crate) fn indices(&self) -> [PositionedIndex<'_, T, O>; 4] {
-        positions(&self.indices, self.offset + O::from(self.indices_start()))
+        std::array::from_fn(|i| self.indices[i].positioned(self.index_offsets[i]))
     }
 }
 
 impl<T> IndexRow<T, usize> {
     pub(crate) fn into_absolute(self, base: u64) -> Option<IndexRow<T, u64>> {
-        let offset = base.checked_add(cadmpeg_core::decode::u64_from_index(self.offset))?;
-        IndexRow::<T, u64>::new(self.first_index, self.flag, self.indices, offset)
+        IndexRow::<T, u64>::new(
+            self.first_index,
+            self.flag,
+            self.indices,
+            super::checked_relocate(base, self.offset)?,
+        )
     }
 }
 
 impl<O> IndexRow<(), O> {
     pub(crate) fn try_resolve<U>(
         self,
-        mut resolve: impl FnMut(CompactIndexAtom) -> Option<U>,
+        resolve: impl FnMut(CompactIndexAtom) -> Option<U>,
     ) -> Option<IndexRow<U, O>> {
-        let [a, b, c, d] = self.indices.map(|index| index.try_resolve(&mut resolve));
         Some(IndexRow {
             offset: self.offset,
-            indices: [a?, b?, c?, d?],
+            first_index_offset: self.first_index_offset,
+            index_offsets: self.index_offsets,
+            indices: super::compact::try_resolve_array(self.indices, resolve)?,
             first_index: self.first_index,
             flag: self.flag,
         })
@@ -120,6 +129,9 @@ impl<O> IndexRow<(), O> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LinkedRow<T = (), O = usize> {
     offset: O,
+    first_index_offset: O,
+    target_index_offset: O,
+    index_offsets: [O; 3],
     first_index: CompactIndexAtom,
     discriminator: LinkedIndexDiscriminator,
     target_index: CompactIndexTarget<T>,
@@ -130,22 +142,26 @@ pub(crate) struct LinkedRow<T = (), O = usize> {
 
 impl<T, O> LinkedRow<T, O> {
     fn indices_start(&self) -> u8 {
-        LINKED_PREFIX_LEN
-            + self.first_index.byte_len()
-            + LINKED_MIDDLE_LEN
-            + 1
-            + self.target_index.atom.byte_len()
-            + TARGET_MIDDLE_LEN
+        [
+            LINKED_PREFIX_LEN,
+            self.first_index.byte_len(),
+            LINKED_MIDDLE_LEN,
+            1_u8,
+            self.target_index.atom.byte_len(),
+            TARGET_MIDDLE_LEN,
+        ]
+        .into_iter()
+        .sum()
     }
-    fn byte_len(&self) -> u8 {
-        self.indices_start()
-            + self
-                .indices
-                .iter()
-                .map(|index| index.atom.byte_len())
-                .sum::<u8>()
-            + 4
-            + ROW_SUFFIX_LEN
+    fn byte_len(&self) -> u16 {
+        [
+            u16::from(self.indices_start()),
+            super::compact::compact_targets_byte_len(self.indices.iter().map(Some)),
+            4_u16,
+            u16::from(ROW_SUFFIX_LEN),
+        ]
+        .into_iter()
+        .sum()
     }
     pub(crate) fn discriminator(&self) -> LinkedIndexDiscriminator {
         self.discriminator
@@ -158,32 +174,26 @@ impl<T, O> LinkedRow<T, O> {
     }
 }
 
-impl<T, O: Copy + Add<Output = O> + From<u8>> LinkedRow<T, O> {
+impl<T, O: Copy> LinkedRow<T, O> {
     pub(crate) fn offset(&self) -> O {
         self.offset
     }
     pub(crate) fn first_index(&self) -> LocatedCompactIndex<O> {
         LocatedCompactIndex {
             atom: self.first_index,
-            offset: self.offset + O::from(LINKED_PREFIX_LEN),
+            offset: self.first_index_offset,
         }
     }
     pub(crate) fn target_index(&self) -> PositionedIndex<'_, T, O> {
-        PositionedIndex {
-            atom: self.target_index.atom,
-            target: &self.target_index.target,
-            offset: self.offset
-                + O::from(LINKED_PREFIX_LEN + self.first_index.byte_len() + LINKED_MIDDLE_LEN + 1),
-        }
+        self.target_index.positioned(self.target_index_offset)
     }
     pub(crate) fn indices(&self) -> [PositionedIndex<'_, T, O>; 3] {
-        positions(&self.indices, self.offset + O::from(self.indices_start()))
+        std::array::from_fn(|i| self.indices[i].positioned(self.index_offsets[i]))
     }
 }
 
 impl<T> LinkedRow<T, usize> {
     pub(crate) fn into_absolute(self, base: u64) -> Option<LinkedRow<T, u64>> {
-        let offset = base.checked_add(cadmpeg_core::decode::u64_from_index(self.offset))?;
         LinkedRow::<T, u64>::new(
             self.first_index,
             self.discriminator,
@@ -191,7 +201,7 @@ impl<T> LinkedRow<T, usize> {
             self.indices,
             self.flag,
             self.mode,
-            offset,
+            super::checked_relocate(base, self.offset)?,
         )
     }
 }
@@ -202,10 +212,12 @@ impl<O> LinkedRow<(), O> {
         mut resolve: impl FnMut(CompactIndexAtom) -> Option<U>,
     ) -> Option<LinkedRow<U, O>> {
         let target_index = self.target_index.try_resolve(&mut resolve)?;
-        let [a, b, c] = self.indices.map(|index| index.try_resolve(&mut resolve));
         Some(LinkedRow {
             offset: self.offset,
-            indices: [a?, b?, c?],
+            first_index_offset: self.first_index_offset,
+            target_index_offset: self.target_index_offset,
+            index_offsets: self.index_offsets,
+            indices: super::compact::try_resolve_array(self.indices, resolve)?,
             first_index: self.first_index,
             discriminator: self.discriminator,
             flag: self.flag,
@@ -218,6 +230,8 @@ impl<O> LinkedRow<(), O> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TargetRow<T = (), O = usize> {
     offset: O,
+    target_index_offset: O,
+    index_offsets: [O; 3],
     target_index: CompactIndexTarget<T>,
     indices: [CompactIndexTarget<T>; 3],
     mode: IndexRowMode,
@@ -225,43 +239,49 @@ pub(crate) struct TargetRow<T = (), O = usize> {
 
 impl<T, O> TargetRow<T, O> {
     fn indices_start(&self) -> u8 {
-        TARGET_PREFIX_LEN + self.target_index.atom.byte_len() + TARGET_MIDDLE_LEN
+        [
+            TARGET_PREFIX_LEN,
+            self.target_index.atom.byte_len(),
+            TARGET_MIDDLE_LEN,
+        ]
+        .into_iter()
+        .sum()
     }
-    fn byte_len(&self) -> u8 {
-        self.indices_start()
-            + self
-                .indices
-                .iter()
-                .map(|index| index.atom.byte_len())
-                .sum::<u8>()
-            + 4
-            + ROW_SUFFIX_LEN
+    fn byte_len(&self) -> u16 {
+        [
+            u16::from(self.indices_start()),
+            super::compact::compact_targets_byte_len(self.indices.iter().map(Some)),
+            4_u16,
+            u16::from(ROW_SUFFIX_LEN),
+        ]
+        .into_iter()
+        .sum()
     }
     pub(crate) fn mode(&self) -> IndexRowMode {
         self.mode
     }
 }
 
-impl<T, O: Copy + Add<Output = O> + From<u8>> TargetRow<T, O> {
+impl<T, O: Copy> TargetRow<T, O> {
     pub(crate) fn offset(&self) -> O {
         self.offset
     }
     pub(crate) fn target_index(&self) -> PositionedIndex<'_, T, O> {
-        PositionedIndex {
-            atom: self.target_index.atom,
-            target: &self.target_index.target,
-            offset: self.offset + O::from(TARGET_PREFIX_LEN),
-        }
+        self.target_index.positioned(self.target_index_offset)
     }
     pub(crate) fn indices(&self) -> [PositionedIndex<'_, T, O>; 3] {
-        positions(&self.indices, self.offset + O::from(self.indices_start()))
+        std::array::from_fn(|i| self.indices[i].positioned(self.index_offsets[i]))
     }
 }
 
 impl<T> TargetRow<T, usize> {
     pub(crate) fn into_absolute(self, base: u64) -> Option<TargetRow<T, u64>> {
-        let offset = base.checked_add(cadmpeg_core::decode::u64_from_index(self.offset))?;
-        TargetRow::<T, u64>::new(self.target_index, self.indices, self.mode, offset)
+        TargetRow::<T, u64>::new(
+            self.target_index,
+            self.indices,
+            self.mode,
+            super::checked_relocate(base, self.offset)?,
+        )
     }
 }
 
@@ -271,10 +291,11 @@ impl<O> TargetRow<(), O> {
         mut resolve: impl FnMut(CompactIndexAtom) -> Option<U>,
     ) -> Option<TargetRow<U, O>> {
         let target_index = self.target_index.try_resolve(&mut resolve)?;
-        let [a, b, c] = self.indices.map(|index| index.try_resolve(&mut resolve));
         Some(TargetRow {
             offset: self.offset,
-            indices: [a?, b?, c?],
+            target_index_offset: self.target_index_offset,
+            index_offsets: self.index_offsets,
+            indices: super::compact::try_resolve_array(self.indices, resolve)?,
             mode: self.mode,
             target_index,
         })
@@ -290,12 +311,17 @@ macro_rules! checked_origins {
                 indices: [CompactIndexTarget<T>; 4],
                 offset: $offset,
             ) -> Option<Self> {
-                let row = Self {
+                let first_index_offset = offset.checked_add(<$offset>::from(INDEX_PREFIX_LEN))?;
+                let mut row = Self {
                     offset,
+                    first_index_offset,
+                    index_offsets: [offset; 4],
                     first_index,
                     flag,
                     indices,
                 };
+                let indices_offset = offset.checked_add(<$offset>::from(row.indices_start()))?;
+                row.index_offsets = checked_positions(&row.indices, indices_offset)?;
                 offset.checked_add(<$offset>::from(row.byte_len()))?;
                 Some(row)
             }
@@ -310,8 +336,21 @@ macro_rules! checked_origins {
                 mode: IndexRowMode,
                 offset: $offset,
             ) -> Option<Self> {
-                let row = Self {
+                let first_index_offset = offset.checked_add(<$offset>::from(LINKED_PREFIX_LEN))?;
+                let target_start: u8 = [
+                    LINKED_PREFIX_LEN,
+                    first_index.byte_len(),
+                    LINKED_MIDDLE_LEN,
+                    1_u8,
+                ]
+                .into_iter()
+                .sum();
+                let target_index_offset = offset.checked_add(<$offset>::from(target_start))?;
+                let mut row = Self {
                     offset,
+                    first_index_offset,
+                    target_index_offset,
+                    index_offsets: [offset; 3],
                     first_index,
                     discriminator,
                     target_index,
@@ -319,6 +358,8 @@ macro_rules! checked_origins {
                     flag,
                     mode,
                 };
+                let indices_offset = offset.checked_add(<$offset>::from(row.indices_start()))?;
+                row.index_offsets = checked_positions(&row.indices, indices_offset)?;
                 offset.checked_add(<$offset>::from(row.byte_len()))?;
                 Some(row)
             }
@@ -330,12 +371,17 @@ macro_rules! checked_origins {
                 mode: IndexRowMode,
                 offset: $offset,
             ) -> Option<Self> {
-                let row = Self {
+                let target_index_offset = offset.checked_add(<$offset>::from(TARGET_PREFIX_LEN))?;
+                let mut row = Self {
                     offset,
+                    target_index_offset,
+                    index_offsets: [offset; 3],
                     target_index,
                     indices,
                     mode,
                 };
+                let indices_offset = offset.checked_add(<$offset>::from(row.indices_start()))?;
+                row.index_offsets = checked_positions(&row.indices, indices_offset)?;
                 offset.checked_add(<$offset>::from(row.byte_len()))?;
                 Some(row)
             }

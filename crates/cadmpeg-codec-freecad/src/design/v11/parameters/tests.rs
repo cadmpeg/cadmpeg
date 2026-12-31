@@ -29,11 +29,7 @@ const CORE_OPERATIONS: &[u8] = include_bytes!(concat!(
 ));
 
 fn parameter<'a>(ir: &'a CadIr, id: &str) -> &'a DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| parameter.id.as_str() == id)
-        .unwrap_or_else(|| panic!("{id}"))
+    cadmpeg_test_support::ids::find_by_id(&ir.design.parameters, id, |p| p.id.as_str())
 }
 
 fn neutral(parameter: &DesignParameter) -> (String, Vec<String>) {
@@ -1257,5 +1253,93 @@ fn hiddenref_of_enumeration_string_has_text_kind() {
             "fcstd:design:parameter#Sheet:cell:A2"
         ),
         "{losses:?}"
+    );
+}
+
+#[test]
+fn labelled_sheet_alias_matching_a_unit_symbol_resolves_to_neutral_reference() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object name="Spreadsheet" type="Spreadsheet::Sheet"/>
+ <Object name="Pad" type="PartDesign::Pad"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Spreadsheet"><Properties Count="2">
+  <Property name="Label" type="App::PropertyString"><String value="Data"/></Property>
+  <Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="1">
+   <Cell address="L2" content="=30mm" alias="H"/>
+  </Cells></Property>
+ </Properties></Object>
+ <Object name="Pad"><Properties Count="2">
+  <Property name="Length" type="App::PropertyLength"><Float value="30"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1">
+   <Expression path="Length" expression="&lt;&lt;Data&gt;&gt;.H"/>
+  </ExpressionEngine></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let (ir, losses) = decode_with_losses(document);
+    assert!(
+        losses.iter().all(|loss| !matches!(
+            loss.code.local_code(),
+            "parameter.dependency-dropped" | "parameter.expression-disagrees"
+        )),
+        "{losses:?}"
+    );
+    let pad_len = parameter(&ir, "fcstd:design:parameter#Pad:Length");
+    assert_eq!(
+        neutral(pad_len),
+        (
+            "$0".to_owned(),
+            vec!["fcstd:design:parameter#Spreadsheet:cell:L2".to_owned()]
+        )
+    );
+}
+
+#[test]
+fn labelled_sheet_alias_matching_a_unit_symbol_reports_stale_disagreement() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object name="Spreadsheet" type="Spreadsheet::Sheet"/>
+ <Object name="Pad" type="PartDesign::Pad"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Spreadsheet"><Properties Count="2">
+  <Property name="Label" type="App::PropertyString"><String value="Data"/></Property>
+  <Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="1">
+   <Cell address="L2" content="=40mm" alias="H"/>
+  </Cells></Property>
+ </Properties></Object>
+ <Object name="Pad"><Properties Count="2">
+  <Property name="Length" type="App::PropertyLength"><Float value="35"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1">
+   <Expression path="Length" expression="&lt;&lt;Data&gt;&gt;.H"/>
+  </ExpressionEngine></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let (ir, losses) = decode_with_losses(document);
+    assert!(
+        charged(
+            &losses,
+            crate::loss::FreecadLossCode::ParameterExpressionDisagrees,
+            "fcstd:design:parameter#Pad:Length"
+        ),
+        "{losses:?}"
+    );
+    let pad_len = parameter(&ir, "fcstd:design:parameter#Pad:Length");
+    let cadmpeg_ir::design::parameter::ParameterDefinition::Expression(
+        cadmpeg_ir::design::expr::Expression::Source { unplaced, .. },
+    ) = &pad_len.definition
+    else {
+        panic!("expected source expression, got {:?}", pad_len.definition);
+    };
+    assert_eq!(unplaced.len(), 1);
+    assert_eq!(
+        unplaced[0].target,
+        cadmpeg_ir::design::dimension::RefTarget::Parameter(
+            cadmpeg_ir::design::ids::ParameterId::mint(
+                "fcstd:design:parameter#Spreadsheet:cell:L2"
+            )
+            .unwrap()
+        )
     );
 }

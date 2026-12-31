@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact NURBS surfaces of a profile curve that turns about an axis or moves
-//! along a straight path or another curve, and those between two curves.
+//! along a straight path or another curve.
 //!
 //! The profile keeps its parameter, and that parameter is `u`. A caller whose
 //! chart states the profile second transposes the surface.
@@ -12,9 +12,9 @@ use super::{
 };
 use crate::math::{Point3, Vector3};
 use crate::scalar::NonZeroReal;
-use crate::units::{FinitePoint3, UnitVector3};
+use crate::scalar::{FinitePoint3, UnitVector3};
 
-const AXIS_POLE_DISTANCE_SQUARED: f64 = 1.0e-24;
+const AXIS_POLE_RELATIVE_TOLERANCE: f64 = 1.0e-12;
 
 impl NurbsCurve {
     /// The distances along `direction` over which this curve sweeps past each
@@ -69,11 +69,26 @@ impl NurbsSurface {
     ) -> Result<Self, NurbsError> {
         let axis = *axis.as_raw();
         let arc: Vec<ArcPole> = turn.poles().collect();
+        let max_origin_distance = |points: &[FinitePoint3]| {
+            points
+                .iter()
+                .map(|point| point.get().vector_from(origin).norm())
+                .fold(0.0_f64, f64::max)
+        };
+        let profile_scale = match profile.pole_rows() {
+            NurbsPoles3::Polynomial { points } => max_origin_distance(points),
+            NurbsPoles3::Rational { points } => points
+                .iter()
+                .map(|pole| pole.point.get().vector_from(origin).norm())
+                .fold(0.0_f64, f64::max),
+        };
+        let axis_tol = AXIS_POLE_RELATIVE_TOLERANCE * profile_scale;
+        let axis_tol_squared = axis_tol * axis_tol;
         let row = |pole: FinitePoint3, weight: NonZeroReal| {
             let pole = pole.get();
             let center = origin.translated(axis, pole.vector_from(origin).dot(axis));
             let radial = pole.vector_from(center);
-            let radial = if radial.dot(radial) <= AXIS_POLE_DISTANCE_SQUARED {
+            let radial = if radial.dot(radial) <= axis_tol_squared {
                 Vector3::new(0.0, 0.0, 0.0)
             } else {
                 radial
@@ -201,64 +216,6 @@ impl NurbsSurface {
             }
         };
         Self::new(axis(first), axis(second), poles, false)
-    }
-
-    /// The surface that is linear in `v` from `first(u)` at the start of
-    /// `range` to `second(u)` at its end.
-    ///
-    /// # Errors
-    ///
-    /// Refuses two curves that do not share their degree, knots, weights and
-    /// periodic flag, and a range that does not increase.
-    pub fn ruled(
-        first: &NurbsCurve,
-        second: &NurbsCurve,
-        range: [f64; 2],
-    ) -> Result<Self, NurbsError> {
-        fn rows<P: Copy>(first: &[P], second: &[P]) -> Vec<Vec<P>> {
-            let pairs = first.iter().zip(second);
-            pairs.map(|(first, second)| vec![*first, *second]).collect()
-        }
-        let [start, end] = range;
-        if start.partial_cmp(&end) != Some(std::cmp::Ordering::Less) {
-            return Err(NurbsError::Structure(format!(
-                "the rulings from {start} to {end} do not increase"
-            )));
-        }
-        // Equal degrees and knots state equal pole counts.
-        let one_basis = first.degree() == second.degree()
-            && first.knots() == second.knots()
-            && first.periodic() == second.periodic();
-        let poles = match (first.pole_rows(), second.pole_rows()) {
-            (
-                NurbsPoles3::Polynomial { points: first },
-                NurbsPoles3::Polynomial { points: second },
-            ) if one_basis => NurbsPoleGrid::Polynomial {
-                rows: rows(first, second),
-            },
-            (NurbsPoles3::Rational { points: first }, NurbsPoles3::Rational { points: second })
-                if one_basis
-                    && first
-                        .iter()
-                        .zip(second)
-                        .all(|(first, second)| first.weight == second.weight) =>
-            {
-                NurbsPoleGrid::Rational {
-                    rows: rows(first, second),
-                }
-            }
-            _ => {
-                return Err(NurbsError::Structure(
-                    "the two curves of a ruled surface do not share one basis".to_owned(),
-                ))
-            }
-        };
-        Self::new(
-            NurbsSurfaceAxis::new(first.degree(), first.knots().clone(), first.periodic()),
-            NurbsSurfaceAxis::new(1, vec![start, start, end, end], false),
-            poles,
-            false,
-        )
     }
 }
 

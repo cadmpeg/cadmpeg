@@ -28,7 +28,6 @@ use crate::test_support::test_curves_and_surfaces::mixed_degree_composite_pcurve
 use crate::test_support::test_curves_and_surfaces::parametric_spline_composite_curve_file;
 
 use super::super::bounded_nurbs_for_curve;
-use super::super::bounded_nurbs_for_curve_with_tolerance;
 use super::super::concatenate_nurbs;
 use super::super::reverse_nurbs;
 use super::super::trim_nurbs_to_interval;
@@ -121,7 +120,7 @@ fn concatenation_preserves_degree_zero_spans() {
                     parameter
                 )
                 .ok()
-                .map(cadmpeg_ir::units::FinitePoint3::get),
+                .map(cadmpeg_ir::scalar::FinitePoint3::get),
                 Some(point)
             );
         }
@@ -269,19 +268,14 @@ fn tolerance_allows_a_bounded_carrier_join_within_resolution() {
             });
         }
         assert!(
-            bounded_nurbs_for_curve(&ir, &composite_id, decode_ctx, None)
+            bounded_nurbs_for_curve(&ir, &composite_id, None, decode_ctx, None)
                 .expect("carrier lanes pair")
                 .is_none()
         );
-        let (carrier, range) = bounded_nurbs_for_curve_with_tolerance(
-            &ir,
-            &composite_id,
-            Some(0.001),
-            decode_ctx,
-            None,
-        )
-        .expect("carrier lanes pair")
-        .expect("carrier join within the global resolution should project");
+        let (carrier, range) =
+            bounded_nurbs_for_curve(&ir, &composite_id, Some(0.001), decode_ctx, None)
+                .expect("carrier lanes pair")
+                .expect("carrier join within the global resolution should project");
         assert_eq!(range, [0.0, 2.0]);
         assert_eq!(carrier.control_points()[0], Point3::new(0.0, 0.0, 0.0));
     });
@@ -305,7 +299,7 @@ fn reversing_a_subrange_reflects_the_active_nurbs_domain() {
             range[0]
         )
         .ok()
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Some(Point3::new(5.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -315,7 +309,7 @@ fn reversing_a_subrange_reflects_the_active_nurbs_domain() {
             range[1]
         )
         .ok()
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Some(Point3::new(2.0, 0.0, 0.0))
     );
 }
@@ -334,7 +328,7 @@ fn composite_join_uses_global_resolution_and_reports_degradation() {
         within_curve.geometry.solved(),
         Some(SolvedCurveGeometry::Nurbs(_))
     ));
-    assert!(within_resolution.report().losses.is_empty());
+    crate::test_support::assert_lossless(&within_resolution);
 
     let outside_resolution = decode(composite_curve_with_join_gap(0.001_001));
     let outside_curve = outside_resolution
@@ -445,16 +439,10 @@ fn decode_projects_mixed_degree_composite_pcurve() {
                 .curve()
                 .is_some_and(|id| id.as_str() == "iges:model:curve#D7"))
             .and_then(cadmpeg_ir::topology::Edge::param_range)
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 2.0])
     );
-    let face = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id.as_str() == "iges:model:face#D11")
-        .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
+    let face = crate::test_support::test_lookups::face_by_id(result.ir(), "iges:model:face#D11");
     assert_eq!(face.loops.stated().count(), 1);
     assert_eq!(result.ir().geometry.pcurves.len(), 1);
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } =
@@ -464,14 +452,8 @@ fn decode_projects_mixed_degree_composite_pcurve() {
     };
     assert_eq!(nurbs.degree(), 3);
     assert_eq!(result.ir().geometry.pcurves[0].fit_tolerance(), None);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-    let validation =
-        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    crate::test_support::assert_lossless(&result);
+    crate::test_support::assert_valid_model(result.ir());
 }
 
 #[test]

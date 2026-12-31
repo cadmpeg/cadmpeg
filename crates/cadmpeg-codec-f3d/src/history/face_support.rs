@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Support contexts of historical face selections in the preceding state.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::body_closures::stable_ref;
 use super::face_boundaries::face_boundary_contexts_for_slots;
 use crate::history::topology_cache::TopologyQueryCache;
@@ -21,13 +23,10 @@ fn surface_rows_for<T>(
         return rows.iter().collect();
     }
     let start = rows.partition_point(|row| key(row) < surface);
-    let mut out = Vec::new();
-    let mut idx = start;
-    while let Some(row) = rows.get(idx).filter(|row| key(row) == surface) {
-        out.push(row);
-        idx += 1;
-    }
-    out
+    rows.iter()
+        .skip(start)
+        .take_while(|row| key(row) == surface)
+        .collect()
 }
 
 fn historical_surface_geometry(
@@ -88,14 +87,7 @@ fn join_state_carriers<'a>(
             .map(|binding| (binding.entity, binding.carrier)),
     );
     for (&entity, &carrier) in &*in_state {
-        summary
-            .entry(entity)
-            .and_modify(|held| {
-                if *held != carrier {
-                    *held = None;
-                }
-            })
-            .or_insert(carrier);
+        cadmpeg_core::collections::insert_consistent_option(summary, entity, carrier);
     }
 }
 

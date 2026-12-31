@@ -19,9 +19,9 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{FiniteVector, UnitVector3};
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FiniteVector, UnitVector3};
 
 use super::{
     assert_no_design_findings, noted, objects, part_with_history, timeline_feature,
@@ -505,7 +505,7 @@ fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = typed.sketches.records;
-    cadmpeg_ir::design::projection::name_sketch_owners(
+    cadmpeg_ir::changes::projection::name_sketch_owners(
         &mut ir.design,
         &cadmpeg_ir::codec_id!("sldprt"),
     );
@@ -590,6 +590,19 @@ fn the_named_line_on_the_axis_is_picked_without_an_assumption() {
     ] {
         assert!(part.note(code).is_none(), "{code:?}");
     }
+}
+
+#[test]
+fn a_deleted_line_on_the_axis_is_no_axis() {
+    let mut lines = rectangle(0.0);
+    lines.push(centreline("axis", (0.0, -5.0), (0.0, 25.0)));
+    let mut part = part(FULL, &lines, vec![about_y()]);
+    let drawn = part.read.sketch_entities.iter_mut();
+    for line in drawn.filter(|line| line.id().as_str() == entity("axis")) {
+        line.helper = Some(crate::design_read::sketches::Helper::Deleted);
+    }
+    let revolve = read(&part, "Revolve1");
+    assert_eq!(axis_pick(&revolve), (Some(entity("left")), Some(true)));
 }
 
 #[test]

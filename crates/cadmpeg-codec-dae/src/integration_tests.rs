@@ -23,7 +23,7 @@ fn a_collada_scene_applies_its_unit_and_up_axis() {
     let points: Vec<Point3> = ir.model.tessellations[0]
         .vertices()
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
+        .map(cadmpeg_ir::scalar::FinitePoint3::get)
         .collect();
     assert_eq!(points[1], Point3::new(10.0, 0.0, 0.0));
 }

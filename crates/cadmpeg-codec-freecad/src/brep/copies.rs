@@ -11,8 +11,9 @@ use cadmpeg_brep::{
     TextLocation, TextOrientation, TextShapeKind,
 };
 
-const EPS_COPY_ROTATION: f64 = 1.0e-9;
-const EPS_COPY_POSITION: f64 = 1.0e-7;
+use crate::native::{
+    CONFUSION_MM as EPS_COPY_POSITION, PERPENDICULAR_TOLERANCE as EPS_COPY_ROTATION,
+};
 
 #[derive(Debug)]
 pub(crate) struct StoredCopies {
@@ -20,18 +21,40 @@ pub(crate) struct StoredCopies {
     pub(crate) copies: Vec<Transform>,
 }
 
+pub(crate) fn root_orientation(
+    ctx: &DecodeContext<'_>,
+    property: &PropertyRecord,
+    entries: &[EntryRecord<'_>],
+) -> Result<TextOrientation, CodecError> {
+    let Some(payload) = super::stored_payload(ctx, property, entries)? else {
+        return Ok(TextOrientation::Forward);
+    };
+    let Some(tables) = Tables::from_shape(&payload) else {
+        return Ok(TextOrientation::Forward);
+    };
+    let [root] = tables.roots else {
+        return Ok(TextOrientation::Forward);
+    };
+    Ok(root.orientation)
+}
+
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
     entries: &[EntryRecord<'_>],
     source: Transform,
+    expected_orientation: TextOrientation,
 ) -> Result<StoredCopies, CodecError> {
     let payload = super::stored_payload(ctx, property, entries)?
         .ok_or_else(|| CodecError::malformed("its shape names no stored entry"))?;
-    located(&payload, source)
+    located(&payload, source, expected_orientation)
 }
 
-fn located(payload: &ShapePayload, source: Transform) -> Result<StoredCopies, CodecError> {
+fn located(
+    payload: &ShapePayload,
+    source: Transform,
+    expected_orientation: TextOrientation,
+) -> Result<StoredCopies, CodecError> {
     let tables = Tables::from_shape(payload)
         .ok_or_else(|| CodecError::malformed("its stored shape is null"))?;
     let [root] = tables.roots else {
@@ -47,7 +70,7 @@ fn located(payload: &ShapePayload, source: Transform) -> Result<StoredCopies, Co
     };
     let mut copies = Vec::new();
     for child in &compound.children {
-        if child.shape != first.shape || child.orientation != TextOrientation::Forward {
+        if child.shape != first.shape || child.orientation != expected_orientation {
             return Err(CodecError::malformed(
                 "its stored compound holds more than one shape",
             ));

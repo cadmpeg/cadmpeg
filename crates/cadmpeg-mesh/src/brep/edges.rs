@@ -195,7 +195,11 @@ fn spline(chain: &[V3], shapes: [&Shape; 2]) -> Option<EdgeCurve> {
             }
             poles.extend([one, two]);
             at += length;
-            let copies = if index + 2 == points.len() { 4 } else { 2 };
+            let copies = if index.saturating_add(2) == points.len() {
+                4
+            } else {
+                2
+            };
             knots.extend(std::iter::repeat_n(at, copies));
         }
         poles.push(*points.last()?);
@@ -226,8 +230,8 @@ pub(super) fn near(chain: &[V3], shapes: [&Shape; 2]) -> Option<(EdgeCurve, f64)
     }
     let count = chain.len();
     let toward = |at: usize| {
-        let before = chain[at.max(1) - 1];
-        let after = chain[(at + 1).min(count - 1)];
+        let before = chain[at.saturating_sub(1)];
+        let after = chain[at.saturating_add(1).min(count.saturating_sub(1))];
         unit(sub(after, before))
     };
     let mut poles = vec![*chain.first()?];
@@ -239,13 +243,20 @@ pub(super) fn near(chain: &[V3], shapes: [&Shape; 2]) -> Option<(EdgeCurve, f64)
             return None;
         }
         let one = add(pair[0], scale(toward(index)?, length / 3.0));
-        let two = sub(pair[1], scale(toward(index + 1)?, length / 3.0));
+        let two = sub(
+            pair[1],
+            scale(toward(index.saturating_add(1))?, length / 3.0),
+        );
         for t in [0.2, 0.4, 0.5, 0.6, 0.8] {
             farthest = farthest.max(off(cubic([pair[0], one, two, pair[1]], t)));
         }
         poles.extend([one, two]);
         at += length;
-        let copies = if index + 2 == count { 4 } else { 2 };
+        let copies = if index.saturating_add(2) == count {
+            4
+        } else {
+            2
+        };
         knots.extend(std::iter::repeat_n(at, copies));
     }
     poles.push(*chain.last()?);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 
 fn selection(
     sketch: &Sketch,
@@ -129,7 +129,13 @@ fn a_split_ring_states_that_a_possible_island_is_assumed_absent() {
         .map(|entity| entity.id().clone())
         .collect::<Vec<_>>();
     let rings = [super::super::super::SplitMemberRing {
-        concrete: ids[1..].to_vec(),
+        concrete: ids[1..]
+            .iter()
+            .map(|entity| SketchEntityUse {
+                entity: entity.clone(),
+                reversed: false,
+            })
+            .collect(),
         split_carriers: vec![vec![ids[0].clone()]],
     }];
     let select = |center| {

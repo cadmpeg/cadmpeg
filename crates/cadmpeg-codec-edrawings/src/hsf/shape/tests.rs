@@ -94,7 +94,9 @@ fn the_normals_of_an_instance_point_out_of_its_mapped_triangles() {
                 Some(up.to_vec()),
                 Placement {
                     affine: Some(&affine),
-                    world: world.as_ref(),
+                    world: world
+                        .as_ref()
+                        .and_then(|matrix| super::super::structure::column_transform(matrix, 1.0)),
                     unit_scale: 1.0,
                 },
                 LIMITS,

@@ -1,5 +1,7 @@
 //! Owned sweep path references and generated circular sections.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod paths;
 pub(super) mod read;
 pub(super) mod section;
@@ -53,8 +55,9 @@ fn bind<E, G>(
                 Some((at, true)) => at,
                 Some((_, false)) => return None,
                 None => {
+                    let index = entities.len().checked_add(added.len())?;
                     added.push(entity);
-                    entities.len() + added.len() - 1
+                    index
                 }
             }
         };
@@ -105,8 +108,10 @@ fn bind_path(
                     )
                 },
                 |known, new| {
-                    (known.id() == new.id())
-                        .then(|| known.sketch == new.sketch && known.geometry == new.geometry)
+                    (known.id() == new.id()).then(|| {
+                        known.sketch == new.sketch
+                            && paths::same_curve(&known.geometry, &new.geometry)
+                    })
                 },
             )?;
             let ids = bound
@@ -137,8 +142,10 @@ fn bind_path(
                     )
                 },
                 |known, new| {
-                    (known.id() == new.id())
-                        .then(|| known.sketch == new.sketch && known.geometry == new.geometry)
+                    (known.id() == new.id()).then(|| {
+                        known.sketch == new.sketch
+                            && paths::same_line(&known.geometry, &new.geometry)
+                    })
                 },
             )?;
             let ids = bound
@@ -358,20 +365,16 @@ pub(crate) fn sweeps<'map>(
         }
         let (votes, retained) = votes(record, &lanes);
         if retained {
-            losses.push(SldprtLossCode::FeatureSweepPathRetained.note(format!(
-                "{} retains its unreadable sweep path records.",
-                node.id
-            )));
+            let clause = "its unreadable sweep path records".to_owned();
+            result.insert(record.id.clone(), SweepPath::Retained(clause));
             continue;
         }
         if votes.iter().all(|(_, read)| read.operand().is_none()) {
             continue;
         }
         let Some((lane, operand)) = agreed_operand(&votes) else {
-            losses.push(SldprtLossCode::FeatureSweepPathRetained.note(format!(
-                "{} retains disagreeing sweep path records.",
-                node.id
-            )));
+            let clause = "disagreeing sweep path records".to_owned();
+            result.insert(record.id.clone(), SweepPath::Retained(clause));
             continue;
         };
         let contact_assumed = votes
@@ -413,11 +416,8 @@ pub(crate) fn sweeps<'map>(
             )));
         }
         let (path, assumed) = resolved.unwrap_or_else(|| {
-            losses.push(
-                SldprtLossCode::FeatureSweepPathRetained
-                    .note(format!("{} retains its path record {native}.", node.id)),
-            );
-            (SweepPath::Unread, Vec::new())
+            let clause = format!("its path record {native}");
+            (SweepPath::Retained(clause), Vec::new())
         });
         result.insert(record.id.clone(), path);
         for assumption in assumed {

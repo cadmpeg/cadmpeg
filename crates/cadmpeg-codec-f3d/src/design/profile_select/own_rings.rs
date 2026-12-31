@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve stored profile rings as the area that their own curves enclose.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::stored_rings::{member_selections, operand_loops, rings, Ring, StoredRegion};
 use super::{
-    native_stream, profile_curve_selection_curves, sole_named_curve, DesignOperandRole,
+    native_stream, profile_curve_selection_curves, sole_named_curve_indexed, DesignOperandRole,
     DesignParameterScope, EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
     SketchCurveSelectionResolution,
 };
@@ -22,7 +24,7 @@ use cadmpeg_f3d_native::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileRegion,
 };
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Deref;
 
@@ -131,7 +133,8 @@ pub(super) fn operand_is_whole(
         .all(|group| matches!(group.members(), [member] if member.value == operand.record_index))
 }
 
-fn resolve_operand(
+/// The areas of the stored rings of `operand`.
+pub(super) fn resolve_operand(
     stream: &str,
     operand: &DesignSketchProfileOperand,
     path: &EntitySelectionPathResolution<'_>,
@@ -183,9 +186,10 @@ pub(super) fn operand_region(
     curves: &[SketchCurveIdentity],
     entities: &[SketchEntity],
 ) -> Option<Vec<Ring>> {
+    let index = crate::design::sketch_curves::SketchCurveIndex::for_slice(curves);
     rings(&operand_loops(loops), |entry| {
         let name = CurveName::of_entry(stream, owner, entry.primary_id, entry.secondary_id);
-        sole_named_curve(name, sketch, curves, entities).map(|entity| entity.id().clone())
+        sole_named_curve_indexed(name, sketch, &index, entities).map(|entity| entity.id().clone())
     })
 }
 
@@ -239,8 +243,8 @@ pub(super) fn group_regions(
 ) -> Option<Vec<Vec<Ring>>> {
     let mut named = named.into_iter();
     let mut regions = Vec::new();
-    for selection in member_selections(group, selections) {
-        for stored in &selection?.groups {
+    for selection in member_selections(group, selections)? {
+        for stored in &selection.groups {
             let region = StoredRegion::of_selection(stored)?;
             if region.further.is_empty() {
                 regions.push(rings(&region.first, |_| named.next())?);
@@ -427,15 +431,8 @@ fn region_of_one_face(
         return Ok(None);
     }
     let region = sole_region(&selected.regions, sketch, entities, tolerance, work);
-    if region.is_some() && selected.assumptions.holds(ProfileNotes::COINCIDENT) {
-        work.note(ProfileNotes::COINCIDENT);
-    }
-    if region.is_some()
-        && selected
-            .assumptions
-            .holds(ProfileNotes::COINCIDENT_CIRCLE_PIECE)
-    {
-        work.note(ProfileNotes::COINCIDENT_CIRCLE_PIECE);
+    if region.is_some() {
+        work.note(selected.assumptions);
     }
     Ok(region)
 }
@@ -494,7 +491,7 @@ fn whole_curve(ring: &[SketchProfileBoundaryUse]) -> Option<Vec<SketchProfileBou
     {
         return None;
     }
-    let (low, high) = (pieces[0][0], pieces[pieces.len() - 1][1]);
+    let (low, high) = (pieces.first()?[0], pieces.last()?[1]);
     let ends = if first.descends() {
         [high, low]
     } else {

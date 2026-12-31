@@ -5,8 +5,8 @@ use crate::design::decode::sketch::{
     decode_sketch_point_record, SKETCH_CONTAINER_TYPE_GUID, SKETCH_POINT_COMPANION_TYPE,
     SKETCH_POINT_TYPE_GUID,
 };
-use crate::test_support::lp_ascii;
 use cadmpeg_f3d_native::records::sketch_geometry::{SketchPointClosure, SketchPointRecordForm};
+use cadmpeg_test_support::bytes::push_lp;
 
 const POINT: u32 = 41;
 const COMPANION: u32 = 43;
@@ -22,7 +22,7 @@ fn push_reference(out: &mut Vec<u8>, target: u32, type_guid: Option<&str>) {
     out.push(1);
     out.extend_from_slice(&u64::from(target).to_le_bytes());
     if let Some(type_guid) = type_guid {
-        lp_ascii(out, type_guid);
+        push_lp(out, type_guid);
     }
     out.extend_from_slice(&[0; 2]);
 }
@@ -39,8 +39,8 @@ fn tagged_point_payload(
     payload.extend_from_slice(&[0; 9]);
     payload.push(1);
     payload.extend_from_slice(&1u32.to_le_bytes());
-    lp_ascii(&mut payload, "pt_tag");
-    lp_ascii(&mut payload, "IntrinsicMetaTypeuint64");
+    push_lp(&mut payload, "pt_tag");
+    push_lp(&mut payload, "IntrinsicMetaTypeuint64");
     payload.extend_from_slice(&500u64.to_le_bytes());
     let paired_type = inline_typed.then_some(SKETCH_POINT_COMPANION_TYPE.0);
     push_reference(&mut payload, COMPANION, paired_type);
@@ -490,6 +490,52 @@ fn a_legacy_sketch_header_does_not_depend_on_the_name_of_the_asset_folder() {
                 header.member_values().copied().collect::<Vec<_>>(),
                 [41, 60]
             );
+        });
+    }
+}
+
+#[test]
+fn a_header_has_a_module_only_when_its_type_rows_agree() {
+    const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let mut stream = 3_u32.to_le_bytes().to_vec();
+    stream.extend_from_slice(b"256");
+    stream.extend_from_slice(&50_u64.to_le_bytes());
+    stream.extend_from_slice(&[0; 6]);
+    stream.extend_from_slice(&4_u32.to_le_bytes());
+    stream.extend("0_50".encode_utf16().flat_map(u16::to_le_bytes));
+    stream.extend_from_slice(&[0; 16]);
+    for (modules, expected) in [
+        (["MSketch", "MSketch"], Some("MSketch")),
+        (["MSketch", "Fusion"], None),
+        (["Fusion", "MSketch"], None),
+    ] {
+        let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
+            &[
+                (
+                    "11111111-2222-3333-4444-555555555555",
+                    "",
+                    0,
+                    modules[0],
+                    &[50],
+                ),
+                (
+                    "22222222-2222-3333-4444-555555555555",
+                    "",
+                    0,
+                    modules[1],
+                    &[50],
+                ),
+            ],
+            &[(50, 0)],
+        );
+        let archive =
+            crate::test_support::zip_fixture::design_stream_archive(ENTRY, &stream, &metadata);
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let headers = crate::design::decode::sketch::decode_entity_headers(scan).unwrap();
+            let [header] = headers.as_slice() else {
+                panic!("one header: {headers:#?}")
+            };
+            assert_eq!(header.module(), expected, "{modules:?}");
         });
     }
 }

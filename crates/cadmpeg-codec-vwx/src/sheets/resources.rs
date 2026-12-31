@@ -4,9 +4,12 @@
 //! `109`), worksheets (`18`, `56`, `60`), placed bitmaps (`14`), and embedded
 //! image fills / shader bitmaps (`119`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{utf16le, DecodeContext, View};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, PmiId};
@@ -14,7 +17,7 @@ use cadmpeg_ir::native::{NativeRecord, NativeToken};
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, Presentation, PresentationForm};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use serde_json::{Map, Value};
 
 use crate::loss::VwxLossCode;
@@ -23,8 +26,8 @@ use crate::tables::DocumentTables;
 
 use super::drawings::{placement_for_record, DrawingsIndex};
 use super::offsets::{
-    bitmap_layout, hatch_layout, image_media_type, is_orthonormal, matrix3_at, skip_dexa_prefix,
-    worksheet_layout, BBox2,
+    bitmap_layout, hatch_layout, is_orthonormal, matrix3_at, skip_dexa_prefix, worksheet_layout,
+    BBox2,
 };
 
 const KIND_BITMAP: u8 = 14;
@@ -41,7 +44,18 @@ const GRADIENT_STOP_STRIDE: usize = 24;
 const LINE_TYPE_DASHED_LEN: usize = 274;
 const WS_CELL_HEAD: usize = 106;
 const WS_VALUE_ROOM: usize = 34;
+const WS_CELL_COUNT_OFF: usize = WS_CELL_HEAD + 2;
+const WS_CELL_VAL_OFF: usize = WS_CELL_HEAD + 6;
+const WS_CELL_TEXT_START: usize = WS_CELL_VAL_OFF + WS_VALUE_ROOM;
+const WS_CELL_EMPTY_LEN: usize = WS_CELL_TEXT_START + 2;
 const MIN_ROTATION_RAD: f64 = 1.0e-12;
+
+fn inc_u64(counter: &mut u64, label: &'static str) -> Result<(), CodecError> {
+    *counter = counter
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed(format!("{label} counter overflow")))?;
+    Ok(())
+}
 
 fn native_id(kind_name: &str, rec_idx: u32) -> Option<Identity> {
     Identity::new(format!("vwx:native:{kind_name}#{rec_idx}")).ok()
@@ -86,8 +100,10 @@ fn parse_worksheet(
     slot_table_off: usize,
 ) -> Option<(WorksheetSummary, bool)> {
     let cols = View::u16_le_at(payload, dims_off)?;
-    let rows = View::u16_le_at(payload, dims_off + 2)?;
-    let slot_count = (usize::from(cols) + 1).checked_mul(usize::from(rows) + 1)?;
+    let rows = View::u16_le_at(payload, dims_off.checked_add(2)?)?;
+    let slot_count = usize::from(cols)
+        .checked_add(1)?
+        .checked_mul(usize::from(rows).checked_add(1)?)?;
     let table_bytes = slot_count.checked_mul(8)?;
     let table_end = slot_table_off.checked_add(table_bytes)?;
     if table_end > payload.len() || slot_count == 0 {
@@ -104,9 +120,9 @@ fn parse_worksheet(
     let mut prev_end = 0_usize;
 
     for s in 0..slot_count {
-        let entry = slot_table_off + s * 8;
+        let entry = slot_table_off.checked_add(s.checked_mul(8)?)?;
         let _flag = View::u32_le_at(payload, entry)?;
-        let end_rel = usize::try_from(View::u32_le_at(payload, entry + 4)?).ok()?;
+        let end_rel = usize::try_from(View::u32_le_at(payload, entry.checked_add(4)?)?).ok()?;
         if end_rel == 0 {
             continue;
         }
@@ -119,19 +135,19 @@ fn parse_worksheet(
             return None;
         }
         prev_end = end_abs;
-        let cell = &payload[start_abs..end_abs];
+        let cell = payload.get(start_abs..end_abs)?;
         // Database row header blocks begin with u16 kind 4.
         if cell.len() >= 18 && View::u16_le_at(cell, 0) == Some(4) {
-            db_row_cells += 1;
-            non_empty_cells += 1;
+            db_row_cells = db_row_cells.checked_add(1)?;
+            non_empty_cells = non_empty_cells.checked_add(1)?;
             continue;
         }
-        if cell.len() < WS_CELL_HEAD + 6 {
+        if cell.len() < WS_CELL_VAL_OFF {
             continue;
         }
-        let kind_code = cell[WS_CELL_HEAD];
+        let kind_code = *cell.get(WS_CELL_HEAD)?;
         let Some(count) =
-            View::u32_le_at(cell, WS_CELL_HEAD + 2).and_then(|v| usize::try_from(v).ok())
+            View::u32_le_at(cell, WS_CELL_COUNT_OFF).and_then(|v| usize::try_from(v).ok())
         else {
             saw_unknown_cell = true;
             continue;
@@ -139,13 +155,12 @@ fn parse_worksheet(
         let mut sample_val = None;
         match kind_code {
             0 => {
-                if count == 0 && cell.len() == WS_CELL_HEAD + 6 + WS_VALUE_ROOM + 2 {
+                if count == 0 && cell.len() == WS_CELL_EMPTY_LEN {
                     continue;
                 }
-                let text_start = WS_CELL_HEAD + 6 + WS_VALUE_ROOM;
                 let Some(text_end) = count
                     .checked_mul(2)
-                    .and_then(|bytes| text_start.checked_add(bytes))
+                    .and_then(|bytes| WS_CELL_TEXT_START.checked_add(bytes))
                 else {
                     saw_unknown_cell = true;
                     continue;
@@ -154,9 +169,9 @@ fn parse_worksheet(
                     saw_unknown_cell = true;
                     continue;
                 }
-                text_cells += 1;
-                non_empty_cells += 1;
-                if let Some(raw) = cell.get(text_start..text_end) {
+                text_cells = text_cells.checked_add(1)?;
+                non_empty_cells = non_empty_cells.checked_add(1)?;
+                if let Some(raw) = cell.get(WS_CELL_TEXT_START..text_end) {
                     if let Some(text) = utf16le(raw) {
                         if !text.is_empty() {
                             sample_val = Some(Value::String(text));
@@ -166,36 +181,35 @@ fn parse_worksheet(
             }
             1 | 2 => {
                 if kind_code == 1 {
-                    formula_cells += 1;
+                    formula_cells = formula_cells.checked_add(1)?;
                 } else {
-                    number_cells += 1;
+                    number_cells = number_cells.checked_add(1)?;
                 }
-                non_empty_cells += 1;
-                let val_off = WS_CELL_HEAD + 6;
-                let val_type = cell.get(val_off).copied();
+                non_empty_cells = non_empty_cells.checked_add(1)?;
+                let val_type = cell.get(WS_CELL_VAL_OFF).copied();
+                let data_off = WS_CELL_VAL_OFF.checked_add(2)?;
                 match val_type {
                     Some(0) => {
-                        if let Some(num) =
-                            View::f64_le_at(cell, val_off + 2).filter(|v| v.is_finite())
+                        if let Some(num) = View::f64_le_at(cell, data_off).filter(|v| v.is_finite())
                         {
                             sample_val = serde_json::Number::from_f64(num).map(Value::Number);
                         }
                     }
                     Some(7) => {
-                        if let Some(num) = View::i32_le_at(cell, val_off + 2) {
+                        if let Some(num) = View::i32_le_at(cell, data_off) {
                             sample_val = Some(Value::from(num));
                         }
                     }
                     Some(1) => {
-                        if let Some(b) = View::u32_le_at(cell, val_off + 2) {
+                        if let Some(b) = View::u32_le_at(cell, data_off) {
                             sample_val = Some(Value::Bool(b != 0));
                         }
                     }
                     Some(5) => {
                         if let Some(tlen) =
-                            View::u32_le_at(cell, val_off + 2).and_then(|v| usize::try_from(v).ok())
+                            View::u32_le_at(cell, data_off).and_then(|v| usize::try_from(v).ok())
                         {
-                            let tstart = val_off + 6;
+                            let tstart = WS_CELL_VAL_OFF.checked_add(6)?;
                             if let Some(tend) = tlen
                                 .checked_mul(2)
                                 .and_then(|bytes| tstart.checked_add(bytes))
@@ -218,7 +232,7 @@ fn parse_worksheet(
             }
             _ => {
                 saw_unknown_cell = true;
-                non_empty_cells += 1;
+                non_empty_cells = non_empty_cells.checked_add(1)?;
             }
         }
         if let Some(val) = sample_val {
@@ -255,27 +269,24 @@ fn push_style_record(
     tables: &DocumentTables,
     h_layout: Option<super::offsets::HatchLayout>,
     out: &mut ResourceBuckets,
-) {
+) -> Result<(), CodecError> {
     match rt {
         kind::HATCH => {
             let Some(hl) = h_layout else {
                 out.skipped_pre195.insert(rt);
-                return;
+                return Ok(());
             };
             let Some(count) = View::u16_le_at(pl, hl.level_count).map(usize::from) else {
-                out.damaged += 1;
-                return;
+                return inc_u64(&mut out.damaged, "damaged");
             };
             let Some(expected) = count
                 .checked_mul(HATCH_LEVEL_STRIDE)
                 .and_then(|bytes| hl.levels.checked_add(bytes))
             else {
-                out.damaged += 1;
-                return;
+                return inc_u64(&mut out.damaged, "damaged");
             };
             if pl.len() != expected {
-                out.damaged += 1;
-                return;
+                return inc_u64(&mut out.damaged, "damaged");
             }
             let mut fields = Map::new();
             fields.insert("kind".to_owned(), Value::String("hatch".to_owned()));
@@ -293,16 +304,18 @@ fn push_style_record(
                 let count = usize::from(pl[17]);
                 let Some(needed) = count.checked_mul(8).and_then(|b| 18_usize.checked_add(b))
                 else {
-                    out.damaged += 1;
-                    return;
+                    return inc_u64(&mut out.damaged, "damaged");
                 };
                 if needed > pl.len() {
-                    out.damaged += 1;
-                    return;
+                    return inc_u64(&mut out.damaged, "damaged");
                 }
                 let mut dashes = Vec::new();
                 for i in 0..count {
-                    if let Some(d) = View::f64_le_at(pl, 18 + i * 8).filter(|v| v.is_finite()) {
+                    let Some(dash_off) = i.checked_mul(8).and_then(|b| 18_usize.checked_add(b))
+                    else {
+                        return inc_u64(&mut out.damaged, "damaged");
+                    };
+                    if let Some(d) = View::f64_le_at(pl, dash_off).filter(|v| v.is_finite()) {
                         if let Some(n) = serde_json::Number::from_f64(d) {
                             dashes.push(Value::Number(n));
                         }
@@ -314,26 +327,22 @@ fn push_style_record(
             } else if pl.len() >= 18 && pl[7] == 2 {
                 fields.insert("repr".to_owned(), Value::String("complex".to_owned()));
             } else {
-                out.damaged += 1;
-                return;
+                return inc_u64(&mut out.damaged, "damaged");
             }
             push_native(&mut out.styles, "line_type", rec_idx, fields);
         }
         kind::GRADIENT => {
             let Some(count) = View::u16_le_at(pl, 2).map(usize::from) else {
-                out.damaged += 1;
-                return;
+                return inc_u64(&mut out.damaged, "damaged");
             };
             let Some(expected) = count
                 .checked_mul(GRADIENT_STOP_STRIDE)
                 .and_then(|bytes| 4usize.checked_add(bytes))
             else {
-                out.damaged += 1;
-                return;
+                return inc_u64(&mut out.damaged, "damaged");
             };
             if pl.len() != expected {
-                out.damaged += 1;
-                return;
+                return inc_u64(&mut out.damaged, "damaged");
             }
             let mut fields = Map::new();
             fields.insert("kind".to_owned(), Value::String("gradient".to_owned()));
@@ -354,8 +363,7 @@ fn push_style_record(
         }
         KIND_TEXT_STYLE => {
             if pl.len() != 30 {
-                out.damaged += 1;
-                return;
+                return inc_u64(&mut out.damaged, "damaged");
             }
             let mut fields = Map::new();
             fields.insert("kind".to_owned(), Value::String("text_style".to_owned()));
@@ -369,6 +377,7 @@ fn push_style_record(
         }
         _ => {}
     }
+    Ok(())
 }
 
 struct BitmapCtx<'a, 'b> {
@@ -386,19 +395,19 @@ fn push_bitmap_record(
     pl: &[u8],
     ir: &mut CadIr,
     out: &mut ResourceBuckets,
-) {
+) -> Result<(), CodecError> {
     let start = skip_dexa_prefix(pl, bctx.bl.image);
     let Some(slice) = pl.get(start..) else {
-        out.damaged += 1;
-        return;
+        return inc_u64(&mut out.damaged, "damaged");
     };
-    let Some(media_type) = image_media_type(slice) else {
-        out.damaged += 1;
-        return;
+    let Some(media_type) = cadmpeg_ir::assets::image_media_type_from_bytes(slice)
+        .filter(|mime| matches!(*mime, "image/png" | "image/jpeg"))
+    else {
+        return inc_u64(&mut out.damaged, "damaged");
     };
     let bytes = trim_image_tail(slice, media_type);
     let Ok(asset_id) = AssetId::mint(format!("vwx:asset:bitmap#{rec_idx}")) else {
-        return;
+        return Ok(());
     };
     let name = bctx.tables.names.get(ref_num);
     match Asset::embed(
@@ -423,7 +432,7 @@ fn push_bitmap_record(
                             .flatten()
                     }
                     Some(_) | None => {
-                        out.non_ortho_bitmaps += 1;
+                        inc_u64(&mut out.non_ortho_bitmaps, "non_ortho_bitmaps")?;
                         None
                     }
                 };
@@ -452,8 +461,9 @@ fn push_bitmap_record(
             }
         }
         Ok(None) => {}
-        Err(_) => out.budget_drops += 1,
+        Err(_) => inc_u64(&mut out.budget_drops, "budget_drops")?,
     }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -486,7 +496,7 @@ pub(super) fn emit_resources(
     env: &ResourceEnv<'_, '_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) {
+) -> Result<(), CodecError> {
     let mut out = ResourceBuckets::default();
     let h_layout = hatch_layout(env.format_version);
     let b_layout = bitmap_layout(env.format_version);
@@ -526,7 +536,7 @@ pub(super) fn emit_resources(
                     env.tables,
                     h_layout,
                     &mut out,
-                );
+                )?;
             }
             kind::WORKSHEET => {
                 if env.format_version < 203 {
@@ -540,7 +550,7 @@ pub(super) fn emit_resources(
                     env.tables,
                     w_layout,
                     &mut out,
-                );
+                )?;
             }
             KIND_WS_PLACEMENT => {
                 if env.format_version < 195 {
@@ -584,7 +594,9 @@ pub(super) fn emit_resources(
                 );
                 if let (Some(rows), Some(cols)) = (
                     View::u16_le_at(pl, dims_off),
-                    View::u16_le_at(pl, dims_off + 2),
+                    dims_off
+                        .checked_add(2)
+                        .and_then(|off| View::u16_le_at(pl, off)),
                 ) {
                     fields.insert("rows".to_owned(), Value::from(rows));
                     fields.insert("cols".to_owned(), Value::from(cols));
@@ -600,7 +612,7 @@ pub(super) fn emit_resources(
                         drawings: env.drawings,
                         bl,
                     };
-                    push_bitmap_record(&bctx, rec.index(), rec.ref_num(), pl, ir, &mut out);
+                    push_bitmap_record(&bctx, rec.index(), rec.ref_num(), pl, ir, &mut out)?;
                 } else {
                     out.skipped_pre195.insert(rt);
                 }
@@ -623,16 +635,19 @@ pub(super) fn emit_resources(
                     Some(KIND_SHADER_BITMAP | KIND_IMAGE_FILL_FOLDER)
                 ) || (parent_type == Some(kind::TEXTURE) && rec.ref_num() != 0);
                 if !keep {
-                    out.skipped_thumbnails += 1;
+                    inc_u64(&mut out.skipped_thumbnails, "skipped_thumbnails")?;
                     continue;
                 }
                 let Some((media_type, bytes)) = crate::structure::extract_image_119_payload(pl)
                 else {
-                    out.damaged += 1;
+                    inc_u64(&mut out.damaged, "damaged")?;
                     continue;
                 };
                 if parent_type == Some(KIND_IMAGE_FILL_FOLDER) {
-                    out.unverified_class_list_images += 1;
+                    inc_u64(
+                        &mut out.unverified_class_list_images,
+                        "unverified_class_list_images",
+                    )?;
                 }
                 let Ok(asset_id) = AssetId::mint(format!("vwx:asset:image_fill#{}", rec.index()))
                 else {
@@ -649,7 +664,7 @@ pub(super) fn emit_resources(
                 ) {
                     Ok(Some(asset)) => ir.model.assets.push(asset),
                     Ok(None) => {}
-                    Err(_) => out.budget_drops += 1,
+                    Err(_) => inc_u64(&mut out.budget_drops, "budget_drops")?,
                 }
             }
             _ => {}
@@ -657,6 +672,7 @@ pub(super) fn emit_resources(
     }
 
     flush_resource_arenas(env.token, ir, losses, out);
+    Ok(())
 }
 
 fn push_worksheet_summary(
@@ -666,16 +682,15 @@ fn push_worksheet_summary(
     tables: &DocumentTables,
     w_layout: Option<super::offsets::WorksheetLayout>,
     out: &mut ResourceBuckets,
-) {
+) -> Result<(), CodecError> {
     let Some(wl) = w_layout else {
-        return;
+        return Ok(());
     };
     let Some((ws, saw_unknown_cell)) = parse_worksheet(pl, wl.dims, wl.slot_table) else {
-        out.damaged += 1;
-        return;
+        return inc_u64(&mut out.damaged, "damaged");
     };
     if saw_unknown_cell {
-        out.damaged += 1;
+        inc_u64(&mut out.damaged, "damaged")?;
     }
     let mut fields = Map::new();
     fields.insert("kind".to_owned(), Value::String("worksheet".to_owned()));
@@ -694,6 +709,7 @@ fn push_worksheet_summary(
         fields.insert("sample_cells".to_owned(), Value::Array(ws.samples));
     }
     push_native(&mut out.worksheets, "worksheet", rec_idx, fields);
+    Ok(())
 }
 
 fn flush_resource_arenas(

@@ -148,3 +148,18 @@ fn mirror_plane_supplied_by_an_unplaced_or_later_work_plane_stays_native() {
         assert!(projected.mirror_losses.is_empty());
     }
 }
+
+#[test]
+fn mirror_plane_supplied_by_preceding_work_plane_links_datum_feature() {
+    let (fixture, source) = crate::test_support::mirror::supplied_form();
+    let native = source.id();
+    let projected = history_of(&fixture, source);
+    let feature = mirror_node(&projected, &native);
+    let expected = crate::record_identity::history_feature_id(&fixture.planes[1].identity)
+        .expect("supplier id");
+    assert!(matches!(
+        projected.operations.get(&feature.record),
+        Some(Operation::MirrorBodies { plane, .. }) if plane.supplier.as_ref() == Some(&expected)
+    ));
+    assert!(projected.mirror_losses.is_empty());
+}

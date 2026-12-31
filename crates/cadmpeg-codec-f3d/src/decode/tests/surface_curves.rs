@@ -437,10 +437,9 @@ fn generated_prefix_only_surface_curves_decode_and_write_source_less() {
 #[test]
 fn a_surface_curve_with_one_support_slot_and_no_tail_reads_back() {
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-    use cadmpeg_ir::geometry::procedural_curves::{
-        DirectedParameterRange, ProceduralCurveDefinition,
-    };
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
 
     for name in [
         "blend_int_cur",

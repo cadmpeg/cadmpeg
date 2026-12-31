@@ -9,9 +9,9 @@ use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::pmi::{
     DatumReference, DatumTargetForm, Movable, PmiAnnotation, PmiDefinition, PmiQuantity, PmiValue,
 };
+use cadmpeg_ir::scalar::NonzeroVector;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::NonzeroVector;
 use cadmpeg_ir::CadIr;
 
 use super::charges::{Charged, Charges};
@@ -20,12 +20,14 @@ use super::Builder;
 use crate::geometry;
 use crate::loss::{told, StepLossCode};
 use crate::pmi_words;
-use crate::writer::{refs, string, Emitter, Ref};
+use crate::writer::{refs, string, Ref};
 
 mod aspects;
 mod dimensions;
+mod general_tolerance;
 mod measures;
 mod notes;
+mod presentation_check;
 mod presentations;
 mod tolerances;
 
@@ -63,13 +65,19 @@ struct Writer<'b, 'a> {
     options: HashSet<(&'a str, &'static str)>,
     formats: HashMap<&'a str, ValueFormat<'a>>,
     formatted: HashMap<&'a str, String>,
+    dimensions: HashMap<&'a str, presentation_check::WrittenDimension>,
     surfaces: HashMap<&'a str, Vec<FaceId>>,
     /// The parameters that a nominal can bind.
     parameters: HashMap<&'a str, &'a DesignParameter>,
     assumed: HashSet<&'a str>,
     systems: HashSet<(Ref, String)>,
     text_property: Option<Ref>,
+    general_property: Option<Ref>,
+    general_written: HashSet<&'a str>,
     drawn: Vec<DrawingPlacement<'a>>,
+    emitted_counts: BTreeMap<u64, super::validation_properties::EmittedPmiCounts>,
+    composite_uppers: BTreeMap<u64, BTreeSet<u64>>,
+    record_shapes: HashMap<&'a str, Ref>,
 }
 
 impl<'a> Builder<'a> {
@@ -79,14 +87,32 @@ impl<'a> Builder<'a> {
         drawings: &Plan<'a>,
     ) -> Vec<DrawingPlacement<'a>> {
         let ir = self.ir;
-        if ir.model.pmi.is_empty() {
+        let has_general_tolerance = ir
+            .model
+            .product_definitions
+            .iter()
+            .any(|definition| definition.general_tolerance.is_some());
+        if ir.model.pmi.is_empty() && !has_general_tolerance {
             return Vec::new();
         }
         if !self.schema.supports_semantic_pmi() {
+            if ir.model.pmi.is_empty() {
+                return Vec::new();
+            }
             let schema = self.schema.file_schema();
-            let (notes, others) = ir.model.pmi.iter().partition::<Vec<_>, _>(|annotation| {
-                matches!(annotation.definition, PmiDefinition::Note { .. })
-            });
+            let contexts = PmiContexts::new(ir);
+            let mut notes = Vec::new();
+            let mut cross = Vec::new();
+            let mut others = Vec::new();
+            for annotation in &ir.model.pmi {
+                if matches!(annotation.definition, PmiDefinition::Note { .. }) {
+                    notes.push(annotation);
+                } else if is_cross_component_annotation(ir, &contexts, annotation) {
+                    cross.push(annotation);
+                } else {
+                    others.push(annotation);
+                }
+            }
             self.losses.extend(told(
                 StepLossCode::PmiAnnotationNotWritten,
                 "PMI annotation(s)",
@@ -96,6 +122,16 @@ impl<'a> Builder<'a> {
                 ),
                 others.iter().map(|annotation| &annotation.id),
             ));
+            for annotation in cross {
+                let endpoints = annotation_endpoints(ir, annotation).join("; ");
+                self.loss(
+                    StepLossCode::PmiAnnotationNotWritten,
+                    format!(
+                        "PMI annotation '{}' was not written to STEP; {schema} does not carry semantic PMI, which requires an AP242 edition target; lost endpoints: {endpoints}",
+                        annotation.id
+                    ),
+                );
+            }
             for note in notes {
                 self.loss(
                     StepLossCode::PmiAnnotationNotWritten,
@@ -105,6 +141,11 @@ impl<'a> Builder<'a> {
                     ),
                 );
             }
+            return Vec::new();
+        }
+        if ir.model.pmi.is_empty()
+            && !general_tolerance::supports_general_tolerance_rule(self.schema)
+        {
             return Vec::new();
         }
         let Some(shape) = self.default_product_definition_shape else {
@@ -152,13 +193,20 @@ impl<'a> Builder<'a> {
             options: HashSet::new(),
             formats: HashMap::new(),
             formatted: HashMap::new(),
+            dimensions: HashMap::new(),
             surfaces,
             parameters,
             assumed: HashSet::new(),
             systems: HashSet::new(),
             text_property: None,
+            general_property: None,
+            general_written: HashSet::new(),
             drawn: Vec::new(),
+            emitted_counts: BTreeMap::new(),
+            composite_uppers: BTreeMap::new(),
+            record_shapes: HashMap::new(),
         };
+        writer.emit_general_tolerances();
         writer.annotations(ir, drawings);
         writer.usages();
         let Writer {
@@ -166,14 +214,23 @@ impl<'a> Builder<'a> {
             restated,
             records,
             drawn,
+            mut emitted_counts,
+            composite_uppers,
             ..
         } = writer;
+        for (shape, uppers) in composite_uppers {
+            emitted_counts.entry(shape).or_default().composites = uppers.len();
+        }
+        for (shape, counts) in emitted_counts {
+            self.emit_pmi_counts(Ref(shape), context, &counts);
+        }
         for (id, reference) in records {
             self.pmi_step_refs.insert(id.to_owned(), reference);
         }
         self.charge(&charges);
         for (why, ids) in restated {
-            let restated = cadmpeg_ir::codec::write::fit_restated("STEP", why, ids);
+            let restated =
+                cadmpeg_ir::codec::write::ListedExportLoss::FitRestated.note("STEP", why, ids);
             self.losses.extend(restated);
         }
         drawn
@@ -276,7 +333,7 @@ impl<'a> Writer<'_, 'a> {
 
     fn target_aspect(&mut self, annotation: &'a PmiAnnotation, side: &Side) -> Ref {
         self.charge_side(annotation, side);
-        self.semantic_aspect(side)
+        self.aspect(side, &[DATUM_FEATURE, SHAPE_ASPECT])
     }
 
     fn charge_side(&mut self, annotation: &'a PmiAnnotation, side: &Side) {
@@ -289,10 +346,50 @@ impl<'a> Writer<'_, 'a> {
         self.charge_lost(annotation, side);
     }
 
+    fn charge_side_targets(
+        &mut self,
+        annotation: &'a PmiAnnotation,
+        targets: &[cadmpeg_ir::references::InstanceTarget<cadmpeg_ir::pmi::PmiTarget>],
+        side: &Side,
+    ) {
+        if annotation.targets.is_empty() {
+            self.charges.reduced(
+                annotation,
+                "a target; a shape aspect with no item stands for it",
+            );
+        }
+        self.charge_lost_targets(annotation, targets, side);
+    }
+
     fn charge_lost(&mut self, annotation: &'a PmiAnnotation, side: &Side) {
         if !side.complete {
             self.charges
                 .reduced(annotation, "a target that has no item in the file");
+        }
+        self.charge_named(annotation, side);
+    }
+
+    fn charge_lost_targets(
+        &mut self,
+        annotation: &'a PmiAnnotation,
+        targets: &[cadmpeg_ir::references::InstanceTarget<cadmpeg_ir::pmi::PmiTarget>],
+        side: &Side,
+    ) {
+        if !side.complete {
+            let missing = self.missing_target_details(targets, side.shape);
+            if missing.is_empty() {
+                self.charges
+                    .reduced(annotation, "a target that has no item in the file");
+            } else {
+                self.b.loss(
+                    StepLossCode::PmiAnnotationReduced,
+                    format!(
+                        "PMI annotation '{}' was written to STEP without a target that has no item in the file: {}",
+                        annotation.id,
+                        missing.join("; ")
+                    ),
+                );
+            }
         }
         self.charge_named(annotation, side);
     }
@@ -316,13 +413,12 @@ impl<'a> Writer<'_, 'a> {
             .iter()
             .any(|target| self.definition(target).is_some())
         {
-            self.owner(annotation, targets)
+            self.owner_or_report(annotation, targets)
         } else {
-            self.owner(annotation, established)
+            self.owner_or_report(annotation, established)
         };
-        let shape = match shape {
-            Ok(shape) => shape,
-            Err(why) => return self.charges.not_written(annotation, why),
+        let Some(shape) = shape else {
+            return;
         };
         let side = self.side_of_shape(targets, shape);
         let datum = self.b.emitter.emit(
@@ -334,10 +430,12 @@ impl<'a> Writer<'_, 'a> {
             ),
         );
         self.record(annotation, datum, shape);
-        self.charge_lost(annotation, &side);
+        self.record_shapes.insert(annotation.id.as_str(), shape);
+        self.charge_lost_targets(annotation, targets, &side);
         if !side.parts.is_empty() {
             let feature = self.new_aspect(DATUM_FEATURE, &side);
             self.relate(feature, datum);
+            self.emitted_counts.entry(shape.0).or_default().datums += 1;
         }
     }
 
@@ -364,12 +462,11 @@ impl<'a> Writer<'_, 'a> {
             .as_ref()
             .and_then(|datum| self.shapes.get(datum.as_str()).copied());
         let shape = match (self.named_owner(&annotation.targets), of_datum) {
-            (Ok(None), Some(shape)) => Ok(shape),
-            _ => self.owner(annotation, &annotation.targets),
+            (Ok(None), Some(shape)) => Some(shape),
+            _ => self.owner_or_report(annotation, &annotation.targets),
         };
-        let shape = match shape {
-            Ok(shape) => shape,
-            Err(why) => return self.charges.not_written(annotation, why),
+        let Some(shape) = shape else {
+            return;
         };
         let side = self.side_of_shape(&annotation.targets, shape);
         let placement = placement.as_ref().and_then(|placement| {
@@ -420,9 +517,13 @@ impl<'a> Writer<'_, 'a> {
             ),
         );
         self.record(annotation, target, shape);
-        self.charge_lost(annotation, &side);
+        self.emitted_counts
+            .entry(shape.0)
+            .or_default()
+            .datum_targets += 1;
+        self.charge_lost_targets(annotation, &annotation.targets, &side);
         if !side.parts.is_empty() {
-            let feature = self.semantic_aspect(&side);
+            let feature = self.aspect(&side, &[DATUM_FEATURE, SHAPE_ASPECT]);
             self.b.emitter.emit(
                 "FEATURE_FOR_DATUM_TARGET_RELATIONSHIP",
                 &format!("'','',{feature},{target}"),
@@ -494,17 +595,9 @@ impl<'a> Writer<'_, 'a> {
     }
 
     fn direction(&mut self, name: &str, direction: &NonzeroVector<3>) -> Ref {
-        let [x, y, z] = *direction.as_raw();
-        self.b.emitter.emit(
-            "DIRECTION",
-            &format!(
-                "{},({},{},{})",
-                string(name),
-                Emitter::real(x),
-                Emitter::real(y),
-                Emitter::real(z)
-            ),
-        )
+        self.b
+            .emitter
+            .named_coordinates("DIRECTION", name, *direction.as_raw())
     }
 
     fn datum_system(&mut self, annotation: &'a PmiAnnotation, references: &'a [DatumReference]) {
@@ -512,8 +605,15 @@ impl<'a> Writer<'_, 'a> {
         for reference in references {
             let datum = self.records.get(reference.datum.as_str()).copied();
             let Some(datum) = datum else {
-                let why = "a datum system names a datum that was not written";
-                return self.charges.not_written(annotation, why);
+                self.b.loss(
+                    StepLossCode::PmiAnnotationNotWritten,
+                    format!(
+                        "PMI annotation '{}' was not written to STEP; a datum system names a datum that was not written: '{}'",
+                        annotation.id,
+                        reference.datum
+                    ),
+                );
+                return;
             };
             if !reference
                 .modifiers
@@ -636,4 +736,110 @@ fn form_text(form: &DatumTargetForm) -> Option<&str> {
         DatumTargetForm::Native(name) => pmi_words::free_text(name, pmi_words::is_target_form),
         form => pmi_words::target_form_name(form),
     }
+}
+
+fn is_cross_component_annotation(
+    ir: &CadIr,
+    contexts: &PmiContexts<'_>,
+    annotation: &PmiAnnotation,
+) -> bool {
+    let mut targets = annotation.targets.iter().collect::<Vec<_>>();
+    if let PmiDefinition::Dimension(dimension) = &annotation.definition {
+        if let cadmpeg_ir::pmi::PmiDimensionKind::CurveLength { path } = &dimension.dimension {
+            targets.extend(path.iter());
+        }
+    }
+    let mut entity_defs = HashSet::new();
+    let mut context_defs = HashSet::new();
+    let mut paths = HashSet::new();
+    let mut has_path = false;
+    for target in &targets {
+        if let Some(def) = contexts.of_target(target) {
+            context_defs.insert(def);
+        }
+        let bare = cadmpeg_ir::references::InstanceTarget::new(target.entity.clone());
+        if let Some(def) = contexts.of_target(&bare) {
+            entity_defs.insert(def);
+        }
+        if let Some(path) = &target.path {
+            has_path = true;
+            paths.insert(path);
+        }
+    }
+    if entity_defs.len() > 1 || context_defs.len() > 1 || (has_path && paths.len() > 1) {
+        return true;
+    }
+    if let PmiDefinition::GeometricTolerance {
+        datum_system: Some(system_id),
+        ..
+    } = &annotation.definition
+    {
+        for datum_target in datum_system_targets(ir, system_id.as_str()) {
+            let bare = cadmpeg_ir::references::InstanceTarget::new(datum_target.entity.clone());
+            if let Some(def) = contexts.of_target(&bare) {
+                entity_defs.insert(def);
+            }
+            if let Some(path) = &datum_target.path {
+                has_path = true;
+                paths.insert(path);
+            }
+        }
+        if entity_defs.len() > 1 || (has_path && paths.len() > 1) {
+            return true;
+        }
+    }
+    false
+}
+
+fn datum_system_targets<'a>(
+    ir: &'a CadIr,
+    system_id: &str,
+) -> Vec<&'a cadmpeg_ir::references::InstanceTarget<cadmpeg_ir::pmi::PmiTarget>> {
+    let Some(system) = ir.model.pmi.iter().find(|row| row.id.as_str() == system_id) else {
+        return Vec::new();
+    };
+    let PmiDefinition::DatumSystem { references } = &system.definition else {
+        return Vec::new();
+    };
+    references
+        .iter()
+        .filter_map(|reference| {
+            ir.model
+                .pmi
+                .iter()
+                .find(|row| row.id == reference.datum)
+                .map(|datum| &datum.targets)
+        })
+        .flatten()
+        .collect()
+}
+
+fn annotation_endpoints(ir: &CadIr, annotation: &PmiAnnotation) -> Vec<String> {
+    let mut endpoints = annotation
+        .targets
+        .iter()
+        .map(aspects::describe_target)
+        .collect::<Vec<_>>();
+    if let PmiDefinition::Dimension(dimension) = &annotation.definition {
+        if let cadmpeg_ir::pmi::PmiDimensionKind::CurveLength { path } = &dimension.dimension {
+            endpoints.extend(
+                path.iter()
+                    .map(|target| format!("path {}", aspects::describe_target(target))),
+            );
+        }
+    }
+    if let PmiDefinition::GeometricTolerance {
+        datum_system: Some(system_id),
+        ..
+    } = &annotation.definition
+    {
+        for target in datum_system_targets(ir, system_id.as_str()) {
+            endpoints.push(format!(
+                "datum system '{}' endpoint {}",
+                system_id,
+                aspects::describe_target(target)
+            ));
+        }
+    }
+    endpoints
 }

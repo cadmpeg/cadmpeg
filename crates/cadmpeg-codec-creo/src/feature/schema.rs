@@ -17,6 +17,7 @@ pub(crate) enum SchemaClass {
     Shell,
     Surface,
     SurfaceMerge,
+    Flange,
     CoordinateSystem,
     Unknown(UnknownSchemaClass),
 }
@@ -38,6 +39,7 @@ impl From<u32> for SchemaClass {
             928 => Self::Shell,
             942 => Self::Surface,
             946 => Self::SurfaceMerge,
+            952 => Self::Flange,
             979 => Self::CoordinateSystem,
             _ => Self::Unknown(UnknownSchemaClass(code)),
         }
@@ -58,6 +60,7 @@ impl SchemaClass {
             Self::Shell => 928,
             Self::Surface => 942,
             Self::SurfaceMerge => 946,
+            Self::Flange => 952,
             Self::CoordinateSystem => 979,
             Self::Unknown(UnknownSchemaClass(code)) => code,
         }

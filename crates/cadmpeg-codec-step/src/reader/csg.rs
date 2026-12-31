@@ -6,7 +6,7 @@
 //! tree, a solid body derived from it. A `boolean_result` becomes a combine
 //! feature; a Boolean tree has no derived body.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_check::draft::CommitSession;
 use cadmpeg_core::decode::DecodeContext;
@@ -19,7 +19,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Cause;
 
 use self::angles::AngleUnits;
-use self::brep::{Axis, SolidBuilder};
+use self::brep::{Axis, ProfilePlane, SolidBuilder};
 use self::frame::Frame;
 use self::profile::Profile;
 use super::geometry::GeometryData;
@@ -28,7 +28,7 @@ use super::{RecordExt, StageOutcome, ValueExt};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
-mod angles;
+pub(in crate::reader) mod angles;
 mod brep;
 mod design;
 mod frame;
@@ -131,7 +131,11 @@ impl Shape {
     fn placed(&self, frame: &Frame) -> Self {
         let place = |point: cadmpeg_ir::math::Point3| frame.point(point.x, point.y, point.z);
         let turn = |vector: Vector3| {
-            frame.x.scale(vector.x) + frame.y.scale(vector.y) + frame.z.scale(vector.z)
+            Vector3::new(
+                frame.x.x * vector.x + frame.y.x * vector.y + frame.z.x * vector.z,
+                frame.x.y * vector.x + frame.y.y * vector.y + frame.z.y * vector.z,
+                frame.x.z * vector.x + frame.y.z * vector.y + frame.z.z * vector.z,
+            )
         };
         let moved = |inner: &Frame| Frame {
             origin: place(inner.origin),
@@ -427,19 +431,14 @@ fn item_name(
     id: u64,
     losses: &mut Vec<LossNote>,
 ) -> Option<String> {
-    record
-        .parameter(0)
-        .and_then(|value| {
-            super::decode_text(
-                exchange,
-                value,
-                losses,
-                id,
-                "representation item name",
-                StepLossCode::MetadataStringInvalid,
-            )
-        })
-        .filter(|name| !name.is_empty())
+    super::decode_metadata_name(
+        exchange,
+        record,
+        id,
+        &[],
+        "representation item name",
+        losses,
+    )
 }
 
 const PLANT_ITEM_ORIENTATION: &str = "plant item orientation";
@@ -452,8 +451,9 @@ fn plant_orientations(
     losses: &mut Vec<LossNote>,
 ) -> BTreeMap<u64, Frame> {
     let mut frames = BTreeMap::new();
+    let mut conflicted = BTreeSet::new();
     for (representation, record) in exchange.entities("PLANT_CSG_SHAPE_REPRESENTATION") {
-        let Some(values) = super::topology::representation_item_values(record) else {
+        let Some(values) = super::representation::item_values(record) else {
             continue;
         };
         let members: Vec<u64> = values.iter().filter_map(Value::reference).collect();
@@ -476,7 +476,14 @@ fn plant_orientations(
             [] => continue,
             [only] => match geometry.placements.get(only) {
                 Some(&placement) => Frame::from_placement(placement),
-                None => continue,
+                None => {
+                    losses.push(StepLossCode::CsgPlantOrientationUnresolved.note(format!(
+                        "PLANT_CSG_SHAPE_REPRESENTATION #{representation} names \
+                         '{PLANT_ITEM_ORIENTATION}' #{only} that did not resolve; \
+                         its items keep their own placements"
+                    )));
+                    continue;
+                }
             },
             _ => {
                 losses.push(StepLossCode::CsgPlantOrientationAmbiguous.note(format!(
@@ -494,7 +501,23 @@ fn plant_orientations(
             collect_tree(root, items, &mut seen, &mut tree);
         }
         for item in tree {
-            frames.entry(item).or_insert(frame);
+            if conflicted.contains(&item) {
+                continue;
+            }
+            match frames.entry(item) {
+                Entry::Vacant(entry) => {
+                    entry.insert(frame);
+                }
+                Entry::Occupied(entry) if *entry.get() == frame => {}
+                Entry::Occupied(entry) => {
+                    entry.remove();
+                    conflicted.insert(item);
+                    losses.push(StepLossCode::CsgPlantOrientationAmbiguous.note(format!(
+                        "PLANT_CSG_SHAPE_REPRESENTATION #{representation} assigns item #{item} \
+                         a different '{PLANT_ITEM_ORIENTATION}'; it keeps its own placement"
+                    )));
+                }
+            }
         }
     }
     frames
@@ -535,7 +558,7 @@ fn representation_members(
 ) -> BTreeMap<u64, Vec<u64>> {
     let mut representations = BTreeMap::new();
     for (&id, record) in exchange.records() {
-        let Some(values) = super::topology::representation_item_values(record) else {
+        let Some(values) = super::representation::item_values(record) else {
             continue;
         };
         let mut members = Vec::new();
@@ -817,7 +840,11 @@ fn build(builder: &mut SolidBuilder, shape: &Shape) -> Result<(), String> {
     match shape {
         Shape::Block { frame, size } => {
             let [x, y, z] = *size;
-            let base = brep::base_polygon(frame, &[[0.0, 0.0], [x, 0.0], [x, y], [0.0, y]]);
+            let base = brep::polygon_profile(
+                frame,
+                ProfilePlane::Xy,
+                &[[0.0, 0.0], [x, 0.0], [x, y], [0.0, y]],
+            );
             brep::extrude(builder, &base, frame.z, z)
         }
         Shape::Wedge { frame, size, ltx } => {
@@ -827,7 +854,7 @@ fn build(builder: &mut SolidBuilder, shape: &Shape) -> Result<(), String> {
             } else {
                 vec![[0.0, 0.0], [x, 0.0], [0.0, y]]
             };
-            let base = brep::base_polygon(frame, &corners);
+            let base = brep::polygon_profile(frame, ProfilePlane::Xy, &corners);
             brep::extrude(builder, &base, frame.z, z)
         }
         Shape::Cylinder {
@@ -836,7 +863,7 @@ fn build(builder: &mut SolidBuilder, shape: &Shape) -> Result<(), String> {
             height,
         } => brep::extrude(
             builder,
-            &brep::disc_profile(frame, *radius),
+            &brep::circle_profile(frame, ProfilePlane::Xy, 0.0, *radius),
             frame.z,
             *height,
         ),
@@ -851,7 +878,7 @@ fn build(builder: &mut SolidBuilder, shape: &Shape) -> Result<(), String> {
             } else {
                 vec![[0.0, 0.0], [*base, 0.0], [0.0, *height]]
             };
-            let profile = brep::polygon_profile(frame, &corners);
+            let profile = brep::polygon_profile(frame, ProfilePlane::Xz, &corners);
             brep::revolve(
                 builder,
                 &profile,
@@ -871,7 +898,7 @@ fn build(builder: &mut SolidBuilder, shape: &Shape) -> Result<(), String> {
             minor,
         } => brep::revolve(
             builder,
-            &brep::tube_profile(frame, *major, *minor),
+            &brep::circle_profile(frame, ProfilePlane::Xz, *major, *minor),
             brep::frame_axis(frame),
             std::f64::consts::TAU,
         ),

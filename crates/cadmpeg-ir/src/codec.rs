@@ -12,11 +12,12 @@
 //! [`CodecBackend`], so a codec cannot override an entry point and drop the
 //! enforcement.
 
+use crate::ids::FormatId;
 use std::fmt;
 
-use self::loss::DecodeLossCode;
 use crate::document::CadIr;
 use crate::native::NativeToken;
+use crate::report::loss::decode::DecodeLossCode;
 use crate::report::{
     check::Finding,
     decode::{Coverage, DecodeReport, DecodeTransfer, TransferLedger},
@@ -36,63 +37,6 @@ use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::Serialize;
-
-/// The stable registry format namespace of one codec, as a typed value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FormatId(cadmpeg_core::text::StaticCodecId);
-
-impl FormatId {
-    /// Builds the format id for a registry namespace word, which is a codec
-    /// id (§2.2), returning `None` for any other text.
-    #[must_use]
-    pub const fn parse_static(namespace: &'static str) -> Option<Self> {
-        match cadmpeg_core::text::StaticCodecId::new(namespace) {
-            Some(id) => Some(Self(id)),
-            None => None,
-        }
-    }
-
-    /// The registry namespace word.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        self.0.as_str()
-    }
-
-    /// The namespace used to select native records for this format.
-    #[must_use]
-    pub const fn static_codec_id(self) -> cadmpeg_core::text::StaticCodecId {
-        self.0
-    }
-
-    /// The registry namespace word as a codec id.
-    #[must_use]
-    pub const fn codec(self) -> crate::design::names::CodecId {
-        crate::design::names::CodecId::from_static(self.0)
-    }
-}
-
-impl fmt::Display for FormatId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.pad(self.0.as_str())
-    }
-}
-
-/// Build a checked [`FormatId`] from a constant.
-///
-/// ```compile_fail
-/// let _ = cadmpeg_ir::format_id!("Step");
-/// ```
-#[macro_export]
-macro_rules! format_id {
-    ($id:expr) => {{
-        const STATIC_FORMAT_ID: $crate::codec::FormatId =
-            match $crate::codec::FormatId::parse_static($id) {
-                Some(id) => id,
-                None => panic!("a format id is a codec id"),
-            };
-        STATIC_FORMAT_ID
-    }};
-}
 
 /// How confident a codec is that it can handle a given byte prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
@@ -154,14 +98,37 @@ pub enum ContentDigest {
 /// `#[non_exhaustive]` blocks external struct literals so callers cannot skip
 /// finalization. Read through [`Self::ir`] and [`Self::report`]. Consume with
 /// [`Self::into_parts`] to obtain the source fidelity or edit either document.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub struct DecodeResult {
     ir: CadIr,
     report: DecodeReport,
     source_fidelity: SourceFidelity,
-    rendering: Option<crate::hash::Rendering>,
+    rendering: Option<crate::document_digest::Rendering>,
     bounds_clean: bool,
+}
+
+/// Copies the document and what its decode proved of it. The copy has no
+/// rendering ([`DecodeResult::take_rendering`]), which serves one export.
+impl Clone for DecodeResult {
+    fn clone(&self) -> Self {
+        Self {
+            ir: self.ir.clone(),
+            report: self.report.clone(),
+            source_fidelity: self.source_fidelity.clone(),
+            rendering: None,
+            bounds_clean: self.bounds_clean,
+        }
+    }
+}
+
+/// Compares the document, its report and its fidelity.
+impl PartialEq for DecodeResult {
+    fn eq(&self, other: &Self) -> bool {
+        self.ir == other.ir
+            && self.report == other.report
+            && self.source_fidelity == other.source_fidelity
+    }
 }
 
 /// A decode refused by the caller's [`Strictness`], bound to the loss in its
@@ -249,6 +216,23 @@ pub struct DecodeBody {
     omitted: std::collections::BTreeSet<cadmpeg_core::decode::Product>,
 }
 
+impl DecodeReport {
+    #[must_use]
+    pub(crate) fn from_body(
+        classification: FormatIdentity<DialectLayers>,
+        body: crate::codec::DecodeBody,
+    ) -> Self {
+        Self {
+            classification,
+            transfer: body.transfer,
+            coverage: body.coverage,
+            losses: body.losses,
+            notes: body.notes,
+            transfer_ledger: body.transfer_ledger,
+        }
+    }
+}
+
 impl DecodeBody {
     /// An empty body with the given transfer outcome.
     #[must_use]
@@ -296,26 +280,10 @@ fn held_beyond_depth(depth: DecodeDepth, class: ArenaClass) -> DecodeLoss {
 impl DecodeResult {
     /// Finalizes backend output with classification and depth, then applies
     /// the caller's `strictness` to the completed report. A decode at
-    /// `Container` depth exempts [`Strictness::pinned`].
+    /// `Container` depth exempts [`Strictness::pinned`]. Records the content
+    /// digest only where `digest` asks for it.
     /// The caller must close the context with `finish_session`, including on error.
     pub fn from_decoded(
-        ctx: &DecodeContext<'_>,
-        decoded: Decoded,
-        format: FormatId,
-        strictness: &Strictness,
-    ) -> Result<Self, DecodeFailure> {
-        Self::from_decoded_inner(
-            ctx,
-            decoded,
-            format,
-            strictness,
-            Some(ContentDigest::Record),
-        )
-    }
-
-    /// [`Self::from_decoded`], recording the content digest only where
-    /// `digest` asks for it.
-    pub fn from_decoded_with(
         ctx: &DecodeContext<'_>,
         decoded: Decoded,
         format: FormatId,
@@ -378,7 +346,7 @@ impl DecodeResult {
             };
             return Err(DecodeFailure::StrictRejected { rejection });
         }
-        crate::one_zero::one_zero_ir(&mut result.ir);
+        crate::document::one_zero::one_zero_ir(&mut result.ir);
         Ok(result)
     }
 
@@ -523,15 +491,15 @@ impl DecodeResult {
         ctx: &DecodeContext<'_>,
         format: FormatId,
     ) -> Result<(), CodecError> {
-        let repeated = self.ir.repeated_ids(crate::document::DifferingCopies::Keep);
+        let repeated = self.ir.repeated_ids(crate::arenas::DifferingCopies::Keep);
         if repeated.is_empty() {
             return Ok(());
         }
-        let copies: std::collections::BTreeMap<crate::give_up::Seed, usize> = repeated
+        let copies: std::collections::BTreeMap<crate::arenas::Seed, usize> = repeated
             .into_iter()
             .map(|repeated| {
                 (
-                    crate::give_up::Seed {
+                    crate::arenas::Seed {
                         arena: repeated.arena,
                         id: repeated.id,
                     },
@@ -619,28 +587,29 @@ impl DecodeResult {
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
             let (digest, mut measured) = match content {
                 ContentDigest::Record => {
-                    let (rendering, measured) =
-                        crate::hash::measured_content_digest(&ctx, ir, spool);
-                    (rendering.map(Some), measured)
+                    let (digest, measured) =
+                        crate::document_digest::measured_content_digest(&ctx, ir, spool);
+                    (digest.map(Some), measured)
                 }
                 ContentDigest::Omit => {
-                    let (walked, measured) = crate::hash::measured_bounds(&ctx, ir);
+                    let (walked, measured) = crate::document_digest::measured_bounds(&ctx, ir);
                     (walked.map(|()| None), measured)
                 }
             };
             if matches!(
                 digest,
-                Err(crate::hash::DigestError::CanonicalJson(
+                Err(crate::document_digest::DigestError::CanonicalJson(
                     crate::hash::finite_json::CanonicalJsonError::Resource(
                         cadmpeg_core::CodecError::ResourceLimit(ref limit)
                     )
                 )) if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
             ) {
                 let full = match content {
-                    ContentDigest::Record => crate::hash::measure_document_bounds(ir),
-                    ContentDigest::Omit => {
-                        crate::hash::probe_bounds(ir, crate::bounds::probe::Floats::Null)
-                    }
+                    ContentDigest::Record => crate::document_digest::measure_document_bounds(ir),
+                    ContentDigest::Omit => crate::document_digest::probe_bounds(
+                        ir,
+                        crate::arena_records::probe::Floats::Null,
+                    ),
                 };
                 if let Ok(full) = full {
                     measured = full;
@@ -656,7 +625,9 @@ impl DecodeResult {
             (digest, measured) = walk(&self.ir)?;
         }
         if !measured.outside.is_empty() {
-            for unstated in crate::bounds::unstate_outside(&mut self.ir, &measured.outside)? {
+            for unstated in
+                crate::give_up::outside::unstate_outside(&mut self.ir, &measured.outside)?
+            {
                 self.report
                     .losses
                     .push(crate::unknown::part::Cause::Undecoded.note(format!(
@@ -683,14 +654,11 @@ impl DecodeResult {
                     fields.into_iter().collect::<Vec<_>>().join(", ")
                 )));
         }
-        let Some(rendering) = digest.map_err(CodecError::from)? else {
-            self.bounds_clean = measured.records.is_empty() && measured.outside.is_empty();
-            return Ok(());
-        };
-        self.source_fidelity.content_digest = Some(rendering.content_digest());
+        let digest = digest.map_err(CodecError::from)?;
         self.bounds_clean = measured.records.is_empty() && measured.outside.is_empty();
-        if spool.is_some() && self.bounds_clean {
-            self.rendering = Some(rendering);
+        if let Some((content_digest, rendering)) = digest {
+            self.source_fidelity.content_digest = Some(content_digest);
+            self.rendering = rendering.filter(|_| self.bounds_clean);
         }
         Ok(())
     }
@@ -702,21 +670,9 @@ impl DecodeResult {
     /// charges one `record.undecoded` Warning that names it.
     fn restate_expressions_past_the_bound(
         &mut self,
-        records: &std::collections::BTreeMap<crate::bounds::Place, crate::bounds::Bound>,
+        records: &std::collections::BTreeMap<crate::past_bounds::Place, crate::bounds::Bound>,
     ) -> bool {
-        if !records
-            .values()
-            .any(|bound| *bound == crate::bounds::Bound::Expression)
-        {
-            return false;
-        }
-        self.ir.finalize();
-        let seeds: Vec<crate::give_up::Seed> = records
-            .iter()
-            .filter(|(_, bound)| **bound == crate::bounds::Bound::Expression)
-            .filter_map(|(place, _)| self.ir.record_at(place))
-            .collect();
-        let restated = crate::give_up::restate_past_the_bound(&mut self.ir, &seeds);
+        let restated = crate::give_up::restate_expression_records(&mut self.ir, records);
         for seed in &restated {
             self.report
                 .losses
@@ -738,20 +694,12 @@ impl DecodeResult {
         &mut self,
         ctx: &DecodeContext<'_>,
         format: FormatId,
-        records: &std::collections::BTreeMap<crate::bounds::Place, crate::bounds::Bound>,
+        records: &std::collections::BTreeMap<crate::past_bounds::Place, crate::bounds::Bound>,
     ) -> Result<bool, CodecError> {
-        if records.is_empty() {
+        let bounds = crate::give_up::seeds_past_bounds(&mut self.ir, records);
+        if bounds.is_empty() {
             return Ok(false);
         }
-        self.ir.finalize();
-        let bounds: std::collections::BTreeMap<crate::give_up::Seed, String> = records
-            .iter()
-            .filter_map(|(place, bound)| {
-                self.ir
-                    .record_at(place)
-                    .map(|seed| (seed, bound.describe()))
-            })
-            .collect();
         let losses = crate::give_up::give_up(
             ctx,
             &mut self.ir,
@@ -768,7 +716,9 @@ impl DecodeResult {
                     retained.stub,
                     seed.id,
                     seed.arena,
-                    bounds.get(seed).map_or("", String::as_str),
+                    bounds
+                        .get(seed)
+                        .map_or_else(String::new, |bound| bound.describe()),
                     released.tail(&seed.id)
                 ))
             },
@@ -793,12 +743,14 @@ impl DecodeResult {
         &self.source_fidelity
     }
 
-    /// The rendering of [`Self::ir`] that the decode left in the spool of
-    /// its context ([`DecodeContext::with_spool`]): `None` without a spool,
-    /// and where the document holds a record or value past a bound of §2.5,
-    /// which a CADIR write does not write as the decode rendered it.
-    pub fn rendering(&self) -> Option<&crate::hash::Rendering> {
-        self.rendering.as_ref()
+    /// Takes the rendering of [`Self::ir`] that the decode wrote to the spool
+    /// of its context ([`DecodeContext::with_spool`]), for one CADIR export
+    /// ([`write::CadirEncoder::plan_rendered`]): `None` without a spool,
+    /// where it was taken, and where the document holds a record or value
+    /// past a bound of §2.5, which a CADIR write does not write as the decode
+    /// rendered it.
+    pub fn take_rendering(&mut self) -> Option<crate::document_digest::Rendering> {
+        self.rendering.take()
     }
 
     /// Whether the decode's canonical-bounds walk succeeded with no records or
@@ -1176,13 +1128,11 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         if digest == ContentDigest::Record {
             self.record_codec_digests(ctx, token, &mut decoded)?;
         }
-        DecodeResult::from_decoded_with(ctx, decoded, C::FORMAT, strictness, digest)
+        DecodeResult::from_decoded(ctx, decoded, C::FORMAT, strictness, digest)
     }
 }
 
 mod dropped;
-#[doc(hidden)]
-pub mod loss;
 pub mod member;
 #[doc(hidden)]
 pub mod taken_names;

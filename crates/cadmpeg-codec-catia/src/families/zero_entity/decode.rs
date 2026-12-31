@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Zero-entity decode route for independently complete geometry carriers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::u64_from_index;
 
 use std::collections::HashMap;
 
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
@@ -15,10 +18,9 @@ use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeo
 use cadmpeg_ir::ids::{
     BodyId, CurveId, EdgeId, PointId, ProceduralCurveId, RegionId, ShellId, SurfaceId, VertexId,
 };
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{Edge, Point, Vertex};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 
@@ -168,7 +170,7 @@ fn append_oriented_wire_curve(
             CurveGeometry::Solved(cache.unwrap_or(SolvedCurveGeometry::Unknown { record: None }));
     }
     ir.geometry
-        .add_constructed_curve(curve, procedural)
+        .add_constructed(curve, procedural)
         .map_err(cadmpeg_core::CodecError::malformed)
 }
 
@@ -234,9 +236,24 @@ fn transfer_closed_wire_loops(
             && support_runs.iter().all(|run| run.face.is_some())
     });
     let mut owned_edge_ids = Vec::new();
+    let mut curve_indices = ir
+        .geometry
+        .curves
+        .iter()
+        .enumerate()
+        .map(|(index, candidate)| (candidate.id.clone(), index))
+        .collect::<HashMap<_, _>>();
+    let mut procedural_indices = ir
+        .geometry
+        .procedural_curves
+        .iter()
+        .enumerate()
+        .map(|(index, candidate)| (candidate.id.clone(), index))
+        .collect::<HashMap<_, _>>();
     let mut source_curve_geometries = HashMap::<CurveId, Option<CurveGeometry>>::new();
     let mut source_curve_procedurals = HashMap::<CurveId, Option<WireSourceProcedural>>::new();
     let mut source_curve_orientations = HashMap::<CurveId, WireCurveOrientation>::new();
+    let mut rangeless_curves = std::collections::HashSet::<CurveId>::new();
 
     for run in support_runs {
         let Some(face) = run.face.as_ref() else {
@@ -332,8 +349,12 @@ fn transfer_closed_wire_loops(
                     ..Vertex::new(vertex_id.clone(), point_id)
                 });
                 vertex_ids.push(vertex_id);
-                counts.points += 1;
-                counts.vertices += 1;
+                counts.points = counts.points.checked_add(1_usize).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("zero-entity wire point count overflow")
+                })?;
+                counts.vertices = counts.vertices.checked_add(1_usize).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("zero-entity wire vertex count overflow")
+                })?;
             }
 
             let mut edge_ids = Vec::new();
@@ -363,11 +384,9 @@ fn transfer_closed_wire_loops(
                         oriented_range
                     };
                     if !source_curve_geometries.contains_key(curve) {
-                        let geometry = ir
-                            .geometry
-                            .curves
-                            .iter()
-                            .find(|candidate| candidate.id == *curve)
+                        let geometry = curve_indices
+                            .get(curve)
+                            .and_then(|&index| ir.geometry.curves.get(index))
                             .map(|candidate| candidate.geometry.clone());
                         source_curve_geometries.insert(curve.clone(), geometry);
                     }
@@ -471,17 +490,15 @@ fn transfer_closed_wire_loops(
                             ))
                         };
                         if let Some((geometry, edge_range, procedural)) = oriented {
-                            if existing.is_none() {
+                            if existing.is_none() && !rangeless_curves.contains(curve) {
                                 let carrier_updated = if reversed {
                                     if let (Some((definition, _)), Some(source_procedural)) =
                                         (procedural.as_ref(), source_procedural.as_ref())
                                     {
-                                        if let Some(candidate) = ir
-                                            .geometry
-                                            .procedural_curves
-                                            .iter_mut()
-                                            .find(|candidate| {
-                                                candidate.id == source_procedural.construction_id
+                                        if let Some(candidate) = procedural_indices
+                                            .get(&source_procedural.construction_id)
+                                            .and_then(|&index| {
+                                                ir.geometry.procedural_curves.get_mut(index)
                                             })
                                         {
                                             candidate.replace_definition(
@@ -492,11 +509,9 @@ fn transfer_closed_wire_loops(
                                             false
                                         }
                                     } else {
-                                        if let Some(candidate) = ir
-                                            .geometry
-                                            .curves
-                                            .iter_mut()
-                                            .find(|candidate| candidate.id == *curve)
+                                        if let Some(candidate) = curve_indices
+                                            .get(curve)
+                                            .and_then(|&index| ir.geometry.curves.get_mut(index))
                                         {
                                             candidate.geometry = geometry.clone();
                                             true
@@ -525,6 +540,8 @@ fn transfer_closed_wire_loops(
                                     "catia:zero-entity:wire-curve#{carrier_ordinal}-{face_ordinal}-{loop_ordinal}-{index}"
                                 ))
                                 .map_err(cadmpeg_core::CodecError::malformed)?;
+                                let new_curve_index = ir.geometry.curves.len();
+                                let new_proc_index = ir.geometry.procedural_curves.len();
                                 append_oriented_wire_curve(
                                     admission,
                                     ir,
@@ -534,6 +551,13 @@ fn transfer_closed_wire_loops(
                                     support.pos,
                                     procedural,
                                 )?;
+                                curve_indices.insert(oriented_curve_id.clone(), new_curve_index);
+                                if let Some(proc_curve) =
+                                    ir.geometry.procedural_curves.get(new_proc_index)
+                                {
+                                    procedural_indices
+                                        .insert(proc_curve.id.clone(), new_proc_index);
+                                }
                                 (oriented_curve_id, Some(edge_range))
                             }
                         } else {
@@ -546,10 +570,9 @@ fn transfer_closed_wire_loops(
                     (curve.clone(), None)
                 };
                 let param_range = param_range.and_then(|range| {
-                    ir.geometry
-                        .curves
-                        .iter()
-                        .find(|candidate| candidate.id == curve_id)
+                    curve_indices
+                        .get(&curve_id)
+                        .and_then(|&index| ir.geometry.curves.get(index))
                         .map(|candidate| (range, &candidate.geometry))
                 });
                 let param_range = match param_range {
@@ -561,6 +584,9 @@ fn transfer_closed_wire_loops(
                     ),
                     None => None,
                 };
+                if param_range.is_none() {
+                    rangeless_curves.insert(curve_id.clone());
+                }
                 annotate(
                     annotations,
                     &edge_id,
@@ -573,10 +599,27 @@ fn transfer_closed_wire_loops(
                 annotations.derived(&edge_id, "ends.start")?;
                 annotations.derived(&edge_id, "ends.end")?;
                 admission.charge()?;
+                let next_index = index
+                    .checked_add(1_usize)
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed(
+                            "zero-entity wire vertex index overflow",
+                        )
+                    })?
+                    .checked_rem(member_count)
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("zero-entity wire loop is empty")
+                    })?;
+                let start_vertex = vertex_ids.get(index).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("zero-entity wire start vertex missing")
+                })?;
+                let end_vertex = vertex_ids.get(next_index).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("zero-entity wire end vertex missing")
+                })?;
                 ir.geometry.edges.push(Edge {
                     ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                        vertex_ids[index].clone(),
-                        vertex_ids[(index + 1) % member_count].clone(),
+                        start_vertex.clone(),
+                        end_vertex.clone(),
                     )),
                     tolerance: Some(ZERO_ENTITY_WIRE_TOLERANCE),
                     ..Edge::new(
@@ -589,7 +632,9 @@ fn transfer_closed_wire_loops(
                     annotations.derived(&edge_id, "carrier.param_range")?;
                 }
                 edge_ids.push(edge_id);
-                counts.edges += 1;
+                counts.edges = counts.edges.checked_add(1_usize).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("zero-entity wire edge count overflow")
+                })?;
             }
 
             if root_owns_support_runs {
@@ -610,9 +655,13 @@ fn transfer_closed_wire_loops(
                 {
                     return Ok(counts);
                 }
-                counts.bodies += 1;
+                counts.bodies = counts.bodies.checked_add(1_usize).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("zero-entity wire body count overflow")
+                })?;
             }
-            counts.loops += 1;
+            counts.loops = counts.loops.checked_add(1_usize).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("zero-entity wire loop count overflow")
+            })?;
         }
     }
 
@@ -675,8 +724,12 @@ fn transfer_closed_wire_loops(
         {
             return Ok(counts);
         }
-        counts.bodies += 1;
-        counts.owned_bodies += 1;
+        counts.bodies = counts.bodies.checked_add(1_usize).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("zero-entity owned wire body count overflow")
+        })?;
+        counts.owned_bodies = counts.owned_bodies.checked_add(1_usize).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("zero-entity owned wire body count overflow")
+        })?;
     }
 
     Ok(counts)
@@ -783,8 +836,16 @@ pub(in crate::families) fn try_decode_zero_entity(
         };
     }
     let preamble = container::outer_preamble_range(&scan.data)?;
-    let records = crate::families::zero_entity::records::zero_entity_records_in_range(&scan.data, preamble);
-    let surfaces = crate::families::zero_entity::records::zero_entity_surfaces_from_records(&scan.data, &records, refusal);
+    let (records, truncated_at) =
+        crate::families::zero_entity::records::zero_entity_records_in_range_checked(
+            &scan.data, preamble,
+        );
+    let surfaces = match crate::families::zero_entity::records::zero_entity_surfaces_from_records(
+        ctx, &scan.data, &records, refusal,
+    ) {
+        Ok(surfaces) => surfaces,
+        Err(error) => return Some(Err(error)),
+    };
     if surfaces.is_empty() {
         return None;
     }
@@ -849,7 +910,14 @@ pub(in crate::families) fn try_decode_zero_entity(
                 }
                 ir.geometry.curves.push(Curve::new(curve_id.clone(), geometry));
                 support_curve_ids.insert(support.record_ordinal, curve_id);
-                transferred_support_curves += 1;
+                transferred_support_curves = match transferred_support_curves.checked_add(1_usize) {
+                    Some(next) => next,
+                    None => {
+                        return Some(Err(cadmpeg_core::CodecError::malformed(
+                            "zero-entity support curve count overflow",
+                        )));
+                    }
+                };
                 continue;
             }
 
@@ -885,19 +953,18 @@ pub(in crate::families) fn try_decode_zero_entity(
                     let PcurveGeometry::Nurbs { nurbs } = &pcurve else {
                         continue;
                     };
-                    let Some(parameter_range) = usize::try_from(nurbs.degree())
-                        .ok()
-                        .and_then(|degree| {
-                            Some([
-                                *nurbs.knots().get(degree)?,
-                                *nurbs.knots().get(nurbs.pole_rows().count())?,
-                            ])
-                        })
-                        .filter(|range| range[0] < range[1])
-                    else {
+                    let Some(parameter_range) = nurbs_pcurve_parameter_range(nurbs) else {
                         continue;
                     };
-                    transferred_parametric_surface_curves += 1;
+                    transferred_parametric_surface_curves =
+                        match transferred_parametric_surface_curves.checked_add(1_usize) {
+                            Some(next) => next,
+                            None => {
+                                return Some(Err(cadmpeg_core::CodecError::malformed(
+                                    "zero-entity parametric surface curve count overflow",
+                                )));
+                            }
+                        };
                     (
                         ProceduralCurveDefinition::SurfaceCurve {
                             family: SurfaceCurveFamily::Parametric {
@@ -933,7 +1000,14 @@ pub(in crate::families) fn try_decode_zero_entity(
                 .procedural_curves
                 .push(ProceduralCurve::new(construction_id, definition));
             support_curve_ids.insert(support.record_ordinal, curve_id);
-            transferred_support_curves += 1;
+            transferred_support_curves = match transferred_support_curves.checked_add(1_usize) {
+                Some(next) => next,
+                None => {
+                    return Some(Err(cadmpeg_core::CodecError::malformed(
+                        "zero-entity support curve count overflow",
+                    )));
+                }
+            };
         }
     }
 
@@ -964,18 +1038,21 @@ pub(in crate::families) fn try_decode_zero_entity(
     let wire_counts = if topology_counts.is_some() {
         WireTransferCounts::default()
     } else {
-        match transfer_closed_wire_loops(
-            &mut admission,
-            &mut ir,
-            &mut annotations,
-            &support_runs,
-            &support_curve_ids,
-            ownership_root.as_ref(),
+        match crate::families::pass_or_limit(
+            transfer_closed_wire_loops(
+                &mut admission,
+                &mut ir,
+                &mut annotations,
+                &support_runs,
+                &support_curve_ids,
+                ownership_root.as_ref(),
+                refusal,
+            ),
             refusal,
-        ) {
+            "zero_entity transfer_closed_wire_loops",
+        )? {
             Ok(counts) => counts,
-            Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Some(Err(error)),
-            Err(_) => return None,
+            Err(error) => return Some(Err(error)),
         }
     };
 
@@ -1006,6 +1083,11 @@ pub(in crate::families) fn try_decode_zero_entity(
         CatiaLossCode::TopologyZeroEntityFaceUnresolved
     };
     let mut losses = vec![topology_loss.note(topology_message.to_string())];
+    if let Some(offset) = truncated_at {
+        losses.push(CatiaLossCode::TopologyZeroEntityFaceUnresolved.note(format!(
+            "The zero-entity record walk stopped at byte offset {offset} after a malformed or truncated record; later records in the preamble were not decoded."
+        )));
+    }
     if topology_counts.is_none() {
         let face_records =
             crate::families::zero_entity::records::zero_entity_face_ordinals_from_records(
@@ -1049,21 +1131,50 @@ body
     .transpose()
 }
 
+fn nurbs_pcurve_parameter_range(
+    nurbs: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
+) -> Option<[f64; 2]> {
+    usize::try_from(nurbs.degree())
+        .ok()
+        .and_then(|degree| {
+            Some([
+                *nurbs.knots().get(degree)?,
+                *nurbs.knots().get(nurbs.pole_rows().count())?,
+            ])
+        })
+        .filter(|range| range[0] < range[1])
+}
+
+fn support_curve_emission_has_construction(
+    support: &crate::families::zero_entity::records::ZeroEntitySupportOccurrence,
+) -> Option<bool> {
+    if support.model_curve.is_some() {
+        return Some(false);
+    }
+    if support.model_curve_construction.is_some() {
+        return Some(true);
+    }
+    let PcurveGeometry::Nurbs { nurbs } = support.pcurve.as_ref()? else {
+        return None;
+    };
+    nurbs_pcurve_parameter_range(nurbs)?;
+    let poles: Vec<_> = nurbs
+        .control_points()
+        .into_iter()
+        .map(cadmpeg_ir::scalar::FinitePoint2::get)
+        .collect();
+    let isoparametric = poles.first().is_some_and(|first| {
+        poles.iter().all(|pole| pole.u == first.u) || poles.iter().all(|pole| pole.v == first.v)
+    });
+    Some(support.uv_endpoints.is_none() || nurbs.periodic() || !isoparametric)
+}
+
 fn refused_carrier_support_records(
     support: &crate::families::zero_entity::records::ZeroEntitySupportOccurrence,
 ) -> Result<Vec<cadmpeg_ir::ids::Identity>, cadmpeg_core::CodecError> {
-    let Some(PcurveGeometry::Nurbs { nurbs }) = support.pcurve.as_ref() else {
+    let Some(has_construction) = support_curve_emission_has_construction(support) else {
         return Ok(Vec::new());
     };
-    let bounded = usize::try_from(nurbs.degree())
-        .ok()
-        .and_then(|degree| {
-            Some(*nurbs.knots().get(degree)? < *nurbs.knots().get(nurbs.pole_rows().count())?)
-        })
-        .unwrap_or(false);
-    if !bounded {
-        return Ok(Vec::new());
-    }
     let mut records = vec![cadmpeg_ir::ids::Identity::from(
         crate::resource::compose_u32_id(
             &cadmpeg_ir::identity_namespace!("catia", "zero-entity", "support-curve"),
@@ -1071,15 +1182,7 @@ fn refused_carrier_support_records(
             CurveId::mint,
         )?,
     )];
-    let poles: Vec<_> = nurbs
-        .control_points()
-        .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint2::get)
-        .collect();
-    let isoparametric = poles.first().is_some_and(|first| {
-        poles.iter().all(|pole| pole.u == first.u) || poles.iter().all(|pole| pole.v == first.v)
-    });
-    if support.uv_endpoints.is_none() || nurbs.periodic() || !isoparametric {
+    if has_construction {
         records.push(cadmpeg_ir::ids::Identity::from(
             crate::resource::compose_u32_id(
                 &cadmpeg_ir::identity_namespace!(
@@ -1113,8 +1216,8 @@ mod tests {
     use cadmpeg_ir::ids::ProceduralCurveId;
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::BodyKind;
-    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::AnnotationBuilder;
     use std::collections::HashMap;
     use std::num::NonZeroUsize;
@@ -1240,7 +1343,7 @@ mod tests {
         assert_eq!(
             ir.geometry.edges[edge]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some(expected)
         );
     }
@@ -1544,5 +1647,38 @@ mod tests {
             &definition
         );
         assert_admissible(&mut ir);
+    }
+
+    #[test]
+    fn rangeless_wire_edge_prevents_in_place_reversal_of_shared_curve() {
+        let curve_id = test_curve_id("catia:zero-entity:support-curve#1");
+        let curve = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("curve");
+        let mut ir = CadIr::empty();
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        ));
+        let first = Point3::new(0.0, 0.0, 0.0);
+        let corner = Point3::new(1.0, 0.0, 0.0);
+        let support_runs = vec![face_support_run(
+            vec![8, 9],
+            vec![outer_loop(8, &[4, 5], &[true, false], [first, corner])],
+            vec![
+                support_with_parameters(4, 20, [first, corner], None),
+                support_with_parameters(5, 30, [first, corner], Some([0.0, 1.0])),
+            ],
+        )];
+        let support_curve_ids = HashMap::from([(4, curve_id.clone()), (5, curve_id.clone())]);
+        let counts = transfer_wires(&mut ir, &support_runs, &support_curve_ids, None);
+        assert_eq!(counts.edges, 2);
+        assert_eq!(ir.geometry.edges[0].curve(), Some(&curve_id));
+        assert_ne!(ir.geometry.edges[1].curve(), Some(&curve_id));
     }
 }

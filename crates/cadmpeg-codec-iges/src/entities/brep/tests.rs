@@ -283,11 +283,7 @@ fn decode_preserves_a_face_with_no_explicit_outer_loop() {
             .unwrap_or_default(),
         cadmpeg_ir::topology::LoopBoundaryRole::Unspecified
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
 }
 
 #[test]
@@ -300,13 +296,12 @@ fn decode_rejects_closed_shell_with_inconsistent_radial_sense() {
         .bodies
         .iter()
         .all(|body| body.id.as_str() != "iges:model:body#D55"));
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains(
-            "IGES entity type 186 form 0 geometry was not projected: closed shell does not use every edge exactly twice with opposite senses",
-        )
-    }));
+    assert!(crate::test_support::mentions(
+        result.report(),
+        "IGES entity type 186 form 0 geometry was not projected: closed shell does not use every edge exactly twice with opposite senses",
+    ));
     assert_eq!(
-        result.ir().native.namespace_any("iges").unwrap().arenas()["entities"].len(),
+        crate::test_support::iges_arena(&result, "entities").len(),
         28
     );
 }
@@ -341,21 +336,13 @@ fn decode_applies_manifold_solid_placement_at_body_scope_once() {
         .collect::<Vec<_>>();
     assert!(points.contains(&cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)));
     assert!(points.contains(&cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0)));
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
 }
 
 #[test]
 fn two_solids_on_the_same_edge_curves_both_decode() {
     let result = decode(two_solids_of_one_shell_file());
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
     for solid in ["D55", "D57"] {
         let prefix = format!("iges:model:edge#{solid}:");
         let edges = result.ir().geometry.edges.iter();
@@ -493,11 +480,7 @@ fn decode_resolves_a_pcurve_shared_by_many_edge_uses_like_a_single_reference() {
             .collect::<Vec<_>>()
     };
     let single = decode(1);
-    assert!(
-        single.report().losses.is_empty(),
-        "{:#?}",
-        single.report().losses
-    );
+    crate::test_support::assert_lossless(&single);
     let expected = use_pcurves(&single);
     assert_eq!(expected.len(), 1);
     assert!(matches!(
@@ -507,11 +490,7 @@ fn decode_resolves_a_pcurve_shared_by_many_edge_uses_like_a_single_reference() {
 
     let uses = 16;
     let shared = decode(uses);
-    assert!(
-        shared.report().losses.is_empty(),
-        "{:#?}",
-        shared.report().losses
-    );
+    crate::test_support::assert_lossless(&shared);
     assert!(shared
         .ir()
         .geometry
@@ -1000,11 +979,7 @@ fn type186_parallel_bodies_match_serial_and_refuse_deterministically() {
     let bytes = owned_test_file(&entities);
     let result = decode(bytes.clone());
     assert_eq!(result.ir().geometry.bodies.len(), 2);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
 
     let mut options = DecodeOptions::default();
     options.policy.limits.max_entities = 175;
@@ -1094,4 +1069,412 @@ fn type508_reversed_edge_use_admits_pcurve_in_edge_curve_direction_and_refuses_f
     assert!(forward_bad.report().losses.iter().any(|loss| {
         crate::test_support::reports(loss, crate::loss::IgesLossCode::GeometryNotProjected)
     }));
+}
+
+#[test]
+fn explicit_loop_keeps_pcurve_with_zero_use_flag_and_charges_noncanonical() {
+    let build =
+        |pcurve_status: &'static str, pcurve_params: &'static str| {
+            owned_test_file(&[
+            OwnedTestEntity::new(110, 0, "E1", "00010000", "110,0,0,0,2,0,0;"),
+            OwnedTestEntity::new(110, 0, "E2", "00010000", "110,2,0,0,0,2,0;"),
+            OwnedTestEntity::new(110, 0, "E3", "00010000", "110,0,2,0,0,0,0;"),
+            OwnedTestEntity::new(126, 0, "PC1", pcurve_status, pcurve_params),
+            OwnedTestEntity::new(502, 1, "V", "00010001", "502,3,0,0,0,2,0,0,0,2,0;"),
+            OwnedTestEntity::new(504, 1, "E", "00010001", "504,3,1,9,1,9,2,3,9,2,9,3,5,9,3,9,1;"),
+            OwnedTestEntity::new(
+                128,
+                0,
+                "SURF",
+                "00010000",
+                "128,1,1,1,1,0,0,1,0,0,0,0,2,2,0,0,2,2,1,1,1,1,0,0,0,2,0,0,0,2,0,2,2,0,0,2,0,2;",
+            ),
+            OwnedTestEntity::new(110, 0, "PC2", "00010500", "110,2,0,0,0,2,0;"),
+            OwnedTestEntity::new(110, 0, "PC3", "00010500", "110,0,2,0,0,0,0;"),
+            OwnedTestEntity::new(
+                508,
+                1,
+                "LOOP",
+                "00010000",
+                "508,3,0,11,1,1,1,0,7,0,11,2,1,1,0,15,0,11,3,1,1,0,17;",
+            ),
+            OwnedTestEntity::new(510, 1, "FACE", "00010000", "510,13,1,1,19;"),
+            OwnedTestEntity::new(514, 2, "SHELL", "00000000", "514,1,21,1;"),
+        ])
+        };
+
+    let missing_flag = decode(build(
+        "00010000",
+        "126,1,1,0,0,1,0,0,0,1,1,1,1,0,0,0,2,0,0,0,1;",
+    ));
+    assert_eq!(
+        missing_flag.ir().geometry.faces.len(),
+        1,
+        "losses={:#?}",
+        missing_flag.report().losses
+    );
+    assert!(
+        code_count(
+            missing_flag.report(),
+            IgesLossCode::DirectoryMetadataNoncanonical
+        ) > 0,
+        "losses={:#?}",
+        missing_flag.report().losses
+    );
+
+    let out_of_range = decode(build(
+        "00010500",
+        "126,2,2,0,0,1,0,0,0,0,1,1,1,1,1,1,0,0,0,1,5,0,2,0,0,0,1;",
+    ));
+    assert!(
+        code_count(
+            out_of_range.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ) > 0,
+        "losses={:#?}",
+        out_of_range.report().losses
+    );
+}
+
+#[test]
+fn explicit_solid_with_missing_edge_curve_keeps_readable_faces() {
+    let result = decode(with_parameters(
+        explicit_tetrahedron_solid_file(),
+        "504,6,21,33,1",
+        "504,6,99,33,1",
+    ));
+    assert!(
+        !result.ir().geometry.faces.is_empty(),
+        "expected readable faces to remain, losses={:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn discarded_face_rolls_back_vertex_gaps_and_pcurve_domain_loss() {
+    // Two-face open shell sharing vertex 1 (0,0,0):
+    // - F1 (dropped) uses E1 with gap 1.5 > edge reach 1.0 on V1, an out-of-domain
+    //   pcurve on E1, and E3 referencing a missing curve D99.
+    // - F2 (kept) uses clean edges E4, E5, E6 between V1, V2, V3.
+    let result = decode(owned_test_file(&[
+        // D1: Vertex list V1(0,0,0), V2(1,0,0), V3(0,1,0), V4(2,0,0), V5(2,1,0)
+        OwnedTestEntity::new(
+            502,
+            1,
+            "V",
+            "00010001",
+            "502,5,0,0,0,1,0,0,0,1,0,2,0,0,2,1,0;",
+        ),
+        // D3: E1 curve for V1->V2 (start shifted by 1.5 along -X -> gap 1.5 > reach 1.0)
+        OwnedTestEntity::new(110, 0, "E1", "00010000", "110,-1.5,0,0,1,0,0;"),
+        // D5: E2 curve for V2->V3
+        OwnedTestEntity::new(110, 0, "E2", "00010000", "110,1,0,0,0,1,0;"),
+        // D7: Clean E4 curve V1->V4
+        OwnedTestEntity::new(110, 0, "E4", "00010000", "110,0,0,0,2,0,0;"),
+        // D9: Clean E5 curve V4->V5
+        OwnedTestEntity::new(110, 0, "E5", "00010000", "110,2,0,0,2,1,0;"),
+        // D11: Clean E6 curve V5->V1
+        OwnedTestEntity::new(110, 0, "E6", "00010000", "110,2,1,0,0,0,0;"),
+        // D13: Edge list (1:E1 V1->V2, 2:E2 V2->V3, 3:missing D99 V3->V1, 4:E4 V1->V4, 5:E5 V4->V5, 6:E6 V5->V1)
+        OwnedTestEntity::new(
+            504,
+            1,
+            "E",
+            "00010001",
+            "504,6,3,1,1,1,2,5,1,2,1,3,99,1,3,1,1,7,1,1,1,4,9,1,4,1,5,11,1,5,1,1;",
+        ),
+        // D15: Planar NURBS surface [0,2]x[0,2] -> (u, v, 0)
+        OwnedTestEntity::new(
+            128,
+            0,
+            "SURF",
+            "00010000",
+            "128,1,1,1,1,0,0,1,0,0,0,0,2,2,0,0,2,2,1,1,1,1,0,0,0,2,0,0,0,2,0,2,2,0,0,2,0,2;",
+        ),
+        // D17: Out-of-domain pcurve for E1 (extends to u=5, outside [0,2])
+        OwnedTestEntity::new(
+            126,
+            0,
+            "PC1",
+            "00010500",
+            "126,2,2,0,0,1,0,0,0,0,1,1,1,1,1,1,-1.5,0,0,1,5,0,2,0,0,0,1;",
+        ),
+        // D19: Loop L1 (uses E1 with gap+out-of-domain pcurve, E2, then failing E3)
+        OwnedTestEntity::new(
+            508,
+            1,
+            "L1",
+            "00010000",
+            "508,3,0,13,1,1,1,0,17,0,13,2,1,0,0,13,3,1,0;",
+        ),
+        // D21: Loop L2 (clean triangle using V1, V4, V5)
+        OwnedTestEntity::new(
+            508,
+            1,
+            "L2",
+            "00010000",
+            "508,3,0,13,4,1,0,0,13,5,1,0,0,13,6,1,0;",
+        ),
+        // D23: Face F1 (dropped)
+        OwnedTestEntity::new(510, 1, "F1", "00010000", "510,15,1,1,19;"),
+        // D25: Face F2 (kept)
+        OwnedTestEntity::new(510, 1, "F2", "00010000", "510,15,1,1,21;"),
+        // D27: Open shell (Form 2)
+        OwnedTestEntity::new(514, 2, "SHELL", "00000000", "514,2,23,1,25,1;"),
+    ]));
+    assert_eq!(
+        result.ir().geometry.faces.len(),
+        1,
+        "clean face must survive discarded face's edge gap, losses={:#?}",
+        result.report().losses
+    );
+    assert!(
+        vertex_tolerances(result.ir()).is_empty(),
+        "discarded face gap must be rolled back"
+    );
+    assert_eq!(
+        code_count(result.report(), IgesLossCode::EdgeVertexDisagrees),
+        0,
+        "losses={:#?}",
+        result.report().losses
+    );
+    assert_eq!(
+        code_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ),
+        0,
+        "discarded face pcurve domain loss must be rolled back, losses={:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn type508_pcurve_uses_source_control_interval_bounds() {
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,15H20260714.000000,0.00001,2000.0,6Hauthor,3Horg,11,0,15H20260714.000000;";
+    let build = |mid_v: &str| {
+        crate::test_support::test_owned::owned_test_file_with_global(
+            &[
+                OwnedTestEntity::new(502, 1, "V", "00010001", "502,3,0,1000,0,1000,1000,0,0,0,0;"),
+                OwnedTestEntity::new(110, 0, "E1", "00010000", "110,0,1000,0,1000,1000,0;"),
+                OwnedTestEntity::new(110, 0, "E2", "00010000", "110,1000,1000,0,0,0,0;"),
+                OwnedTestEntity::new(110, 0, "E3", "00010000", "110,0,0,0,0,1000,0;"),
+                OwnedTestEntity::new(
+                    504,
+                    1,
+                    "E",
+                    "00010001",
+                    "504,3,3,1,1,1,2,5,1,2,1,3,7,1,3,1,1;",
+                ),
+                OwnedTestEntity::new(
+                    128,
+                    0,
+                    "SURF",
+                    "00010000",
+                    "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1000,0,0,0,1000,0,1000,1000,0,0,1,0,1;",
+                ),
+                OwnedTestEntity::new(
+                    126,
+                    0,
+                    "PC1",
+                    "00010500",
+                    format!("126,2,2,0,0,1,0,0,0,0,1,1,1,1,1,1,0,1,0,0.5,{mid_v},0,1,1,0,0,1,0,0,1;"),
+                ),
+                OwnedTestEntity::new(
+                    508,
+                    1,
+                    "L1",
+                    "00010000",
+                    "508,3,0,9,1,1,1,0,13,0,9,2,1,0,0,9,3,1,0;",
+                ),
+                OwnedTestEntity::new(510, 1, "F1", "00010000", "510,11,1,1,15;"),
+                OwnedTestEntity::new(514, 2, "SHELL", "00000000", "514,1,17,1;"),
+            ],
+            global,
+        )
+    };
+    let admitted = decode(build("1.000004"));
+    assert_eq!(
+        code_count(
+            admitted.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ),
+        0,
+        "within source control interval must be admitted, losses={:#?}",
+        admitted.report().losses
+    );
+
+    let rejected = decode(build("1.00002"));
+    assert!(
+        code_count(
+            rejected.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ) > 0,
+        "beyond source control interval must charge loss, losses={:#?}",
+        rejected.report().losses
+    );
+}
+
+#[test]
+fn overflowed_loop_vertex_use_is_not_silently_dropped() {
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,6,1HM,1,1.0,15H20260714.000000,0.00001,2000.0,6Hauthor,3Horg,11,0,15H20260714.000000;";
+    let bytes = crate::test_support::test_owned::owned_test_file_with_global(
+        &[
+            OwnedTestEntity::new(
+                502,
+                1,
+                "V",
+                "00010001",
+                "502,4,0,1,0,1,1,0,0,0,0,1e307,0,0;",
+            ),
+            OwnedTestEntity::new(110, 0, "E1", "00010000", "110,0,1,0,1,1,0;"),
+            OwnedTestEntity::new(110, 0, "E2", "00010000", "110,1,1,0,0,0,0;"),
+            OwnedTestEntity::new(110, 0, "E3", "00010000", "110,0,0,0,0,1,0;"),
+            OwnedTestEntity::new(
+                504,
+                1,
+                "E",
+                "00010001",
+                "504,3,3,1,1,1,2,5,1,2,1,3,7,1,3,1,1;",
+            ),
+            OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
+            OwnedTestEntity::new(
+                508,
+                1,
+                "L1",
+                "00010000",
+                "508,4,0,9,1,1,0,0,9,2,1,0,0,9,3,1,0,1,1,4,0,0;",
+            ),
+            OwnedTestEntity::new(510, 1, "F1", "00010000", "510,11,1,1,13;"),
+            OwnedTestEntity::new(514, 2, "SHELL", "00000000", "514,1,15,1;"),
+        ],
+        global,
+    );
+    let result = decode(bytes);
+    assert!(
+        result.ir().geometry.bodies.is_empty(),
+        "post-scale overflowed Type 502 vertex list must produce no body: bodies={}, losses={:#?}",
+        result.ir().geometry.bodies.len(),
+        result.report().losses
+    );
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
+                && loss.message.starts_with("part entity \"D1\" ")
+        }),
+        "expected geometry.not-projected for D1 vertex list, got {:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn loop_vertex_use_with_non_finite_point_reports_loss() {
+    use super::{
+        stage_brep_body, BodyDefinition, BodyKind, BodyPcurveIndexes, BrepEdgesLookup,
+        BrepPcurveLookup, BrepSharedContext, EdgesByCurve, FaceDefinition, FaceLoopPointers,
+        LoopUse, ShellDefinition,
+    };
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use std::collections::BTreeMap;
+
+    let mut ir = CadIr::empty();
+    let surface_id = crate::ids::surface(&crate::ids::Stem::directory(1_u32));
+    let plane = PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+    ));
+    let surface_positions = BTreeMap::from([(surface_id.as_str().to_owned(), 0)]);
+    let curve_positions = BTreeMap::new();
+    let vertex_lists = BTreeMap::from([(3, vec![Point3::new(f64::INFINITY, 0.0, 0.0)])]);
+    let edge_lists = BTreeMap::new();
+    let loops = BTreeMap::from([(
+        5,
+        vec![LoopUse::Vertex {
+            vertex_list: 3,
+            vertex_index: 0,
+            pcurves: Vec::new(),
+        }],
+    )]);
+    let faces = BTreeMap::from([(
+        7,
+        FaceDefinition {
+            surface: 1,
+            loops: FaceLoopPointers::Unclassified {
+                first: 5,
+                rest: Vec::new(),
+            },
+        },
+    )]);
+    let shell_definitions = BTreeMap::from([(
+        9,
+        ShellDefinition {
+            form: 2,
+            faces: vec![(7, Sense::Forward)],
+        },
+    )]);
+    let entry = crate::test_support::directory_target(9, 514);
+    let definition = BodyDefinition {
+        entry: &entry,
+        kind: BodyKind::Sheet,
+        shells: vec![(9, Sense::Forward)],
+        closed: false,
+        transform: None,
+    };
+    let entries = crate::directory::SeqIndex::default();
+    let records = BTreeMap::new();
+    let shared = BrepSharedContext {
+        ir: &ir,
+        surface_positions: &surface_positions,
+        curve_positions: &curve_positions,
+        shell_definitions: &shell_definitions,
+        faces: &faces,
+        loops: &loops,
+        vertex_lists: &vertex_lists,
+        edge_lists: &edge_lists,
+        entries: &entries,
+        records: &records,
+        precision: crate::global::RealPrecision {
+            single_significance: 6,
+            double_significance: 15,
+        },
+        factor: 1.0,
+        tolerance: 1.0e-6,
+        _marker: std::marker::PhantomData,
+    };
+    let mut edges_by_curve = EdgesByCurve::default();
+    let mut pcurve_indexes = BodyPcurveIndexes {
+        model: None,
+        composite: None,
+    };
+    let mut edges_lookup = BrepEdgesLookup::Owned(&mut edges_by_curve);
+    let mut pcurve_lookup = BrepPcurveLookup::Owned(&mut pcurve_indexes);
+    let staged = crate::test_support::with_service_context(&[], |ctx| {
+        stage_brep_body(
+            &definition,
+            &shared,
+            &mut edges_lookup,
+            &mut pcurve_lookup,
+            ctx,
+        )
+    })
+    .expect("stage_brep_body");
+    assert!(
+        staged.candidate.is_none(),
+        "non-finite loop vertex use must invalidate the body instead of continuing"
+    );
+    assert!(
+        staged
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("non-finite coordinate")),
+        "expected non-finite coordinate loss, got {:#?}",
+        staged.losses
+    );
 }

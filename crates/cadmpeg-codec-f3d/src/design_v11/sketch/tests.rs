@@ -26,13 +26,16 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::design::selection::{
+    Anchor, OrderedSelection, PickTarget, Picked, PrincipalEntity,
+};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle};
+use cadmpeg_ir::scalar::{UnitVector2, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector2;
 
+use super::super::parameters::OwnerPlace;
 use super::super::states::{Tail, Tails};
 use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
@@ -55,6 +58,7 @@ mod derivations;
 mod loci;
 mod ownership;
 mod patterns;
+mod poles;
 mod relations;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -298,6 +302,7 @@ fn scope_with<'a>(
         records: Box::leak(Box::new(super::Records::new(
             model,
             Box::leak(Box::new(stated())),
+            Box::leak(Box::default()),
             &mut Vec::new(),
         ))),
         incidence,
@@ -357,6 +362,106 @@ fn one_text_frame_is_a_layout_but_ambiguous_frames_and_driven_content_stay_nativ
     assert!(matches!(&out.entities[4].definition,
         EntityDefinition::Defined { form, solved: None }
         if matches!(form.as_ref(), EntityForm::Native(kind) if kind.as_str() == "f3d:text")));
+}
+
+#[test]
+fn a_text_height_binds_the_one_parameter_of_the_owner_that_the_text_names() {
+    const HEIGHT_OWNER: u32 = 41;
+    let place = |stream: &str, owner_index| OwnerPlace {
+        list: (stream.to_owned(), 20),
+        ordinal: 0,
+        owner_index,
+        evaluated: cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+    };
+    let other = STREAM.replace("Design1", "Design2");
+    let read = |stated: &[Parameter], places: &[(&str, OwnerPlace)], keys: &[&str]| {
+        let mut model = model();
+        let SketchGeometry::Text(stored) = &mut model.entities[4].geometry else {
+            panic!("unexpected branch")
+        };
+        stored.id = format!("{STREAM}:sketch-text#20");
+        let SketchTextLayout::TextexTag {
+            first_reference, ..
+        } = &mut stored.layout
+        else {
+            panic!("unexpected branch")
+        };
+        *first_reference = Some(HEIGHT_OWNER);
+        let parameters = in_scope_of(stated, keys);
+        let parameters = parameters.iter().collect::<Vec<_>>();
+        let places = places
+            .iter()
+            .map(|(key, place)| (format!("{STREAM}:design-parameter#{key}"), place.clone()))
+            .collect();
+        let records = super::Records::new(&model, stated, &places, &mut Vec::new());
+        let unordered = BTreeSet::new();
+        let mut scope = scope(&model, &unordered, &parameters);
+        scope.records = &records;
+        let mut out = super::Sketches::default();
+        let mut losses = Vec::new();
+        super::project(
+            &scope,
+            &mut [unresolved_sketch(OWNER)],
+            &mut out,
+            &mut losses,
+        )
+        .unwrap();
+        let text = out.entities.iter().find(|e| e.id == eid("text")).unwrap();
+        let EntityDefinition::Defined { form, .. } = &text.definition else {
+            panic!("text")
+        };
+        let refused = names(
+            &losses,
+            F3dLossCode::DesignSketchEntityNative,
+            &entity("text"),
+        );
+        match form.as_ref() {
+            EntityForm::Text(label) => {
+                assert!(!refused);
+                label.text.height.clone()
+            }
+            form => {
+                assert!(refused);
+                assert!(matches!(form, EntityForm::Native(_)));
+                None
+            }
+        }
+    };
+    let height = length("height", 10.0);
+    let bound = |owner| [("height", owner)];
+    let own = place(STREAM, HEIGHT_OWNER);
+    assert_eq!(
+        read(
+            std::slice::from_ref(&height),
+            &bound(own.clone()),
+            &["height"]
+        ),
+        Some(Dimension::Parameter(bind("height")))
+    );
+    assert_eq!(
+        read(std::slice::from_ref(&height), &bound(own.clone()), &[]),
+        None
+    );
+    assert_eq!(
+        read(&[length("height", 11.0)], &bound(own.clone()), &["height"]),
+        None
+    );
+    let unitless = super::super::tests::parameter("height", Some(OWNER), "10", "", 10.0);
+    assert_eq!(read(&[unitless], &bound(own.clone()), &["height"]), None);
+    for stranger in [place(STREAM, HEIGHT_OWNER + 1), place(&other, HEIGHT_OWNER)] {
+        assert_eq!(
+            read(std::slice::from_ref(&height), &bound(stranger), &["height"]),
+            None
+        );
+    }
+    assert_eq!(
+        read(
+            &[height, length("twin", 10.0)],
+            &[("height", own.clone()), ("twin", own)],
+            &["height", "twin"]
+        ),
+        None
+    );
 }
 
 #[test]
@@ -922,6 +1027,76 @@ fn the_length_of_a_spatial_line_is_the_distance_of_the_points_at_its_ends() {
     assert!(matches!(
         out.spatial_constraints[0].relation,
         SketchRelation::Length { .. }
+    ));
+}
+
+#[test]
+fn a_spatial_line_along_a_model_axis_is_parallel_to_that_axis() {
+    let (mut model, incidence) = spatial_length(None);
+    let line = SpatialSketchEntityId::mint("f3d:model:spatial-sketch-entity#20:line").unwrap();
+    let length = model.spatial_constraints.pop().unwrap();
+    let slope = std::f64::consts::FRAC_1_SQRT_2;
+    model.spatial_constraints = [
+        ("x", [1.0, 0.0, 0.0]),
+        ("y", [0.0, -1.0, 0.0]),
+        ("z", [0.0, 0.0, 1.0]),
+        ("x-back", [-1.0, 0.0, 0.0]),
+        ("y-back", [0.0, 1.0, 0.0]),
+        ("z-back", [0.0, 0.0, -1.0]),
+        ("slope", [0.0, slope, slope]),
+    ]
+    .into_iter()
+    .map(|(key, [x, y, z])| SpatialSketchConstraint {
+        id: SketchConstraintId::mint(constraint(key)).unwrap(),
+        definition: SpatialSketchConstraintDefinition::ParallelToDirection {
+            entity: line.clone(),
+            direction: UnitVector3::new(Vector3::new(x, y, z)).unwrap(),
+        },
+        ..length.clone()
+    })
+    .collect();
+    let (out, losses) = restated(&model, &incidence);
+    let along = |entity| SketchRelation::Parallel {
+        a: Operand::Entity(line.clone()),
+        b: Operand::Model(Box::new(OrderedSelection::one(
+            Anchor::Input,
+            Picked::new(PickTarget::Principal {
+                entity,
+                container: None,
+            }),
+        ))),
+    };
+    let relations = out
+        .spatial_constraints
+        .iter()
+        .map(|constraint| &constraint.relation)
+        .collect::<Vec<_>>();
+    let [axes @ .., native] = relations.as_slice() else {
+        panic!("no relations");
+    };
+    let expected = [
+        PrincipalEntity::XAxis,
+        PrincipalEntity::YAxis,
+        PrincipalEntity::ZAxis,
+        PrincipalEntity::XAxis,
+        PrincipalEntity::YAxis,
+        PrincipalEntity::ZAxis,
+    ]
+    .map(along);
+    assert_eq!(axes, expected.iter().collect::<Vec<_>>());
+    assert!(matches!(native, SketchRelation::Native { .. }));
+    let of = |code: F3dLossCode| {
+        losses
+            .iter()
+            .filter(|loss| loss.code == code.kind())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(of(F3dLossCode::SketchSpatialAxisAssumed).len(), 1);
+    assert_eq!(of(F3dLossCode::DesignSketchRelationNative).len(), 1);
+    assert!(names(
+        &losses,
+        F3dLossCode::DesignSketchRelationNative,
+        &constraint("slope")
     ));
 }
 

@@ -45,8 +45,9 @@ const EPS_COAXIAL_CIRCLE: f64 = 1.0e-12;
 const EPS_CONIC_INTERSECTION: f64 = 1.0e-12;
 
 #[test]
-fn zero_orientation_arc_runs_clockwise_from_first_endpoint() {
+fn zero_orientation_arc_runs_counterclockwise_from_first_endpoint() {
     let segment = crate::feature::definitions::FeatureSegment {
+        construction: false,
         kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
         directions: [None; 3],
         center_id: Some(3),
@@ -73,8 +74,8 @@ fn zero_orientation_arc_runs_clockwise_from_first_endpoint() {
         Length::from(radius),
         Length::new(2.0).expect("finite length fixture")
     );
-    assert!((start_angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
-    assert!((end_angle.get() - 3.0 * std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    assert!((start_angle.get() + std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    assert!((end_angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
 }
 
 #[test]
@@ -166,9 +167,9 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
         variables: None,
         segments: Some(crate::feature::definitions::FeatureSegmentTable {
             declared_count: 1,
-            has_elided_prototype: false,
             entity_ref: None,
             rows: (vec![crate::feature::definitions::FeatureOpaqueSegment {
+                construction: false,
                 kind: 25,
                 directions: [None; 3],
                 point_ids: [Some(1), Some(2)],
@@ -509,9 +510,9 @@ fn full_revolution_uses_exact_quadratic_circle_poles() {
     let surface = revolved_nurbs_surface(
         &directrix,
         &RevolutionAxis {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("finite point fixture"),
-            direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
+            direction: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
                 .expect("valid direction fixture"),
         },
         &"revolution directrix fixture",
@@ -554,8 +555,8 @@ fn revolved_spline_profile_preserves_intrinsic_surface_domain_and_boundary_sense
     )
     .expect("valid section frame");
     let axis = RevolutionAxis {
-        origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-        direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+        origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        direction: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
     };
     let spline = SectionGeometry::Nurbs {
         curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(

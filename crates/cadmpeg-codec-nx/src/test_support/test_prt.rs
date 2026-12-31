@@ -59,10 +59,7 @@ pub(crate) fn boolean_target_body_lineage_prt() -> Vec<u8> {
 }
 
 pub(crate) fn single_part_prt() -> Vec<u8> {
-    let mut file =
-        prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream()))]);
-    file[9..12].copy_from_slice(&[0x11, 0x22, 0x33]);
-    file
+    prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream()))])
 }
 
 pub(crate) fn ug_part_prt(payload: Vec<u8>) -> Vec<u8> {
@@ -78,7 +75,7 @@ pub(crate) fn prt_with_named_payloads(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut file = Vec::new();
     file.extend_from_slice(MAGIC);
     file.push(0x06);
-    file.extend_from_slice(&[0; 3 + 4 + 1 + 6 + 2]);
+    file.extend_from_slice(&[0; 8 + 8]);
     file.extend_from_slice(b"HEADER");
     file.extend_from_slice(
         &u32::try_from(entries.len())
@@ -94,8 +91,12 @@ pub(crate) fn prt_with_named_payloads(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
         spans.push(file.len());
         file.extend_from_slice(&[0; 16]);
     }
-    for ((_, payload), span) in entries.iter().zip(spans) {
+    for ((name, payload), span) in entries.iter().zip(spans) {
         let offset = file.len();
+        if *name == "/Root/UG_PART/UG_PART" {
+            file[0x09..0x11]
+                .copy_from_slice(&(cadmpeg_core::decode::u64_from_index(offset)).to_le_bytes());
+        }
         file.extend_from_slice(payload);
         file[span..span + 8]
             .copy_from_slice(&(cadmpeg_core::decode::u64_from_index(offset)).to_le_bytes());
@@ -103,19 +104,22 @@ pub(crate) fn prt_with_named_payloads(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
             .copy_from_slice(&(cadmpeg_core::decode::u64_from_index(payload.len())).to_le_bytes());
     }
     let footer_offset = cadmpeg_core::decode::u64_from_index(file.len());
-    file[0x11..0x17].copy_from_slice(&footer_offset.to_le_bytes()[..6]);
+    file[0x11..0x19].copy_from_slice(&footer_offset.to_le_bytes());
     file.extend_from_slice(b"FOOTER");
     file.extend_from_slice(&0_u32.to_le_bytes());
-    file.extend_from_slice(&[0; 4]);
+    file.extend_from_slice(&EMPTY_FOOTER_CHECKSUM);
     file
 }
 
+/// The checksum of a FOOTER directory without entries.
+const EMPTY_FOOTER_CHECKSUM: [u8; 4] = [0x2a, 0xc5, 0x58, 0x8c];
+
 pub(crate) fn without_footer(mut file: Vec<u8>) -> Vec<u8> {
     let mut footer_offset = [0; 8];
-    footer_offset[..6].copy_from_slice(&file[0x11..0x17]);
+    footer_offset.copy_from_slice(&file[0x11..0x19]);
     let footer_offset = usize::try_from(u64::from_le_bytes(footer_offset)).expect("fixture offset");
     file.truncate(footer_offset);
-    file[0x11..0x17].copy_from_slice(&[0xff; 6]);
+    file[0x11..0x19].copy_from_slice(&[0xff; 8]);
     file
 }
 

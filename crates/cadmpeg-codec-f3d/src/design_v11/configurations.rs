@@ -7,6 +7,8 @@
 //! states no overrides. Every other row states the expression of each
 //! parameter its cells set, with the value the cell caches typed as the
 //! parameter's value, and the suppression of each feature its cells toggle.
+//! [`occurrences`] adds the suppression of the occurrences those features
+//! place.
 //! Its `Part Number` and `Description` property cells are the part number and
 //! the description of the scope's definition (§5.11, Identity carriers); an
 //! empty part-number cell is the configuration's name. The scope's definition
@@ -28,16 +30,15 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::codec::write::{edit_dropped, value_unwritable};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::configuration::{
-    DefinitionOverride, DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
-    PartNumber,
+    nearest_expression, nearest_parameter, DefinitionOverride, DesignConfiguration,
+    FeatureStateOverride, Overrides, ParameterOverride, PartNumber,
 };
 use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::program::ParameterProgram;
-use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::ProductDefinition;
@@ -58,6 +59,7 @@ use crate::design::parameters::Parameter;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::document_prefix;
 
+pub(super) mod occurrences;
 pub(crate) mod rebase;
 #[cfg(test)]
 mod tests;
@@ -117,12 +119,10 @@ pub(crate) fn rows(
             })
             .map(|rule| rule.id())
             .collect::<Vec<_>>();
-        if !unbound_rules.is_empty() {
-            losses.push(F3dLossCode::ConfigurationRuleUnbound.note_records(
-                &unbound_rules.iter().map(String::as_str).collect(),
-                "nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target.",
-            ));
-        }
+        losses.extend(F3dLossCode::ConfigurationRuleUnbound.note_records_if_any(
+            &unbound_rules.iter().map(String::as_str).collect(),
+            "nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target.",
+        ));
         all.extend(rows);
     }
     Ok(all)
@@ -185,13 +185,17 @@ pub(crate) fn project(
         .iter()
         .map(|definition| (&definition.id, definition))
         .collect::<BTreeMap<_, _>>();
+    let mut lookups = HashMap::<&ProductDefinitionId, ScopeLookup<'_>>::new();
     for (row, scope) in placed {
         if !out.active.contains_key(scope) {
             inactive.push(row.id.as_str());
             continue;
         }
+        let lookup = lookups
+            .entry(scope)
+            .or_insert_with(|| ScopeLookup::new(scope, parameters));
         let base = definitions.get(scope).copied();
-        let overrides = projected(row, scope, features, parameters, base, &mut omitted);
+        let overrides = projected(row, scope, features, lookup, base, &mut omitted);
         out.records.push(DesignConfiguration {
             name: row.name.clone().and_then(NonBlankString::new),
             position: Some(row.ordinal),
@@ -256,7 +260,7 @@ fn projected(
     row: &Configuration,
     scope: &ProductDefinitionId,
     features: &BTreeSet<&str>,
-    parameters: &[DesignParameter],
+    lookup: &ScopeLookup<'_>,
     base: Option<&ProductDefinition>,
     omitted: &mut Omitted,
 ) -> Overrides {
@@ -266,9 +270,8 @@ fn projected(
     } else {
         overrides(
             row,
-            scope,
             features,
-            parameters,
+            lookup,
             &mut omitted.unstated,
             &mut omitted.uncached,
         )
@@ -330,20 +333,31 @@ fn identity(overrides: &mut Overrides, scope: &ProductDefinitionId, key: &str, t
     true
 }
 
+struct ScopeLookup<'a> {
+    scoped: HashMap<&'a ParameterId, &'a DesignParameter>,
+    vocabulary: Vocabulary<'a>,
+}
+
+impl<'a> ScopeLookup<'a> {
+    fn new(scope: &ProductDefinitionId, parameters: &'a [DesignParameter]) -> Self {
+        let scoped = parameters
+            .iter()
+            .filter(|parameter| &parameter.scope == scope)
+            .map(|parameter| (&parameter.id, parameter))
+            .collect::<HashMap<_, _>>();
+        let vocabulary = Vocabulary::new(scoped.values().copied());
+        Self { scoped, vocabulary }
+    }
+}
+
 fn overrides(
     row: &Configuration,
-    scope: &ProductDefinitionId,
     features: &BTreeSet<&str>,
-    parameters: &[DesignParameter],
+    lookup: &ScopeLookup<'_>,
     unstated: &mut Vec<String>,
     uncached: &mut Vec<String>,
 ) -> Overrides {
-    let scoped = parameters
-        .iter()
-        .filter(|parameter| &parameter.scope == scope)
-        .map(|parameter| (&parameter.id, parameter))
-        .collect::<HashMap<_, _>>();
-    let vocabulary = Vocabulary::new(scoped.values().copied());
+    let ScopeLookup { scoped, vocabulary } = lookup;
     let mut overrides = Overrides::default();
     for (id, cell) in &row.parameters {
         let Some(parameter) = scoped.get(id) else {
@@ -414,18 +428,17 @@ struct Charges {
 
 impl Restated {
     pub(crate) fn into_rows(self, losses: &mut Vec<LossNote>) -> RestatedRows {
-        losses.extend(edit_dropped(
-            EntityKind::DesignConfiguration,
+        losses.extend(ListedExportLoss::EditDropped(EntityKind::DesignConfiguration).note(
             "F3D",
             "drops these configuration edits, which a row of the configuration table cannot state",
             self.charges.unstated,
         ));
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "writes these parameter cells with the cached value each names: the writer cannot evaluate the cell's expression in the configuration of its row",
             self.charges.uncached,
         ));
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "writes these parameter cells with the value of their expression in the configuration of their row in place of the value the configuration states, which that expression does not give there: a cell caches the value of its expression (f3d.md §1.2)",
             self.charges.stale,
@@ -446,6 +459,8 @@ struct Scoped<'a> {
     records: &'a BTreeMap<&'a ConfigurationId, &'a DesignConfiguration>,
     stored: &'a BTreeMap<&'a ConfigurationId, &'a Configuration>,
     definitions: &'a [ProductDefinition],
+    /// The occurrences that the features place.
+    placements: &'a occurrences::Placements<'a>,
     tolerances: &'a Tolerances,
 }
 
@@ -542,6 +557,7 @@ pub(crate) fn restate(
         .iter()
         .map(|configuration| (&configuration.id, configuration))
         .collect::<BTreeMap<_, _>>();
+    let placements = occurrences::Placements::new(&design.features, &target.model.occurrences);
     let input = |scope| Scoped {
         scope,
         features: &features,
@@ -554,6 +570,7 @@ pub(crate) fn restate(
         records: &records,
         stored: &stored,
         definitions,
+        placements: &placements,
         tolerances,
     };
     let mut out = Restated {
@@ -571,6 +588,7 @@ pub(crate) fn restate(
             && active.contains(&row.id)
             && !present.contains(&row.id)
     });
+    let mut lookups = HashMap::new();
     let mut held = BTreeSet::new();
     let mut positions = BTreeMap::new();
     for row in rows.iter().chain(retained) {
@@ -598,10 +616,14 @@ pub(crate) fn restate(
             if let Some(position) = record.position {
                 positions.insert(&record.id, position);
             }
+            let lookup = lookups
+                .entry(&record.scope)
+                .or_insert_with(|| ScopeLookup::new(&record.scope, &design.parameters));
             overlay(
                 &mut restated,
                 record,
                 &input(&record.scope),
+                lookup,
                 &mut out.charges,
                 &mut out.rows.stated,
             );
@@ -625,9 +647,12 @@ pub(crate) fn restate(
             ));
             continue;
         }
+        let lookup = lookups
+            .entry(&record.scope)
+            .or_insert_with(|| ScopeLookup::new(&record.scope, &design.parameters));
         if stored
             .get(&record.id)
-            .is_some_and(|row| states_row(record, row, &input(&record.scope)))
+            .is_some_and(|row| states_row(record, row, &input(&record.scope), lookup))
         {
             continue;
         }
@@ -649,6 +674,7 @@ pub(crate) fn restate(
             &mut row,
             record,
             &input(&record.scope),
+            lookup,
             &mut out.charges,
             &mut out.rows.stated,
         );
@@ -684,7 +710,14 @@ pub(crate) fn restate(
     out
 }
 
-fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<'_>) -> bool {
+fn states_row(
+    record: &DesignConfiguration,
+    row: &Configuration,
+    input: &Scoped<'_>,
+    lookup: &ScopeLookup<'_>,
+) -> bool {
+    let mut cells = record.overrides.clone();
+    cells.occurrences.clear();
     record.parent.is_none()
         && record.comment.is_none()
         && record.materials.is_empty()
@@ -694,10 +727,11 @@ fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<
             row,
             input.scope,
             input.features,
-            input.parameters,
+            lookup,
             None,
             &mut Omitted::default(),
-        ) == record.overrides
+        ) == cells
+        && input.placements.follow(&record.overrides)
 }
 
 pub(crate) fn chain<'a>(
@@ -718,36 +752,29 @@ pub(crate) fn chain<'a>(
 /// (cadir-v11.md §5.11, Resolution).
 fn resolved(chain: &[&DesignConfiguration]) -> Overrides {
     let mut out = Overrides::default();
+    let levels = chain.iter().map(|link| &link.overrides);
+    let parameters = levels.clone().map(|level| &level.parameters);
+    for id in parameters.clone().flat_map(BTreeMap::keys) {
+        if let Some(own) = nearest_parameter(parameters.clone(), id) {
+            let resolved = ParameterOverride {
+                expression: nearest_expression(parameters.clone(), id).cloned(),
+                ..own.clone()
+            };
+            out.parameters.insert(id.clone(), resolved);
+        }
+    }
+    for id in levels.clone().flat_map(|level| level.features.keys()) {
+        let states = Overrides::feature_states(levels.clone(), id);
+        let resolved = FeatureStateOverride {
+            suppressed: states.clone().find_map(|state| state.suppressed),
+            definition: states.clone().find_map(|state| state.definition.clone()),
+            ..FeatureStateOverride::new()
+        };
+        out.features.insert(id.clone(), resolved);
+    }
     for link in chain.iter().rev() {
         let stated = &link.overrides;
-        for (id, state) in &stated.parameters {
-            let expression = state.expression.clone().or_else(|| {
-                let inherited = out.parameters.get(id)?;
-                inherited.expression.clone()
-            });
-            let value = state.value.clone();
-            out.parameters.insert(
-                id.clone(),
-                ParameterOverride {
-                    expression,
-                    value,
-                    ..ParameterOverride::new()
-                },
-            );
-        }
         out.occurrences.extend(stated.occurrences.clone());
-        for (id, state) in &stated.features {
-            let held = out
-                .features
-                .entry(id.clone())
-                .or_insert(FeatureStateOverride::new());
-            if state.suppressed.is_some() {
-                held.suppressed = state.suppressed;
-            }
-            if state.definition.is_some() {
-                held.definition.clone_from(&state.definition);
-            }
-        }
         for (id, definition) in &stated.definitions {
             let held = out.definitions.entry(id.clone()).or_default();
             for (field, value) in [
@@ -786,6 +813,7 @@ fn overlay(
     row: &mut Configuration,
     record: &DesignConfiguration,
     input: &Scoped<'_>,
+    lookup: &ScopeLookup<'_>,
     charges: &mut Charges,
     stated_cells: &mut StatedCells,
 ) {
@@ -799,7 +827,7 @@ fn overlay(
         &stored,
         input.scope,
         input.features,
-        input.parameters,
+        lookup,
         None,
         &mut Omitted::default(),
     );
@@ -812,18 +840,20 @@ fn overlay(
     if input.moved.contains(input.scope) {
         row.active = input.active.contains(&record.id);
     }
-    let scoped = input
-        .parameters
-        .iter()
-        .filter(|parameter| &parameter.scope == input.scope)
-        .map(|parameter| (&parameter.id, parameter))
-        .collect::<HashMap<_, _>>();
-    let vocabulary = Vocabulary::new(scoped.values().copied());
+    let ScopeLookup { scoped, vocabulary } = lookup;
     let names = scoped
         .values()
         .filter_map(|parameter| Some((&parameter.id, parameter.name.as_ref()?.as_str())))
         .collect::<HashMap<_, _>>();
-    let evaluations = |overrides| evaluations(overrides, &scoped, input.parameters, input.programs);
+    let evaluations = |overrides| {
+        parameter_values(
+            overrides,
+            scoped,
+            input.parameters,
+            input.programs,
+            ParameterValueSource::EvaluatedOnly,
+        )
+    };
     let evaluated = evaluations(&resolved);
     let before = evaluations(&projected);
     for (id, stated) in &resolved.parameters {
@@ -1034,9 +1064,9 @@ fn overlay(
             "a row has no cell for a material".to_owned(),
         ),
         (
-            !resolved.occurrences.is_empty(),
+            !input.placements.follow(&resolved),
             "overrides.occurrences",
-            "a row has no cell for an occurrence".to_owned(),
+            "a row has no cell for an occurrence, and the stated values do not follow from its feature cells".to_owned(),
         ),
     ] {
         if stated {
@@ -1045,29 +1075,23 @@ fn overlay(
     }
 }
 
-/// The value of the expression of each parameter of `scoped` that has one in
-/// a configuration that resolves `overrides` (cadir-v11.md §5.11,
-/// Resolution): its override's expression, else its own. Each reference
-/// takes the value of the referenced parameter's expression, else the
-/// parameter's cache in the configuration.
-fn evaluations<'a>(
-    overrides: &'a Overrides,
-    scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,
-    parameters: &'a [DesignParameter],
-    programs: &'a [ParameterProgram],
-) -> HashMap<&'a ParameterId, ParameterValue> {
-    let [evaluated, _] = evaluated_and_held(overrides, scoped, parameters, programs);
-    evaluated
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ParameterValueSource {
+    EvaluatedOnly,
+    EvaluatedOrCached,
 }
 
-/// [`evaluations`], and the value of each parameter of `scoped` that has one:
-/// its expression's, else its cache in the configuration.
-fn evaluated_and_held<'a>(
+/// The value of each parameter of `scoped` under `overrides` (cadir-v11.md
+/// §5.11, Resolution): its expression's value (evaluated with referenced
+/// expression values or configuration caches), or with
+/// [`ParameterValueSource::EvaluatedOrCached`] falling back to its cache.
+pub(super) fn parameter_values<'a>(
     overrides: &'a Overrides,
     scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,
     parameters: &'a [DesignParameter],
     programs: &'a [ParameterProgram],
-) -> [HashMap<&'a ParameterId, ParameterValue>; 2] {
+    source: ParameterValueSource,
+) -> HashMap<&'a ParameterId, ParameterValue> {
     let caches = overrides.parameter_caches(parameters, programs);
     let parameters: Vec<_> = scoped.values().copied().collect();
     let formulas = Formulas::new(parameters.iter().copied(), |parameter, _| {
@@ -1083,14 +1107,21 @@ fn evaluated_and_held<'a>(
     let mut found = HashMap::new();
     let held = formulas.settle(|place, evaluated| {
         let id = &parameters[place].id;
-        if let Some(value) = &evaluated {
-            found.insert(id, value.clone());
+        if source == ParameterValueSource::EvaluatedOnly {
+            if let Some(value) = &evaluated {
+                found.insert(id, value.clone());
+            }
         }
         evaluated.or_else(|| caches.get(id).copied().cloned())
     });
-    let held = parameters.iter().zip(held);
-    let held = held.filter_map(|(parameter, value)| Some((&parameter.id, value?)));
-    [found, held.collect()]
+    if source == ParameterValueSource::EvaluatedOnly {
+        return found;
+    }
+    parameters
+        .iter()
+        .zip(held)
+        .filter_map(|(parameter, value)| Some((&parameter.id, value?)))
+        .collect()
 }
 
 pub(crate) fn agree(left: &CellValue, right: &CellValue, tolerances: &Tolerances) -> bool {
@@ -1241,13 +1272,9 @@ pub(crate) fn spelled(
     expression: &Expression,
     names: &HashMap<&ParameterId, &str>,
 ) -> Option<String> {
-    formula::print(expression, &|id| names.get(id).copied(), number)
-}
-
-fn number(value: f64, unit: &Unit) -> Option<String> {
-    match unit.0.as_slice() {
-        [] => Some(format!("{value}")),
-        [factor] if factor.power.get() == 1 => Some(format!("{value} {}", factor.symbol.name())),
-        _ => None,
-    }
+    formula::print(
+        expression,
+        &|id| names.get(id).copied(),
+        crate::design::parameters::fusion_literal,
+    )
 }

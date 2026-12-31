@@ -14,14 +14,18 @@
 //!   numbers of a CADIR record.
 //! - `#[derive(New)]` generates the constructor `new`, which takes the fields
 //!   that a record must state and leaves each optional field unstated.
+//! - `#[derive(WireCode)]` generates ordinal/wire-code accessors, `From<Self>`,
+//!   and `TryFrom<Wire>` for data-free enums.
 
 use proc_macro::{Delimiter, LexError, TokenStream, TokenTree};
 
 mod attrs;
 mod identities;
+mod lanes;
 mod new;
 mod structural;
 mod tagged;
+mod wire_code;
 
 /// Derives a `Deserialize` that reads a data-free enum from its variant's
 /// name alone.
@@ -106,6 +110,49 @@ pub fn identities(input: TokenStream) -> TokenStream {
 #[proc_macro_derive(New)]
 pub fn new_record(input: TokenStream) -> TokenStream {
     tokens(new::derive(input))
+}
+
+/// Derives `LaneValue`, `admit`, and `to_raw` for a raw/finite construction
+/// record in `cadmpeg-ir`.
+#[proc_macro_derive(LaneRecord)]
+pub fn lane_record(input: TokenStream) -> TokenStream {
+    tokens(lanes::derive(input))
+}
+
+/// Derives ordinal/wire-code accessors, `From<Self>`, and `TryFrom<Wire>` for a
+/// data-free enum from `#[wire(repr = ..., ...)]`.
+///
+/// ```compile_fail
+/// #[derive(cadmpeg_derive::WireCode)]
+/// enum MissingAttr {
+///     A,
+/// }
+/// ```
+///
+/// ```compile_fail
+/// #[derive(cadmpeg_derive::WireCode)]
+/// #[wire(repr = u8, start = 0)]
+/// enum HoldsData {
+///     A(u8),
+/// }
+/// ```
+///
+/// An implicit variant after a non-integer code is rejected instead of reusing
+/// a stale counter:
+///
+/// ```compile_fail
+/// #[derive(cadmpeg_derive::WireCode)]
+/// #[wire(repr = u8, start = 0x5b, error = "bad code")]
+/// enum StaleCounter {
+///     A,
+///     #[wire(code = b'S')]
+///     Solid,
+///     C,
+/// }
+/// ```
+#[proc_macro_derive(WireCode, attributes(wire))]
+pub fn wire_code(input: TokenStream) -> TokenStream {
+    tokens(wire_code::derive(input))
 }
 
 fn tokens(expanded: Result<String, String>) -> TokenStream {

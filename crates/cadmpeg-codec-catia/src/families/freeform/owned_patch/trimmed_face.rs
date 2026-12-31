@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Nonrectangular loop lifting on source-owned carrier charts.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap};
@@ -14,31 +16,26 @@ use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, TrimmedPcurve};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
+use crate::analytic::charts::CylinderChart;
 use crate::boundary_roles;
 use crate::families::a5a8::records::{
-    a39_guide_and_limits, a5_extended_rolling_curve, a5_owned_rolling_curves,
-    a5_rolling_curve_on_construction_radius,
+    a39_guide_and_limits, a5_owned_rolling_curve, a5_owned_rolling_curves, A5RollingCurveMode,
 };
 use crate::families::b2::records::{
-    b2_circles_from_records, b2_cone_charts, b2_spheres_from_records, owned_edge_nodes,
-    owned_torus_charts,
+    b2_circles_from_records, b2_cones_from_records, b2_spheres_from_records, b2_torus_charts,
+    owned_edge_nodes,
 };
 use crate::families::b5::graph::surface_copy::CopyTail;
-use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
 use crate::families::chart_curve::LineRecord;
 use crate::families::offset_record::OffsetRecord;
 use crate::families::spline_record::{space_spline, ChartSpline};
 use crate::nurbs::{exact_isocurve, straight_pcurve_ends, LaneRefusals};
 use crate::solve::closed_walk::link_directions;
-use crate::wire::bytes::{
-    allocation_reference, compact_int, AllocationReference, AllocationReferenceEncoding,
-};
+use crate::wire::bytes::{allocation_reference, compact_int, leading_count, AllocationReference};
 use crate::wire::records::{
     owned_pcurve_from_record, ConsolidatedFamily as Family, ConsolidatedFrameFlag as Flag,
     ConsolidatedRecord,
@@ -47,14 +44,12 @@ use crate::wire::records::{
 use super::super::rolling_ball_patch::{
     fit_edge_with_error, fit_lifted_edge, fit_profile, PROFILE_FIT_TOLERANCE_MM,
 };
+use super::super::standard_carriers::{parse_surface_wrapper, SurfaceWrapper, WrapperLookup};
 use super::super::{consolidated_jet_pcurve, ConsolidatedCarrierChart};
 use super::curve_gauge::CurveGauge;
 use super::extrusion::{self, Extrusion};
-use super::ruled::{self, Ruled};
-use super::sheet_carrier::{
-    analytic_bridge, carrier_bridge, offset_cache, Carrier, RevolvedArc, SpatialCylinder,
-    SpatialPlane, SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE,
-};
+use super::ruled::Ruled;
+use super::sheet_carrier::{offset_cache, Carrier, RevolvedArc, SpatialPlane};
 use super::stations;
 use super::trim_curves;
 use super::{
@@ -73,7 +68,6 @@ const ROLLING_TRANSVERSE_CHART_SLACK: f64 = 5.0e-5;
 const TRIM_STEPS: u32 = 64;
 // resource-cap: MAX_CARRIER_DEPTH = 2
 const MAX_CARRIER_DEPTH: usize = 32;
-const ORTHOGONALITY_TOLERANCE: f64 = 1.0e-9;
 
 struct CarrierState<'s> {
     carriers: &'s BTreeMap<usize, usize>,
@@ -82,6 +76,9 @@ struct CarrierState<'s> {
 }
 // resource-cap: MAX_ROLLING_BOUNDARY_EXCURSION = N
 const MAX_ROLLING_BOUNDARY_EXCURSION: f64 = 0.001;
+
+// resource-cap: MAX_ALTERNATE_LINES = 4
+pub(super) const MAX_ALTERNATE_LINES: usize = 4;
 
 #[derive(Clone)]
 struct Trim {
@@ -108,10 +105,17 @@ impl Trim {
     }
 
     fn sample(&self, step: u32, forward: bool) -> f64 {
-        let f = f64::from(if forward { step } else { TRIM_STEPS - step }) / f64::from(TRIM_STEPS);
+        let offset = if forward {
+            f64::from(step)
+        } else {
+            f64::from(TRIM_STEPS) - f64::from(step)
+        };
+        let f = offset / f64::from(TRIM_STEPS);
         interval_parameter(self.range, f)
     }
 }
+
+type RollingOffsetChain<'r, T> = (T, Vec<(usize, f64, Option<&'r ConsolidatedRecord>)>);
 
 #[derive(Default)]
 pub(super) struct RollingSupports {
@@ -185,17 +189,96 @@ where
         let bytes = payload(self.bytes, record)?;
         match (record.family(), record.class()) {
             (Family::A, 0x34) => self.tensor(ir, record, carriers),
-            (Family::B, 0x2e) => {
-                let mut at = 0;
-                let reference = allocation_reference(bytes, &mut at)?;
-                if at != bytes.len() {
-                    return None;
+            (Family::B, 0x2e | 0x37 | 0x38 | 0x3b) => {
+                let resolve = |reference| self.records.get((self.resolve)(support, reference)?);
+                let prev_contiguous = |reference| {
+                    crate::families::consolidated::allocation::prev_contiguous_record(
+                        self.records,
+                        support,
+                        reference,
+                        resolve(reference),
+                    )
+                };
+                let lookup = WrapperLookup {
+                    data: self.bytes,
+                    sources: &[],
+                    resolve: &resolve,
+                    prev_contiguous: &prev_contiguous,
+                    allow_unextended_mapped: false,
+                };
+                match parse_surface_wrapper(record.class(), bytes, &lookup)? {
+                    SurfaceWrapper::Alias(reference) => {
+                        let target = (self.resolve)(support, reference)?;
+                        self.carrier_inner(ir, target, carriers, refusal, visiting)
+                    }
+                    SurfaceWrapper::ExtendedRolling(reference) => {
+                        let carrier = self.records.get((self.resolve)(support, reference)?)?;
+                        self.rolling_carrier(carrier, refusal)
+                    }
+                    SurfaceWrapper::MappedRolling { target, referenced } => {
+                        let carrier = self.records.get((self.resolve)(support, target)?)?;
+                        let built = self.rolling_carrier(carrier, refusal)?;
+                        if referenced {
+                            refusal.push_referenced_rolling_construction(record.byte_offset());
+                        }
+                        Some(built)
+                    }
+                    SurfaceWrapper::MappedSphere(reference) => {
+                        let result = self.records.get((self.resolve)(support, reference)?)?;
+                        Some(Carrier::Sphere(
+                            b2_spheres_from_records(self.bytes, std::slice::from_ref(result))
+                                .next()?,
+                        ))
+                    }
+                    SurfaceWrapper::RollingBridge { target, radius } => {
+                        let carrier = self.records.get((self.resolve)(support, target)?)?;
+                        if let Some(definition) = (self.physical)(carrier.byte_offset())
+                            .and_then(|position| carriers.get(&position))
+                            .and_then(|&index| rolling_ball(ir, index, radius))
+                        {
+                            return Some(Carrier::RollingBall(definition, radius));
+                        }
+                        let mut build = |jet: crate::families::a5a8::records::A5FreeformCurve| {
+                            if jet.tail_flag_inferred {
+                                refusal.push_rolling_tail_flag_inferred(jet.pos);
+                            }
+                            let v_end = jet.chart_v_end;
+                            Carrier::rolling_ball_at_radius(jet, radius, v_end)
+                        };
+                        a5_owned_rolling_curves(self.bytes, std::slice::from_ref(carrier))
+                            .next()
+                            .and_then(&mut build)
+                            .or_else(|| {
+                                a5_owned_rolling_curve(
+                                    self.bytes,
+                                    carrier,
+                                    A5RollingCurveMode::ConstructionRadius(radius),
+                                )
+                                .and_then(&mut build)
+                            })
+                    }
+                    SurfaceWrapper::AnalyticBridge { target, .. } => {
+                        let carrier = self.records.get((self.resolve)(support, target)?)?;
+                        self.stored_analytic(carrier)
+                    }
+                    SurfaceWrapper::RuledBridge { guide, .. } => {
+                        let guide = self.records.get((self.resolve)(support, guide)?)?;
+                        let (guide, limits) = a39_guide_and_limits(self.bytes, &[], guide)?;
+                        Some(Carrier::Ruled(Ruled::new(&guide, limits.guides)?))
+                    }
+                    SurfaceWrapper::AnalyticClass { target, class }
+                    | SurfaceWrapper::ChamferBridge { target, class, .. } => {
+                        let carrier = (self.resolve)(support, target)?;
+                        self.analytic_result(carrier, class)
+                    }
+                    SurfaceWrapper::UnverifiedFirstRef { target, class } => {
+                        let target_idx = (self.resolve)(support, target)?;
+                        let carrier =
+                            self.carrier_inner(ir, target_idx, carriers, refusal, visiting)?;
+                        refusal.push_surface_wrapper_assumed(record.byte_offset(), class);
+                        Some(carrier)
+                    }
                 }
-                let target = self.records.get((self.resolve)(support, reference)?)?;
-                if target.family() != Family::A || target.class() != 0x34 {
-                    return None;
-                }
-                self.tensor(ir, target, carriers)
             }
             (Family::B, 0x30) => {
                 let bridge = OffsetRecord::read(0x30, bytes)?;
@@ -275,142 +358,6 @@ where
             }
             (Family::B, 0x3d) => {
                 self.affine_surface_copy(ir, support, bytes, carriers, refusal, visiting)
-            }
-            (Family::B, 0x38) => {
-                if let Some([guide, profile]) = ruled::bridge(bytes) {
-                    let guide = self.records.get((self.resolve)(support, guide)?)?;
-                    let profile = self.records.get((self.resolve)(support, profile)?)?;
-                    if !matches!(
-                        (profile.family(), profile.class()),
-                        (Family::A | Family::B, 0x20) | (Family::B, 0x18)
-                    ) {
-                        return None;
-                    }
-                    let (guide, limits) = a39_guide_and_limits(self.bytes, &[], guide)?;
-                    return Some(Carrier::Ruled(Ruled::new(&guide, limits.guides)?));
-                }
-                let (reference, class) = carrier_bridge(bytes)?;
-                let carrier = (self.resolve)(support, reference)?;
-                self.analytic_result(carrier, class)
-            }
-            (Family::B, 0x3b) => {
-                if bytes.first()? != &0x85 {
-                    return None;
-                }
-                let mut at = 1;
-                let carrier = (self.resolve)(support, allocation_reference(bytes, &mut at)?)?;
-                for _ in 0..2 {
-                    let target = (self.resolve)(support, allocation_reference(bytes, &mut at)?)?;
-                    let record = &self.records[target];
-                    if !matches!(record.class(), 0x27 | 0x28 | 0x29 | 0x30 | 0x38)
-                        && (record.family(), record.class()) != (Family::B, 0x2e)
-                    {
-                        return None;
-                    }
-                }
-                for _ in 0..2 {
-                    let target = (self.resolve)(support, allocation_reference(bytes, &mut at)?)?;
-                    if !matches!(self.records[target].class(), 0x18 | 0x19 | 0x20 | 0x21) {
-                        return None;
-                    }
-                }
-                let tail_bytes = bytes.get(at..)?;
-                if tail_bytes.len() == 29 {
-                    let mut tail = View::over_retained(tail_bytes);
-                    let class = match tail.u16_le()? {
-                        1 => 0x29,
-                        2 => 0x27,
-                        _ => return None,
-                    };
-                    if !matches!(tail.u16_le()?, 0 | 1)
-                        || tail.u8()? != 1
-                        || !matches!(tail.i16_le()?, -1 | 1)
-                        || !matches!(tail.i16_le()?, -1 | 1)
-                        || tail.u32_le()? != 4
-                    {
-                        return None;
-                    }
-                    let _a = FiniteReal::new(tail.f64_le()?)?;
-                    let _b = FiniteReal::new(tail.f64_le()?)?;
-                    if !tail.is_empty() {
-                        return None;
-                    }
-                    return self.analytic_result(carrier, class);
-                }
-                let mut tail = View::over_retained(tail_bytes);
-                let controls = tail.take(6)?.try_into().ok()?;
-                let scalars = [
-                    FiniteReal::new(tail.f64_le()?)?,
-                    FiniteReal::new(tail.f64_le()?)?,
-                ];
-                if !tail.is_empty() {
-                    return None;
-                }
-                let class = match ChamferParameters::decode(controls, scalars)?.result_kind {
-                    ChamferResultKind::Cone => 0x29,
-                    ChamferResultKind::Plane => 0x27,
-                    ChamferResultKind::Ruled => return None,
-                };
-                self.analytic_result(carrier, class)
-            }
-            (Family::B, 0x37) => {
-                if bytes.first() == Some(&0x87) {
-                    return self.extended_rolling_carrier(support, bytes, refusal);
-                }
-                if bytes.first() == Some(&0x88) {
-                    return self
-                        .mapped_rolling_carrier(support, bytes, refusal)
-                        .or_else(|| {
-                            let carrier =
-                                self.referenced_rolling_carrier(support, bytes, refusal)?;
-                            refusal.push_referenced_rolling_construction(record.byte_offset());
-                            Some(carrier)
-                        })
-                        .or_else(|| self.mapped_sphere_carrier(support, bytes));
-                }
-                if let Some((reference, radius)) = bridge_radius(bytes, true) {
-                    let carrier = self.records.get((self.resolve)(support, reference)?)?;
-                    if carrier.family() != Family::A || carrier.class() != 0x32 {
-                        return None;
-                    }
-                    if let Some(definition) = (self.physical)(carrier.byte_offset())
-                        .and_then(|position| carriers.get(&position))
-                        .and_then(|&index| rolling_ball(ir, index, radius))
-                    {
-                        return Some(Carrier::RollingBall(definition, radius));
-                    }
-                    let mut build = |jet: crate::families::a5a8::records::A5FreeformCurve| {
-                        if jet.tail_flag_inferred {
-                            refusal.push_rolling_tail_flag_inferred(jet.pos);
-                        }
-                        let v_end = jet.chart_v_end;
-                        Carrier::rolling_ball_at_radius(jet, radius, v_end)
-                    };
-                    return a5_owned_rolling_curves(self.bytes, std::slice::from_ref(carrier))
-                        .next()
-                        .and_then(&mut build)
-                        .or_else(|| {
-                            a5_rolling_curve_on_construction_radius(self.bytes, carrier, radius)
-                                .and_then(&mut build)
-                        });
-                }
-                let (reference, class, radius) = analytic_bridge(bytes)?;
-                let carrier = self.records.get((self.resolve)(support, reference)?)?;
-                if carrier.family() != Family::B || carrier.class() != class {
-                    return None;
-                }
-                self.stored_analytic(carrier)
-                    .filter(|carrier| match carrier {
-                        Carrier::Torus(torus, _) => super::near(torus.minor_radius.get(), radius),
-                        Carrier::Sphere(sphere) => {
-                            let expected = sphere.construction_radius.get();
-                            (expected - radius).abs()
-                                <= SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE
-                                    * expected.abs().max(radius.abs())
-                        }
-                        Carrier::Cylinder(cylinder) => cylinder.matches_radius(radius),
-                        _ => false,
-                    })
             }
             _ => None,
         }
@@ -524,7 +471,15 @@ where
                     carrier
                 };
                 if !super::near(bounds[1][0], 0.0) || !super::near(bounds[1][1], chart_end) {
-                    refusal.push_rolling_result_window(record.byte_offset(), bounds[1], chart_end);
+                    refusal.push_note(
+                        crate::loss::CatiaLossCode::GeometryRollingResultWindowInferred,
+                        format!(
+                            "Retained the rolling-ball chart [0, {chart_end}] at source offset {} instead of the stated result V window [{}, {}]",
+                            record.byte_offset(),
+                            bounds[1][0],
+                            bounds[1][1],
+                        ),
+                    );
                 }
                 Some(carrier)
             }
@@ -552,7 +507,15 @@ where
         };
         if curve_rec.class() == 0x16 {
             let raw = payload(self.bytes, curve_rec)?;
-            return Some((space_spline(raw)?.ok()?.nurbs, false));
+            let spline = space_spline(raw)?.ok()?;
+            if spline.inferred_degree.is_some() {
+                if let Some(offset) = (self.physical)(curve_rec.byte_offset()) {
+                    state
+                        .refusal
+                        .push_nurbs_interiors_inferred(offset, [spline.inferred_degree, None]);
+                }
+            }
+            return Some((spline.nurbs, false));
         }
         if curve_rec.class() == 0x15 {
             let curve = extrusion::uncompressed_3d_jet(payload(self.bytes, curve_rec)?)?;
@@ -583,35 +546,27 @@ where
             state.refusal,
             state.visiting,
         )?;
-        let (pcurve, pcurve_range) = match curve_rec.class() {
-            0x18 => {
-                let mut line = LineTrim::read(pcurve_bytes, &support_carrier)?;
+        let (pcurve, pcurve_range) = match self.read_pcurve_record(
+            curve_rec,
+            pcurve_bytes,
+            &support_carrier,
+            state.refusal,
+        )? {
+            RawPcurve::Line(mut line) => {
+                if line.sign_assumed {
+                    state
+                        .refusal
+                        .push_axial_line_sign_assumed(curve_rec.byte_offset());
+                }
                 if line.range[0] > line.range[1] {
                     line.range.reverse();
                     line.ends.reverse();
                 }
                 (PcurveGeometry::Line(line_geometry(line.ends)?), line.range)
             }
-            0x19 => {
-                let single = std::slice::from_ref(curve_rec);
-                b2_circles_from_records(self.bytes, single)
-                    .next()
-                    .and_then(|circle| trim_curves::circle(&circle))
-                    .or_else(|| trim_curves::owned_circle(pcurve_bytes))
-                    .or_else(|| trim_curves::plain_circle(pcurve_bytes))?
-            }
-            0x21 => self.spline_pcurve(curve_rec, state.refusal)?,
-            0x20 => {
-                let rec = owned_pcurve_from_record(self.bytes, curve_rec)?;
-                let range = rec.range.endpoints();
-                let pcurve = consolidated_jet_pcurve(
-                    &rec,
-                    &ConsolidatedCarrierChart::Identity,
-                    state.refusal,
-                )?;
-                (pcurve, range)
-            }
-            _ => return None,
+            RawPcurve::Circle(pcurve, range)
+            | RawPcurve::Spline(pcurve, range)
+            | RawPcurve::Jet(_, pcurve, range) => (pcurve, range),
         };
         let range = wrapper_range.unwrap_or(pcurve_range);
         let curve_parameter = |t: f64| match &pcurve {
@@ -689,7 +644,8 @@ where
                     });
             Ok::<_, std::convert::Infallible>(point.map(<[f64; 3]>::from))
         };
-        let Ok(fitted) = fit_profile(range, evaluate, PROFILE_FIT_TOLERANCE_MM);
+        let seeds = crate::families::freeform::rolling_ball_patch::pcurve_seed_knots(&pcurve);
+        let Ok(fitted) = fit_profile(range, seeds, evaluate, PROFILE_FIT_TOLERANCE_MM);
         let (curve, max_err_mm) = fitted?;
         let kind = match &support_carrier {
             Carrier::Plane(_) => "plane",
@@ -725,30 +681,12 @@ where
     ) -> Option<Carrier<'a>> {
         let mut at = 0;
         let base_ref = allocation_reference(bytes, &mut at)?;
-        let CopyTail {
-            bounds: [u0, v0, u1, v1],
-            ordinals,
-            map,
-        } = CopyTail::read(bytes.get(at..)?, |bytes, at| {
-            let value = View::u32_le_at(bytes, *at)?;
-            *at += size_of::<u32>();
-            Some(value)
+        let map = CopyTail::read_rigid_3d(bytes.get(at..)?, |bytes, at| {
+            let raw = cadmpeg_core::bytes::take_at(bytes, at, size_of::<u32>())?;
+            Some(cadmpeg_core::bytes::assemble_u32_le(raw.try_into().ok()?))
         })?;
-        if u0 >= u1 || v0 >= v1 || ordinals.contains(&0) {
-            return None;
-        }
-        let [Some(x), Some(y), Some(z)] = [
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        ]
-        .map(|axis| map.apply_vector(axis)?.unit_nonzero()) else {
-            return None;
-        };
-        Transform::from_columns([x, y, z])?.rigid_mirrored(ORTHOGONALITY_TOLERANCE)?;
         let base_idx = (self.resolve)(support, base_ref)?;
-        let base_rec = self.records.get(base_idx)?;
-        if base_idx == support || base_rec.class() == 0x3d {
+        if base_idx == support {
             return None;
         }
         let base = self.carrier_inner(ir, base_idx, carriers, refusal, visiting)?;
@@ -761,80 +699,12 @@ where
         Some(moved)
     }
 
-    fn mapped_rolling_carrier(
+    fn rolling_carrier(
         &self,
-        support: usize,
-        bytes: &[u8],
+        record: &ConsolidatedRecord,
         refusal: &mut LaneRefusals,
     ) -> Option<Carrier<'_>> {
-        let mut at = 1;
-        let reference = allocation_reference(bytes, &mut at)?;
-        let carrier = (self.resolve)(support, reference)?;
-        let record = self.records.get(carrier)?;
-        if reference.encoding != AllocationReferenceEncoding::BackwardDistance
-            || reference.value != 1
-            || support.checked_sub(1)? != carrier
-            || (record.family(), record.class()) != (Family::A, 0x32)
-            || !crate::wire::records::records_are_contiguous(
-                self.records.get(support.checked_sub(1)?..=support)?,
-            )
-        {
-            return None;
-        }
-        for _ in 0..7 {
-            allocation_reference(bytes, &mut at)?;
-        }
-        let ([0x11, 0x09, 3, 3, zero @ .., 1, 5] | [0x11, 0x09, 5, 5, zero @ .., 1, 5]) =
-            bytes.get(at..)?
-        else {
-            return None;
-        };
-        if zero != [0; 8] {
-            return None;
-        }
-        let jet = a5_extended_rolling_curve(self.bytes, record)?;
-        (jet.extended_v_end == Some(jet.chart_v_end)).then_some(())?;
-        if jet.tail_flag_inferred {
-            refusal.push_rolling_tail_flag_inferred(jet.pos);
-        }
-        Carrier::extended_rolling_ball(&jet)
-    }
-
-    fn referenced_rolling_carrier(
-        &self,
-        support: usize,
-        bytes: &[u8],
-        refusal: &mut LaneRefusals,
-    ) -> Option<Carrier<'_>> {
-        let mut at = 1;
-        let reference = allocation_reference(bytes, &mut at)?;
-        let record = self.records.get((self.resolve)(support, reference)?)?;
-        if (record.family(), record.class()) != (Family::A, 0x32) {
-            return None;
-        }
-        for (families, classes) in [
-            (&[Family::B][..], &[0x30, 0x37][..]),
-            (&[Family::A], &[0x34]),
-            (&[Family::A, Family::B], &[0x20]),
-            (&[Family::A, Family::B], &[0x20]),
-            (&[Family::A], &[0x15]),
-            (&[Family::B], &[0x48]),
-            (&[Family::A], &[0x48]),
-        ] {
-            let reference = allocation_reference(bytes, &mut at)?;
-            let target = self.records.get((self.resolve)(support, reference)?)?;
-            if !families.contains(&target.family()) || !classes.contains(&target.class()) {
-                return None;
-            }
-        }
-        let [0x11, 0x09, 3 | 5, 3 | 5, zero @ .., 1, 5] = bytes.get(at..)? else {
-            return None;
-        };
-        if zero != [0; 8] {
-            return None;
-        }
-        let jet = a5_extended_rolling_curve(self.bytes, record)?;
-        (jet.extended_v_end == Some(jet.chart_v_end)).then_some(())?;
+        let jet = a5_owned_rolling_curve(self.bytes, record, A5RollingCurveMode::Extended)?;
         if jet.tail_flag_inferred {
             refusal.push_rolling_tail_flag_inferred(jet.pos);
         }
@@ -920,109 +790,46 @@ where
             Some(surface)
         })?;
         if trim_chart.is_some() || offset.maps_result() || used_extended_base.get() {
-            state.refusal.push_extrusion_parameter_map(
-                (self.physical)(self.records[directrix].byte_offset())?,
-                offset.from,
-                offset.result,
-                trim_bounds,
-                used_extended_base.get(),
-                identity_continuation,
+            let source = (self.physical)(self.records[directrix].byte_offset())?;
+            let reading = if identity_continuation {
+                "identity continuation"
+            } else {
+                "affine source/result correspondence"
+            };
+            state.refusal.push_note(
+                crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred,
+                format!(
+                    "Inferred the class-14 offset-extrusion {reading} {:?} to {:?} at offset {source}; included face-ring rectangle {trim_bounds:?} in the retained chart; evaluated beyond the declared base chart: {}",
+                    offset.from,
+                    offset.result,
+                    used_extended_base.get(),
+                ),
             );
         }
         Some(Carrier::Extrusion(Box::new(surface)))
     }
 
-    fn extended_rolling_carrier(
+    fn walk_rolling_offsets<T: Copy>(
         &self,
         support: usize,
-        bytes: &[u8],
-        refusal: &mut LaneRefusals,
-    ) -> Option<Carrier<'_>> {
-        let mut at = 1;
-        let reference = allocation_reference(bytes, &mut at)?;
-        let record = self.records.get((self.resolve)(support, reference)?)?;
-        for classes in [
-            &[0x2e, 0x38][..],
-            &[0x27, 0x30],
-            &[0x18, 0x20],
-            &[0x18, 0x20],
-            &[0x2e, 0x37, 0x38],
-            &[0x18, 0x20],
-        ] {
-            let reference = allocation_reference(bytes, &mut at)?;
-            let target = self.records.get((self.resolve)(support, reference)?)?;
-            if target.family() != Family::B || !classes.contains(&target.class()) {
-                return None;
-            }
-        }
-        if !matches!(
-            bytes.get(at..)?,
-            [
-                0x11,
-                0x0d,
-                3 | 5,
-                3 | 5,
-                3 | 5,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                1,
-                5
-            ]
-        ) {
-            return None;
-        }
-        let jet = a5_extended_rolling_curve(self.bytes, record)?;
-        if jet.tail_flag_inferred {
-            refusal.push_rolling_tail_flag_inferred(jet.pos);
-        }
-        Carrier::extended_rolling_ball(&jet)
-    }
-
-    fn mapped_sphere_carrier(&self, support: usize, bytes: &[u8]) -> Option<Carrier<'_>> {
-        let mut at = 1;
-        let first = allocation_reference(bytes, &mut at)?;
-        let result = self.records.get((self.resolve)(support, first)?)?;
-        if (result.family(), result.class()) != (Family::B, 0x2a) {
-            return None;
-        }
-        for _ in 0..7 {
-            allocation_reference(bytes, &mut at)?;
-        }
-        let [0x0d, 0x09, 3 | 5, 3 | 5, zero @ .., 5, 9] = bytes.get(at..)? else {
-            return None;
-        };
-        if zero != [0; 8] {
-            return None;
-        }
-        Some(Carrier::Sphere(
-            b2_spheres_from_records(self.bytes, std::slice::from_ref(result)).next()?,
-        ))
-    }
-
-    fn rolling_support_radius(&self, support: usize, distance: f64) -> Option<f64> {
-        let mut cache = self.rolling.primary.borrow_mut();
+        cache: &mut HashMap<usize, Option<T>>,
+        require_result: bool,
+        base_value: impl Fn(f64) -> T,
+    ) -> Option<RollingOffsetChain<'_, T>> {
         let mut passed = Vec::new();
         let mut current = support;
         let base = loop {
             match cache.entry(current) {
-                Entry::Occupied(known) => break *known.get(),
-                Entry::Vacant(place) => {
-                    place.insert(None);
-                }
+                Entry::Occupied(known) => break (*known.get())?,
+                Entry::Vacant(place) => _ = place.insert(None),
             }
             let record = self.records.get(current)?;
             let bytes = payload(self.bytes, record)?;
             match (record.family(), record.class()) {
                 (Family::B, 0x37) => {
-                    let radius = bridge_radius(bytes, true)?.1;
-                    cache.insert(current, Some((radius, 0.0)));
-                    break Some((radius, 0.0));
+                    let value = base_value(bridge_radius(bytes, true)?.1);
+                    cache.insert(current, Some(value));
+                    break value;
                 }
                 (Family::B, 0x30) => {
                     let bridge = OffsetRecord::read(0x30, bytes)?;
@@ -1030,14 +837,30 @@ where
                     if scalars.result_class != Some((Family::A, 0x32)) {
                         return None;
                     }
-                    passed.push((current, scalars.distance.get()));
+                    let result = if require_result {
+                        let target = self.records.get((self.resolve)(current, bridge.result?)?)?;
+                        if (target.family(), target.class()) != (Family::A, 0x32) {
+                            return None;
+                        }
+                        Some(target)
+                    } else {
+                        None
+                    };
+                    passed.push((current, scalars.distance.get(), result));
                     current = (self.resolve)(current, bridge.support)?;
                 }
                 _ => return None,
             }
         };
-        if let Some((base_radius, mut sum)) = base {
-            for (node, step) in passed.into_iter().rev() {
+        Some((base, passed))
+    }
+
+    fn rolling_support_radius(&self, support: usize, distance: f64) -> Option<f64> {
+        let mut cache = self.rolling.primary.borrow_mut();
+        if let Some(((base_radius, mut sum), passed)) =
+            self.walk_rolling_offsets(support, &mut cache, false, |radius| (radius, 0.0))
+        {
+            for (node, step, _) in passed.into_iter().rev() {
                 sum += step;
                 if !sum.is_finite() {
                     break;
@@ -1052,43 +875,11 @@ where
 
     fn corroborated_rolling_support_radius(&self, support: usize) -> Option<f64> {
         let mut cache = self.rolling.corroborated.borrow_mut();
-        let mut passed = Vec::new();
-        let mut current = support;
-        let mut radius = loop {
-            match cache.entry(current) {
-                Entry::Occupied(known) => {
-                    let radius = (*known.get())?;
-                    break radius;
-                }
-                Entry::Vacant(place) => {
-                    place.insert(None);
-                }
-            }
-            let record = self.records.get(current)?;
-            let bytes = payload(self.bytes, record)?;
-            match (record.family(), record.class()) {
-                (Family::B, 0x37) => {
-                    let radius = bridge_radius(bytes, true)?.1;
-                    cache.insert(current, Some(radius));
-                    break radius;
-                }
-                (Family::B, 0x30) => {
-                    let bridge = OffsetRecord::read(0x30, bytes)?;
-                    let scalars = bridge.scalars?;
-                    let result = self.records.get((self.resolve)(current, bridge.result?)?)?;
-                    let class = (result.family(), result.class());
-                    if scalars.result_class != Some(class) || class != (Family::A, 0x32) {
-                        return None;
-                    }
-                    passed.push((current, scalars.distance.get(), result));
-                    current = (self.resolve)(current, bridge.support)?;
-                }
-                _ => return None,
-            }
-        };
+        let (mut radius, passed) =
+            self.walk_rolling_offsets(support, &mut cache, true, |radius| radius)?;
         for (node, distance, result) in passed.into_iter().rev() {
             let native =
-                a5_owned_rolling_curves(self.bytes, std::slice::from_ref(result)).next()?;
+                a5_owned_rolling_curves(self.bytes, std::slice::from_ref(result?)).next()?;
             radius = [radius + distance, radius - distance]
                 .into_iter()
                 .filter(|radius| radius.is_finite() && *radius > 0.0)
@@ -1111,16 +902,14 @@ where
         let one = std::slice::from_ref(record);
         match record.class() {
             0x27 => SpatialPlane::from_record(self.bytes, record).map(Carrier::Plane),
-            0x28 => SpatialCylinder::read(payload(self.bytes, record)?).map(Carrier::Cylinder),
-            0x29 => b2_cone_charts(self.bytes, one)
+            0x28 => CylinderChart::read(payload(self.bytes, record)?).map(Carrier::Cylinder),
+            0x29 => b2_cones_from_records(self.bytes, one)
                 .next()
-                .map(|(cone, reversed)| Carrier::Cone(cone, reversed)),
+                .map(Carrier::Cone),
             0x2a => b2_spheres_from_records(self.bytes, one)
                 .next()
                 .map(Carrier::Sphere),
-            0x2b => owned_torus_charts(self.bytes, one)
-                .next()
-                .map(|(torus, reversed)| Carrier::Torus(torus, reversed)),
+            0x2b => b2_torus_charts(self.bytes, one).next().map(Carrier::Torus),
             _ => None,
         }
     }
@@ -1153,12 +942,50 @@ where
         self.tensors.get(&record.byte_offset())
     }
 
+    fn read_pcurve_record(
+        &self,
+        record: &ConsolidatedRecord,
+        raw: &[u8],
+        carrier: &Carrier<'_>,
+        refusal: &mut LaneRefusals,
+    ) -> Option<RawPcurve> {
+        match record.class() {
+            0x18 => Some(RawPcurve::Line(LineTrim::read(raw, carrier)?)),
+            0x19 => {
+                let (pcurve, range) =
+                    b2_circles_from_records(self.bytes, std::slice::from_ref(record))
+                        .next()
+                        .and_then(|circle| trim_curves::circle(&circle))
+                        .or_else(|| trim_curves::owned_circle(raw))
+                        .or_else(|| trim_curves::plain_circle(raw))?;
+                Some(RawPcurve::Circle(pcurve, range))
+            }
+            0x20 => {
+                let rec = owned_pcurve_from_record(self.bytes, record)?;
+                let range = rec.range.endpoints();
+                let pcurve =
+                    consolidated_jet_pcurve(&rec, &ConsolidatedCarrierChart::Identity, refusal)?;
+                Some(RawPcurve::Jet(rec, pcurve, range))
+            }
+            0x21 => {
+                let (pcurve, range) = self.spline_pcurve(record, refusal)?;
+                Some(RawPcurve::Spline(pcurve, range))
+            }
+            _ => None,
+        }
+    }
+
     fn spline_pcurve(
         &self,
         record: &ConsolidatedRecord,
         refusal: &mut LaneRefusals,
     ) -> Option<(PcurveGeometry, [f64; 2])> {
         let spline = ChartSpline::read(payload(self.bytes, record)?)?;
+        if spline.inferred_degree.is_some() {
+            if let Some(offset) = (self.physical)(record.byte_offset()) {
+                refusal.push_nurbs_interiors_inferred(offset, [spline.inferred_degree, None]);
+            }
+        }
         if spline.terminal_inferred {
             refusal.push_pcurve_terminal_reading((self.physical)(record.byte_offset())?, 2);
         }
@@ -1232,82 +1059,84 @@ where
         let mut alternate_line = None;
         let mut bound_origin_alternative = false;
         let mut symmetric_line = false;
-        let (mut pcurve, mut range, source_range) = match self.records[p].class() {
-            0x18 => {
-                let line = LineTrim::read(payload(self.bytes, &records[0])?, carrier)?;
-                if line.limits_from_carrier {
-                    refusal.push_trim_interval_from_carrier_bounds(
-                        (self.physical)(records[0].byte_offset())?,
-                        line.range,
-                    );
+        let (mut pcurve, mut range, source_range) = if records[0].class() == 0x1d {
+            let Carrier::Sphere(sphere) = carrier else {
+                return None;
+            };
+            let circle = trim_curves::sphere_circle(
+                payload(self.bytes, &records[0])?,
+                sphere.construction_radius.get(),
+            )?;
+            if !crate::analytic::sphere_circle_within_chart(
+                circle.range,
+                circle.v0,
+                sphere.construction_radius.get(),
+                sphere.azimuth_range.endpoints(),
+                sphere.chart_origin.get(),
+                crate::analytic::SPHERE_CIRCLE_TOLERANCE,
+            ) {
+                return None;
+            }
+            sphere_circle = Some(circle);
+            (circle.pcurve()?, circle.range, circle.native_range())
+        } else {
+            let raw = payload(self.bytes, &records[0])?;
+            match self.read_pcurve_record(&records[0], raw, carrier, refusal)? {
+                RawPcurve::Line(line) => {
+                    if line.limits_from_carrier {
+                        let record = (self.physical)(records[0].byte_offset())?;
+                        refusal.push_note(
+                            crate::loss::CatiaLossCode::TopologyTrimIntervalFromCarrierBounds,
+                            format!(
+                                "For scalar trim record at byte {record}, inferred the varying interval [{}, {}] from the carrier bounds.",
+                                line.range[0],
+                                line.range[1],
+                            ),
+                        );
+                    }
+                    alternate_line = line.alternative.and_then(line_geometry);
+                    bound_origin_alternative = line.alternative.is_some() && !line.axial;
+                    symmetric_line = line.axial && line.range[0] == -line.range[1];
+                    let source_range = line.range;
+                    let line = line_geometry(line.ends)?;
+                    (PcurveGeometry::Line(line), [0.0, 1.0], source_range)
                 }
-                alternate_line = line.alternative.and_then(line_geometry);
-                bound_origin_alternative = line.alternative.is_some() && !line.axial;
-                symmetric_line = line.axial && line.range[0] == -line.range[1];
-                let source_range = line.range;
-                let line = line_geometry(line.ends)?;
-                (PcurveGeometry::Line(line), [0.0, 1.0], source_range)
-            }
-            0x20 => {
-                let record = owned_pcurve_from_record(self.bytes, &records[0])?;
-                let range = record.range.endpoints();
-                let decoded_knots = record
-                    .sites
-                    .iter()
-                    .map(|site| site.knot.get())
-                    .collect::<Vec<_>>();
-                extrapolation_sites = stations::leading_extrapolation_sites(
-                    &decoded_knots,
-                    record.extrapolation_sites,
-                );
-                knots = Some(decoded_knots);
-                let pcurve =
-                    consolidated_jet_pcurve(&record, &ConsolidatedCarrierChart::Identity, refusal)?;
-                (pcurve, range, range)
-            }
-            0x19 => {
-                let raw = payload(self.bytes, &records[0])?;
-                let (pcurve, range) = b2_circles_from_records(self.bytes, records)
-                    .next()
-                    .and_then(|circle| trim_curves::circle(&circle))
-                    .or_else(|| trim_curves::owned_circle(raw))
-                    .or_else(|| trim_curves::plain_circle(raw))?;
-                (pcurve, range, range)
-            }
-            0x21 => {
-                let (pcurve, range) = self.spline_pcurve(&records[0], refusal)?;
-                if let PcurveGeometry::Nurbs { nurbs } = &pcurve {
-                    let native_knots = nurbs.knots();
-                    let full = [*native_knots.first()?, *native_knots.last()?];
-                    if full != range {
-                        extended_spline_range = Some(full);
-                    }
-                    let mut distinct = Vec::new();
-                    for &k in nurbs.knots() {
-                        if distinct.last().copied() != Some(k) {
-                            distinct.push(k);
-                        }
-                    }
-                    extrapolation_sites = distinct
+                RawPcurve::Jet(record, pcurve, range) => {
+                    let decoded_knots = record
+                        .sites
                         .iter()
-                        .position(|&k| super::near(k, range[0]))
-                        .unwrap_or(0);
-                    knots = Some(distinct);
+                        .map(|site| site.knot.get())
+                        .collect::<Vec<_>>();
+                    extrapolation_sites = stations::leading_extrapolation_sites(
+                        &decoded_knots,
+                        record.extrapolation_sites,
+                    );
+                    knots = Some(decoded_knots);
+                    (pcurve, range, range)
                 }
-                (pcurve, range, range)
+                RawPcurve::Circle(pcurve, range) => (pcurve, range, range),
+                RawPcurve::Spline(pcurve, range) => {
+                    if let PcurveGeometry::Nurbs { nurbs } = &pcurve {
+                        let native_knots = nurbs.knots();
+                        let full = [*native_knots.first()?, *native_knots.last()?];
+                        if full != range {
+                            extended_spline_range = Some(full);
+                        }
+                        let mut distinct = Vec::new();
+                        for &k in nurbs.knots() {
+                            if distinct.last().copied() != Some(k) {
+                                distinct.push(k);
+                            }
+                        }
+                        extrapolation_sites = distinct
+                            .iter()
+                            .position(|&k| super::near(k, range[0]))
+                            .unwrap_or(0);
+                        knots = Some(distinct);
+                    }
+                    (pcurve, range, range)
+                }
             }
-            0x1d => {
-                let Carrier::Sphere(sphere) = carrier else {
-                    return None;
-                };
-                let circle = trim_curves::sphere_circle(
-                    payload(self.bytes, &records[0])?,
-                    sphere.construction_radius.get(),
-                )?;
-                sphere_circle = Some(circle);
-                (circle.pcurve()?, circle.range, circle.native_range())
-            }
-            _ => return None,
         };
         let resolve_map = || {
             if let Some(reference) = curve_map_ref {
@@ -1519,10 +1348,7 @@ where
     ) -> Option<Carrier<'_>> {
         let ring = self.records.get(owner)?;
         let bytes = payload(self.bytes, ring)?;
-        let (refs, mut at) = match (ring.family(), *bytes.first()?) {
-            (Family::A, 0x08) => (usize::from(*bytes.get(1)?), 2),
-            (Family::A | Family::B, lead) => (usize::from(lead.checked_sub(0x80)?), 1),
-        };
+        let (refs, mut at) = leading_count(bytes)?;
         if refs < 5 || refs % 2 != 1 {
             return None;
         }
@@ -1574,10 +1400,8 @@ where
         let record = &self.records[face];
         let face_pos = (self.physical)(record.byte_offset())?;
         let bytes = payload(self.bytes, record)?;
-        let (count, mut at) = match *bytes.first()? {
-            0x08 => (bytes.get(1)?.checked_sub(1)?, 2),
-            lead => (lead.checked_sub(0x81)?, 1),
-        };
+        let (count, mut at) = leading_count(bytes)?;
+        let count = count.checked_sub(1)?;
         if count == 0 {
             return None;
         }
@@ -1612,6 +1436,7 @@ where
             outer,
             inner,
             failed_sites: BTreeMap::new(),
+            alternate_lines_bounded: std::cell::Cell::new(false),
         })
     }
 
@@ -1628,11 +1453,7 @@ where
             return None;
         }
         let bytes = payload(self.bytes, record)?;
-        let (refs, mut at) = match (record.family(), *bytes.first()?) {
-            (Family::A | Family::B, 0x18) => (usize::from(View::u16_le_at(bytes, 1)?), 3),
-            (Family::A | Family::B, 0x08) => (usize::from(*bytes.get(1)?), 2),
-            (Family::A | Family::B, lead) => (usize::from(lead.checked_sub(0x80)?), 1),
-        };
+        let (refs, mut at) = leading_count(bytes)?;
         let count = refs / 2;
         if refs % 2 != 1 || count < 2 || refs > bytes.len().checked_sub(at)? {
             return None;
@@ -1664,7 +1485,7 @@ where
         }
         if rolling {
             for i in 0..trims.len() {
-                let j = (i + 1) % trims.len();
+                let j = i.checked_add(1)?.checked_rem(trims.len())?;
                 let Some((vertex, a, b)) = split_line_junction(&trims[i], &trims[j]) else {
                     continue;
                 };
@@ -1706,8 +1527,8 @@ fn split_line_junction(first: &Trim, second: &Trim) -> Option<(usize, usize, usi
     (pairs.next().is_none()
         && first.stations[a].is_none()
         && second.stations[b].is_none()
-        && first.stations[1 - a].is_some()
-        && second.stations[1 - b].is_some())
+        && first.stations[1_usize.checked_sub(a)?].is_some()
+        && second.stations[1_usize.checked_sub(b)?].is_some())
     .then_some((vertex, a, b))
 }
 
@@ -1778,10 +1599,8 @@ fn read_ring_bounds(view: &mut View<'_>, compact_spans: bool) -> Option<RingBoun
 
 fn ring_tail(bytes: &[u8], count: usize, inner: bool) -> Option<RingTail> {
     let mut view = View::over_retained(bytes);
-    let stored_count = match view.u8()? {
-        0x08 => usize::from(view.u8()?),
-        lead => usize::from(lead.checked_sub(0x80)?),
-    };
+    let (stored_count, count_len) = leading_count(view.unread())?;
+    view.skip(count_len)?;
     if stored_count != count
         || !matches!(
             (inner, view.u8()?),
@@ -1790,7 +1609,7 @@ fn ring_tail(bytes: &[u8], count: usize, inner: bool) -> Option<RingTail> {
     {
         return None;
     }
-    view.skip((3 * count).div_ceil(8))?;
+    view.skip(count.checked_mul(3)?.div_ceil(8))?;
     let bounds = match view.u8()? {
         0x01 if view.is_empty() => RingTail::Unbounded,
         0x00 if view.u8()? == 0x00 => RingTail::Unbounded,
@@ -1810,6 +1629,7 @@ pub(super) struct DecodedFace<'a> {
     outer: Ring,
     inner: Vec<Ring>,
     failed_sites: BTreeMap<usize, [u64; 3]>,
+    alternate_lines_bounded: std::cell::Cell<bool>,
 }
 
 fn contains_model_vertices(bounds: Option<RingBounds>, sides: &[Use]) -> bool {
@@ -1833,6 +1653,7 @@ impl Ring {
         member: Member,
         vertices: Option<&BTreeMap<usize, Point3>>,
         shared_surface: Option<&SolvedSurfaceGeometry>,
+        bounded: Option<&std::cell::Cell<bool>>,
     ) -> Option<Patch> {
         let context = RingFit {
             vertices,
@@ -1840,9 +1661,10 @@ impl Ring {
             transverse_recovery: TransverseRecovery::None,
             bounds: self.bounds,
             sites: RefCell::default(),
+            alternate_bounded: std::cell::Cell::new(false),
         };
         let try_fit = |trims: &[Trim]| fit(carrier, face, member, trims, &context);
-        try_fit(&self.trims)
+        let result = try_fit(&self.trims)
             .or_else(|| {
                 let bounds = self.bounds?;
                 let mut trims = self.trims.clone();
@@ -1865,7 +1687,13 @@ impl Ring {
                     trim.range = range;
                 }
                 changed.then(|| try_fit(&trims)).flatten()
-            })
+            });
+        if context.alternate_bounded.get() {
+            if let Some(bounded) = bounded {
+                bounded.set(true);
+            }
+        }
+        result
     }
 }
 
@@ -1976,6 +1804,7 @@ impl DecodedFace<'_> {
                     transverse_recovery,
                     bounds: self.outer.bounds,
                     sites: RefCell::default(),
+                    alternate_bounded: std::cell::Cell::new(false),
                 };
                 fit(
                     &self.carrier,
@@ -1989,8 +1818,12 @@ impl DecodedFace<'_> {
         Some(patch)
     }
 
-    pub(super) fn recover_from_shell_edges(&self, edges: &BTreeMap<usize, &Use>) -> Option<Patch> {
-        shell_edges::recover(self, edges)
+    pub(super) fn recover_from_shell_edges(
+        &self,
+        edges: &BTreeMap<usize, &Use>,
+        refusal: &mut crate::nurbs::LaneRefusals,
+    ) -> Option<Patch> {
+        shell_edges::recover(self, edges, refusal)
     }
 
     fn trims(&self) -> impl Iterator<Item = &Trim> {
@@ -2016,6 +1849,10 @@ impl DecodedFace<'_> {
         patch
     }
 
+    pub(super) fn take_alternate_lines_bounded(&self) -> bool {
+        self.alternate_lines_bounded.replace(false)
+    }
+
     pub(super) fn patch(&self, vertices: Option<&BTreeMap<usize, Point3>>) -> Option<Patch> {
         let patch = self.fitted(vertices);
         for trim in self.trims() {
@@ -2026,10 +1863,14 @@ impl DecodedFace<'_> {
 
     fn fitted(&self, vertices: Option<&BTreeMap<usize, Point3>>) -> Option<Patch> {
         let expanded;
-        let (carrier, mut patch) = if let Some(patch) =
-            self.outer
-                .patch(&self.carrier, self.face_pos, self.member, vertices, None)
-        {
+        let (carrier, mut patch) = if let Some(patch) = self.outer.patch(
+            &self.carrier,
+            self.face_pos,
+            self.member,
+            vertices,
+            None,
+            Some(&self.alternate_lines_bounded),
+        ) {
             (&self.carrier, patch)
         } else {
             let Carrier::OffsetTensor(surface, bounds, distance) = &self.carrier else {
@@ -2040,9 +1881,14 @@ impl DecodedFace<'_> {
                 return None;
             }
             expanded = Carrier::OffsetTensor(surface, full, *distance);
-            let patch = self
-                .outer
-                .patch(&expanded, self.face_pos, self.member, vertices, None)?;
+            let patch = self.outer.patch(
+                &expanded,
+                self.face_pos,
+                self.member,
+                vertices,
+                None,
+                Some(&self.alternate_lines_bounded),
+            )?;
             (&expanded, patch)
         };
         for ring in &self.inner {
@@ -2056,6 +1902,7 @@ impl DecodedFace<'_> {
                 member,
                 vertices,
                 Some(&patch.surface),
+                Some(&self.alternate_lines_bounded),
             )?;
             patch.inner_starts.push(patch.sides.len());
             patch.sides.extend(hole.sides);
@@ -2176,6 +2023,17 @@ fn restore_cylinder_lower_trim(
     Some(())
 }
 
+enum RawPcurve {
+    Line(LineTrim),
+    Circle(PcurveGeometry, [f64; 2]),
+    Jet(
+        crate::wire::records::ConsolidatedPcurve,
+        PcurveGeometry,
+        [f64; 2],
+    ),
+    Spline(PcurveGeometry, [f64; 2]),
+}
+
 /// A class-`18` line in the chart of a carrier.
 struct LineTrim {
     ends: LineEndpoints,
@@ -2183,6 +2041,7 @@ struct LineTrim {
     alternative: Option<LineEndpoints>,
     axial: bool,
     limits_from_carrier: bool,
+    sign_assumed: bool,
 }
 
 impl LineTrim {
@@ -2201,6 +2060,7 @@ impl LineTrim {
                     alternative: None,
                     axial: false,
                     limits_from_carrier: false,
+                    sign_assumed: false,
                 })
             }
             LineRecord::Axial {
@@ -2219,7 +2079,8 @@ impl LineTrim {
             _ => None,
         };
         let elided = bounds.map_or([0.0; 3], |bounds| {
-            let [first, last] = bounds[1 - axis];
+            let other_axis = usize::from(axis == 0);
+            let [first, last] = bounds[other_axis];
             [bounds[axis][0], first, last]
         });
         let [fixed, first, last] =
@@ -2244,6 +2105,7 @@ impl LineTrim {
                 .then(|| ends(0.0)),
             axial: false,
             limits_from_carrier: bounds.is_some() && matches!(fields, [Some(_), None, None]),
+            sign_assumed: false,
         })
     }
 
@@ -2257,7 +2119,9 @@ impl LineTrim {
                 point
             })
         };
-        let sign = if overlap(first, last) <= CHART_SLACK && overlap(-last, -first) > CHART_SLACK {
+        let positive_fits = overlap(first, last) > CHART_SLACK;
+        let negative_fits = overlap(-last, -first) > CHART_SLACK;
+        let sign = if !positive_fits && negative_fits {
             -1.0
         } else {
             1.0
@@ -2268,6 +2132,7 @@ impl LineTrim {
             alternative: Some(ends(-sign)),
             axial: true,
             limits_from_carrier: false,
+            sign_assumed: (positive_fits == negative_fits) && first != -last,
         }
     }
 }
@@ -2281,7 +2146,7 @@ fn uncompressed_edge_node(bytes: &[u8]) -> Option<[AllocationReference; 4]> {
         allocation_reference(bytes, &mut at)?,
     ];
     let terminal = *bytes.get(at)?;
-    (at + 1 == bytes.len()
+    (at.checked_add(1) == Some(bytes.len())
         && matches!(
             terminal,
             0x01 | 0x02 | 0x11 | 0x21 | 0x22 | 0x25 | 0x29 | 0x2a
@@ -2292,10 +2157,14 @@ fn uncompressed_edge_node(bytes: &[u8]) -> Option<[AllocationReference; 4]> {
 fn polygon(sides: &[Use]) -> Option<Vec<[f64; 2]>> {
     let mut points = Vec::new();
     for side in sides {
-        let [lo, hi] = side.curve.full_knot_endpoints().endpoints();
+        let [lo, hi] = side.curve.full_knot_endpoints();
         for i in 0..TRIM_STEPS {
-            let fraction =
-                f64::from(if side.forward { i } else { TRIM_STEPS - i }) / f64::from(TRIM_STEPS);
+            let offset = if side.forward {
+                f64::from(i)
+            } else {
+                f64::from(TRIM_STEPS) - f64::from(i)
+            };
+            let fraction = offset / f64::from(TRIM_STEPS);
             let t = (hi - lo).mul_add(fraction, lo);
             let p = eval::decode::pcurve_uv(EvaluationAdmission::Standard, &side.pcurve, t)
                 .ok()?
@@ -2356,11 +2225,11 @@ fn two_edge_joints(
             let bi = usize::from(second);
             let end_a = anchor_a.unwrap_or([
                 stations[0][0].unwrap_or(a.range[ai]),
-                stations[0][1].unwrap_or(b.range[1 - bi]),
+                stations[0][1].unwrap_or(b.range[1_usize.checked_sub(bi)?]),
             ]);
             let end_b = anchor_b.unwrap_or([
                 stations[1][0].unwrap_or(b.range[bi]),
-                stations[1][1].unwrap_or(a.range[1 - ai]),
+                stations[1][1].unwrap_or(a.range[1_usize.checked_sub(ai)?]),
             ]);
             let a_delta = end_a[0] - end_b[1];
             let b_delta = end_b[0] - end_a[1];
@@ -2563,13 +2432,17 @@ fn extend_sphere_circles(trims: &mut [Trim], [lo, hi]: [f64; 2]) {
             continue;
         }
         let mut range = trim.range;
-        for u in [
-            meridians[(i + count - 1) % count],
-            meridians[(i + 1) % count],
-        ]
-        .into_iter()
-        .flatten()
-        {
+        let Some(prev) = (if i == 0 {
+            count.checked_sub(1)
+        } else {
+            i.checked_sub(1)
+        }) else {
+            continue;
+        };
+        let Some(next) = i.checked_add(1).and_then(|v| v.checked_rem(count)) else {
+            continue;
+        };
+        for u in [meridians[prev], meridians[next]].into_iter().flatten() {
             range = [range[0].min(u), range[1].max(u)];
         }
         trim.range = range;
@@ -2638,7 +2511,9 @@ fn fit(
 fn bound_collinear_joints(trims: &mut [Trim]) -> bool {
     let mut changed = false;
     for i in 0..trims.len() {
-        let j = (i + 1) % trims.len();
+        let Some(j) = i.checked_add(1).and_then(|v| v.checked_rem(trims.len())) else {
+            continue;
+        };
         let sides = [&trims[i], &trims[j]];
         if !sides.iter().all(|side| side.pcurve.is_line()) {
             continue;
@@ -2707,6 +2582,7 @@ struct RingFit<'a> {
     transverse_recovery: TransverseRecovery,
     bounds: Option<RingBounds>,
     sites: RefCell<HashMap<[u64; 2], Option<Point3>>>,
+    alternate_bounded: std::cell::Cell<bool>,
 }
 
 // resource-cap: MAX_RING_SITES = N
@@ -2735,8 +2611,6 @@ fn fit_with_alternate_lines(
     context: &RingFit<'_>,
     recover: bool,
 ) -> Option<Patch> {
-    // resource-cap: MAX_ALTERNATE_LINES = 4
-    const MAX_ALTERNATE_LINES: usize = 4;
     let by_source = carrier.has_cropped_rolling_result() || repeated_implicit_line(trims);
     let mut trims = Cow::Borrowed(trims);
     if let (false, Carrier::Plane(_), Some(vertices)) = (by_source, carrier, context.vertices) {
@@ -2763,13 +2637,16 @@ fn fit_with_alternate_lines(
         }
     }
     if choices.len() > MAX_ALTERNATE_LINES {
+        context.alternate_bounded.set(true);
         return None;
     }
     let mut solution: Option<Patch> = None;
-    for mask in 1..(1usize << choices.len()) {
+    let limit = 1_usize.checked_shl(u32::try_from(choices.len()).ok()?)?;
+    for mask in 1..limit {
         let mut ring = trims.to_vec();
         for (lane, lines) in choices.values().enumerate() {
-            if mask & (1 << lane) != 0 {
+            let bit = 1_usize.checked_shl(u32::try_from(lane).ok()?)?;
+            if mask & bit != 0 {
                 for &(i, line) in lines {
                     ring[i].pcurve = PcurveGeometry::Line(line).into();
                 }
@@ -2810,9 +2687,9 @@ fn same_patch_boundary(first: &Patch, second: &Patch) -> bool {
             let gauges = [&a.curve, &b.curve].map(CurveGauge::new);
             (0..=TRIM_STEPS).all(|step| {
                 let fraction = f64::from(step) / f64::from(TRIM_STEPS);
-                let at = interval_parameter(a.curve.full_knot_endpoints().endpoints(), fraction);
+                let at = interval_parameter(a.curve.full_knot_endpoints(), fraction);
                 let other = interval_parameter(
-                    b.curve.full_knot_endpoints().endpoints(),
+                    b.curve.full_knot_endpoints(),
                     if same { fraction } else { 1.0 - fraction },
                 );
                 gauges[0].meets(at, &gauges[1], other, GAP_MM)
@@ -2916,7 +2793,7 @@ fn fit_ring(
     } else {
         (0..trims.len())
             .map(|i| {
-                let j = (i + 1) % trims.len();
+                let j = i.checked_add(1)?.checked_rem(trims.len())?;
                 let stations = [
                     trims[i].stations[usize::from(topological[i])],
                     trims[j].stations[usize::from(!topological[j])],
@@ -2983,22 +2860,19 @@ fn fit_ring(
                         }) {
                             return None;
                         }
-                        joint_recovery::world_join(sides, stations, site)
+                        joint_recovery::world_join(sides, stations, site, false)
                     })
                     .or_else(|| join(&trims[i], &trims[j], ends[i], ends[j]))
                     .or_else(|| pole_join(carrier, [ends[i], ends[j]], [&trims[i], &trims[j]]))
                     .or_else(|| joint_recovery::anchored([&trims[i], &trims[j]], stations))
                     .or_else(|| joint_recovery::crossing([&trims[i], &trims[j]], stations))
                     .or_else(|| {
-                        if carrier.has_cropped_rolling_result() {
-                            joint_recovery::bounded_world_join(
-                                [&trims[i], &trims[j]],
-                                stations,
-                                site,
-                            )
-                        } else {
-                            joint_recovery::world_join([&trims[i], &trims[j]], stations, site)
-                        }
+                        joint_recovery::world_join(
+                            [&trims[i], &trims[j]],
+                            stations,
+                            site,
+                            carrier.has_cropped_rolling_result(),
+                        )
                     })
                     .or_else(|| {
                         let pair = joint_recovery::extended_join(
@@ -3049,7 +2923,12 @@ fn fit_ring(
             if !reflected && !repeated_line {
                 continue;
             }
-            let entry = joints[(index + joints.len() - 1) % joints.len()][1];
+            let prev = if index == 0 {
+                joints.len().checked_sub(1)?
+            } else {
+                index.checked_sub(1)?
+            };
+            let entry = joints.get(prev)?[1];
             let exit = joints[index][0];
             for (endpoint, parameter) in if topological[index] {
                 [(0, entry), (1, exit)]
@@ -3082,7 +2961,12 @@ fn fit_ring(
             if !trim.pcurve.is_line() {
                 continue;
             }
-            let entry = joints[(index + joints.len() - 1) % joints.len()][1];
+            let prev = if index == 0 {
+                joints.len().checked_sub(1)?
+            } else {
+                index.checked_sub(1)?
+            };
+            let entry = joints.get(prev)?[1];
             let exit = joints[index][0];
             for t in [entry, exit] {
                 let bounded = t.clamp(trim.range[0], trim.range[1]);
@@ -3095,7 +2979,12 @@ fn fit_ring(
     }
     let mut chart_order = Vec::new();
     for (index, trim) in trims.iter_mut().enumerate() {
-        let entry = joints[(index + joints.len() - 1) % joints.len()][1];
+        let prev = if index == 0 {
+            joints.len().checked_sub(1)?
+        } else {
+            index.checked_sub(1)?
+        };
+        let entry = joints.get(prev)?[1];
         let exit = joints[index][0];
         if entry == exit {
             return None;
@@ -3123,15 +3012,8 @@ fn fit_ring(
             points.push([u, v]);
         }
     }
-    let center = points[0];
-    let area = points
-        .iter()
-        .zip(points.iter().cycle().skip(1))
-        .map(|(a, b)| {
-            (a[0] - center[0]) * (b[1] - center[1]) - (a[1] - center[1]) * (b[0] - center[0])
-        })
-        .sum::<f64>();
-    if area.abs() <= UV_AREA || !area.is_finite() || u_min >= u_max {
+    let area = cadmpeg_ir::numeric::planar::polygon_area_twice(&points)?.get();
+    if area.abs() <= UV_AREA || u_min >= u_max {
         return None;
     }
     let [[u_lo, u_hi], [v_lo, v_hi]] = carrier.bounds()?;
@@ -3163,10 +3045,9 @@ fn fit_ring(
     for (index, trim) in trims.iter().enumerate() {
         let evaluate = |t| {
             let [u, v] = chart(trim.uv(t)?)?;
-            let p =
-                eval::decode::surface_point_solved(EvaluationAdmission::Standard, &solved, u, v)
-                    .ok()?
-                    .get();
+            let p = eval::decode::surface_point(EvaluationAdmission::Standard, &solved, u, v)
+                .ok()?
+                .get();
             Some([p.x, p.y, p.z])
         };
         let curve_within_gap = |curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve| {
@@ -3323,9 +3204,10 @@ fn fit_ring(
         sense_inferred: carrier.roster_sense_inferred(),
         surface_fit: carrier.surface_fit(),
         surface: solved,
-        priority: u8::from(recover) * 8
-            + u8::from(extended_join_used) * 6
-            + match carrier {
+        priority: u8::from(recover)
+            .checked_mul(8)?
+            .checked_add(u8::from(extended_join_used).checked_mul(6)?)?
+            .checked_add(match carrier {
                 Carrier::OwnedRollingBall { .. } | Carrier::OffsetTensor(..) => 4,
                 Carrier::CachedTensor(..) => 3,
                 Carrier::Tensor(..)
@@ -3335,7 +3217,7 @@ fn fit_ring(
                 Carrier::Ruled(..) => 2,
                 Carrier::Plane(..) => 1,
                 _ => 0,
-            },
+            })?,
         sides,
         inner_starts: Vec::new(),
         recovery: super::SheetBoundaryRecovery {

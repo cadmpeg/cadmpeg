@@ -11,7 +11,7 @@ use cadmpeg_ir::design::options::{BodyForm, Boolean};
 use cadmpeg_ir::design::selection::PickTarget;
 
 use crate::feature_list::feature_id;
-use crate::sketches::sketch_id;
+use crate::feature_list::sketch_id;
 use crate::test_support::decode;
 use crate::test_support::legacy;
 use crate::test_support::loft::loft_document;
@@ -309,11 +309,11 @@ fn lofted_cutout_uses_cut_boolean_and_reports_assumed_loss() {
 }
 
 #[test]
-fn loft_accepts_edge_proxy_at_either_section_and_refuses_empty_proxy() {
+fn loft_keeps_unread_slot_for_empty_edge_proxy_at_either_section() {
     for index in [0, 1] {
         let result = loft_cutout_or_proxy("JMLoftedProtrusionFunction", Some((index, true)));
-        let loft = loft(&result);
-        assert_eq!(loft.sections.len(), 2);
+        let ok_loft = loft(&result);
+        assert_eq!(ok_loft.sections.len(), 2);
         assert!(codes(&result).contains(
             &crate::loss::SolidEdgeLossCode::FeatureLoftProxySectionAssumed
                 .note("")
@@ -321,21 +321,88 @@ fn loft_accepts_edge_proxy_at_either_section_and_refuses_empty_proxy() {
                 .local_code()
                 .to_owned()
         ));
-        let refused = loft_cutout_or_proxy("JMLoftedProtrusionFunction", Some((index, false)));
-        assert!(matches!(
-            operation(&refused),
-            FeatureOperation::Unresolved { .. }
-        ));
-        assert!(codes(&refused).contains(&"feature.extent-unread".to_owned()));
+        let partial = loft_cutout_or_proxy("JMLoftedProtrusionFunction", Some((index, false)));
+        let partial_loft = loft(&partial);
+        assert_eq!(partial_loft.sections.len(), 2);
+        let SectionForm::Profile(unread_section) = &partial_loft.sections[index].form else {
+            panic!("expected profile section");
+        };
+        assert_eq!(
+            unread_section.picks,
+            cadmpeg_ir::design::selection::Picks::Unread
+        );
+        assert!(codes(&partial).contains(&"feature.selection-unread".to_owned()));
+        assert_eq!(
+            partial.ir().design.features[0].unstated,
+            Some(cadmpeg_ir::topology::Unstated::Members)
+        );
     }
 }
 
 #[test]
 fn malformed_loft_feature_marks_unstated_members() {
-    let refused = loft_cutout_or_proxy("JMLoftedProtrusionFunction", Some((0, false)));
-    assert!(codes(&refused).contains(&"feature.extent-unread".to_owned()));
+    let partial = loft_cutout_or_proxy("JMLoftedProtrusionFunction", Some((0, false)));
+    assert!(codes(&partial).contains(&"feature.selection-unread".to_owned()));
     assert_eq!(
-        refused.ir().design.features[0].unstated,
+        partial.ir().design.features[0].unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
+}
+
+#[test]
+fn three_section_loft_keeps_unread_middle_section() {
+    use crate::test_support::{
+        feature_with_groups, part_body, profile_group, slot_object, Object, Slot, EXTENT_CLASSES,
+    };
+    let mut body = part_body("JMLoftedProtrusionFunction");
+    let end = body.len();
+    body.resize(end + 520, 0);
+    body[end + 60..end + 64].copy_from_slice(&0x8000_0010_u32.to_le_bytes());
+    body[end + 64..end + 68].copy_from_slice(&3_u32.to_le_bytes());
+    body[end + 68..end + 72].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+    let mut extra = Vec::new();
+    for (index, height) in [0.0_f64, 0.010, 0.020].into_iter().enumerate() {
+        let at = end + 72 + 20 * index;
+        if index == 1 {
+            let pid = 311_u32;
+            body[at..at + 4].copy_from_slice(&pid.to_le_bytes());
+            extra.push(Object {
+                id: pid,
+                form: 18,
+                flags: 0,
+                body: edge_proxy_bytes(false),
+            });
+        } else {
+            let set = LOFT_SET + 10 * u32::try_from(index).unwrap();
+            body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
+            extra.extend(profile_group(
+                set,
+                &frame(height),
+                1,
+                500 + 10 * u32::try_from(index).unwrap(),
+                &circle(0.0, 0.005),
+            ));
+        }
+    }
+    let guide_count = end + 440 + 60;
+    for (off, word) in [
+        (guide_count - 4, 0x8000_0010_u32),
+        (guide_count, 0),
+        (guide_count + 4, 0x8000_0000),
+    ] {
+        body[off..off + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    for (idx, off) in [140 + 60, 224 + 60].into_iter().enumerate() {
+        let id = 400 + u32::try_from(idx).unwrap();
+        body[end + off..end + off + 4].copy_from_slice(&id.to_le_bytes());
+        extra.push(slot_object(id, Slot::Double(44.0)).unwrap());
+    }
+    let result = decode(feature_with_groups(body, extra, &EXTENT_CLASSES));
+    let loft = loft(&result);
+    assert_eq!(loft.sections.len(), 3);
+    let SectionForm::Profile(middle) = &loft.sections[1].form else {
+        panic!("expected profile section");
+    };
+    assert_eq!(middle.picks, cadmpeg_ir::design::selection::Picks::Unread);
+    assert!(codes(&result).contains(&"feature.selection-unread".to_owned()));
 }

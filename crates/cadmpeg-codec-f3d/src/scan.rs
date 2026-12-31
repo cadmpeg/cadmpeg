@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature census from Fusion Design timeline tables.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use cadmpeg_container::scan::ScanZip;
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -13,6 +14,8 @@ use crate::design::decode::meta::{
     is_supported_feature_timeline_type, local_reference, parse_feature_timeline_record,
     FEATURE_TIMELINE_TYPE_GUID, FEATURE_TIMELINE_TYPE_VERSIONS,
 };
+
+use crate::metastream::RegisteredTypes;
 
 const META_STORAGE_PER_BYTE: u64 = 32;
 const TIMELINE_STORAGE_PER_BYTE: u64 = 32;
@@ -38,7 +41,7 @@ fn admit_parser(
 }
 
 struct Meta<'a> {
-    kinds: HashMap<u64, Vec<&'a str>>,
+    kinds: RegisteredTypes<'a>,
     timelines: BTreeMap<u64, String>,
     unregistered: bool,
 }
@@ -47,7 +50,7 @@ fn metadata<'a>(
     source: &'a crate::metastream::MetaStream,
     budget: &ScanBudget<'_>,
 ) -> Result<Meta<'a>, StopReason> {
-    let mut kinds: HashMap<u64, Vec<&str>> = HashMap::new();
+    let mut kinds = RegisteredTypes::default();
     let mut timelines = BTreeMap::new();
     let mut unregistered = false;
     for (ordinal, registration) in source.types.iter().enumerate() {
@@ -60,7 +63,7 @@ fn metadata<'a>(
         for id in registration.entities.values() {
             budget.check()?;
             budget.retain(160)?;
-            kinds.entry(*id).or_default().push(guid);
+            kinds.insert(*id, guid);
             if is_timeline {
                 match cadmpeg_f3d_native::records::references::row_tag(ordinal) {
                     Some(class) if readable => {
@@ -126,25 +129,22 @@ fn timeline(
             return Err(malformed("Fusion timeline references itself"));
         }
         let mut kind: Option<cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind> = None;
-        if let Some(registered) = meta.kinds.get(&target) {
-            for guid in registered {
-                budget.check()?;
-                if inline.is_some_and(|inline| !inline.eq_ignore_ascii_case(guid)) {
-                    continue;
-                }
-                budget.retain(128)?;
-                if let Some(candidate) =
-                    crate::design::decode::scopes::parameter_scope::scan_kind(guid)
+        for guid in meta.kinds.of(target) {
+            budget.check()?;
+            if inline.is_some_and(|inline| !inline.eq_ignore_ascii_case(guid)) {
+                continue;
+            }
+            budget.retain(128)?;
+            if let Some(candidate) = crate::design::decode::scopes::parameter_scope::scan_kind(guid)
+            {
+                if kind
+                    .as_ref()
+                    .is_some_and(|old| old.as_str() != candidate.as_str())
                 {
-                    if kind
-                        .as_ref()
-                        .is_some_and(|old| old.as_str() != candidate.as_str())
-                    {
-                        kind = None;
-                        break;
-                    }
-                    kind = Some(candidate);
+                    kind = None;
+                    break;
                 }
+                kind = Some(candidate);
             }
         }
         scan.record_feature(
@@ -246,9 +246,9 @@ fn document(
                 *unread = true;
                 continue;
             }
-            let end = parsed
-                .records
-                .get(ordinal + 1)
+            let end = ordinal
+                .checked_add(1)
+                .and_then(|next| parsed.records.get(next))
                 .map_or(u64_from_index(bytes.len()), |row| row.bulk_offset);
             let frame = usize::try_from(offset)
                 .ok()

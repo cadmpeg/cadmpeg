@@ -15,6 +15,8 @@
 //! body; one that starts with `SCMESH01` is a mesh body, written as a body
 //! with its triangles as a tessellation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod brep;
 mod carrier;
 mod emit;
@@ -26,16 +28,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::EvaluationId;
-use cadmpeg_ir::design::names::{NameEntry, TopoName};
+use cadmpeg_ir::design::names::{NameEntry, NameTable, TopoName};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
-use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::ids::{BodyId, IdentityKey, ProductDefinitionId};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::{BodyId, FaceId, IdentityKey, ProductDefinitionId, TessellationId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::{Body, BodyKind, Color};
 use serde_json::{Map, Value};
 
@@ -56,6 +59,9 @@ pub(crate) struct Outcome<'a> {
     pub(crate) unread: BTreeSet<ArenaClass>,
     pub(crate) outputs: BTreeMap<u64, Vec<BodyId>>,
     pub(crate) components: BTreeMap<u64, Vec<BodyId>>,
+    /// Per-body `(face_id, raw_name)` pairs for final-state bodies whose
+    /// `face_names` length matched their decoded face count.
+    pub(crate) final_face_names: BTreeMap<BodyId, Vec<(FaceId, String)>>,
     pub(crate) history: Option<CachedHistory<'a>>,
 }
 
@@ -85,8 +91,8 @@ impl CachedHistory<'_> {
     ) {
         losses.extend(self.tally.notes());
         unread.insert(ArenaClass::Design);
-        let earlier = if self.total_states > 0 {
-            self.total_states - 1
+        let earlier = if self.total_states >= 1 {
+            self.total_states.abs_diff(1)
         } else {
             0
         };
@@ -194,11 +200,19 @@ fn malformed(what: &str) -> CodecError {
     CodecError::malformed(format_args!("model cache: {what}"))
 }
 
-fn count(value: Option<&Value>, what: &str) -> Result<usize, CodecError> {
+pub(super) fn count_in(
+    value: Option<&Value>,
+    domain: &str,
+    what: &str,
+) -> Result<usize, CodecError> {
     value
         .and_then(Value::as_u64)
         .and_then(|number| usize::try_from(number).ok())
-        .ok_or_else(|| malformed(what))
+        .ok_or_else(|| CodecError::malformed(format_args!("{domain}: {what}")))
+}
+
+fn count(value: Option<&Value>, what: &str) -> Result<usize, CodecError> {
+    count_in(value, "model cache", what)
 }
 
 fn list<'v>(value: &'v Value, key: &str) -> Result<&'v Vec<Value>, CodecError> {
@@ -213,10 +227,11 @@ pub(crate) fn decode<'a>(
     package: &Package<'a>,
     document: View<'_>,
     object: Option<&Map<String, Value>>,
+    migrated_looks: &BTreeSet<String>,
     ir: &mut CadIr,
     annotations: &mut Annotations,
 ) -> Result<Outcome<'a>, CodecError> {
-    let mut looks = crate::look::Looks::new(object);
+    let mut looks = crate::look::Looks::new(object).with_migrated_looks(migrated_looks);
     let mut outcome = Outcome::default();
     let (selected, total_states, steps) = match select(ctx, package, document) {
         Ok(Selection::Bodies {
@@ -225,14 +240,15 @@ pub(crate) fn decode<'a>(
             steps,
         }) => {
             if states > 1 && ctx.depth() < DecodeDepth::Design {
-                outcome.unread.insert(ArenaClass::Design);
-                outcome
-                    .losses
-                    .push(SolidcraftLossCode::ModelCacheUndecoded.note(format!(
-                    "{} of the {states} cached model states, those before the final state, are \
-                     retained without decoding",
-                    states - 1
-                )));
+                if let Some(earlier) = states.checked_sub(1) {
+                    outcome.unread.insert(ArenaClass::Design);
+                    outcome
+                        .losses
+                        .push(SolidcraftLossCode::ModelCacheUndecoded.note(format!(
+                            "{earlier} of the {states} cached model states, those before the final \
+                             state, are retained without decoding"
+                        )));
+                }
             }
             (bodies, states, steps)
         }
@@ -260,6 +276,7 @@ pub(crate) fn decode<'a>(
     };
     let mut tally = emit::Tally::default();
     let mut undecoded = Vec::new();
+    let mut mismatched_names = Vec::new();
     let mut final_bodies = BTreeMap::new();
     for body in selected {
         let mut geometry = Topology::default();
@@ -290,7 +307,10 @@ pub(crate) fn decode<'a>(
                         },
                     );
                     ir.geometry.bodies.push(record);
-                    outcome.bodies += 1;
+                    outcome.bodies = outcome
+                        .bodies
+                        .checked_add(1)
+                        .ok_or_else(|| malformed("body count overflow"))?;
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => undecoded.push(format!(
@@ -323,7 +343,22 @@ pub(crate) fn decode<'a>(
                     .entry(body.component)
                     .or_default()
                     .push(id.clone());
-                name_faces(&mut geometry, &body);
+                let mismatch = name_faces(&mut geometry, &body);
+                if mismatch.is_none() && ctx.depth() >= DecodeDepth::Design {
+                    let named: Vec<(FaceId, String)> = geometry
+                        .faces
+                        .iter()
+                        .zip(&body.face_names)
+                        .filter(|(_, name)| !name.is_empty())
+                        .map(|(face, name)| (face.id.clone(), name.clone()))
+                        .collect();
+                    if !named.is_empty() {
+                        outcome.final_face_names.insert(id.clone(), named);
+                    }
+                }
+                if let Some(mismatch) = mismatch {
+                    mismatched_names.push(mismatch);
+                }
                 let faces: Vec<String> = geometry
                     .faces
                     .iter()
@@ -345,9 +380,15 @@ pub(crate) fn decode<'a>(
                 ir.geometry.append(geometry);
                 annotations.append(body_builder.build())?;
                 tally.merge(body_tally);
-                outcome.bodies += 1;
+                outcome.bodies = outcome
+                    .bodies
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("body count overflow"))?;
             }
-            Ok(None) => {}
+            Ok(None) => undecoded.push(format!(
+                "{} (no shells)",
+                body.name.as_deref().unwrap_or("unnamed")
+            )),
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => undecoded.push(format!(
                 "{} ({error})",
@@ -358,6 +399,17 @@ pub(crate) fn decode<'a>(
     let mut look_annotations = AnnotationBuilder::new();
     outcome.looks = Some(looks.finish(ctx, ir, &mut look_annotations)?);
     annotations.append(look_annotations.build())?;
+    if !mismatched_names.is_empty() {
+        outcome.unread.insert(ArenaClass::Model);
+        outcome
+            .losses
+            .push(SolidcraftLossCode::ModelCacheMalformed.note(format!(
+                "{} cached bodies have face-name lists whose length disagrees with their face \
+                 count: {}",
+                mismatched_names.len(),
+                mismatched_names.join(", ")
+            )));
+    }
     if !undecoded.is_empty() {
         outcome.unread.insert(ArenaClass::Model);
         outcome
@@ -382,9 +434,60 @@ pub(crate) fn decode<'a>(
     Ok(outcome)
 }
 
+/// Inserts parsed `EntityRef::Face` entries for final-state cached bodies
+/// into `ir.design.names`, skipping any body not owned by a product definition
+/// or any name mentioning a feature absent from `ir.design.features`.
+pub(crate) fn name_final_faces(
+    ir: &mut CadIr,
+    final_face_names: &BTreeMap<BodyId, Vec<(FaceId, String)>>,
+    catalog: &crate::history::names::FaceNameCatalog,
+) {
+    if final_face_names.is_empty() {
+        return;
+    }
+    let owned: BTreeSet<&BodyId> = ir
+        .model
+        .product_definitions
+        .iter()
+        .flat_map(|definition| definition.bodies.iter())
+        .collect();
+    let known_features: BTreeSet<&str> = ir
+        .design
+        .features
+        .iter()
+        .map(|feature| feature.id.as_str())
+        .collect();
+    let mut entries = ir.design.names.entries().clone();
+    for (body_id, faces) in final_face_names {
+        if !owned.contains(body_id) {
+            continue;
+        }
+        for (face_id, raw_name) in faces {
+            let Some(topo) = catalog.parse_face(raw_name) else {
+                continue;
+            };
+            if !topo
+                .features()
+                .all(|feature| known_features.contains(feature.as_str()))
+            {
+                continue;
+            }
+            entries.insert(
+                EntityRef::Face(face_id.clone()),
+                NameEntry {
+                    name: Some(topo),
+                    ..NameEntry::new()
+                },
+            );
+        }
+    }
+    ir.design.names = NameTable::from(entries);
+}
+
 pub(crate) fn decode_evaluations(
     ctx: &DecodeContext<'_>,
     history: CachedHistory<'_>,
+    face_catalog: &crate::history::names::FaceNameCatalog,
     ir: &mut CadIr,
     annotations: &mut Annotations,
     losses: &mut Vec<LossNote>,
@@ -415,12 +518,14 @@ pub(crate) fn decode_evaluations(
         .iter()
         .map(|definition| definition.id.clone())
         .collect();
-    let mut prev_owners: BTreeMap<BodyId, ProductDefinitionId> = BTreeMap::new();
-    for definition in &ir.model.product_definitions {
-        for body in &definition.bodies {
-            prev_owners.insert(body.clone(), definition.id.clone());
-        }
-    }
+    let listed: std::collections::HashMap<_, _> =
+        cadmpeg_ir::products::first_listing(&ir.model.product_definitions, |definition| {
+            &definition.bodies
+        });
+    let mut prev_owners: BTreeMap<BodyId, ProductDefinitionId> = listed
+        .into_iter()
+        .map(|(body, definition)| (body.clone(), definition.id.clone()))
+        .collect();
     let mut prev_names: BTreeMap<EntityRef, NameEntry> = ir.design.names.entries().clone();
     let mut prev_bodies: BTreeMap<BodyId, EmittedBody> = history.final_bodies;
 
@@ -449,6 +554,7 @@ pub(crate) fn decode_evaluations(
     let mut tally = history.tally;
     let mut undecoded_states = 0_usize;
     let mut undecoded_bodies = Vec::new();
+    let mut mismatched_names = Vec::new();
 
     for step in history.steps.iter().rev() {
         let Some((feature_id, stateless, step_ordinal)) = feature_lookup(step.feature_id) else {
@@ -462,7 +568,9 @@ pub(crate) fn decode_evaluations(
             continue;
         }
         if bases.room() == 0 {
-            undecoded_states += 1;
+            undecoded_states = undecoded_states
+                .checked_add(1)
+                .ok_or_else(|| malformed("undecoded state count overflow"))?;
             continue;
         }
         let mut target_keys = BTreeSet::new();
@@ -483,7 +591,9 @@ pub(crate) fn decode_evaluations(
             }
         }
         if duplicate_key || has_new_mesh {
-            undecoded_states += 1;
+            undecoded_states = undecoded_states
+                .checked_add(1)
+                .ok_or_else(|| malformed("undecoded state count overflow"))?;
             continue;
         }
 
@@ -526,7 +636,9 @@ pub(crate) fn decode_evaluations(
             });
             match emitted {
                 Ok(Some(emitted_id)) => {
-                    name_faces(&mut geometry, body);
+                    if let Some(mismatch) = name_faces(&mut geometry, body) {
+                        mismatched_names.push(mismatch);
+                    }
                     let refs = topology_refs(&geometry);
                     if prev_bodies.contains_key(&emitted_id) {
                         replaced_refs.extend(refs.iter().cloned());
@@ -542,7 +654,14 @@ pub(crate) fn decode_evaluations(
                     step_annotations.append(body_builder.build())?;
                     step_tally.merge(body_tally);
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    undecoded_bodies.push(format!(
+                        "{} (no shells)",
+                        body.name.as_deref().unwrap_or("unnamed")
+                    ));
+                    step_failed = true;
+                    break;
+                }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
                     undecoded_bodies.push(format!(
@@ -555,7 +674,9 @@ pub(crate) fn decode_evaluations(
             }
         }
         if step_failed {
-            undecoded_states += 1;
+            undecoded_states = undecoded_states
+                .checked_add(1)
+                .ok_or_else(|| malformed("undecoded state count overflow"))?;
             continue;
         }
 
@@ -590,6 +711,40 @@ pub(crate) fn decode_evaluations(
             );
             if known_defs.contains(&def) {
                 next_owners.insert(id.clone(), def);
+                if let Some(emitted_body) = next_bodies.get(&id) {
+                    let face_ids: Vec<&FaceId> = emitted_body
+                        .refs
+                        .iter()
+                        .filter_map(|record_ref| match record_ref {
+                            RecordRef::Face(face_id) => Some(face_id),
+                            _ => None,
+                        })
+                        .collect();
+                    if body.face_names.len() == face_ids.len() {
+                        for (face_id, raw_name) in face_ids.into_iter().zip(&body.face_names) {
+                            if raw_name.is_empty() {
+                                continue;
+                            }
+                            let Some(topo) = face_catalog.parse_face(raw_name) else {
+                                continue;
+                            };
+                            if !topo.features().all(|feature| {
+                                feature_index
+                                    .get(feature.as_str())
+                                    .is_some_and(|(_, _, ordinal)| *ordinal <= step_ordinal)
+                            }) {
+                                continue;
+                            }
+                            next_names.insert(
+                                EntityRef::Face(face_id.clone()),
+                                NameEntry {
+                                    name: Some(topo),
+                                    ..NameEntry::new()
+                                },
+                            );
+                        }
+                    }
+                }
                 if let Some(maker) = body.feature {
                     if let Some((maker_id, maker_stateless, maker_ordinal)) = feature_lookup(maker)
                     {
@@ -602,7 +757,9 @@ pub(crate) fn decode_evaluations(
                                     ..NameEntry::new()
                                 },
                             );
-                            *index += 1;
+                            *index = index
+                                .checked_add(1)
+                                .ok_or_else(|| malformed("body index overflow"))?;
                         }
                     }
                 }
@@ -648,6 +805,15 @@ pub(crate) fn decode_evaluations(
             history.total_states
         )));
     }
+    if !mismatched_names.is_empty() {
+        unread.insert(ArenaClass::Model);
+        losses.push(SolidcraftLossCode::ModelCacheMalformed.note(format!(
+            "{} cached bodies of earlier states have face-name lists whose length disagrees with \
+             their face count: {}",
+            mismatched_names.len(),
+            mismatched_names.join(", ")
+        )));
+    }
     if !undecoded_bodies.is_empty() {
         losses.push(SolidcraftLossCode::BodyUndecoded.note(format!(
             "{} cached bodies of earlier states did not decode into neutral topology and are \
@@ -681,12 +847,20 @@ pub(crate) fn probe_body(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<(),
     .map(|_| ())
 }
 
-fn name_faces(geometry: &mut Topology, body: &ModelBody<'_>) {
+fn name_faces(geometry: &mut Topology, body: &ModelBody<'_>) -> Option<String> {
     for (face, name) in geometry.faces.iter_mut().zip(&body.face_names) {
         if !name.is_empty() {
             face.name = Some(name.clone());
         }
     }
+    (!body.face_names.is_empty() && body.face_names.len() != geometry.faces.len()).then(|| {
+        format!(
+            "{} ({} names for {} faces)",
+            body.name.as_deref().unwrap_or("unnamed"),
+            body.face_names.len(),
+            geometry.faces.len()
+        )
+    })
 }
 
 fn mesh_body(
@@ -833,20 +1007,23 @@ fn state_bodies<'a>(
                     .get("component")
                     .and_then(Value::as_u64)
                     .unwrap_or(0),
-                face_names: model_body
-                    .get("names")
-                    .and_then(Value::as_u64)
-                    .and_then(|index| usize::try_from(index).ok())
-                    .and_then(|index| names.get(index))
-                    .and_then(|names| names.get("faces"))
-                    .and_then(Value::as_array)
-                    .map(|faces| {
-                        faces
-                            .iter()
-                            .map(|face| face.as_str().unwrap_or_default().to_owned())
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+                face_names: match model_body.get("names").filter(|value| !value.is_null()) {
+                    None => Vec::new(),
+                    Some(value) => {
+                        let index = count(Some(value), "model body names")?;
+                        names
+                            .get(index)
+                            .and_then(|names| names.get("faces"))
+                            .and_then(Value::as_array)
+                            .map(|faces| {
+                                faces
+                                    .iter()
+                                    .map(|face| face.as_str().unwrap_or_default().to_owned())
+                                    .collect()
+                            })
+                            .unwrap_or_default()
+                    }
+                },
             });
         }
     }
@@ -988,8 +1165,9 @@ mod tests {
     use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
     use cadmpeg_core::json;
     use cadmpeg_ir::annotations::Annotations;
-    use cadmpeg_ir::document::{CadIr, SourceMeta};
+    use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::hash::sha256_hex;
+    use cadmpeg_ir::SourceMeta;
 
     use super::*;
     use crate::package::DOCUMENT_MEMBER;
@@ -1075,7 +1253,16 @@ mod tests {
             BTreeMap::new(),
         ));
         let mut annotations = Annotations::default();
-        let outcome = decode(&ctx, &package, doc_view, None, &mut ir, &mut annotations).unwrap();
+        let outcome = decode(
+            &ctx,
+            &package,
+            doc_view,
+            None,
+            &BTreeSet::new(),
+            &mut ir,
+            &mut annotations,
+        )
+        .unwrap();
         let bodies_count = outcome.bodies;
         let losses = outcome.losses;
         ctx.finish_session().unwrap();
@@ -1100,6 +1287,243 @@ mod tests {
         assert_eq!(
             bad_matrix_losses[0].code.to_string(),
             "solidcraft/cache.model-malformed"
+        );
+    }
+
+    fn encode_tagged(value: &Value, out: &mut Vec<u8>) {
+        match value {
+            Value::Null => out.push(0),
+            Value::Bool(false) => out.push(1),
+            Value::Bool(true) => out.push(2),
+            Value::Number(number) => {
+                if let Some(unsigned) = number.as_u64() {
+                    out.push(4);
+                    out.extend_from_slice(&unsigned.to_le_bytes());
+                } else if let Some(signed) = number.as_i64() {
+                    out.push(3);
+                    out.extend_from_slice(&signed.to_le_bytes());
+                } else {
+                    out.push(5);
+                    out.extend_from_slice(&number.as_f64().unwrap().to_le_bytes());
+                }
+            }
+            Value::String(text) => {
+                out.push(6);
+                out.extend_from_slice(&u32::try_from(text.len()).unwrap().to_le_bytes());
+                out.extend_from_slice(text.as_bytes());
+            }
+            Value::Array(items) => {
+                out.push(7);
+                out.extend_from_slice(&u32::try_from(items.len()).unwrap().to_le_bytes());
+                for item in items {
+                    encode_tagged(item, out);
+                }
+            }
+            Value::Object(map) => {
+                let mut entries: Vec<_> = map.iter().collect();
+                entries.sort_by_key(|(key, _)| key.as_bytes());
+                out.push(8);
+                out.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
+                for (key, item) in entries {
+                    out.extend_from_slice(&u32::try_from(key.len()).unwrap().to_le_bytes());
+                    out.extend_from_slice(key.as_bytes());
+                    encode_tagged(item, out);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn empty_shell_body_charges_body_undecoded() {
+        let document = box_document("solidcraft/57");
+        let document_bytes = serde_json::to_vec(&document).unwrap();
+        let saved = json!({
+            "metadata": {},
+            "runtime": {},
+            "solid": {
+                "version": 5,
+                "tolerance": 1.0e-6,
+                "regions": [{"shells": [], "void": false}],
+                "shells": [],
+                "faces": [],
+                "edges": [],
+                "vertices": []
+            }
+        });
+        let mut slice = value::SIGNATURE.to_vec();
+        encode_tagged(&saved, &mut slice);
+        let manifest = serde_json::to_vec(&json!({
+            "format": CACHE_FORMAT,
+            "document": sha256_hex(&document_bytes),
+            "payload": sha256_hex(&slice),
+            "slices": [[0, slice.len()]],
+            "bodies": [[0]],
+            "model": {
+                "features": [{"id": 1, "skipped": false, "state": 0}],
+                "states": [{"bodies": [[0, 1]]}],
+                "model_bodies": [{"body": 0, "key": "b0", "name": "Empty", "component": 0}]
+            }
+        }))
+        .unwrap();
+        let zip = container(
+            &document,
+            &[(MANIFEST_MEMBER, &manifest), (PAYLOAD_MEMBER, &slice)],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&zip, &arena, &policy).unwrap();
+        let package = Package::open(&ctx, root).unwrap();
+        let doc_view = package.member(&ctx, DOCUMENT_MEMBER).unwrap();
+        let mut ir = CadIr::decoded(SourceMeta::classified(
+            DialectLayers::of(DialectMatch::admitted(
+                crate::dialect::SOLIDCRAFT_CONTAINER_1_V57,
+            )),
+            BTreeMap::new(),
+        ));
+        let mut annotations = Annotations::default();
+        let outcome = decode(
+            &ctx,
+            &package,
+            doc_view,
+            None,
+            &BTreeSet::new(),
+            &mut ir,
+            &mut annotations,
+        )
+        .unwrap();
+        ctx.finish_session().unwrap();
+        assert_eq!(outcome.bodies, 0);
+        assert!(
+            outcome
+                .losses
+                .iter()
+                .any(|loss| loss.code == SolidcraftLossCode::BodyUndecoded.kind()),
+            "{:?}",
+            outcome.losses
+        );
+    }
+
+    #[test]
+    fn mismatched_face_name_count_charges_a_loss() {
+        let fixture = include_bytes!("../tests/fixtures/cli-saved.sc");
+        let members = crate::test_support::members(fixture);
+        let doc_bytes = &members
+            .iter()
+            .find(|(name, _)| name == DOCUMENT_MEMBER)
+            .unwrap()
+            .1;
+        let payload = &members
+            .iter()
+            .find(|(name, _)| name == PAYLOAD_MEMBER)
+            .unwrap()
+            .1;
+        let mut manifest: Value = cadmpeg_core::serde_erase::json::from_slice(
+            &members
+                .iter()
+                .find(|(name, _)| name == MANIFEST_MEMBER)
+                .unwrap()
+                .1,
+        )
+        .unwrap();
+        manifest["model"]["names"] = json!([{"faces": ["only_one"]}]);
+        manifest["model"]["model_bodies"][0]["names"] = json!(0);
+        let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
+        let doc: Value = cadmpeg_core::serde_erase::json::from_slice(doc_bytes).unwrap();
+        let zip = container(
+            &doc,
+            &[
+                (MANIFEST_MEMBER, &manifest_bytes),
+                (PAYLOAD_MEMBER, payload),
+            ],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&zip, &arena, &policy).unwrap();
+        let package = Package::open(&ctx, root).unwrap();
+        let doc_view = package.member(&ctx, DOCUMENT_MEMBER).unwrap();
+        let mut ir = CadIr::decoded(SourceMeta::classified(
+            DialectLayers::of(DialectMatch::admitted(
+                crate::dialect::SOLIDCRAFT_CONTAINER_1_V57,
+            )),
+            BTreeMap::new(),
+        ));
+        let mut annotations = Annotations::default();
+        let outcome = decode(
+            &ctx,
+            &package,
+            doc_view,
+            None,
+            &BTreeSet::new(),
+            &mut ir,
+            &mut annotations,
+        )
+        .unwrap();
+        ctx.finish_session().unwrap();
+        assert_eq!(outcome.bodies, 1);
+        assert!(
+            outcome
+                .losses
+                .iter()
+                .any(|loss| loss.code == SolidcraftLossCode::ModelCacheMalformed.kind()),
+            "{:?}",
+            outcome.losses
+        );
+    }
+
+    #[test]
+    fn malformed_names_index_charges_model_malformed() {
+        let document = box_document("solidcraft/57");
+        let document_bytes = serde_json::to_vec(&document).unwrap();
+        let slice = mesh_slice();
+        let manifest = serde_json::to_vec(&json!({
+            "format": CACHE_FORMAT,
+            "document": sha256_hex(&document_bytes),
+            "payload": sha256_hex(&slice),
+            "slices": [[0, slice.len()]],
+            "bodies": [[0]],
+            "model": {
+                "features": [{"id": 1, "skipped": false, "state": 0}],
+                "states": [{"bodies": [[0, 1]]}],
+                "names": [],
+                "model_bodies": [{"body": 0, "key": "b0", "name": "Bad", "component": 0, "names": "bad"}]
+            }
+        }))
+        .unwrap();
+        let zip = container(
+            &document,
+            &[(MANIFEST_MEMBER, &manifest), (PAYLOAD_MEMBER, &slice)],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&zip, &arena, &policy).unwrap();
+        let package = Package::open(&ctx, root).unwrap();
+        let doc_view = package.member(&ctx, DOCUMENT_MEMBER).unwrap();
+        let mut ir = CadIr::decoded(SourceMeta::classified(
+            DialectLayers::of(DialectMatch::admitted(
+                crate::dialect::SOLIDCRAFT_CONTAINER_1_V57,
+            )),
+            BTreeMap::new(),
+        ));
+        let mut annotations = Annotations::default();
+        let outcome = decode(
+            &ctx,
+            &package,
+            doc_view,
+            None,
+            &BTreeSet::new(),
+            &mut ir,
+            &mut annotations,
+        )
+        .unwrap();
+        ctx.finish_session().unwrap();
+        assert_eq!(outcome.bodies, 0);
+        assert!(
+            outcome
+                .losses
+                .iter()
+                .any(|loss| loss.code == SolidcraftLossCode::ModelCacheMalformed.kind()),
+            "{:?}",
+            outcome.losses
         );
     }
 }

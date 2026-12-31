@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse exact legacy As-built assembly alignment frames.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::decode::operands::entity_selections::parse_entity_selection_prefix;
-use crate::design::decode::operands::face_operand_frames::parse_face_operand;
+use crate::design::decode::operands::face_operand_frames::{
+    parse_face_operand_with_index, RecipeIndex,
+};
 use crate::layout::assembly_as_built_421_frame_297 as as_built_421_frame_297;
 use crate::layout::assembly_as_built_421_frame_327 as as_built_421_frame_327;
 use crate::layout::assembly_as_built_421_frame_376 as as_built_421_frame_376;
@@ -291,6 +294,7 @@ pub(super) fn exact_legacy_as_built_421_operands(
         crate::design::assembly::LegacyAsBuilt421Generation::Class417 => "332",
         crate::design::assembly::LegacyAsBuilt421Generation::Class457 => "264",
     };
+    let recipe_index = RecipeIndex::new(recipes);
     let first_selection = match exact_legacy_as_built_face_selection(
 ctx,
 bytes,
@@ -298,7 +302,7 @@ records,
 scope,
 1,
 (first_selection_record_index, selection_class_tag),
-recipes,
+&recipe_index,
 ) {
         Ok(Some(selection)) => selection,
         Ok(None) => return None,
@@ -311,7 +315,7 @@ records,
 scope,
 3,
 (second_selection_record_index, selection_class_tag),
-recipes,
+&recipe_index,
 ) {
         Ok(Some(selection)) => selection,
         Ok(None) => return None,
@@ -352,7 +356,7 @@ fn exact_legacy_as_built_face_selection(
     scope: &DesignParameterScope,
     scope_reference_ordinal: u32,
     (record_index, expected_class_tag): (u32, &str),
-    recipes: &[ConstructionRecipe],
+    recipe_index: &RecipeIndex<'_>,
 ) -> Result<Option<DesignAssemblyLegacySelection>, cadmpeg_core::CodecError> {
     let Some(scope_start) = usize::try_from(scope.byte_offset()).ok() else {
         return Ok(None);
@@ -367,11 +371,7 @@ fn exact_legacy_as_built_face_selection(
                     .checked_add(1)?,
             )
             .and_then(|record_index| {
-                records
-                    .offsets(*record_index)
-                    .iter()
-                    .copied()
-                    .find(|offset| *offset > scope_start)
+                records.first_at_or_after(scope_start.checked_add(1)?, *record_index)
             })
             .and_then(|offset| u64::try_from(offset).ok())
     })();
@@ -399,7 +399,7 @@ fn exact_legacy_as_built_face_selection(
                 class_tag: class_tag.clone().try_into().ok()?,
                 byte_offset: u64::try_from(byte_offset).ok()?,
             };
-            let operand = parse_face_operand(
+            let operand = parse_face_operand_with_index(
                 ctx,
                 bytes,
                 records,
@@ -411,7 +411,7 @@ fn exact_legacy_as_built_face_selection(
                     next_byte_offset,
                     header: &header,
                 },
-                recipes,
+                recipe_index,
             )?;
             let operand = match operand {
                 Ok(operand) => operand,

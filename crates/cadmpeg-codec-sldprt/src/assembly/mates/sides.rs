@@ -4,6 +4,7 @@
 //! A side is found by its side mark, which ends the two class tags of the
 //! side. The reader does not count the class map of the list, so it resolves a
 //! class reference only where the list leaves one choice.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -13,13 +14,16 @@ use serde::Serialize;
 
 use crate::declaration::{declaration_at, declarations};
 use crate::layout::mate_side_mark as side_mark;
+use crate::sole::sole;
+use crate::word::{is_class_token, CLASS_TAG_BIT};
 
-use super::{is_class_reference, markers, string_at, Head, NEW_CLASS};
 use super::{is_instance_text, name_tail, operand_head};
+use super::{markers, string_at, Head, NEW_CLASS};
 
 const CLASS_PREFIXES: [&str; 4] = ["mo", "dm", "gc", "sg"];
 const FIRST_WRAPPER_OFFSET: u32 = 3;
 const MARKER_LEN: usize = side_mark::TWO - side_mark::MARKER;
+const MARKER_END: usize = side_mark::MARKER + MARKER_LEN;
 const SURFACE_TEXT: &str = "SurfIdRep";
 
 /// One side of a mate record.
@@ -64,11 +68,15 @@ pub(super) struct SideReader {
 
 impl SideReader {
     pub(super) fn new(bytes: &[u8], base: Option<u32>, first: &Head) -> Option<Self> {
-        let mut offset = first.name_end + name_tail::LEN + operand_head::LEN;
+        let mut offset = first
+            .name_end
+            .checked_add(name_tail::LEN)?
+            .checked_add(operand_head::LEN)?;
         for _ in 0..2 {
-            offset += tag_length(bytes, offset)?;
+            offset = offset.checked_add(tag_length(bytes, offset)?)?;
         }
-        let marker = bytes.get(offset..offset + MARKER_LEN)?.try_into().ok()?;
+        let marker_end = offset.checked_add(MARKER_LEN)?;
+        let marker = bytes.get(offset..marker_end)?.try_into().ok()?;
         Some(Self {
             marker,
             base,
@@ -84,22 +92,41 @@ impl SideReader {
         name_end: usize,
         end: usize,
         listed: usize,
-    ) -> Result<Vec<MateSide>, CodecError> {
+    ) -> Result<(Vec<MateSide>, Vec<usize>), CodecError> {
         let mut found = Vec::new();
         let mut offset = name_end;
-        while offset + side_mark::LEN <= end {
+        while offset
+            .checked_add(side_mark::LEN)
+            .is_some_and(|mark_end| mark_end <= end)
+        {
             if !self.is_mark(bytes, offset) {
-                offset += 1;
+                let Some(next) = offset.checked_add(1) else {
+                    break;
+                };
+                offset = next;
                 continue;
             }
             if let Some(side) = self.wrapper(bytes, offset) {
                 found.push(side);
             }
-            offset += side_mark::LEN;
+            let Some(next) = offset.checked_add(side_mark::LEN) else {
+                break;
+            };
+            offset = next;
         }
         let mut sides = Vec::with_capacity(found.len());
-        for (index, (start, class)) in found.iter().enumerate() {
-            let stop = found.get(index + 1).map_or(end, |(next, _)| *next);
+        let mut assumed = Vec::new();
+        for (index, (start, class, class_assumed)) in found.iter().enumerate() {
+            if *class_assumed {
+                let side_number = index.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("SolidWorks mate side number overflows")
+                })?;
+                assumed.push(side_number);
+            }
+            let stop = index
+                .checked_add(1)
+                .and_then(|next| found.get(next))
+                .map_or(end, |(next, _, _)| *next);
             let mut side = MateSide {
                 class: class.clone(),
                 listed: index < listed,
@@ -124,47 +151,52 @@ impl SideReader {
             }
             sides.push(side);
         }
-        Ok(sides)
+        Ok((sides, assumed))
     }
 
     fn is_mark(&self, bytes: &[u8], offset: usize) -> bool {
-        bytes
-            .get(offset..offset + side_mark::LEN)
+        offset
+            .checked_add(side_mark::LEN)
+            .and_then(|mark_end| bytes.get(offset..mark_end))
             .is_some_and(|mark| {
-                mark[side_mark::MARKER..side_mark::MARKER + MARKER_LEN] == self.marker
+                mark[side_mark::MARKER..MARKER_END] == self.marker
                     && View::u16_le_at(mark, side_mark::TWO) == Some(side_mark::TWO_VALUE)
                     && mark[side_mark::ZERO..].iter().all(|byte| *byte == 0)
             })
     }
 
-    fn wrapper(&mut self, bytes: &[u8], mark: usize) -> Option<(usize, Option<String>)> {
+    fn wrapper(&mut self, bytes: &[u8], mark: usize) -> Option<(usize, Option<String>, bool)> {
         let inner = self.tag_ending_at(bytes, mark)?;
         let wrapper = self.tag_ending_at(bytes, inner.start())?;
         let start = wrapper.start();
-        let class = match wrapper {
+        let (class, assumed) = match wrapper {
             Tag::Declared { name, .. } => {
                 if !self.wrappers.contains(&name) {
                     self.wrappers.push(name.clone());
                 }
-                Some(name)
+                (Some(name), false)
             }
-            Tag::Reference { index, .. } => self.referenced(index),
+            Tag::Reference { index, .. } => match self.referenced(index) {
+                Some((name, assumed)) => (Some(name), assumed),
+                None => (None, false),
+            },
         };
-        Some((start, class))
+        Some((start, class, assumed))
     }
 
-    fn referenced(&self, index: u16) -> Option<String> {
+    fn referenced(&self, index: u16) -> Option<(String, bool)> {
         let first = self.wrappers.first()?;
         let first_wrapper = self
             .base
-            .and_then(|base| base.checked_add(FIRST_WRAPPER_OFFSET));
-        if first_wrapper == Some(u32::from(index)) {
-            return Some(first.clone());
+            .and_then(|base| base.checked_add(FIRST_WRAPPER_OFFSET))?;
+        let index = u32::from(index);
+        if index == first_wrapper {
+            return Some((first.clone(), false));
         }
-        match &self.wrappers[1..] {
-            [only] => Some(only.clone()),
-            _ => None,
-        }
+        (index > first_wrapper)
+            .then(|| sole(&self.wrappers[1..]).cloned())
+            .flatten()
+            .map(|name| (name, true))
     }
 
     fn tag_ending_at(&self, bytes: &[u8], end: usize) -> Option<Tag> {
@@ -175,17 +207,18 @@ impl SideReader {
             });
         }
         let start = end.checked_sub(2)?;
-        let tag = View::u16_le_at(bytes, start).filter(|tag| is_class_reference(*tag))?;
+        let tag = View::u16_le_at(bytes, start).filter(|tag| is_class_token(*tag))?;
         Some(Tag::Reference {
             start,
-            index: tag & !super::CLASS_REFERENCE,
+            index: tag & !CLASS_TAG_BIT,
         })
     }
 }
 
 fn tag_length(bytes: &[u8], offset: usize) -> Option<usize> {
-    if bytes.get(offset..offset + NEW_CLASS.len())? == NEW_CLASS {
-        Some(declaration_at(bytes, offset)?.body() - offset)
+    let tag_end = offset.checked_add(NEW_CLASS.len())?;
+    if bytes.get(offset..tag_end)? == NEW_CLASS {
+        declaration_at(bytes, offset)?.body()?.checked_sub(offset)
     } else {
         Some(2)
     }
@@ -198,9 +231,9 @@ fn declared_classes(bytes: &[u8]) -> BTreeMap<usize, (usize, String)> {
                 .iter()
                 .any(|prefix| declaration.name.starts_with(prefix))
         })
-        .map(|declaration| {
+        .filter_map(|declaration| {
             let name = declaration.name.to_owned();
-            (declaration.body(), (declaration.offset, name))
+            Some((declaration.body()?, (declaration.offset, name)))
         })
         .collect()
 }

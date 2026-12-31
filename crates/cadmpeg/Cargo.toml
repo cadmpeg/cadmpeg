@@ -27,32 +27,45 @@ default = [
   "3mf",
   "alibre",
   "brep",
+  "brlcad",
+  "c3d",
   "catia",
   "catiav4",
   "cgr",
+  "ckd",
+  "cocreate",
   "creo",
   "dae",
   "dgn",
+  "dwf",
   "dwg",
   "dxf",
   "edrawings",
   "f3d",
+  "fbx",
   "fcstd",
   "gltf",
+  "idf",
+  "idx",
   "ifc",
   "iges",
   "inventor",
   "ironcad",
   "jt",
+  "kompas",
+  "mjcf",
+  "nwd",
   "nx",
   "obj",
   "off",
   "onshape",
+  "openscad",
   "plasticity",
   "pln",
   "ply",
   "prc",
   "pvz",
+  "qif",
   "rhino",
   "rvt",
   "sat",
@@ -65,7 +78,12 @@ default = [
   "solidedge",
   "step",
   "stl",
+  "svg",
+  "topsolid",
+  "u3d",
+  "urdf",
   "usd",
+  "vda",
   "vwx",
   "wire",
   "xt",
@@ -81,32 +99,45 @@ default = [
 3mf = ["cadmpeg-registry/3mf"]
 alibre = ["cadmpeg-registry/alibre"]
 brep = ["cadmpeg-registry/brep", "fcstd"]
+brlcad = ["cadmpeg-registry/brlcad"]
+c3d = ["cadmpeg-registry/c3d"]
 catia = ["cadmpeg-registry/catia", "dep:cadmpeg-codec-catia"]
 catiav4 = ["cadmpeg-registry/catiav4"]
 cgr = ["cadmpeg-registry/cgr"]
+ckd = ["cadmpeg-registry/ckd"]
+cocreate = ["cadmpeg-registry/cocreate"]
 creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
 dae = ["cadmpeg-registry/dae"]
 dgn = ["cadmpeg-registry/dgn"]
+dwf = ["cadmpeg-registry/dwf"]
 dwg = ["cadmpeg-registry/dwg"]
 dxf = ["cadmpeg-registry/dxf"]
 edrawings = ["cadmpeg-registry/edrawings"]
 f3d = ["cadmpeg-registry/f3d", "dep:cadmpeg-codec-f3d"]
+fbx = ["cadmpeg-registry/fbx"]
 fcstd = ["cadmpeg-registry/fcstd", "dep:cadmpeg-codec-freecad"]
 gltf = ["cadmpeg-registry/gltf"]
+idf = ["cadmpeg-registry/idf"]
+idx = ["cadmpeg-registry/idx"]
 ifc = ["cadmpeg-registry/ifc"]
 iges = ["cadmpeg-registry/iges", "dep:cadmpeg-codec-iges"]
 inventor = ["cadmpeg-registry/inventor"]
 ironcad = ["cadmpeg-registry/ironcad"]
 jt = ["cadmpeg-registry/jt"]
+kompas = ["cadmpeg-registry/kompas"]
+mjcf = ["cadmpeg-registry/mjcf"]
+nwd = ["cadmpeg-registry/nwd"]
 nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
 obj = ["cadmpeg-registry/obj"]
 off = ["cadmpeg-registry/off"]
 onshape = ["cadmpeg-registry/onshape", "step"]
+openscad = ["cadmpeg-registry/openscad"]
 plasticity = ["cadmpeg-registry/plasticity"]
 pln = ["cadmpeg-registry/pln"]
 ply = ["cadmpeg-registry/ply"]
 prc = ["cadmpeg-registry/prc"]
 pvz = ["cadmpeg-registry/pvz"]
+qif = ["cadmpeg-registry/qif"]
 rhino = ["cadmpeg-registry/rhino", "dep:cadmpeg-codec-rhino"]
 rvt = ["cadmpeg-registry/rvt"]
 sat = ["cadmpeg-registry/sat"]
@@ -119,7 +150,12 @@ solidcraft = ["cadmpeg-registry/solidcraft"]
 solidedge = ["cadmpeg-registry/solidedge"]
 step = ["cadmpeg-registry/step", "dep:cadmpeg-codec-step"]
 stl = ["cadmpeg-registry/stl"]
+svg = ["cadmpeg-registry/svg"]
+topsolid = ["cadmpeg-registry/topsolid"]
+u3d = ["cadmpeg-registry/u3d"]
+urdf = ["cadmpeg-registry/urdf"]
 usd = ["cadmpeg-registry/usd"]
+vda = ["cadmpeg-registry/vda"]
 vwx = ["cadmpeg-registry/vwx"]
 wire = ["cadmpeg-registry/wire"]
 xt = ["cadmpeg-registry/xt"]
@@ -133,6 +169,7 @@ cadmpeg-derive.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-ir.workspace = true
 cadmpeg-measure.workspace = true
+cadmpeg-mechanism.workspace = true
 cadmpeg-tessellate.workspace = true
 cadmpeg-registry.workspace = true
 cadmpeg-codec-freecad = { workspace = true, optional = true }

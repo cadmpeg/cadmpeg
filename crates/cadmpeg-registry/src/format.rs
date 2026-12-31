@@ -3,7 +3,7 @@
 
 use crate::registry::RegistryLoadError;
 use cadmpeg_core::dialect::DialectId;
-use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::ids::FormatId;
 
 /// An output format this build can write.
 ///
@@ -39,12 +39,21 @@ pub enum Format {
     /// `SolidCraft` `.sc` or `.solidcraft`. Also spelled `sc`.
     #[cfg(feature = "solidcraft")]
     Solidcraft,
-    /// Parasolid transmit file `.x_b`.
+    /// Parasolid transmit file (`.x_b`, `.xmt_bin`).
     #[cfg(feature = "xt")]
     Xt,
     /// Open CASCADE text `BRep` (`.brep`, `.brp`).
     #[cfg(feature = "brep")]
     Brep,
+    /// ISO 23952 Quality Information Framework (`.qif`).
+    #[cfg(feature = "qif")]
+    Qif,
+    /// `MuJoCo` MJCF model (`.xml`, `.mjcf`).
+    #[cfg(feature = "mjcf")]
+    Mjcf,
+    /// URDF robot model (`.urdf`) with its meshes beside it.
+    #[cfg(feature = "urdf")]
+    Urdf,
     /// STL triangle mesh.
     #[cfg(feature = "stl")]
     Stl,
@@ -93,6 +102,12 @@ impl Format {
             Self::Xt,
             #[cfg(feature = "brep")]
             Self::Brep,
+            #[cfg(feature = "qif")]
+            Self::Qif,
+            #[cfg(feature = "mjcf")]
+            Self::Mjcf,
+            #[cfg(feature = "urdf")]
+            Self::Urdf,
             #[cfg(feature = "stl")]
             Self::Stl,
             #[cfg(feature = "obj")]
@@ -178,10 +193,22 @@ impl Format {
         self.descriptor().0.id()
     }
 
-    /// Whether this format's encoder emits a binary container.
+    /// Whether this format's encoder always emits a binary container.
     #[must_use]
     pub fn is_binary(self) -> bool {
         self.descriptor().1.physics.is_binary()
+    }
+
+    /// Whether this format's encoder emits a binary container for `dialect`.
+    #[must_use]
+    pub fn is_binary_dialect(self, dialect: &DialectId) -> bool {
+        self.is_binary()
+            || self
+                .descriptor()
+                .1
+                .binary_dialects
+                .iter()
+                .any(|binary| DialectId::from_static(*binary) == *dialect)
     }
 }
 
@@ -222,15 +249,28 @@ mod tests {
             "usd:usdc-0.8.0"
         );
         assert_eq!(Format::Usd.dialect_for_extension("usda"), None);
+        assert!(!Format::Usd.is_binary());
+        assert!(Format::Usd
+            .is_binary_dialect(&cadmpeg_core::dialect::DialectId::parse("usd:usdz").unwrap()));
+        assert!(Format::Usd.is_binary_dialect(
+            &cadmpeg_core::dialect::DialectId::parse("usd:usdc-0.8.0").unwrap()
+        ));
+        assert!(!Format::Usd
+            .is_binary_dialect(&cadmpeg_core::dialect::DialectId::parse("usd:usda-1.0").unwrap()));
     }
 
     #[cfg(feature = "xt")]
     #[test]
     fn a_read_only_extension_names_its_format_and_the_written_extensions() {
-        assert_eq!(Format::from_extension("x_t"), None);
-        assert_eq!(Format::read_only_extension("X_T"), Some(Format::Xt));
-        assert_eq!(Format::read_only_extension("x_b"), None);
-        assert_eq!(Format::Xt.output_extensions(), &["x_b"]);
+        for extension in ["x_b", "xmt_bin", "XMT_BIN"] {
+            assert_eq!(Format::from_extension(extension), Some(Format::Xt));
+            assert_eq!(Format::read_only_extension(extension), None);
+        }
+        for extension in ["x_t", "X_T", "xmt_txt", "XMT_TXT"] {
+            assert_eq!(Format::from_extension(extension), None);
+            assert_eq!(Format::read_only_extension(extension), Some(Format::Xt));
+        }
+        assert_eq!(Format::Xt.output_extensions(), &["x_b", "xmt_bin"]);
     }
 
     #[cfg(feature = "step")]

@@ -117,7 +117,7 @@ fn the_first_radius_of_an_ellipse_is_its_greater_one() {
     let exceeds = "design.ellipse-second-radius-exceeds-first";
     let ellipse = |major: f64, minor: f64| PlanarCurve::Ellipse {
         center: point(0.0, 0.0),
-        major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+        major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
         radii: [positive(major), positive(minor)],
         range: None,
     };

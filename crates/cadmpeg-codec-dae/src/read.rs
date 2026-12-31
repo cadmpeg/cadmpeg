@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! COLLADA 1.4 and 1.5 geometry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -95,7 +97,11 @@ fn geometry(ids: &Ids<'_, '_>, node: Node<'_, '_>) -> Result<Mesh, CodecError> {
         else {
             continue;
         };
-        let stride = 1 + children(primitive, "input").map(offset).max().unwrap_or(0);
+        let stride = children(primitive, "input")
+            .map(offset)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
         let at = offset(input);
         let mut part = Mesh::default();
         for position in positions(ids, input)? {
@@ -122,15 +128,15 @@ fn geometry(ids: &Ids<'_, '_>, node: Node<'_, '_>) -> Result<Mesh, CodecError> {
             "polylist" => {
                 let counts: Vec<usize> = child(primitive, "vcount").map_or(Ok(Vec::new()), list)?;
                 let lane = lanes.concat();
-                let mut start = 0;
+                let mut rest = lane.as_slice();
                 for count in counts {
-                    let ring = lane
-                        .get(start..start + count)
+                    let (ring, after) = rest
+                        .split_at_checked(count)
                         .ok_or_else(|| malformed("a COLLADA polylist ends inside a polygon"))?;
                     if count >= 3 {
                         part.push_polygon(ring);
                     }
-                    start += count;
+                    rest = after;
                 }
             }
             "polygons" => {
@@ -200,7 +206,8 @@ fn placement(node: Node<'_, '_>, above: Transform) -> Result<Transform, CodecErr
         let values: Vec<f64> = list(step)?;
         let rows = match (kind, values.as_slice()) {
             ("matrix", m) if m.len() == 16 => {
-                [0, 4, 8].map(|row| [m[row], m[row + 1], m[row + 2], m[row + 3]])
+                let (rows, _) = m.as_chunks::<4>();
+                [rows[0], rows[1], rows[2]]
             }
             ("translate", [x, y, z]) => [
                 [1.0, 0.0, 0.0, *x],
@@ -307,11 +314,12 @@ pub(crate) fn read(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<ReadFile, Co
             )?;
         }
         let first = pending.len();
-        pending.extend(children(node, "node").map(|child| (child, placed, depth + 1)));
+        pending
+            .extend(children(node, "node").map(|child| (child, placed, depth.saturating_add(1))));
         pending.extend(
             children(node, "instance_node")
                 .filter_map(|instance| target(&ids, instance, "url"))
-                .map(|child| (child, placed, depth + 1)),
+                .map(|child| (child, placed, depth.saturating_add(1))),
         );
         pending[first..].reverse();
     }

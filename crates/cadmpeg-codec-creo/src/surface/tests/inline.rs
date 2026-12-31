@@ -123,7 +123,7 @@ fn cylinder_from_readings(
             .iter()
             .map(|radius| InlineReading {
                 frame: scalar::InlineLocalSystemFrame {
-                    values: cadmpeg_ir::units::FiniteVector::new(identity).expect("finite"),
+                    values: cadmpeg_ir::scalar::FiniteVector::new(identity).expect("finite"),
                     cursor: 12,
                 },
                 suffix: [*radius, 0.0],

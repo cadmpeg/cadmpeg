@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
 
-use cadmpeg_core::xml::{push_xml, XmlPlace};
+use cadmpeg_core::xml::{has_no_form, push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_mesh::{one_line, Mesh};
@@ -35,11 +35,9 @@ pub(crate) fn write(meshes: &[Mesh]) -> Result<Vec<u8>, CodecError> {
     );
     for (at, mesh) in meshes.iter().enumerate() {
         let mut name = String::new();
-        push_xml(
-            &mut name,
-            &one_line(mesh.name.as_ref(), at),
-            XmlPlace::Attribute,
-        );
+        let label = one_line(mesh.name.as_ref(), at).replace(has_no_form, "\u{fffd}");
+        let dropped = push_xml(&mut name, &label, XmlPlace::Attribute);
+        debug_assert!(!dropped, "each character of the label has a form");
         put!(
             model,
             "<object id=\"{}\" type=\"model\" name=\"{name}\"><mesh><vertices>",

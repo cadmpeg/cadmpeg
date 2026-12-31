@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::document::{ArenaName, EntityRewrite, Model, ScopeViolation, SourceMeta, Topology};
+use crate::arenas::home::EntityRewrite;
+use crate::brep::Topology;
+use crate::document::{ArenaName, Model, ScopeViolation};
 use crate::examples::unit_cube;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -10,6 +12,7 @@ use crate::geometry::{
 };
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use crate::math::{Point3, Vector3};
+use crate::provenance::SourceMeta;
 use crate::CadIr;
 use cadmpeg_core::decode::{ArenaClass, ContentScope};
 use cadmpeg_core::serde_erase::json;
@@ -343,7 +346,7 @@ fn json_round_trip_preserves_ulp_edge_scalars_exactly() {
     {
         let moved = point.position().get();
         point.set_position(
-            crate::units::FinitePoint3::new(Point3::new(*value, moved.y, moved.z))
+            crate::scalar::FinitePoint3::new(Point3::new(*value, moved.y, moved.z))
                 .expect("a finite position is a point"),
         );
     }
@@ -596,6 +599,12 @@ fn every_design_arena_is_classified_design() {
             "design.arrangements",
             "design.publications",
             "design.evaluations",
+            "design.welds",
+            "design.cable_routes",
+            "design.motion_studies",
+            "design.motion_traces",
+            "design.contact_sets",
+            "design.configuration_rules",
         ]
     );
 }
@@ -830,18 +839,6 @@ fn model_wire_writes_every_model_arena() {
 #[test]
 fn parallel_finalize_preserves_equal_ids_and_matches_the_serial_spool() {
     use crate::native::NativeRecord;
-    use cadmpeg_core::decode::Spool;
-
-    #[derive(Debug, Default)]
-    struct Buffer(std::cell::RefCell<Vec<u8>>);
-    impl Spool for Buffer {
-        fn restart(&self) {
-            self.0.borrow_mut().clear();
-        }
-        fn append(&self, bytes: &[u8]) {
-            self.0.borrow_mut().extend_from_slice(bytes);
-        }
-    }
 
     let mut ir = unit_cube().unwrap();
     let mut records = Vec::new();
@@ -875,19 +872,22 @@ fn parallel_finalize_preserves_equal_ids_and_matches_the_serial_spool() {
         Some(cadmpeg_core::json!([[1, 0.0]]))
     );
     let expected = crate::hash::finite_json::to_canonical_json_string(&serial).unwrap();
-    let spool = Buffer::default();
-    let (rendered, bounds) = crate::hash::spooled_canonical_json(&ir, &spool).unwrap();
+    let (rendered, bounds) =
+        crate::document_digest::spooled_canonical_json(&ir, &cadmpeg_core::decode::MemorySpool)
+            .unwrap();
     assert!(bounds.records.is_empty() && bounds.outside.is_empty());
     assert_eq!(
         rendered.content_digest().to_string(),
         crate::hash::sha256_hex(expected.as_bytes())
     );
-    assert_eq!(spool.0.into_inner(), expected.as_bytes());
+    let mut spooled = Vec::new();
+    rendered.into_payload().write_to(&mut spooled).unwrap();
+    assert_eq!(spooled.strip_suffix(b"\n"), Some(expected.as_bytes()));
 }
 
 #[test]
 fn repeated_ids_parallel_matches_serial() {
-    use crate::document::DifferingCopies;
+    use crate::arenas::DifferingCopies;
     use crate::native::NativeRecord;
 
     let mut ir = CadIr::empty();
@@ -916,9 +916,55 @@ fn repeated_ids_parallel_matches_serial() {
         let serial_rep = serial.repeated_ids_on(differing, 1);
         let parallel_rep = parallel.repeated_ids_on(differing, 4);
         assert_eq!(parallel, serial, "{differing:?}");
-        let keys = |v: Vec<crate::document::RepeatedId>| -> Vec<(String, usize)> {
+        let keys = |v: Vec<crate::arenas::RepeatedId>| -> Vec<(String, usize)> {
             v.into_iter().map(|r| (r.id, r.copies)).collect()
         };
         assert_eq!(keys(parallel_rep), keys(serial_rep), "{differing:?}");
     }
+}
+
+#[test]
+fn occurrence_references_include_arrangement_feature_override_definitions() {
+    use crate::design::configuration::{Arrangement, FeatureStateOverride, Overrides};
+    use crate::design::feature::{FeatureDefinition, FeatureOperation};
+    use crate::design::ids::{ArrangementId, FeatureId};
+    use crate::design::options::NativeOption;
+    use crate::design::selection::{Anchor, OccurrencePath, PathStep, Picked, Selection, StepRef};
+    use crate::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+
+    let occurrence = OccurrenceId::mint("test:model:occurrence#1").unwrap();
+    let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence.clone()))]);
+    let mut operation = FeatureOperation::native(crate::codec_name!("test:override"));
+    if let FeatureOperation::Native { native_options, .. } = &mut operation {
+        native_options.insert(
+            crate::codec_name!("test:target"),
+            NativeOption::Selection(Selection::one(Anchor::Input, Picked::component(path))),
+        );
+    }
+    let mut overrides = Overrides::default();
+    overrides.features.insert(
+        FeatureId::mint("test:model:feature#1").unwrap(),
+        FeatureStateOverride {
+            definition: Some(FeatureDefinition::new(operation)),
+            ..FeatureStateOverride::new()
+        },
+    );
+    let mut ir = CadIr::empty();
+    ir.design.arrangements.push(Arrangement::new(
+        ArrangementId::mint("test:model:arrangement#1").unwrap(),
+        ProductDefinitionId::mint("test:model:definition#1").unwrap(),
+        overrides,
+    ));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let mut seen = Vec::new();
+    ir.design
+        .visit_occurrence_references(&ctx, &mut |id| {
+            seen.push(id.to_owned());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(seen, vec![occurrence.as_str().to_owned()]);
 }

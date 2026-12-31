@@ -2,6 +2,8 @@
 #![cfg_attr(test, allow(clippy::needless_range_loop))]
 //! Project sketch constraint relations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::sketches::{
     CircularStep, NativeOperandField, SketchCircularPattern, SketchCircularPatternInstance,
     SketchConstraint, SketchGeometry, SketchNativeOperand,
@@ -14,8 +16,7 @@ use crate::design::dimensions::{
     exact_atomic_constraint, exact_carrier_symmetry, exact_coincident_loci,
     exact_offset_constraint, relation_kind_name,
 };
-use crate::design::face_resolve::design_angle;
-use crate::design::parameters::design_length;
+use crate::design::parameters::{design_angle, design_length};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::native_stream;
@@ -25,8 +26,8 @@ use cadmpeg_f3d_native::records::{
     sketch_placement::DesignSketchPlacement,
     sketch_relations::{SketchConstraintKind, SketchRelation},
 };
-use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;
 use std::collections::{HashMap, HashSet};
 
@@ -162,14 +163,13 @@ pub(crate) fn project_sketch_constraints(
                 };
                 match loci {
                     Some(loci) => Some(loci),
-                    None => {
-                        exact_atomic_constraint(kind, &semantic_entities).or_else(|| match kind {
+                    None => exact_atomic_constraint(kind, &semantic_entities, linear_tolerance)
+                        .or_else(|| match kind {
                             SketchConstraintKind::Symmetry => {
                                 exact_carrier_symmetry(&semantic_entities)
                             }
                             _ => None,
-                        })
-                    }
+                        }),
                 }
             } else {
                 None
@@ -389,7 +389,10 @@ fn exact_rectangular_pattern(
                 return None;
             }
             let distance =
-                cadmpeg_ir::scalar::Length::new(direction.evaluated_distance.get() * 10.0);
+                cadmpeg_ir::scalar::Length::new(
+                    direction.evaluated_distance.get()
+                        * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+                );
             let distance = distance?;
             if distance_parameter.is_some_and(|parameter| {
                 design_length(parameter)
@@ -450,8 +453,8 @@ fn rectangular_pattern_directions(
         let spacing = match distance_form {
             RectangularPatternDistanceForm::AdjacentSpacing => source.distance.get(),
             RectangularPatternDistanceForm::SeedToFinalSpan => {
-                if source.count > 1 {
-                    source.distance.get() / f64::from(source.count - 1)
+                if let Some(gaps) = source.count.checked_sub(1_u32).filter(|gaps| *gaps > 0_u32) {
+                    source.distance.get() / f64::from(gaps)
                 } else {
                     0.0
                 }
@@ -473,7 +476,7 @@ fn rectangular_pattern_directions(
             });
         let count_parameter = source.count_parameter.clone();
         let (Some(direction), Some(spacing)) = (
-            cadmpeg_ir::units::UnitVector2::new(source.direction),
+            cadmpeg_ir::scalar::UnitVector2::new(source.direction),
             cadmpeg_ir::scalar::Length::new(spacing),
         ) else {
             return Ok(None);
@@ -509,7 +512,7 @@ fn pattern_instances<'a, T>(
             return None;
         }
     }
-    let active = count - ordinals.len();
+    let active = count.checked_sub(ordinals.len())?;
     if entities.is_empty()
         || active == 0
         || active == 1 && !ordinals.is_empty()
@@ -517,7 +520,8 @@ fn pattern_instances<'a, T>(
     {
         return None;
     }
-    let mut groups = entities.chunks_exact(entities.len() / active);
+    let group_len = entities.len().checked_div(active)?;
+    let mut groups = entities.chunks_exact(group_len);
     (0..count)
         .map(|ordinal| {
             if ordinals.contains(&ordinal) {
@@ -553,14 +557,8 @@ fn exact_rectangular_pattern_instances(
             continue;
         };
         let expected = [
-            match u32::try_from(position % first_count) {
-                Ok(value) => value,
-                Err(_) => return None,
-            },
-            match u32::try_from(position / first_count) {
-                Ok(value) => value,
-                Err(_) => return None,
-            },
+            u32::try_from(position.checked_rem(first_count)?).ok()?,
+            u32::try_from(position.checked_div(first_count)?).ok()?,
         ];
         let mut matched = false;
         for first in 0..counts[0] {
@@ -809,53 +807,61 @@ fn exact_circular_pattern(
         let Some(slots) = pattern_instances(&patterned, count, &suppressed) else {
             continue;
         };
-        let Some(Some(seed)) = slots.first().copied() else {
-            continue;
-        };
         let per_instance = f64::from(evaluated_count.get());
         let per_gap = per_instance - 1.0;
-        for (step, divisor) in [
-            (CircularStep::PerInstance, per_instance),
-            (CircularStep::PerGap, per_gap),
-        ] {
-            if step == CircularStep::PerGap
-                && (per_gap < 1.0 || scalar_close(per_instance, per_gap))
-            {
+        let found_before = candidates.len();
+        for seed_index in 0..slots.len() {
+            let Some(Some(seed)) = slots.get(seed_index).copied() else {
                 continue;
-            }
-            let mut instances = Vec::new();
-            let mut valid = true;
-            for (index, instance) in slots.iter().copied().enumerate().skip(1) {
-                let instance = instance.unwrap_or_default();
-                let index = f64_from_index(index)?;
-                let rotation = evaluated_angle.get() * index / divisor;
-                if !seed.iter().zip(instance).all(|(source, result)| {
-                    rotated_sketch_geometry_matches(
-                        &source.geometry,
-                        &result.geometry,
-                        center_position,
-                        rotation,
-                        linear_tolerance,
-                    )
-                }) {
-                    valid = false;
-                    break;
+            };
+            for (step, divisor) in [
+                (CircularStep::PerInstance, per_instance),
+                (CircularStep::PerGap, per_gap),
+            ] {
+                if step == CircularStep::PerGap
+                    && (per_gap < 1.0 || scalar_close(per_instance, per_gap))
+                {
+                    continue;
                 }
-                let Some(angle) = cadmpeg_ir::scalar::NonZeroAngle::new(rotation) else {
-                    valid = false;
-                    break;
-                };
-                let entity_ids: Vec<_> =
-                    instance.iter().map(|entity| entity.id().clone()).collect();
-                instances.push(SketchCircularPatternInstance {
-                    angle,
-                    entities: entity_ids,
-                });
+                let mut instances = Vec::new();
+                let mut valid = true;
+                for offset in 1..slots.len() {
+                    let index = seed_index.checked_add(offset)?.checked_rem(slots.len())?;
+                    let instance = slots[index].unwrap_or_default();
+                    let step_index = f64_from_index(offset)?;
+                    let rotation = evaluated_angle.get() * step_index / divisor;
+                    if !seed.iter().zip(instance).all(|(source, result)| {
+                        rotated_sketch_geometry_matches(
+                            &source.geometry,
+                            &result.geometry,
+                            center_position,
+                            rotation,
+                            linear_tolerance,
+                        )
+                    }) {
+                        valid = false;
+                        break;
+                    }
+                    let Some(angle) = cadmpeg_ir::scalar::NonZeroAngle::new(rotation) else {
+                        valid = false;
+                        break;
+                    };
+                    let entity_ids: Vec<_> =
+                        instance.iter().map(|entity| entity.id().clone()).collect();
+                    instances.push(SketchCircularPatternInstance {
+                        angle,
+                        entities: entity_ids,
+                    });
+                }
+                if valid {
+                    let seed_entities: Vec<_> =
+                        seed.iter().map(|entity| entity.id().clone()).collect();
+                    let center = center.id().clone();
+                    candidates.push((center, step, seed_entities, instances));
+                }
             }
-            if valid {
-                let seed_entities: Vec<_> = seed.iter().map(|entity| entity.id().clone()).collect();
-                let center = center.id().clone();
-                candidates.push((center, step, seed_entities, instances));
+            if seed_index == 0 && candidates.len() > found_before {
+                break;
             }
         }
     }
@@ -904,10 +910,13 @@ fn scalar_within(first: f64, second: f64, tolerance: f64) -> bool {
 }
 
 pub(crate) fn scalar_close(first: f64, second: f64) -> bool {
+    scalar_close_at(first, second, EPS_CONSTRAINTS_SCALAR_CLOSE_E9)
+}
+
+pub(crate) fn scalar_close_at(first: f64, second: f64, eps: f64) -> bool {
     first.is_finite()
         && second.is_finite()
-        && (first - second).abs()
-            <= EPS_CONSTRAINTS_SCALAR_CLOSE_E9 * (1.0 + first.abs().max(second.abs()))
+        && (first - second).abs() <= eps * (1.0 + first.abs().max(second.abs()))
 }
 
 fn translated_sketch_geometry_matches(
@@ -935,7 +944,7 @@ fn mapped_sketch_geometry_matches(
     linear_tolerance: f64,
 ) -> bool {
     let angle_matches = |first: f64, second: f64, tolerance: f64| {
-        let delta = (first + turn - second).rem_euclid(std::f64::consts::TAU);
+        let delta = f64::rem_euclid(first + turn - second, std::f64::consts::TAU);
         scalar_within(delta, 0.0, tolerance)
             || scalar_within(delta, std::f64::consts::TAU, tolerance)
     };
@@ -1001,15 +1010,18 @@ fn fixed_points<'a>(
         Option<&'a crate::design::sketches::SketchEntity>,
     ),
 > {
+    let mut by_native_ref: HashMap<&str, &crate::design::sketches::SketchEntity> = HashMap::new();
+    for entity in entities {
+        if let Some(native_ref) = entity.native_ref.as_deref() {
+            by_native_ref.entry(native_ref).or_insert(entity);
+        }
+    }
     points
         .iter()
         .filter(|point| point.fixed_form())
         .map(move |point| {
-            let entity = native_stream(&point.id).and_then(|_| {
-                entities
-                    .iter()
-                    .find(|entity| entity.native_ref.as_deref() == Some(point.id.as_str()))
-            });
+            let entity = native_stream(&point.id)
+                .and_then(|_| by_native_ref.get(point.id.as_str()).copied());
             (point, entity)
         })
 }
@@ -1058,6 +1070,15 @@ pub(crate) fn spatial_fixed_point_constraints(
                 .map(|member| (stream, member.reference.record_index())),
         );
     }
+    let mut point_entities: HashMap<&str, &crate::design::sketches::SpatialSketchEntity> =
+        HashMap::new();
+    for entity in entities {
+        if matches!(entity.geometry, SpatialSketchGeometry::Point { .. }) {
+            if let Some(native_ref) = entity.native_ref.as_deref() {
+                point_entities.entry(native_ref).or_insert(entity);
+            }
+        }
+    }
     points
         .iter()
         .filter(|point| {
@@ -1072,10 +1093,7 @@ pub(crate) fn spatial_fixed_point_constraints(
                     .is_some_and(|stream| !members.contains(&(stream, point.record_index)))
         })
         .filter_map(|point| {
-            let entity = entities.iter().find(|entity| {
-                entity.native_ref.as_deref() == Some(point.id.as_str())
-                    && matches!(entity.geometry, SpatialSketchGeometry::Point { .. })
-            })?;
+            let entity = point_entities.get(point.id.as_str()).copied()?;
             (!used.contains(entity.id())).then(|| {
                 crate::design::sketches::SpatialSketchConstraint {
                     id: cadmpeg_f3d_native::ids::neutral_sketch_constraint_id(
@@ -1170,24 +1188,18 @@ pub(crate) fn fixed_point_losses(
     }
     let mut losses = Vec::new();
     for (stream, [projected, unprojected, outside]) in counts {
-        if !projected.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedPointAssumed.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedPointAssumed.note_records_if_any(
                 &projected,
                 &format!("sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point; each projects to a planar sketch entity, or to a point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses, is read as a fixed point, and states a Fixed relation."),
             ));
-        }
-        if !unprojected.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedPointUnprojected.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedPointUnprojected.note_records_if_any(
                 &unprojected,
                 &format!("sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point but project to no planar sketch entity and to no point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses; the reader emits no Fixed relation for them."),
             ));
-        }
-        if !outside.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedLaneUnassigned.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedLaneUnassigned.note_records_if_any(
                 &outside,
                 &format!("sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5 without the form that f3d.md §3.1 gives for a fixed point, and a curve that ends at each is not fixed or the point ends no curve; the reader emits no Fixed relation for them, and their native flags keep lane 3."),
             ));
-        }
     }
     losses
 }

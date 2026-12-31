@@ -12,8 +12,11 @@
 //! parameter, a construction with no `resolved`, a kernel, or a state is not
 //! composed, and the cache that needs it is not checked.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::super::ops::picks;
 use super::super::warning;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::container::Container;
@@ -23,7 +26,7 @@ use cadmpeg_ir::design::ops::assembly::{
 };
 use cadmpeg_ir::design::ops::body::{ScaleFactors, TransformStep, Transformation};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::selection::{PickContext, PickTarget, Picks, StepRef};
+use cadmpeg_ir::design::selection::{PickContext, PickTarget, StepRef};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::report::check::Finding;
@@ -132,11 +135,16 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
                 delta[1].as_ref()?.literal()?.get(),
                 delta[2].as_ref()?.literal()?.get(),
             ];
-            translation(
-                Vector3::from(frame.x_axis).scale(x)
-                    + Vector3::from(frame.y_axis).scale(y)
-                    + Vector3::from(frame.z_axis).scale(z),
-            )
+            let (vx, vy, vz) = (
+                Vector3::from(frame.x_axis).scale(x),
+                Vector3::from(frame.y_axis).scale(y),
+                Vector3::from(frame.z_axis).scale(z),
+            );
+            translation(Vector3::new(
+                vx.x + vy.x + vz.x,
+                vx.y + vy.y + vz.y,
+                vx.z + vy.z + vz.z,
+            ))
         }
         TransformStep::PointToPoint { from, to } => {
             translation(to.resolved?.get().vector_from(from.resolved?.get()))
@@ -217,10 +225,10 @@ fn check_mirror(
     let Some(plane) = &mirror.plane.resolved else {
         return;
     };
-    let Picks::Named(seeds) = &mirror.seeds.picks else {
+    let Some(seeds) = picks::named(&mirror.seeds) else {
         return;
     };
-    for (seed, result) in seeds.as_slice().iter().zip(&mirror.results) {
+    for (seed, result) in seeds.iter().zip(&mirror.results) {
         let (PickTarget::Component, Some(PickContext::Occurrence(path))) =
             (&seed.target, &seed.context)
         else {

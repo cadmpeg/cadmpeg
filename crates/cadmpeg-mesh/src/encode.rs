@@ -48,6 +48,7 @@ const COVERAGE: ArenaDispositions = {
         solver_settings: Omitted,
         declared_measures: Omitted,
         point_clouds: Omitted,
+        saved_views: Omitted,
         design: DesignArenaDispositions::uniform(Omitted),
         process: ProcessArenaDispositions::uniform(Omitted),
     }
@@ -63,13 +64,13 @@ pub fn encode(
     input: EncodeInput<'_>,
     write: impl FnOnce(&[Mesh]) -> Result<Vec<u8>, CodecError>,
 ) -> Result<ExportBody, CodecError> {
-    let Collected { meshes, mut losses } = collect(ctx, input.ir)?;
+    let Collected { meshes, mut losses } = collect(ctx, input.ir())?;
     if meshes.is_empty() {
         losses.push(output_empty("the document shows no surface to mesh"));
     }
     let mut body = ExportBody::synthesized(
         write(&meshes)?,
-        input.ir,
+        input.ir(),
         ArenaCoverage::Declared(COVERAGE),
         NativeDispositions::dropped("a mesh file holds no native records"),
     );

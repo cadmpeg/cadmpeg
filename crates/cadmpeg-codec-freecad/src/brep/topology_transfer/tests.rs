@@ -469,7 +469,7 @@ So 1001000 +2 0 *
     assert_eq!(
         result.ir().geometry.edges[0]
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 1.0])
     );
     assert!(result.report().losses.is_empty());

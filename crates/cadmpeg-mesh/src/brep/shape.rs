@@ -166,7 +166,7 @@ impl Shape {
 
     /// The shape of this kind with other parameters.
     fn with(&self, p: &[f64]) -> Option<Self> {
-        let at = |first: usize| -> Option<V3> { p.get(first..first + 3)?.try_into().ok() };
+        let at = |first: usize| -> Option<V3> { p.get(first..)?.first_chunk().copied() };
         let positive = |index: usize| p.get(index).copied().filter(|v| *v > 0.0);
         Some(match self {
             Self::Plane { .. } => Self::Plane {

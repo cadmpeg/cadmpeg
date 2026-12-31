@@ -13,9 +13,7 @@ use std::io::Cursor;
 use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
-use cadmpeg_core::decode::{
-    DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits, View,
-};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits};
 use cadmpeg_core::scan::{DesignScan, ScanLimits, StopReason, SystemClock};
 use cadmpeg_core::CodecError;
 use cadmpeg_registry::{InputCatalog, ResolvedSource};
@@ -73,7 +71,10 @@ pub(super) fn run(args: &FeaturesArgs) -> Result<()> {
         };
         println!(
             "{}",
-            crate::reporting::command_report_json("inspect", &payload)?
+            crate::reporting::command_report_json(
+                crate::reporting::ReportCommand::Inspect,
+                &payload
+            )?
         );
         return Ok(());
     }
@@ -100,19 +101,14 @@ fn detected_format(policy: &DecodePolicy, bytes: &[u8]) -> Option<String> {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, policy, DecodeDepth::Container);
     let mut source = Cursor::new(bytes);
-    let prefix = cadmpeg_container::compound::read_detection_prefix(
-        &ctx,
-        &mut source,
-        cadmpeg_registry::DETECTION_PREFIX_LEN,
-    )
-    .ok()?;
     let inputs = InputCatalog::with_builtins();
-    let resolved =
-        inputs.resolve_seekable_source(&ctx, View::over_retained(&prefix), &mut source, None);
+    let (_, resolved) =
+        cadmpeg_registry::read_and_resolve_seekable_source(&inputs, &ctx, &mut source, None)
+            .ok()?;
     match resolved {
-        Ok(ResolvedSource::Native { codec, .. }) => Some(codec.id().as_str().to_owned()),
-        Ok(ResolvedSource::Cadir) => Some("cadir".to_owned()),
-        Ok(ResolvedSource::Unrecognized) | Err(_) => None,
+        ResolvedSource::Native { codec, .. } => Some(codec.id().as_str().to_owned()),
+        ResolvedSource::Cadir => Some("cadir".to_owned()),
+        ResolvedSource::Unrecognized => None,
     }
 }
 

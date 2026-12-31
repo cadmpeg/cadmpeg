@@ -13,7 +13,7 @@ use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::CadIr;
 
-use crate::writer::mark_curve_descendants;
+use crate::writer::{mark_curve_descendants, CurveLookup};
 use crate::IgesVersion;
 
 fn curve_id(at: usize) -> CurveId {
@@ -58,6 +58,8 @@ fn a_chain_of_composites_past_the_depth_limit_is_refused_as_a_resource() {
     assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
 
     let mut consumed = BTreeSet::new();
-    mark_curve_descendants(&ir, &curve_id(0), &mut consumed).expect("the marks of a long chain");
+    let lookup = CurveLookup::new(&ir);
+    mark_curve_descendants(&lookup, &curve_id(0), &mut consumed)
+        .expect("the marks of a long chain");
     assert_eq!(consumed.len(), depth + 1);
 }

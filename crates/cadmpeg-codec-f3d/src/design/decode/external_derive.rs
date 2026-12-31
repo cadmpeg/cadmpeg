@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `ExternalDerived` record that names the source document of a derive
 //! operation ([spec §1.5](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#15-multi-document-archives-f3z)).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::container::ContainerScan;
 use crate::layout::{
@@ -11,11 +12,13 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::bytes::zeros_in;
-use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_utf16_bounded_view_no_control};
+use cadmpeg_f3d_native::bytes::{
+    lp_ascii_filtered_view, lp_utf16_bounded_view, zeros_in, Utf16Controls,
+};
 use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 
 use super::meta::metadata_for_bulk_stream;
+use crate::loss::named_records::NamedRecords;
 
 pub(crate) const EXTERNAL_DERIVE_TYPE: &str = "8ACBA2E5-5A4C-4438-8351-276DE96E6982";
 
@@ -71,6 +74,7 @@ pub(crate) struct DesignExternalDerive {
 
 pub(crate) fn decode_external_derives(
     scan: &ContainerScan,
+    unread: &mut NamedRecords,
 ) -> Result<Vec<DesignExternalDerive>, CodecError> {
     let mut derives = Vec::new();
     for entry in scan
@@ -94,15 +98,15 @@ pub(crate) fn decode_external_derives(
             if ExternalDeriveVersion::of(design_type) != Some(ExternalDeriveVersion::Four) {
                 continue;
             }
-            let Ok(record_index) = u32::try_from(frame.entity_id) else {
+            let Some(derive) = u32::try_from(frame.entity_id)
+                .ok()
+                .zip(view.child(frame.start, frame.member_end))
+                .and_then(|(record_index, bytes)| parse_frame(bytes.window(), record_index))
+            else {
+                unread.push(&format!("record {} of {}", frame.entity_id, entry.name));
                 continue;
             };
-            let Some(bytes) = view.child(frame.start, frame.member_end) else {
-                continue;
-            };
-            if let Some(derive) = parse_frame(bytes.window(), record_index) {
-                derives.push(derive);
-            }
+            derives.push(derive);
         }
     }
     Ok(derives)
@@ -237,7 +241,7 @@ fn lp_ascii(frame: &[u8], at: usize) -> Option<(&str, usize)> {
 }
 
 fn name(frame: &[u8], at: usize) -> Option<(String, usize)> {
-    let (text, end) = lp_utf16_bounded_view_no_control(frame, at, 0..=frame.len())?;
+    let (text, end) = lp_utf16_bounded_view(frame, at, 0..=frame.len(), Utf16Controls::Reject)?;
     Some((text.to_owned_string(), end))
 }
 

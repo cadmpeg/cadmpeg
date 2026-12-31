@@ -19,10 +19,11 @@
 //! of another name keeps its name on its own prim under the placement. Appearances become materials with a
 //! `UsdPreviewSurface` shader and a `MaterialX` surface shader in a `Looks`
 //! scope under the one root prim, or at the layer root. The scene options
-//! can leave out the `BrepArray` prims and the `MaterialX` shaders.
+//! can leave out the `PrelimBrep` prims and the `MaterialX` shaders.
 
 mod brep;
 mod brep_array;
+mod design;
 mod physics;
 mod physx;
 mod records;
@@ -31,6 +32,7 @@ pub(crate) mod text;
 mod texture;
 mod trims;
 
+use cadmpeg_ir::math::normalize_zero;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -45,7 +47,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::{DisplayIndex, Look};
-use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -53,9 +55,11 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{AppearanceBindingId, BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::products::{
-    InstanceState, Occurrence, Presence, ProductDefinition, ProductDefinitionKind, Storage,
+    InstanceState, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
+use cadmpeg_ir::queries::presence::Presence;
+use cadmpeg_ir::queries::DisplayQueries;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
     ColorAddressing, MeshProperty, Meshed, Tessellation, TessellationMesh,
@@ -72,8 +76,8 @@ use crate::brep::nurbs::Nurbs;
 use crate::loss::UsdLossCode;
 use crate::text::syntax::Value;
 use text::{
-    float, floats, past_binary32, point32, quoted, real, tuple, tuple32, unsigned_zero, Constant,
-    Emitter, Integers, Names, API_SCHEMAS_PREFIX,
+    float, floats, past_binary32, point32, quoted, real, tuple, tuple32, Constant, Emitter,
+    Integers, Names, API_SCHEMAS_PREFIX,
 };
 
 const AHEAD_FACES: usize = 16384;
@@ -109,14 +113,15 @@ const COVERAGE: ArenaDispositions = {
         assets: Written,
         product_definitions: Written,
         occurrences: Written,
-        drawings: Omitted,
+        drawings: Reported,
         tessellations: Reported,
         point_clouds: Omitted,
+        saved_views: Reported,
         appearances: Reported,
         appearance_bindings: Reported,
-        attributes: Omitted,
-        pmi: Omitted,
-        presentation_layers: Omitted,
+        attributes: Reported,
+        pmi: Reported,
+        presentation_layers: Reported,
         physical_materials: Written,
         mass_properties: Written,
         rigid_bodies: Written,
@@ -124,57 +129,14 @@ const COVERAGE: ArenaDispositions = {
         articulations: Written,
         physics_scenes: Written,
         solver_settings: Written,
-        declared_measures: Omitted,
+        declared_measures: Reported,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions {
-            scopes: Reported,
-            containers: Reported,
-            features: Reported,
-            ..cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted)
+            evaluations: Omitted,
+            ..cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Reported)
         },
-        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
+        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Reported),
     }
 };
-
-fn design_losses(ir: &CadIr) -> Option<LossNote> {
-    let features = ir
-        .design
-        .features
-        .iter()
-        .filter(|feature| {
-            !matches!(
-                feature.definition.operation,
-                cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
-            )
-        })
-        .count();
-    let scopes = ir
-        .design
-        .scopes
-        .iter()
-        .filter(|scope| {
-            scope.active_configuration.is_some()
-                || !scope.active_arrangements.is_empty()
-                || !scope.occurrences.is_empty()
-        })
-        .count();
-    let parts: Vec<String> = [
-        (features > 0).then(|| format!("{features} design feature(s) other than joints")),
-        (scopes > 0).then(|| {
-            format!(
-                "the configuration, arrangement, and occurrence state of {scopes} design scope(s)"
-            )
-        }),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    (!parts.is_empty()).then(|| {
-        UsdLossCode::ExportDesignNotWritten.note(format!(
-            "{} have no UsdPhysics or PhysX form and were not written",
-            parts.join(" and ")
-        ))
-    })
-}
 
 pub(crate) type Member = (String, Vec<u8>);
 
@@ -201,11 +163,11 @@ pub(crate) fn plan(
         .map_or(1.0, cadmpeg_ir::scalar::PositiveReal::get);
     // USD holds no cage, so a cage body is not written either (§5.6); the
     // `subds` coverage charges the cage.
-    let cageless = cadmpeg_ir::codec::write::without_cage_bodies(input.ir);
+    let cageless = cadmpeg_ir::codec::write::without_cage_bodies(input.ir());
     let mut range_losses = Vec::new();
     let ranged = state_edge_ranges(
         ctx,
-        cageless.as_ref().unwrap_or(input.ir),
+        cageless.as_ref().unwrap_or(input.ir()),
         |_| false,
         " mm",
         &EdgeRangeNotes {
@@ -254,7 +216,7 @@ pub(crate) fn plan(
         drop(writer);
         let (text, spooled) = match text {
             LayerText::Held(text) => (text.into_bytes(), None),
-            LayerText::Spooled(digest) => (Vec::new(), Some(digest)),
+            LayerText::Spooled(payload) => (Vec::new(), Some(payload)),
         };
         let body = {
             let mut body = ExportBody::new(
@@ -274,7 +236,7 @@ pub(crate) fn plan(
             body.losses = losses;
             body.notes = vec![format!("USDA {version} text layer, {}", units_note(metres))];
             match spooled {
-                Some(digest) => body.with_spooled(digest),
+                Some(payload) => body.with_spooled(payload),
                 None => body,
             }
         };
@@ -304,15 +266,28 @@ fn turned(turn: Option<f64>, vector: [f64; 3]) -> [f64; 3] {
     }
 }
 
+/// The rotation of `angle` degrees about x that [`UP_AXIS_OP`] applies.
+fn turn_transform(angle: f64) -> Transform {
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let [x, y, z] = axes.map(|axis| {
+        let [x, y, z] = turned(Some(angle), axis);
+        cadmpeg_ir::math::Vector3::new(x, y, z)
+    });
+    Transform::from_columns([x, y, z]).unwrap_or_default()
+}
+
 #[derive(Default)]
 struct Unwritten {
     tessellated_bodies: usize,
     body_physics: BTreeSet<BodyId>,
     colliders: BTreeSet<BodyId>,
     split_approximations: BTreeSet<BodyId>,
+    approximations: BTreeSet<cadmpeg_ir::ids::ColliderId>,
+    definition_names: BTreeMap<ProductDefinitionId, String>,
     breps: Vec<String>,
     untrimmed_breps: Vec<String>,
     pole_breps: Vec<String>,
+    unprojected_guides: usize,
     curves: usize,
     whole_curves: usize,
     reduced_appearances: BTreeSet<String>,
@@ -341,6 +316,8 @@ struct Unwritten {
 
 #[derive(Debug, Clone)]
 struct Placement<'a> {
+    /// Whether the prim ignores the transforms of the prims above it.
+    resets: bool,
     turn: Option<f64>,
     transform: Option<&'a Transform>,
     scale: [f64; 3],
@@ -352,6 +329,7 @@ struct Placement<'a> {
 impl Default for Placement<'_> {
     fn default() -> Self {
         Self {
+            resets: false,
             turn: None,
             transform: None,
             scale: [1.0; 3],
@@ -374,7 +352,7 @@ enum Geometry<'ir> {
     Mesh(&'ir Tessellation),
     Meshed(
         Option<Box<Tessellation>>,
-        cadmpeg_ir::tessellation::TessellationId,
+        cadmpeg_ir::ids::TessellationId,
         Vec<brep::FaceTriangles>,
         Option<Box<text::Finished>>,
     ),
@@ -594,14 +572,14 @@ fn mesh_properties(out: &mut Emitter, units: f64, tessellation: &Tessellation) {
 
 enum LayerText {
     Held(String),
-    Spooled(cadmpeg_ir::hash::digest::Sha256Digest),
+    Spooled(cadmpeg_ir::hash::spooled::SpooledPayload),
 }
 
 fn spool_text(
     spool: &dyn cadmpeg_core::decode::Spool,
     chunks: impl IntoIterator<Item = String>,
 ) -> LayerText {
-    let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
+    let mut sink = cadmpeg_ir::hash::spooled::SpoolSink::new(spool);
     for chunk in chunks {
         sink.write_shared(std::sync::Arc::new(chunk.into_bytes()));
     }
@@ -617,18 +595,19 @@ enum LayerOutcome {
     NeedsBufferedRewrite,
 }
 
-struct Writer<'ir, 'spool> {
+struct Writer<'ir> {
     pending: std::collections::VecDeque<brep_array::QueuedBody<'ir>>,
     prepared: std::collections::VecDeque<brep_array::Prepared<'ir>>,
     definitions: FastMap<&'ir ProductDefinitionId, &'ir ProductDefinition>,
     occurrences: FastMap<&'ir OccurrenceId, &'ir Occurrence>,
     display: DisplayIndex<'ir>,
+    placed: DisplayQueries<'ir>,
     ir: &'ir CadIr,
     loose: LooseCarriers<'ir>,
     supports: usize,
     version: &'static str,
     out: Emitter,
-    stream: Option<text::StreamState<'spool>>,
+    stream: Option<text::StreamState>,
     unwritten: Unwritten,
     materials: BTreeMap<String, String>,
     group_bindings: BTreeMap<String, &'ir AppearanceBinding>,
@@ -656,7 +635,7 @@ struct Writer<'ir, 'spool> {
     positions: FastMap<&'ir str, u32>,
     definition_meshes: BTreeMap<&'ir ProductDefinitionId, Vec<&'ir Tessellation>>,
     preformatted_meshes: std::collections::HashMap<
-        &'ir cadmpeg_ir::tessellation::TessellationId,
+        &'ir cadmpeg_ir::ids::TessellationId,
         text::Finished,
         cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
@@ -673,15 +652,21 @@ struct Writer<'ir, 'spool> {
     turn: Option<f64>,
     exact_brep: bool,
     pub(super) materialx: bool,
+    ctx: &'ir DecodeContext<'ir>,
+    /// Whether the document has records that the design schemas hold.
+    tracks: bool,
+    scene: design::Scene,
+    design: Option<design::Layer>,
+    left_out: design::LeftOut,
 }
 
 #[derive(Clone, Copy)]
 enum MeshTessellation<'a> {
     Loaded(&'a Tessellation),
-    Consumed(&'a cadmpeg_ir::tessellation::TessellationId),
+    Consumed(&'a cadmpeg_ir::ids::TessellationId),
 }
 
-impl<'ir, 'spool> Writer<'ir, 'spool> {
+impl<'ir> Writer<'ir> {
     fn new(
         ctx: &'ir DecodeContext<'ir>,
         ir: &'ir CadIr,
@@ -862,6 +847,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             unwritten: Unwritten::default(),
             materials: BTreeMap::new(),
             display: DisplayIndex::of(ir),
+            placed: DisplayQueries::of(ir),
             group_bindings,
             definitions,
             occurrences,
@@ -921,6 +907,11 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             turn,
             exact_brep: scene.exact_brep,
             materialx: scene.materialx,
+            ctx,
+            tracks: design::holds_records(ir),
+            scene: design::Scene::default(),
+            design: None,
+            left_out: design::LeftOut::default(),
         })
     }
 
@@ -970,7 +961,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
     fn layer_with_workers_and_spool(
         &mut self,
         workers: usize,
-        spool: Option<&'spool dyn cadmpeg_core::decode::Spool>,
+        spool: Option<&dyn cadmpeg_core::decode::Spool>,
         allow_live_stream: bool,
     ) -> LayerOutcome {
         let root_definition = self
@@ -1056,11 +1047,24 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 self.stream = Some(text::StreamState::new(spool, initial.text.len()));
             }
         }
+        if root_prim.is_none() {
+            if let Some(definition) = root_definition {
+                self.scene.hold_stage(definition.id.as_str());
+            }
+        }
+        let mut root_design_done = false;
+        let mut prototypes_written = false;
         let default_prim = match roots.as_slice() {
             [root] if single_root => {
                 let name = text::identifier(root.name.as_deref().unwrap_or(ROOT));
                 self.physics.set_parent(&format!("/{name}"));
-                self.occurrence(root, &mut names, Some(&name), &[]);
+                if self.tracks && !self.shared.is_empty() {
+                    self.populate_material_paths(Some(&name));
+                    self.prototypes_with_workers(workers);
+                    self.out.blank();
+                    prototypes_written = true;
+                }
+                root_design_done = self.root_occurrence(root, &mut names, &name, workers);
                 Some(name)
             }
             _ => {
@@ -1068,7 +1072,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     self.looks(None);
                 }
                 for occurrence in roots {
-                    self.occurrence(occurrence, &mut names, None, &[]);
+                    self.occurrence(occurrence, &mut names, &[]);
                 }
                 if root_prim.is_none() {
                     if let Some(definition) = root_definition {
@@ -1097,15 +1101,15 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 names.first().map(str::to_owned)
             }
         };
-        if !self.shared.is_empty() {
+        if !prototypes_written && !self.shared.is_empty() {
             self.prototypes_with_workers(workers);
         }
-        self.positions.clear();
-        self.body_tessellations.clear();
-        self.definition_meshes.clear();
-        self.mesh_options.clear();
-        self.tessellator =
-            cadmpeg_tessellate::Tessellator::new(self.ir, cadmpeg_tessellate::Options::default());
+        if !root_design_done {
+            self.release_mesh_state();
+            self.design_layer(None, self.turn.is_none(), &names);
+        }
+        self.design_prims("");
+        self.release_mesh_state();
         let physics = physics || !self.physics.is_empty();
         let header_changed =
             |actual: Option<&str>| actual != first.as_deref() || kilograms != physics;
@@ -1124,8 +1128,8 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             for chunk in chunked.chunks {
                 stream.flush_chunk(chunk);
             }
-            let (digest, holds_prims) = stream.finish();
-            let text = LayerText::Spooled(digest);
+            let (payload, holds_prims) = stream.finish();
+            let text = LayerText::Spooled(payload);
             return self.layer_done(chunked.meta, initial.values, holds_prims, text);
         }
         if let Some(spool) = spool.filter(|_| !needs_rewrite) {
@@ -1240,6 +1244,28 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         header.finish()
     }
 
+    fn populate_material_paths(&mut self, root: Option<&str>) {
+        if self.ir.model.appearances.is_empty() {
+            return;
+        }
+        let scope = match root {
+            Some(root) => format!("/{root}/{LOOKS}"),
+            None => format!("/{LOOKS}"),
+        };
+        let mut names = Names::default();
+        for appearance in &self.ir.model.appearances {
+            let name = names.unique(appearance.name.as_deref().unwrap_or("Material"));
+            let path = format!("{scope}/{name}");
+            self.scene.hold(
+                appearance.id.as_str(),
+                &path,
+                crate::design::APPEARANCE,
+                None,
+            );
+            self.materials.insert(appearance.id.to_string(), path);
+        }
+    }
+
     fn looks(&mut self, root: Option<&str>) {
         if self.ir.model.appearances.is_empty() {
             return;
@@ -1255,6 +1281,12 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         for appearance in &self.ir.model.appearances {
             let name = names.unique(appearance.name.as_deref().unwrap_or("Material"));
             let path = format!("{scope}/{name}");
+            self.scene.hold(
+                appearance.id.as_str(),
+                &path,
+                crate::design::APPEARANCE,
+                None,
+            );
             self.materials
                 .insert(appearance.id.to_string(), path.clone());
             self.material(appearance, &name, &path);
@@ -1301,7 +1333,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         let path = self.material_path(binding)?;
         self.written_bindings.insert(&binding.id);
         let strength = match binding.precedence {
-            Some(cadmpeg_ir::appearance::AppearancePrecedence::Outer) => "strongerThanDescendants",
+            Some(cadmpeg_ir::design::configuration::AppearancePrecedence::Outer) => {
+                "strongerThanDescendants"
+            }
             _ => "weakerThanDescendants",
         };
         Some(format!(
@@ -1371,14 +1405,12 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             .collect();
         let collapsed_single_body = !is_root
             && children.is_empty()
-            && !self
-                .physics
-                .has_primitives(Some(&occurrence.id), Some(&occurrence.prototype))
-            && self.placed_binding(occurrence, expand).is_none()
-            && single_child(
+            && self.collapsed_child(
+                occurrence,
+                definition,
                 &bodies,
                 &meshes,
-                occurrence.name.as_deref().unwrap_or("Occurrence"),
+                self.placed_binding(occurrence, expand).is_some(),
             ) == Some(SingleChild::Body);
         let inner_depth = if collapsed_single_body {
             depth
@@ -1415,6 +1447,24 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
 
     fn queue_scene(&mut self, roots: &[&Occurrence], single_root: bool) {
         let mut queue = std::collections::VecDeque::new();
+        let prototypes_first = single_root && self.tracks && !self.shared.is_empty();
+        let queue_shared = |this: &Self, queue: &mut std::collections::VecDeque<_>| {
+            for id in this.shared.keys() {
+                let Some(prototype) = this.prototype(id) else {
+                    continue;
+                };
+                let parent_depth = if prototype.sole { 1 } else { 2 };
+                for body in prototype.bodies {
+                    queue.push_back(brep_array::QueuedBody { body, parent_depth });
+                }
+                for child in prototype.occurrences {
+                    this.queue_occurrence(child, &[], 2, false, queue);
+                }
+            }
+        };
+        if prototypes_first {
+            queue_shared(self, &mut queue);
+        }
         for root in roots {
             self.queue_occurrence(root, &[], 0, single_root, &mut queue);
         }
@@ -1430,28 +1480,42 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 parent_depth: 0,
             });
         }
-        for id in self.shared.keys() {
-            let Some(prototype) = self.prototype(id) else {
-                continue;
-            };
-            let parent_depth = if prototype.sole { 1 } else { 2 };
-            for body in prototype.bodies {
-                queue.push_back(brep_array::QueuedBody { body, parent_depth });
-            }
-            for child in prototype.occurrences {
-                self.queue_occurrence(child, &[], 2, false, &mut queue);
-            }
+        if !prototypes_first {
+            queue_shared(self, &mut queue);
         }
         self.pending = queue;
+    }
+
+    fn root_occurrence(
+        &mut self,
+        root: &Occurrence,
+        names: &mut Names,
+        name: &str,
+        workers: usize,
+    ) -> bool {
+        self.occurrence_prim(root, names, Some((name, workers)), &[])
     }
 
     fn occurrence(
         &mut self,
         occurrence: &Occurrence,
         names: &mut Names,
-        root: Option<&str>,
         ancestors: &[&Occurrence],
     ) {
+        self.occurrence_prim(occurrence, names, None, ancestors);
+    }
+
+    /// Writes the prim of `occurrence`. `root` is the name of the one root
+    /// prim and the number of workers. Returns whether root design prims were
+    /// emitted inline inside the root prim.
+    fn occurrence_prim(
+        &mut self,
+        occurrence: &Occurrence,
+        names: &mut Names,
+        root: Option<(&str, usize)>,
+        ancestors: &[&Occurrence],
+    ) -> bool {
+        let root = root.map(|(name, _)| name);
         let (mut effective, expand, path) = Self::effective(occurrence, ancestors);
         let definition = self.definitions.get(&occurrence.prototype).copied();
         if self.presence.absence(&path).is_some() {
@@ -1469,15 +1533,49 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             None => names.unique(occurrence.name.as_deref().unwrap_or("Occurrence")),
         };
         self.stack.push(name.clone());
+        if self.tracks && active {
+            let path = format!("{}/{name}", self.out.path());
+            self.scene.hold(
+                occurrence.id.as_str(),
+                &path,
+                crate::design::OCCURRENCE,
+                None,
+            );
+            self.scene.hold(
+                occurrence.prototype.as_str(),
+                &path,
+                crate::design::DEFINITION,
+                None,
+            );
+            if let Some(prototype) = self.shared.get(&occurrence.prototype).filter(|_| !expand) {
+                self.scene.place(prototype, &path);
+            }
+        }
         if active && !self.ambiguous_occurrences.contains(&occurrence.id) {
             self.paths
                 .insert(occurrence.id.clone(), format!("/{}", self.stack.join("/")));
         }
-        let turn = self.turn.filter(|_| self.stack.len() == 1);
-        let (schemas, properties) = self.physics.occurrence(&occurrence.id, turn);
+        // A rigid body inside another one does not move with it.
+        let nested = self.paths.contains_key(&occurrence.id)
+            && self.physics.is_rigid(&occurrence.id)
+            && ancestors
+                .iter()
+                .any(|above| self.physics.is_rigid(&above.id));
+        let above = nested
+            .then(|| InstanceState::placement(ancestors, 0))
+            .flatten();
+        let placed = above.and_then(|above| {
+            let placed = above.compose(occurrence.transform.unwrap_or_default());
+            placed.ok()
+        });
+        let turn = self
+            .turn
+            .filter(|_| self.stack.len() == 1 || placed.is_some());
+        let (schemas, properties) = self.physics.occurrence(&occurrence.id, above, turn);
         let mut placement = Placement {
+            resets: placed.is_some(),
             turn,
-            transform: occurrence.transform.as_ref(),
+            transform: placed.as_ref().or(occurrence.transform.as_ref()),
             scale: [1.0; 3],
             hidden: occurrence.visible == Some(false) || !self.display.is_shown(&occurrence.id),
             metadata: schemas,
@@ -1486,16 +1584,39 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         if occurrence.suppressed == Some(true) {
             placement.metadata.push("active = false".to_owned());
         }
-        let prototype = (self.shared.get(&occurrence.prototype)).filter(|_| !expand);
+        let is_shared = self.shared.contains_key(&occurrence.prototype);
+        let prototype = self.shared.get(&occurrence.prototype).filter(|_| !expand);
         let inherited = prototype
             .zip(definition)
             .and_then(|(prototype, definition)| {
                 display_name(definition.source_name.as_deref(), prototype)
             });
-        placement.metadata.extend(
-            display_name(occurrence.name.as_deref(), &name)
-                .or_else(|| inherited.map(|_| display_name_line(&name))),
-        );
+        let occ_name = occurrence.name.as_deref().filter(|s| !s.trim().is_empty());
+        let shown_name = display_name(occurrence.name.as_deref(), &name)
+            .or_else(|| inherited.map(|_| display_name_line(&name)))
+            .or_else(|| {
+                let definition = definition.filter(|definition| {
+                    !is_shared && !matches!(definition.storage, Storage::External(_))
+                })?;
+                display_name(definition.source_name.as_deref(), &name)
+            });
+        if !is_shared {
+            if let (Some(occ_name), Some(definition)) = (occ_name, definition) {
+                if !matches!(definition.storage, Storage::External(_)) {
+                    if let Some(def_name) = definition
+                        .source_name
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty() && *s != occ_name)
+                    {
+                        self.unwritten
+                            .definition_names
+                            .entry(definition.id.clone())
+                            .or_insert_with(|| def_name.to_owned());
+                    }
+                }
+            }
+        }
+        placement.metadata.extend(shown_name);
         match definition.map(|definition| &definition.storage) {
             Some(Storage::External(document)) => {
                 if let Some(path) = &document.path {
@@ -1562,39 +1683,44 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             let line = binding.and_then(|binding| self.binding_line(binding));
             placement.properties.extend(line);
         }
-        if root.is_none()
-            && children.is_empty()
-            && !shared
-            && !self
-                .physics
-                .has_primitives(Some(&occurrence.id), Some(&occurrence.prototype))
-        {
-            match single_child(
-                &bodies,
-                &meshes,
-                occurrence.name.as_deref().unwrap_or("Occurrence"),
-            ) {
-                Some(SingleChild::Body) if !has_binding => {
-                    self.bodies(&bodies, names, &placement, Some(&name));
-                    self.stack.pop();
-                    self.occurrence_active.pop();
-                    return;
+        let occurrence_approximation = self
+            .physics
+            .occurrence_approximation(&occurrence.id)
+            .cloned();
+        if root.is_none() && children.is_empty() && !shared {
+            if let Some(child) = definition.and_then(|definition| {
+                self.collapsed_child(occurrence, definition, &bodies, &meshes, has_binding)
+            }) {
+                match child {
+                    SingleChild::Body => {
+                        self.body(
+                            bodies[0],
+                            names,
+                            &placement,
+                            Some(&name),
+                            occurrence_approximation.as_ref(),
+                        );
+                        self.stack.pop();
+                        self.occurrence_active.pop();
+                        return false;
+                    }
+                    SingleChild::Mesh => {
+                        let mesh = meshes[0];
+                        placement.hidden |= !self.display.is_shown(&mesh.id);
+                        if let Some((approximation, _)) = occurrence_approximation {
+                            attach_approximation(&mut placement, approximation);
+                        }
+                        let instance = path.iter().map(|placed| placed.id.clone()).collect();
+                        self.mesh(mesh, &name, None, &placement, None, Some(instance));
+                        self.stack.pop();
+                        self.occurrence_active.pop();
+                        return false;
+                    }
                 }
-                Some(SingleChild::Mesh)
-                    if meshes.first().is_some_and(|mesh| {
-                        !has_binding || self.binding_path(&mesh.id).is_none()
-                    }) =>
-                {
-                    let mesh = meshes[0];
-                    placement.hidden |= !self.display.is_shown(&mesh.id);
-                    let instance = path.iter().map(|placed| placed.id.clone()).collect();
-                    self.mesh(mesh, &name, None, &placement, None, Some(instance));
-                    self.stack.pop();
-                    self.occurrence_active.pop();
-                    return;
-                }
-                _ => {}
             }
+        }
+        if let Some((_, ids)) = occurrence_approximation {
+            self.unwritten.approximations.extend(ids);
         }
         if let Some(kind) = self.model_kind(occurrence) {
             placement.metadata.push(format!("kind = {}", quoted(kind)));
@@ -1640,36 +1766,88 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             self.primitive_prims(&primitives, &mut child_names);
         }
         for child in children {
-            self.occurrence(child, &mut child_names, None, &path);
+            self.occurrence(child, &mut child_names, &path);
         }
-        if root.is_some() {
+        let mut root_design_done = false;
+        if let Some(root) = root {
             self.joints(&mut child_names);
+            if self.tracks {
+                let unmoved = occurrence
+                    .transform
+                    .is_none_or(|transform| transform == Transform::identity());
+                self.release_mesh_state();
+                self.design_layer(Some((root, &occurrence.prototype)), unmoved, &child_names);
+                self.design_prims(&format!("/{root}"));
+                root_design_done = true;
+            }
         }
         self.out.close();
         self.drain_stream();
         self.stack.pop();
         self.occurrence_active.pop();
+        root_design_done
+    }
+
+    fn collapsed_child(
+        &self,
+        occurrence: &Occurrence,
+        definition: &ProductDefinition,
+        bodies: &[&'ir Body],
+        meshes: &[&'ir Tessellation],
+        has_binding: bool,
+    ) -> Option<SingleChild> {
+        if matches!(definition.storage, Storage::External(_))
+            || self
+                .physics
+                .has_primitives(Some(&occurrence.id), Some(&occurrence.prototype))
+        {
+            return None;
+        }
+        let child = single_child(
+            bodies,
+            meshes,
+            occurrence.name.as_deref().unwrap_or("Occurrence"),
+        )?;
+        match child {
+            SingleChild::Body if !has_binding => Some(SingleChild::Body),
+            SingleChild::Mesh
+                if meshes.first().is_some_and(|mesh| {
+                    !has_binding || self.display.bindings(&mesh.id).is_empty()
+                }) =>
+            {
+                Some(SingleChild::Mesh)
+            }
+            _ => None,
+        }
     }
 
     fn is_leaf(&self, occurrence: &Occurrence) -> bool {
+        let (_, expand, _) = Self::effective(occurrence, &[]);
         self.children(occurrence).is_empty()
-            && !self.shared.contains_key(&occurrence.prototype)
-            && !self
-                .physics
-                .has_primitives(Some(&occurrence.id), Some(&occurrence.prototype))
+            && (expand || !self.shared.contains_key(&occurrence.prototype))
             && self
                 .definitions
                 .get(&occurrence.prototype)
                 .copied()
                 .is_some_and(|definition| {
-                    !matches!(definition.storage, Storage::External(_))
-                        && single_child(
-                            &self.definition_bodies(definition),
-                            &self.definition_meshes(&definition.id),
-                            occurrence.name.as_deref().unwrap_or("Occurrence"),
-                        )
-                        .is_some()
+                    self.collapsed_child(
+                        occurrence,
+                        definition,
+                        &self.definition_bodies(definition),
+                        &self.definition_meshes(&definition.id),
+                        self.placed_binding(occurrence, expand).is_some(),
+                    )
+                    .is_some()
                 })
+    }
+
+    fn release_mesh_state(&mut self) {
+        self.positions.clear();
+        self.body_tessellations.clear();
+        self.definition_meshes.clear();
+        self.mesh_options.clear();
+        self.tessellator =
+            cadmpeg_tessellate::Tessellator::new(self.ir, cadmpeg_tessellate::Options::default());
     }
 
     fn definition_meshes(&self, definition: &ProductDefinitionId) -> Vec<&'ir Tessellation> {
@@ -1745,7 +1923,10 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         }) || child.visible.is_some()
             || self.presence.absence(&[child]).is_some()
             || !child.overrides.is_empty();
-        if placed || self.placed_binding(child, false).is_some() || !self.children(child).is_empty()
+        if placed
+            || self.placed_binding(child, false).is_some()
+            || self.physics.has_occurrence(&child.id, &child.prototype)
+            || !self.children(child).is_empty()
         {
             return None;
         }
@@ -1795,6 +1976,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             self.out.line("token visibility = \"invisible\"");
         }
         let mut order = Vec::new();
+        if placement.resets {
+            order.push("\"!resetXformStack!\"".to_owned());
+        }
         if let Some(angle) = placement.turn {
             self.out
                 .line(&format!("double {UP_AXIS_OP} = {}", real(angle)));
@@ -1806,9 +1990,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 let [r0, r1, r2] = rows;
                 let matrix = format!(
                     "({}, {}, {}, {})",
-                    tuple(&[r0[0], r1[0], r2[0], 0.0].map(unsigned_zero)),
-                    tuple(&[r0[1], r1[1], r2[1], 0.0].map(unsigned_zero)),
-                    tuple(&[r0[2], r1[2], r2[2], 0.0].map(unsigned_zero)),
+                    tuple(&[r0[0], r1[0], r2[0], 0.0].map(normalize_zero)),
+                    tuple(&[r0[1], r1[1], r2[1], 0.0].map(normalize_zero)),
+                    tuple(&[r0[2], r1[2], r2[2], 0.0].map(normalize_zero)),
                     tuple(
                         &[
                             r0[3] / self.millimetres_per_unit,
@@ -1816,7 +2000,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                             r2[3] / self.millimetres_per_unit,
                             1.0
                         ]
-                        .map(unsigned_zero)
+                        .map(normalize_zero)
                     ),
                 );
                 self.out
@@ -1827,7 +2011,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         if placement.scale != [1.0; 3] {
             self.out.line(&format!(
                 "double3 xformOp:scale = {}",
-                tuple(&placement.scale)
+                tuple(&placement.scale.map(normalize_zero))
             ));
             order.push("\"xformOp:scale\"".to_owned());
         }
@@ -1879,6 +2063,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     .untrimmed_breps
                     .extend(prepared.untrimmed_breps);
                 self.unwritten.pole_breps.extend(prepared.pole_breps);
+                self.unwritten.unprojected_guides += prepared.unprojected_guides;
                 self.unwritten.outside_pcurve_ranges += prepared.outside_pcurve_ranges;
                 self.unwritten.unmeshed.extend(prepared.faults.unmeshed);
                 self.unwritten.coarse.extend(prepared.faults.coarse);
@@ -1913,7 +2098,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         name: Option<&str>,
     ) {
         for body in bodies {
-            self.body(body, names, placement, name);
+            self.body(body, names, placement, name, None);
         }
     }
 
@@ -1923,6 +2108,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         names: &mut Names,
         placement: &Placement<'_>,
         name: Option<&str>,
+        extra_approximation: Option<&(physics::PrimPhysics, Vec<cadmpeg_ir::ids::ColliderId>)>,
     ) {
         let mut prims = self.geometry(body);
         if prims.is_empty() {
@@ -1943,6 +2129,11 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             },
             str::to_owned,
         );
+        if self.tracks && !prims.is_empty() {
+            let path = format!("{}/{name}", self.out.path());
+            self.scene
+                .hold(body.id.as_str(), &path, crate::design::BODY, None);
+        }
         let count =
             |shape: fn(&Geometry<'_>) -> bool| prims.iter().filter(|prim| shape(prim)).count();
         let meshes = count(|prim| matches!(prim, Geometry::Mesh(_) | Geometry::Meshed(..)));
@@ -1958,9 +2149,21 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             placement.metadata.extend(schemas);
             placement.properties.extend(properties);
             if let Some(prim) = prims.pop() {
+                if let Some((approximation, ids)) = extra_approximation {
+                    if !matches!(prim, Geometry::Mesh(_) | Geometry::Meshed(..)) {
+                        self.unwritten.approximations.extend(ids.iter().cloned());
+                    } else if self.physics.approximation(&body.id).is_none() {
+                        attach_approximation(&mut placement, approximation.clone());
+                    } else {
+                        self.unwritten.approximations.extend(ids.iter().cloned());
+                    }
+                }
                 self.geometry_prim(prim, &name, body, &placement);
             }
             return;
+        }
+        if let Some((_, ids)) = extra_approximation {
+            self.unwritten.approximations.extend(ids.iter().cloned());
         }
         let (schemas, physics) = self.physics.body(&body.id, placement.turn);
         let mut metadata = std::mem::take(&mut placement.metadata);
@@ -1997,9 +2200,13 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             let fallback = !matches!(prim, Geometry::Wires(_));
             if let Some(brep) = brep.as_ref().filter(|_| fallback) {
                 placement.metadata.push(format!(
-                    "customData = {{ string {} = {} }}",
-                    crate::brep::solid::FALLBACK_KEY,
-                    quoted(brep)
+                    "prepend apiSchemas = [{}]",
+                    quoted(crate::brep::solid::MESH_API)
+                ));
+                placement.properties.push(format!(
+                    "rel {} = <{}/{brep}>",
+                    crate::brep::solid::MESH_SOURCE,
+                    self.out.path()
                 ));
             }
             let child = children.unique(base);
@@ -2165,7 +2372,7 @@ pub(super) fn ordered_records<'ir, T>(
     out.into_iter().map(|(_, record)| record).collect()
 }
 
-impl<'ir> Writer<'ir, '_> {
+impl<'ir> Writer<'ir> {
     fn own_face_color(
         &mut self,
         face: &cadmpeg_ir::ids::FaceId,
@@ -2374,6 +2581,11 @@ impl<'ir> Writer<'ir, '_> {
             .binding_path(tessellation_id)
             .or_else(|| body.and_then(|body| self.binding_path(&body.id)));
         self.geometry_head("Mesh", name, placement, binding.as_deref());
+        if self.tracks {
+            let path = self.out.path();
+            self.scene
+                .hold(tessellation_id.as_str(), &path, crate::design::MESH, None);
+        }
         let (faces, properties) = derived.unwrap_or_default();
         if let Some(properties) = properties {
             self.out.append(*properties);
@@ -2421,14 +2633,14 @@ impl<'ir> Writer<'ir, '_> {
                     path: instance,
                     state,
                 };
-                self.ir.effective_display_color(&target).ok().map(|color| {
+                self.placed.color(&target).ok().map(|color| {
                     color.or_else(|| {
                         let body = AppearanceTarget::Body(body?.id.clone());
                         let target = cadmpeg_ir::references::InstanceTarget {
                             entity: body,
                             ..target
                         };
-                        self.ir.effective_display_color(&target).ok().flatten()
+                        self.placed.color(&target).ok().flatten()
                     })
                 })
             };
@@ -2575,6 +2787,11 @@ impl<'ir> Writer<'ir, '_> {
             .face_binding_path(&face.id)
             .or_else(|| self.binding_path(&body.id));
         self.geometry_head("NurbsPatch", name, placement, binding.as_deref());
+        if self.tracks {
+            let path = self.out.path();
+            self.scene
+                .hold(face.id.as_str(), &path, crate::design::FACE, None);
+        }
         let grid = nurbs.control_grid();
         let mut points = Vec::new();
         let mut bounds = None;
@@ -2719,7 +2936,9 @@ impl<'ir> Writer<'ir, '_> {
             .start()
             .and_then(&position)
             .zip(edge.end().and_then(&position));
-        let range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
+        let range = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get);
         let open = edge.start() != edge.end();
         let nurbs = matches!(
             curve.geometry.solved().map(SolvedCurveGeometry::unplaced),
@@ -2752,8 +2971,8 @@ impl<'ir> Writer<'ir, '_> {
         curve: &cadmpeg_ir::geometry::Curve,
         segments: &cadmpeg_ir::geometry::CompositeCurveSegments,
     ) -> bool {
-        let Some([start, end]) = (curve.parameter_range)
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        let Some([start, end]) =
+            (curve.parameter_range).map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         else {
             return false;
         };
@@ -2917,7 +3136,7 @@ impl<'ir> Writer<'ir, '_> {
                 let primitives = self.physics.primitives(None, Some(id));
                 self.primitive_prims(&primitives, &mut names);
                 for occurrence in prototype.occurrences {
-                    self.occurrence(occurrence, &mut names, None, &[]);
+                    self.occurrence(occurrence, &mut names, &[]);
                 }
                 self.stack.pop();
                 self.stack.pop();
@@ -2974,6 +3193,18 @@ impl<'ir> Writer<'ir, '_> {
             "USD",
             &self.index.ir().geometry,
             "it is written as its complete faces, with no B-rep solid",
+        );
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "USD",
+                "places occurrences without a stated placement at the origin",
+                self.ir
+                    .model
+                    .occurrences
+                    .iter()
+                    .filter(|occurrence| occurrence.transform.is_none())
+                    .map(|occurrence| occurrence.id.as_str()),
+            ),
         );
         for occurrence in &self.ir.model.occurrences {
             for nested in &occurrence.overrides {
@@ -3044,6 +3275,38 @@ impl<'ir> Writer<'ir, '_> {
                 let ids: Vec<_> = bodies.iter().map(|body| body.as_str()).collect();
                 losses.push(code.note(format!("{} {what}: {}", ids.len(), ids.join(", "))));
             }
+        }
+        let approximations: BTreeSet<_> = self
+            .unwritten
+            .approximations
+            .iter()
+            .chain(&self.physics.dropped_approximations)
+            .collect();
+        if !approximations.is_empty() {
+            let ids: Vec<_> = approximations
+                .into_iter()
+                .map(cadmpeg_ir::ids::ColliderId::as_str)
+                .collect();
+            losses.push(UsdLossCode::ExportPhysicsNotWritten.note(format!(
+                "{} colliders have an approximation that was not written: their target prim is \
+                 not a single mesh or already has an approximation: {}",
+                ids.len(),
+                ids.join(", ")
+            )));
+        }
+        if !self.unwritten.definition_names.is_empty() {
+            let entries: Vec<_> = self
+                .unwritten
+                .definition_names
+                .iter()
+                .map(|(id, name)| format!("{id} ({name})"))
+                .collect();
+            losses.push(UsdLossCode::MetadataNotTransferred.note(format!(
+                "the source names of {} unshared definitions differ from their occurrence names \
+                 and were not written: {}",
+                entries.len(),
+                entries.join(", ")
+            )));
         }
         let inertias = &self.physics.unwritten_inertias;
         if !inertias.is_empty() {
@@ -3134,8 +3397,8 @@ impl<'ir> Writer<'ir, '_> {
         }
         if unwritten.joint_properties > 0 {
             losses.push(UsdLossCode::ExportJointNotWritten.note(format!(
-                "{} joint properties, such as the ratio of a rack and pinion stated only by \
-                 its radii, have no attribute and were not written",
+                "{} joint properties, such as the ratio of a coupling that a parameter holds, \
+                 have no attribute and were not written",
                 unwritten.joint_properties
             )));
         }
@@ -3146,9 +3409,7 @@ impl<'ir> Writer<'ir, '_> {
                 unwritten.joint_drives
             )));
         }
-        if let Some(note) = design_losses(self.ir) {
-            losses.push(note);
-        }
+        losses.extend(self.left_out.notes());
         let excluded = self
             .ir
             .model
@@ -3201,14 +3462,14 @@ impl<'ir> Writer<'ir, '_> {
         }
         if !unwritten.breps.is_empty() {
             losses.push(UsdLossCode::ExportBrepNotWritten.note(format!(
-                "{} bodies have no BrepArray prim: {}",
+                "{} bodies have no PrelimBrep prim: {}",
                 unwritten.breps.len(),
                 unwritten.breps.join("; ")
             )));
         }
         if !unwritten.untrimmed_breps.is_empty() {
             losses.push(UsdLossCode::ExportBrepUntrimmed.note(format!(
-                "the BrepArray prims of {} bodies have no trim curves, because a pcurve has no \
+                "the PrelimBrep prims of {} bodies have no trim curves, because a pcurve has no \
                  exact image on its NURBS surface: {}",
                 unwritten.untrimmed_breps.len(),
                 unwritten.untrimmed_breps.join(", ")
@@ -3216,10 +3477,17 @@ impl<'ir> Writer<'ir, '_> {
         }
         if !unwritten.pole_breps.is_empty() {
             losses.push(UsdLossCode::ExportBrepPoleNotWritten.note(format!(
-                "the BrepArray prims of {} bodies leave out the poles of their edge loops \
+                "the PrelimBrep prims of {} bodies leave out the poles of their edge loops \
                  that have no trim curve: {}",
                 unwritten.pole_breps.len(),
                 unwritten.pole_breps.join(", ")
+            )));
+        }
+        if unwritten.unprojected_guides > 0 {
+            losses.push(UsdLossCode::ExportBrepGuideKept.note(format!(
+                "{} oriented edges kept their mapped trim guide because projection onto the \
+                 NURBS surface failed",
+                unwritten.unprojected_guides
             )));
         }
         if unwritten.curves > 0 {
@@ -3374,30 +3642,36 @@ impl<'ir> Writer<'ir, '_> {
                 unwritten.rounded_points
             )));
         }
-        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-            "USD",
-            "leaves out the prims whose geometry holds a point past the binary32 range of its \
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "USD",
+                "leaves out the prims whose geometry holds a point past the binary32 range of its \
              `point3f` coordinates",
-            unwritten.past_range_prims.iter().cloned(),
-        ));
-        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-            "USD",
-            "leaves out the attribute values past the binary32 range of their `float` type; \
+                unwritten.past_range_prims.iter().cloned(),
+            ),
+        );
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "USD",
+                "leaves out the attribute values past the binary32 range of their `float` type; \
              each attribute takes its fallback value",
-            unwritten.past_range_values.iter().cloned(),
-        ));
-        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-            "USD",
-            "leaves out the relationship targets and connections that name a prim left out, \
+                unwritten.past_range_values.iter().cloned(),
+            ),
+        );
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "USD",
+                "leaves out the relationship targets and connections that name a prim left out, \
              the joints that name one, and the prims whose references or inherits reach one",
-            unwritten.cut_links.iter().cloned(),
-        ));
+                unwritten.cut_links.iter().cloned(),
+            ),
+        );
         losses
     }
 }
 
 fn count_supports(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     used: &UsedCarriers<'_>,
     loose: &LooseCarriers<'_>,
 ) -> usize {
@@ -3430,7 +3704,7 @@ fn curve_nurbs(
     let across_seam = match (geometry.unplaced(), range) {
         (SolvedCurveGeometry::Nurbs(_), Some([start, end])) => geometry
             .period()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             .filter(|[low, high]| start < *low || *high < end),
         _ => None,
     };
@@ -3523,6 +3797,29 @@ fn grow(bounds: Option<([f32; 3], [f32; 3])>, point: [f32; 3]) -> ([f32; 3], [f3
         }
     }
     (min, max)
+}
+
+fn attach_approximation(
+    placement: &mut Placement<'_>,
+    (schemas, properties): physics::PrimPhysics,
+) {
+    let schema_at = placement
+        .metadata
+        .iter()
+        .position(|item| item.contains("PhysicsCollisionAPI"))
+        .map_or(placement.metadata.len(), |index| index + 1);
+    placement.metadata.splice(schema_at..schema_at, schemas);
+    let prop_at = placement
+        .properties
+        .iter()
+        .position(|line| {
+            line.starts_with("rel material:binding:physics")
+                || line.contains("physx")
+                || line.contains("newton:")
+                || line.contains("mjc:")
+        })
+        .unwrap_or(placement.properties.len());
+    placement.properties.splice(prop_at..prop_at, properties);
 }
 
 fn display_name_line(name: &str) -> String {

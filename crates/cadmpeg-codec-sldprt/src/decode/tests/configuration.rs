@@ -60,7 +60,7 @@ fn mark_active_configuration(fixture: &mut Fixture) {
     );
 }
 
-fn active_source(partition: u32, name: Option<&str>) -> cadmpeg_ir::document::SourceMeta {
+fn active_source(partition: u32, name: Option<&str>) -> cadmpeg_ir::SourceMeta {
     let mut attributes = BTreeMap::from([(
         cadmpeg_core::nonblank_literal!("active_parasolid_block"),
         format!("Contents/Config-{partition}-Partition"),
@@ -71,7 +71,7 @@ fn active_source(partition: u32, name: Option<&str>) -> cadmpeg_ir::document::So
             name.into(),
         );
     }
-    cadmpeg_ir::document::SourceMeta::classified(
+    cadmpeg_ir::SourceMeta::classified(
         cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
             cadmpeg_core::dialect_id!("sldprt:test"),
         )),
@@ -103,16 +103,15 @@ fn named_configuration_ir() -> Fixture {
     let mut ir = Fixture::empty();
     for (ordinal, name) in [(0, "Default"), (1, "HI")] {
         ir.read.configurations.push(Configuration {
-            id: ConfigurationId::mint(format!("test:model:configuration#{name}"))
-                .expect("identity grammar"),
-            ordinal,
-            active: false,
-            source_index: None,
-            name: Some(name.to_string()),
-            material: None,
-            properties: BTreeMap::new(),
             bodies: None,
             native_ref: Some(format!("native:{name}")),
+            ..plain_configuration(
+                format!("test:model:configuration#{name}"),
+                ordinal,
+                false,
+                None,
+                Some(name.to_string()),
+            )
         });
     }
     ir
@@ -482,20 +481,39 @@ fn active_configuration_name_binds_partition_without_fabricating_body_membership
     }));
 }
 
+fn plain_configuration(
+    id: impl Into<String>,
+    ordinal: u32,
+    active: bool,
+    source_index: Option<u32>,
+    name: Option<String>,
+) -> Configuration {
+    Configuration {
+        id: ConfigurationId::mint(id.into()).expect("identity grammar"),
+        ordinal,
+        active,
+        source_index,
+        name,
+        material: None,
+        properties: BTreeMap::new(),
+        bodies: Some(cadmpeg_ir::members::DistinctMembers::default()),
+        native_ref: None,
+    }
+}
+
 #[test]
 fn duplicate_configuration_partition_identities_are_reported() {
     let mut ir = Fixture::empty();
     for id in ["first", "second"] {
         ir.read.configurations.push(Configuration {
-            id: ConfigurationId::mint(format!("synthetic:test:id#{id}")).expect("identity grammar"),
-            ordinal: u32::try_from(ir.read.configurations.len()).unwrap(),
-            active: false,
-            source_index: Some(5),
-            name: Some(id.to_string()),
-            material: None,
-            properties: BTreeMap::new(),
-            bodies: Some(cadmpeg_ir::members::DistinctMembers::default()),
             native_ref: Some(format!("native:{id}")),
+            ..plain_configuration(
+                format!("synthetic:test:id#{id}"),
+                u32::try_from(ir.read.configurations.len()).unwrap(),
+                false,
+                Some(5),
+                Some(id.to_string()),
+            )
         });
     }
     let report = design_losses(&ir, true);
@@ -513,16 +531,14 @@ fn incomplete_configuration_names_are_reported() {
         .enumerate()
     {
         ir.read.configurations.push(Configuration {
-            id: ConfigurationId::mint(format!("synthetic:test:id#configuration:{position}"))
-                .expect("identity grammar"),
-            ordinal,
-            active: position == 1,
-            source_index: Some(u32::try_from(position).unwrap()),
-            name: Some(name.to_string()),
-            material: None,
-            properties: BTreeMap::new(),
-            bodies: Some(cadmpeg_ir::members::DistinctMembers::default()),
             native_ref: Some(format!("native:{position}")),
+            ..plain_configuration(
+                format!("synthetic:test:id#configuration:{position}"),
+                ordinal,
+                position == 1,
+                Some(u32::try_from(position).unwrap()),
+                Some(name.to_string()),
+            )
         });
     }
     let report = design_losses(&ir, true);

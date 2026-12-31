@@ -24,9 +24,12 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::test_support::exchange::{decode_inline, export};
-use crate::test_support::exchange::{decode_source, written_step};
-use crate::test_support::{assert_carrier_reachable, assert_valid, reports_loss, retains_record};
+use crate::test_support::exchange::{
+    decode_inline, decode_patched, decode_source, export, written_step,
+};
+use crate::test_support::{
+    assert_carrier_reachable, assert_curve_source, assert_valid, reports_loss, retains_record,
+};
 use crate::{StepSchema, StepWriteOptions};
 use cadmpeg_test_support::appearance::{bare_appearance, bare_binding, shown_color};
 
@@ -295,20 +298,20 @@ fn composite_presentation_text_does_not_depend_on_set_order() {
 
 #[test]
 fn presentation_graph_search_does_not_hide_unmodeled_tessellated_carriers() {
-    let source = include_str!("../../../tests/fixtures/ap242_presentation_pmi.p21")
-    .replace(
-        "#7=TEXT_LITERAL('inspect surface',#6,'left',.RIGHT.,$);",
-        "#7=(GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') TEXT_LITERAL('inspect surface',#6,'left',.RIGHT.,$));",
-    )
-    .replace(
-        "#8=ANNOTATION_TEXT_OCCURRENCE('surface note',(),#7);",
-        "#8=(TESSELLATED_GEOMETRIC_SET((#11)) ANNOTATION_TEXT_OCCURRENCE() ANNOTATION_OCCURRENCE() DRAUGHTING_ANNOTATION_OCCURRENCE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('surface note') STYLED_ITEM((),#7));",
-    )
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#11=(GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('tess carrier') TESSELLATED_GEOMETRIC_SET((#12)) TESSELLATED_ITEM());\n#12=TESSELLATED_CURVE_SET('tess curve',#13,((1,2)));\n#13=COORDINATES_LIST('',((0.,0.,0.),(1.,0.,0.)));\nENDSEC;\nEND-ISO-10303-21;",
+    let result = decode_patched(
+        include_str!("../../../tests/fixtures/ap242_presentation_pmi.p21"),
+        &[
+            (
+                "#7=TEXT_LITERAL('inspect surface',#6,'left',.RIGHT.,$);",
+                "#7=(GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') TEXT_LITERAL('inspect surface',#6,'left',.RIGHT.,$));",
+            ),
+            (
+                "#8=ANNOTATION_TEXT_OCCURRENCE('surface note',(),#7);",
+                "#8=(TESSELLATED_GEOMETRIC_SET((#11)) ANNOTATION_TEXT_OCCURRENCE() ANNOTATION_OCCURRENCE() DRAUGHTING_ANNOTATION_OCCURRENCE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('surface note') STYLED_ITEM((),#7));",
+            ),
+        ],
+        "#11=(GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('tess carrier') TESSELLATED_GEOMETRIC_SET((#12)) TESSELLATED_ITEM());\n#12=TESSELLATED_CURVE_SET('tess curve',#13,((1,2)));\n#13=COORDINATES_LIST('',((0.,0.,0.),(1.,0.,0.)));",
     );
-    let result = decode_source(source);
 
     assert!(
         retains_record_number(result.ir(), 11),
@@ -336,20 +339,7 @@ fn styled_free_curve_is_a_reachable_source_carrier() {
          #7=POLYLINE('',(#1,#2));
          #10=STYLED_ITEM('',(),#7);",
     );
-    let curve = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "step:data:curve#7")
-        .expect("styled polyline carrier");
-    assert_eq!(
-        curve
-            .source_object
-            .as_ref()
-            .map(|source| source.object_id.as_str()),
-        Some("#10")
-    );
+    assert_curve_source(result.ir(), "step:data:curve#7", "#10");
     assert_carrier_reachable(result.ir(), "step:data:curve#7");
 }
 
@@ -427,24 +417,24 @@ fn independent_face_style_permutations_do_not_select_by_instance_order() {
 fn independent_same_rgb_styles_choose_lower_alpha_for_scalar_color() {
     const EPS_ALPHA: f64 = 0.000_001;
 
-    let source = include_str!("tests/data/ap05_independent_styles_first.p21")
-    .replace(
-        "#60=COLOUR_RGB('independent blue',0.,0.,1.);",
-        "#60=COLOUR_RGB('independent red transparent',1.,0.,0.);",
-    )
-    .replace(
-        "#43=SURFACE_STYLE_FILL_AREA(#42);",
-        "#43=SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.CONSTANT_SHADING.,#40,(#77));",
-    )
-    .replace(
-        "#63=SURFACE_STYLE_FILL_AREA(#62);",
-        "#63=SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.CONSTANT_SHADING.,#60,(#78));",
-    )
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#77=SURFACE_STYLE_TRANSPARENT(0.25);\n#78=SURFACE_STYLE_TRANSPARENT(0.75);\nENDSEC;\nEND-ISO-10303-21;",
+    let result = decode_patched(
+        include_str!("tests/data/ap05_independent_styles_first.p21"),
+        &[
+            (
+                "#60=COLOUR_RGB('independent blue',0.,0.,1.);",
+                "#60=COLOUR_RGB('independent red transparent',1.,0.,0.);",
+            ),
+            (
+                "#43=SURFACE_STYLE_FILL_AREA(#42);",
+                "#43=SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.CONSTANT_SHADING.,#40,(#77));",
+            ),
+            (
+                "#63=SURFACE_STYLE_FILL_AREA(#62);",
+                "#63=SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.CONSTANT_SHADING.,#60,(#78));",
+            ),
+        ],
+        "#77=SURFACE_STYLE_TRANSPARENT(0.25);\n#78=SURFACE_STYLE_TRANSPARENT(0.75);",
     );
-    let result = decode_source(source);
     let face = result
         .ir()
         .geometry
@@ -563,16 +553,14 @@ fn context_style_retention_is_independent_of_style_set_order() {
 
 #[test]
 fn complex_representation_invisibility_reaches_surface_body() {
-    let source = include_str!("../../../tests/fixtures/ap242_tessellation.p21")
-    .replace(
-        "#39=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#38),#2);",
-        "#39=(CHARACTERIZED_REPRESENTATION() REPRESENTATION('',(#38),#2) MANIFOLD_SURFACE_SHAPE_REPRESENTATION());",
-    )
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#91=INVISIBILITY((#39));\nENDSEC;\nEND-ISO-10303-21;",
+    let decoded = decode_patched(
+        include_str!("../../../tests/fixtures/ap242_tessellation.p21"),
+        &[(
+            "#39=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#38),#2);",
+            "#39=(CHARACTERIZED_REPRESENTATION() REPRESENTATION('',(#38),#2) MANIFOLD_SURFACE_SHAPE_REPRESENTATION());",
+        )],
+        "#91=INVISIBILITY((#39));",
     );
-    let decoded = decode_source(source);
 
     let body = decoded
         .ir()
@@ -1359,9 +1347,8 @@ fn presentation_layer_round_trips_product_occurrence_and_pmi_items() {
     use cadmpeg_ir::ids::{LayerId, OccurrenceId, PmiId, ProductDefinitionId};
     use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition};
     use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
-    use cadmpeg_ir::products::{
-        ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-    };
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
+    use cadmpeg_ir::ExternalDocument;
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();
@@ -1581,4 +1568,188 @@ fn face_overriding_styled_item_keeps_body_styled_item_active_and_typed() {
         );
     }
     assert_valid(result.ir());
+}
+
+#[test]
+fn invisibility_hides_typed_styled_item_reference() {
+    let result = decode_inline(
+        "#1=COLOUR_RGB('red',1.,0.,0.);
+#2=SURFACE_STYLE_RENDERING(#1,$,$,$,$,$);
+#3=PRESENTATION_STYLE_ASSIGNMENT((#2));
+#4=STYLED_ITEM('',(#3),#5);
+#5=(ADVANCED_FACE() FACE_SURFACE());
+#6=INVISIBILITY((STYLED_ITEM(#4)));",
+    );
+    assert_eq!(result.ir().model.appearance_bindings.len(), 1);
+    assert_eq!(
+        result.ir().model.appearance_bindings[0].visible,
+        Some(false),
+        "INVISIBILITY wrapping STYLED_ITEM(#4) in a typed select must hide the binding"
+    );
+}
+
+#[test]
+fn incompatible_style_branch_is_not_claimed_as_decoded() {
+    let result = decode_inline(
+        "#1=COLOUR_RGB('red',1.,0.,0.);
+#2=COLOUR_RGB('blue',0.,0.,1.);
+#3=CURVE_STYLE('',#1,$,$);
+#4=SURFACE_STYLE_RENDERING(#2,$,$,$,$,$);
+#5=PRESENTATION_STYLE_ASSIGNMENT((#3,#4));
+#6=STYLED_ITEM('',(#5),#7);
+#7=(ADVANCED_FACE() FACE_SURFACE());",
+    );
+    assert_sole_opaque_color(result.ir(), 0.0, 0.0, 1.0);
+    for id in [1u64, 3] {
+        assert!(
+            crate::test_support::retains_record_number(result.ir(), id),
+            "incompatible curve style record #{id} must not be silently claimed as decoded"
+        );
+    }
+}
+
+#[test]
+fn curve_bounded_and_linear_extrusion_surfaces_use_surface_style_domain() {
+    use super::StyleDomain;
+    let domain_cases = [
+        // Points and vertices
+        ("CARTESIAN_POINT", StyleDomain::Point),
+        ("APLL_POINT", StyleDomain::Point),
+        ("APLL_POINT_WITH_SURFACE", StyleDomain::Point),
+        ("VERTEX_POINT", StyleDomain::Point),
+        ("VERTEX_SHELL", StyleDomain::Point),
+        // Surfaces, faces, shells, and solids
+        ("ADVANCED_FACE", StyleDomain::Surface),
+        ("FACE", StyleDomain::Surface),
+        ("FACE_SURFACE", StyleDomain::Surface),
+        ("ORIENTED_FACE", StyleDomain::Surface),
+        ("SUBFACE", StyleDomain::Surface),
+        ("COMPLEX_TRIANGULATED_FACE", StyleDomain::Surface),
+        ("TESSELLATED_FACE", StyleDomain::Surface),
+        ("TRIANGULATED_FACE", StyleDomain::Surface),
+        ("PLANE", StyleDomain::Surface),
+        ("CYLINDER", StyleDomain::Surface),
+        ("CYLINDRICAL_SURFACE", StyleDomain::Surface),
+        ("CONE", StyleDomain::Surface),
+        ("CONICAL_SURFACE", StyleDomain::Surface),
+        ("ECCENTRIC_CONE", StyleDomain::Surface),
+        ("RIGHT_CIRCULAR_CONE", StyleDomain::Surface),
+        ("RIGHT_CIRCULAR_CYLINDER", StyleDomain::Surface),
+        ("SPHERE", StyleDomain::Surface),
+        ("SPHERICAL_SURFACE", StyleDomain::Surface),
+        ("TORUS", StyleDomain::Surface),
+        ("DEGENERATE_TORUS", StyleDomain::Surface),
+        ("TOROIDAL_SURFACE", StyleDomain::Surface),
+        ("DEGENERATE_TOROIDAL_SURFACE", StyleDomain::Surface),
+        ("BEZIER_SURFACE", StyleDomain::Surface),
+        ("B_SPLINE_SURFACE", StyleDomain::Surface),
+        ("B_SPLINE_SURFACE_WITH_KNOTS", StyleDomain::Surface),
+        ("QUASI_UNIFORM_SURFACE", StyleDomain::Surface),
+        ("RATIONAL_B_SPLINE_SURFACE", StyleDomain::Surface),
+        ("UNIFORM_SURFACE", StyleDomain::Surface),
+        ("RECTANGULAR_TRIMMED_SURFACE", StyleDomain::Surface),
+        ("OFFSET_SURFACE", StyleDomain::Surface),
+        ("CURVE_BOUNDED_SURFACE", StyleDomain::Surface),
+        ("SURFACE_OF_LINEAR_EXTRUSION", StyleDomain::Surface),
+        ("SURFACE_OF_REVOLUTION", StyleDomain::Surface),
+        ("SURFACE_REPLICA", StyleDomain::Surface),
+        ("SHELL_BASED_SURFACE_MODEL", StyleDomain::Surface),
+        ("FACE_BASED_SURFACE_MODEL", StyleDomain::Surface),
+        ("TESSELLATED_SURFACE_SET", StyleDomain::Surface),
+        ("TRIANGULATED_SURFACE_SET", StyleDomain::Surface),
+        ("COMPLEX_TRIANGULATED_SURFACE_SET", StyleDomain::Surface),
+        ("CONNECTED_FACE_SET", StyleDomain::Surface),
+        ("CONNECTED_FACE_SUB_SET", StyleDomain::Surface),
+        ("SHELL_BASED_WIREFRAME_MODEL", StyleDomain::Surface),
+        ("OPEN_SHELL", StyleDomain::Surface),
+        ("CLOSED_SHELL", StyleDomain::Surface),
+        ("ORIENTED_OPEN_SHELL", StyleDomain::Surface),
+        ("ORIENTED_CLOSED_SHELL", StyleDomain::Surface),
+        ("TESSELLATED_SHELL", StyleDomain::Surface),
+        ("BREP_WITH_VOIDS", StyleDomain::Surface),
+        ("FACETED_BREP", StyleDomain::Surface),
+        ("MANIFOLD_SOLID_BREP", StyleDomain::Surface),
+        ("CSG_SOLID", StyleDomain::Surface),
+        ("EXTRUDED_AREA_SOLID", StyleDomain::Surface),
+        ("REVOLVED_AREA_SOLID", StyleDomain::Surface),
+        ("TESSELLATED_SOLID", StyleDomain::Surface),
+        // Curves and edges (including Review 2 & 3 exceptions)
+        ("LINE", StyleDomain::Curve),
+        ("POLYLINE", StyleDomain::Curve),
+        ("CIRCLE", StyleDomain::Curve),
+        ("ELLIPSE", StyleDomain::Curve),
+        ("HYPERBOLA", StyleDomain::Curve),
+        ("PARABOLA", StyleDomain::Curve),
+        ("PCURVE", StyleDomain::Curve),
+        ("TRIMMED_CURVE", StyleDomain::Curve),
+        ("OFFSET_CURVE_2D", StyleDomain::Curve),
+        ("OFFSET_CURVE_3D", StyleDomain::Curve),
+        ("CURVE_REPLICA", StyleDomain::Curve),
+        ("BEZIER_CURVE", StyleDomain::Curve),
+        ("B_SPLINE_CURVE", StyleDomain::Curve),
+        ("B_SPLINE_CURVE_WITH_KNOTS", StyleDomain::Curve),
+        ("QUASI_UNIFORM_CURVE", StyleDomain::Curve),
+        ("RATIONAL_B_SPLINE_CURVE", StyleDomain::Curve),
+        ("UNIFORM_CURVE", StyleDomain::Curve),
+        ("COMPOSITE_CURVE", StyleDomain::Curve),
+        ("COMPOSITE_CURVE_ON_SURFACE", StyleDomain::Curve),
+        ("BOUNDARY_CURVE", StyleDomain::Curve),
+        (
+            "BOUNDARY_CURVE_OF_B_SPLINE_OR_RECTANGULAR_COMPOSITE_SURFACE",
+            StyleDomain::Curve,
+        ),
+        ("BOUNDED_SURFACE_CURVE", StyleDomain::Curve),
+        ("OUTER_BOUNDARY_CURVE", StyleDomain::Curve),
+        ("INTERSECTION_CURVE", StyleDomain::Curve),
+        ("SEAM_CURVE", StyleDomain::Curve),
+        ("SURFACE_CURVE", StyleDomain::Curve),
+        ("SURFACE_STYLE_SEGMENTATION_CURVE", StyleDomain::Curve),
+        ("EDGE", StyleDomain::Curve),
+        ("EDGE_CURVE", StyleDomain::Curve),
+        ("ORIENTED_EDGE", StyleDomain::Curve),
+        ("SUBEDGE", StyleDomain::Curve),
+        ("SEAM_EDGE", StyleDomain::Curve),
+        ("CONNECTED_EDGE_SET", StyleDomain::Curve),
+        ("CONNECTED_EDGE_SUB_SET", StyleDomain::Curve),
+        ("TESSELLATED_CURVE_SET", StyleDomain::Curve),
+        ("ANNOTATION_CURVE_OCCURRENCE", StyleDomain::Curve),
+        ("EDGE_BASED_WIREFRAME_MODEL", StyleDomain::Curve),
+        ("WIRE_SHELL", StyleDomain::Curve),
+    ];
+    for (entity, expected) in domain_cases {
+        let source = format!(
+            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('t'),'2;1');FILE_NAME('t','2026-07-14T00:00:00',('c'),('c'),'c','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#7={entity}('',$);ENDSEC;END-ISO-10303-21;"
+        );
+        let (exchange, _) =
+            crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
+                .expect("parses");
+        let got = crate::test_support::with_service_context(b"", |_, ctx| {
+            super::record_style_domain(
+                7,
+                &exchange,
+                &mut std::collections::BTreeSet::new(),
+                &mut std::collections::BTreeMap::new(),
+                ctx,
+            )
+            .expect("domain")
+        });
+        assert!(got == expected, "{entity}");
+    }
+    for (entity, (r, g, b)) in [
+        ("SURFACE_OF_LINEAR_EXTRUSION", (1.0, 0.0, 0.0)),
+        ("CURVE_BOUNDED_SURFACE", (1.0, 0.0, 0.0)),
+        ("COMPOSITE_CURVE_ON_SURFACE", (0.0, 0.0, 0.0)),
+        ("SURFACE_CURVE", (0.0, 0.0, 0.0)),
+    ] {
+        let result = decode_inline(&format!(
+            "#1=COLOUR_RGB('curve_black',0.,0.,0.);
+#2=COLOUR_RGB('surface_red',1.,0.,0.);
+#3=CURVE_STYLE('',#1,$,$);
+#4=SURFACE_STYLE_RENDERING(#2,$,$,$,$,$);
+#5=PRESENTATION_STYLE_ASSIGNMENT((#3,#4));
+#6=STYLED_ITEM('',(#5),#7);
+#7={entity}('',$);"
+        ));
+        assert_sole_opaque_color(result.ir(), r, g, b);
+    }
 }

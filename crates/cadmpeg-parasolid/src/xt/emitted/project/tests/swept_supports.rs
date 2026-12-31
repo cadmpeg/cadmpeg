@@ -149,11 +149,11 @@ fn a_parameter_space_curve_on_a_linear_sweep_gets_its_curve() {
         let curve = &brep.curves.last().unwrap().geometry;
         let directrix = &brep.curves[0].geometry;
         for t in [0.25, 0.5, 0.875, 1.0] {
-            let point = evaluate::curve_point(&ctx, curve, t)
+            let point = evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, curve, t))
                 .unwrap()
                 .unwrap()
                 .get();
-            let below = evaluate::curve_point(&ctx, directrix, t)
+            let below = evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, directrix, t))
                 .unwrap()
                 .unwrap()
                 .get();

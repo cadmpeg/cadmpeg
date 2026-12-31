@@ -32,8 +32,103 @@ pub const USER_DEFINED_PROPERTIES: [u8; 16] = [
 pub const PID_DICTIONARY: u32 = 0;
 /// The property that states the code page of a section.
 pub const PID_CODE_PAGE: u32 = 1;
-/// The property that states the locale of a section.
+/// The property that states the locale of a section (the first system PID).
 pub const PID_LOCALE: u32 = 0x8000_0000;
+
+/// `SummaryInformation` / `DocumentSummaryInformation` `Title` or `Category` PID.
+pub const PID_TITLE: u32 = 2;
+/// `SummaryInformation` `Subject` PID.
+pub const PID_SUBJECT: u32 = 3;
+/// `SummaryInformation` `Author` PID.
+pub const PID_AUTHOR: u32 = 4;
+/// `SummaryInformation` `Keywords` PID.
+pub const PID_KEYWORDS: u32 = 5;
+/// `SummaryInformation` `Comments` PID.
+pub const PID_COMMENTS: u32 = 6;
+/// `SummaryInformation` `Template` PID.
+pub const PID_TEMPLATE: u32 = 7;
+/// `SummaryInformation` `LastAuthor` / last-saved-by PID.
+pub const PID_LAST_AUTHOR: u32 = 8;
+/// `SummaryInformation` `RevisionNumber` PID.
+pub const PID_REVISION_NUMBER: u32 = 9;
+/// `SummaryInformation` `CreateTime` PID.
+pub const PID_CREATE_TIME: u32 = 12;
+/// `SummaryInformation` `LastSaveTime` PID.
+pub const PID_LAST_SAVE_TIME: u32 = 13;
+/// `SummaryInformation` `Thumbnail` PID.
+pub const PID_THUMBNAIL: u32 = 17;
+/// `SummaryInformation` `AppName` / creating-application PID.
+pub const PID_APP_NAME: u32 = 18;
+/// `DocumentSummaryInformation` `Category` PID.
+pub const PID_CATEGORY: u32 = 2;
+/// `DocumentSummaryInformation` `Manager` PID.
+pub const PID_MANAGER: u32 = 14;
+/// `DocumentSummaryInformation` `Company` PID.
+pub const PID_COMPANY: u32 = 15;
+
+/// Iterates decoded text properties (`VT_LPSTR`, and optionally `VT_LPWSTR`) in
+/// the section matching `wanted_fmtid` (or the first section when absent),
+/// resolving the section code page via [`value::code_page`].
+pub fn for_each_text_property(
+    bytes: &[u8],
+    wanted_fmtid: [u8; 16],
+    max_properties: usize,
+    allow_utf16: bool,
+    mut on_value: impl FnMut(u32, &str),
+) {
+    let view = cadmpeg_core::decode::View::over_retained(bytes);
+    let Ok(header) = frame::PropertySetStream::read(view) else {
+        return;
+    };
+    let Some(entry) = header
+        .sections()
+        .find(|entry| entry.fmtid == wanted_fmtid)
+        .or_else(|| header.sections().next())
+    else {
+        return;
+    };
+    let Ok(section) = frame::Section::read(view, entry.offset) else {
+        return;
+    };
+    let code_page = section
+        .properties()
+        .take(max_properties)
+        .find(|prop| prop.id == PID_CODE_PAGE)
+        .and_then(|prop| {
+            value::code_page(section.value_at(prop.offset).ok()?)
+                .ok()
+                .flatten()
+        })
+        .unwrap_or(value::CODE_PAGE_WIN1252);
+    for prop in section.properties().take(max_properties) {
+        let Ok(mut cursor) = section.value_at(prop.offset) else {
+            continue;
+        };
+        let Ok(value_header) = value::ValueHeader::read(&mut cursor) else {
+            continue;
+        };
+        let is_lpstr = value_header.type_code == value::VT_LPSTR;
+        let is_lpwstr = allow_utf16 && value_header.type_code == value::VT_LPWSTR;
+        if !is_lpstr && !is_lpwstr {
+            continue;
+        }
+        let Ok(value::Value::Text(stored)) =
+            value::Value::read(&mut cursor, value_header.type_code, code_page)
+        else {
+            continue;
+        };
+        let Ok(decoded) = stored.decode() else {
+            continue;
+        };
+        on_value(prop.id, &decoded);
+    }
+}
+
+/// Whether `pid` is a user-defined (non-reserved, non-system) property identifier.
+#[must_use]
+pub const fn is_user_pid(pid: u32) -> bool {
+    pid > PID_CODE_PAGE && pid < PID_LOCALE
+}
 
 /// Why a part of a property-set stream does not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

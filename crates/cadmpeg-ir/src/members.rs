@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Ordered member sequences and their distinct-membership checks.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -105,7 +107,11 @@ impl<'a, T> IntoIterator for &'a NonEmptyMembers<T> {
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for NonEmptyMembers<T> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::try_from(Vec::<T>::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_validated::<_, Vec<T>, _>(
+            deserializer,
+            |values| Self::try_from(values).ok(),
+            "body selection set must not be empty",
+        )
     }
 }
 
@@ -187,7 +193,11 @@ impl<T: Eq + Hash> Extend<T> for DistinctMembers<T> {
             return;
         };
         let (lower, _) = iter.size_hint();
-        let capacity = self.0.len().checked_add(lower).unwrap_or(self.0.len());
+        let capacity = if let Some(total) = self.0.len().checked_add(lower) {
+            total
+        } else {
+            self.0.len()
+        };
         let mut seen: std::collections::HashMap<T, usize, crate::identity_hash::FastBuildHasher> =
             std::collections::HashMap::with_capacity_and_hasher(
                 capacity,
@@ -235,8 +245,11 @@ impl<'a, T> IntoIterator for &'a DistinctMembers<T> {
 
 impl<'de, T: Deserialize<'de> + Eq + std::hash::Hash> Deserialize<'de> for DistinctMembers<T> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let values = Vec::<T>::deserialize(deserializer)?;
-        Self::try_from(values).map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_validated::<_, Vec<T>, _>(
+            deserializer,
+            |values| Self::try_from(values).ok(),
+            "members must be distinct",
+        )
     }
 }
 

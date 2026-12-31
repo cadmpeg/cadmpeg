@@ -91,7 +91,7 @@ fuzz_reason = "focused targets call SatCodec"
 
 [[crate]]
 id = "solidcraft"
-names = ["SolidcraftCodec", "SolidcraftEncoder", "StepExporter"]
+names = ["SolidcraftCodec", "SolidcraftEncoder", "StepExporter", "export_step_with"]
 fuzz = "required"
 
 [[crate]]
@@ -104,6 +104,15 @@ id = "step"
 names = [
     "StepCodec",
     "StepWriteOptions",
+    "StepXmlWriteOptions",
+    "ManufacturingLinksExportPolicy",
+    "DesignRecipeExportPolicy",
+    "ConfigurationControlExportPolicy",
+    "KinematicsExportPolicy",
+    "HarnessExportPolicy",
+    "AdditiveManufacturingExportPolicy",
+    "LaminateExportPolicy",
+    "Ap242XmlSchemaVersion",
     "StepSchema",
     "RegionShells",
     "ShellRoles",
@@ -111,6 +120,16 @@ names = [
     "ArchiveRootSource",
     "ArchiveRootChoice",
     "ArchiveRootKind",
+    "Part26Hdf5Error",
+    "Part26Hdf5Limits",
+    "Part26Hdf5Profile",
+    "decode_part26_hdf5",
+    "write_part26_hdf5",
+    "Part28XmlError",
+    "Part28XmlLimits",
+    "Part28XmlProfile",
+    "decode_part28_xml",
+    "write_part28_xml",
 ]
 fuzz = "required"
 
@@ -261,6 +280,133 @@ id = "brep"
 names = ["BrepCodec", "BrepEncoder"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls BrepCodec directly"
+
+[[crate]]
+id = "dwf"
+names = ["DwfCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls DwfCodec directly"
+
+[[crate]]
+id = "idf"
+names = ["IdfCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls IdfCodec directly"
+
+[[crate]]
+id = "idx"
+names = ["IdxCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls IdxCodec directly"
+
+[[crate]]
+id = "openscad"
+names = ["OpenScadCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls OpenScadCodec directly"
+
+
+[[crate]]
+id = "u3d"
+names = ["U3dCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls U3dCodec directly"
+
+
+[[crate]]
+id = "qif"
+names = ["QifCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls QifCodec directly"
+
+
+[[crate]]
+id = "vda"
+names = ["VdaCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls VdaCodec directly"
+
+
+[[crate]]
+id = "svg"
+names = ["SvgCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls SvgCodec directly"
+
+
+[[crate]]
+id = "nwd"
+names = ["NwdCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls NwdCodec directly"
+
+
+
+[[crate]]
+id = "fbx"
+names = ["FbxCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls FbxCodec directly"
+
+
+
+[[crate]]
+id = "cocreate"
+names = ["CoCreateCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls CoCreateCodec directly"
+
+
+
+[[crate]]
+id = "brlcad"
+names = ["BrlcadCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls BrlcadCodec directly"
+
+
+
+[[crate]]
+id = "ckd"
+names = ["CkdCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls CkdCodec directly"
+
+
+
+[[crate]]
+id = "mjcf"
+names = ["MjcfCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls MjcfCodec directly"
+
+[[crate]]
+id = "urdf"
+names = ["UrdfCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls UrdfCodec directly"
+
+[[crate]]
+id = "kompas"
+names = ["KompasCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls KompasCodec directly"
+
+
+
+[[crate]]
+id = "c3d"
+names = ["C3dCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls C3dCodec directly"
+
+
+
+[[crate]]
+id = "topsolid"
+names = ["TopSolidCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls TopSolidCodec directly"
 
 [[crate]]
 id = "stl"

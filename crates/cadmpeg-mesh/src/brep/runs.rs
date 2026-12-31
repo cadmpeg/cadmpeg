@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coedge runs: maximal boundary half-edge sequences between kept vertices.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::edges::{fit, near, EdgeCurve};
 use super::geom::{to_u32, to_usize, Slot, NONE};
 use super::loops::Loops;
@@ -33,7 +35,11 @@ pub(super) fn build(
     keep: &[bool],
     regions: &Regions,
 ) -> Result<Option<RunSet>, MeshBrepError> {
-    let half_edges = mesh.tris.len() * 3;
+    let half_edges = mesh
+        .tris
+        .len()
+        .checked_mul(3)
+        .ok_or(MeshBrepError::Internal("half-edge count overflow"))?;
     let mut run_of: Vec<u32> = (0..half_edges).map(|_| NONE).collect();
     let mut member_hes: Vec<u32> = Vec::new();
     let mut member_starts: Vec<u32> = Vec::new();
@@ -53,14 +59,23 @@ pub(super) fn build(
             };
             let mut ring_runs = Vec::new();
             for offset in 0..ring.len() {
-                let he = *ring.slot((origin + offset) % ring.len())?;
+                let idx = origin
+                    .checked_add(offset)
+                    .and_then(|sum| sum.checked_rem(ring.len()))
+                    .ok_or(MeshBrepError::Internal("ring index overflow"))?;
+                let he = *ring.slot(idx)?;
                 let he_u = to_usize(he)?;
                 if *keep.slot(to_usize(mesh.from(he_u)?)?)? {
                     let run_id = to_u32(member_starts.len())?;
                     ring_runs.push(run_id);
                     member_starts.push(to_u32(member_hes.len())?);
                 }
-                let run_id = to_u32(member_starts.len() - 1)?;
+                let run_id = to_u32(
+                    member_starts
+                        .len()
+                        .checked_sub(1)
+                        .ok_or(MeshBrepError::Internal("empty run starts"))?,
+                )?;
                 member_hes.push(he);
                 *run_of.slot_mut(he_u)? = run_id;
             }
@@ -73,7 +88,10 @@ pub(super) fn build(
     let mut runs = Vec::with_capacity(run_count);
     for index in 0..run_count {
         let start_off = to_usize(*member_starts.slot(index)?)?;
-        let end_off = to_usize(member_starts.get(index + 1).copied().unwrap_or(member_end))?;
+        let next_idx = index
+            .checked_add(1)
+            .ok_or(MeshBrepError::Internal("run index overflow"))?;
+        let end_off = to_usize(member_starts.get(next_idx).copied().unwrap_or(member_end))?;
         let hes = member_hes
             .get(start_off..end_off)
             .ok_or(MeshBrepError::Internal("run range"))?;
@@ -105,7 +123,10 @@ pub(super) fn build(
     }
     for (index, run) in runs.iter().enumerate() {
         let start_off = to_usize(*member_starts.slot(index)?)?;
-        let end_off = to_usize(member_starts.get(index + 1).copied().unwrap_or(member_end))?;
+        let next_idx = index
+            .checked_add(1)
+            .ok_or(MeshBrepError::Internal("run index overflow"))?;
+        let end_off = to_usize(member_starts.get(next_idx).copied().unwrap_or(member_end))?;
         let hes = member_hes
             .get(start_off..end_off)
             .ok_or(MeshBrepError::Internal("run range"))?;
@@ -116,8 +137,9 @@ pub(super) fn build(
         let other = runs.slot(partner_u)?;
         let other_start = to_usize(*member_starts.slot(partner_u)?)?;
         let other_end = to_usize(
-            member_starts
-                .get(partner_u + 1)
+            partner_u
+                .checked_add(1)
+                .and_then(|next| member_starts.get(next))
                 .copied()
                 .unwrap_or(member_end),
         )?;
@@ -135,8 +157,10 @@ pub(super) fn build(
             }
             continue;
         }
-        if other.start != run.end || other.end != run.start || hes.len() != other_end - other_start
-        {
+        let Some(other_len) = other_end.checked_sub(other_start) else {
+            return Ok(None);
+        };
+        if other.start != run.end || other.end != run.start || hes.len() != other_len {
             return Ok(None);
         }
         for &he in hes {
@@ -164,7 +188,8 @@ impl RunSet {
         let mut refused = Vec::new();
         let mut size = vec![0_usize; regions.list.len()];
         for &region in &regions.region_of {
-            *size.slot_mut(to_usize(region)?)? += 1;
+            let count = size.slot_mut(to_usize(region)?)?;
+            *count = count.saturating_add(1);
         }
         for (index, run) in self.runs.iter_mut().enumerate() {
             let Some(&first) = run.along_curved.first() else {
@@ -210,7 +235,7 @@ impl RunSet {
     }
 
     pub(super) fn collapse_digons(&mut self) -> Result<usize, MeshBrepError> {
-        let mut collapsed = 0;
+        let mut collapsed = 0_usize;
         for region in 0..self.rings.len() {
             let [ring] = self.rings.slot(region)?.as_slice() else {
                 continue;
@@ -230,7 +255,9 @@ impl RunSet {
             self.runs.slot_mut(first_u)?.live = false;
             self.runs.slot_mut(second_u)?.live = false;
             self.rings.slot_mut(region)?.clear();
-            collapsed += 1;
+            collapsed = collapsed
+                .checked_add(1)
+                .ok_or(MeshBrepError::Internal("collapsed digon count overflow"))?;
             let outside = |run: u32| run != first && run != second;
             match (outside(across_first), outside(across_second)) {
                 (true, true) => {
@@ -266,7 +293,10 @@ impl RunSet {
                 continue;
             }
             let component = to_usize(c_u32)?;
-            *faces.slot_mut(component)? += 1;
+            let count = faces.slot_mut(component)?;
+            *count = count
+                .checked_add(1)
+                .ok_or(MeshBrepError::Internal("face count overflow"))?;
             for &run in region_rings.iter().flatten() {
                 if self.runs.slot(to_usize(run)?)?.partner == run {
                     *open.slot_mut(component)? = true;

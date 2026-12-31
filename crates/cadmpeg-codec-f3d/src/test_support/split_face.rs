@@ -1,6 +1,7 @@
-use crate::test_support::{lp_ascii, lp_utf16};
+use crate::test_support::lp_utf16;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
+use cadmpeg_test_support::bytes::push_lp;
 
 pub(crate) fn metadata(
     types: &[(&str, u32, &[u64])],
@@ -8,21 +9,21 @@ pub(crate) fn metadata(
     secondary: &[(u64, u64)],
 ) -> Vec<u8> {
     let mut bytes = Vec::new();
-    lp_ascii(&mut bytes, "Design");
+    push_lp(&mut bytes, "Design");
     bytes.extend_from_slice(&0u32.to_le_bytes());
     lp_utf16(&mut bytes, "11111111-2222-3333-4444-555555555555");
     for value in [1234u32, 0, 0, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    lp_ascii(&mut bytes, "FusionDesignSegmentType");
-    lp_ascii(&mut bytes, "Fusion");
+    push_lp(&mut bytes, "FusionDesignSegmentType");
+    push_lp(&mut bytes, "Fusion");
     bytes.extend_from_slice(&0u64.to_le_bytes());
     bytes.extend_from_slice(&u32::try_from(types.len()).unwrap().to_le_bytes());
     for (guid, version, entities) in types {
-        lp_ascii(&mut bytes, guid);
-        lp_ascii(&mut bytes, "");
+        push_lp(&mut bytes, guid);
+        push_lp(&mut bytes, "");
         bytes.extend_from_slice(&version.to_le_bytes());
-        lp_ascii(&mut bytes, "Fusion");
+        push_lp(&mut bytes, "Fusion");
         bytes.extend_from_slice(&u32::try_from(entities.len()).unwrap().to_le_bytes());
         for entity in *entities {
             bytes.extend_from_slice(&entity.to_le_bytes());

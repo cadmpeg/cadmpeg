@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 3MF core packages, with the component paths of the production extension.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::{ArchiveSnapshot, PackageEvidence};
@@ -288,13 +290,13 @@ pub(crate) fn read(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<ReadFile, 
     let mut placed = 0_usize;
     let mut absent = 0_usize;
     while let Some((member, id, placement, depth, above)) = pending.pop() {
-        placed += 1;
+        placed = placed.saturating_add(1);
         if depth > MAX_NESTING || placed > MAX_INSTANCES {
             return Err(malformed("the 3MF components nest too deeply"));
         }
         package.load(&member)?;
         let Some(object) = package.parts[&member].objects.get(&id) else {
-            absent += 1;
+            absent = absent.saturating_add(1);
             continue;
         };
         let name = object.mesh.name.clone().or(above);
@@ -319,7 +321,7 @@ pub(crate) fn read(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<ReadFile, 
                 target,
                 component.object.clone(),
                 placement.compose(component.transform).map_err(malformed)?,
-                depth + 1,
+                depth.saturating_add(1),
                 name.clone(),
             ));
         }

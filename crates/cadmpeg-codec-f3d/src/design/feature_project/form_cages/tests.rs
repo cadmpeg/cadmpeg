@@ -718,6 +718,23 @@ fn form_body_records_of_other_versions_withhold_closure() {
 }
 
 #[test]
+fn a_form_selection_group_has_the_version_of_its_only_row() {
+    const GROUP: &str = "E079B079-016A-43C2-ACC7-9627B32A8960";
+    let meta = form_meta(&[
+        (GROUP, 0, &[1, 1, 2, 5]),
+        (GROUP, 0, &[2]),
+        (GROUP, 1, &[3]),
+        (super::FORM_SURFACE_TYPE_GUID, 0, &[4, 5]),
+    ]);
+    let groups = FormRecordTypes::of(&meta).selection_groups;
+    let versions = [1, 2, 3, 4, 5].map(|group| groups.get(&group).copied());
+    assert_eq!(
+        versions,
+        [Some(Some(0)), Some(None), Some(Some(1)), None, Some(None)]
+    );
+}
+
+#[test]
 fn typed_form_serializer_joins_its_surface_under_any_class_tag() {
     let bytes = two_body_form_stream();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);

@@ -10,6 +10,7 @@ use crate::design::edge_resolve::group_edges::GroupEdges;
 use crate::design::face_resolve::resolved_face_group;
 use crate::design::face_resolve::resolved_historical_split_face_target_group;
 use crate::design::face_resolve::FaceSelection;
+use crate::design::scope_members::Operands;
 use crate::test_support::operand_group_frame;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::ids::feature_input_topology_id;
@@ -233,25 +234,26 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     bytes[usize::try_from(next_at).expect("fixture offset fits address space") + 7
         ..usize::try_from(next_at).expect("fixture offset fits address space") + 11]
         .copy_from_slice(&107u32.to_le_bytes());
-    let mut sweep_scope = scope.clone();
-    sweep_scope
-        .try_edit(|draft| {
-            draft.payload = cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Sweep
-                .try_into()
-                .unwrap();
-        })
-        .unwrap();
-    let sweep_operand = parse_edge_operand(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &sweep_scope,
-        0,
-        &record,
-        std::slice::from_ref(&recipe),
-        None,
-    )
-    .expect("Sweep edge recipe operand");
-    assert_eq!(sweep_operand.next_record_index, 107);
+    for kind in [
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Sweep,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern,
+    ] {
+        let mut path_scope = scope.clone();
+        path_scope
+            .try_edit(|draft| draft.payload = kind.try_into().unwrap())
+            .unwrap();
+        let path_operand = parse_edge_operand(
+            &bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+            &path_scope,
+            0,
+            &record,
+            std::slice::from_ref(&recipe),
+            None,
+        )
+        .expect("edge recipe operand of a path");
+        assert_eq!(path_operand.next_record_index, 107);
+    }
     bytes[usize::try_from(next_at).expect("fixture offset fits address space") + 7
         ..usize::try_from(next_at).expect("fixture offset fits address space") + 11]
         .copy_from_slice(&160u32.to_le_bytes());
@@ -498,21 +500,12 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     proven_operand.resolved_edge_slot = Some(17);
     let recovered_group = DesignConstructionOperandGroup::try_from(
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
-            id: "f3d:Design/BulkStream.dat:operand-group#90".into(),
-            scope_record_index: 1,
-            scope_reference_ordinal: 0,
-            record_index: 90,
             byte_offset: 900,
             class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "288".to_owned(),
             )
             .unwrap(),
-            members: vec![cadmpeg_f3d_native::records::identity::Located {
-                value: 100,
-                offset: 926,
-            }],
             lost_edge_references: vec!["f3d:Design/BulkStream.dat:lost-edge#1".into()],
-
             frame: DesignConstructionOperandGroupFrame::try_from(
                 DesignConstructionOperandGroupFrameDraft {
                     trailing_records: vec![cadmpeg_f3d_native::records::identity::Located {
@@ -523,22 +516,30 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
                 },
             )
             .unwrap(),
-            operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B),
             role_offset: 960,
-
             paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "259".to_owned(),
             )
             .unwrap(),
             paired_byte_offset: 1_000,
+            ..crate::design::test_support::operand_group_draft(
+                "f3d:Design/BulkStream.dat:operand-group#90".into(),
+                1,
+                90,
+                vec![cadmpeg_f3d_native::records::identity::Located {
+                    value: 100,
+                    offset: 926,
+                }],
+                DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B),
+            )
         },
     )
     .unwrap();
     let recovered = crate::design::edge_resolve::edge_group(
         &recovered_group,
         std::slice::from_ref(&recovered_group),
-        std::slice::from_ref(&proven_operand),
-        &[],
+        &Operands::of(std::slice::from_ref(&proven_operand)),
+        &Operands::of(&[]),
         Some(8),
     );
     assert!(matches!(recovered, GroupEdges::Unresolved));
@@ -585,8 +586,8 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     let terminal = crate::design::edge_resolve::edge_group(
         &terminal_group,
         std::slice::from_ref(&terminal_group),
-        &[terminal_resolved, terminal_unresolved.clone()],
-        &[],
+        &Operands::of(&[terminal_resolved, terminal_unresolved.clone()]),
+        &Operands::of(&[]),
         None,
     );
     assert!(matches!(terminal, GroupEdges::Unread), "{terminal:?}");
@@ -630,16 +631,16 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     let merged = crate::design::edge_resolve::edge_group(
         &terminal_group,
         std::slice::from_ref(&terminal_group),
-        &[recipe_unresolved.clone(), terminal_unresolved.clone()],
-        &[identity(100, 0, Some(17)), identity(104, 1, None)],
+        &Operands::of(&[recipe_unresolved.clone(), terminal_unresolved.clone()]),
+        &Operands::of(&[identity(100, 0, Some(17)), identity(104, 1, None)]),
         Some(8),
     );
     assert!(matches!(merged, GroupEdges::Unread));
     let complete = crate::design::edge_resolve::edge_group(
         &terminal_group,
         std::slice::from_ref(&terminal_group),
-        &[recipe_unresolved.clone(), terminal_unresolved],
-        &[identity(100, 0, Some(17)), identity(104, 1, Some(18))],
+        &Operands::of(&[recipe_unresolved.clone(), terminal_unresolved]),
+        &Operands::of(&[identity(100, 0, Some(17)), identity(104, 1, Some(18))]),
         Some(8),
     );
     assert!(matches!(complete, GroupEdges::Unread));
@@ -650,8 +651,8 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     let face_rules = crate::design::edge_resolve::edge_group(
         &terminal_group,
         std::slice::from_ref(&terminal_group),
-        &[recipe_unresolved.clone()],
-        &[first_rule, second_rule],
+        &Operands::of(&[recipe_unresolved.clone()]),
+        &Operands::of(&[first_rule, second_rule]),
         Some(8),
     );
     assert!(matches!(
@@ -1120,8 +1121,8 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     let surface_selection = crate::design::edge_resolve::edge_group(
         &surface_patch_group,
         std::slice::from_ref(&surface_patch_group),
-        std::slice::from_ref(&surface_patch_operand),
-        &[],
+        &Operands::of(std::slice::from_ref(&surface_patch_operand)),
+        &Operands::of(&[]),
         Some(8),
     );
     assert!(matches!(
@@ -1134,8 +1135,8 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         crate::design::edge_resolve::edge_group(
             &surface_patch_group,
             std::slice::from_ref(&surface_patch_group),
-            std::slice::from_ref(&surface_patch_operand),
-            &[],
+            &Operands::of(std::slice::from_ref(&surface_patch_operand)),
+            &Operands::of(&[]),
             Some(8),
         ),
         GroupEdges::Unread
@@ -1596,18 +1597,9 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     direct_face.resolved_face_slots.clear();
     let group = DesignConstructionOperandGroup::try_from(
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
-            id: "f3d:Design/BulkStream.dat:operand-group#90".into(),
-            scope_record_index: face_scope.record_index,
-            scope_reference_ordinal: 0,
-            record_index: 90,
             byte_offset: 900,
             class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("306".to_owned())
                 .unwrap(),
-            members: vec![cadmpeg_f3d_native::records::identity::Located {
-                value: operand.record_index(),
-                offset: 924,
-            }],
-            lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
                 DesignConstructionOperandGroupFrameDraft {
                     trailing_records: vec![cadmpeg_f3d_native::records::identity::Located {
@@ -1618,37 +1610,47 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
                 },
             )
             .unwrap(),
-            operand_role: DesignConstructionOperandRole::ExtrudeFaces {
-                encoding:
-                    cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceEncoding::Faces,
-                usage: DesignExtrudeFaceRole::Termination,
-            },
             role_offset: 946,
-
             paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "259".to_owned(),
             )
             .unwrap(),
             paired_byte_offset: 980,
+            ..crate::design::test_support::operand_group_draft(
+                "f3d:Design/BulkStream.dat:operand-group#90".into(),
+                face_scope.record_index,
+                90,
+                vec![cadmpeg_f3d_native::records::identity::Located {
+                    value: operand.record_index(),
+                    offset: 924,
+                }],
+                DesignConstructionOperandRole::ExtrudeFaces {
+                    encoding:
+                        cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceEncoding::Faces,
+                    usage: DesignExtrudeFaceRole::Termination,
+                },
+            )
         },
     )
     .unwrap();
     assert!(matches!(
-        resolved_face_group(&group, std::slice::from_ref(&direct_face)).expect("resolve the face group"),
+        resolved_face_group(&group, &Operands::of(std::slice::from_ref(&direct_face))).expect("resolve the face group"),
         Some(FaceSelection::Resolved { faces, native })
             if faces == [FaceId::mint("f3d:brep:entity#50").expect("identity grammar")] && native == group.id
     ));
     assert!(matches!(
-        resolved_face_group(&group, std::slice::from_ref(&operand)).expect("resolve the face group"),
+        resolved_face_group(&group, &Operands::of(std::slice::from_ref(&operand))).expect("resolve the face group"),
         Some(FaceSelection::Resolved { faces, native })
             if faces == [FaceId::mint("f3d:brep:entity#51").expect("identity grammar")] && native == group.id
     ));
     operand
         .unreferenced_candidate_faces
         .push(FaceId::mint("f3d:brep:entity#50").expect("identity grammar"));
-    assert!(resolved_face_group(&group, std::slice::from_ref(&operand))
-        .expect("resolve the face group")
-        .is_none());
+    assert!(
+        resolved_face_group(&group, &Operands::of(std::slice::from_ref(&operand)))
+            .expect("resolve the face group")
+            .is_none()
+    );
     operand.recipe_program = vec![0, -1, 1];
     operand.recipe_kind = ConstructionRecipeKind::BoundedFace;
     let context_reference = operand.recipe_references[0].clone();
@@ -1687,14 +1689,16 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         }),
     });
     assert!(matches!(
-        resolved_face_group(&group, std::slice::from_ref(&operand)).expect("resolve the face group"),
+        resolved_face_group(&group, &Operands::of(std::slice::from_ref(&operand))).expect("resolve the face group"),
         Some(FaceSelection::Resolved { faces, native })
             if faces == operand.unreferenced_candidate_faces && native == group.id
     ));
     operand.recipe_nodes[0].recipe_structure = None;
-    assert!(resolved_face_group(&group, std::slice::from_ref(&operand))
-        .expect("resolve the face group")
-        .is_none());
+    assert!(
+        resolved_face_group(&group, &Operands::of(std::slice::from_ref(&operand)))
+            .expect("resolve the face group")
+            .is_none()
+    );
     operand.preceding_candidate_faces =
         vec![FaceId::mint("f3d:brep:entity#50").expect("identity grammar")];
     assert_eq!(
@@ -1703,7 +1707,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     );
     operand.resolved_face_slots = vec![50];
     assert!(matches!(
-        resolved_face_group(&group, std::slice::from_ref(&operand)).expect("resolve the face group"),
+        resolved_face_group(&group, &Operands::of(std::slice::from_ref(&operand))).expect("resolve the face group"),
         Some(FaceSelection::Resolved { faces, native })
             if faces == [FaceId::mint("f3d:brep:entity#50").expect("identity grammar")] && native == group.id
     ));
@@ -1712,17 +1716,18 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         vec![FaceId::mint("f3d:brep/example.smbh/brep:entity#50").expect("identity grammar")];
     namespaced_slot.unreferenced_candidate_faces.clear();
     assert!(matches!(
-        resolved_face_group(&group, std::slice::from_ref(&namespaced_slot)).expect("resolve the face group"),
+        resolved_face_group(&group, &Operands::of(std::slice::from_ref(&namespaced_slot))).expect("resolve the face group"),
         Some(FaceSelection::Resolved { faces, native })
             if faces == [FaceId::mint("f3d:brep/example.smbh/brep:entity#50").expect("identity grammar")]
                 && native == group.id
     ));
     namespaced_slot.resolved_face_slots = vec![51];
-    assert!(
-        resolved_face_group(&group, std::slice::from_ref(&namespaced_slot))
-            .expect("resolve the face group")
-            .is_none()
-    );
+    assert!(resolved_face_group(
+        &group,
+        &Operands::of(std::slice::from_ref(&namespaced_slot))
+    )
+    .expect("resolve the face group")
+    .is_none());
     let mut historical_face_scope = face_scope.clone();
     historical_face_scope
         .try_edit(|draft| {
@@ -1751,7 +1756,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         FaceId::mint("f3d:brep:entity#51").expect("identity grammar"),
     ];
     assert!(matches!(
-        resolved_face_group(&group, std::slice::from_ref(&operand)).expect("resolve the face group"),
+        resolved_face_group(&group, &Operands::of(std::slice::from_ref(&operand))).expect("resolve the face group"),
         Some(FaceSelection::Resolved { faces, native })
             if faces == operand.alternate_selector_candidate_faces && native == group.id
     ));
@@ -1861,7 +1866,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     );
     split_context.changed_candidate_faces.clear();
     assert!(matches!(
-        resolved_historical_split_face_target_group(&split_scope, split_scope.previous_history_state_id(), &split_group, &[split_selected.clone(), split_context.clone()]),
+        resolved_historical_split_face_target_group(&split_scope, split_scope.previous_history_state_id(), &split_group, &Operands::of(&[split_selected.clone(), split_context.clone()])),
         Some(FaceSelection::Historical { state, faces, native })
             if state == feature_input_topology_id(&crate::record_ids::neutral_feature_id(&split_scope), 49)
                 && faces.len() == 1
@@ -1881,7 +1886,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         &split_scope,
         split_scope.previous_history_state_id(),
         &split_group,
-        &[split_selected.clone(), candidate_context],
+        &Operands::of(&[split_selected.clone(), candidate_context]),
     )
     .is_some());
     let mut unresolved_context = split_context;
@@ -1893,7 +1898,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         &split_scope,
         split_scope.previous_history_state_id(),
         &split_group,
-        &[split_selected, unresolved_context],
+        &Operands::of(&[split_selected, unresolved_context]),
     )
     .is_none());
 }

@@ -114,6 +114,16 @@ fn a_conversion_error_is_a_finding_and_a_nested_resource_limit_is_none() {
         "the namespace is invalid: native arena records: native record has an invalid owner: \
          test:native:record#child"
     );
+    assert_eq!(finding.entity, None);
+
+    let refused = crate::ids::Identity::new("test:native:record#refused").unwrap();
+    let finding = in_arena(crate::native::NativeConvertError::ReadRecord {
+        id: refused.clone(),
+        source: serde_json::from_str::<u32>("true").unwrap_err(),
+    })
+    .into_finding(rule.clone(), "the namespace is invalid")
+    .unwrap();
+    assert_eq!(finding.entity.as_deref(), Some(refused.as_str()));
 
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
@@ -309,7 +319,7 @@ fn deeply_nested_native_values_survive_every_stored_record_reader() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_recursion_depth =
-        cadmpeg_core::decode::u64_from_index(super::MAX_NATIVE_NESTING_DEPTH + 2);
+        cadmpeg_core::decode::u64_from_index(crate::json_text::MAX_NATIVE_NESTING_DEPTH + 2);
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
 
@@ -356,7 +366,8 @@ fn deeply_nested_native_values_survive_every_stored_record_reader() {
 
 #[test]
 fn a_field_nested_past_the_native_bound_never_enters_a_record() {
-    use crate::native::{NativeConvertError, MAX_NATIVE_NESTING_DEPTH};
+    use crate::json_text::MAX_NATIVE_NESTING_DEPTH;
+    use crate::native::NativeConvertError;
 
     #[derive(Debug, PartialEq, serde::Deserialize)]
     struct Record {
@@ -367,7 +378,7 @@ fn a_field_nested_past_the_native_bound_never_enters_a_record() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_recursion_depth =
-        cadmpeg_core::decode::u64_from_index(super::MAX_NATIVE_NESTING_DEPTH + 2);
+        cadmpeg_core::decode::u64_from_index(crate::json_text::MAX_NATIVE_NESTING_DEPTH + 2);
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
 

@@ -2,18 +2,20 @@
 //! One boundary piece: a parameter interval with its image in the carrier's
 //! parameter plane and in model space.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::{fast_map, FastMap};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use cadmpeg_ir::geometry::pcurve::trace::parameter_rate;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::math::minimum::{sampled, Minimum};
 use cadmpeg_ir::math::period::nearest_lift;
-use cadmpeg_ir::math::solve::LeastSquares2x3;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::minimum::{sampled, Minimum};
+use cadmpeg_ir::numeric::solve::LeastSquares2x3;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::topology::Coedge;
-use cadmpeg_ir::units::FiniteVector3;
 
 use super::pcurve::Span;
 use crate::canonical::column::PcurveSpanPower;
@@ -260,7 +262,14 @@ impl<'ir> Piece<'ir> {
         }
         let mut count = 4_usize;
         while count <= MAX_NESTING_SAMPLES_PER_PIECE {
-            let mut samples = Vec::with_capacity(count + 1);
+            let cap = count.checked_add(1_usize).ok_or_else(|| {
+                MeasureFailure::unavailable(
+                    UnavailableReason::EvaluationWorkExhausted,
+                    None,
+                    "sample count overflow",
+                )
+            })?;
+            let mut samples = Vec::with_capacity(cap);
             for index in 0..=count {
                 let t = interpolate(self.t0, self.t1, index, count);
                 samples.push((t, span.uv(eval, t)?, false));
@@ -270,9 +279,16 @@ impl<'ir> Piece<'ir> {
                 self.reference = reference;
                 return Ok(self);
             }
-            count *= 2;
+            let Some(next_count) = count.checked_mul(2_usize) else {
+                break;
+            };
+            count = next_count;
         }
-        Ok(self)
+        Err(MeasureFailure::unavailable(
+            UnavailableReason::EvaluationWorkExhausted,
+            None,
+            "the piece's parameter image could not be unwrapped within the sample cap",
+        ))
     }
 
     fn pcurve_uv(&self, raw: [f64; 2], t: f64) -> [f64; 2] {
@@ -318,7 +334,13 @@ impl<'ir> Piece<'ir> {
             match Self::inverted_interval(eval, chart, Arc::clone(curve), [t0, t1], use_)? {
                 Inversion::Piece(piece) => pieces.push(*piece),
                 Inversion::Crossing(t) => {
-                    crossings += 1;
+                    crossings = crossings.checked_add(1_usize).ok_or_else(|| {
+                        MeasureFailure::unavailable(
+                            UnavailableReason::EvaluationWorkExhausted,
+                            None,
+                            "singular crossing count overflow",
+                        )
+                    })?;
                     if crossings > MAX_SINGULAR_CROSSINGS_PER_PIECE {
                         return Err(MeasureFailure::unavailable(
                             UnavailableReason::EvaluationWorkExhausted,
@@ -345,7 +367,14 @@ impl<'ir> Piece<'ir> {
         let periods = chart.periods();
         let mut count = 4_usize;
         let (mut reference, off_surface) = loop {
-            let mut raw_samples: Vec<(f64, [f64; 2], bool)> = Vec::with_capacity(count + 1);
+            let cap = count.checked_add(1_usize).ok_or_else(|| {
+                MeasureFailure::unavailable(
+                    UnavailableReason::EvaluationWorkExhausted,
+                    None,
+                    "sample count overflow",
+                )
+            })?;
+            let mut raw_samples: Vec<(f64, [f64; 2], bool)> = Vec::with_capacity(cap);
             let mut off_surface: f64 = 0.0;
             let mut seed: Option<[f64; 2]> = None;
             for index in 0..=count {
@@ -395,7 +424,13 @@ impl<'ir> Piece<'ir> {
                     "the piece's parameter image could not be unwrapped within the sample cap",
                 ));
             }
-            count *= 2;
+            count = count.checked_mul(2_usize).ok_or_else(|| {
+                MeasureFailure::unavailable(
+                    UnavailableReason::EvaluationWorkExhausted,
+                    None,
+                    "sample count overflow",
+                )
+            })?;
         };
         let held = held_ends(eval, chart, &curve, &mut reference, alpha)?;
         Ok(Inversion::Piece(Box::new(Self {
@@ -449,9 +484,12 @@ impl<'ir> Piece<'ir> {
             Some(limit) => index.min(limit),
             None => 0,
         };
-        let (Some((ta, a)), Some((tb, b))) =
-            (self.reference.get(index), self.reference.get(index + 1))
-        else {
+        let (Some((ta, a)), Some((tb, b))) = (
+            self.reference.get(index),
+            index
+                .checked_add(1_usize)
+                .and_then(|next| self.reference.get(next)),
+        ) else {
             return self.reference.first().map_or([0.0; 2], |(_, uv)| *uv);
         };
         let local = if tb == ta {
@@ -976,28 +1014,31 @@ impl<'ir> Piece<'ir> {
         if points.len() < 2 {
             return Ok(points);
         }
-        let mut pending = points.split_off(1);
-        pending.reverse();
-        while let Some((tb, b)) = pending.pop() {
-            let (ta, a) = points[points.len() - 1];
-            let middle_t = ta.midpoint(tb);
-            let middle = self.uv(eval, chart, middle_t)?;
-            let chord = [a[0].midpoint(b[0]), a[1].midpoint(b[1])];
-            let off = (middle[0] - chord[0]).hypot(middle[1] - chord[1]);
-            if off > deviation && points.len() + pending.len() + 1 < MAX_NESTING_SAMPLES_PER_PIECE {
-                pending.push((tb, b));
-                pending.push((middle_t, middle));
-            } else {
-                points.push((tb, b));
-            }
-        }
-        Ok(points)
+        let (seed_t, seed_uv): (Vec<f64>, Vec<[f64; 2]>) = points.into_iter().unzip();
+        let (out_t, out_uv) =
+            cadmpeg_ir::numeric::halve::halve_spans(&seed_t, &seed_uv, |span, total| {
+                let middle_t = span.start.midpoint(span.end);
+                let middle = self.uv(eval, chart, middle_t)?;
+                let chord = [
+                    span.from[0].midpoint(span.to[0]),
+                    span.from[1].midpoint(span.to[1]),
+                ];
+                let off = (middle[0] - chord[0]).hypot(middle[1] - chord[1]);
+                Ok::<_, crate::failure::MeasureFailure>(
+                    if off > deviation && total < MAX_NESTING_SAMPLES_PER_PIECE {
+                        cadmpeg_ir::numeric::halve::Step::Split { middle_t, middle }
+                    } else {
+                        cadmpeg_ir::numeric::halve::Step::Accept
+                    },
+                )
+            })?;
+        Ok(out_t.into_iter().zip(out_uv).collect())
     }
 }
 
 fn principal_branch(geometry: &PcurveGeometry) -> bool {
     match geometry {
-        PcurveGeometry::PolarHarmonic(_) => true,
+        PcurveGeometry::PolarHarmonic(_) | PcurveGeometry::PolarNurbs { .. } => true,
         PcurveGeometry::Transformed(placed) => principal_branch(placed.basis()),
         PcurveGeometry::Offset(offset) => principal_branch(offset.basis()),
         PcurveGeometry::Trimmed(trimmed) => principal_branch(trimmed.basis()),
@@ -1044,7 +1085,10 @@ fn unwrap(
             "the piece lies at a singular point of the surface",
         ));
     };
-    if regular.windows(2).any(|pair| pair[1] != pair[0] + 1) {
+    if regular
+        .windows(2)
+        .any(|pair| pair[0].checked_add(1_usize) != Some(pair[1]))
+    {
         return Err(MeasureFailure::unavailable(
             UnavailableReason::BoundaryInversionFailed,
             None,
@@ -1075,8 +1119,15 @@ fn unwrap(
         .map(|&(t, raw, _)| (t, [head[0], nearest(periods, raw, head)[1]]))
         .collect();
     reference.extend(lifted);
+    let tail_start = last.checked_add(1_usize).ok_or_else(|| {
+        MeasureFailure::unavailable(
+            UnavailableReason::BoundaryInversionFailed,
+            None,
+            "the piece sample index overflowed",
+        )
+    })?;
     reference.extend(
-        samples[last + 1..]
+        samples[tail_start..]
             .iter()
             .map(|&(t, raw, _)| (t, [tail[0], nearest(periods, raw, tail)[1]])),
     );
@@ -1086,7 +1137,7 @@ fn unwrap(
 fn domain_seed(chart: &Chart<'_>, periods: [Option<f64>; 2], uv: [f64; 2]) -> [f64; 2] {
     match chart.domain() {
         Some(domain) => std::array::from_fn(|axis| match periods[axis] {
-            Some(period) => domain[axis][0] + (uv[axis] - domain[axis][0]).rem_euclid(period),
+            Some(period) => domain[axis][0] + f64::rem_euclid(uv[axis] - domain[axis][0], period),
             None => uv[axis],
         }),
         None => uv,
@@ -1154,14 +1205,15 @@ fn held_ends(
     let periods = chart.periods();
     let mut held = [None, None];
     let ends = [
-        (leading > 0).then(|| (leading - 1, leading, 0..leading)),
-        (trailing > 0).then(|| {
-            (
-                count - trailing,
-                count - trailing - 1,
-                count - trailing..count,
-            )
-        }),
+        (leading > 0)
+            .then(|| Some((leading.checked_sub(1_usize)?, leading, 0..leading)))
+            .flatten(),
+        (trailing > 0)
+            .then(|| {
+                let start = count.checked_sub(trailing)?;
+                Some((start, start.checked_sub(1_usize)?, start..count))
+            })
+            .flatten(),
     ];
     for (side, end) in ends.into_iter().enumerate() {
         let Some((singular_index, regular_index, run)) = end else {
@@ -1205,15 +1257,20 @@ fn held_ends(
 
 fn interior_singular_bracket(samples: &[(f64, [f64; 2], bool)]) -> Option<Bracket> {
     let first = samples.iter().position(|(_, _, singular)| !singular)?;
-    let entry = first
-        + samples[first..]
+    let entry = first.checked_add(
+        samples[first..]
             .iter()
-            .position(|(_, _, singular)| *singular)?;
-    let exit = entry
-        + samples[entry..]
+            .position(|(_, _, singular)| *singular)?,
+    )?;
+    let exit = entry.checked_add(
+        samples[entry..]
             .iter()
-            .position(|(_, _, singular)| !singular)?;
-    let (before, after) = (samples.get(entry - 1)?, samples.get(exit)?);
+            .position(|(_, _, singular)| !singular)?,
+    )?;
+    let (before, after) = (
+        samples.get(entry.checked_sub(1_usize)?)?,
+        samples.get(exit)?,
+    );
     Some([(before.0, before.1), (after.0, after.1)])
 }
 

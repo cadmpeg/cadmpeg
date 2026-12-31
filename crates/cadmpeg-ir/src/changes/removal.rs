@@ -25,13 +25,13 @@ use crate::design::ids::FeatureId;
 use crate::design::ids::{ContainerId, EvaluationId};
 use crate::design::names::TopoName;
 use crate::design::ops::assembly::{creating_features, Namer};
-use crate::design::parameter::ParameterOwner;
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::process::state::{ProcessBase, ProcessContent};
 use crate::products::RepresentationContent;
-use crate::queries::entities::{compose, ids, reached};
+use crate::queries::entities::{compose, ids};
 use crate::queries::history::{currents, ContainerOrder, DependencyNode, Graph, History, Step};
+use crate::queries::history::{visit_owned_by_features, MemberOwner};
 use crate::queries::listed::ListedBodies;
 use crate::queries::wire::{clear_resolved, names_deleted, re_anchor, retarget, rewrite, Target};
 use crate::queries::{malformed, EditError};
@@ -116,80 +116,13 @@ impl CadIr {
                     .map(|container| container.as_str().to_owned()),
             )
             .collect();
-        let sketches: BTreeSet<String> = design
-            .sketches
-            .iter()
-            .filter(|sketch| features.contains(&sketch.owner))
-            .map(|sketch| sketch.id.as_str().to_owned())
-            .chain(
-                design
-                    .spatial_sketches
-                    .iter()
-                    .filter(|sketch| features.contains(&sketch.owner))
-                    .map(|sketch| sketch.id.as_str().to_owned()),
-            )
-            .collect();
-        let owned = |sketch: &str| sketches.contains(sketch);
-        records.extend(
-            design
-                .sketch_entities
-                .iter()
-                .filter(|entity| owned(entity.sketch.as_str()))
-                .map(|entity| entity.id.as_str().to_owned()),
-        );
-        records.extend(
-            design
-                .sketch_constraints
-                .iter()
-                .filter(|constraint| owned(constraint.sketch.as_str()))
-                .map(|constraint| constraint.id.as_str().to_owned()),
-        );
-        records.extend(
-            design
-                .spatial_sketch_entities
-                .iter()
-                .filter(|entity| owned(entity.sketch.as_str()))
-                .map(|entity| entity.id.as_str().to_owned()),
-        );
-        records.extend(
-            design
-                .spatial_sketch_constraints
-                .iter()
-                .filter(|constraint| owned(constraint.sketch.as_str()))
-                .map(|constraint| constraint.id.as_str().to_owned()),
-        );
-        records.extend(sketches.iter().cloned());
-        records.extend(design.features.iter().filter_map(|feature| {
-            match &feature.definition.operation {
-                FeatureOperation::Spreadsheet(sheet) if features.contains(&feature.id) => {
-                    Some(sheet.as_str().to_owned())
-                }
-                _ => None,
+        visit_owned_by_features(design, |_, id, owner| {
+            let owned = matches!(owner, Some(MemberOwner::Feature(feature)) if features.contains(feature))
+                || matches!(owner, Some(MemberOwner::Container(container)) if containers.contains(container));
+            if owned {
+                records.insert(id.to_owned());
             }
-        }));
-        records.extend(
-            design
-                .parameters
-                .iter()
-                .filter(|parameter| match &parameter.owner {
-                    Some(ParameterOwner::Feature(feature)) => features.contains(feature),
-                    Some(ParameterOwner::Container(container)) => containers.contains(container),
-                    Some(ParameterOwner::Attribute(_)) | None => false,
-                })
-                .map(|parameter| parameter.id.as_str().to_owned()),
-        );
-        records.extend(
-            design
-                .programs
-                .iter()
-                .filter(|program| {
-                    program
-                        .owner
-                        .as_ref()
-                        .is_some_and(|owner| features.contains(owner))
-                })
-                .map(|program| program.id.as_str().to_owned()),
-        );
+        });
         let positions = members
             .iter()
             .map(|member| Position::After(member.clone()))
@@ -376,7 +309,15 @@ impl CadIr {
         scope: &ProductDefinitionId,
         at: &Position,
     ) -> Result<(), EditError> {
-        let Some(current) = self.current_state(scope, at) else {
+        let Some(held) = self.design.design_scope(scope) else {
+            return Ok(());
+        };
+        let place = held.current_place(at).map_err(|_| {
+            malformed(format_args!(
+                "scope {scope} holds two current states at {at:?}"
+            ))
+        })?;
+        let Some(current) = place.map(|place| &held.current[place]) else {
             return Ok(());
         };
         let extent = self.extent(scope, current)?.delta();
@@ -447,7 +388,7 @@ impl CadIr {
         if doomed.is_empty() {
             return Ok(BTreeSet::new());
         }
-        let mut leaving_bodies: Vec<BodyId> = Vec::new();
+        let mut leaving_bodies: BTreeSet<BodyId> = BTreeSet::new();
         for scope in &mut self.design.scopes {
             scope.current.retain(|current| {
                 let deleted = doomed
@@ -459,18 +400,7 @@ impl CadIr {
                 !deleted
             });
         }
-        let staying: Vec<BodyId> = self
-            .geometry
-            .bodies
-            .iter()
-            .map(|body| body.id.clone())
-            .filter(|body| !leaving_bodies.contains(body))
-            .collect();
-        let kept = reached(&self.geometry, &staying)?;
-        let leaving: BTreeSet<String> = reached(&self.geometry, &leaving_bodies)?
-            .into_iter()
-            .filter(|record| !kept.contains(record))
-            .collect();
+        let leaving = self.reached_only_by(&leaving_bodies)?;
         self.drop_current_records(&leaving);
         Ok(leaving)
     }

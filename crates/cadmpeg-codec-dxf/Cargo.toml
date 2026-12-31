@@ -11,10 +11,13 @@ rust-version.workspace = true
 readme = "README.md"
 
 [dependencies]
+cadmpeg-asm.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-ir.workspace = true
 
 [dev-dependencies]
+cadmpeg-asm = { workspace = true, features = ["test-support"] }
+cadmpeg-check.workspace = true
 cadmpeg-test-features.workspace = true
 cadmpeg-test-support.workspace = true
 serde_json.workspace = true

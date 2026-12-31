@@ -6,14 +6,14 @@
 //! that makes the part's body. A feature with no such form is left out alone;
 //! only the features that need it fall with it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::{
-    evaluation_missing, parameter_flattened, parameter_renamed, value_unwritable,
-};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension as Value;
@@ -32,11 +32,11 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
-use cadmpeg_ir::design::timeline::Timelines;
+use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::queries::configured::ConfiguredFeature;
 use cadmpeg_ir::queries::state_view::CurrentResult;
+use cadmpeg_ir::queries::timeline::Timelines;
 use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::report::loss::LossNote;
@@ -47,7 +47,6 @@ use cadmpeg_lower::lowering::lowering_report;
 
 use super::extrude::{Extrusion, DEPTH_NAME};
 use super::Feature;
-use crate::design_v11::profile_check;
 use crate::loss::SldprtLossCode;
 use crate::stored::IR_TO_NATIVE;
 use crate::writer::write_prepare::GENERATED_NAME;
@@ -93,7 +92,7 @@ impl<'a> Plan<'a> {
             }
         };
         let mut plan = Self::empty(ir, Some(scope));
-        let steps = steps(ir, scope, states);
+        let steps = steps(ir, scope, states, &mut plan.losses);
         let mut sketches = BTreeMap::new();
         for (at, step) in steps.iter().enumerate() {
             let name = match plan.write(ir, &steps, at, &mut sketches) {
@@ -111,7 +110,9 @@ impl<'a> Plan<'a> {
     pub(in crate::writer) fn none(ir: &'a CadIr, reason: &str) -> Self {
         let scope = ir.root_scope();
         let mut plan = Self::empty(ir, scope);
-        for step in scope.map_or_else(Vec::new, |scope| steps(ir, scope, BTreeMap::new())) {
+        for step in scope.map_or_else(Vec::new, |scope| {
+            steps(ir, scope, BTreeMap::new(), &mut plan.losses)
+        }) {
             let feature = step.feature;
             plan.losses.features.push((&feature.id, reason.to_owned()));
             plan.rows.push(step.row(ir, None));
@@ -338,7 +339,9 @@ impl<'a> Plan<'a> {
     }
 
     fn absorb(&mut self, sketch: &WrittenSketch<'_>) {
-        let last = self.features.len() - 1;
+        let Some(last) = self.features.len().checked_sub(1) else {
+            return;
+        };
         if let Some(at) = self.features[..last]
             .iter()
             .position(|feature| feature.id() == sketch.feature_id)
@@ -439,10 +442,15 @@ impl<'a> Step<'a> {
 
     fn suppressed(&self, ir: &CadIr) -> Option<bool> {
         self.state.suppressed.or_else(|| {
+            if self.feature.suppressed.is_none() {
+                return Some(false);
+            }
             self.feature
-                .suppressed
-                .as_ref()
-                .map_or(Some(false), |own| ir.dimension_value(own).ok().flatten())
+                .suppressed_under([], |parameter| {
+                    ir.dimension_value(&Value::Parameter(parameter.clone()))
+                })
+                .ok()
+                .flatten()
         })
     }
 
@@ -464,7 +472,7 @@ impl<'a> Step<'a> {
     }
 
     fn is_stateless(&self, ir: &CadIr) -> bool {
-        self.suppressed(ir) == Some(true) || self.definition().operation.cannot_change_state()
+        self.definition().stateless_where(self.suppressed(ir))
     }
 }
 
@@ -472,6 +480,7 @@ fn steps<'a>(
     ir: &'a CadIr,
     scope: &'a DesignScope,
     mut states: BTreeMap<FeatureId, ConfiguredFeature>,
+    losses: &mut Losses<'a>,
 ) -> Vec<Step<'a>> {
     let features = ir
         .design
@@ -480,6 +489,9 @@ fn steps<'a>(
         .map(|feature| (&feature.id, feature))
         .collect::<BTreeMap<_, _>>();
     let timeline = Timelines::new(&ir.design).of(scope);
+    for problem in &timeline.problems {
+        losses.field(&scope.definition, &format!("malformed timeline: {problem}"));
+    }
     let ordered = |container: &Container| matches!(container, Container::Ordered { .. });
     let main = timeline
         .containers
@@ -601,7 +613,15 @@ fn extrudable<'s, 'a>(
     let shown = ir
         .current_results_at(scope, &positions)
         .find_map(|result| match result {
-            CurrentResult::Stated(current) if current.bodies.contains(&body.id) => {
+            CurrentResult::Stated(current)
+                if current.bodies.contains(&body.id)
+                    && cadmpeg_ir::queries::state_view::is_usable_root(
+                        &ir.design,
+                        &scope.definition,
+                        scope.active_configuration.as_ref(),
+                        current,
+                    ) =>
+            {
                 Some(State::Current)
             }
             CurrentResult::RollbackUnstated(current) if current.bodies.contains(&body.id) => {
@@ -643,14 +663,8 @@ fn whole_sketch<'s, 'a>(
     let closed = written.closed.as_ref().ok_or_else(|| {
         format!("the curves of sketch {sketch} are not closed chains that touch nothing")
     })?;
-    let mut picked =
-        closed.taken_as_alternate(&extrude.profile, written.definition, extrude.loops)?;
-    let mut whole =
-        profile_check::taken(closed, std::iter::once(PickTarget::Sketch(sketch.clone())))
-            .ok_or("its sketch has no regions")?;
-    picked.sort_unstable();
-    whole.sort_unstable();
-    if picked != whole {
+    let picked = closed.taken_as_alternate(&extrude.profile, written.definition, extrude.loops)?;
+    if !closed.takes_whole(&picked, LoopNesting::Alternate)? {
         return Err("it extrudes a part of its sketch's regions".into());
     }
     Ok(written)
@@ -826,24 +840,24 @@ impl<'a> Losses<'a> {
                 fields.join(", ")
             )));
         }
-        notes.extend(evaluation_missing(
+        notes.extend(ListedExportLoss::EvaluationMissing.note(
             "SLDPRT",
             "takes the current geometry, which the design does not state as their result, for \
              the state after these features, and marks the configuration \
              swConfigurationNeedsUpdate",
             self.missing.iter().copied(),
         ));
-        notes.extend(parameter_flattened(
+        notes.extend(ListedExportLoss::ParameterFlattened.note(
             "SLDPRT",
             "writes the values of these parameters without their expressions",
             self.flattened.iter().copied(),
         ));
-        notes.extend(parameter_renamed(
+        notes.extend(ListedExportLoss::ParameterRenamed.note(
             "SLDPRT",
             "gives these parameters the names of the dimensions they drive",
             self.renamed.iter().cloned(),
         ));
-        notes.extend(value_unwritable(
+        notes.extend(ListedExportLoss::ValueUnwritable.note(
             "SLDPRT",
             "cuts these names at a character boundary to their field's width",
             self.cut.iter().cloned(),

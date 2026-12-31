@@ -290,7 +290,7 @@ fn generated_f3d_replays_byte_exactly_and_regenerates_on_semantic_edits() {
     let mut point_edited = decoded.ir().clone();
     let moved = point_edited.geometry.points[0].position().get();
     point_edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 12.5,
             moved.y,
             moved.z,
@@ -388,7 +388,7 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
                 ),
                 coedge: tolerant_coedge,
                 record_index: 0,
-                parameter_range: cadmpeg_ir::units::FiniteVector::new([0.25, 0.75])
+                parameter_range: cadmpeg_ir::scalar::FiniteVector::new([0.25, 0.75])
                     .expect("finite interval"),
                 extension: cadmpeg_asm::brep::records::TolerantCoedgeExtension::None {},
             }];
@@ -884,7 +884,7 @@ fn generated_source_less_reports_auxiliary_geometry_and_source_identity_it_drops
     source_less.geometry.curves.pop();
     source_less.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("generated:test:tessellation#0")
+            cadmpeg_ir::ids::TessellationId::mint("generated:test:tessellation#0")
                 .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::List {
                 vertices: vec![
@@ -920,7 +920,7 @@ fn generated_source_less_planar_polygon_plans_dynamic_record_indices() {
         .points
         .push(cadmpeg_ir::topology::Point::new(
             point_id.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(10.0, 10.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(10.0, 10.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ));
@@ -1034,7 +1034,7 @@ fn generated_source_less_planar_face_writes_circle_edge_carrier() {
     assert_eq!(
         round_trip.ir().geometry.edges[0]
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.25, 1.75])
     );
     assert!(round_trip.ir().geometry.edges[0].curve().is_some());
@@ -1188,7 +1188,7 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
             .push(Vertex::new(vertices[index].clone(), points[index].clone()));
         source_less.geometry.points.push(Point::new(
             points[index].clone(),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(-5.0, 0.0, z))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(-5.0, 0.0, z))
                 .expect("a finite position is a point"),
             None,
         ));
@@ -1310,7 +1310,7 @@ fn assert_point_move_is_synthesized(decoded: cadmpeg_ir::codec::DecodeResult) {
     let point = &mut edited.geometry.points[0];
     let before = point.position().get();
     point.set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             before.x + 12.5,
             before.y,
             before.z,

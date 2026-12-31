@@ -3,7 +3,10 @@
     "ir": {
       "design": {
         "arrangements": [],
+        "cable_routes": [],
+        "configuration_rules": [],
         "configurations": [],
+        "contact_sets": [],
         "containers": [
           {
             "kind": "ordered",
@@ -479,6 +482,8 @@
             "unstated": "members"
           }
         ],
+        "motion_studies": [],
+        "motion_traces": [],
         "names": [],
         "parameters": [],
         "programs": [],
@@ -630,7 +635,8 @@
         "spatial_sketch_constraints": [],
         "spatial_sketch_entities": [],
         "spatial_sketches": [],
-        "spreadsheets": []
+        "spreadsheets": [],
+        "welds": []
       },
       "fragment": false,
       "geometry": {
@@ -682,6 +688,7 @@
           }
         ],
         "rigid_bodies": [],
+        "saved_views": [],
         "solver_settings": [],
         "tessellations": []
       },
@@ -3321,9 +3328,9 @@
               "operation_label": "nx:feature-history:operation-label#0000000000-0000000008",
               "ordinal": 8,
               "payload_byte_len": 68,
-              "payload_sha256": "6bda274feed1b0463a254d55c879a50ec105b1510bebf3df76c2e73191df4350",
+              "payload_sha256": "a6c71a0e12ffb1c38c4b308c90edee8c6285b6396485d31dcad00e38dbbf811a",
               "payload_source_offset": 947,
-              "sha256": "8547b350440d996eea93122e862a3031d14c8a7189438b18852821232dd07cf1",
+              "sha256": "583f9fe67453d39fdb96fa48190809344cabbaa4e58704d4506d0386b73f19cb",
               "source_offset": 910
             },
             {
@@ -3444,25 +3451,35 @@
                 "binary32"
               ],
               "id": "nx:feature-history:pattern-transform-lane#0000000000-0000000008",
+              "instance_source_offsets": [
+                972,
+                1002
+              ],
+              "keys": [
+                0,
+                1
+              ],
               "layout": "scalar_rows",
               "operation_label": "nx:feature-history:operation-label#0000000000-0000000008",
-              "raw_selectors": [
-                "02",
-                "9ffe"
+              "places": [
+                [
+                  1,
+                  0
+                ],
+                [
+                  128,
+                  1
+                ]
+              ],
+              "raw_instances": [
+                "020101",
+                "80800202"
               ],
               "raw_values": [
                 "50540000",
                 "d0540000"
               ],
               "row_schema_index": 96,
-              "selector_source_offsets": [
-                972,
-                1002
-              ],
-              "selectors": [
-                2,
-                8190
-              ],
               "source_offset": 948,
               "value_source_offsets": [
                 954,
@@ -4328,7 +4345,7 @@
               "product_version": "NX 2027.3102",
               "schema_role": "feature_history",
               "section_link": "nx:segment-om-links:link#0",
-              "sha256": "68795cdd3f051260e8befdabf740e2c261dd7641d20792d443a1561f9de67e7c",
+              "sha256": "7f2c903b065b1837b8cda2b0d3a1ccea86d947dc177dd2f85e4e99b4d6bd1f00",
               "source_offset": 261
             }
           ],
@@ -4552,10 +4569,22 @@
           },
           "message": "3 NX sketch entit(ies) state their native class and no solved curve.",
           "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "sketch.constraints-unread",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder reads no constraint and no dimension of the 2 NX sketch(es).",
+          "severity": "warning"
         }
       ],
       "notes": [
-        "SPLMSSTR container: file tag 0, footer offset 2068, 1 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+        "SPLMSSTR container: part offset 76, footer offset 2068, 1 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
         "embedded streams: 0 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid",
         "NX object model: 0 of 1 bounded offset-store control block(s) have an admitted complete grammar",
         "NX object model: 1 size-framed section(s), 2 class declaration(s), 2 field declaration(s)",
@@ -5178,7 +5207,7 @@
       },
       "codec_digests": {},
       "content_digest": "<elided: digest over tolerantly compared geometry>",
-      "decode_digest": "af297f9d01a582b6a4a23835fb95346885065faa094a5524077554ed4905ebb5",
+      "decode_digest": "eeb4d3487744b73e958771fb4198bf8bab947cbda28f2ef9425d70c27da8a8e6",
       "file_digests": {},
       "retained_records": {
         "nx:om-section-0:block#0": {
@@ -5288,7 +5317,7 @@
     },
     "losses": [],
     "notes": [
-      "SPLMSSTR container: file tag 0, footer offset 2068, 1 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+      "SPLMSSTR container: part offset 76, footer offset 2068, 1 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
       "embedded streams: 0 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid",
       "NX object model: 0 of 1 bounded offset-store control block(s) have an admitted complete grammar",
       "NX object model: 1 size-framed section(s), 2 class declaration(s), 2 field declaration(s)",

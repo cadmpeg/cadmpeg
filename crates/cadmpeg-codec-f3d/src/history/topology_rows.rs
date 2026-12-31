@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical topology rows, shell ranks, and body design links.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::body_closures::stable_ref;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
+    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalFaceSample,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalRelation, AsmHistoricalRow, AsmHistoricalTopology,
+    AsmHistoricalRelation, AsmHistoricalRow, AsmHistoricalTopology, HistoricalFaceSurface,
 };
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::UnitVector3;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const EPS_CONE_SLOPE: f64 = 1.0e-9;
@@ -39,11 +42,64 @@ pub(super) fn plane_of_surface(
     )
 }
 
+/// The plane of a planar face, with the normal that points out of the body.
+pub(super) fn outward_plane(sample: &AsmHistoricalFaceSample) -> Option<(Point3, UnitVector3)> {
+    let HistoricalFaceSurface::Plane(plane) = &sample.surface else {
+        return None;
+    };
+    Some((plane.origin().get(), outward(sample, *plane.frame().axis())))
+}
+
+/// The normal `normal` of the surface of a face, turned out of the body.
+pub(super) fn outward(sample: &AsmHistoricalFaceSample, normal: UnitVector3) -> UnitVector3 {
+    if sample.reversed {
+        normal.reversed()
+    } else {
+        normal
+    }
+}
+
 pub(super) fn plane_of_face(
     topology: &AsmHistoricalTopology,
     face: i64,
 ) -> Option<&AsmHistoricalPlane> {
     plane_of_surface(topology, surface_of_face(topology, face)?)
+}
+
+/// Indexed unique surface and plane lookups for one state.
+pub(super) struct FacePlanes<'a> {
+    surfaces: FastMap<i64, Option<i64>>,
+    planes: FastMap<i64, Option<&'a AsmHistoricalPlane>>,
+}
+
+impl<'a> FacePlanes<'a> {
+    pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
+        use cadmpeg_f3d_native::history_records::keyed_rows::sized_unique_rows;
+        Self {
+            surfaces: sized_unique_rows(
+                topology.face_surfaces.len(),
+                topology
+                    .face_surfaces
+                    .iter()
+                    .map(|binding| (binding.entity, binding.carrier)),
+            ),
+            planes: sized_unique_rows(
+                topology.surface_planes.len(),
+                topology
+                    .surface_planes
+                    .iter()
+                    .map(|plane| (plane.surface, plane)),
+            ),
+        }
+    }
+
+    pub(super) fn surface(&self, face: i64) -> Option<i64> {
+        *self.surfaces.get(&face)?
+    }
+
+    pub(super) fn plane(&self, face: i64) -> Option<&'a AsmHistoricalPlane> {
+        *self.planes.get(&self.surface(face)?)?
+    }
 }
 
 pub(super) struct ShellRanks {
@@ -62,7 +118,13 @@ impl ShellRanks {
     }
 
     pub(super) fn start_shell(&mut self) {
-        self.shell += 1;
+        match self.shell.checked_add(1) {
+            Some(next) => self.shell = next,
+            None => {
+                self.visits.fill(0);
+                self.shell = 1;
+            }
+        }
         self.ranks.clear();
     }
 
@@ -308,11 +370,21 @@ pub(super) fn historical_topology(
         let ring = loop_.coedges();
         for (ordinal, coedge) in ring.iter().enumerate() {
             let key = (&loop_.id, coedge);
+            let Some(next_ordinal) =
+                ordinal
+                    .checked_add(1)
+                    .map(|next| if next < ring.len() { next } else { 0 })
+            else {
+                continue;
+            };
+            let Some(prev_ordinal) = ordinal.checked_sub(1).or_else(|| ring.len().checked_sub(1))
+            else {
+                continue;
+            };
 
-            ring_neighbors.entry(key).or_insert((
-                &ring[(ordinal + 1) % ring.len()],
-                &ring[(ordinal + ring.len() - 1) % ring.len()],
-            ));
+            ring_neighbors
+                .entry(key)
+                .or_insert((&ring[next_ordinal], &ring[prev_ordinal]));
         }
     }
 
@@ -643,7 +715,8 @@ pub(super) fn body_design_links(
 ) -> Result<Vec<crate::brep::BodyLinkGroup>, cadmpeg_core::CodecError> {
     let mut links = Vec::new();
     for attribute in &brep.attributes {
-        links.extend(crate::brep::body_link_groups(attribute)?);
+        let (mut groups, _) = crate::brep::body_link_groups(attribute)?;
+        links.append(&mut groups);
     }
     Ok(links)
 }

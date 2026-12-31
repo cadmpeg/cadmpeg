@@ -3,11 +3,12 @@
 //! feature reads, the hand of a helix whose `LeftHanded` property an expression
 //! binds, and the suppression that an expression binds.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::dimension::{Bound, Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{self, Expression, Neutral};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -16,6 +17,7 @@ use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::design::walk::{Visit, Walk};
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::design::feature::ReadFeature;
@@ -93,14 +95,29 @@ pub(super) fn bind_suppression(features: &mut [Feature], parameters: &[DesignPar
     }
 }
 
+struct BoundParams(HashSet<ParameterId>);
+
+impl Visit<'_> for BoundParams {
+    fn dimension<T: Bound>(&mut self, dim: &Dimension<T>) -> Result<(), CodecError> {
+        match dim {
+            Dimension::Parameter(id) | Dimension::Negated(id) => {
+                self.0.insert(id.clone());
+            }
+            Dimension::Literal(_) => {}
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn charge_unread_flags(
+    ctx: &DecodeContext<'_>,
     stored: &[StoredParameter],
     parameters: &[DesignParameter],
     features: &[Feature],
     sketches: &[Sketch],
     properties: &[PropertyRecord],
     losses: &mut Vec<LossNote>,
-) {
+) -> Result<(), CodecError> {
     let dynamic_properties = properties
         .iter()
         .filter(|property| {
@@ -144,14 +161,14 @@ pub(super) fn charge_unread_flags(
             FeatureOperation::Sketch(id) => sketches.iter().find(|sketch| sketch.id == *id),
             _ => None,
         });
-        let stated = [
-            feature.and_then(|feature| json::to_string(feature).ok()),
-            sketch.and_then(|sketch| json::to_string(sketch).ok()),
-        ];
-        let reads = |id: &ParameterId| {
-            json::to_string(id)
-                .is_ok_and(|id| stated.iter().flatten().any(|text| text.contains(&id)))
-        };
+        let mut bound = BoundParams(HashSet::new());
+        if let Some(feature) = feature {
+            feature.walk(ctx, &mut bound)?;
+        }
+        if let Some(sketch) = sketch {
+            sketch.walk(ctx, &mut bound)?;
+        }
+        let reads = |id: &ParameterId| bound.0.contains(id);
         for flag in flags {
             if reads(&flag.id) || hand(&flag.id).is_some_and(|hand| reads(&hand)) {
                 continue;
@@ -168,6 +185,7 @@ pub(super) fn charge_unread_flags(
             )));
         }
     }
+    Ok(())
 }
 
 pub(super) fn unheld(
@@ -193,10 +211,7 @@ pub(super) fn unheld(
         {
             continue;
         }
-        let Some(engine) = held
-            .iter()
-            .find(|property| property.name == "ExpressionEngine")
-        else {
+        let Some(engine) = crate::native::property(held, "ExpressionEngine") else {
             continue;
         };
         let holders = bound.get(engine.id.as_str()).map_or(&[][..], Vec::as_slice);
@@ -207,7 +222,7 @@ pub(super) fn unheld(
             .filter_map(|entry| {
                 let path = entry.attributes.get("path")?;
                 let expression = entry.attributes.get("expression")?;
-                let elsewhere = (crate::design::is_sketch(&object.type_name)
+                let elsewhere = (crate::type_names::is_sketch(&object.type_name)
                     && path.starts_with(".AttachmentOffset"))
                     || (crate::design::is_body(&object.type_name) && path.ends_with(".Enum"));
                 (!elsewhere && !holders.iter().any(|parameter| holds(parameter, path)))

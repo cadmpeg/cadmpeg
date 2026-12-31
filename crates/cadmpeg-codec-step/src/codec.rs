@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP codec backend and encoder.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::{compression, PackageEvidence};
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
 
@@ -9,8 +11,9 @@ use std::fmt;
 
 use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
 use cadmpeg_core::{CodecError, ContainerEntry};
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::ContainerSummary;
@@ -153,7 +156,7 @@ impl StepCodec {
             Package::Gzip => cadmpeg_ir::ContainerKind::Iso10303Gzip,
             Package::Zip(zip) => return Ok(summarize_zip(&zip, inspected, references)),
         };
-        Ok(ContainerSummary::classified(
+        Ok(ContainerSummary::new(
             DialectLayers::of(inspected.matched),
             kind,
             inspected.entries,
@@ -175,7 +178,7 @@ impl StepCodec {
         decoded.ir.state_root_definition(
             ctx,
             reader::product::document_definition_id(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )?;
         Ok(decoded)
     }
@@ -194,7 +197,7 @@ impl StepCodec {
         })?;
         drop(arena);
         CodecBackend::record_codec_digests(self, ctx, token, &mut decoded)?;
-        cadmpeg_ir::codec::DecodeResult::from_decoded_with(
+        cadmpeg_ir::codec::DecodeResult::from_decoded(
             ctx,
             decoded,
             <Self as CodecBackend>::FORMAT,
@@ -429,7 +432,9 @@ fn inspect_parsed_exchange(
         let (entity_count, counts) = section_counts
             .get_mut(index)
             .ok_or_else(|| CodecError::malformed("STEP instance has no DATA section"))?;
-        *entity_count += 1;
+        *entity_count = entity_count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("STEP entity count overflow"))?;
         if !opaque_offsets.contains(&record.span.start) {
             continue;
         }
@@ -437,7 +442,11 @@ fn inspect_parsed_exchange(
             let name = partial.name.as_str();
 
             match counts.entry(name) {
-                Entry::Occupied(mut entry) => *entry.get_mut() += 1,
+                Entry::Occupied(mut entry) => {
+                    *entry.get_mut() = entry.get().checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("STEP opaque record count overflow")
+                    })?;
+                }
                 Entry::Vacant(entry) => {
                     entry.insert(1);
                 }
@@ -461,7 +470,8 @@ fn inspect_parsed_exchange(
         });
     }
     let external_dependencies = decoded.body.notes.iter().filter(|note| {
-        note.starts_with("external document ") || note.starts_with("external source ")
+        note.starts_with(reader::dependencies::EXTERNAL_DOCUMENT_NOTE_PREFIX)
+            || note.starts_with(reader::dependencies::EXTERNAL_SOURCE_NOTE_PREFIX)
     });
     let dependency_count = external_dependencies.clone().count();
     if dependency_count > 0 {
@@ -550,7 +560,7 @@ fn summarize_zip(
     losses.extend(archive::excluded_root_losses(zip));
     losses.extend(references.losses);
     notes.extend(references.notes);
-    ContainerSummary::classified(
+    ContainerSummary::new(
         DialectLayers::of(inspected.matched),
         cadmpeg_ir::ContainerKind::Iso10303Zip,
         entries,
@@ -590,6 +600,9 @@ mod tests {
             Confidence::No
         );
         assert!(!starts_with_step_magic(b"/* incomplete ISO-10303-21;"));
+        assert!(starts_with_step_magic(
+            b"/\n* split comment *\n/ISO-10303-21;"
+        ));
     }
     #[test]
     fn inspection_counts_data_populations_by_source_extent() {

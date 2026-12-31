@@ -885,7 +885,7 @@ fn transfers_partdesign_mixed_extrusion_side_controls() {
     );
     assert_eq!(mixed.loops, Some(LoopNesting::Alternate));
     assert!(
-        mixed.draft.as_ref().unwrap().start.is_some()
+        mixed.draft.as_ref().unwrap().start.is_none()
             && mixed.draft.as_ref().unwrap().end.is_some()
     );
     let symmetric = extrude("Symmetric");
@@ -1106,6 +1106,178 @@ fn transfers_sketch_pad_and_pocket_design_history() {
         })
         .collect::<Vec<_>>();
     assert!(design_findings.is_empty(), "{design_findings:#?}");
+}
+
+#[test]
+fn bool_selector_accepts_numeric_and_mixed_case_booleans() {
+    // FreeCAD `App::PropertyBool::Restore` (`src/App/PropertyStandard.cpp`)
+    // sets true only for exact `"true"`; `"1"` reads false.
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Sketcher::SketchObject" name="Profile" id="1"/>
+ <Object type="PartDesign::Pad" name="Pad" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Profile"><Properties Count="0"/></Object>
+ <Object name="Pad"><Properties Count="3">
+  <Property name="Profile" type="App::PropertyLink"><Link value="Profile"/></Property>
+  <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Reversed" type="App::PropertyBool"><Bool value="1"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("decodes");
+    let pad = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| crate::test_support::of_object(feature, "Pad"))
+        .expect("Pad");
+    let Operation::Extrude(extrude) = &pad.definition.operation else {
+        panic!("expected Extrude, got {:?}", pad.definition.operation);
+    };
+    assert!(
+        matches!(
+            &extrude.direction,
+            Some(ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(false))
+            })
+        ),
+        "Reversed=1 reads false under PropertyBool::Restore, got {:?}",
+        extrude.direction
+    );
+}
+
+#[test]
+fn expression_on_placement_rotation_angle_emits_parameter() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Sketcher::SketchObject" name="Profile" id="1"/>
+ <Object type="PartDesign::Pad" name="Pad" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Profile"><Properties Count="1">
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0.7071067811865475" Q3="0.7071067811865475" A="1.5707963267948966" Ox="0" Oy="0" Oz="1"/></Property>
+ </Properties></Object>
+ <Object name="Pad"><Properties Count="4">
+  <Property name="Profile" type="App::PropertyLink"><Link value="Profile"/></Property>
+  <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="TaperAngle" type="App::PropertyAngle"><Float value="0"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="TaperAngle" expression="Profile.Placement.Rotation.Angle"/></ExpressionEngine></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("decodes");
+    assert!(
+        result.ir().design.parameters.iter().any(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Placement.Rotation.Angle")
+        }),
+        "{:?}",
+        result.ir().design.parameters
+    );
+}
+
+#[test]
+fn unreadable_reversed_flag_on_draft_and_thickness_keeps_operation_native() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="3">
+ <Object type="Part::Box" name="Base" id="1"/>
+ <Object type="PartDesign::Thickness" name="Shell" id="2"/>
+ <Object type="PartDesign::Draft" name="Draft" id="3"/>
+</Objects>
+<ObjectData Count="3">
+ <Object name="Base"><Properties Count="3">
+  <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+ </Properties></Object>
+ <Object name="Shell"><Properties Count="3">
+  <Property name="Base" type="App::PropertyLinkSub"><LinkSub value="Base" count="1"><Sub value="Face1"/></LinkSub></Property>
+  <Property name="Value" type="App::PropertyLength"><Float value="1"/></Property>
+  <Property name="Reversed" type="App::PropertyBool"><Bool value="maybe"/></Property>
+ </Properties></Object>
+ <Object name="Draft"><Properties Count="4">
+  <Property name="Base" type="App::PropertyLinkSub"><LinkSub value="Base" count="1"><Sub value="Face1"/></LinkSub></Property>
+  <Property name="NeutralPlane" type="App::PropertyLinkSub"><LinkSub value="Base" count="1"><Sub value="Face2"/></LinkSub></Property>
+  <Property name="Angle" type="App::PropertyAngle"><Float value="5"/></Property>
+  <Property name="Reversed" type="App::PropertyBool"><Bool value="maybe"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("decodes");
+    for name in ["Shell", "Draft"] {
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .expect(name);
+        assert!(
+            matches!(feature.definition.operation, Operation::Native { .. }),
+            "{name} should stay native, got {:?}",
+            feature.definition.operation
+        );
+    }
+}
+
+#[test]
+fn pad_up_to_last_with_taper_has_no_draft() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Sketcher::SketchObject" name="Profile" id="1"/>
+ <Object type="PartDesign::Pad" name="Pad" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Profile"><Properties Count="0"/></Object>
+ <Object name="Pad"><Properties Count="3">
+  <Property name="Profile" type="App::PropertyLink"><Link value="Profile"/></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="1"/></Property>
+  <Property name="TaperAngle" type="App::PropertyAngle"><Float value="5"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("decodes");
+    let pad = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| crate::test_support::of_object(feature, "Pad"))
+        .expect("Pad");
+    let Operation::Extrude(extrude) = &pad.definition.operation else {
+        panic!("expected Extrude, got {:?}", pad.definition.operation);
+    };
+    assert!(
+        extrude.draft.is_none(),
+        "UpToLast pad should have no draft: {:?}",
+        extrude.draft
+    );
 }
 
 mod remaining;

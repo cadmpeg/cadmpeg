@@ -14,13 +14,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::xml::has_no_form;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
 use crate::records::{FeatureContent, HistoryContent, HistoryElement, HistoryElementContent};
-use crate::writer::history_text::xml::{valid_xml_name, xml_char};
+use crate::writer::history_text::xml::valid_xml_name;
 
 const ROOT_ATTRIBUTES: &[&str] = &["Name"];
 const CONFIGURATION_ATTRIBUTES: &[&str] = &["Name", "SourceIndex", "Material"];
@@ -329,16 +330,16 @@ fn properties(
 }
 
 fn replace(text: &mut String) -> bool {
-    if text.chars().all(xml_char) {
+    if !text.chars().any(has_no_form) {
         return false;
     }
     *text = text
         .chars()
         .map(|character| {
-            if xml_char(character) {
-                character
-            } else {
+            if has_no_form(character) {
                 char::REPLACEMENT_CHARACTER
+            } else {
+                character
             }
         })
         .collect();

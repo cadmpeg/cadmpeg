@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::to_neutral;
+use super::read;
 use crate::records::transcode::little_endian::LittleEndianForm;
 use crate::records::PrimaryRecords;
 use crate::test_support::transmit::transmit_header_of;
@@ -67,7 +67,9 @@ fn a_direct_schema_node_is_rewritten_in_neutral_order() {
         NEUTRAL_TERMINATOR.to_vec(),
     ]
     .concat();
-    assert_eq!(to_neutral(&native).unwrap(), neutral);
+    let stream = read(&native).unwrap();
+    assert_eq!(stream.stop, None);
+    assert_eq!(stream.binary, neutral);
 }
 
 #[test]
@@ -88,7 +90,9 @@ fn a_wide_node_index_takes_the_two_word_form() {
         NEUTRAL_TERMINATOR.to_vec(),
     ]
     .concat();
-    assert_eq!(to_neutral(&native).unwrap(), neutral);
+    let stream = read(&native).unwrap();
+    assert_eq!(stream.stop, None);
+    assert_eq!(stream.binary, neutral);
 }
 
 #[test]
@@ -105,7 +109,9 @@ fn an_embedded_declaration_is_rewritten_and_frames() {
     native.extend_from_slice(&9_u32.to_le_bytes());
     native.extend_from_slice(&NATIVE_TERMINATOR);
 
-    let neutral = to_neutral(&native).unwrap();
+    let stream = read(&native).unwrap();
+    assert_eq!(stream.stop, None);
+    let neutral = stream.binary;
     let records = PrimaryRecords::read(&neutral).unwrap().unwrap();
     assert!(records.is_terminated());
     assert_eq!(records.records().len(), 1);
@@ -121,7 +127,9 @@ fn a_direct_schema_near_an_established_base_takes_its_field_lists() {
         NATIVE_TERMINATOR.to_vec(),
     ]
     .concat();
-    let neutral = to_neutral(&native).unwrap();
+    let stream = read(&native).unwrap();
+    assert_eq!(stream.stop, None);
+    let neutral = stream.binary;
     assert_eq!(
         neutral,
         [

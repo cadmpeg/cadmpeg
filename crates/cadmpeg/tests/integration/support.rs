@@ -16,7 +16,8 @@ use cadmpeg_ir::ids::ProductDefinitionId;
     feature = "fcstd",
     feature = "alibre",
     feature = "sldprt",
-    feature = "step"
+    feature = "step",
+    all(feature = "f3d", feature = "solidcraft")
 ))]
 pub(crate) fn corpus(relative: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

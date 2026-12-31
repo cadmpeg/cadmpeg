@@ -170,7 +170,7 @@ pub(super) fn materials_payload(ir: &CadIr) -> Result<MaterialsPayload, CodecErr
         &materials.skipped,
         "the SLDPRT semantic exporter wrote no SWObjects material for them",
     );
-    let opaque = cadmpeg_ir::codec::write::value_unwritable(
+    let opaque = cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
         "SLDPRT",
         "states a material colour as red, green and blue and writes each of these materials opaque",
         materials
@@ -236,19 +236,17 @@ pub(super) fn retained_materials_omitted(ir: &CadIr, baseline: Option<&CadIr>) -
 }
 
 fn material_payload(name: &str, color: Color) -> Result<Vec<u8>, CodecError> {
-    let length = u8::try_from(name.encode_utf16().count()).map_err(|_| {
-        CodecError::Malformed("SLDPRT material name exceeds 255 UTF-16 code units".into())
+    let units: Vec<u16> = name.encode_utf16().collect();
+    let encoded = cadmpeg_core::mfc_string::encode_units(&units).ok_or_else(|| {
+        CodecError::Malformed("SLDPRT material name exceeds framed string limit".into())
     })?;
     let mut out = b"moVisualProperties_c".to_vec();
     let [red, green, blue, _] = color.to_rgba8();
     out.extend_from_slice(&[red, green, blue, 0]);
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&0x00c0_c0c0u32.to_le_bytes());
-    out.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
-    out.extend_from_slice(&[0xff, 0xfe, 0xff, length]);
-    for unit in name.encode_utf16() {
-        out.extend_from_slice(&unit.to_le_bytes());
-    }
+    out.extend_from_slice(&cadmpeg_core::mfc_string::EMPTY);
+    out.extend_from_slice(&encoded);
     Ok(out)
 }
 
@@ -289,8 +287,7 @@ pub(super) fn retained_materials_kept(ir: &CadIr, baseline: Option<&CadIr>) -> O
     } else {
         changed
     };
-    cadmpeg_ir::codec::write::edit_dropped(
-        EntityKind::Appearance,
+    cadmpeg_ir::codec::write::ListedExportLoss::EditDropped(EntityKind::Appearance).note(
         "SLDPRT",
         if baseline.is_none() {
             "keeps the retained SWObjects materials and writes no material edit; with no source \

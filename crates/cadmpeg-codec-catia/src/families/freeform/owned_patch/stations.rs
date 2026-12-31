@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge endpoint stations bound by vertex incidence records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 
 use crate::families::consolidated::records::class25::{self, Class25SourceRelation};
-use crate::families::parameter_map::{interpolated_image, site_image, AffineMap};
+use crate::families::parameter_map::{
+    constant_shift, interpolated_image, is_identity_map, site_image, AffineMap,
+};
 use crate::layout::consolidated_vertex_wide_roster as wide_roster;
 use crate::nurbs::LaneRefusals;
 use crate::wire::bytes::{
@@ -17,7 +21,6 @@ use crate::wire::records::{
 use super::payload;
 
 const STATION_TOLERANCE: f64 = 1.0e-9;
-const SAMPLED_IDENTITY_ROUNDOFF: f64 = 4.0 * f64::EPSILON;
 
 #[derive(Clone, Copy)]
 pub(super) struct Domain<'a> {
@@ -193,7 +196,7 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
                 if first == curve {
                     return Some((t, true));
                 }
-                if let Some(t) = map_parameter(&mapping.source, 0, t) {
+                if let Some(t) = map_parameter(&mapping.source, fit_tolerance(&mapping), 0, t) {
                     return Some((t, true));
                 }
             }
@@ -232,7 +235,7 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
         if t < limits[0] - STATION_TOLERANCE || t > limits[1] + STATION_TOLERANCE {
             return None;
         }
-        map_parameter(&mapping.source, axis, t).map(|t| (t, false))
+        map_parameter(&mapping.source, fit_tolerance(&mapping), axis, t).map(|t| (t, false))
     }
 
     pub(super) fn sampled_line_station(
@@ -256,12 +259,25 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
         let Class25SourceRelation::Sampled { samples, .. } = &mapping.source else {
             return None;
         };
-        let parameter = interpolated_image(samples.pairs(), t)?;
-        refusal.push_sampled_endpoint_station_inferred(
-            format_args!("allocation {incidence}"),
-            format_args!("allocation {map}"),
-            parameter,
-        );
+        let (first, last) = (samples.pairs().next()?, samples.pairs().last()?);
+        if !(first[0].min(last[0])..=first[0].max(last[0])).contains(&t) {
+            return None;
+        }
+        let parameter = if is_identity_map(samples.pairs()) {
+            t
+        } else if let Some(shift) =
+            fit_tolerance(&mapping).and_then(|tol| constant_shift(samples.pairs(), tol))
+        {
+            t + shift
+        } else {
+            let parameter = interpolated_image(samples.pairs(), t)?;
+            refusal.push_sampled_endpoint_station_inferred(
+                format_args!("allocation {incidence}"),
+                format_args!("allocation {map}"),
+                parameter,
+            );
+            parameter
+        };
         Some(parameter)
     }
 
@@ -376,7 +392,19 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
     }
 }
 
-fn map_parameter(relation: &Class25SourceRelation, axis: usize, t: f64) -> Option<f64> {
+fn fit_tolerance(mapping: &class25::Class25ParameterMap) -> Option<f64> {
+    match mapping.accuracy {
+        class25::Class25Accuracy::Fitted { fit_tolerance, .. } => Some(fit_tolerance.get()),
+        class25::Class25Accuracy::Elided { .. } => None,
+    }
+}
+
+fn map_parameter(
+    relation: &Class25SourceRelation,
+    fit_tolerance: Option<f64>,
+    axis: usize,
+    t: f64,
+) -> Option<f64> {
     match relation {
         &Class25SourceRelation::Affine { scale, offset, .. } => {
             let map = AffineMap { scale, offset };
@@ -387,15 +415,19 @@ fn map_parameter(relation: &Class25SourceRelation, axis: usize, t: f64) -> Optio
             })
         }
         Class25SourceRelation::Sampled { samples, .. } => {
-            let pairs = samples.pairs().map(|pair| [pair[axis], pair[1 - axis]]);
-            site_image(pairs, t).or_else(|| {
-                samples
-                    .pairs()
-                    .all(|[a, b]| {
-                        let roundoff = SAMPLED_IDENTITY_ROUNDOFF * a.abs().max(b.abs());
-                        (a - b).abs() <= STATION_TOLERANCE.max(roundoff)
-                    })
-                    .then_some(t)
+            let other_axis = 1_usize.checked_sub(axis)?;
+            let pairs = samples.pairs().map(|pair| [pair[axis], pair[other_axis]]);
+            if let Some(image) = site_image(pairs.clone(), t) {
+                return Some(image);
+            }
+            let (first, last) = (pairs.clone().next()?, pairs.clone().last()?);
+            if !(first[0].min(last[0])..=first[0].max(last[0])).contains(&t) {
+                return None;
+            }
+            is_identity_map(pairs.clone()).then_some(t).or_else(|| {
+                fit_tolerance
+                    .and_then(|tol| constant_shift(pairs, tol))
+                    .map(|shift| t + shift)
             })
         }
         Class25SourceRelation::Absent => None,
@@ -417,8 +449,8 @@ pub(super) fn spline_first_arc(bytes: &[u8], knots: &[f64]) -> Option<usize> {
     for _ in 0..3 {
         compact_int(bytes, &mut at)?;
     }
-    Some(match bytes.get(at..at + 2)? {
-        [0x08, code] if code % 4 == 3 => usize::from(code / 4) + 2,
+    Some(match bytes.get(at..at.checked_add(2)?)? {
+        [0x08, code] if code % 4 == 3 => usize::from(code / 4).checked_add(2)?,
         _ => 1,
     })
 }
@@ -446,19 +478,22 @@ fn arc_parameter(
     first_arc: usize,
     extrapolation_sites: usize,
 ) -> Option<f64> {
-    let arc = usize::from(code.checked_sub(1)? / 4)
-        .checked_add(extrapolation_sites)?
-        .checked_sub(first_arc)?;
+    let shifted = i64::from(code.checked_sub(1)? / 4)
+        .checked_add(1)?
+        .checked_add(i64::try_from(extrapolation_sites).ok()?)?
+        .checked_sub(i64::try_from(first_arc).ok()?)?;
+    let arc = crate::families::knot_lane::arc_start(0, u32::try_from(shifted).ok()?)?;
     parameter_on_arc(t, knots, arc)
 }
 
 fn parameter_on_arc(t: f64, knots: &[f64], arc: usize) -> Option<f64> {
-    let a = *knots.get(arc)?;
-    let b = *knots.get(arc + 1)?;
-    if !t.is_finite() || t < -STATION_TOLERANCE || t > (b - a) + STATION_TOLERANCE {
-        return None;
-    }
-    Some(a + t.clamp(0.0, b - a))
+    crate::families::knot_lane::arc_local(
+        *knots.get(arc)?,
+        *knots.get(arc.checked_add(1)?)?,
+        t,
+        STATION_TOLERANCE,
+        true,
+    )
 }
 
 fn incidence_parameter(
@@ -473,7 +508,7 @@ fn incidence_parameter(
     resolve: &impl Fn(usize, AllocationReference) -> Option<usize>,
     refusal: &mut LaneRefusals,
 ) -> Option<(f64, bool)> {
-    let count = match bytes.first()? {
+    let count: usize = match bytes.first()? {
         0x82 => 2,
         0x83 => 3,
         0x84 => 4,
@@ -492,7 +527,9 @@ fn incidence_parameter(
     let tail = bytes.get(at..)?;
     let scalar = |at: usize, tagged: bool| {
         let t = View::f64_le_at(tail, at)?;
-        let tag = tagged.then(|| tail.get(at + 8..)).flatten();
+        let tag = tagged
+            .then(|| at.checked_add(8).and_then(|start| tail.get(start..)))
+            .flatten();
         match (knots, tag) {
             (Some((knots, first_arc, extrapolation_sites)), Some([1, ..]))
                 if extrapolation_sites >= first_arc =>
@@ -516,9 +553,10 @@ fn incidence_parameter(
     let valid = |t: f64| {
         t.is_finite() && (line || (t >= min - STATION_TOLERANCE && t <= max + STATION_TOLERANCE))
     };
-    if tail.len() == 12 * count {
-        let local = View::f64_le_at(tail, 12 * lane)?;
-        let arc = usize::try_from(View::u32_le_at(tail, 12 * lane + 8)?).ok()?;
+    if Some(tail.len()) == count.checked_mul(12) {
+        let base = lane.checked_mul(12)?;
+        let local = View::f64_le_at(tail, base)?;
+        let arc = usize::try_from(View::u32_le_at(tail, base.checked_add(8)?)?).ok()?;
         let t = if let Some((knots, first_arc, extrapolation_sites)) = knots {
             let span = arc
                 .checked_add(extrapolation_sites)?
@@ -541,9 +579,9 @@ fn incidence_parameter(
             if lane == 0 {
                 return None;
             }
-            [3u8, (code >> 2) & 3, code & 3]
+            [3_u8, code.checked_shr(2)? & 3, code & 3]
         } else {
-            [(code >> 4) & 3, (code >> 2) & 3, code & 3]
+            [code.checked_shr(4)? & 3, code.checked_shr(2)? & 3, code & 3]
         };
         let active_start = usize::from(elided_lane0);
         if flags[active_start..].contains(&3) {
@@ -580,7 +618,7 @@ fn incidence_parameter(
                     17 => match flag {
                         1 => Some(hi),
                         2 => Some(lo),
-                        0 => scalar(1 + 8 * slot, false),
+                        0 => scalar(slot.checked_mul(8)?.checked_add(1)?, false),
                         _ => None,
                     },
                     18 if tail[9] % 4 == 1 && (elided_lane0 || tail[17] % 4 != 1) => match flag {
@@ -598,7 +636,7 @@ fn incidence_parameter(
                     19 if tail[9] % 4 == 1 && tail[18] % 4 == 1 => match flag {
                         1 => Some(hi),
                         2 => Some(lo),
-                        0 => scalar(1 + 9 * slot, true),
+                        0 => scalar(slot.checked_mul(9)?.checked_add(1)?, true),
                         _ => None,
                     },
                     19 if tail[9] == 0x04 => match flag {
@@ -621,21 +659,23 @@ fn incidence_parameter(
         (2, 1, [0x80, ..]) if tail.len() == 10 && tail[9] % 4 == 1 => scalar(1, true)?,
         (2, 1, [0x80, ..]) if tail.len() == 11 && tail[9] == 0x04 => scalar(1, true)?,
         (2, _, [0, ..]) if tail.len() == 19 && tail[9] % 4 == 1 && tail[18] % 4 == 1 => {
-            scalar(1 + 9 * lane, true)?
+            scalar(lane.checked_mul(9)?.checked_add(1)?, true)?
         }
-        (2, _, [0, ..]) if tail.len() == 18 && tail[9] % 4 == 1 => scalar(1 + 9 * lane, lane == 0)?,
+        (2, _, [0, ..]) if tail.len() == 18 && tail[9] % 4 == 1 => {
+            scalar(lane.checked_mul(9)?.checked_add(1)?, lane == 0)?
+        }
         (4, 2 | 3, [0x80, ..])
             if tail.len() == 28 && tail[9] % 4 == 1 && tail[18] % 4 == 1 && tail[19] == 0 =>
         {
             scalar(if lane == 2 { 10 } else { 20 }, lane == 2)?
         }
         (4, 2 | 3, [0x80, ..]) if tail.len() == 27 && tail[9] % 4 == 1 && tail[18] == 0 => {
-            scalar(1 + 9 * (lane - 1), false)?
+            scalar(lane.checked_sub(1)?.checked_mul(9)?.checked_add(1)?, false)?
         }
         (3, _, [0, ..])
             if tail.len() == 28 && [9, 18, 27].into_iter().all(|i| tail[i] % 4 == 1) =>
         {
-            scalar(1 + 9 * lane, true)?
+            scalar(lane.checked_mul(9)?.checked_add(1)?, true)?
         }
         (3, _, [0, ..]) if tail.len() == 27 && tail[9] % 4 == 1 && tail[26] % 4 == 1 => {
             scalar([1, 10, 18][lane], lane != 1)?
@@ -669,7 +709,17 @@ fn incidence_parameter(
         return None;
     }
     if let Some(first_tag) = inferred {
-        refusal.push_endpoint_station_reading_inferred(record, curve, t, first_tag);
+        let reading = if first_tag {
+            "first-scalar tag"
+        } else {
+            "final-scalar tag"
+        };
+        refusal.push_note(
+            crate::loss::CatiaLossCode::TopologyEndpointStationReadingInferred,
+            format!(
+                "For incidence allocation {record} and curve allocation {curve}, chose the {reading} reading of an ambiguous three-lane endpoint station; native parameter {t}."
+            ),
+        );
     }
     let arc_station = count == 2
         && knots.is_some()

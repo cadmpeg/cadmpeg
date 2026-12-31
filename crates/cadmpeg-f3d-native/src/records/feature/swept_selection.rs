@@ -32,20 +32,25 @@ pub struct DesignSweptSelection {
         deserialize_with = "deserialize_axis"
     )]
     pub axis: Option<AxisValue>,
-    /// What the direction of `axis` is assumed from, where the profile shows
-    /// no side of the axis.
+    /// What `axis` is assumed from where its selection resolves to no line, or
+    /// what its direction is assumed from where the profile shows no side of it.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_axis_sense"
     )]
     pub axis_sense: Option<DesignAxisSense>,
+    /// Whether `axis` is the line that the axis selection stores beside its
+    /// identity and that the identified entity, if any, does not state.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub axis_stored: bool,
     /// Whether the history shows the profile under an assumption.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inferred: bool,
 }
 
-/// What the assumed direction of the axis of a partial revolution follows.
+/// What the assumed axis of a full turn, or the assumed direction of the axis
+/// of a partial one, follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DesignAxisSense {
@@ -56,6 +61,8 @@ pub enum DesignAxisSense {
     SketchCurves,
     /// The direction of the selected line.
     SelectedLine,
+    /// The new body of a full turn.
+    NewBody,
 }
 
 /// The part of a sketch that a profile selects.

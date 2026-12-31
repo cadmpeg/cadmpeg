@@ -3,7 +3,8 @@
 
 use cadmpeg_core::scan::{DesignScan, ScanBudget, StopReason};
 use cadmpeg_ir::codec::write::{CadirEncoder, Encoder};
-use cadmpeg_ir::codec::{Codec, FormatId};
+use cadmpeg_ir::codec::Codec;
+use cadmpeg_ir::ids::FormatId;
 
 use crate::Format;
 
@@ -33,6 +34,17 @@ pub enum ForcedInput {
     Cadir,
 }
 
+impl ForcedInput {
+    /// Registered name of this input selection (`cadir` or a codec id).
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Codec(codec) => codec.id().as_str(),
+            Self::Cadir => "cadir",
+        }
+    }
+}
+
 impl PartialEq for ForcedInput {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -55,7 +67,9 @@ pub struct NativeDescriptor {
 }
 
 impl NativeDescriptor {
-    pub(crate) const fn id(&self) -> FormatId {
+    /// Format identifier of this codec descriptor.
+    #[must_use]
+    pub const fn id(&self) -> FormatId {
         self.id
     }
 
@@ -107,6 +121,7 @@ pub(crate) struct OutputDescriptor {
     pub(crate) extensions: &'static [&'static str],
     pub(crate) extension_dialects:
         &'static [(&'static str, cadmpeg_core::dialect::StaticDialectId)],
+    pub(crate) binary_dialects: &'static [cadmpeg_core::dialect::StaticDialectId],
     pub(crate) physics: OutputPhysics,
     pub(crate) encoder: EncoderConstructor,
 }
@@ -173,14 +188,16 @@ macro_rules! writable {
             $output_exts,
             $physics,
             $encoder,
+            &[],
             &[]
         );
     };
-    ($name:ident, $output:ident, $id:expr, $input_exts:expr, $decoder:expr, $output_exts:expr, $physics:expr, $encoder:expr, $extension_dialects:expr) => {
+    ($name:ident, $output:ident, $id:expr, $input_exts:expr, $decoder:expr, $output_exts:expr, $physics:expr, $encoder:expr, $extension_dialects:expr, $binary_dialects:expr) => {
         pub(super) static $output: $crate::descriptors::OutputDescriptor =
             $crate::descriptors::OutputDescriptor {
                 extensions: $output_exts,
                 extension_dialects: $extension_dialects,
+                binary_dialects: $binary_dialects,
                 physics: $physics,
                 encoder: $encoder,
             };
@@ -234,6 +251,12 @@ writable!(
     ))
 );
 #[cfg(feature = "usd")]
+const USD_USDZ: cadmpeg_core::dialect::StaticDialectId =
+    cadmpeg_core::dialect::StaticDialectId::new("usd:usdz").unwrap();
+#[cfg(feature = "usd")]
+const USD_USDC: cadmpeg_core::dialect::StaticDialectId =
+    cadmpeg_core::dialect::StaticDialectId::new("usd:usdc-0.8.0").unwrap();
+#[cfg(feature = "usd")]
 writable!(
     USD,
     USD_OUTPUT,
@@ -243,57 +266,14 @@ writable!(
     &["usda", "usd", "usdz", "usdc"],
     OutputPhysics::Text,
     || Box::new(cadmpeg_codec_usd::UsdCodec),
-    &[
-        (
-            "usdz",
-            cadmpeg_core::dialect::StaticDialectId::new("usd:usdz").unwrap()
-        ),
-        (
-            "usdc",
-            cadmpeg_core::dialect::StaticDialectId::new("usd:usdc-0.8.0").unwrap()
-        )
-    ]
+    &[("usdz", USD_USDZ), ("usdc", USD_USDC)],
+    &[USD_USDZ, USD_USDC]
 );
 #[cfg(all(feature = "solidcraft", feature = "step"))]
 fn export_solidcraft_step(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> Result<Vec<u8>, cadmpeg_core::CodecError> {
-    use cadmpeg_core::CodecError;
-    use cadmpeg_ir::codec::write::EncodeInput;
-    use cadmpeg_ir::report::{
-        loss::{LossCategory, LossTaxonomy},
-        Severity,
-    };
-    let plan = cadmpeg_codec_step::StepCodec::default()
-        .plan(EncodeInput::new(ir, None))
-        .map_err(|error| CodecError::NotImplemented(format!("STEP export failed: {error}")))?;
-    for loss in &plan.report().losses {
-        if loss.severity >= Severity::Error
-            || (loss.severity >= Severity::Warning
-                && (matches!(
-                    loss.code.category(),
-                    LossCategory::Geometry | LossCategory::Topology
-                ) || matches!(
-                    loss.code.taxonomy(),
-                    LossTaxonomy::GeometryNotTransferred
-                        | LossTaxonomy::TopologyNotTransferred
-                        | LossTaxonomy::MissingGeometryStream
-                        | LossTaxonomy::SourceTopologyInvalid
-                        | LossTaxonomy::NoExportableSolids
-                        | LossTaxonomy::HiddenBodyOmitted
-                        | LossTaxonomy::BodyTransformNotApplied
-                )))
-        {
-            return Err(CodecError::NotImplemented(format!(
-                "STEP export loss: {}",
-                loss.message
-            )));
-        }
-    }
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes)
-        .map_err(|error| CodecError::NotImplemented(format!("STEP export failed: {error}")))?;
-    Ok(bytes)
+    cadmpeg_codec_solidcraft::export_step_with(&cadmpeg_codec_step::StepCodec::default(), ir)
 }
 
 #[cfg(feature = "solidcraft")]
@@ -326,6 +306,7 @@ pub(crate) use formats::FORMAT_DESCRIPTORS;
 static CADIR_OUTPUT: OutputDescriptor = OutputDescriptor {
     extensions: &["cadir", "json"],
     extension_dialects: &[],
+    binary_dialects: &[],
     physics: OutputPhysics::Text,
     encoder: || Box::new(CadirEncoder),
 };
@@ -359,6 +340,12 @@ impl Format {
             Self::Xt => (&formats::XT, &formats::XT_OUTPUT),
             #[cfg(feature = "brep")]
             Self::Brep => (&BREP, &BREP_OUTPUT),
+            #[cfg(feature = "qif")]
+            Self::Qif => (&formats::QIF, &formats::QIF_OUTPUT),
+            #[cfg(feature = "mjcf")]
+            Self::Mjcf => (&formats::MJCF, &formats::MJCF_OUTPUT),
+            #[cfg(feature = "urdf")]
+            Self::Urdf => (&formats::URDF, &formats::URDF_OUTPUT),
             #[cfg(feature = "stl")]
             Self::Stl => (&formats::STL, &formats::STL_OUTPUT),
             #[cfg(feature = "obj")]
@@ -411,7 +398,8 @@ mod tests {
     #[cfg(all(feature = "solidcraft", feature = "step"))]
     #[test]
     fn solidcraft_step_export_allows_a_construction_only_coedge_curve() {
-        use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
+        use cadmpeg_ir::scalar::ParameterInterval;
+        use cadmpeg_ir::topology::CoedgeUseCurve;
 
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let mut local = ir.geometry.curves[0].clone();

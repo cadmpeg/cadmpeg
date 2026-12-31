@@ -7,7 +7,8 @@ use crate::test_support::assembly_fixture::{
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::products::{ExternalDocument, Storage};
+use cadmpeg_ir::products::Storage;
+use cadmpeg_ir::ExternalDocument;
 use std::io::Write;
 
 fn assert_identity(document: &ExternalDocument, key: &str) {

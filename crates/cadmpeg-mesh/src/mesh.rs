@@ -202,7 +202,7 @@ impl Mesh {
             .map(|point| {
                 placement
                     .apply_point(*point)
-                    .map(cadmpeg_ir::units::FinitePoint3::get)
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get)
             })
             .collect::<Option<Vec<_>>>()?;
         let mirrored = placement.orientation().is_some_and(|sign| sign < 0.0);

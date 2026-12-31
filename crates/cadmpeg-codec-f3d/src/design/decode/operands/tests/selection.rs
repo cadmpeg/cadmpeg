@@ -212,20 +212,11 @@ fn sketch_profile_frame_resolves_its_decimal_entity_suffix() {
 fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
     let group = DesignConstructionOperandGroup::try_from(
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
-            id: "f3d:Design/BulkStream.dat:operand-group#90".into(),
-            scope_record_index: 80,
-            scope_reference_ordinal: 0,
-            record_index: 90,
             byte_offset: 900,
             class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "269".to_owned(),
             )
             .unwrap(),
-            members: vec![cadmpeg_f3d_native::records::identity::Located {
-                value: 100,
-                offset: 926,
-            }],
-            lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
                 DesignConstructionOperandGroupFrameDraft {
                     trailing_records: vec![cadmpeg_f3d_native::records::identity::Located {
@@ -236,14 +227,22 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
                 },
             )
             .unwrap(),
-            operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
             role_offset: 953,
-
             paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "265".to_owned(),
             )
             .unwrap(),
             paired_byte_offset: 1024,
+            ..crate::design::test_support::operand_group_draft(
+                "f3d:Design/BulkStream.dat:operand-group#90".into(),
+                80,
+                90,
+                vec![cadmpeg_f3d_native::records::identity::Located {
+                    value: 100,
+                    offset: 926,
+                }],
+                DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
+            )
         },
     )
     .unwrap();
@@ -473,6 +472,18 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
         marked_operand.next_byte_offset(),
         u64_from_index(marked_next_at)
     );
+
+    let mut followed_by_another_record = marked_curve_identity[..marked_next_at].to_vec();
+    indexed_header(&mut followed_by_another_record, *b"268", 114);
+    let followed =
+        parse_entity_selection_operand(&followed_by_another_record, &group, 0, &marked_record)
+            .expect("marked identity with an independent successor");
+    assert_eq!(followed.next_record_index(), 114);
+    assert_eq!(followed.secondary(), marked_operand.secondary());
+    let wire = json::to_vec(&followed).unwrap();
+    let restored: cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand =
+        json::from_slice(&wire).unwrap();
+    assert_eq!(restored, followed);
 
     let mut invalid_marked = marked_curve_identity.clone();
     invalid_marked[identity_at + 20] = 0;

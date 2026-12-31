@@ -13,14 +13,6 @@ SPLMSSTR and UG_PART fields are little-endian. Each record states its own
 endianness.
 """
 
-[[type]]
-name = "u48"
-bytes = 6
-endianness = "little"
-note = "48-bit unsigned little-endian offset word used by the SPLMSSTR header."
-section = "2"
-anchor = "0x11..0x16 FOOTER offset, 48-bit LE"
-
 [[record]]
 name = "studio_post_branch_prefix"
 parsed_by = "crates/cadmpeg-codec-nx/src/om/studio_references.rs"
@@ -121,32 +113,18 @@ source = "spec"
 anchor = "0x08 version tag, constant 0x06"
 
 [[record.field]]
-name = "file_tag"
+name = "part_offset"
 offset = 9
-type = "u24"
+type = "u64"
 source = "spec"
-anchor = "0x09..0x0b file-specific uint24 LE (correlates with file complexity, not footer offset)"
-
-[[record.field]]
-name = "zero_word"
-offset = 12
-type = "u32"
-source = "spec"
-anchor = "0x0c..0x0f constant 0x00000000"
-
-[[record.field]]
-name = "zero_byte"
-offset = 16
-type = "u8"
-source = "spec"
-anchor = "0x10 constant 0x00"
+anchor = "0x09..0x10 part offset:u64 LE (the first byte of the `/Root/UG_PART/UG_PART` content)"
 
 [[record.field]]
 name = "footer_offset"
 offset = 17
-type = "u48"
+type = "u64"
 source = "spec"
-anchor = "0x11..0x16 FOOTER offset, 48-bit LE (points into the FOOTER region near EOF)"
+anchor = "0x11..0x18 FOOTER offset:u64 LE (points into the FOOTER region near EOF)"
 
 [[record.field]]
 name = "header_marker"
@@ -155,12 +133,6 @@ type = "bytes[6]"
 source = "spec"
 anchor = "0x19..0x1e ASCII \"HEADER\""
 value = "HEADER"
-
-[[record.gap]]
-offset = 23
-size = 2
-note = "Bytes 0x17..0x18. The spec's byte map skips from `0x11..0x16` to `0x19..0x1e` and states nothing for these two bytes; the parser does not read them either."
-
 
 [[record]]
 name = "directory_entry"
@@ -748,7 +720,7 @@ section = "9.1"
 anchor = "A handle-set record at `record_offset` begins `01 00 00 00`, then `n:u16 BE`, `01`, four `u32 LE` ID slots, `01`, `count:u8`"
 size = 25
 endianness = "little"
-note = "Fixed prefix only. `count - 1` occurrences of `e0 + handle:u32 BE` follow at +25, then a closing byte equal to `count`. Note the mixed lane: `n` is big-endian while the four ID slots are little-endian."
+note = "Fixed prefix only. `count - 1` occurrences of `e0 + handle:u32 BE` follow at +25, then a closing byte equal to `count`. `count` is the one-byte form of an object-id token; its two-byte form at +24 moves the handles by one byte and stands again behind them. Note the mixed lane: `n` is big-endian while the four ID slots are little-endian."
 
 [[record.field]]
 name = "lead"
@@ -799,7 +771,7 @@ note = "Offset derived by laying the stated ordered field list out from the reco
 
 [[record.code]]
 path = "crates/cadmpeg-codec-nx/src/container/extref_handles.rs"
-contains = "extrefstream_handle_set_record::LEN + self.0.len() * 5 + 1"
+contains = ".and_then(|bytes| bytes.checked_add(extrefstream_handle_set_record::LEN))"
 note = "The parser derives the same prefix, with the closing byte at +25 + 5 * handle_token_count."
 
 # --- Not tabulated ---------------------------------------------------------

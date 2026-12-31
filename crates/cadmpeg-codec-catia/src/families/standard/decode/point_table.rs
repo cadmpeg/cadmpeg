@@ -5,6 +5,8 @@
 //! A position is one distinct coordinate of the counted vertex table. Several
 //! stored vertices can share one position.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::convert::f32_from_f64;
@@ -12,11 +14,12 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::edge_geometry::STANDARD_SURFACE_POINT_TOLERANCE;
 use crate::families::standard::fbb;
 use crate::families::standard::topology::EdgeRow;
+use crate::mesh_boundary::boundary_cycles;
 use crate::visualization_table::VisualizationTable;
 
 pub(super) const RELAXED_POSITION_TOLERANCE: f64 = 1.5e-2;
@@ -38,7 +41,7 @@ impl SpineRows {
         };
         Ok((|| {
             let tables = fbb::parse_edge_tables(spine, run.after_faces())?;
-            let vertex_points = fbb::parse_vertex_table(spine, tables.vertex_table)?;
+            let vertex_points = tables.vertices(spine)?;
             let trims = fbb::parse_trim_chain(
                 spine,
                 run.face_start(),
@@ -54,7 +57,7 @@ impl SpineRows {
                 .collect::<Option<Vec<_>>>()?;
             let cycles = trims
                 .iter()
-                .map(|trim| fbb::boundary_cycles(trim.packet.triangles()).unwrap_or_default())
+                .map(|trim| boundary_cycles(trim.packet.triangles()).unwrap_or_default())
                 .collect();
             let empty_trims = trims
                 .iter()
@@ -165,7 +168,7 @@ impl<'a> BoundTable<'a> {
             position_by_entry,
             ends,
             relaxed_positions: relaxed.len(),
-            unselected_positions: positions.vertices.len() - selected.len(),
+            unselected_positions: positions.vertices.len().checked_sub(selected.len())?,
         })
     }
 
@@ -205,9 +208,19 @@ impl<'a> BoundTable<'a> {
             .zip(next)
             .map(|(&(first, start), &(last, end))| {
                 let (between, wrapped) = if last > first {
-                    (&cycle[first + 1..last], &cycle[..0])
+                    let between = cycle
+                        .get(..last)
+                        .and_then(|prefix| prefix.get(first..))
+                        .and_then(|slice| slice.get(1..))
+                        .unwrap_or(&[]);
+                    (between, &cycle[..0])
                 } else {
-                    (&cycle[first + 1..], &cycle[..last])
+                    let between = cycle
+                        .get(first..)
+                        .and_then(|slice| slice.get(1..))
+                        .unwrap_or(&[]);
+                    let wrapped = cycle.get(..last).unwrap_or(&[]);
+                    (between, wrapped)
                 };
                 TrimRun {
                     ends: [start, end],

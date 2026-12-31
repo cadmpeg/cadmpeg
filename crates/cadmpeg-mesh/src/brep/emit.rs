@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CADIR entity construction.
 
-use cadmpeg_ir::document::Topology;
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface, SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::{
-    derive_reference_direction, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
-    Surface, SurfaceGeometry,
+    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, IdentityNamespace, LoopId, PointId,
@@ -16,12 +17,12 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::array::{add, norm, scale, sub};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::reference::derive_reference_direction;
+use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::edges::EdgeCurve;
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
@@ -312,9 +313,13 @@ fn emit_inner(
         if !run.live {
             continue;
         }
-        live_run_count += 1;
+        live_run_count = live_run_count
+            .checked_add(1)
+            .ok_or(MeshBrepError::Internal("live run count overflow"))?;
         if to_usize(run.partner)? >= index {
-            edge_count_est += 1;
+            edge_count_est = edge_count_est
+                .checked_add(1)
+                .ok_or(MeshBrepError::Internal("edge count overflow"))?;
         }
         *used.slot_mut(to_usize(run.start)?)? = true;
         *used.slot_mut(to_usize(run.end)?)? = true;
@@ -439,7 +444,9 @@ fn emit_inner(
             continue;
         }
         face_regions.push(region_index);
-        loop_total += region_rings.len();
+        loop_total = loop_total
+            .checked_add(region_rings.len())
+            .ok_or(MeshBrepError::Internal("loop count overflow"))?;
     }
     geometry.surfaces.reserve(face_regions.len());
     geometry.faces.reserve(face_regions.len());
@@ -492,7 +499,9 @@ fn emit_inner(
         let mut loop_ids = Vec::with_capacity(region_rings.len());
         for ring in region_rings {
             let loop_id = LoopId::compose(&names.loops, key(loop_count));
-            loop_count += 1;
+            loop_count = loop_count
+                .checked_add(1)
+                .ok_or(MeshBrepError::Internal("loop index overflow"))?;
             let mut ring_coedge_ids = Vec::with_capacity(ring.len());
             for &run_u32 in ring {
                 let run_index = to_usize(run_u32)?;

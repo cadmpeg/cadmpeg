@@ -2,7 +2,8 @@
 //! The give-up of a record: the part it leaves, the records it drops, and
 //! the records it states in a partial form.
 
-use super::{release_lost, Arena, References};
+use super::{release_lost, References};
+use crate::arenas::Arena;
 use crate::design::feature::FeatureOperation;
 use crate::document::CadIr;
 use crate::ids::{FaceId, Identity};
@@ -47,6 +48,7 @@ fn a_stored_feature_whose_option_names_a_lost_record_states_its_operation_unread
         lost.definition.operation = FeatureOperation::Native {
             kind: crate::codec_name!("cadir:unread"),
             marker: None,
+            geometry: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         };
@@ -187,7 +189,7 @@ fn a_given_up_carrier_keeps_its_construction_and_the_place_of_a_fitted_cache() {
         assert_eq!(outcome.marked, BTreeSet::from([owner.to_string()]));
         assert!(outcome.dropped.is_empty(), "{outcome:?}");
         assert_eq!(
-            super::records(&ir.geometry.curves, owner.as_str())[0].geometry,
+            crate::arenas::records(&ir.geometry.curves, owner.as_str())[0].geometry,
             CurveGeometry::Procedural {
                 construction: spine.id.clone(),
                 cache: fit.map(|_| SolvedCurveGeometry::Unknown { record: None }),

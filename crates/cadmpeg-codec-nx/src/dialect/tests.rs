@@ -52,6 +52,7 @@ fn extracted_parasolid_schema_emits_a_kernel_layer() {
     let scan = crate::scan::Scan {
         container: { crate::container::scan_bytes(bytes.clone()) }.unwrap(),
         streams: extract_streams(&bytes),
+        losses: Vec::new(),
     };
     let (layers, losses) = classify_layers(&scan).into_report_parts();
     let kernel = layers
@@ -84,6 +85,7 @@ fn a_named_sldprt_parasolid_schema_remains_unverified_under_nx() {
     let scan = crate::scan::Scan {
         container: { crate::container::scan_bytes(bytes) }.unwrap(),
         streams,
+        losses: Vec::new(),
     };
     let (layers, losses) = classify_layers(&scan).into_report_parts();
     let kernel = layers
@@ -107,6 +109,7 @@ fn duplicate_kernel_identity_is_omitted_with_a_typed_loss() {
     let scan = crate::scan::Scan {
         container: { crate::container::scan_bytes(bytes) }.unwrap(),
         streams,
+        losses: Vec::new(),
     };
 
     let summary = crate::inspect::summarize(&scan).expect("test container summary");

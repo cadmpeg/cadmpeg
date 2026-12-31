@@ -19,7 +19,7 @@ const TETRAHEDRON_FACES: [[usize; 2]; 6] = [[0, 1], [0, 2], [0, 3], [1, 3], [1, 
 fn read(main: &[u8], offset: f32) -> Option<StoredBoundaries> {
     let tables = VisualizationTables::read(&tetrahedron_point_table(offset));
     crate::test_support::with_service_context(|ctx| {
-        StoredBoundaries::read(ctx, &tables, main, &TETRAHEDRON_FACES)
+        StoredBoundaries::read(ctx, &tables, main, &TETRAHEDRON_FACES, &[])
     })
     .expect("bounded boundary read")
 }

@@ -339,7 +339,7 @@ fn dissected_sketch_alias_inherits_an_omitted_class_without_solved_geometry() {
         node("synthetic:test:id#owner", "Sketch1", "owner-native"),
         node("synthetic:test:id#alias", "Sketch1<3>", "alias-native"),
     ];
-    bind_unique_sketch_feature(&mut nodes, &[], std::slice::from_ref(&history));
+    bind_unique_sketch_feature(&mut nodes, &[], std::slice::from_ref(&history), |_| None);
     assert!(matches!(nodes[0].role, Role::Sketch(None)));
     assert_eq!(nodes[1].references, [nodes[0].id.clone()]);
     crate::resolved_features::component_paths::project_dissected_sketches(&mut nodes, &[history]);
@@ -469,6 +469,47 @@ fn configuration_sketch_state_reuses_scoped_spatial_sketch() {
 }
 
 #[test]
+fn a_length_is_kept_where_its_parameter_is_still_a_bare_number() {
+    use crate::design_read::parameters::{Parameter, ParameterValue};
+    use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
+
+    let bare = [
+        (
+            "metres",
+            ParameterValue::Real(cadmpeg_ir::scalar::FiniteReal::new(0.0115).unwrap()),
+            11.5,
+        ),
+        ("inches", ParameterValue::Integer(8), 203.2),
+    ];
+    let mut read = crate::design_read::DesignRead::default();
+    let configuration = mint::<ConfigurationId>("test:model:configuration#default");
+    let mut stated = BTreeMap::new();
+    for (name, value, length) in bare {
+        let id = mint::<ParameterId>(&format!("test:model:parameter#{name}"));
+        read.parameters.push(Parameter {
+            id: id.clone(),
+            owner: Some(mint::<FeatureId>("test:model:feature#extrude")),
+            ordinal: 0,
+            name: name.into(),
+            expression: name.into(),
+            display: None,
+            value: Some(value),
+            dependencies: Vec::new(),
+            properties: BTreeMap::new(),
+            pmi: None,
+            native_ref: None,
+        });
+        stated.insert(id, ParameterValue::Length(Length::new(length).unwrap()));
+    }
+    read.values.insert(configuration.clone(), stated.clone());
+
+    let dropped = align_configuration_parameter_kinds(&mut read);
+
+    assert_eq!(dropped.count(), 0);
+    assert_eq!(read.values[&configuration], stated);
+}
+
+#[test]
 fn configuration_numeric_override_inherits_parameter_dimension() {
     use crate::design_read::parameters::{Parameter, ParameterValue};
     use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
@@ -520,7 +561,10 @@ fn configuration_numeric_override_inherits_parameter_dimension() {
         read.values[&configuration][&parameter_id],
         ParameterValue::Length(Length::new(7.0).unwrap())
     );
-    assert!(!read.values[&configuration].contains_key(&count_id));
+    assert_eq!(
+        read.values[&configuration][&count_id],
+        ParameterValue::Length(Length::new(0.007).unwrap())
+    );
 
     read.values.get_mut(&configuration).unwrap().insert(
         count_id.clone(),
@@ -546,7 +590,8 @@ fn configuration_numeric_override_inherits_parameter_dimension() {
         count_id.clone(),
         ParameterValue::Real(cadmpeg_ir::scalar::FiniteReal::new(7.5).unwrap()),
     );
-    align_configuration_parameter_kinds(&mut read);
+    let dropped = align_configuration_parameter_kinds(&mut read);
+    assert_eq!(dropped.count(), 1);
     assert!(!read.values[&configuration].contains_key(&count_id));
     for (real, expected) in [
         (

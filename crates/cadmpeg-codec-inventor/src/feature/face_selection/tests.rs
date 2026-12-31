@@ -189,7 +189,8 @@ fn archive(schema: u32) -> Vec<Record> {
 }
 
 fn run(records: &[Record], schema: u32) -> Option<SelectedFace> {
-    selected(records, &[selector()], schema).remove(&SELECTOR_SOURCE)
+    let by_index = super::super::edge_selection::records_by_index(records);
+    selected(records, &by_index, &[selector()], schema).remove(&SELECTOR_SOURCE)
 }
 
 #[test]
@@ -392,7 +393,7 @@ fn fixture(
         node: Node::feature(&source.identity, source.id(), 0, None).expect("node"),
         operation: Operation::MoveFaces {
             faces: FaceRead::Native(properties[0].id()),
-            direction: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            direction: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             distance: cadmpeg_ir::scalar::Length::new(2.0).expect("length"),
         },
     };
@@ -532,6 +533,7 @@ fn thread(native: String, diameter: Option<f64>) -> Operation {
         designation: None,
         diameter: diameter.and_then(cadmpeg_ir::scalar::PositiveLength::new),
         pitch: None,
+        decimal_comma_assumed: false,
     }
 }
 
@@ -1011,6 +1013,121 @@ fn a_shell_that_joins_a_state_two_face_states_the_assumption() {
             assert!(note
                 .message
                 .contains("1 face-selecting feature(s) select a face"));
+        }
+    }
+}
+
+#[test]
+fn surface_signature_matches_live_and_wrapped_history_plane() {
+    let mut live_records = archive(44);
+    live_records[0] = face_on(1, 3, false);
+    live_records.push(plane(3));
+    let mut wrapped_records = live_records.clone();
+    let last = wrapped_records.len() - 1;
+    wrapped_records[last] = snapshot(&plane(3));
+    let live_index = super::super::edge_selection::records_by_index(&live_records);
+    let wrapped_index = super::super::edge_selection::records_by_index(&wrapped_records);
+    let live = surface_signature(&live_records[0], &live_index);
+    let wrapped = surface_signature(&wrapped_records[0], &wrapped_index);
+    assert_eq!(live, wrapped);
+}
+
+#[test]
+fn shell_with_native_faces_emits_loss() {
+    let ctx = context();
+    let (inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
+    let native = inventory.properties[0].id();
+    retarget(&mut feature, "shell", shell(native));
+    let notes = native_losses(std::slice::from_ref(&feature));
+    assert!(!notes.is_empty());
+}
+
+#[test]
+fn delete_faces_with_native_faces_emits_loss() {
+    let ctx = context();
+    let (inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
+    let native = inventory.properties[0].id();
+    retarget(
+        &mut feature,
+        "delete_face",
+        Operation::DeleteFaces {
+            faces: FaceRead::Native(native),
+        },
+    );
+    let notes = native_losses(std::slice::from_ref(&feature));
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        notes[0].code.local_code(),
+        "feature.delete-face-operands-native"
+    );
+}
+
+#[test]
+fn wrapped_subident_surface_and_face_are_recognized() {
+    let mut live_records = archive(44);
+    live_records[0] = face_on(1, 3, false);
+    live_records.push(plane(3));
+    let live_index = super::super::edge_selection::records_by_index(&live_records);
+    let mut wrapped_surface_tokens = vec![Token::SubIdent("plane-surface".into())];
+    wrapped_surface_tokens.extend(plane(3).tokens.iter().cloned());
+    let wrapped_surface = record(3, "End-of-ASM-History-Section", wrapped_surface_tokens);
+    let mut wrapped_records = live_records.clone();
+    let last = wrapped_records.len() - 1;
+    wrapped_records[last] = wrapped_surface.clone();
+    let wrapped_index = super::super::edge_selection::records_by_index(&wrapped_records);
+    assert!(is_surface(&wrapped_surface, "plane"));
+    assert_eq!(
+        surface_signature(&live_records[0], &live_index),
+        surface_signature(&wrapped_records[0], &wrapped_index)
+    );
+    let wrapped_face = record(
+        1,
+        "End-of-ASM-History-Section",
+        vec![Token::SubIdent("face".into())],
+    );
+    assert!(is_face(&wrapped_face));
+}
+
+#[test]
+fn thread_with_native_or_unresolved_faces_emits_loss() {
+    let ctx = context();
+    let (_, mut feature) = fixture(&ctx, [&[41], &[43]]);
+    let cases = [
+        (FaceRead::Native("native".to_owned()), true),
+        (
+            FaceRead::Historical {
+                faces: Vec::new(),
+                unresolved: vec!["missing".to_owned()],
+                native: "native".to_owned(),
+            },
+            true,
+        ),
+        (
+            FaceRead::Historical {
+                faces: Vec::new(),
+                unresolved: Vec::new(),
+                native: "native".to_owned(),
+            },
+            false,
+        ),
+    ];
+    for (face, expected) in cases {
+        retarget(
+            &mut feature,
+            "thread",
+            Operation::Thread {
+                face,
+                standard: None,
+                designation: None,
+                diameter: None,
+                pitch: None,
+                decimal_comma_assumed: false,
+            },
+        );
+        let notes = native_losses(std::slice::from_ref(&feature));
+        assert_eq!(notes.len(), usize::from(expected));
+        if let Some(note) = notes.first() {
+            assert_eq!(note.code.local_code(), "feature.thread-definition-partial");
         }
     }
 }

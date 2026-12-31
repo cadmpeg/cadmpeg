@@ -25,7 +25,8 @@ The archive version is the decimal value in the header. Version `5` and version
 field is syntactically valid.
 
 V1 uses a flat-chunk grammar and may omit the end marker. V2 and later use the
-table sequence below and require an end-of-file chunk.
+table sequence below and write an end-of-file chunk. The object table does not
+depend on that chunk: an archive cut after its object table keeps its objects.
 
 ## 2. Header
 
@@ -2739,6 +2740,14 @@ one archive index, component registration keeps the original index on the
 first record and assigns a distinct unused index to each later record.
 References to the original index therefore resolve to the first record.
 
+CADIR decision: matching openNURBS (`opennurbs_extensions.cpp:583-660, 1474-1504,
+1854-1955, 2412, 3046`), the first record holding a non-nil UUID owns that
+UUID across objects, history, presentation tables (including groups), and
+layers; later records with the same UUID receive a fallback key and a
+`container.duplicate-record-resolved` diagnostic. Likewise, duplicate layer
+archive indexes preserve their raw indexes and resolve references to the first
+record with a diagnostic naming the assumption.
+
 ### 8.4 Rendering attributes
 
 Layer records and object attributes use different rendering-attributes classes.
@@ -4374,6 +4383,12 @@ rather than `Exactness::Derived`), and the decode report emits
 `topology.brep-fallback` with message
 `Brep 3.3 region topology was not representable; incidence-derived shells used`.
 The native region records remain retained.
+
+CADIR decision: before committing a staged Brep (modern or V1), the decoder
+validates the Brep draft against `DRAFT_CORE`, including edge/vertex and
+pcurve/surface geometric consistency. A failing candidate drops its invalid
+topology and falls back to its independently valid curves, surfaces, and cached
+tessellations with `topology.brep-fallback`.
 
 Face side:
 
@@ -6099,7 +6114,12 @@ minor >= 1: u32 texture space, bool capped
 
 The primitive class wrapper ends before the texture-space and capped fields.
 The mapping reader requires major 1, reads those fields at minor 1 and later,
-and leaves later bytes at the mapping-child boundary.
+and leaves later bytes at the mapping-child boundary. `m_Pxyz` maps model-space
+coordinates (in document length units) to dimensionless primitive coordinates;
+when a document millimetre scale is bound, the reader divides input columns
+`0..3` of all four rows by `millimeters_per_unit` and sets
+`primitive_transform_units` to `"millimeter"`. Without a physical scale binding,
+it keeps the raw matrix and sets `primitive_transform_units` to `"file_units"`.
 
 ### 20.3 Drafting resources and annotations
 
@@ -6379,14 +6399,16 @@ The writer emits packed version 1.1. The reader requires major 1 and skips
 fields after its known prefix at the class-data boundary. The group record has
 no record-end child; its CRC-bearing long-chunk boundary contains the class
 wrapper. Group membership is stored on object attributes as archive group
-indexes, not in the group class data. CADIR links an object to the unique group
-with each listed index. Duplicate group indexes produce no links for that index
-and a `presentation.record-dropped` loss. A missing or nil serialized group ID
+indexes, not in the group class data. CADIR links an object to the first group
+with each listed index, matching openNURBS (`opennurbs_extensions.cpp:1854-1955,
+2412`). Duplicate group indexes emit a `container.duplicate-record-resolved`
+diagnostic naming that assumption. A missing or nil serialized group ID
 is not a source identity; CADIR keys that record by its archive index and leaves
 `source_uuid` unset.
 
-CADIR decision: where several records of one presentation table give the same
-identity key, no record owns that key. Each of these records gets the suffix
+CADIR decision: matching openNURBS (`opennurbs_extensions.cpp:583-660,
+2412`), where several records of one presentation table give the same identity
+key, the first record owns that key. Each later colliding record gets the suffix
 `-source-offset-<offset>-record-<position>`, with the offset in 16 hexadecimal
 digits and the position in the table in 6 decimal digits, and keeps the stored
 key in `source_uuid` and `archive_index`. CADIR records one
@@ -6441,10 +6463,12 @@ point, 9 world spot, 10 ambient, 11 world linear, and 12 world rectangular.
 Location is ignored for directional and ambient lights. Direction is ignored
 for point and ambient lights. Length is used only by linear and rectangular
 lights; width is used only by rectangular lights. Location, length, and width
-use document length units. Direction and attenuation are dimensionless. The
+use document length units. Direction is dimensionless. The
 attenuation factor at distance `d` is
 `1 / (attenuation[0] + d * attenuation[1] + d² * attenuation[2])` for styles
-that use attenuation. Intensity 0 is off, 1 is 100 percent, values above 1
+that use attenuation; when converting lengths to millimetres, `attenuation[1]`
+is divided by `millimeters_per_unit` and `attenuation[2]` by
+`millimeters_per_unit²`. Intensity 0 is off, 1 is 100 percent, values above 1
 are permitted for high-dynamic-range renderers, and watts 0 means that fixture
 power is unused. Shadow intensity 0 disables shadow casting and 1 produces a
 full black shadow.
@@ -6647,7 +6671,7 @@ if minor >= 5:
   UTF-16 English family name
   UTF-16 localized face name
   UTF-16 English face name
-  anonymous packed version 1.0 PANOSE record: 10 × u8
+  anonymous chunk version 1.1 PANOSE record: 10 × u8 (`opennurbs_font.cpp:236-305`)
 if minor >= 6: u8 rich-text quartet member
 ```
 
@@ -7819,8 +7843,13 @@ earth-coordinate-system values are 0 unset, 1 ground level, 2 mean sea level,
 numeric value. The openNURBS unset-zero reset
 (`opennurbs_3dm_settings.cpp:4535-4546`: `minor_version < 2` and
 `writer_version <= 2348834428` resetting all-zero latitude, longitude, and
-elevation to unset) does not apply while the decoder skips those coordinates
-without admitting them into native or neutral data.
+elevation to unset) applies when decoding `TCODE_SETTINGS_ATTRIBUTES` into the
+typed `settings_attributes` native arena. The `render_mesh_settings`,
+`analysis_mesh_settings`, `plugin_references`, and `settings_attributes`
+native arenas transfer the typed records from `TCODE_SETTINGS_RENDERMESHPARAMS` (`0x20008032`),
+`TCODE_SETTINGS_ANALYSISMESHPARAMS` (`0x20008033`), `TCODE_SETTINGS_PLUGINLIST`
+(`0x20008135`), and `TCODE_SETTINGS_ATTRIBUTES` (`0x20008134`); `settings.record-not-typed` is emitted only when
+a record carries untyped fields beyond its documented minor version.
 
 The IO-settings child is:
 

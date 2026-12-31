@@ -11,19 +11,19 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
 use cadmpeg_ir::eval::{
-    bounded_nearest_intervals, curve_tangent_solved, finite_or_refusal,
-    interval_distance_to_parameter, nearest_boundary_witness, nurbs_curve_parameter_domain,
-    nurbs_curve_speed_bound_about, nurbs_curve_witness_near_point, BoundaryWitness,
-    MAX_NURBS_SEARCH_INTERVALS,
+    bounded_nearest_intervals, curve_derivative, finite_or_refusal, interval_distance_to_parameter,
+    nearest_boundary_witness, nurbs_curve_speed_bound_about, nurbs_curve_witness_near_point,
+    prune_interval_margin, should_prune_with_margin, BoundaryWitness, MAX_NURBS_SEARCH_INTERVALS,
 };
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
-use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
 
-use crate::canonical::column::{curve_knot_span, CurveSpanPower};
+use crate::canonical::column::{cubic_degree, curve_knot_span, knots_domain, CurveSpanPower};
 use boundary::BoundaryIndex;
 use speed::FiniteSpeed;
 
@@ -113,13 +113,10 @@ impl<'curve> CurveInverter<'curve> {
         if self.curve.periodic() {
             return None;
         }
-        let degree = usize::try_from(self.curve.degree()).ok()?;
-        if !(1..=3).contains(&degree) {
-            return None;
-        }
+        let degree = cubic_degree(self.curve.degree())?;
         let knots = self.curve.knots();
         let count = self.curve.pole_count();
-        let (low, high) = (knots.get(degree).copied()?, knots.get(count).copied()?);
+        let (low, high) = knots_domain(knots, degree, count)?;
         if !(low..=high).contains(&t) {
             return None;
         }
@@ -309,8 +306,8 @@ impl<'curve> CurveInverter<'curve> {
                 return Ok(Search::Witness(None));
             };
             let (start_value, middle_value, end_value) = (start.get(), middle.get(), end.get());
-            let prune_margin =
-                speed_bound * (end_value - middle_value).max(middle_value - start_value);
+            let bounds = [start_value, middle_value, end_value];
+            let prune_margin = prune_interval_margin(speed_bound, bounds);
             let middle_distance =
                 match self.fast_position_distance(middle, point, tolerance, prune_margin) {
                     Some(distance) => distance,
@@ -327,7 +324,7 @@ impl<'curve> CurveInverter<'curve> {
             if middle_distance <= tolerance {
                 return Ok(Search::Witness(Some(middle)));
             }
-            if middle_distance - prune_margin > tolerance || middle == start || middle == end {
+            if should_prune_with_margin(middle_distance, prune_margin, bounds, tolerance) {
                 continue;
             }
             let halves = [[start, middle], [middle, end]];
@@ -365,10 +362,11 @@ impl<'curve> CurveInverter<'curve> {
         if self.curve.periodic() && parameter.get() == upper {
             return Ok(ControlFlow::Break(Search::Stateless));
         }
-        let Some(tangent) = finite_or_refusal(curve_tangent_solved(
+        let Some(tangent) = finite_or_refusal(curve_derivative(
             EvaluationAdmission::Standard,
             self.geometry,
             parameter.get(),
+            cadmpeg_ir::eval::CurveDerivative::First,
         ))?
         else {
             return Ok(ControlFlow::Break(Search::Witness(None)));

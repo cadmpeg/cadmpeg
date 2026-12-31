@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Whole-body operands joined by their stored Design identity.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::design::scope_histories::ScopeHistories;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -27,7 +28,18 @@ pub(super) enum StoredBody {
     Unread { blob: String, key: u64 },
 }
 
-pub(super) type HeadConsumed = BTreeMap<(String, u64), BodyId>;
+pub(in crate::design_v11) type HeadConsumed = BTreeMap<(String, u64), BodyId>;
+
+pub(in crate::design_v11) fn pair_body<'a>(
+    head_consumed: &'a HeadConsumed,
+    pair: &'a cadmpeg_f3d_native::records::bodies::DesignBodyBinding,
+) -> Option<&'a BodyId> {
+    pair.body.as_ref().or_else(|| {
+        pair.history_only
+            .then(|| head_consumed.get(&(pair.blob_name().to_owned(), pair.asm_body_key)))
+            .flatten()
+    })
+}
 
 pub(super) fn collect(
     records: &Records,
@@ -127,7 +139,7 @@ pub(super) fn creators(
     records: &Records,
     tails: &[TailBodyNodes],
     bodies: &Bodies,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
     head_consumed: &HeadConsumed,
 ) -> Creators {
     let fallback;
@@ -175,11 +187,8 @@ pub(super) fn creators(
         {
             continue;
         }
-        let held = if let Some(bound) = scope_histories.get(&creator.id) {
-            let mut histories = slots
-                .histories
-                .iter()
-                .filter(|history| &history.id == bound);
+        let held = if let Some(bound) = scope_histories.of(&creator.id) {
+            let mut histories = slots.histories.iter().filter(|history| history.id == bound);
             match (histories.next(), histories.next()) {
                 (Some(history), None) => history.links.state(state).map(|index| (history, index)),
                 _ => None,
@@ -330,20 +339,15 @@ impl<'a> StoredBodies<'a> {
             let Some(stream) = native_stream(pair.id()) else {
                 continue;
             };
-            let key = (pair.blob_name().to_owned(), pair.asm_body_key);
-            let held = if pair.history_only {
-                head_consumed.get(&key)
-            } else {
-                pair.body.as_ref()
-            };
+            let held = pair_body(head_consumed, pair);
             let body = match held {
                 Some(body) => {
                     in_stream.insert((stream, body));
                     StoredBody::Held(body.clone())
                 }
                 None if pair.history_only => StoredBody::Unread {
-                    blob: key.0,
-                    key: key.1,
+                    blob: pair.blob_name().to_owned(),
+                    key: pair.asm_body_key,
                 },
                 None => continue,
             };

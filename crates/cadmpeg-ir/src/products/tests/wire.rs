@@ -7,7 +7,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::design::feature::{Driver, Feature};
-use crate::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
+use crate::products::{ProductDefinition, ProductDefinitionKind};
+use crate::provenance::ExternalDocument;
 
 fn reads_back<T: DeserializeOwned + Serialize>(wire: &Value) -> T {
     let value: T = json::from_value(wire.clone()).unwrap();

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete state-journal rows with derived extents.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::state_index::{read_framed_row, StateIndexToken};
@@ -11,6 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct JournalRow<O = u64> {
     offset: O,
+    end_offset: O,
     timestamp: u32,
     value: StateTaggedValue,
     schema: StateIndexToken,
@@ -34,27 +37,35 @@ impl<O: Copy> JournalRow<O> {
         self.ordinal
     }
     pub(super) fn byte_len(self) -> usize {
-        6 + self.value.raw().len() + self.schema.raw().len() + self.ordinal.raw().len()
+        [
+            6_usize,
+            self.value.raw().len(),
+            self.schema.raw().len(),
+            self.ordinal.raw().len(),
+        ]
+        .into_iter()
+        .sum()
     }
 }
 
 impl JournalRow<usize> {
     pub(super) fn read(bytes: &[u8], at: usize, end: usize, base: usize) -> Option<Self> {
         let slice = bytes.get(..end)?;
-        let (offset, (timestamp, value, schema, ordinal)) =
+        let (offset, (timestamp, value, schema, ordinal, end_offset)) =
             read_framed_row(slice, at, base, 0xe0, 0x13, |tail, cursor| {
                 let timestamp = View::u32_be_at(tail, *cursor)?;
-                *cursor += 4;
+                *cursor = cursor.checked_add(4)?;
                 let value = StateTaggedValue::read_at(tail, *cursor)?;
-                *cursor += value.raw().len();
+                *cursor = cursor.checked_add(value.raw().len())?;
                 let schema = StateIndexToken::read_at(tail, *cursor)?;
-                *cursor += schema.raw().len();
+                *cursor = cursor.checked_add(schema.raw().len())?;
                 let ordinal = StateIndexToken::read_at(tail, *cursor)?;
-                *cursor += ordinal.raw().len();
-                Some((timestamp, value, schema, ordinal))
+                *cursor = cursor.checked_add(ordinal.raw().len())?;
+                Some((timestamp, value, schema, ordinal, *cursor))
             })?;
         Some(Self {
             offset,
+            end_offset,
             timestamp,
             value,
             schema,
@@ -64,7 +75,7 @@ impl JournalRow<usize> {
 
     pub(super) fn into_absolute(self, base: u64) -> Option<JournalRow> {
         JournalRow::new(
-            base.checked_add(u64::try_from(self.offset).ok()?)?,
+            super::checked_relocate(base, self.offset)?,
             self.timestamp,
             self.value,
             self.schema,
@@ -82,21 +93,21 @@ impl JournalRow {
         schema: StateIndexToken,
         ordinal: StateIndexToken,
     ) -> Result<Self, &'static str> {
-        let row = Self {
+        let mut row = Self {
             offset,
+            end_offset: offset,
             timestamp,
             value,
             schema,
             ordinal,
         };
-        offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(row.byte_len()))
+        row.end_offset = crate::om::checked_relocate(offset, row.byte_len())
             .ok_or("source_offset: journal row extent overflows")?;
         Ok(row)
     }
 
     pub(super) fn end_offset(self) -> u64 {
-        self.offset + cadmpeg_core::decode::u64_from_index(self.byte_len())
+        self.end_offset
     }
 }
 

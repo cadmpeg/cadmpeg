@@ -3,10 +3,12 @@
 //! byte order that its header states, and the record heads that open its
 //! identities.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 
 use super::{CatiaLegacyIdentityLead, LegacyEntityIdentity};
-use crate::wire::tokens::entity_identity;
+use crate::wire::tokens::ByteOrder;
 
 pub(super) const OPENING_CLASS: &[u8] = b"catalogManager";
 const OPENING_TEXT: &[u8] = b"\x0fcatalogManager";
@@ -25,37 +27,6 @@ const THREE_SELECTOR_VERSION: u8 = 14;
 const WIDE_SLOT_VERSION: u8 = 15;
 const PERSISTENT_IDENTITY_VERSION: u8 = 26;
 const HEADERLESS_VERSION: u8 = THREE_SELECTOR_VERSION;
-
-/// The byte order of the selectors, the lengths, the wide table references,
-/// and the reals of a stream. An identity is little-endian in both.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ByteOrder {
-    Little,
-    Big,
-}
-
-impl ByteOrder {
-    pub(super) fn u32_at(self, bytes: &[u8], at: usize) -> Option<u32> {
-        match self {
-            Self::Little => View::u32_le_at(bytes, at),
-            Self::Big => View::u32_be_at(bytes, at),
-        }
-    }
-
-    pub(super) fn u64_at(self, bytes: &[u8], at: usize) -> Option<u64> {
-        match self {
-            Self::Little => View::u64_le_at(bytes, at),
-            Self::Big => View::u64_be_at(bytes, at),
-        }
-    }
-
-    pub(super) fn selector(self, bytes: &[u8], at: usize) -> Option<(u32, usize)> {
-        if self == Self::Big && bytes.get(at) == Some(&0x80) {
-            return Some((self.u32_at(bytes, at.checked_add(1)?)?, at.checked_add(5)?));
-        }
-        entity_identity(bytes, at)
-    }
-}
 
 pub(super) fn short_text(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
     printable_text(bytes, at).filter(|(text, _)| text.first() != Some(&0x20))
@@ -89,12 +60,14 @@ impl<'a> StreamForm<'a> {
     }
 
     pub(super) fn find(data: &'a [u8], from: usize, to: usize) -> Option<(usize, Self)> {
-        let opening = from + memchr::memmem::rfind(data.get(from..to)?, OPENING_TEXT)?;
+        let opening =
+            from.checked_add(memchr::memmem::rfind(data.get(from..to)?, OPENING_TEXT)?)?;
         Some((opening, Self::before(data, opening)?))
     }
 
     pub(super) fn before(data: &'a [u8], opening: usize) -> Option<Self> {
-        let window = data.get(opening - opening.min(HEADER_SPAN)..opening)?;
+        let start = opening.checked_sub(opening.min(HEADER_SPAN))?;
+        let window = data.get(start..opening)?;
         STREAM_MARKERS.iter().find_map(|marker| {
             let start = memchr::memmem::rfind(window, marker)?.checked_add(marker.len())?;
             Self::header(window, start)
@@ -119,9 +92,9 @@ impl<'a> StreamForm<'a> {
             0x82 => ByteOrder::Little,
             _ => return None,
         };
-        take(at + 2);
+        take(at.checked_add(2)?);
         Some(Self {
-            version: version - VERSION_BASE,
+            version: version.checked_sub(VERSION_BASE)?,
             order,
             texts,
         })
@@ -142,7 +115,7 @@ impl<'a> StreamForm<'a> {
             end = self.order.selector(bytes, end)?.1;
         }
         if bytes.get(end..end.checked_add(STAMP_LEAD.len())?)? == STAMP_LEAD {
-            end.checked_add(STAMP_LEAD.len() + 16)
+            end.checked_add(STAMP_LEAD.len())?.checked_add(16)
         } else if matches!(bytes.get(end), Some(0x80 | 0xd1..=0xe4)) {
             Some(self.order.selector(bytes, end)?.1)
         } else {
@@ -168,10 +141,10 @@ impl<'a> StreamForm<'a> {
         self.version >= PERSISTENT_IDENTITY_VERSION
     }
 
-    fn lead_at(&self, bytes: &[u8], at: usize) -> usize {
+    fn lead_at(&self, bytes: &[u8], at: usize) -> Option<usize> {
         let flagged =
             self.version >= PERSISTENT_IDENTITY_VERSION && matches!(bytes.get(at), Some(0 | 1));
-        at + usize::from(flagged)
+        at.checked_add(usize::from(flagged))
     }
 
     pub(super) fn type_token(
@@ -182,9 +155,9 @@ impl<'a> StreamForm<'a> {
         if self.version < COUNTED_LEAD_VERSION {
             return (self.version >= LEAD_VERSION).then_some(0);
         }
-        let lead_at = self.lead_at(bytes, 0);
+        let lead_at = self.lead_at(bytes, 0)?;
         let names = bytes.get(lead_at)?.checked_sub(BARE_LEAD)?;
-        (0..names).try_fold(lead_at + 1, |at, _| name_end(at))
+        (0..names).try_fold(lead_at.checked_add(1)?, |at, _| name_end(at))
     }
 
     /// `EA <u32le>` at `at`, and the record lead of a version that stores one.
@@ -197,8 +170,11 @@ impl<'a> StreamForm<'a> {
         let (lead, end) = if self.version < LEAD_VERSION {
             (None, end)
         } else {
-            let lead_at = self.lead_at(data, end);
-            (Some(self.record_lead(*data.get(lead_at)?)?), lead_at + 1)
+            let lead_at = self.lead_at(data, end)?;
+            (
+                Some(self.record_lead(*data.get(lead_at)?)?),
+                lead_at.checked_add(1)?,
+            )
         };
         (end <= to).then_some(LegacyEntityIdentity {
             offset: at,
@@ -232,11 +208,13 @@ impl<'a> StreamForm<'a> {
         let mut identities = vec![first];
         let mut last = first;
         let from = first.offset.checked_add(5)?;
-        for at in memchr::memchr_iter(0xea, data.get(from..to)?).map(|relative| from + relative) {
+        for relative in memchr::memchr_iter(0xea, data.get(from..to)?) {
+            let at = from.checked_add(relative)?;
             let Some(identity) = self.identity(data, at, to) else {
                 continue;
             };
-            if identity.entity_id > last.entity_id && self.record_opens(data, last.offset + 5, at) {
+            let after_last = last.offset.checked_add(5)?;
+            if identity.entity_id > last.entity_id && self.record_opens(data, after_last, at) {
                 identities.push(identity);
                 last = identity;
             }
@@ -245,7 +223,10 @@ impl<'a> StreamForm<'a> {
     }
 
     fn record_opens(&self, data: &[u8], from: usize, identity: usize) -> bool {
-        let from = from.max(identity - identity.min(RECORD_OPENING_SPAN));
+        let Some(lookback) = identity.checked_sub(identity.min(RECORD_OPENING_SPAN)) else {
+            return false;
+        };
+        let from = from.max(lookback);
         (from..identity)
             .rev()
             .any(|marker| self.opening_at(data, marker, identity))
@@ -255,10 +236,14 @@ impl<'a> StreamForm<'a> {
         let Some(&kind) = data.get(marker) else {
             return false;
         };
-        let name = marker + 1;
+        let Some(name) = marker.checked_add(1) else {
+            return false;
+        };
         let names = || name_ends(data, name).filter(move |end| *end < identity);
         let head = || names().any(|end| self.head_ends(data, end, identity));
-        let unnamed = (data.get(name) == Some(&UNNAMED)).then_some(name + 1);
+        let unnamed = (data.get(name) == Some(&UNNAMED))
+            .then(|| name.checked_add(1))
+            .flatten();
         match kind {
             0x00 => head() || unnamed.is_some_and(|end| self.head_ends(data, end, identity)),
             0x02 | 0x07 => head(),

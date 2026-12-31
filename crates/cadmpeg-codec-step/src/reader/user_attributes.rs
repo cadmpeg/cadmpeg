@@ -3,6 +3,7 @@
 //! of the same name is associated with, whose representation holds the
 //! attribute's value. The owner is a part, an occurrence, or the geometry that
 //! a shape aspect identifies.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -23,7 +24,7 @@ use crate::pmi_words;
 use super::pmi::Aspects;
 use super::product::ProductData;
 use super::representation::item_value;
-use super::source_entities::SourceEntity;
+use super::source_entities::impl_from_source_entity;
 use super::{
     decode_text, measures, representation, string_text, RecordExt, StageOutcome, ValueExt,
 };
@@ -116,20 +117,7 @@ pub(super) fn record_name(exchange: &Exchange, id: u64) -> String {
     }
 }
 
-impl From<SourceEntity> for AttributeTarget {
-    fn from(entity: SourceEntity) -> Self {
-        match entity {
-            SourceEntity::Body(body) => Self::Body(body),
-            SourceEntity::Face(face) => Self::Face(face),
-            SourceEntity::Edge(edge) => Self::Edge(edge),
-            SourceEntity::Vertex(vertex) => Self::Vertex(vertex),
-            SourceEntity::Point(point) => Self::Point(point),
-            SourceEntity::Curve(curve) => Self::Curve(curve),
-            SourceEntity::Surface(surface) => Self::Surface(surface),
-            SourceEntity::Mesh(mesh) => Self::Tessellation(mesh),
-        }
-    }
-}
+impl_from_source_entity!(tuple AttributeTarget);
 
 pub(super) fn decode(
     exchange: &Exchange,
@@ -206,7 +194,8 @@ pub(super) fn decode(
             Some(Ok(Some(name))) => name,
             Some(Err(_)) => {
                 if let Some(part) = part {
-                    *found.entry(part).or_default() += 1;
+                    let count = found.entry(part).or_default();
+                    *count = count.checked_add(1).unwrap_or(*count);
                 }
                 losses.push(StepLossCode::UserAttributeUnread.note(format!(
                     "user-defined attribute of property #{property} is not read: its name is not valid text"
@@ -215,7 +204,10 @@ pub(super) fn decode(
             }
             _ => continue,
         };
-        if name.trim().is_empty() || pmi_words::is_semantic_text(&name) {
+        if name.trim().is_empty()
+            || pmi_words::is_semantic_text(&name)
+            || pmi_words::is_general_tolerance_property(&name)
+        {
             continue;
         }
         let unread = |reason: &str| {
@@ -224,7 +216,8 @@ pub(super) fn decode(
             ))
         };
         if let Some(part) = part {
-            *found.entry(part).or_default() += 1;
+            let count = found.entry(part).or_default();
+            *count = count.checked_add(1).unwrap_or(*count);
         }
         if !linked
             .iter()
@@ -236,21 +229,14 @@ pub(super) fn decode(
             continue;
         }
         let listed = relations.get(&property).map_or(&[][..], Vec::as_slice);
-        let representations = listed
-            .iter()
-            .map(|(_, representation)| *representation)
-            .collect::<BTreeSet<_>>();
-        let [Some(representation)] = representations.into_iter().collect::<Vec<_>>()[..] else {
-            losses.push(unread(
-                "it has no single property definition representation",
-            ));
-            continue;
-        };
-        let Some((item, item_record)) = representation::single_item(exchange, representation)
-        else {
-            losses.push(unread("its representation has no single item"));
-            continue;
-        };
+        let (representation, item, item_record) =
+            match representation::single_property_item(exchange, listed) {
+                Ok(found) => found,
+                Err(reason) => {
+                    losses.push(unread(reason));
+                    continue;
+                }
+            };
         let read = match attribute_value(exchange, item, item_record, &mut losses, ctx)? {
             Ok(read) => read,
             Err(reason) => {

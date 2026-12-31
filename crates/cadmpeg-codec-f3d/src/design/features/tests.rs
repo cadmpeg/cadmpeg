@@ -257,3 +257,19 @@ fn each_assumption_on_the_state_bytes_of_a_tail_is_a_loss_that_names_its_feature
     assert_eq!(wide.stored_state(), [2, 0, 0]);
     assert!(super::tail_flag_assumption_notes(&clear, "feature", false).is_empty());
 }
+
+#[test]
+fn unreadable_feature_order_charges_a_decode_loss() {
+    let scopes = [
+        scope(STREAM, DesignFeatureKind::Sketch, 20),
+        scope(STREAM, DesignFeatureKind::Extrude, 21),
+    ];
+    let order = ordinals(&scopes, &[]);
+    assert_eq!(order.unread_streams.len(), 1);
+    let mut losses = Vec::new();
+    let features = read(&scopes, &order, &[], &mut losses);
+    assert!(features.is_empty());
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureOrderUnread.kind()));
+}

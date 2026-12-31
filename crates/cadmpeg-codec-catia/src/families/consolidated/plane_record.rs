@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The payload of a consolidated class-`27` plane.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 
 use crate::layout::{
     b2_unbounded_bitmask_plane_header as unbounded_header,
     sheet_plane_explicit_v_a0_payload as explicit_v_a0,
 };
+use crate::wire::bytes::components_without_zeros;
 
 const UNIT_COMPONENT: u8 = 0x08;
 
@@ -40,7 +43,7 @@ fn packed(payload: &[u8]) -> Option<(PlaneSurface, Option<[[f64; 2]; 2]>)> {
     } else {
         return None;
     };
-    let origin = components(&mut view, mask)?;
+    let origin = components_without_zeros(&mut view, mask)?;
     let u = packed_axis(&mut view, mask)?;
     let v = packed_axis(&mut view, v_mask)?;
     finish(view, origin, [u, v], bounded)
@@ -48,32 +51,22 @@ fn packed(payload: &[u8]) -> Option<(PlaneSurface, Option<[[f64; 2]; 2]>)> {
 
 fn uncompressed(payload: &[u8]) -> Option<(PlaneSurface, Option<[[f64; 2]; 2]>)> {
     let mut view = View::over_retained(payload);
-    let origin = components(&mut view, 0)?;
+    let origin = components_without_zeros(&mut view, 0)?;
     let mask = view.u8()?;
     let bounded = match mask >> 6 {
         1 => true,
         3 => false,
         _ => return None,
     };
-    let u = components(&mut view, mask)?;
-    let v = components(&mut view, mask >> 3)?;
+    let u = components_without_zeros(&mut view, mask)?;
+    let v = components_without_zeros(&mut view, mask >> 3)?;
     finish(view, origin, [u, v], bounded)
-}
-
-fn components(view: &mut View<'_>, omitted: u8) -> Option<[f64; 3]> {
-    let mut values = [0.0; 3];
-    for (axis, value) in values.iter_mut().enumerate() {
-        if omitted >> axis & 1 == 0 {
-            *value = view.f64_le()?;
-        }
-    }
-    Some(values)
 }
 
 fn packed_axis(view: &mut View<'_>, mask: u8) -> Option<[f64; 3]> {
     let omitted = mask >> 4 & 7;
     if mask & UNIT_COMPONENT == 0 {
-        return components(view, omitted);
+        return components_without_zeros(view, omitted);
     }
     match omitted {
         6 => Some([1.0, 0.0, 0.0]),

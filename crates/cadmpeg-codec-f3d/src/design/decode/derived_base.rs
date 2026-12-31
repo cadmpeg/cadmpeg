@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The owner record that a `Derived Base Feature` frame names.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::container::ContainerScan;
 use crate::layout::{
@@ -124,10 +125,7 @@ pub(crate) fn mark_derived_base_runs(
             continue;
         };
         let mirrors = meta
-            .types
-            .iter()
-            .filter(|row| registered(row, MIRROR_COMPONENT, &[0]))
-            .flat_map(|row| row.entities.values().copied())
+            .entities_matching(|row| registered(row, MIRROR_COMPONENT, &[0]))
             .collect::<HashSet<_>>();
         let view = scan
             .entry_view(&entry.name)
@@ -172,10 +170,11 @@ fn derived_base_run(frame: &[u8], start: usize) -> Option<DesignDerivedBaseRun> 
         Some((Located { value, offset }, end))
     };
     let mut at = prefix::PARAMETER_BODY_RECORD.checked_sub(1)?;
+    let half = count.checked_div(2)?;
     let mut results = Vec::new();
     for index in 0..count {
         let (body, end) = read(at)?;
-        if index >= count / 2 {
+        if index >= half {
             results.push(body);
         }
         at = zero_run_end(frame, end, 4)?;
@@ -210,7 +209,10 @@ pub(crate) fn derived_base_source(frame: &[u8], start: usize) -> Option<DesignDe
     }
     let read = |at: usize, trailing: usize| {
         if frame.get(at.checked_sub(1)?) != Some(&1)
-            || !zeros_in(frame, at.checked_add(8)?..at.checked_add(8 + trailing)?)
+            || !zeros_in(
+                frame,
+                at.checked_add(8)?..at.checked_add(8)?.checked_add(trailing)?,
+            )
         {
             return None;
         }
@@ -301,14 +303,16 @@ fn mirror_result_body(frame: View<'_>) -> Option<Located<u32>> {
         offset: u64_from_index(
             frame
                 .start()
-                .checked_add(mirror::RESULT_BODY_REFERENCE + 1)?,
+                .checked_add(mirror::RESULT_BODY_REFERENCE)?
+                .checked_add(1)?,
         ),
     })
 }
 
 fn plain_reference(frame: View<'_>, at: usize) -> Option<u32> {
     let start = frame.start().checked_add(at)?;
-    let mut reference = frame.child(start, start.checked_add(owner::LEN - owner::MARKER)?)?;
+    let ref_len = owner::LEN.checked_sub(owner::MARKER)?;
+    let mut reference = frame.child(start, start.checked_add(ref_len)?)?;
     if reference.u8()? != owner::MARKER_VALUE {
         return None;
     }
@@ -337,17 +341,21 @@ fn further_bodies(frame: &[u8]) -> Option<usize> {
             && View::u64_le_at(body, 1).is_some_and(|record| record != 0)
             && body.get(9..) == Some(&[0; BODY_REFERENCE_LEN - 9])
     });
-    let gap = owner::MARKER - prefix::COPY_MARKER;
-    (references && frame.get(end..end.checked_add(gap)?)? == [1, 0, 0, 0, 0])
-        .then(|| (count - 2) * BODY_REFERENCE_LEN)
+    let gap = owner::MARKER.checked_sub(prefix::COPY_MARKER)?;
+    if references && frame.get(end..end.checked_add(gap)?)? == [1, 0, 0, 0, 0] {
+        count.checked_sub(2)?.checked_mul(BODY_REFERENCE_LEN)
+    } else {
+        None
+    }
 }
 
 fn owner_at(frame: &[u8], start: usize, shift: usize) -> Option<DesignDerivedBaseOwner> {
     let end = owner::LEN.checked_add(shift)?;
+    let ref_len = owner::LEN.checked_sub(owner::MARKER)?;
     let reference = frame.get(owner::MARKER.checked_add(shift)?..end)?;
     let repeat_at = frame.len().checked_sub(REPEAT_FROM_END)?;
     if repeat_at < end
-        || frame.get(repeat_at..repeat_at.checked_add(owner::LEN - owner::MARKER)?)? != reference
+        || frame.get(repeat_at..repeat_at.checked_add(ref_len)?)? != reference
         || frame.last() != Some(&0)
         || reference.first() != Some(&owner::MARKER_VALUE)
         || frame.get(owner::ZERO_RUN_2.checked_add(shift)?..end) != Some(&[0; 2])

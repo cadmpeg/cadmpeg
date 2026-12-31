@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of extrude selection groups and entity selection operands.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{design_stream, push_constant_finding, Ctx};
 use crate::{design, history};
-use cadmpeg_f3d_native::{ids, records};
+use cadmpeg_f3d_native::ids;
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{HashMap, HashSet};
 
@@ -87,55 +88,20 @@ pub(super) fn validate_extrude_selection_members(ctx: &Ctx, findings: &mut Vec<F
             .and_then(|scope| scope.extrude_profile());
         let selected_sketch =
             selected_profile.and_then(|profile| u32::try_from(profile.entity_id.suffix()).ok());
-        let point_targets = native.sketch_points.iter().filter_map(|point| {
-            (selected_sketch.is_some()
-                && design_stream(&point.id) == native_stream
-                && (point.owner_reference.is_none() || point.owner_reference == selected_sketch)
-                && point.persistent_id() == Some(member.local_id))
-            .then_some(records::sketch_relations::SketchRelationOperand::Point {
-                record_index: point.record_index,
-                persistent_id: point.persistent_id(),
-            })
+        let expected_target = selected_sketch.and_then(|sketch| {
+            design::decode::operands::extrude_selections::member_geometry(
+                member,
+                native_stream,
+                sketch,
+                &native.sketch_points,
+                &native.sketch_curve_identities,
+            )
         });
-        let curve_targets = native.sketch_curve_identities.iter().filter_map(|curve| {
-            (selected_sketch.is_some()
-                && design_stream(&curve.id) == native_stream
-                && (curve.owner_reference.is_none() || curve.owner_reference == selected_sketch)
-                && (curve.primary_id.get() == member.local_id
-                    || curve.secondary_id != 0 && curve.secondary_id == member.local_id))
-                .then_some(records::sketch_relations::SketchRelationOperand::Curve {
-                    record_index: curve.record_index,
-                    primary_id: curve.primary_id.get(),
-                    secondary_id: curve.secondary_id,
-                })
-        });
-        let mut targets = point_targets.chain(curve_targets);
-        let first_target = targets.next();
-        let expected_target = if targets.next().is_none() {
-            first_target
-        } else {
-            None
-        };
-        let mut expected_identities = native
-            .design_construction_operand_identities
-            .iter()
-            .filter(|identity| {
-                design_stream(&identity.id) == native_stream
-                    && identity.following_record_index() == member.record_index()
-                    && identity.following_byte_offset() == member.byte_offset()
-                    && identity.persistent_identity().is_some_and(|persistent| {
-                        persistent.local_id == member.local_id
-                            && persistent.asset_id == member.asset_id
-                            && persistent.context_id == member.context_id
-                    })
-            })
-            .collect::<Vec<_>>();
-        expected_identities.sort_by(|left, right| {
-            left.wrappers()
-                .first()
-                .map(|wrapper| wrapper.byte_offset)
-                .cmp(&right.wrappers().first().map(|wrapper| wrapper.byte_offset))
-        });
+        let expected_identities = design::decode::operands::extrude_selections::member_identities(
+            member,
+            native_stream,
+            &native.design_construction_operand_identities,
+        );
         let history_matches = if ctx.documents.is_finalized(&member.id) {
             if let Some(binding) = member.historical.as_ref() {
                 binding
@@ -276,7 +242,8 @@ pub(super) fn validate_extrude_selection_group_members(
             };
             let next = usize::try_from(ordinal)
                 .ok()
-                .and_then(|ordinal| group.members().get(ordinal + 1));
+                .and_then(|ordinal| ordinal.checked_add(1))
+                .and_then(|next_ordinal| group.members().get(next_ordinal));
             next.is_none_or(|next_record_index| {
                 let Some(next_ordinal) = ordinal.checked_add(1) else {
                     return false;

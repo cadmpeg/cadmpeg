@@ -6,17 +6,17 @@
 //! measures its parameter in length, and a scale or a reflection changes the
 //! parameters of a plane, a cylinder and a cone.
 
-use super::placed_plane;
+use super::{placed_curve, placed_plane, placed_surface};
 use crate::geometry::analytic::{
-    CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
-    LineCurve, ParabolaCurve, PrincipalAxes, SphereSurface, TorusSurface,
+    CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, HyperbolaCurve, LineCurve,
+    ParabolaCurve, PrincipalAxes, SphereSurface, TorusSurface,
 };
 use crate::geometry::sampled::GeometryLayoutError;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
+use crate::scalar::{FinitePoint3, FiniteVector3, OrthonormalFrame3, UnitVector3};
 use crate::transform::Transform;
-use crate::units::{FinitePoint3, FiniteVector3, OrthonormalFrame3, UnitVector3};
 
 pub(super) const SIMILARITY_TOLERANCE: f64 = 1.0e-9;
 
@@ -182,11 +182,10 @@ impl UvMap {
 
 fn unit_frame(axis: Vector3, reference: Vector3) -> Result<(Vector3, Vector3), String> {
     let axis = UnitVector3::normalized(axis).ok_or("has a degenerate placed axis")?;
-    let axis = *axis.as_raw();
-    let reference = reference - axis.scale(reference.dot(axis));
+    let reference = axis.perpendicular_part(reference);
     let reference =
         UnitVector3::normalized(reference).ok_or("has a degenerate placed reference")?;
-    Ok((axis, *reference.as_raw()))
+    Ok((*axis.as_raw(), *reference.as_raw()))
 }
 
 fn placed_point(transform: Transform, point: FinitePoint3) -> Result<Point3, String> {
@@ -346,44 +345,11 @@ fn solved_curve_image(
                 ParameterMap::Affine { scale, shift },
             ))
         }
-        SolvedCurveGeometry::Degenerate(degenerate) => Ok((
-            SolvedCurveGeometry::Degenerate(
-                DegenerateCurve::try_new(placed_point(transform, degenerate.point())?)
-                    .map_err(invalid)?,
-            ),
-            ParameterMap::IDENTITY,
-        )),
-        SolvedCurveGeometry::Nurbs(nurbs) => {
-            let mut nurbs = nurbs.clone();
-            nurbs.try_map_control_points(|_, point| {
-                transform
-                    .apply_point(point.get())
-                    .ok_or_else(|| "leaves the finite range".to_owned())
-            })?;
-            Ok((SolvedCurveGeometry::Nurbs(nurbs), ParameterMap::IDENTITY))
-        }
-        SolvedCurveGeometry::Polyline(polyline) => {
-            let mut polyline = polyline.clone();
-            polyline
-                .edit_samples(|samples| {
-                    samples.edit_points(|point| {
-                        *point = transform
-                            .apply_point(*point)
-                            .ok_or_else(|| {
-                                GeometryLayoutError::EditRefused(
-                                    "a placed polyline point is not finite".into(),
-                                )
-                            })?
-                            .get();
-                        Ok(())
-                    })
-                })
-                .map_err(|error| invalid(&error.to_string()))?;
-            Ok((
-                SolvedCurveGeometry::Polyline(polyline),
-                ParameterMap::IDENTITY,
-            ))
-        }
+        SolvedCurveGeometry::Degenerate(_)
+        | SolvedCurveGeometry::Nurbs(_)
+        | SolvedCurveGeometry::Polyline(_) => placed_curve(transform, geometry)
+            .map(|image| (image, ParameterMap::IDENTITY))
+            .ok_or_else(|| "leaves the finite range".to_owned()),
         SolvedCurveGeometry::Composite { .. } => {
             Err("is a transformed composite carrier, whose image its pieces state".to_owned())
         }
@@ -579,15 +545,9 @@ pub fn solved_surface_image(
                 UvMap::scaled(turn, 1.0),
             ))
         }
-        SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            let mut nurbs = nurbs.clone();
-            nurbs.try_map_control_points(|_, point| {
-                transform
-                    .apply_point(point.get())
-                    .ok_or_else(|| "leaves the finite range".to_owned())
-            })?;
-            Ok((SolvedSurfaceGeometry::Nurbs(nurbs), UvMap::IDENTITY))
-        }
+        SolvedSurfaceGeometry::Nurbs(_) => placed_surface(transform, geometry)
+            .map(|image| (image, UvMap::IDENTITY))
+            .ok_or_else(|| "leaves the finite range".to_owned()),
         SolvedSurfaceGeometry::Polygonal(polygonal) => {
             let mut polygonal = polygonal.clone();
             let failure = |error: GeometryLayoutError| invalid(&error.to_string());

@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A point inside a face whose boundary has no parameter curves.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::surface_point_solved;
+use cadmpeg_ir::eval::decode::surface_point;
 use cadmpeg_ir::eval::{
-    analytic_surface_parameters_solved, finite_or_refusal, nurbs_pcurve_parameter_domain,
-    nurbs_surface_parameter_near_point, surface_partials_solved, SurfacePartials,
+    analytic_surface_parameters_solved, finite_or_refusal,
+    nurbs_surface_parameter_and_point_near_point, surface_partials, SurfacePartials,
 };
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::{IncreasingParameterInterval, Sense};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::Sense;
 use std::cmp::Ordering;
 
 use super::track::point_segment_distance;
@@ -22,6 +26,9 @@ const STEP_GROWTH: f64 = 1.5;
 const LONGEST_WALK: usize = 28;
 const RING_REACH: f64 = 0.75;
 const EDGE_GAP: f64 = 1.0 / 16.0;
+const MIDDLE_SAMPLE: usize = EDGE_SAMPLES / 2;
+const BEFORE_MIDDLE_SAMPLE: usize = MIDDLE_SAMPLE - 1;
+const AFTER_MIDDLE_SAMPLE: usize = MIDDLE_SAMPLE + 1;
 
 pub(super) struct RingedFace<'a> {
     pub(super) surface: &'a SolvedSurfaceGeometry,
@@ -91,23 +98,25 @@ impl RingedFace<'_> {
         extent: f64,
         ctx: &DecodeContext<'_>,
     ) -> Result<Option<Start>, CodecError> {
-        let middle = EDGE_SAMPLES / 2;
-        let (Some(&before), Some(&start), Some(&after)) =
-            (edge.get(middle - 1), edge.get(middle), edge.get(middle + 1))
-        else {
+        let (Some(&before), Some(&start), Some(&after)) = (
+            edge.get(BEFORE_MIDDLE_SAMPLE),
+            edge.get(MIDDLE_SAMPLE),
+            edge.get(AFTER_MIDDLE_SAMPLE),
+        ) else {
             return Ok(None);
         };
         let admission = EvaluationAdmission::Decode(ctx);
         let place = match surface {
             SolvedSurfaceGeometry::Nurbs(nurbs) => {
-                nurbs_surface_parameter_near_point(admission, nurbs, start, None)?
+                nurbs_surface_parameter_and_point_near_point(admission, nurbs, start, None)
+                    .map(|found| found.map(|(uv, _)| uv))?
             }
             _ => analytic_surface_parameters_solved(surface, start),
         };
-        let Some(place) = place.map(cadmpeg_ir::units::FinitePoint2::get) else {
+        let Some(place) = place.map(cadmpeg_ir::scalar::FinitePoint2::get) else {
             return Ok(None);
         };
-        let partials = surface_partials_solved(admission, surface, place.u, place.v);
+        let partials = surface_partials(admission, surface, place.u, place.v);
         let Some(here) = finite_or_refusal(partials)?.map(SurfacePartials::into_raw) else {
             return Ok(None);
         };
@@ -139,8 +148,8 @@ impl RingedFace<'_> {
         let point_at = |reach: f64| -> Result<Option<Point3>, CodecError> {
             let [u, v] = [0, 1].map(|axis| place[axis] + reach * direction[axis]);
             let admission = EvaluationAdmission::Decode(ctx);
-            let point = surface_point_solved(admission, surface, u, v);
-            Ok(finite_or_refusal(point)?.map(cadmpeg_ir::units::FinitePoint3::get))
+            let point = surface_point(admission, surface, u, v);
+            Ok(finite_or_refusal(point)?.map(cadmpeg_ir::scalar::FinitePoint3::get))
         };
         let way_out = |axis: usize, [low, high]: [f64; 2]| {
             let (from, rate) = (place[axis], direction[axis]);

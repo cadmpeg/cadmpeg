@@ -5,11 +5,10 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::super::{PmDcSketchEntityKind, SketchInventory};
 use super::closed_square_inventory;
+use crate::pmdc::class_offsets::EDGE_ITEM_TYPE;
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::project;
-use crate::sketch::projection::{
-    parse_edge_item, parse_link, parse_selector_source, EDGE_ITEM_TYPE, TYPE,
-};
+use crate::sketch::projection::{parse_edge_item, parse_link, parse_selector_source, TYPE};
 use crate::test_support::test_fixtures::{content, parse};
 
 fn add_projection_link(
@@ -110,4 +109,29 @@ fn a_projection_link_whose_source_does_not_resolve_counts_the_loss() {
             "sketch.projection-source-unresolved"
         );
     }
+}
+
+#[test]
+fn null_edge_item_projection_link_records_a_sketch_issue() {
+    use cadmpeg_container::compound::{ledger::StreamLedger, CompoundSnapshot};
+    let mut link_bytes = content(0);
+    link_bytes.extend_from_slice(&3u32.to_le_bytes());
+    for reference in [1u32, 1, 0] {
+        link_bytes.extend_from_slice(&reference.to_le_bytes());
+    }
+    link_bytes.extend_from_slice(&23u16.to_le_bytes());
+    let file = crate::test_support::test_fixtures::primary_envelope_fixture_with_design_version(
+        &crate::test_support::test_fixtures::acis_sphere_kernel_stream(21_800),
+        &[(TYPE, link_bytes)],
+        22,
+    );
+    let arena = DecodeArena::new();
+    let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &DecodePolicy::service())
+        .expect("fixture context");
+    let snapshot = CompoundSnapshot::new(&ctx, root).expect("compound snapshot");
+    let rse = crate::rse::RseInventory::build(&ctx, &snapshot, &mut StreamLedger::default())
+        .expect("rse inventory");
+    let inventory = crate::sketch::inventory(&ctx, &rse).expect("sketch inventory");
+    assert_eq!(inventory.issues.len(), 1);
+    assert!(inventory.issues[0].detail.contains("null reference"));
 }

@@ -62,21 +62,23 @@ fn points(curve: &EdgeCurve, from: V3, to: V3) -> Vec<V3> {
         }
         EdgeCurve::Spline { knots, poles } => {
             // The pieces are cubics of equal speed where they meet.
-            let pieces = poles.len() / 2 - 1;
-            let length = |piece: usize| match (knots.get(3 + 2 * piece), knots.get(4 + 2 * piece)) {
+            let pieces = (poles.len() / 2).saturating_sub(1);
+            let pole = |piece: usize, at: usize| piece.saturating_mul(2).saturating_add(at);
+            let length = |piece: usize| match (knots.get(pole(piece, 3)), knots.get(pole(piece, 4)))
+            {
                 (Some(low), Some(high)) => high - low,
                 _ => 0.0,
             };
             let steps = CUBIC_STEPS[usize::from(pieces <= FEW_CUBICS)];
             let mut start = from;
             for piece in 0..pieces {
-                let (one, two) = (poles[1 + 2 * piece], poles[2 + 2 * piece]);
-                let end = if piece + 1 == pieces {
+                let (one, two) = (poles[pole(piece, 1)], poles[pole(piece, 2)]);
+                let end = if piece.saturating_add(1) == pieces {
                     to
                 } else {
-                    let (here, next) = (length(piece), length(piece + 1));
+                    let (here, next) = (length(piece), length(piece.saturating_add(1)));
                     let share = here / (here + next);
-                    add(scale(two, 1.0 - share), scale(poles[3 + 2 * piece], share))
+                    add(scale(two, 1.0 - share), scale(poles[pole(piece, 3)], share))
                 };
                 points.extend((1..steps).map(|step| {
                     let t = f64::from(step) / f64::from(steps);
@@ -144,7 +146,7 @@ fn any_grazes(edges: &[([u32; 2], Vec<V3>)]) -> bool {
     }
     at.values().any(|around| {
         around.iter().enumerate().any(|(place, &one)| {
-            around[place + 1..].iter().any(|&other| {
+            around.iter().skip(place).skip(1).any(|&other| {
                 let ((ends, one), (others, other)) = (&edges[one], &edges[other]);
                 grazes(one, other, ends.iter().all(|end| others.contains(end)))
             })
@@ -175,8 +177,10 @@ fn clash(pieces: &mut [Piece], rings: &[Vec<u32>], normal: V3) -> bool {
     let high = |piece: &Piece| piece.from[0].max(piece.to[0]);
     pieces.sort_by(|a, b| low(a).total_cmp(&low(b)));
     pieces.iter().enumerate().any(|(index, a)| {
-        pieces[index + 1..]
+        pieces
             .iter()
+            .skip(index)
+            .skip(1)
             .take_while(|b| low(b) <= high(a) + CLEARANCE_MM)
             .filter(|b| a.curved || b.curved)
             .filter(|b| {
@@ -188,7 +192,7 @@ fn clash(pieces: &mut [Piece], rings: &[Vec<u32>], normal: V3) -> bool {
             .any(|b| {
                 let count = rings.get(a.ring).map_or(0, Vec::len);
                 let apart = a.place.abs_diff(b.place);
-                let meet = a.ring == b.ring && (apart <= 1 || apart + 1 == count);
+                let meet = a.ring == b.ring && (apart <= 1 || apart.saturating_add(1) == count);
                 let share = a.from == b.to || a.to == b.from || a.from == b.from || a.to == b.to;
                 if share {
                     return false;

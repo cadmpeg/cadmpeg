@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The limits of a bounded conic that becomes a B-spline.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::eval::edge_range::forward_range;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 const EPS_CURVE_CONVERSION_EXACT_GEOMETRY: f64 = 1.0e-12;
 
@@ -17,7 +19,7 @@ pub(super) fn angularly_equal(left: f64, right: f64) -> bool {
 }
 
 pub(super) fn arc_range([start, end]: [f64; 2]) -> Option<[f64; 2]> {
-    let sweep = (end - start).rem_euclid(std::f64::consts::TAU);
+    let sweep = f64::rem_euclid(end - start, std::f64::consts::TAU);
     let end = if angularly_equal(sweep, 0.0) {
         start
     } else {

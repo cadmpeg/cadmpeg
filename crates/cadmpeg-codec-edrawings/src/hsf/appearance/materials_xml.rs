@@ -6,6 +6,8 @@
 //! `MaterialColor2` store RGB channels on the `0..=255` scale; `MaterialColor2`
 //! holds the displayed diffuse colour when both are present.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
@@ -79,7 +81,7 @@ pub(super) fn parse(
     };
     let document = match ctx.parse_xml(text, "eDrawings materials.xml") {
         Ok(document) => document,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(error) => return Ok((MaterialsXml::default(), Some(error.to_string()))),
     };
     let root = document.root_element();
@@ -120,7 +122,10 @@ pub(super) fn parse(
             }
             Entry::Occupied(existing) => {
                 if existing.get() != &mat {
-                    table.duplicate_entities += 1;
+                    table.duplicate_entities =
+                        table.duplicate_entities.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("duplicate materials entity count overflowed")
+                        })?;
                 }
             }
         }
@@ -150,7 +155,9 @@ pub(super) fn shared_body_key(path: &str) -> Option<&str> {
     if path.starts_with("shared/body") {
         return Some(path);
     }
-    path.find("/shared/body").map(|pos| &path[pos + 1..])
+    path.find("/shared/body")
+        .and_then(|pos| pos.checked_add(1))
+        .and_then(|start| path.get(start..))
 }
 
 fn parse_material(node: Node<'_, '_>) -> XmlMaterial {

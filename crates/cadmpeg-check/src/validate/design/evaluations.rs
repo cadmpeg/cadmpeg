@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Positions, evaluations, and current geometry (§5.3, §5.4, §5.5, §5.10).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
 
 use super::parameters;
 use super::selections::check_path;
+use cadmpeg_ir::design::configuration::Overrides;
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{EvaluationStatus, StateBase};
-use cadmpeg_ir::design::feature::{builds_tool_body, Feature, FeatureOperation};
+use cadmpeg_ir::design::feature::{builds_tool_body, Feature, FeatureOperation, NativeGeometry};
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::refs::Position;
 use cadmpeg_ir::design::selection::OccurrencePath;
@@ -99,15 +101,15 @@ fn unordered_feature<'a>(
 /// Whether a feature member of an unordered container has a result of its
 /// own in `configuration` (§5.3): it has none where it is stateless there or
 /// its operation there places or connects occurrences. `None` where that
-/// operation is `Native`, which states nothing to decide it.
+/// operation is `Native` and its geometry fact does not decide it.
 fn has_own_result(
     index: &DesignRecords<'_>,
     feature: &Feature,
     configuration: Option<&str>,
 ) -> Option<bool> {
     let operation = &index.definition_in(feature, configuration, None)?.operation;
-    if matches!(operation, FeatureOperation::Native { .. }) {
-        return None;
+    if let FeatureOperation::Native { geometry, .. } = operation {
+        return (*geometry == Some(NativeGeometry::None)).then_some(false);
     }
     if is_stateless(index, feature, configuration)? {
         return Some(false);
@@ -153,14 +155,6 @@ pub(in crate::validate) fn check_resulting_position(
     !resultless
 }
 
-fn after_ordered_container(index: &DesignRecords<'_>, position: PositionKey<'_>) -> bool {
-    matches!(
-        position,
-        PositionKey::After(MemberKey::Container(id))
-            if matches!(index.containers.get(id), Some(Container::Ordered { .. }))
-    )
-}
-
 fn current_positions<'a>(index: &DesignRecords<'a>, scope: &str) -> BTreeSet<PositionKey<'a>> {
     index
         .scopes
@@ -190,9 +184,10 @@ pub(super) fn check_evaluations(
         let scope = evaluation.scope.as_str();
         let design_scope = index.scopes.get(scope).copied();
         if design_scope.is_none() {
-            super::error(
+            super::missing_record(
                 findings,
                 id,
+                scope,
                 cadmpeg_ir::rule!(
                     "design.evaluation-scope-no-design-scope",
                     "evaluation's scope {scope} has no design scope"
@@ -226,10 +221,10 @@ pub(super) fn check_evaluations(
                     .get(configuration)
                     .is_some_and(|c| c.scope.as_str() == scope);
                 if !of_scope {
-                    super::error(
+                    super::missing_record(
                         findings,
                         id,
-                        cadmpeg_ir::rule!("design.evaluation-names-no-configuration-scope", "evaluation names {configuration}, which is no configuration of its scope"),
+                        configuration, cadmpeg_ir::rule!("design.evaluation-names-no-configuration-scope", "evaluation names {configuration}, which is no configuration of its scope"),
                     );
                 }
             }
@@ -239,8 +234,13 @@ pub(super) fn check_evaluations(
         let feature = match of {
             OfKey::State(position) => {
                 check_position(index, position, id, findings);
-                if after_ordered_container(index, position) && !index.at_unstated_rollback(position)
-                {
+                if matches!(
+                    index.container_after(position),
+                    Some(Container::Ordered {
+                        rollback: Some(_),
+                        ..
+                    })
+                ) {
                     super::error(
                         findings,
                         id,
@@ -268,10 +268,10 @@ pub(super) fn check_evaluations(
             }
             OfKey::Tool(feature) => {
                 if !index.features.contains_key(feature) {
-                    super::error(
+                    super::missing_record(
                         findings,
                         id,
-                        cadmpeg_ir::rule!("design.evaluation-evaluates-tool-body-no-feature", "evaluation evaluates the tool body of {feature}, which is no feature of the design"),
+                        feature, cadmpeg_ir::rule!("design.evaluation-evaluates-tool-body-no-feature", "evaluation evaluates the tool body of {feature}, which is no feature of the design"),
                     );
                 }
                 Some(feature)
@@ -341,66 +341,17 @@ pub(super) fn check_evaluations(
             }
             continue;
         };
-        match &content.base {
-            StateBase::Empty => {}
-            StateBase::Current(position) => {
-                let position = PositionKey::of(position);
-                if check_position(index, position, id, findings)
+        check_design_state_base(
+            index,
+            (id, Some(scope), "evaluation"),
+            &content.base,
+            |position, findings| {
+                check_position(index, position, id, findings)
                     && check_resulting_position(index, position, id, findings)
-                {
-                    if matches!(position, PositionKey::After(MemberKey::Container(_)))
-                        && !index.at_unstated_rollback(position)
-                    {
-                        super::error(
-                            findings,
-                            id,
-                            cadmpeg_ir::rule!("design.state-base-names-stated-rollback-position", "state base names {position}; a stated rollback position is spelled through its member"),
-                        );
-                    }
-                    let stated = index
-                        .scopes
-                        .get(scope)
-                        .is_none_or(|scope| scope.unstated.is_none());
-                    if stated && !current_positions(index, scope).contains(&position) {
-                        super::error(
-                            findings,
-                            id,
-                            cadmpeg_ir::rule!("design.state-base-names-position-no-current", "state base names {position}, which is the position of no current state of the evaluation's scope"),
-                        );
-                    }
-                }
-            }
-            StateBase::Evaluation(base) => match index.evaluations.get(base.as_str()) {
-                None if index.ir.fragment => super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!(
-                        "design.fragment-does-not-hold-evaluation-base",
-                        "the fragment does not hold the evaluation's base {}",
-                        base.as_str()
-                    ),
-                ),
-                None => super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!(
-                        "design.state-base-no-evaluation-design",
-                        "state base {} is no evaluation of the design",
-                        base.as_str()
-                    ),
-                ),
-                Some(base) if base.content.is_none() => super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!(
-                        "design.state-base-evaluation-no-content",
-                        "state base {} is an evaluation with no content",
-                        base.id.as_str()
-                    ),
-                ),
-                Some(_) => {}
             },
-        }
+            design_state_base_rule,
+            findings,
+        );
         if chains.is_own_ancestor(id) {
             super::error(
                 findings,
@@ -413,6 +364,138 @@ pub(super) fn check_evaluations(
         }
     }
     Ok(())
+}
+
+fn design_state_base_rule(
+    issue: StateBaseIssue,
+) -> (
+    cadmpeg_ir::report::check::Check,
+    cadmpeg_ir::report::check::RuleName,
+) {
+    use cadmpeg_ir::report::check::Check;
+    use cadmpeg_ir::rule_name;
+    use StateBaseIssue::{Current, Empty, Fragment, Missing, Rollback};
+    match issue {
+        Rollback => (
+            Check::Design,
+            rule_name!("design.state-base-names-stated-rollback-position"),
+        ),
+        Current => (
+            Check::Design,
+            rule_name!("design.state-base-names-position-no-current"),
+        ),
+        Fragment => (
+            Check::Design,
+            rule_name!("design.fragment-does-not-hold-evaluation-base"),
+        ),
+        Missing => (
+            Check::Design,
+            rule_name!("design.state-base-no-evaluation-design"),
+        ),
+        Empty => (
+            Check::Design,
+            rule_name!("design.state-base-evaluation-no-content"),
+        ),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::validate) enum StateBaseIssue {
+    Rollback,
+    Current,
+    Fragment,
+    Missing,
+    Empty,
+}
+
+pub(in crate::validate) fn check_design_state_base(
+    index: &DesignRecords<'_>,
+    (id, scope, owner): (&str, Option<&str>, &'static str),
+    base: &StateBase,
+    position_valid: impl FnOnce(PositionKey<'_>, &mut Vec<Finding>) -> bool,
+    rule_of: impl Fn(
+        StateBaseIssue,
+    ) -> (
+        cadmpeg_ir::report::check::Check,
+        cadmpeg_ir::report::check::RuleName,
+    ),
+    findings: &mut Vec<Finding>,
+) {
+    let emit =
+        |findings: &mut Vec<Finding>, issue: StateBaseIssue, message: std::fmt::Arguments<'_>| {
+            let (check, rule) = rule_of(issue);
+            crate::validate::record_finding(
+                findings,
+                check,
+                cadmpeg_ir::report::Severity::Error,
+                Some(id),
+                cadmpeg_ir::report::check::Ruled {
+                    rule: &rule,
+                    message,
+                },
+            );
+        };
+    match base {
+        StateBase::Empty => {}
+        StateBase::Current(position) => {
+            let position = PositionKey::of(position);
+            if !position_valid(position, findings) {
+                return;
+            }
+            if matches!(position, PositionKey::After(MemberKey::Container(_)))
+                && !index.at_unstated_rollback(position)
+            {
+                emit(
+                    findings,
+                    StateBaseIssue::Rollback,
+                    format_args!(
+                        "state base names {position}; a stated rollback position is spelled through its member"
+                    ),
+                );
+            }
+            let Some(scope) = scope else { return };
+            let stated = index
+                .scopes
+                .get(scope)
+                .is_none_or(|scope| scope.unstated.is_none());
+            if stated && !current_positions(index, scope).contains(&position) {
+                emit(
+                    findings,
+                    StateBaseIssue::Current,
+                    format_args!(
+                        "state base names {position}, which is the position of no current state of the {owner}'s scope"
+                    ),
+                );
+            }
+        }
+        StateBase::Evaluation(base) => match index.evaluations.get(base.as_str()) {
+            None if index.ir.fragment => emit(
+                findings,
+                StateBaseIssue::Fragment,
+                format_args!(
+                    "the fragment does not hold the {owner}'s base {}",
+                    base.as_str()
+                ),
+            ),
+            None => emit(
+                findings,
+                StateBaseIssue::Missing,
+                format_args!(
+                    "state base {} is no evaluation of the design",
+                    base.as_str()
+                ),
+            ),
+            Some(base) if base.content.is_none() => emit(
+                findings,
+                StateBaseIssue::Empty,
+                format_args!(
+                    "state base {} is an evaluation with no content",
+                    base.id.as_str()
+                ),
+            ),
+            Some(_) => {}
+        },
+    }
 }
 
 /// `CadIr::is_stateless(f, c)` (§5.4, D34, D35), decided where the document
@@ -428,27 +511,15 @@ pub(super) fn is_stateless(
 ) -> Option<bool> {
     let scope = index.scope_of(MemberKey::Feature(feature.id.as_str()));
     let chain = index.configuration_chain(scope, configuration)?;
-    let suppressed = chain
-        .iter()
-        .find_map(|configuration| {
-            configuration
-                .overrides
-                .features
-                .get(&feature.id)?
-                .suppressed
-        })
-        .or_else(|| match feature.suppressed.as_ref()? {
-            Dimension::Literal(value) => Some(*value),
-            Dimension::Parameter(parameter) => parameters::boolean_in(index, &chain, parameter),
-            Dimension::Negated(parameter) => {
-                parameters::boolean_in(index, &chain, parameter).map(|value| !value)
-            }
-        });
-    if suppressed == Some(true) {
-        return Some(true);
-    }
-    let definition = index.definition_in(feature, configuration, None)?;
-    Some(definition.operation.cannot_change_state())
+    let levels = chain.iter().map(|configuration| &configuration.overrides);
+    feature
+        .stateless_under(
+            Overrides::feature_states(levels, &feature.id),
+            |parameter| {
+                Ok::<_, std::convert::Infallible>(parameters::boolean_in(index, &chain, parameter))
+            },
+        )
+        .ok()
 }
 
 pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
@@ -479,10 +550,25 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
             .active_configuration
             .as_ref()
             .map(ConfigurationId::as_str);
+        let mut stood = BTreeSet::new();
         for current in &scope.current {
             check_current_position(index, &current.at, entity, active, findings);
+            if !stood.insert(PositionKey::of(&current.at)) {
+                super::error(
+                    findings,
+                    entity,
+                    cadmpeg_ir::rule!(
+                        "design.two-current-states-stand-one-position",
+                        "two current states of a scope stand at {}",
+                        PositionKey::of(&current.at)
+                    ),
+                );
+            }
             for body in &current.bodies {
-                *listed.entry(body.as_str()).or_default() += 1;
+                let slot = listed.entry(body.as_str()).or_default();
+                if let Some(next) = slot.checked_add(1_usize) {
+                    *slot = next;
+                }
                 if !bodies.contains(body.as_str()) {
                     super::error(
                         findings,
@@ -507,12 +593,18 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
                 }
             }
             for path in current.poses.keys() {
-                *posed.entry(path).or_default() += 1;
+                let slot = posed.entry(path).or_default();
+                if let Some(next) = slot.checked_add(1_usize) {
+                    *slot = next;
+                }
                 check_path(index, Some(entity), path, moved, entity, findings);
             }
         }
         for body in &scope.unproduced {
-            *listed.entry(body.as_str()).or_default() += 1;
+            let slot = listed.entry(body.as_str()).or_default();
+            if let Some(next) = slot.checked_add(1_usize) {
+                *slot = next;
+            }
             if !bodies.contains(body.as_str()) {
                 super::error(
                     findings,
@@ -646,9 +738,10 @@ fn check_stored_features(index: &DesignRecords<'_>, findings: &mut Vec<Finding>)
         for tessellation in named {
             let id = tessellation.as_str();
             match tessellations.get(id) {
-                None => super::error(
+                None => super::missing_record(
                     findings,
                     holder,
+                    id,
                     cadmpeg_ir::rule!(
                         "design.stored-feature-names-no-tessellation-model",
                         "stored feature names {id}, which is no tessellation of the model"

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Target domains, requests, and resolution against an encoder catalog.
 
-use crate::codec::FormatId;
 use crate::document::CadIr;
+use crate::ids::FormatId;
 use crate::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind};
 use crate::report::Severity;
 use cadmpeg_core::dialect::DialectId;
@@ -157,14 +157,21 @@ impl<'a> ResolvedWrite<'a> {
         &self.target
     }
 
+    const fn catalog_row(&self) -> Result<(usize, &'static TargetDescriptor), &DialectId> {
+        match &self.target {
+            ResolvedTarget::Explicit { index, entry, .. }
+            | ResolvedTarget::Inherited { index, entry, .. }
+            | ResolvedTarget::Default { index, entry, .. } => Ok((*index, entry)),
+            ResolvedTarget::Preserved { source } => Err(source),
+        }
+    }
+
     /// The resolved catalog row, or `None` for a preserved off-catalog source.
     #[must_use]
     pub const fn entry(&self) -> Option<&'static TargetDescriptor> {
-        match &self.target {
-            ResolvedTarget::Explicit { entry, .. }
-            | ResolvedTarget::Inherited { entry, .. }
-            | ResolvedTarget::Default { entry, .. } => Some(entry),
-            ResolvedTarget::Preserved { .. } => None,
+        match self.catalog_row() {
+            Ok((_, entry)) => Some(entry),
+            Err(_) => None,
         }
     }
 
@@ -174,11 +181,9 @@ impl<'a> ResolvedWrite<'a> {
     /// preserved source of a catalog that declares no default.
     #[must_use]
     pub fn synthesized_row(&self) -> Option<(usize, &'static TargetDescriptor)> {
-        match &self.target {
-            ResolvedTarget::Explicit { index, entry, .. }
-            | ResolvedTarget::Inherited { index, entry, .. }
-            | ResolvedTarget::Default { index, entry, .. } => Some((*index, entry)),
-            ResolvedTarget::Preserved { .. } => self.available.default(),
+        match self.catalog_row() {
+            Ok(row) => Some(row),
+            Err(_) => self.available.default(),
         }
     }
 
@@ -189,11 +194,9 @@ impl<'a> ResolvedWrite<'a> {
     /// that enumeration directly.
     #[must_use]
     pub const fn index(&self) -> Option<usize> {
-        match &self.target {
-            ResolvedTarget::Explicit { index, .. }
-            | ResolvedTarget::Inherited { index, .. }
-            | ResolvedTarget::Default { index, .. } => Some(*index),
-            ResolvedTarget::Preserved { .. } => None,
+        match self.catalog_row() {
+            Ok((index, _)) => Some(index),
+            Err(_) => None,
         }
     }
 
@@ -201,11 +204,9 @@ impl<'a> ResolvedWrite<'a> {
     /// source id.
     #[must_use]
     pub const fn target_id(&self) -> &DialectId {
-        match &self.target {
-            ResolvedTarget::Explicit { entry, .. }
-            | ResolvedTarget::Inherited { entry, .. }
-            | ResolvedTarget::Default { entry, .. } => &entry.id,
-            ResolvedTarget::Preserved { source } => source,
+        match self.catalog_row() {
+            Ok((_, entry)) => &entry.id,
+            Err(source) => source,
         }
     }
 

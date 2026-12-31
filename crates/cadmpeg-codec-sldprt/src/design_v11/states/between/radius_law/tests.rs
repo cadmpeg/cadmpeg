@@ -5,18 +5,19 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
 use cadmpeg_ir::design::ops::shared::Interpolation;
 use cadmpeg_ir::design::parameter::DesignParameter;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonNegativeLength;
-use cadmpeg_ir::topology::{EdgeCarrier, ParameterInterval};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::EdgeCarrier;
 use serde_json::Value;
 
 fn fillet(stations: &[f64], curve: &Value) -> Feature {
@@ -264,4 +265,38 @@ fn a_blend_states_a_law_only_between_the_stored_radii() {
         let stated = law_with(feature, &parameters, &geometry, 0).0;
         assert_eq!(stated, expected, "{radii:?}");
     }
+}
+
+#[test]
+fn reversed_stored_radii_are_aligned_with_the_proven_chain_ends() {
+    let geometry = blend(&[3.0, 1.0], &[3.0, 1.0], 10.0);
+    let reversed =
+        [1.0, 3.0].map(|radius| Dimension::Literal(NonNegativeLength::new(radius).unwrap()));
+    let mut features = vec![with_radii(fillet(&ENDS, &line()), reversed)];
+    let right = geometry
+        .faces
+        .iter()
+        .find(|face| face.id.as_str().ends_with("#right"))
+        .unwrap();
+    let makers = HashMap::from([(&right.id, 0)]);
+    let _ = super::apply(&mut features, &[], &makers, &geometry).unwrap();
+    let FeatureOperation::Fillet(fillet) = &features[0].definition.operation else {
+        panic!("expected a fillet")
+    };
+    let [FilletSet::Edges { section, .. }] = fillet.sets.as_slice() else {
+        panic!("expected one set")
+    };
+    let Some(FilletSize::Variable(stations)) = &section.size else {
+        panic!("expected stations")
+    };
+    assert_eq!(stations.law, Some(Interpolation::Linear));
+    let values = stations
+        .points
+        .iter()
+        .map(|station| match &station.value {
+            Some(Dimension::Literal(r)) => r.get(),
+            _ => panic!("expected literal radius"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(values, vec![3.0, 1.0]);
 }

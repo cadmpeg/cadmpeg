@@ -28,8 +28,8 @@ use crate::ids::ProceduralSurfaceId;
 use crate::ids::SurfaceId;
 use crate::math::Point3;
 use crate::math::Vector3;
-use crate::units::FinitePoint3;
-use crate::units::FiniteVector3;
+use crate::scalar::FinitePoint3;
+use crate::scalar::FiniteVector3;
 use crate::CadIr;
 
 #[test]
@@ -391,7 +391,7 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
             0.25,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.25, 0.5, 0.0))
     );
     let cached_partials = model_surface_partials_by_id(
@@ -498,7 +498,7 @@ fn numerical_seventh_sweep_rail_keeps_finite_rotated_coordinates() {
 #[test]
 fn numerical_seventh_normalized_derivative_keeps_finite_results() {
     use crate::eval::unit_vector_with_derivative;
-    let vector = |x, y, z| crate::units::FiniteVector3::new(Vector3::new(x, y, z)).unwrap();
+    let vector = |x, y, z| crate::scalar::FiniteVector3::new(Vector3::new(x, y, z)).unwrap();
     for magnitude in [1.0, 1.0e200, f64::MAX] {
         let (_, derivative) = unit_vector_with_derivative(
             vector(1.0, 1.0, 1.0),

@@ -15,7 +15,7 @@ use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
 use crate::test_support::name_record;
 use crate::test_support::put_f64_fields;
-use crate::test_support::records::history_feature;
+use crate::test_support::records::{history_feature, input_class};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_test_support::bytes::set_fields;
 
@@ -67,6 +67,38 @@ fn reference_axis_lane(x: f64) -> FeatureInputLane {
     lane
 }
 
+#[test]
+fn an_axis_data_object_can_store_a_direction_from_its_second_point_to_its_first() {
+    let mut history = reference_point_history();
+    history.features[0].name = "Axis1".into();
+    history.features[0].input_class = Some("moRefAxis_c".into());
+    for (declared, along) in [(true, -1.0), (true, 1.0), (false, -1.0)] {
+        let name = name_record("Axis1");
+        let mut payload = name.clone();
+        let class = "moLineAxisData_c";
+        payload.extend([0xff, 0xff, 1, 0, 16, 0]);
+        payload.extend(class.as_bytes());
+        for value in [0.0, 0.0, -0.5, 0.0, 0.0, 0.5, -1.0, 0.0, 0.0, 0.0, along] {
+            payload.extend(f64::to_le_bytes(value));
+        }
+        let mut lane = reference_axis_lane(0.0);
+        lane.native_payload = payload.into();
+        if declared {
+            let at = name.len().try_into().unwrap();
+            lane.classes = vec![input_class("class", "lane", at, class)];
+        }
+        let read = reference_axes(
+            std::slice::from_ref(&history),
+            &[lane],
+            &std::collections::HashMap::new(),
+            &mut StreamVotes::default(),
+        );
+        let line = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, along));
+        let line = declared.then_some(line);
+        assert_eq!(read.get("point").and_then(|axis| axis.line), line);
+    }
+}
+
 fn in_slots(lanes: [FeatureInputLane; 2]) -> [FeatureInputLane; 2] {
     let mut slot = 0;
     lanes.map(|lane| {
@@ -113,6 +145,16 @@ fn a_frame_is_orthonormal_where_the_second_axis_almost_repeats_the_first() {
     let (_, x, y, _) = orthonormal_frame(Point3::new(0.0, 0.0, 0.0), x, y).unwrap();
     assert!(x.dot(y).abs() < 1.0e-12, "{}", x.dot(y));
     assert!((x.norm() - 1.0).abs() < 1.0e-15);
+}
+
+#[test]
+fn an_orthonormal_frame_is_perpendicular_for_the_near_parallel_pair() {
+    let s = 1.0 / 3.0_f64.sqrt();
+    let x = Vector3::new(s, s, s);
+    let y = Vector3::new(s + 1.0e-12, s, s);
+    let (_, x, y, _) = orthonormal_frame(Point3::new(0.0, 0.0, 0.0), x, y).expect("frame");
+    let dot = x.dot(y).abs();
+    assert!(dot <= 1.0e-15, "|dot| = {dot}");
 }
 
 #[test]

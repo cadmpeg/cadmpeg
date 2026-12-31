@@ -276,3 +276,30 @@ fn a_dimension_without_a_scalar_takes_the_loose_parameter_of_its_name() {
     };
     assert!(note.message.contains(first.id.as_str()));
 }
+
+#[test]
+fn a_deep_constant_global_equation_is_named_unread() {
+    let deep = format!("{}2*3", "-".repeat(65));
+    let xml = format!(
+        r#"<Keywords><Feature Type="EquationDriven"><Dimension Name="G1">{deep}</Dimension></Feature></Keywords>"#
+    );
+    let ir = part_with_history(xml.as_bytes(), &[]);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let histories = &native.feature_histories;
+    let readings = Readings::new(
+        nothing_decoded(),
+        None,
+        None,
+        std::collections::HashMap::default(),
+    );
+    let timeline = crate::design_v11::tree::timeline(histories).unwrap();
+    let entries = Entries::new(histories, histories, &timeline).unwrap();
+    let (parameters, _, _) = entries.parameters(&ir.design.scopes[0].definition, &readings);
+    let notes =
+        entries.uncached_equations(&parameters, &readings, &std::collections::HashMap::new());
+    let [global] = parameters.as_slice() else {
+        panic!("one global parameter: {parameters:#?}");
+    };
+    assert!(global.value.is_none());
+    assert_named_unread(&notes, global, "equation");
+}

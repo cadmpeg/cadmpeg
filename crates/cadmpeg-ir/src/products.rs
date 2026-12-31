@@ -2,27 +2,30 @@
 //! Product definitions, the occurrences they own, and the documents they
 //! come from (CADIR v11 §8.1).
 
+use crate::design::nested_override::NestedOverride;
+use crate::design::nested_override::RepresentationRef;
+use crate::provenance::ExternalDocument;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::{BuildHasher, Hash};
 
 use cadmpeg_core::text::NonBlankString;
 
 use crate::design::refs::ConfigurationRef;
 use crate::design::selection::OccurrencePath;
 use crate::design::units::UnitSystem;
-use crate::document::SourceMeta;
 use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
+use crate::provenance::SourceMeta;
 use crate::transform::Transform;
 
 crate::ids::id_type!(
     /// Stable assembly-joint identity.
-    JointId, compose
+    JointId => Any, compose
 );
 
-pub mod placed;
 mod placements;
 pub use placements::{sole, Placements};
 
@@ -255,8 +258,9 @@ impl ProductDefinition {
     /// (§2.2); `None` for a definition that is no component file.
     #[must_use]
     pub fn component_key(&self) -> Option<&str> {
-        let (_, key) = self.id.as_str().split_once('#')?;
-        self.is_component_file().then_some(key)
+        self.is_component_file()
+            .then(|| self.id.as_str().split_once('#').map(|(_, key)| key))
+            .flatten()
     }
 
     /// The bodies that this definition lists: its own, then those of its
@@ -299,45 +303,6 @@ pub fn stated_definitions(
     definitions
         .iter()
         .filter(|definition| !definition.is_document_root())
-}
-
-pub(crate) fn placed_definitions(
-    model: &crate::document::Model,
-) -> std::collections::BTreeSet<&ProductDefinitionId> {
-    model
-        .occurrences
-        .iter()
-        .map(|occurrence| &occurrence.prototype)
-        .collect()
-}
-
-/// The definitions other than the root that no occurrence of `model`
-/// places and that the document stores: each is a top-level definition of
-/// its output (§3.4, Encode sets).
-pub(crate) fn unplaced_definitions(
-    model: &crate::document::Model,
-) -> impl Iterator<Item = &ProductDefinition> {
-    let placed = placed_definitions(model);
-    model.product_definitions.iter().filter(move |definition| {
-        !definition.is_root()
-            && !matches!(definition.storage, Storage::External(_))
-            && !placed.contains(&definition.id)
-    })
-}
-
-/// The definitions at the top of `model`: those of its root file, or, in a
-/// model without one, each unplaced definition that places others and a
-/// definition that is alone in the model.
-#[must_use]
-pub fn top_definitions(model: &crate::document::Model) -> Vec<&ProductDefinition> {
-    let definitions = &model.product_definitions;
-    let roots: Vec<_> = definitions.iter().filter(|top| top.is_root()).collect();
-    if !roots.is_empty() {
-        return roots;
-    }
-    unplaced_definitions(model)
-        .filter(|top| !top.occurrences.is_empty() || definitions.len() == 1)
-        .collect()
 }
 
 /// The factory definition and configuration a table-driven member came from:
@@ -390,80 +355,6 @@ pub enum Storage {
     },
     /// A document that was not read.
     External(ExternalDocument),
-}
-
-/// Every identity a source records for a document link, and the object
-/// inside the document that the link names.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
-#[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
-pub struct ExternalDocument {
-    /// The document's path.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_path"
-    )]
-    pub path: Option<NonBlankString>,
-    /// The document's identity.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_document_id"
-    )]
-    pub document_id: Option<NonBlankString>,
-    /// The document's version.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_version"
-    )]
-    pub version: Option<NonBlankString>,
-    /// The document's stamp.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_stamp"
-    )]
-    pub stamp: Option<NonBlankString>,
-    /// The object inside the document that the link names.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_object"
-    )]
-    pub object: Option<NonBlankString>,
-}
-
-impl ExternalDocument {
-    /// A document named by its path; no identity where the path is blank.
-    pub fn path(path: impl Into<String>) -> Self {
-        Self {
-            path: NonBlankString::new(path),
-            ..Self::default()
-        }
-    }
-
-    /// A document named by its identity; no identity where it is blank.
-    pub fn document_id(document_id: impl Into<String>) -> Self {
-        Self {
-            document_id: NonBlankString::new(document_id),
-            ..Self::default()
-        }
-    }
-
-    /// The same document with the object the link names inside it; no
-    /// object where it is blank.
-    #[must_use]
-    pub fn with_object(self, object: impl Into<String>) -> Self {
-        Self {
-            object: NonBlankString::new(object),
-            ..self
-        }
-    }
 }
 
 /// One placement of a prototype definition inside the definition that owns
@@ -557,77 +448,53 @@ impl Occurrence {
             native_ref: None,
         }
     }
+
+    /// Visits the representation of this occurrence and of each nested
+    /// override that states one.
+    pub fn visit_representations<'a>(
+        &'a self,
+        mut visit: impl FnMut(Option<&'a OccurrencePath>, &'a RepresentationRef),
+    ) {
+        if let Some(shown) = &self.representation {
+            visit(None, shown);
+        }
+        for nested in &self.overrides {
+            if let Some(shown) = &nested.representation {
+                visit(Some(&nested.path), shown);
+            }
+        }
+    }
 }
 
-impl crate::document::CadIr {
-    /// The root definition of a document that holds a model (§8.1), stated
-    /// here where it is absent: [`Self::root_definition`]. A container decode
-    /// holds no model records, so it states none and returns `None`.
-    pub fn state_root_definition(
-        &mut self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        id: ProductDefinitionId,
-        document: ExternalDocument,
-    ) -> Result<Option<&mut ProductDefinition>, cadmpeg_core::CodecError> {
-        if ctx.container_only() {
-            return Ok(None);
-        }
-        self.root_definition(ctx, id, document).map(Some)
-    }
-
-    /// States the root definition (§8.1) and returns it: the first
-    /// definition stored in the root file, or else a new one with `id` and
-    /// the identities `document` the root file records about itself. The
-    /// root then owns every body that no definition owns or shows for an
-    /// instance: what the file holds at its top. A later call gives it the
-    /// bodies added since. A new root is charged to `ctx` as one entity, so a
-    /// decoder that then admits its entity total counts it as admitted.
-    pub fn root_definition(
-        &mut self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        id: ProductDefinitionId,
-        document: ExternalDocument,
-    ) -> Result<&mut ProductDefinition, cadmpeg_core::CodecError> {
-        let definitions = &self.model.product_definitions;
-        let held: std::collections::BTreeSet<&str> = definitions
-            .iter()
-            .flat_map(ProductDefinition::listed_bodies)
-            .map(BodyId::as_str)
-            .collect();
-        let bodies: Vec<BodyId> = self
-            .geometry
-            .bodies
-            .iter()
-            .filter(|body| !held.contains(body.id.as_str()))
-            .map(|body| body.id.clone())
-            .collect();
-        let index = match definitions.iter().position(ProductDefinition::is_root) {
-            Some(index) => index,
-            None => {
-                ctx.charge_entities(1, "root product definition")?;
-                self.model
-                    .product_definitions
-                    .push(ProductDefinition::root(id, document));
-                self.model.product_definitions.len() - 1
-            }
-        };
-        let root = &mut self.model.product_definitions[index];
-        root.bodies.extend(bodies);
-        Ok(root)
-    }
-
-    /// States each tessellation whose role is `Unresolved` as a display of
-    /// `definition`: for a decoder whose stored meshes each display the
-    /// geometry of the one definition its file holds at its top.
-    pub fn display_unresolved_meshes(&mut self, definition: &ProductDefinitionId) {
-        for mesh in &mut self.model.tessellations {
-            if matches!(mesh.of, crate::tessellation::Meshed::Unresolved) {
-                mesh.of = crate::tessellation::Meshed::Display {
-                    definition: definition.clone(),
-                };
-            }
+/// The first of `definitions` that lists each member that `members` gives:
+/// its owner.
+#[doc(hidden)]
+pub fn first_listing<'a, K, S>(
+    definitions: impl IntoIterator<Item = &'a ProductDefinition>,
+    members: fn(&'a ProductDefinition) -> &'a [K],
+) -> HashMap<&'a K, &'a ProductDefinition, S>
+where
+    K: Eq + Hash,
+    S: BuildHasher + Default,
+{
+    let mut owners = HashMap::default();
+    for definition in definitions {
+        for member in members(definition) {
+            owners.entry(member).or_insert(definition);
         }
     }
+    owners
+}
+
+/// The definition that lists `body` among the bodies it owns.
+#[doc(hidden)]
+pub fn body_owner<'ir>(
+    definitions: &'ir [ProductDefinition],
+    body: &BodyId,
+) -> Option<&'ir ProductDefinition> {
+    definitions
+        .iter()
+        .find(|definition| definition.bodies.contains(body))
 }
 
 /// The definition that lists `occurrence` among the occurrences it owns.
@@ -671,7 +538,7 @@ pub fn relist<I: Ord + Clone>(
             None => true,
         });
     }
-    for (id, owner) in places {
+    for (id, owner) in owners {
         if listed.insert(id) {
             list(&mut definitions[owner]).push(id.clone());
         }
@@ -695,7 +562,6 @@ pub struct InstanceBodies {
 mod tests {
     mod instance;
     mod placements;
-    mod presence;
     mod root;
     mod wire;
 }
@@ -715,11 +581,6 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_file_source, SourceMeta, "source");
-cadmpeg_core::named_optional_field!(deserialize_path, NonBlankString, "path");
-cadmpeg_core::named_optional_field!(deserialize_document_id, NonBlankString, "document_id");
-cadmpeg_core::named_optional_field!(deserialize_version, NonBlankString, "version");
-cadmpeg_core::named_optional_field!(deserialize_stamp, NonBlankString, "stamp");
-cadmpeg_core::named_optional_field!(deserialize_object, NonBlankString, "object");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_excluded_from_bom<T>, T, "excluded_from_bom");
@@ -744,14 +605,8 @@ cadmpeg_core::named_optional_field!(deserialize_configuration, ConfigurationRef,
 mod instance;
 pub use instance::{decisive_path, instance_bodies, InstanceState};
 
-mod nested_override;
-pub use nested_override::NestedOverride;
-
-mod presence;
-pub use presence::{Absence, AbsentParts, Presence};
-
 mod representation;
 pub use representation::{
     ListedContent, MemberAction, MemberRule, Representation, RepresentationContent,
-    RepresentationDetail, RepresentationMember, RepresentationRef,
+    RepresentationDetail, RepresentationMember,
 };

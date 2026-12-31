@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer bounded patches as sheet components with shared native edges.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod component;
 mod shell_nesting;
 
@@ -8,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface, SurfaceGeometry};
@@ -17,12 +20,11 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::roster::BodyRoots;
@@ -43,7 +45,12 @@ const EDGE_SAMPLES: u32 = 40;
 const MAX_SHARED_EDGE_SEED_GAP_MM: f64 = 0.005;
 // resource-cap: MAX_CORROBORATED_VERTEX_GAP_MM = N
 pub(super) const MAX_CORROBORATED_VERTEX_GAP_MM: f64 = 0.005;
-type AdmittedEdges = BTreeMap<usize, (usize, usize, usize)>;
+enum AdmittedEdge {
+    Once(usize, usize),
+    Multiple,
+}
+
+type AdmittedEdges = BTreeMap<usize, AdmittedEdge>;
 
 #[derive(Clone, Copy, Default)]
 struct Reconciliation {
@@ -62,12 +69,12 @@ fn edge_discrepancy(a: &Use, b: &Use) -> f64 {
             let fraction = f64::from(step) / f64::from(EDGE_SAMPLES);
             let a = curve_point(
                 &a.curve,
-                interval_parameter(a.curve.full_knot_endpoints().endpoints(), fraction),
+                interval_parameter(a.curve.full_knot_endpoints(), fraction),
             )?;
             let b = curve_point(
                 &b.curve,
                 interval_parameter(
-                    b.curve.full_knot_endpoints().endpoints(),
+                    b.curve.full_knot_endpoints(),
                     if same { fraction } else { 1.0 - fraction },
                 ),
             )?;
@@ -83,8 +90,7 @@ fn matches_edge(a: &Use, b: &Use) -> Option<bool> {
 fn matches_edge_within(a: &Use, b: &Use, tolerance: f64) -> Option<bool> {
     let same = edge_alignment::edge_relation(a, b)?;
     let [first, second] = [a, b].map(|side| CurveGauge::new(&side.curve));
-    let at =
-        |side: &Use, f: f64| interval_parameter(side.curve.full_knot_endpoints().endpoints(), f);
+    let at = |side: &Use, f: f64| interval_parameter(side.curve.full_knot_endpoints(), f);
     (0..=EDGE_SAMPLES)
         .all(|step| {
             let f = f64::from(step) / f64::from(EDGE_SAMPLES);
@@ -189,14 +195,15 @@ pub(super) fn append_with_wires(
             })
     });
     let mut components = Vec::new();
-    let mut count = 0;
-    let mut closed_solids = 0;
-    let mut inferred_senses = 0;
+    let mut count = 0_usize;
+    let mut closed_solids = 0_usize;
+    let mut inferred_senses = 0_usize;
     let mut boundary_recovery = [(0_usize, 0.0_f64); 5];
-    let mut reconciled = [0; 4];
+    let mut reconciled = [0_usize; 4];
     let mut max_discrepancy_mm = 0.0_f64;
-    let (mut rolling_ball, mut offset, mut ruled, mut extrusion) = (0, 0, 0, 0);
-    let (mut adjusted, mut max_shift_mm) = (0, 0.0_f64);
+    let (mut rolling_ball, mut offset, mut ruled, mut extrusion) =
+        (0_usize, 0_usize, 0_usize, 0_usize);
+    let (mut adjusted, mut max_shift_mm) = (0_usize, 0.0_f64);
     for ((source, body), patches) in &mut ordered_bodies {
         let (source, body) = (*source, *body);
         let roots = body_roots
@@ -239,9 +246,11 @@ pub(super) fn append_with_wires(
         let mut pending = selected;
         while let Some(start) = pending.pop_first() {
             let mut component = vec![start];
-            let mut next = 0;
+            let mut next = 0_usize;
             while let Some(&index) = component.get(next) {
-                next += 1;
+                next = next
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("CATIA component cursor overflow"))?;
                 for side in &patches[index].sides {
                     for &neighbor in &by_edge[&side.edge] {
                         if pending.remove(&neighbor) {
@@ -297,9 +306,13 @@ pub(super) fn append_with_wires(
                 admission,
             )?;
             placed.insert((index, root), PlacedShell { region, cavity });
-            count += patches.len();
+            count = count
+                .checked_add(patches.len())
+                .ok_or_else(|| CodecError::malformed("CATIA transferred patch count overflow"))?;
             if closed_solid {
-                closed_solids += 1;
+                closed_solids = closed_solids
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("CATIA closed solid count overflow"))?;
             }
             for record in &read.reconciliations {
                 for (count, gap) in reconciled.iter_mut().zip([
@@ -309,7 +322,9 @@ pub(super) fn append_with_wires(
                     record.replaced_edge,
                 ]) {
                     if let Some(gap) = gap {
-                        *count += 1;
+                        *count = count.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("CATIA reconciliation count overflow")
+                        })?;
                         max_discrepancy_mm = max_discrepancy_mm.max(gap);
                     }
                 }
@@ -343,28 +358,56 @@ pub(super) fn append_with_wires(
                     patch.recovery.spline_endpoint_shift_mm,
                 ]) {
                     if gap > 0.0 {
-                        *faces += 1;
+                        *faces = faces.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("CATIA boundary recovery count overflow")
+                        })?;
                         *largest = largest.max(gap);
                     }
                 }
             }
-            inferred_senses += patches.iter().filter(|patch| patch.sense_inferred).count();
+            inferred_senses = inferred_senses
+                .checked_add(patches.iter().filter(|patch| patch.sense_inferred).count())
+                .ok_or_else(|| CodecError::malformed("CATIA inferred sense count overflow"))?;
             for fit in patches.iter().filter_map(|patch| patch.surface_fit) {
                 match fit {
                     SheetSurfaceFit::RollingBall { max_rail_shift_mm } => {
-                        rolling_ball += 1;
-                        adjusted += usize::from(max_rail_shift_mm > 0.0);
+                        rolling_ball = rolling_ball.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("CATIA rolling-ball fit count overflow")
+                        })?;
+                        if max_rail_shift_mm > 0.0 {
+                            adjusted = adjusted.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("CATIA adjusted rail count overflow")
+                            })?;
+                        }
                         max_shift_mm = max_shift_mm.max(max_rail_shift_mm);
                     }
-                    SheetSurfaceFit::Offset => offset += 1,
-                    SheetSurfaceFit::Ruled => ruled += 1,
-                    SheetSurfaceFit::Extrusion => extrusion += 1,
+                    SheetSurfaceFit::Offset => {
+                        offset = offset.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("CATIA offset fit count overflow")
+                        })?;
+                    }
+                    SheetSurfaceFit::Ruled => {
+                        ruled = ruled.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("CATIA ruled fit count overflow")
+                        })?;
+                    }
+                    SheetSurfaceFit::Extrusion => {
+                        extrusion = extrusion.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("CATIA extrusion fit count overflow")
+                        })?;
+                    }
                 }
             }
         }
     }
     if reconciled.iter().any(|&count| count != 0) {
-        refusal.push_shared_boundary_reconciled(reconciled, max_discrepancy_mm);
+        let [vertex, seed, retry, replaced] = reconciled;
+        refusal.push_note(
+            CatiaLossCode::TopologySharedBoundaryReconciled,
+            format!(
+                "Chose reconciled native shared-boundary readings for emitted faces with vertex repair on {vertex} faces, seed alignment on {seed} faces, and shared-edge retry on {retry} faces. Replaced shared curves on {replaced} previously admitted faces. Largest discrepancy was {max_discrepancy_mm:.9} mm. Faces can occur in more than one path count."
+            ),
+        );
     }
     for (code, (faces, gap)) in [
         CatiaLossCode::GeometryRollingSheetExtended,
@@ -386,13 +429,18 @@ pub(super) fn append_with_wires(
     if closed_solids != 0 {
         refusal.push_closed_shell_solid_inferred(closed_solids);
     }
-    if rolling_ball + offset + ruled + extrusion != 0 {
+    let fitted_count = rolling_ball
+        .checked_add(offset)
+        .and_then(|n| n.checked_add(ruled))
+        .and_then(|n| n.checked_add(extrusion))
+        .ok_or_else(|| CodecError::malformed("CATIA fitted surface count overflow"))?;
+    if fitted_count != 0 {
         refusal.push_sheet_surface_fitted(rolling_ball, offset, ruled, extrusion);
     }
     if adjusted != 0 {
         refusal.push_rolling_ball_rails_adjusted(adjusted, max_shift_mm);
     }
-    let mut emitted_wire_count = 0usize;
+    let mut emitted_wire_count = 0_usize;
     for wire in wires {
         if append_wire_body(
             ir,
@@ -401,7 +449,9 @@ pub(super) fn append_with_wires(
             admission,
             hidden_source == Some(wire.source),
         )? {
-            emitted_wire_count += 1;
+            emitted_wire_count = emitted_wire_count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("CATIA emitted wire count overflow"))?;
         }
     }
     let complete_exact = (selected_face_count > 0 || selected_wire_count > 0)
@@ -410,7 +460,7 @@ pub(super) fn append_with_wires(
         && count == selected_face_count
         && emitted_wire_count == selected_wire_count
         && inferred_senses == 0
-        && rolling_ball + offset + ruled + extrusion == 0
+        && fitted_count == 0
         && reconciled == [0; 4]
         && boundary_recovery.iter().all(|&(faces, _)| faces == 0);
     let loss = (!complete_exact && count != 0).then(|| {
@@ -481,7 +531,7 @@ fn repair_corroborated_vertices(
                 continue;
             }
             let witnessed = patch.sides.iter().any(|witness| {
-                let Some(&(1, face, edge)) = edges.get(&witness.edge) else {
+                let Some(&AdmittedEdge::Once(face, edge)) = edges.get(&witness.edge) else {
                     return false;
                 };
                 let prior = &prior[face].sides[edge];
@@ -493,7 +543,7 @@ fn repair_corroborated_vertices(
                     && prior
                         .vertices
                         .iter()
-                        .zip(prior.curve.full_knot_endpoints().endpoints())
+                        .zip(prior.curve.full_knot_endpoints())
                         .any(|(&(id, point), parameter)| {
                             id == vertex
                                 && point.distance(anchor) <= GAP_MM
@@ -534,10 +584,8 @@ fn endpoint_witnesses(patches: &[Patch]) -> BTreeMap<usize, Vec<TrimEndpoint>> {
     let mut witnesses = BTreeMap::<_, Vec<_>>::new();
     for patch in patches {
         for side in &patch.sides {
-            for (&(vertex, _), parameter) in side
-                .vertices
-                .iter()
-                .zip(side.curve.full_knot_endpoints().endpoints())
+            for (&(vertex, _), parameter) in
+                side.vertices.iter().zip(side.curve.full_knot_endpoints())
             {
                 if let Some(point) = curve_point(&side.curve, parameter) {
                     witnesses.entry(vertex).or_default().push(TrimEndpoint {
@@ -559,7 +607,7 @@ fn has_trim_witnesses(
 ) -> bool {
     side.vertices
         .iter()
-        .zip(side.curve.full_knot_endpoints().endpoints())
+        .zip(side.curve.full_knot_endpoints())
         .all(|(&(vertex, anchor), parameter)| {
             curve_point(&side.curve, parameter).is_some_and(|point| {
                 point.distance(anchor) <= GAP_MM
@@ -603,7 +651,7 @@ fn compatible_patches(
                     .or_insert_with(|| *vertices.get(&vertex).unwrap_or(&point));
                 point.distance(existing) <= GAP_MM
             }) && match edges.get(&side.edge) {
-                Some(&(1, face, side_index)) => {
+                Some(&AdmittedEdge::Once(face, side_index)) => {
                     let first = &prior[face].sides[side_index];
                     let native_bound = first
                         .inferred_accuracy
@@ -676,8 +724,8 @@ fn compatible_patches(
         for (side_index, side) in patch.sides.iter().enumerate() {
             edges
                 .entry(side.edge)
-                .and_modify(|(count, _, _)| *count += 1)
-                .or_insert((1, index, side_index));
+                .and_modify(|entry| *entry = AdmittedEdge::Multiple)
+                .or_insert(AdmittedEdge::Once(index, side_index));
         }
         rest[0] = candidate;
     }
@@ -725,8 +773,8 @@ fn compatible_patches(
                 }
                 edges
                     .entry(side.edge)
-                    .and_modify(|(count, _, _)| *count += 1)
-                    .or_insert((1, index, side_index));
+                    .and_modify(|entry| *entry = AdmittedEdge::Multiple)
+                    .or_insert(AdmittedEdge::Once(index, side_index));
             }
             admitted.insert(index);
             admitted_faces.insert(retry.face);
@@ -779,11 +827,7 @@ fn centered_candidate(
         .chain([patch])
     {
         for side in &candidate.sides {
-            for (&(id, point), t) in side
-                .vertices
-                .iter()
-                .zip(side.curve.full_knot_endpoints().endpoints())
-            {
+            for (&(id, point), t) in side.vertices.iter().zip(side.curve.full_knot_endpoints()) {
                 if let Some(sites) = sites.get_mut(&id) {
                     sites.push(point);
                     sites.push(curve_point(&side.curve, t)?);
@@ -816,10 +860,8 @@ fn reconcile_admitted_vertices(
     let mut sites = BTreeMap::<usize, Vec<Point3>>::new();
     for &index in admitted {
         for side in &patches[index].sides {
-            for (&(vertex, point), parameter) in side
-                .vertices
-                .iter()
-                .zip(side.curve.full_knot_endpoints().endpoints())
+            for (&(vertex, point), parameter) in
+                side.vertices.iter().zip(side.curve.full_knot_endpoints())
             {
                 let sites = sites.entry(vertex).or_default();
                 sites.push(point);
@@ -872,7 +914,7 @@ fn retry_shared_boundary(
     let mut modified = vertex_gap > 0.0;
     for side in &mut retry.sides {
         match edges.get(&side.edge) {
-            Some(&(1, face, edge)) => {
+            Some(&AdmittedEdge::Once(face, edge)) => {
                 let prior = &admitted[face].sides[edge];
                 if matches_edge(prior, side).is_none() {
                     if edge_alignment::align(prior, side, &retry.surface).is_none() {
@@ -1103,11 +1145,8 @@ fn append_component(
             tolerance,
             ..Edge::new(
                 edge_id,
-                EdgeCarrier::new(
-                    Some(curve),
-                    Some(side.curve.full_knot_endpoints().endpoints()),
-                )
-                .map_err(CodecError::malformed)?,
+                EdgeCarrier::new(Some(curve), Some(side.curve.full_knot_endpoints()))
+                    .map_err(CodecError::malformed)?,
             )
         });
     }
@@ -1186,7 +1225,7 @@ fn append_component(
                 });
                 let pcurve_use = PcurveUse::over(
                     pcurve,
-                    side.curve.full_knot_endpoints().endpoints(),
+                    side.curve.full_knot_endpoints(),
                     side.forward == flip_shell,
                 )
                 .map_err(CodecError::malformed)?;
@@ -1389,11 +1428,8 @@ fn append_wire_body(
             tolerance: cadmpeg_ir::scalar::PositiveLength::new(GAP_MM),
             ..Edge::new(
                 edge_id.clone(),
-                EdgeCarrier::new(
-                    Some(curve_id),
-                    Some(edge.curve.full_knot_endpoints().endpoints()),
-                )
-                .map_err(CodecError::malformed)?,
+                EdgeCarrier::new(Some(curve_id), Some(edge.curve.full_knot_endpoints()))
+                    .map_err(CodecError::malformed)?,
             )
         });
         edge_ids.push(edge_id);

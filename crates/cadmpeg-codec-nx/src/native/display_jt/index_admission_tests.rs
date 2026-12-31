@@ -29,7 +29,12 @@ fn refused_at(adjust: impl FnOnce(&mut DecodePolicy)) -> (ResourceDimension, Str
     let container = one_row_index();
 
     cadmpeg_core::decode::test_support::with_decode_context_over(&[], adjust, |ctx| {
-        let error = super::display_jt_indices(ctx, &container).unwrap_err();
+        let error = super::display_jt_indices(
+            ctx,
+            &container,
+            &mut super::DisplayJtUnreadReasons::default(),
+        )
+        .unwrap_err();
         let CodecError::ResourceLimit(limit) = error else {
             panic!("expected resource refusal");
         };

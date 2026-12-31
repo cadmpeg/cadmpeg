@@ -8,9 +8,10 @@ use std::io::{Cursor, Write};
 use cadmpeg_core::json;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::nested_override::RepresentationRef;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, RepresentationRef, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::Severity;
 use serde_json::Value;
 
@@ -135,11 +136,9 @@ fn find_definition<'a>(
     ir: &'a cadmpeg_ir::CadIr,
     id: &cadmpeg_ir::ids::ProductDefinitionId,
 ) -> &'a ProductDefinition {
-    ir.model
-        .product_definitions
-        .iter()
-        .find(|def| &def.id == id)
-        .unwrap_or_else(|| panic!("missing product definition {id}"))
+    cadmpeg_test_support::ids::find_by_id(&ir.model.product_definitions, id.as_str(), |d| {
+        d.id.as_str()
+    })
 }
 
 fn scope_features<'a>(

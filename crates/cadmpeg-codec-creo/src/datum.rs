@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Standard model-space datum planes stored in `ActDatums`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod boundary_planes;
+pub(crate) mod definitions;
+pub(crate) mod entities;
 pub(crate) mod plane_frames;
 
 use cadmpeg_core::bytes::find_from as find;
@@ -123,10 +127,28 @@ pub(crate) struct DatumCylinder {
     pub(crate) offset_in_payload: usize,
 }
 
+pub(crate) enum ActiveDatumPlane {
+    AxisAligned(DatumPlaneRecord),
+    Tilted(plane_frames::StoredPlane),
+}
+
 pub(crate) fn planes(
     payload: &[u8],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<DatumPlaneRecord> {
+    planes_and_frames(payload, losses)
+        .into_iter()
+        .filter_map(|plane| match plane {
+            ActiveDatumPlane::AxisAligned(record) => Some(record),
+            ActiveDatumPlane::Tilted(_) => None,
+        })
+        .collect()
+}
+
+pub(crate) fn planes_and_frames(
+    payload: &[u8],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Vec<ActiveDatumPlane> {
     let rows = crate::surface::counted_row_bounds(payload);
     let mut planes = Vec::new();
     for (index, (row, frame_end)) in rows.iter().enumerate().filter(|(_, (row, _))| {
@@ -135,8 +157,9 @@ pub(crate) fn planes(
             && row.boundary_type == crate::surface::BoundaryType::Code01
             && row.next_surface == 0
     }) {
-        let row_end = rows
-            .get(index + 1)
+        let row_end = index
+            .checked_add(1)
+            .and_then(|next| rows.get(next))
             .map_or(*frame_end, |(next, _)| (*frame_end).min(next.offset));
         if let Some(plane) = positional_plane(payload, row, row_end, losses) {
             planes.push(plane);
@@ -152,10 +175,10 @@ pub(crate) fn cylinders(
 ) -> Result<Vec<DatumCylinder>, CodecError> {
     let rows = crate::surface::rows(payload);
     let cache = scalar::ScalarCache::from_section(payload);
-    let mut refusals = crate::lane_refusal::LaneRefusals::new();
+    let mut refusals = Vec::new();
     let prototypes = crate::surface::named_prototype_records(ctx, payload, &mut refusals)?;
-    for refusal in refusals.take_records() {
-        losses.push(crate::loss::CreoLossCode::SurfacePrototypeFieldRetained.note(refusal));
+    for refusal in refusals {
+        losses.push(crate::loss::CreoLossCode::SurfacePrototypeFieldRetained.note(refusal.text));
     }
     let parameters = crate::surface::parameter_records_for_rows_cached(
         ctx,
@@ -163,6 +186,7 @@ pub(crate) fn cylinders(
         payload,
         &rows,
         &prototypes,
+        None,
         losses,
     )?;
     let frame_bounds = crate::surface::complete_surface_array_bounds(payload);
@@ -267,13 +291,10 @@ fn active_cylinder_frame(
             continue;
         }
         let length = signed_length.abs();
-        let mut axis_indices = (0..3).filter(|index| close(spans[*index], length));
-        let Some(axis_index) = axis_indices.next() else {
+        let axis_indices = (0..3).filter(|index| close(spans[*index], length));
+        let Some(axis_index) = cadmpeg_core::decode::exactly_one(axis_indices) else {
             continue;
         };
-        if axis_indices.next().is_some() {
-            continue;
-        }
         let [first_radial, second_radial] = match axis_index {
             0 => [1, 2],
             1 => [0, 2],
@@ -322,12 +343,18 @@ fn active_cylinder_frame(
     selected
 }
 
+fn is_axis_aligned_normal(normal: [f64; 3]) -> bool {
+    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        .into_iter()
+        .any(|axis| crate::vecmath::dot(normal, axis).abs() >= 1.0 - EPS_DATUM_COORDINATE_AGREEMENT)
+}
+
 fn positional_plane(
     payload: &[u8],
     row: &SurfaceRow,
     row_end: usize,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Option<DatumPlaneRecord> {
+) -> Option<ActiveDatumPlane> {
     let start = crate::surface::row_prefix::positional_body_start(payload, row)?;
     let body = payload.get(start..row_end)?;
     let (values, frame) = match plane_frames::positional(body) {
@@ -337,22 +364,28 @@ fn positional_plane(
             return None;
         }
     };
-    outline_plane(
+    if let Some(record) = outline_plane(
         row.id,
         row.feature_id,
         values.get(4..)?.try_into().ok()?,
         row.offset,
         frame,
-    )
-    .or_else(|| {
-        plane_frames::note(
-            losses,
-            row.id,
-            row.offset,
-            plane_frames::Refusal::FrameOutline,
-        );
-        None
-    })
+    ) {
+        return Some(ActiveDatumPlane::AxisAligned(record));
+    }
+    if !is_axis_aligned_normal(frame.axis()) {
+        return Some(ActiveDatumPlane::Tilted(plane_frames::StoredPlane {
+            row: row.clone(),
+            frame,
+        }));
+    }
+    plane_frames::note(
+        losses,
+        row.id,
+        row.offset,
+        plane_frames::Refusal::FrameOutline,
+    );
+    None
 }
 
 fn outline_plane(
@@ -363,13 +396,14 @@ fn outline_plane(
     frame: crate::surface::PositionalFrame,
 ) -> Option<DatumPlaneRecord> {
     let [x0, y0, z0, x1, y1, z1] = outline;
-    let mut axes = [(Axis::X, x0, x1), (Axis::Y, y0, y1), (Axis::Z, z0, z1)]
-        .into_iter()
-        .filter(|(_, a, b)| {
-            (a - b).abs() <= EPS_DATUM_COORDINATE_AGREEMENT * a.abs().max(b.abs()).max(1.0)
-        })
-        .map(|(axis, _, _)| axis);
-    let axis = axes.next().filter(|_| axes.next().is_none())?;
+    let equal = [(x0, x1), (y0, y1), (z0, z1)].map(|(a, b)| {
+        Some((a - b).abs() <= EPS_DATUM_COORDINATE_AGREEMENT * a.abs().max(b.abs()).max(1.0))
+    });
+    let axis = match crate::surface::sole_held_axis(equal)? {
+        0 => Axis::X,
+        1 => Axis::Y,
+        _ => Axis::Z,
+    };
     let normal = DatumPlane::new(axis, 0.0)?.normal();
     (crate::vecmath::dot(frame.axis(), normal).abs() >= 1.0 - EPS_DATUM_COORDINATE_AGREEMENT)
         .then_some(())?;
@@ -400,7 +434,7 @@ pub(crate) fn named_plane(
         let outline = find(payload, marker, 0)?;
         let id_marker = b"\xe0\x01geom_id\0";
         let id_at = cadmpeg_core::bytes::rfind_in(payload, id_marker, 0, outline)?;
-        let id_start = id_at + id_marker.len();
+        let id_start = id_at.checked_add(id_marker.len())?;
         let feature_marker = b"feat_id\0";
         let feature_at = cadmpeg_core::bytes::rfind_in(payload, feature_marker, 0, outline)?;
         let feature_field_start = feature_at.checked_sub(2)?;
@@ -412,7 +446,7 @@ pub(crate) fn named_plane(
             .unwrap_or(outline);
         let (id, id_end) = named_row_identifier(payload, id_start, packed)?;
         (id_end <= feature_field_start).then_some(())?;
-        let feature_start = feature_at + feature_marker.len();
+        let feature_start = feature_at.checked_add(feature_marker.len())?;
         let (feature_id, feature_end) = named_row_identifier(payload, feature_start, packed)?;
         (feature_end <= outline_field_start).then_some(())?;
         Some((outline, id, feature_id))

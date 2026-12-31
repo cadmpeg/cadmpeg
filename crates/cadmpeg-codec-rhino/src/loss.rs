@@ -60,10 +60,6 @@ impl Diagnostics {
         self.0.splice(0..0, earlier.0);
     }
 
-    pub(crate) fn truncate(&mut self, len: usize) {
-        self.0.truncate(len);
-    }
-
     pub(crate) fn append(&mut self, other: &mut Self) {
         self.0.append(&mut other.0);
     }
@@ -90,6 +86,14 @@ impl PartError for cadmpeg_core::CodecError {
     }
 }
 
+/// A limit is `Err`. Any other outcome, including a non-limit failure, is `Ok`.
+pub(crate) fn admit_non_resource<T, E: PartError>(parsed: Result<T, E>) -> Result<Result<T, E>, E> {
+    match parsed {
+        Err(error) if error.is_limit() => Err(error),
+        other => Ok(other),
+    }
+}
+
 impl Diagnostics {
     /// The part that `parsed` holds, or nothing and the warning
     /// `label: error`. A decode limit ends the read.
@@ -99,9 +103,8 @@ impl Diagnostics {
         code: impl Into<Option<RhinoLossCode>>,
         label: impl std::fmt::Display,
     ) -> Result<Option<T>, E> {
-        match parsed {
+        match admit_non_resource(parsed)? {
             Ok(value) => Ok(Some(value)),
-            Err(error) if error.is_limit() => Err(error),
             Err(error) => {
                 self.push_coded(code, format_args!("{label}: {error}"));
                 Ok(None)

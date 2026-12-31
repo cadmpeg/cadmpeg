@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::{
     shared::{Limit, LinearLayout, PatternLayout, Spacing, Span},
     sheet_metal::{NormalSide, SheetMetalKind},
 };
-use cadmpeg_ir::design::options::{BodyForm, Boolean, Targets};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, NativeOption, Targets};
 use cadmpeg_ir::design::selection::{Picks, Selection};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use std::collections::BTreeMap;
@@ -33,22 +33,22 @@ fn positive(value: f64) -> PositiveLength {
 const SELECTION: &str = "inventor:pmdc:selection#synthetic";
 const PROFILE_NAME: &str = "inventor:pmdc:profile#synthetic";
 
-fn direction(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::NonzeroVector3 {
-    cadmpeg_ir::units::NonzeroVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+fn direction(x: f64, y: f64, z: f64) -> cadmpeg_ir::scalar::NonzeroVector3 {
+    cadmpeg_ir::scalar::NonzeroVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
         .expect("direction")
 }
-fn unit(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::UnitVector3 {
-    cadmpeg_ir::units::UnitVector3::normalized_nonzero(
-        cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+fn unit(x: f64, y: f64, z: f64) -> cadmpeg_ir::scalar::UnitVector3 {
+    cadmpeg_ir::scalar::UnitVector3::normalized_nonzero(
+        cadmpeg_ir::scalar::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
             .expect("vector"),
     )
     .expect("unit")
 }
-fn vector(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FiniteVector3 {
-    cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z)).expect("vector")
+fn vector(x: f64, y: f64, z: f64) -> cadmpeg_ir::scalar::FiniteVector3 {
+    cadmpeg_ir::scalar::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z)).expect("vector")
 }
-fn point(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
-    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).expect("point")
+fn point(x: f64, y: f64, z: f64) -> cadmpeg_ir::scalar::FinitePoint3 {
+    cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).expect("point")
 }
 fn feature_id(name: &str) -> FeatureId {
     FeatureId::mint(name).expect("id")
@@ -133,16 +133,26 @@ fn project_patterns_over(
         .expect("history");
     let original = ir.model.clone();
     let mut losses = Vec::new();
+    let mut inventory = crate::feature::FeatureInventory::default();
+    inventory.features = records.to_vec();
+    inventory.pattern_features = patterns.to_vec();
+    inventory.properties = properties.to_vec();
+    let index = super::super::FinishIndex::new(
+        &inventory,
+        parameters,
+        reads.parameters,
+        selections::SketchData {
+            sketches: &reads.sketches.sketches,
+            entities: &reads.sketches.entities,
+            arrangements: None,
+        },
+    );
     project(
         &ctx,
         &mut ir.ir,
-        Records {
-            features: records,
-            patterns,
-            properties,
-        },
-        parameters,
-        reads,
+        &inventory.properties,
+        reads.nodes,
+        &index,
         &mut losses,
     )
     .expect("operations");
@@ -204,7 +214,7 @@ fn sketch_read() -> crate::sketch::read::ReadSketch {
         owner: feature_id("inventor:design:feature#sketch"),
         name: None,
         frame: None,
-        axes: crate::sketch::read::SketchAxes::new(
+        axes: crate::sketch::read::PlaneFrame::new(
             cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
             cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
             cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
@@ -634,7 +644,7 @@ fn combine_of_an_empty_tool_collection_states_no_tool() {
     let mut recorded = operation::Operation::Combine {
         target: body_name(SELECTION),
         tools: maps::BodyOperand::set(Vec::new()),
-        op: operation::CombineOp::Join,
+        op: cadmpeg_ir::design::options::BooleanOp::Join,
         keep_tools: false,
     };
     recorded.resolve(
@@ -653,6 +663,38 @@ fn combine_of_an_empty_tool_collection_states_no_tool() {
 }
 
 #[test]
+fn a_thread_without_a_standard_keeps_its_designation_and_class() {
+    let mut record = hole_record();
+    let operation::Operation::Hole(hole) = &mut record else {
+        panic!("hole");
+    };
+    hole.thread = Some(crate::feature::thread::HoleThreadFields {
+        standard: None,
+        designation: Some(cadmpeg_core::nonblank_literal!("M4")),
+        class: Some(cadmpeg_core::nonblank_literal!("6H")),
+        minor_diameter: None,
+        pitch: None,
+        decimal_comma_assumed: false,
+    });
+    let (stated, reason, partial) = recorded::stated(&record, selections::SketchData::default());
+    assert!(reason.is_some() && partial);
+    let FeatureOperation::Hole(value) = stated else {
+        panic!("hole");
+    };
+    for (key, text) in [
+        (cadmpeg_ir::codec_name!("inventor:thread_designation"), "M4"),
+        (cadmpeg_ir::codec_name!("inventor:thread_class"), "6H"),
+    ] {
+        assert_eq!(
+            value.native_options.get(&key),
+            Some(&NativeOption::Text(Dimension::Literal(
+                cadmpeg_core::text::NonBlankString::new(text).expect("text")
+            )))
+        );
+    }
+}
+
+#[test]
 fn cosmetic_thread_keeps_standard_size_and_pitch() {
     let thread = |standard| operation::Operation::Thread {
         face: faces(),
@@ -660,6 +702,7 @@ fn cosmetic_thread_keeps_standard_size_and_pitch() {
         pitch: Some(positive(0.75)),
         standard,
         designation: Some(cadmpeg_core::nonblank_literal!("M4")),
+        decimal_comma_assumed: false,
     };
     let (FeatureOperation::Thread(value), None) =
         marked(&thread(Some(cadmpeg_core::nonblank_literal!("Synthetic"))))
@@ -731,7 +774,7 @@ fn unread_second_termination_keeps_the_first_limit() {
 }
 
 fn rotated_move_steps(
-    translation: cadmpeg_ir::units::FiniteVector3,
+    translation: cadmpeg_ir::scalar::FiniteVector3,
 ) -> Vec<body_ops::TransformStep> {
     let FeatureOperation::TransformBodies(value) = admit(&operation::Operation::MoveBody {
         bodies: body_name(SELECTION),
@@ -819,10 +862,8 @@ fn unread_trimmed_profile_keeps_other_extrusion_operands_and_loss() {
     let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("inventor:design:sketch#synthetic");
     let boundary = maps::BoundaryPiece {
         entity: mint::<cadmpeg_ir::design::ids::SketchEntityId>("inventor:design:entity#synthetic"),
-        parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-            0.25, 0.75,
-        ])
-        .expect("interval"),
+        parameter_range: cadmpeg_ir::scalar::DirectedParameterRange::new([0.25, 0.75])
+            .expect("interval"),
         reversed: true,
     };
     let mut recorded = extrude_record();
@@ -910,13 +951,13 @@ fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read
         mint::<cadmpeg_ir::design::ids::SketchEntityId>("inventor:design:entity#synthetic");
     let source = crate::sketch::read::ReadSketch {
         frame: {
-            let axes = crate::sketch::read::SketchAxes::new(
+            let axes = crate::sketch::read::PlaneFrame::new(
                 cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
                 cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
                 cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
             )
             .expect("placement");
-            FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis)
+            FrameValue::from_normal_and_u_axis(axes.origin, axes.normal.into(), axes.u_axis.into())
         },
         ..sketch_read()
     };
@@ -1002,6 +1043,80 @@ fn contour_flange_oblique_direction_stays_native() {
         losses[0].code,
         InventorLossCode::FeatureDesignOperationNative.kind()
     );
+}
+
+#[test]
+fn zero_control_sweep_states_zero_twist_and_zero_taper() {
+    let sweep = operation::Operation::Sweep {
+        profile: maps::ProfileRead::Native(PROFILE_NAME.into()),
+        path: operation::PathRead::Native(SELECTION.into()),
+        op: operation::BodyBoolean::NewBody,
+    };
+    let (operation, _, _) =
+        recorded::stated_with_nodes(&sweep, selections::SketchData::default(), Nodes::EMPTY);
+    let FeatureOperation::Sweep(sweep) = operation else {
+        panic!("expected sweep");
+    };
+    let zero = Dimension::Literal(cadmpeg_ir::scalar::Angle::ZERO);
+    assert_eq!(
+        sweep.controls.twist,
+        Some(cadmpeg_ir::design::ops::swept::Twist::Angle(zero.clone()))
+    );
+    assert_eq!(
+        sweep.controls.scaling,
+        Some(cadmpeg_ir::design::ops::swept::ScalingLaw::Taper(zero))
+    );
+}
+
+#[test]
+fn recorded_loft_keeps_unread_slot_for_unreadable_section() {
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("inventor:design:sketch#synthetic");
+    let boundary = maps::BoundaryPiece {
+        entity: mint::<cadmpeg_ir::design::ids::SketchEntityId>("inventor:design:entity#synthetic"),
+        parameter_range: cadmpeg_ir::scalar::DirectedParameterRange::new([0.25, 0.75])
+            .expect("interval"),
+        reversed: false,
+    };
+    let bad_section = maps::ProfileRead::Regions {
+        sketch,
+        regions: vec![maps::RegionRead::Trimmed {
+            outer: vec![boundary],
+            holes: Vec::new(),
+        }],
+    };
+    let partial_loft = operation::Operation::Loft {
+        sections: vec![
+            maps::ProfileRead::Native(PROFILE_NAME.into()),
+            bad_section.clone(),
+        ],
+        op: operation::BodyBoolean::NewBody,
+        solid: true,
+    };
+    let (operation, reason, partial) = recorded::stated_with_nodes(
+        &partial_loft,
+        selections::SketchData::default(),
+        Nodes::EMPTY,
+    );
+    assert!(partial);
+    assert!(reason.is_some());
+    let FeatureOperation::Loft(loft) = operation else {
+        panic!("expected partial loft, got {operation:?}");
+    };
+    assert_eq!(loft.sections.len(), 2);
+    let cadmpeg_ir::design::ops::swept::SectionForm::Profile(second) = &loft.sections[1].form
+    else {
+        panic!("expected profile section");
+    };
+    assert_eq!(second.picks, Picks::Unread);
+
+    let all_bad = operation::Operation::Loft {
+        sections: vec![bad_section],
+        op: operation::BodyBoolean::NewBody,
+        solid: true,
+    };
+    let (all_bad_op, _, _) =
+        recorded::stated_with_nodes(&all_bad, selections::SketchData::default(), Nodes::EMPTY);
+    assert!(!matches!(all_bad_op, FeatureOperation::Loft(_)));
 }
 
 mod extrude_bodies;

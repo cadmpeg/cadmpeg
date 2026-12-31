@@ -1,4 +1,6 @@
 //! Component path resolution and selection value encoding.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use super::feature_sources::{FeatureIndex, Lookup, SourcedFeature};
 use super::operations::feature_inline_operation_fields;
 use super::scalars::FeatureObjects;
@@ -80,21 +82,14 @@ pub(crate) fn component_path_input_features(
     let Some(consumer) = features.first_by_id(consumer_ref) else {
         return Vec::new();
     };
-    let mut producers: Vec<String> = Vec::new();
-    for component in components {
-        let Some(producer) = component_source(component)
-            .and_then(|source| features.unique_by_source(source))
-            .and_then(|producer| features.first_by_id(producer.feature.id.as_str()))
-        else {
-            continue;
-        };
-        if component_feature_precedes(producer, consumer)
-            && !producers.contains(&producer.feature.id)
-        {
-            producers.push(producer.feature.id.clone());
-        }
-    }
-    producers
+    component_path_features(components, features)
+        .into_iter()
+        .filter(|id| {
+            features
+                .first_by_id(id.as_str())
+                .is_some_and(|producer| component_feature_precedes(producer, consumer))
+        })
+        .collect()
 }
 
 /// `producers` with the feature `named` that the selection names besides its
@@ -203,16 +198,18 @@ pub(crate) fn adjacent_extrusion_profiles<'a>(
             let mut selected = None;
             for profile_index in (0..extrusion_index).rev() {
                 let (_, profile) = objects[profile_index];
-                if object_kind(profile) == NativeClassKind::ProfileFeature
-                    && profile_owns_intervening_sketch_blocks(
-                        profile,
-                        objects[profile_index + 1..extrusion_index]
-                            .iter()
-                            .map(|(_, feature)| *feature),
-                    )
-                {
-                    selected = Some(profile);
-                    break;
+                if object_kind(profile) == NativeClassKind::ProfileFeature {
+                    if let Some(after_profile) = profile_index.checked_add(1) {
+                        if profile_owns_intervening_sketch_blocks(
+                            profile,
+                            objects[after_profile..extrusion_index]
+                                .iter()
+                                .map(|(_, feature)| *feature),
+                        ) {
+                            selected = Some(profile);
+                            break;
+                        }
+                    }
                 }
             }
             if let Some(profile) = selected {
@@ -284,19 +281,8 @@ pub(super) fn profile_owns_intervening_sketch_blocks<'a>(
     profile: &crate::records::Feature,
     objects: impl IntoIterator<Item = &'a crate::records::Feature>,
 ) -> bool {
-    let explicit_children = if let Some(encoded) = profile.properties.get("DissectableChildren") {
-        let mut children = HashSet::new();
-        for value in encoded.split(',') {
-            let Ok(source) = value.trim().parse::<u32>() else {
-                return false;
-            };
-            if source == 0 || !children.insert(source) {
-                return false;
-            }
-        }
-        Some(children)
-    } else {
-        None
+    let Ok(explicit_children) = super::profiles::dissectable_child_sources(profile) else {
+        return false;
     };
     let mut definitions = HashSet::new();
     let mut referenced_definitions = HashSet::new();
@@ -358,7 +344,10 @@ pub(crate) fn sketch_block_hosts<'a>(
                 if !is_profile_feature_object(profile) {
                     continue;
                 }
-                let end = (index + 1..objects.len())
+                let Some(next_index) = index.checked_add(1) else {
+                    continue;
+                };
+                let end = (next_index..objects.len())
                     .find(|&at| {
                         !matches!(
                             native_object_class(
@@ -369,7 +358,7 @@ pub(crate) fn sketch_block_hosts<'a>(
                         )
                     })
                     .unwrap_or(objects.len());
-                let blocks = &objects[index + 1..end];
+                let blocks = &objects[next_index..end];
                 let listed =
                     !blocks.is_empty() && profile.properties.contains_key("DissectableChildren");
                 if !listed
@@ -378,12 +367,14 @@ pub(crate) fn sketch_block_hosts<'a>(
                         .and_then(|(_, feature)| crate::records::classify(feature))
                         != Some(crate::classification::FeatureClass::Extrude)
                     || objects
-                        .get(index + 1)
+                        .get(next_index)
                         .is_some_and(|next| next.0 == objects[index].0)
-                    || end > index + 1
-                        && objects
-                            .get(end)
-                            .is_some_and(|next| next.0 == objects[end - 1].0)
+                    || end > next_index
+                        && end
+                            .checked_sub(1)
+                            .and_then(|last| objects.get(last))
+                            .zip(objects.get(end))
+                            .is_some_and(|(last, next)| next.0 == last.0)
                     || blocks.windows(2).any(|pair| pair[0].0 == pair[1].0)
                     || !profile_owns_intervening_sketch_blocks(
                         profile,

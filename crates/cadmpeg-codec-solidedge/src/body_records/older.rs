@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body records of the older part owner (`docs/formats/solidedge.md` §12.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 
 use super::{owner_entries, DesignBody, END, KIND_DESIGN, OWNER_CLASS};
@@ -57,7 +59,14 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Option<DesignBody>, usize)> {
         next = next.checked_add(ones::LEN)?;
     }
     let (features, next) = crate::counted_words(bytes, next)?;
-    Some((design.then_some(DesignBody { creator, features }), next))
+    Some((
+        design.then_some(DesignBody {
+            body: None,
+            creator: Some(creator),
+            features,
+        }),
+        next,
+    ))
 }
 
 pub(crate) fn stores_no_record(cluster: &Cluster<'_>, types: &TypeTable) -> bool {

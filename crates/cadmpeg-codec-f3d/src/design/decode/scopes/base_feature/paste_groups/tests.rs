@@ -9,7 +9,10 @@ use crate::design::test_support::{design_type, primary_record};
 use crate::metastream::MetaStream;
 use crate::test_support::{indexed_header, lp_utf16, push_reference_u64};
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::records::feature::base_feature::DesignMovedBody;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID;
+use cadmpeg_f3d_native::records::sketch_placement::{placements_agree, SketchPlacementMatrix};
 
 const SELECTION_TYPE: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
 const SELECTION_BASE: &str = "6144EA59-3ACA-4172-9F14-A6531E94D69B";
@@ -129,74 +132,70 @@ impl Stream {
     }
 }
 
+/// The object and the two placements that a group states.
+fn between(placement: &Placement) -> Option<(u64, [SketchPlacementMatrix; 2])> {
+    let Placement::Between { object, placements } = placement else {
+        return None;
+    };
+    Some((*object, [placements.target.value, placements.source.value]))
+}
+
+fn matrix(offset: Option<f64>) -> SketchPlacementMatrix {
+    crate::test_support::translation(offset.unwrap_or(0.0), 0.0, 0.0)
+        .try_into()
+        .unwrap()
+}
+
 #[test]
 fn a_body_group_names_its_source_and_the_placements_of_two_occurrences() {
-    let equal = |equal| Placement::Between {
-        object: OBJECT,
-        equal,
-    };
     let end = &[1, 0, 0, 0, 0, 0][..];
-    for (target, source, placement) in [
-        ((OBJECT, None, end), (OBJECT, None, end), equal(true)),
-        (
-            (OBJECT, Some(3.0), end),
-            (OBJECT, Some(3.0), end),
-            equal(true),
-        ),
-        ((OBJECT, Some(0.0), end), (OBJECT, None, end), equal(true)),
-        (
-            (OBJECT, Some(3.0), end),
-            (OBJECT, Some(3.0 + 1.0e-12), end),
-            equal(true),
-        ),
-        (
-            (OBJECT, Some(3.0), end),
-            (OBJECT, Some(3.0 + 1.0e-6), end),
-            equal(false),
-        ),
-        ((OBJECT, Some(3.0), end), (OBJECT, None, end), equal(false)),
-        ((91, None, end), (OBJECT, None, end), Placement::Unread),
-        (
-            (OBJECT, None, &[1, 0, 0, 0, 0, 0, 0][..]),
-            (OBJECT, None, end),
-            Placement::Unread,
-        ),
-        (
-            (OBJECT, None, &[1, 0, 0, 0, 0, 1][..]),
-            (OBJECT, None, end),
-            Placement::Unread,
-        ),
+    let long = &[1, 0, 0, 0, 0, 0, 0][..];
+    let marked = &[1, 0, 0, 0, 0, 1][..];
+    for (target, source, read) in [
+        ((OBJECT, Some(3.0), end), (OBJECT, None, end), true),
+        ((OBJECT, None, end), (OBJECT, Some(4.0), end), true),
+        ((91, None, end), (OBJECT, None, end), false),
+        ((OBJECT, None, long), (OBJECT, None, end), false),
+        ((OBJECT, None, marked), (OBJECT, None, end), false),
     ] {
         let mut stream = Stream::new();
         stream.group([Some(37), Some(38)]);
         stream.locator(37, target.0, target.1, target.2);
         stream.locator(38, source.0, source.1, source.2);
-        let group = stream.moves().group(39).expect("the group");
+        let moves = stream.moves();
+        let group = moves.group(39).expect("the group");
         assert_eq!(group.source.value, 50);
         assert_eq!(group.source.offset, u64_from_index(stream.body_at));
-        assert_eq!(group.placement, placement, "{target:?} {source:?}");
+        assert_eq!(
+            between(&group.placement),
+            read.then(|| (OBJECT, [matrix(target.1), matrix(source.1)])),
+            "{target:?} {source:?}"
+        );
     }
 }
 
 #[test]
 fn each_version_of_a_locator_stores_its_placement() {
     for version in [2, 3, 5] {
-        for (target, source, equal) in [
-            (None, None, true),
-            (Some(3.0), Some(3.0), true),
-            (Some(3.0), None, false),
-        ] {
+        for (target, source) in [(None, None), (Some(3.0), Some(4.0)), (Some(3.0), None)] {
             let mut stream = Stream::new();
             stream.group([Some(37), Some(38)]);
             stream.locator_of(version, 37, OBJECT, target, &[1, 0, 0, 0, 0, 0]);
             stream.locator_of(version, 38, OBJECT, source, &[1, 0, 0, 0, 0, 0]);
-            let group = stream.moves().group(39).expect("the group");
-            let object = OBJECT;
+            let moves = stream.moves();
+            let group = moves.group(39).expect("the group");
             assert_eq!(
-                group.placement,
-                Placement::Between { object, equal },
+                between(&group.placement),
+                Some((OBJECT, [matrix(target), matrix(source)])),
                 "{version}"
             );
+            let Placement::Between { placements, .. } = &group.placement else {
+                panic!("expected two placements")
+            };
+            for (placement, stored) in [(placements.target, target), (placements.source, source)] {
+                let at = usize::try_from(placement.offset).unwrap();
+                assert_eq!(stream.bytes[at], u8::from(stored.is_none()), "{version}");
+            }
         }
     }
 }
@@ -211,7 +210,8 @@ fn a_body_group_with_null_locator_slots_keeps_its_body_in_place() {
         let mut stream = Stream::new();
         stream.group(slots);
         stream.locator(37, OBJECT, None, &[0; 6]);
-        let group = stream.moves().group(39).expect("the group");
+        let moves = stream.moves();
+        let group = moves.group(39).expect("the group");
         assert_eq!(group.source.value, 50);
         assert_eq!(group.placement, placement, "{slots:?}");
     }
@@ -227,4 +227,57 @@ fn a_removal_scope_removes_the_body_of_its_group() {
     let moves = stream.moves();
     assert_eq!(moves.removed(45), Some(50));
     assert_eq!(moves.removed(39), None);
+}
+
+/// Each paste object stores the map of its body as an entry, and its body group
+/// stores the placements of the two occurrences.
+#[test]
+fn the_placements_of_a_body_group_give_the_map_of_the_entry() {
+    const DESIGN: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
+    for archive in [
+        &include_bytes!(
+            "../../../../../../../../corpus/f3d/cut_paste_between_turned_components.f3d"
+        )[..],
+        &include_bytes!(
+            "../../../../../../../../corpus/f3d/cut_paste_between_turned_components_exchanged.f3d"
+        )[..],
+    ] {
+        let result = crate::test_support::native_fixture::decode_full(archive);
+        let native = crate::test_support::native_fixture::f3d_native(result.ir());
+        let paste = native
+            .design_parameter_scopes
+            .iter()
+            .filter_map(DesignParameterScope::base_feature_construction)
+            .find(|construction| !construction.moved_bodies().is_empty())
+            .expect("a paste that moves its body");
+        let [moved] = paste.moved_bodies() else {
+            panic!("expected one moved body")
+        };
+        assert!(moved.transform.is_some());
+        let owner = u64::from(paste.timeline_owner().expect("the paste object"));
+        let maps = crate::test_support::zip_fixture::with_scan(archive, |scan| {
+            let root = scan.entry_view(DESIGN).unwrap();
+            let meta = crate::design::decode::meta::metadata_for_bulk_stream(scan, DESIGN)
+                .unwrap()
+                .unwrap();
+            let moves = move_groups(root, &meta).unwrap();
+            let named = moves.groups.values().filter_map(|group| {
+                let Placement::Between { object, placements } = &group.placement else {
+                    return None;
+                };
+                (*object == owner).then(|| {
+                    assert_eq!(group.source.value, moved.source.value);
+                    DesignMovedBody::between(group.source, **placements).map()
+                })
+            });
+            named.collect::<Vec<_>>()
+        });
+        let [Some(map)] = maps[..] else {
+            panic!("expected one map: {maps:?}")
+        };
+        assert!(
+            placements_agree(map, moved.map().unwrap()),
+            "{map:?} {moved:?}"
+        );
+    }
 }

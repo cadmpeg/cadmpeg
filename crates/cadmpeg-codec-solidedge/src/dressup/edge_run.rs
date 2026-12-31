@@ -6,7 +6,7 @@ use cadmpeg_ir::design::selection::{
     MemberOrder, Picked, Picks, Propagation, RuleTerm, Selection, SelectionRule,
 };
 use cadmpeg_ir::geometry::InlineCurve;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::EPS_SAME_VERTEX_MM;
 

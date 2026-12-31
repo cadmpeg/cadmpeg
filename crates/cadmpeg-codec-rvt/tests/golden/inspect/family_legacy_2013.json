@@ -1,0 +1,145 @@
+{
+  "container_kind": "cfb",
+  "entries": [
+    {
+      "attributes": {
+        "directory_id": "1"
+      },
+      "kind": "storage",
+      "name": "Global",
+      "role": "storage"
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "2",
+        "start_sector": "0"
+      },
+      "kind": "stored",
+      "name": "Global/History",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 88
+      }
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "3",
+        "start_sector": "2"
+      },
+      "kind": "stored",
+      "name": "Global/PartitionTable",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 69
+      }
+    },
+    {
+      "attributes": {
+        "directory_id": "4"
+      },
+      "kind": "storage",
+      "name": "Formats",
+      "role": "storage"
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "5",
+        "start_sector": "4"
+      },
+      "kind": "stored",
+      "name": "Formats/Latest",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 335
+      }
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "6",
+        "start_sector": "10"
+      },
+      "kind": "stored",
+      "name": "Contents",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 114
+      }
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "7",
+        "start_sector": "12"
+      },
+      "kind": "stored",
+      "name": "PartAtom",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 509
+      }
+    },
+    {
+      "attributes": {
+        "directory_id": "8"
+      },
+      "kind": "storage",
+      "name": "Partitions",
+      "role": "storage"
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "9",
+        "start_sector": "20"
+      },
+      "kind": "stored",
+      "name": "Partitions/0",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 8
+      }
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "10",
+        "start_sector": "21"
+      },
+      "kind": "stored",
+      "name": "BasicFileInfo",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 470
+      }
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "basic_file_info_version": "6",
+          "format_version": "2013"
+        },
+        "dialect": "rvt:family"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": []
+}

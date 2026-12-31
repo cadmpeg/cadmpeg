@@ -114,7 +114,8 @@ fn the_sole_body_record_states_the_target_of_a_listed_cut_between_patterns() {
         entry(3, Kind::Group),
     ];
     let record = |creator, features: &[u32]| DesignBody {
-        creator,
+        body: Some(1),
+        creator: Some(creator),
         features: features.iter().copied().collect(),
     };
     let created_by = |name: &str| {
@@ -312,6 +313,7 @@ fn part_copy_targets_follow_the_final_body_count_and_the_creator_record() {
                     depth: 0.01,
                     thread_depth: 0.0,
                     thread: None,
+                    tap_drill: None,
                 }),
             ),
             (208, Dress::Value(Slot::Double(13.0))),
@@ -387,7 +389,8 @@ fn part_copy_targets_follow_the_final_body_count_and_the_creator_record() {
             })
             .collect();
         let record = creator.map(|creator| DesignBody {
-            creator,
+            body: None,
+            creator: Some(creator),
             features: (0..4).collect(),
         });
         let mut ir = cut.ir().clone();
@@ -453,3 +456,5 @@ fn part_copy_targets_follow_the_final_body_count_and_the_creator_record() {
         );
     }
 }
+
+mod cutouts;

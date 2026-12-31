@@ -43,8 +43,8 @@ fn derives_one_held_coordinate_outline_plane() {
         vec![OutlinePlane {
             surface_id: 42,
             origin: [3.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::X_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
             offset: 20,
         }]
     );
@@ -251,6 +251,29 @@ fn an_oblique_frame_admits_corners_within_the_envelope_tolerance() {
 }
 
 #[test]
+fn plane_envelopes_record_loss_for_damaged_named_outline() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(b"\xe0\x02outline\0\xf9\x02\x03");
+    // Only 2 of 6 required scalar slots, then EOF.
+    payload.extend_from_slice(&[0x18, 0x18]);
+
+    let parsed_rows = crate::surface::rows(&payload);
+    assert_eq!(parsed_rows.len(), 1);
+    let mut losses = Vec::new();
+    let envelopes = super::with_decode_ctx(&payload, |ctx| {
+        crate::surface::plane_envelopes_for_rows(ctx, &payload, &parsed_rows, &mut losses, |_| true)
+    });
+    assert!(envelopes.is_empty());
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::CreoLossCode::PlaneEnvelopeUnresolved.kind()),
+        "damaged named outline must record PlaneEnvelopeUnresolved"
+    );
+}
+
+#[test]
 fn decode_reports_a_plane_envelope_that_no_reading_reconciles_with_its_frame() {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
@@ -269,4 +292,32 @@ fn decode_reports_a_plane_envelope_that_no_reading_reconciles_with_its_frame() {
         loss.code == crate::loss::CreoLossCode::PlaneEnvelopeUnresolved.kind()
             && loss.message.contains("Plane 7 ")
     }));
+}
+
+#[test]
+fn a_plane_frame_ends_before_a_linkage_of_one_or_two_reference_bytes() {
+    use crate::surface::{plane_local_system_reading, PlaneLocalSystemReading};
+    let rotation = [
+        0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f, 0x2f, 0x00, 0x00, 0x2f, 0x10, 0x00, 0x2f, 0x20,
+        0x00,
+    ];
+    let read = |linkage: &[u8]| {
+        let body = [&rotation[..], linkage].concat();
+        super::with_decode_ctx(&body, |ctx| {
+            plane_local_system_reading(
+                ctx,
+                &body,
+                &crate::scalar::ScalarCache::default(),
+                &mut Vec::new(),
+            )
+        })
+    };
+    let plain = read(&[]);
+    assert!(matches!(plain, PlaneLocalSystemReading::Frame(..)));
+    for linkage in [&[0xe1, 0xf7, 5][..], &[0xe1, 0xf7, 0x85, 0x01]] {
+        assert_eq!(read(linkage), plain, "{linkage:x?}");
+    }
+    for other in [&[0xe1, 0xf7, 0][..], &[0xe1, 0xf7, 5, 5], &[0xe1, 0xf7]] {
+        assert_ne!(read(other), plain, "{other:x?}");
+    }
 }

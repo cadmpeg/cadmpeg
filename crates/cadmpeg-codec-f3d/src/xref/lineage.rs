@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::ExternalDocument;
 
 use super::{message_name, XrefTable};
 use crate::loss::F3dLossCode;
@@ -88,7 +88,7 @@ pub(super) fn resolve(table: &mut XrefTable, index: &LineageMembers) {
         .chain(resolved.values().map(RequiredXrefText::as_str))
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    let name_of = |path: &str| message_name(path, known.iter().map(String::as_str)).into_owned();
+    let name_of = |path: &str| message_name(path, known.iter().map(String::as_str));
     for (path, count) in &ambiguous {
         let name = name_of(path.as_str());
         table.identity_losses.push(F3dLossCode::XrefLineageAmbiguous.note(format!(
@@ -102,7 +102,19 @@ pub(super) fn resolve(table: &mut XrefTable, index: &LineageMembers) {
             "reference {name}: resolved to archive member {member_name} by lineage and version URN; the document has no RedirectionsStream.dat"
         )));
         if let Some(identity) = table.documents.remove(path) {
-            table.documents.entry(member.to_owned()).or_insert(identity);
+            let stored = table.documents.entry(member.to_owned()).or_default();
+            for (field, slot, incoming) in [
+                ("document_id", &mut stored.document_id, identity.document_id),
+                ("version", &mut stored.version, identity.version),
+            ] {
+                if let Err((kept, other)) = super::merge_identity_value(slot, incoming) {
+                    table.identity_losses.push(
+                        F3dLossCode::XrefArchiveIdentityDisagrees.note(format!(
+                            "{member_name}: conflicting {field} identities {kept:?} and {other:?}; reference {name} keeps {member_name}'s {field}"
+                        )),
+                    );
+                }
+            }
         }
     }
     let references = table

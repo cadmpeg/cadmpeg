@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Select dependencies and qualify identities in the typed BREP graph.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::Brep;
 use crate::container::ContainerScan;
 use cadmpeg_asm::brep::identity_rewrite::Qualifier;
@@ -124,9 +126,7 @@ impl Brep {
                 .filter_map(|selector| {
                     let keys = self.asm.body_native_keys.iter();
                     super::resolve_map_selector(keys, *selector, ordinals)
-                        .ok()
-                        .flatten()
-                        .cloned()
+                        .map(|found| found.value.clone())
                 })
                 .collect::<Vec<_>>();
             if past.is_empty() || self.persistent_subentity_tags.is_empty() {
@@ -442,7 +442,10 @@ impl Brep {
         let qualified_asm = format!("{format}:brep/{namespace}/asm:");
         let mut map = IdentityMap::new(|source: &str| {
             if let Some(rest) = source.strip_prefix(&asm_prefix) {
-                let mut out = String::with_capacity(qualified_asm.len() + rest.len());
+                let cap = qualified_asm.len().checked_add(rest.len()).ok_or_else(|| {
+                    CodecError::malformed("F3D qualified ASM identity length overflow")
+                })?;
+                let mut out = String::with_capacity(cap);
                 out.push_str(&qualified_asm);
                 out.push_str(rest);
                 Ok(out)
@@ -659,7 +662,7 @@ fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId>
         );
     let mut bodies = FastMap::<&BodyId, bool>::default();
     for row in &asm.regions {
-        let mut lump_edges = 0_usize;
+        let mut has_lump_edges = false;
         let shells = shells.get(row.id.as_str()).map_or(&[][..], Vec::as_slice);
         let linked = shells.iter().all(|shell| {
             shell.wire_edges().next().is_none()
@@ -675,12 +678,12 @@ fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId>
                                 .flatten()
                                 .flat_map(|ring| edges_by_loop.get(ring).into_iter().flatten())
                                 .all(|edge| {
-                                    lump_edges += 1;
+                                    has_lump_edges = true;
                                     linked_edges.contains(edge)
                                 })
                     })
         });
-        *bodies.entry(&row.body).or_insert(true) &= linked && lump_edges != 0;
+        *bodies.entry(&row.body).or_insert(true) &= linked && has_lump_edges;
     }
     bodies
         .into_iter()
@@ -697,8 +700,8 @@ mod tests {
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::ids::{BodyId, PointId};
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{Body, BodyKind, Point};
-    use cadmpeg_ir::units::FinitePoint3;
     use std::collections::HashSet;
 
     fn graph() -> Brep {

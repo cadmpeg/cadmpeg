@@ -50,18 +50,56 @@ fn a_mirrored_placement_turns_the_corners_with_the_normal() {
         (mirror, 1.0, true),
         (mirror, -2.0, false),
     ] {
-        let placement = Placement {
-            rotation,
-            translation: [3.0, 4.0, 5.0],
-            scale,
-        };
+        let placement = Placement::new(rotation, [3.0, 4.0, 5.0], scale).unwrap();
         assert_eq!(placement.turns_triangles(), turns);
         let mut corners = [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         if turns {
             corners.swap(1, 2);
         }
-        let [a, b, c] = corners.map(|corner| Vector3::from(placement.apply(corner)));
-        let normal = Vector3::from(placement.orient([0.0, 0.0, 1.0]));
+        let [a, b, c] = corners.map(|corner| Vector3::from(placement.apply(corner).unwrap()));
+        let normal = Vector3::from(placement.orient([0.0, 0.0, 1.0]).unwrap());
         assert!((b - a).cross(c - a).dot(normal) > 0.0);
     }
+}
+
+#[test]
+fn non_uniform_scale_transforms_normals_by_normalized_cofactors() {
+    let placement =
+        Placement::new([2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], [0.0; 3], 1.0).unwrap();
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    let out = placement.orient([s, s, 0.0]).unwrap();
+    let inv_sqrt_5 = 5.0_f64.sqrt().recip();
+    let expected = [inv_sqrt_5, 2.0 * inv_sqrt_5, 0.0];
+    for (got, want) in out.into_iter().zip(expected) {
+        assert!(
+            (got - want).abs() <= 1.0e-12,
+            "got {out:?}, want {expected:?}"
+        );
+    }
+    assert_eq!(placement.orient([0.0; 3]), Some([0.0; 3]));
+    assert!(Placement::new([0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], [0.0; 3], 1.0).is_err());
+}
+
+#[test]
+fn mesh_and_assembly_share_transform_fact_with_their_translation_rules() {
+    let rotation = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    let translation = [1.0, 2.0, 3.0];
+    let scale = 2.0;
+    let mesh = Placement::new(rotation, translation, scale).unwrap();
+    // parasolid.md §6.6: mesh places as scale * (R * p + t).
+    assert_eq!(mesh.apply([1.0, 0.0, 0.0]), Some([4.0, 4.0, 6.0]));
+    let fact = crate::xt::transfer::assembly::TransformFact {
+        rotation,
+        translation,
+        scale,
+        perspective: None,
+    };
+    // parasolid.md §5.4: assembly INSTANCE places as scale * R * p + t (mm).
+    let placed = fact
+        .placement()
+        .unwrap()
+        .apply_point(cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0))
+        .unwrap()
+        .get();
+    assert_eq!([placed.x, placed.y, placed.z], [1002.0, 2000.0, 3000.0]);
 }

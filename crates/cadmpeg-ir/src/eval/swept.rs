@@ -8,16 +8,19 @@
 //! sweep is the sweep of the offset directrix by the same motion.
 
 use super::admission::EvaluationAdmission;
-use super::edge_range::model_curve_interval;
+use super::edge_range::{closed_turn, model_curve_interval, model_curve_period};
 use super::{model_curve_point_by_id, model_surface_point_by_id, EvaluationFailure};
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use crate::geometry::{ProceduralSurface, SolvedCurveGeometry, Surface};
+use crate::geometry::{
+    ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+};
 use crate::ids::{CurveId, SurfaceId};
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::portable::Portable;
-use crate::math::{interpolate, Point3, Vector3};
+use crate::math::{Point3, Vector3};
+use crate::scalar::interpolate;
+use crate::scalar::FinitePoint3;
 use crate::scalar::FiniteReal;
-use crate::units::FinitePoint3;
 use cadmpeg_core::convert::f64_from_index;
 use std::convert::Infallible;
 
@@ -87,17 +90,66 @@ pub fn offset_base<'ir>(
     let start = &index.surfaces(surface.as_str(), StandardIndex)?.id;
     let Ok(base) = walk_offset_lineage(start, MAX_OFFSET_DEPTH + 1, |current| {
         let construction = index.procedural_surface_for_surface(current.as_str(), StandardIndex);
-        Ok::<_, Infallible>(match construction.map(ProceduralSurface::definition) {
-            Some(ProceduralSurfaceDefinition::Offset(offset)) => OffsetStep::Offset {
-                support: offset.support(),
-                distance: offset.distance().get(),
+        let offset =
+            construction.and_then(|construction| construction.definition().uniform_offset());
+        Ok::<_, Infallible>(match offset {
+            Some((support, distance)) => OffsetStep::Offset {
+                support,
+                distance: distance.get(),
             },
-            _ => index
+            None => index
                 .surfaces(current.as_str(), StandardIndex)
                 .map_or(OffsetStep::Stop, OffsetStep::Base),
         })
     });
     base
+}
+
+/// One period of each parameter of `surface` that repeats, as its construction
+/// states it, else as its solved form does. An offset has the parameters of the
+/// surface below.
+#[must_use]
+pub fn model_surface_periods(index: &ModelIndex<'_>, surface: &SurfaceId) -> [Option<f64>; 2] {
+    let Some((base, _)) = offset_base(index, surface) else {
+        return [None, None];
+    };
+    let definition = index
+        .procedural_surface_for_surface(base.id.as_str(), StandardIndex)
+        .map(ProceduralSurface::definition);
+    let solved = base
+        .geometry
+        .solved()
+        .map(SolvedSurfaceGeometry::parameter_periods);
+    match (&base.geometry, definition) {
+        (SurfaceGeometry::Procedural { .. }, Some(definition)) => {
+            construction_periods(index, definition).or(solved)
+        }
+        _ => solved,
+    }
+    .unwrap_or([None, None])
+}
+
+/// The periods of a sweep and of a blend. The first parameter of a blend is the
+/// parameter of its spine.
+fn construction_periods(
+    index: &ModelIndex<'_>,
+    definition: &ProceduralSurfaceDefinition,
+) -> Option<[Option<f64>; 2]> {
+    let width = |[low, high]: [f64; 2]| high - low;
+    let along =
+        |directrix| model_curve_period(index, directrix).map(|period| width(period.endpoints()));
+    match definition {
+        ProceduralSurfaceDefinition::LinearSweep(sweep) => Some([along(sweep.directrix()), None]),
+        ProceduralSurfaceDefinition::AxisRevolution(sweep) => {
+            Some([Some(std::f64::consts::TAU), along(sweep.directrix())])
+        }
+        ProceduralSurfaceDefinition::Blend(blend) => {
+            let spine = index.curves(blend.spine().as_ref()?.as_str(), StandardIndex)?;
+            let turn = closed_turn(EvaluationAdmission::Standard, spine.geometry.solved()?);
+            Some([Some(width(turn.ok()??)), None])
+        }
+        _ => None,
+    }
 }
 
 /// Whether an offset with the first partials `offset` has the sides of its
@@ -107,19 +159,40 @@ pub fn offset_base<'ir>(
 /// The base gives no answer where its partials span no plane.
 #[must_use]
 pub fn offset_keeps_sides([du, dv]: [Vector3; 2], offset: [Vector3; 2]) -> bool {
-    let normal = du.cross(dv);
+    let chart = |vector: Vector3| {
+        let ([x, y, z], exponent) = crate::scalar::FiniteVector3::new(vector)?.binade_chart()?;
+        Some((Vector3::new(x.get(), y.get(), z.get()), exponent))
+    };
+    let (Some((u, eu)), Some((v, ev))) = (chart(du), chart(dv)) else {
+        return true;
+    };
+    let normal = u.cross(v);
     let area = normal.norm();
-    if area.is_nan() || area <= LEAST_PARTIAL_SINE * du.norm() * dv.norm() {
+    if area.is_nan() || area <= LEAST_PARTIAL_SINE * u.norm() * v.norm() {
         return true;
     }
     let normal = normal.scale(1.0 / area);
-    let [[uu, uv], [vu, vv]] = offset.map(|partial| {
+    let (Some((ou, eou)), Some((ov, eov))) = (chart(offset[0]), chart(offset[1])) else {
+        return false;
+    };
+    let [[uu, uv], [vu, vv]] = [ou, ov].map(|partial| {
         [
-            partial.cross(dv).dot(normal) / area,
-            du.cross(partial).dot(normal) / area,
+            partial.cross(v).dot(normal) / area,
+            u.cross(partial).dot(normal) / area,
         ]
     });
-    uu + vv > 0.0 && uu * vv - uv * vu > COLLAPSED_SHARE
+    let shift_u = eou - eu;
+    let shift_v = eov - ev;
+    let trace_positive = if uu == 0.0 || vv == 0.0 {
+        uu + vv > 0.0
+    } else {
+        let top = shift_u.max(shift_v);
+        crate::math::power_of_two_product(uu, shift_u - top)
+            + crate::math::power_of_two_product(vv, shift_v - top)
+            > 0.0
+    };
+    trace_positive
+        && crate::math::power_of_two_product(uu * vv - uv * vu, shift_u + shift_v) > COLLAPSED_SHARE
 }
 
 /// The motion of a sweep.

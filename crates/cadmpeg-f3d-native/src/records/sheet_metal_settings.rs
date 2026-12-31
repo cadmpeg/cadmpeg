@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Common settings carriers shared by sheet-metal feature families.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::identity::{Located, NativeRecordId};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
@@ -99,7 +100,9 @@ impl DesignSheetMetalSettingsInputs {
     }
     pub fn inline_type_width(&self) -> u64 {
         match self {
-            Self::V1 { inline_types, .. } => u64::from(*inline_types) * INLINE_TYPE_WIDTH,
+            Self::V1 { inline_types, .. } => u64::from(*inline_types)
+                .checked_mul(INLINE_TYPE_WIDTH)
+                .unwrap_or(0),
             Self::V2 { .. } | Self::V3 { .. } => 0,
         }
     }
@@ -200,61 +203,42 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_rule_name, String, "rule_name");
 cadmpeg_core::named_optional_field!(deserialize_rule_reliefs, DesignRuleReliefs, "rule_reliefs");
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DesignSheetMetalSettingsWire {
-    pub id: String,
-    pub record_index: u64,
-    pub byte_offset: u64,
-    pub paired_byte_offset: u64,
-    pub mask: u32,
-    pub inputs: DesignSheetMetalSettingsInputs,
-    pub rule_record_index: u64,
-    pub presentation_record_index: u64,
-    pub owner_record_index: u64,
-    pub context_record_index: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_rule_thickness"
-    )]
-    pub rule_thickness: Option<cadmpeg_ir::scalar::PositiveReal>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_rule_thickness_offset"
-    )]
-    pub rule_thickness_offset: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_rule_bend_radius"
-    )]
-    pub rule_bend_radius: Option<Located<NonNegativeReal>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_rule_k_factor"
-    )]
-    pub rule_k_factor: Option<Located<FiniteReal>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_rule_name"
-    )]
-    pub rule_name: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_rule_reliefs"
-    )]
-    pub rule_reliefs: Option<DesignRuleReliefs>,
-    #[serde(default)]
-    pub rule_values_assumed: bool,
-    #[serde(default)]
-    pub mask_order_assumed: bool,
-    #[serde(default)]
-    pub slot_roles_assumed: bool,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct DesignSheetMetalSettingsWire;
+    #[derive(Serialize)]
+    struct DesignSheetMetalSettingsWireRef<'a>;
+    {
+        pub id: String => &'a str,
+        pub record_index: u64,
+        pub byte_offset: u64,
+        pub paired_byte_offset: u64,
+        pub mask: u32,
+        pub inputs: DesignSheetMetalSettingsInputs => &'a DesignSheetMetalSettingsInputs,
+        pub rule_record_index: u64,
+        pub presentation_record_index: u64,
+        pub owner_record_index: u64,
+        pub context_record_index: u64,
+        #[serde(default, deserialize_with = "deserialize_rule_thickness", skip_serializing_if = "Option::is_none")]
+        pub rule_thickness: Option<cadmpeg_ir::scalar::PositiveReal>,
+        #[serde(default, deserialize_with = "deserialize_rule_thickness_offset", skip_serializing_if = "Option::is_none")]
+        pub rule_thickness_offset: Option<u64>,
+        #[serde(default, deserialize_with = "deserialize_rule_bend_radius", skip_serializing_if = "Option::is_none")]
+        pub rule_bend_radius: Option<Located<NonNegativeReal>>,
+        #[serde(default, deserialize_with = "deserialize_rule_k_factor", skip_serializing_if = "Option::is_none")]
+        pub rule_k_factor: Option<Located<FiniteReal>>,
+        #[serde(default, deserialize_with = "deserialize_rule_name", skip_serializing_if = "Option::is_none")]
+        pub rule_name: Option<String> => Option<&'a str>,
+        #[serde(default, deserialize_with = "deserialize_rule_reliefs", skip_serializing_if = "Option::is_none")]
+        pub rule_reliefs: Option<DesignRuleReliefs>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub rule_values_assumed: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub mask_order_assumed: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub slot_roles_assumed: bool,
+    }
 }
 
 impl DesignSheetMetalSettings {
@@ -316,37 +300,6 @@ impl TryFrom<DesignSheetMetalSettingsWire> for DesignSheetMetalSettings {
             slot_roles_assumed: wire.slot_roles_assumed,
         })
     }
-}
-#[derive(Serialize)]
-struct DesignSheetMetalSettingsWireRef<'a> {
-    id: &'a str,
-    record_index: u64,
-    byte_offset: u64,
-    paired_byte_offset: u64,
-    mask: u32,
-    inputs: &'a DesignSheetMetalSettingsInputs,
-    rule_record_index: u64,
-    presentation_record_index: u64,
-    owner_record_index: u64,
-    context_record_index: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rule_thickness: Option<cadmpeg_ir::scalar::PositiveReal>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rule_thickness_offset: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rule_bend_radius: Option<Located<NonNegativeReal>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rule_k_factor: Option<Located<FiniteReal>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rule_name: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rule_reliefs: Option<DesignRuleReliefs>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    rule_values_assumed: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    mask_order_assumed: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    slot_roles_assumed: bool,
 }
 impl Serialize for DesignSheetMetalSettings {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

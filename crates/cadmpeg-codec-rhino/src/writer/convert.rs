@@ -8,7 +8,7 @@
 //! (see [`super::exact`]). A face whose carriers have no such form is left
 //! out with the reason; its records go with it.
 
-use cadmpeg_ir::eval::nurbs_domain_knots;
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
@@ -21,7 +21,6 @@ use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::periods::{joint, pole_travel, LoopWalk};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_curves::{
     CompoundCurveConstruction, ProceduralCurveDefinition,
 };
@@ -32,6 +31,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, Edge, PcurveUse, Sense};
 use cadmpeg_lower::point_uses::span_samples;
@@ -50,6 +50,7 @@ pub(super) struct ConvertedScope {
 pub(super) struct ScopeFindings {
     pub(super) dropped: Vec<(String, String)>,
     pub(super) unjoined: Vec<(Unjoin, String)>,
+    pub(super) unjoined_origins: BTreeMap<String, String>,
     pub(super) rejoined: Vec<(String, f64)>,
     pub(super) split: Vec<EdgeSplit>,
     pub(super) seams: Vec<analytic_pcurves::band::Seam>,
@@ -357,7 +358,10 @@ impl<'a> CompoundIndex<'a> {
         if parameters.len() != components.len() + 1 {
             return Err("the compound states no interval for each component".into());
         }
-        if parameters.windows(2).any(|pair| pair[0] >= pair[1]) {
+        if parameters
+            .windows(2)
+            .any(|pair| !crate::wire::is_increasing_interval([pair[0], pair[1]]))
+        {
             return Err("the compound's component intervals are out of order".into());
         }
         let (first, last) = (parameters[0], parameters[components.len()]);
@@ -381,7 +385,7 @@ impl<'a> CompoundIndex<'a> {
         for (index, (id, same_sense)) in components.into_iter().enumerate() {
             let [start, end] = [parameters[index], parameters[index + 1]];
             let span = [lo.max(start), hi.min(end)];
-            if span[0] >= span[1] {
+            if !crate::wire::is_increasing_interval(span) {
                 continue;
             }
             let component = self
@@ -462,11 +466,11 @@ fn meeting_gap(before: &NurbsCurve, after: &NurbsCurve) -> Result<MeetingGap, St
     let end = before
         .pole_rows()
         .point_at(before.pole_count() - 1)
-        .map(cadmpeg_ir::units::FinitePoint3::get);
+        .map(cadmpeg_ir::scalar::FinitePoint3::get);
     let start = after
         .pole_rows()
         .point_at(0)
-        .map(cadmpeg_ir::units::FinitePoint3::get);
+        .map(cadmpeg_ir::scalar::FinitePoint3::get);
     let (Some(end), Some(start)) = (end, start) else {
         return Err("a component has no control point".into());
     };
@@ -616,11 +620,8 @@ fn direct_uses(
             continue;
         };
         let mut run = Vec::with_capacity(parts.len());
-        for (&(place, _), &(_, [first, last])) in chain.iter().zip(&parts) {
-            let range = match sense {
-                Sense::Forward => [first, last],
-                Sense::Reversed => [last, first],
-            };
+        for (&(place, _), &(_, interval)) in chain.iter().zip(&parts) {
+            let range = sense.along(interval);
             run.push(PcurveUse {
                 parameter_range: DirectedParameterRange::new(range).ok(),
                 ..source.pcurves[place].clone()
@@ -650,11 +651,11 @@ fn range_pole_uses(ir: &mut CadIr) {
     if !geometry.coedges.iter().any(is_open) {
         return;
     }
-    let coedges = geometry
+    let coedge_positions = geometry
         .coedges
         .iter()
         .enumerate()
-        .map(|(position, coedge)| (coedge.id.as_str(), (position, coedge)))
+        .map(|(position, coedge)| (coedge.id.as_str(), position))
         .collect::<HashMap<_, _>>();
     let mut ranges = Vec::new();
     for loop_ in &geometry.loops {
@@ -667,11 +668,11 @@ fn range_pole_uses(ir: &mut CadIr) {
             .and_then(RevolvedForm::of);
         let ring = loop_.coedges();
         let ends = |at: usize| {
-            let (_, coedge) = coedges.get(ring[at % ring.len()].as_str())?;
+            let coedge = records.coedges(ring[at % ring.len()].as_str())?;
             let range = records
                 .edges(coedge.edge.as_str())
                 .and_then(Edge::param_range)
-                .map(cadmpeg_ir::units::FiniteVector::get);
+                .map(cadmpeg_ir::scalar::FiniteVector::get);
             let surface = face.surface.as_str();
             match coedge_pcurve(coedge, surface, range, &records, PcurveRule::Rebuilt).ok()?? {
                 CoedgePcurve {
@@ -682,7 +683,10 @@ fn range_pole_uses(ir: &mut CadIr) {
             }
         };
         for (at, id) in ring.iter().enumerate() {
-            let Some(&(position, coedge)) = coedges.get(id.as_str()) else {
+            let (Some(&position), Some(coedge)) = (
+                coedge_positions.get(id.as_str()),
+                records.coedges(id.as_str()),
+            ) else {
                 continue;
             };
             if !is_open(coedge) {
@@ -753,22 +757,24 @@ fn written_as_is(use_: &PcurveUse, pcurve: &Pcurve, edge_range: Option<[f64; 2]>
     }
     let stated = pcurve
         .parameter_range()
-        .map(cadmpeg_ir::units::FiniteVector::get);
+        .map(cadmpeg_ir::scalar::FiniteVector::get);
     let Ok(interval) = use_interval(use_, pcurve, edge_range).map(increasing) else {
         return false;
     };
-    if interval[0] >= interval[1] || stated.is_some_and(|stated| stated != interval) {
+    if !crate::wire::is_increasing_interval(interval)
+        || stated.is_some_and(|stated| stated != interval)
+    {
         return false;
     }
     match &pcurve.geometry {
         PcurveGeometry::Line(_) => stated.or(edge_range) == Some(interval),
         PcurveGeometry::Nurbs { nurbs } => {
             !nurbs.periodic()
-                && usize::try_from(nurbs.degree()).is_ok_and(|degree| {
-                    let knots = nurbs.knots();
-                    knots.get(degree) == Some(&interval[0])
-                        && knots.get(nurbs.pole_rows().count()) == Some(&interval[1])
-                })
+                && cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+                    nurbs.degree(),
+                    nurbs.knots(),
+                    nurbs.pole_rows().count(),
+                ) == Some(interval)
         }
         _ => false,
     }
@@ -794,17 +800,9 @@ fn parameter_hull(splines: &[HomogeneousSpline]) -> Option<([f64; 2], [f64; 2])>
 pub(super) fn nurbs_surface_domain(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
 ) -> Option<([f64; 2], [f64; 2])> {
-    let u_degree = usize::try_from(surface.u_degree()).ok()?;
-    let v_degree = usize::try_from(surface.v_degree()).ok()?;
     Some((
-        [
-            *surface.u_knots().get(u_degree)?,
-            *surface.u_knots().get(surface.u_count())?,
-        ],
-        [
-            *surface.v_knots().get(v_degree)?,
-            *surface.v_knots().get(surface.v_count())?,
-        ],
+        nurbs_domain_knots(surface.u_degree(), surface.u_knots(), surface.u_count())?,
+        nurbs_domain_knots(surface.v_degree(), surface.v_knots(), surface.v_count())?,
     ))
 }
 
@@ -906,15 +904,15 @@ fn face_surface(
     }
 }
 
-struct CoedgePcurve {
-    id: String,
-    form: PcurveForm,
-    directed: bool,
+pub(super) struct CoedgePcurve {
+    pub(super) id: String,
+    pub(super) form: PcurveForm,
+    pub(super) directed: bool,
     /// The largest fit tolerance of the pcurves that the form joins.
-    fit_tolerance: Option<FitTolerance>,
+    pub(super) fit_tolerance: Option<FitTolerance>,
 }
 
-enum PcurveForm {
+pub(super) enum PcurveForm {
     AsIs,
     Stated(HomogeneousSpline),
     Patch(HomogeneousSpline),
@@ -1163,7 +1161,7 @@ impl CopyIds {
     }
 }
 
-fn unjoin_unpaired_uses(ir: &mut CadIr) -> Vec<(Unjoin, String)> {
+fn unjoin_unpaired_uses(ir: &mut CadIr) -> (Vec<(Unjoin, String)>, BTreeMap<String, String>) {
     let geometry = &mut ir.geometry;
     let mut uses = BTreeMap::<String, Vec<usize>>::new();
     for (index, coedge) in geometry.coedges.iter().enumerate() {
@@ -1179,13 +1177,21 @@ fn unjoin_unpaired_uses(ir: &mut CadIr) -> Vec<(Unjoin, String)> {
         .collect::<HashMap<_, _>>();
     let mut minted = CopyIds::new(geometry.edges.iter().map(|edge| edge.id.as_str()));
     let mut unjoined = Vec::new();
+    let mut origins = BTreeMap::new();
     let mut copies = Vec::new();
     for (edge, uses) in uses {
         let reason = match uses[..] {
             [] | [_] => continue,
             [first, second] => {
                 let (one, other) = (&geometry.coedges[first], &geometry.coedges[second]);
-                if one.radial_next != other.id || other.radial_next != one.id {
+                if cadmpeg_ir::topology::radial_rings::ring(first, 2, |at| {
+                    let next = &geometry.coedges[at].radial_next;
+                    (next == &one.id)
+                        .then_some(first)
+                        .or_else(|| (next == &other.id).then_some(second))
+                })
+                .is_none()
+                {
                     Unjoin::UnpairedRing
                 } else if one.sense == other.sense {
                     Unjoin::EqualSenses
@@ -1209,6 +1215,7 @@ fn unjoin_unpaired_uses(ir: &mut CadIr) -> Vec<(Unjoin, String)> {
             continue;
         };
         for (&index, id) in uses[1..].iter().zip(ids) {
+            origins.insert(id.as_str().to_owned(), edge.clone());
             let mut copy = source.clone();
             copy.id = id.clone();
             copies.push(copy);
@@ -1221,60 +1228,61 @@ fn unjoin_unpaired_uses(ir: &mut CadIr) -> Vec<(Unjoin, String)> {
         unjoined.push((reason, edge));
     }
     geometry.edges.extend(copies);
-    unjoined
+    (unjoined, origins)
 }
 
 fn unshare_carriers(ir: &mut CadIr) -> HashMap<String, String> {
-    let geometry = &mut ir.geometry;
     let mut origins = HashMap::new();
-    let sources = geometry
-        .surfaces
-        .iter()
-        .map(|surface| (surface.id.as_str(), surface))
-        .collect::<HashMap<_, _>>();
-    let mut seen = BTreeSet::new();
-    let mut ids = CopyIds::new(sources.keys().copied());
+    let mut surface_updates = Vec::new();
     let mut surfaces = Vec::new();
-    for face in &mut geometry.faces {
-        if seen.insert(face.surface.as_str().to_owned()) {
-            continue;
+    let mut curve_updates = Vec::new();
+    let mut curves = Vec::new();
+    {
+        let records = TopologyRecords::new(&ir.geometry);
+        let mut seen = BTreeSet::new();
+        let mut ids = CopyIds::new(ir.geometry.surfaces.iter().map(|s| s.id.as_str()));
+        for (face_index, face) in ir.geometry.faces.iter().enumerate() {
+            if seen.insert(face.surface.as_str().to_owned()) {
+                continue;
+            }
+            let copy = ids
+                .of::<SurfaceId>(face.surface.as_str(), face.id.as_str())
+                .zip(records.surfaces(face.surface.as_str()));
+            if let Some((id, source)) = copy {
+                let mut copy = source.clone();
+                copy.id = id.clone();
+                origins.insert(id.as_str().to_owned(), face.surface.as_str().to_owned());
+                surfaces.push(copy);
+                surface_updates.push((face_index, id));
+            }
         }
-        let copy = ids
-            .of::<SurfaceId>(face.surface.as_str(), face.id.as_str())
-            .zip(sources.get(face.surface.as_str()).copied());
-        if let Some((id, source)) = copy {
-            let mut copy = source.clone();
-            copy.id = id.clone();
-            origins.insert(id.as_str().to_owned(), face.surface.as_str().to_owned());
-            surfaces.push(copy);
-            face.surface = id;
+        seen.clear();
+        let mut ids = CopyIds::new(ir.geometry.curves.iter().map(|c| c.id.as_str()));
+        for (edge_index, edge) in ir.geometry.edges.iter().enumerate() {
+            let Some(curve) = edge.curve() else {
+                continue;
+            };
+            if seen.insert(curve.as_str().to_owned()) {
+                continue;
+            }
+            let copy = ids
+                .of::<CurveId>(curve.as_str(), edge.id.as_str())
+                .zip(records.curves(curve.as_str()));
+            if let Some((id, source)) = copy {
+                let mut copy = source.clone();
+                copy.id = id.clone();
+                curve_updates.push((edge_index, id, copy));
+            }
         }
     }
+    let geometry = &mut ir.geometry;
+    for (face_index, id) in surface_updates {
+        geometry.faces[face_index].surface = id;
+    }
     geometry.surfaces.extend(surfaces);
-    seen.clear();
-    let sources = geometry
-        .curves
-        .iter()
-        .map(|curve| (curve.id.as_str(), curve))
-        .collect::<HashMap<_, _>>();
-    let mut ids = CopyIds::new(sources.keys().copied());
-    let mut curves = Vec::new();
-    for edge in &mut geometry.edges {
-        let Some(curve) = edge.curve().cloned() else {
-            continue;
-        };
-        if seen.insert(curve.as_str().to_owned()) {
-            continue;
-        }
-        let copy = ids
-            .of::<CurveId>(curve.as_str(), edge.id.as_str())
-            .zip(sources.get(curve.as_str()).copied());
-        if let Some((id, source)) = copy {
-            let mut copy = source.clone();
-            copy.id = id.clone();
-            if edge.set_curve(Some(id)).is_ok() {
-                curves.push(copy);
-            }
+    for (edge_index, id, copy) in curve_updates {
+        if geometry.edges[edge_index].set_curve(Some(id)).is_ok() {
+            curves.push(copy);
         }
     }
     geometry.curves.extend(curves);
@@ -1337,14 +1345,28 @@ fn split_gapped_edges(
     };
     let mut splits = Vec::new();
     for edge in edges {
-        let Some(cuts) = edge_cuts(ctx, compounds, ir, &edge) else {
-            continue;
-        };
-        let Some(trims) = trim_cuts(ctx, ir, &edge, &cuts)? else {
-            continue;
-        };
-        let Some(plan) = plan_split(ir, &edge, &cuts, &trims) else {
-            continue;
+        let plan = {
+            let records = TopologyRecords::new(&ir.geometry);
+            let mut edge_coedges = BTreeMap::<&str, Vec<&Coedge>>::new();
+            for coedge in &ir.geometry.coedges {
+                edge_coedges
+                    .entry(coedge.edge.as_str())
+                    .or_default()
+                    .push(coedge);
+            }
+            let Some(cuts) = edge_cuts(ctx, compounds, ir, &records, &edge) else {
+                continue;
+            };
+            let used = edge_coedges
+                .get(edge.as_str())
+                .map_or(&[][..], Vec::as_slice);
+            let Some(trims) = trim_cuts(ctx, &records, used, &cuts)? else {
+                continue;
+            };
+            let Some(plan) = plan_split(ir, &records, used, &edge, &cuts, &trims) else {
+                continue;
+            };
+            plan
         };
         let geometry = &mut ir.geometry;
         for loop_ in plan.loops {
@@ -1392,17 +1414,11 @@ fn edge_cuts(
     ctx: &DecodeContext<'_>,
     compounds: &CompoundIndex<'_>,
     ir: &CadIr,
+    records: &TopologyRecords<'_>,
     edge: &str,
 ) -> Option<EdgeCuts> {
-    let geometry = &ir.geometry;
-    let source = geometry
-        .edges
-        .iter()
-        .find(|source| source.id.as_str() == edge)?;
-    let curve = geometry
-        .curves
-        .iter()
-        .find(|curve| Some(&curve.id) == source.curve())?;
+    let source = records.edges(edge)?;
+    let curve = records.curves(source.curve()?.as_str())?;
     let joint = compounds.joint(curve)?;
     let range = source.param_range()?.get();
     let tolerance = super::stated_write_tolerance(source.tolerance, ir);
@@ -1432,35 +1448,24 @@ fn edge_cuts(
 
 fn trim_cuts(
     ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    edge: &str,
+    records: &TopologyRecords<'_>,
+    used: &[&Coedge],
     cuts: &EdgeCuts,
 ) -> Result<Option<TrimCuts>, ResourceLimit> {
     use cadmpeg_ir::topology::Sense;
 
-    let geometry = &ir.geometry;
     let mut parameters = BTreeMap::new();
     let mut apart = vec![0.0_f64; cuts.gaps.len()];
-    for coedge in geometry
-        .coedges
-        .iter()
-        .filter(|coedge| coedge.edge.as_str() == edge)
-    {
-        let Some(face_surface) = geometry
-            .loops
-            .iter()
-            .find(|loop_| loop_.id == coedge.owner_loop)
-            .and_then(|loop_| geometry.faces.iter().find(|face| face.id == loop_.face))
+    for &coedge in used {
+        let Some(face_surface) = records
+            .loops(coedge.owner_loop.as_str())
+            .and_then(|loop_| records.faces(loop_.face.as_str()))
             .map(|face| &face.surface)
         else {
             return Ok(None);
         };
         for (index, use_) in coedge.pcurves.iter().enumerate() {
-            let Some(pcurve) = geometry
-                .pcurves
-                .iter()
-                .find(|pcurve| pcurve.id == use_.pcurve)
-            else {
+            let Some(pcurve) = records.pcurves(use_.pcurve.as_str()) else {
                 return Ok(None);
             };
             let support = match &pcurve.metadata {
@@ -1469,11 +1474,7 @@ fn trim_cuts(
                 }
                 PcurveMetadata::AsmInline { .. } => face_surface,
             };
-            let Some(surface) = geometry
-                .surfaces
-                .iter()
-                .find(|surface| &surface.id == support)
-            else {
+            let Some(surface) = records.surfaces(support.as_str()) else {
                 return Ok(None);
             };
             let Ok(interval) = use_interval(use_, pcurve, Some(cuts.range)) else {
@@ -1555,20 +1556,20 @@ fn image_distance(
     }
 }
 
-fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Option<SplitPlan> {
+fn plan_split(
+    ir: &CadIr,
+    records: &TopologyRecords<'_>,
+    used: &[&Coedge],
+    edge: &str,
+    cuts: &EdgeCuts,
+    trims: &TrimCuts,
+) -> Option<SplitPlan> {
     use cadmpeg_ir::ids::{CoedgeId, PcurveId, PointId, VertexId};
     use cadmpeg_ir::scalar::PositiveLength;
     use cadmpeg_ir::topology::{EdgeEnds, Point, Sense, Vertex};
 
-    let geometry = &ir.geometry;
-    let source = geometry
-        .edges
-        .iter()
-        .find(|source| source.id.as_str() == edge)?;
-    let curve = geometry
-        .curves
-        .iter()
-        .find(|curve| Some(&curve.id) == source.curve())?;
+    let source = records.edges(edge)?;
+    let curve = records.curves(source.curve()?.as_str())?;
     let ends = source.ends.as_ref()?;
     let tolerance = super::stated_write_tolerance(source.tolerance, ir);
     let bounds = &cuts.bounds;
@@ -1587,7 +1588,7 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
         let reach = PositiveLength::new(gap.reach.next_up())?;
         points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(gap.midpoint)?,
+            cadmpeg_ir::scalar::FinitePoint3::new(gap.midpoint)?,
             None,
         ));
         vertices.push(Vertex {
@@ -1623,27 +1624,19 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
         edges.push(piece);
     }
 
-    let used = geometry
-        .coedges
-        .iter()
-        .filter(|coedge| coedge.edge.as_str() == edge)
-        .collect::<Vec<_>>();
     let piece_coedge =
         |id: &CoedgeId, run: usize| CoedgeId::mint(format!("{}.piece-{run}", id.as_str())).ok();
     let mut coedges = BTreeMap::new();
     let mut pcurves = Vec::new();
     let mut rings = BTreeMap::<&str, Vec<CoedgeId>>::new();
-    for coedge in &used {
+    for coedge in used {
         if !used.iter().any(|other| other.id == coedge.radial_next) {
             return None;
         }
         let forward = coedge.sense == Sense::Forward;
         let mut uses = vec![Vec::new(); piece_ids.len()];
         for (index, use_) in coedge.pcurves.iter().enumerate() {
-            let pcurve = geometry
-                .pcurves
-                .iter()
-                .find(|pcurve| pcurve.id == use_.pcurve)?;
+            let pcurve = records.pcurves(use_.pcurve.as_str())?;
             let parameters = trims
                 .parameters
                 .get(&(coedge.id.as_str().to_owned(), index))?;
@@ -1660,7 +1653,7 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
                 if let PcurveMetadata::General { form } = &pcurve.metadata {
                     let mut metadata = PcurveMetadata::general(
                         form.wrapper_reversed,
-                        cadmpeg_ir::units::FiniteVector::new(increasing(directed)),
+                        cadmpeg_ir::scalar::FiniteVector::new(increasing(directed)),
                         form.fit_tolerance(),
                     );
                     if let PcurveMetadata::General { form: written } = &mut metadata {
@@ -1702,7 +1695,12 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
     }
 
     let mut loops = Vec::new();
-    for loop_ in &geometry.loops {
+    let touched_loops = used
+        .iter()
+        .map(|coedge| coedge.owner_loop.as_str())
+        .collect::<BTreeSet<_>>();
+    for loop_id in touched_loops {
+        let loop_ = records.loops(loop_id)?;
         if !loop_
             .coedges()
             .iter()
@@ -1737,27 +1735,12 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
     }
 
     let taken = |id: &str| {
-        geometry.edges.iter().any(|record| record.id.as_str() == id)
-            || geometry
-                .curves
-                .iter()
-                .any(|record| record.id.as_str() == id)
-            || geometry
-                .points
-                .iter()
-                .any(|record| record.id.as_str() == id)
-            || geometry
-                .vertices
-                .iter()
-                .any(|record| record.id.as_str() == id)
-            || geometry
-                .coedges
-                .iter()
-                .any(|record| record.id.as_str() == id)
-            || geometry
-                .pcurves
-                .iter()
-                .any(|record| record.id.as_str() == id)
+        records.edges(id).is_some()
+            || records.curves(id).is_some()
+            || records.points(id).is_some()
+            || records.vertices(id).is_some()
+            || records.coedges(id).is_some()
+            || records.pcurves(id).is_some()
     };
     let minted = edges
         .iter()
@@ -1810,7 +1793,7 @@ pub(super) fn convert_scope(
     let mut unshared = ir.clone();
     direct_uses(ctx, ir, &mut unshared)?;
     range_pole_uses(&mut unshared);
-    let unjoined = unjoin_unpaired_uses(&mut unshared);
+    let (unjoined, unjoined_origins) = unjoin_unpaired_uses(&mut unshared);
     let origins = unshare_carriers(&mut unshared);
     let split = split_gapped_edges(ctx, compounds, &mut unshared)?;
     let projected = analytic_pcurves::state(ctx, &mut unshared, &origins)?;
@@ -1927,7 +1910,7 @@ pub(super) fn convert_scope(
                 let edge = records.edges(coedge.edge.as_str());
                 let edge_range = edge
                     .and_then(cadmpeg_ir::topology::Edge::param_range)
-                    .map(cadmpeg_ir::units::FiniteVector::get);
+                    .map(cadmpeg_ir::scalar::FiniteVector::get);
                 let singular = edge.is_some_and(super::is_singular_edge);
                 let rule = if singular && rule == PcurveRule::Plane {
                     PcurveRule::AsIs
@@ -2028,12 +2011,20 @@ pub(super) fn convert_scope(
                     PcurveForm::AsIs | PcurveForm::Patch(_) => None,
                 })
                 .collect::<Vec<_>>();
-            let written = face_surface(
-                &surface.geometry,
-                &splines,
-                projected.hulls.get(face.id.as_str()).copied(),
-            )
-            .map_err(|reason| format!("surface {}: {reason}", face.surface.as_str()))?;
+            let stated_hull = projected.hulls.get(face.id.as_str()).copied().or_else(|| {
+                (rule == PcurveRule::Rebuilt)
+                    .then(|| {
+                        ring_band::sphere_cap_hull(
+                            &surface.geometry,
+                            face.sense,
+                            &face_pcurves,
+                            &loop_ranges,
+                        )
+                    })
+                    .flatten()
+            });
+            let written = face_surface(&surface.geometry, &splines, stated_hull)
+                .map_err(|reason| format!("surface {}: {reason}", face.surface.as_str()))?;
             let plane = match &written {
                 FaceSurface::AsIs => matches!(
                     &surface.geometry,
@@ -2189,7 +2180,7 @@ pub(super) fn convert_scope(
             let range = pcurve_knot_domain(&geometry);
             let mut metadata = PcurveMetadata::general(
                 None,
-                range.and_then(cadmpeg_ir::units::FiniteVector::new),
+                range.and_then(cadmpeg_ir::scalar::FiniteVector::new),
                 fit_tolerance,
             );
             if let (PcurveMetadata::General { form }, PcurveMetadata::General { form: source }) =
@@ -2229,7 +2220,7 @@ pub(super) fn convert_scope(
             geometry,
             metadata: PcurveMetadata::general(
                 None,
-                range.and_then(cadmpeg_ir::units::FiniteVector::new),
+                range.and_then(cadmpeg_ir::scalar::FiniteVector::new),
                 None,
             ),
         });
@@ -2252,6 +2243,7 @@ pub(super) fn convert_scope(
         findings: ScopeFindings {
             dropped,
             unjoined,
+            unjoined_origins,
             rejoined,
             split,
             seams: projected.seams,
@@ -2262,7 +2254,7 @@ pub(super) fn convert_scope(
 }
 
 mod analytic_pcurves;
-mod ring_band;
+pub(super) mod ring_band;
 
 #[cfg(test)]
 mod tests;

@@ -184,6 +184,67 @@ fn a_curve_without_speed_at_an_end_leaves_it_along_its_first_control_leg() {
     }
 }
 
+/// The parameters next to one half.
+const BESIDE_HALF: [f64; 2] = [0.5 - f64::EPSILON / 4.0, 0.5 + f64::EPSILON / 2.0];
+
+#[test]
+fn a_curve_leaves_a_point_beside_a_knot_as_it_leaves_the_knot() {
+    let knots = [0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0];
+    let poles = [(1.0, 7.0), (3.0, 2.0), (8.0, 1.0), (9.0, 6.0)];
+    for weights in [None, Some(&[1.0, 2.0, 0.5, 1.0][..])] {
+        let bent = curve(2, &knots, &poles, weights);
+        let [below, above] = BESIDE_HALF;
+        for (beside, at_knot, ascending) in [
+            ([below, 1.0], [0.5, 1.0], true),
+            ([0.0, above], [0.0, 0.5], false),
+        ] {
+            let (angle, bend) = bent.departure(beside, ascending).expect("departure");
+            let (knot_angle, knot_bend) = bent.departure(at_knot, ascending).expect("departure");
+            assert_near(angle, knot_angle);
+            assert_near(bend.side(), knot_bend.side());
+            let (Bend::Curvature(curvature), Bend::Curvature(knot_curvature)) = (bend, knot_bend)
+            else {
+                panic!("curvatures: {bend:?} {knot_bend:?}");
+            };
+            assert_near(curvature, knot_curvature);
+        }
+    }
+}
+
+#[test]
+fn the_side_that_is_asked_for_gives_the_direction_beside_a_corner() {
+    let corner = curve(
+        1,
+        &[0.0, 0.0, 0.5, 1.0, 1.0],
+        &[(2.0, 3.0), (5.0, 3.0), (5.0, 7.0)],
+        None,
+    );
+    let [below, above] = BESIDE_HALF;
+    let (angle, _) = corner.departure([below, 1.0], true).expect("departure");
+    assert_near(angle, FRAC_PI_2);
+    let (angle, _) = corner.departure([0.0, above], false).expect("departure");
+    assert_near(angle.abs(), PI);
+}
+
+#[test]
+fn a_curve_has_no_direction_from_beyond_the_interval() {
+    let corner = curve(
+        1,
+        &[0.0, 0.0, 0.5, 1.0, 1.0],
+        &[(2.0, 3.0), (5.0, 3.0), (5.0, 7.0)],
+        None,
+    );
+    let [below, above] = BESIDE_HALF;
+    assert_eq!(corner.departure([below, 0.5], true), None);
+    assert_eq!(corner.departure([0.5, above], false), None);
+    assert_eq!(
+        corner.departure([1.0 - f64::EPSILON / 2.0, 1.0], true),
+        None
+    );
+    assert_eq!(corner.departure([-0.5, 0.5], true), None);
+    assert_eq!(corner.departure([0.5, 1.5], false), None);
+}
+
 #[test]
 fn chords_follow_a_curve_within_the_error_and_stop_at_the_limit() {
     let parabola = parabola();
@@ -431,4 +492,73 @@ fn a_periodic_curve_has_no_spans() {
     )
     .expect("curve");
     assert!(PlanarSpans::build(&periodic).is_none());
+}
+
+#[test]
+fn a_near_stretch_in_the_middle_gives_both_ends() {
+    let tolerance = 1.0e-5;
+    let first = curve(
+        3,
+        &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        &[
+            (0.0, 0.0),
+            (500.0 / 3.0, 40.0 / 3.0),
+            (1000.0 / 3.0, 40.0 / 3.0),
+            (500.0, 0.0),
+        ],
+        None,
+    );
+    let second = curve(
+        3,
+        &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        &[
+            (0.0, 0.000_25),
+            (500.0 / 3.0, 13.333_25),
+            (1000.0 / 3.0, 13.333_25),
+            (500.0, 0.000_25),
+        ],
+        None,
+    );
+    let found = first
+        .crossings(None, &second, None, tolerance, &mut { WORK })
+        .expect("near stretch in the middle must settle with both ends");
+    assert_eq!(found.len(), 2, "got {found:?}");
+}
+
+#[test]
+fn a_span_pair_with_a_near_stretch_and_a_crossing_gives_both() {
+    let tolerance = 1.0e-5;
+    let first = curve(
+        3,
+        &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        &[
+            (0.0, 0.0),
+            (500.0 / 3.0, 80.0 / 3.0),
+            (1000.0 / 3.0, 80.0 / 3.0),
+            (500.0, 0.0),
+        ],
+        None,
+    );
+    let second = curve(
+        3,
+        &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        &[
+            (0.0, -0.000_765),
+            (500.0 / 3.0, 26.667_901_666_666_67),
+            (1000.0 / 3.0, 26.665_068_333_333_334),
+            (500.0, 0.000_735),
+        ],
+        None,
+    );
+    let found = first
+        .crossings(None, &second, None, tolerance, &mut { WORK })
+        .expect("span pair with both near stretch and separate crossing settles");
+    assert!(
+        found.iter().any(|p| p.u > 400.0 && p.u < 450.0),
+        "separate crossing near x=425 missing from {found:?}"
+    );
+    assert!(
+        found.iter().any(|p| p.u > 100.0 && p.u < 200.0),
+        "interior near-stretch near x=150 missing from {found:?}"
+    );
 }

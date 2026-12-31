@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Nonempty class-0x62 counted-owner tail bytes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -13,6 +15,28 @@ pub(crate) struct CountedOwnerBounds {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CountedOwnerTail(NativeBytes);
+
+pub(in crate::families) fn read_owner_numeric_bounds(
+    bytes: &[u8],
+    header_len: usize,
+) -> Option<CountedOwnerBounds> {
+    let mut view = View::over_retained(bytes);
+    view.seek(header_len)?;
+    let lower = [view.f64_le()?, view.f64_le()?];
+    let upper = [view.f64_le()?, view.f64_le()?];
+    if view.u8()? != 1 {
+        return None;
+    }
+    let mut bounds = [[0.0; 2]; 3];
+    for bound in &mut bounds {
+        *bound = [view.f32_le()?, view.f32_le()?];
+    }
+    Some(CountedOwnerBounds {
+        lower,
+        upper,
+        bounds,
+    })
+}
 
 impl CountedOwnerTail {
     pub(crate) fn new(bytes: Vec<u8>) -> Option<Self> {
@@ -27,7 +51,7 @@ impl CountedOwnerTail {
             return None;
         }
         let bytes = self.as_slice();
-        let header_len = match bytes.len() {
+        let header_len: usize = match bytes.len() {
             62 => 5,
             63 => 6,
             _ => return None,
@@ -35,33 +59,23 @@ impl CountedOwnerTail {
         let pair_count = u8::try_from(reference_count / 2).ok()?;
         if bytes.first().copied()? != 0x80u8.checked_add(pair_count)?
             || !matches!(bytes.get(1), Some(0x41 | 0xc1))
-            || bytes.get(header_len - 1) != Some(&0x0d)
+            || bytes.get(header_len.checked_sub(1_usize)?) != Some(&0x0d)
         {
             return None;
         }
-        let mut view = View::over_retained(bytes);
-        view.seek(header_len)?;
-        let lower = [view.f64_le()?, view.f64_le()?];
-        let upper = [view.f64_le()?, view.f64_le()?];
-        if view.u8()? != 1 {
-            return None;
-        }
-        let mut bounds = [[0.0; 2]; 3];
-        for bound in &mut bounds {
-            *bound = [view.f32_le()?, view.f32_le()?];
-        }
-        if (0..2).any(|i| !lower[i].is_finite() || !upper[i].is_finite() || lower[i] >= upper[i])
-            || bounds
-                .iter()
-                .any(|[a, b]| !a.is_finite() || !b.is_finite() || a >= b)
+        let parsed = read_owner_numeric_bounds(bytes, header_len)?;
+        if (0..2).any(|i| {
+            !parsed.lower[i].is_finite()
+                || !parsed.upper[i].is_finite()
+                || parsed.lower[i] >= parsed.upper[i]
+        }) || parsed
+            .bounds
+            .iter()
+            .any(|[a, b]| !a.is_finite() || !b.is_finite() || a >= b)
         {
             return None;
         }
-        Some(CountedOwnerBounds {
-            lower,
-            upper,
-            bounds,
-        })
+        Some(parsed)
     }
 }
 
@@ -76,7 +90,9 @@ impl CountedOwnerTail {
         let bytes = self.as_slice();
         let edges = usize::from(bytes.first()?.checked_sub(0x80)?);
         matches!(bytes.get(1), Some(0x41 | 0xc1 | 0x50 | 0xd0)).then_some(())?;
-        let mut view = View::over_retained(bytes.get(2 + (3 * edges).div_ceil(8)..)?);
+        let mut view = View::over_retained(
+            bytes.get(2_usize.checked_add(3_usize.checked_mul(edges)?.div_ceil(8))?..)?,
+        );
         let wide = match view.u8()? {
             0x0d => false,
             0x01 | 0x03 if view.u8()? == 0 => true,
@@ -90,7 +106,8 @@ impl CountedOwnerTail {
                 *ordinal = view.u32_le()?;
             }
         }
-        (view.u8()? == 1 && view.remaining() == 6 * std::mem::size_of::<f32>()).then_some(())?;
+        (view.u8()? == 1 && view.remaining() == 6_usize.checked_mul(std::mem::size_of::<f32>())?)
+            .then_some(())?;
         let finite = |limits: [f64; 2]| limits.iter().all(|limit| limit.is_finite());
         (finite(lower) && finite(upper)).then_some(())?;
         Some([0, 1].map(|axis| ChartLimits {
@@ -108,8 +125,11 @@ impl serde::Serialize for CountedOwnerTail {
 
 impl<'de> serde::Deserialize<'de> for CountedOwnerTail {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(NativeBytes::<Vec<u8>>::deserialize(deserializer)?.into_inner())
-            .ok_or_else(|| serde::de::Error::custom("counted-owner tail is empty"))
+        cadmpeg_core::absent_key::deserialize_validated(
+            deserializer,
+            |bytes: NativeBytes<Vec<u8>>| Self::new(bytes.into_inner()),
+            "counted-owner tail is empty",
+        )
     }
 }
 

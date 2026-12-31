@@ -9,8 +9,8 @@ use crate::design::ids::{SketchEntityId, SketchId};
 use crate::design::ops::sketch::{DefiningRole, EntityDefinition, EntityRole, PlanarCurve};
 use crate::design::stated_relation::CurvePoint;
 use crate::math::Point2;
+use crate::scalar::FinitePoint2;
 use crate::scalar::PositiveLength;
-use crate::units::FinitePoint2;
 
 fn id(name: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("test:design:entity#{name}")).unwrap()

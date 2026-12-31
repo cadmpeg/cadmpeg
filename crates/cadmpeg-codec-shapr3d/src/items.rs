@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `Shapr3D` item metadata, folder hierarchy, material binding, placement, and
 //! document display units.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -9,10 +10,11 @@ use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, FaceId, Identity, LayerId};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 use serde_json::Value as JsonValue;
 
 use crate::loss::Shapr3dLossCode;

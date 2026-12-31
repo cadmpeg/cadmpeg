@@ -204,6 +204,7 @@ fn a_cylinder_with_no_tessellation_is_written_as_an_inscribed_mesh() {
 }
 
 const ROUND_TRIP_DIGITS: usize = 12;
+const ROUND_TRIP_ZERO: f64 = 1e-16;
 
 fn rounded(text: &str) -> String {
     use std::fmt::Write as _;
@@ -212,9 +213,8 @@ fn rounded(text: &str) -> String {
     let flush = |token: &mut String, out: &mut String| {
         let real = token.contains(['.', 'e']);
         match token.parse::<f64>() {
-            Ok(_) if token == "-0" => out.push('0'),
+            Ok(value) if value.abs() < ROUND_TRIP_ZERO => out.push('0'),
             Ok(value) if real => {
-                let value = if value == 0.0 { 0.0 } else { value };
                 write!(
                     out,
                     "{value:.precision$e}",
@@ -297,9 +297,11 @@ fn the_encoder_targets_each_usda_version_a_package_and_a_crate_layer() {
     );
 }
 
+mod brep_types;
 mod circle_sheets;
 mod colliders;
 mod derived_trims;
+mod design_records;
 mod intrinsics;
 mod layers;
 mod losses;
@@ -308,6 +310,7 @@ mod physics;
 mod placed_trims;
 mod ring_edges;
 mod scene;
+mod scope_records;
 mod seam_turns;
 mod solvers;
 mod sphere_caps;

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Class-`21` B-spline pcurves of an object stream.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::units::FiniteVector;
 
 use super::{B5Pcurve, B5PcurveParameterization, B5Record};
 use crate::families::knot_lane::KnotLane;
@@ -25,13 +27,14 @@ pub(in crate::families) fn parse(record: &B5Record) -> Option<B5Pcurve> {
     (matches!(record.family, 0xa8 | 0xb5) && record.class == 0x21).then_some(())?;
     let payload = record.payload.as_slice();
     (payload.first() == Some(&0x81)).then_some(())?;
-    let mut at = 1;
+    let mut at: usize = 1;
     let surface = wire::tokens::object_ref(payload, &mut at)?;
     (payload.get(at) == Some(&0x01)).then_some(())?;
-    at += 1;
+    at = at.checked_add(1)?;
     let degree = wire::bytes::compact_int(payload, &mut at)?;
-    ((1..=5).contains(&degree) && payload.get(at..at + 2) == Some(&[0x01, 0x01])).then_some(())?;
-    at += 2;
+    let tag_end = at.checked_add(2)?;
+    ((1..=5).contains(&degree) && payload.get(at..tag_end) == Some(&[0x01, 0x01])).then_some(())?;
+    at = tag_end;
     let knot_count = usize::try_from(wire::bytes::compact_int(payload, &mut at)?).ok()?;
     let first_active = usize::try_from(wire::bytes::compact_int(payload, &mut at)?).ok()?;
     let knot_end = at.checked_add(knot_count.checked_mul(8)?)?;
@@ -49,10 +52,12 @@ pub(in crate::families) fn parse(record: &B5Record) -> Option<B5Pcurve> {
     at = knot_end;
     let mut multiplicities = Vec::new();
     let mut expanded = 0_usize;
+    let last_knot = knot_count.checked_sub(1)?;
+    let end_multiplicity = degree.checked_add(1)?;
     for index in 0..knot_count {
         let multiplicity = wire::bytes::compact_int(payload, &mut at)?;
-        let admitted = if index == 0 || index + 1 == knot_count {
-            multiplicity == degree + 1
+        let admitted = if index == 0 || index == last_knot {
+            multiplicity == end_multiplicity
         } else {
             (1..=degree).contains(&multiplicity)
         };
@@ -60,7 +65,7 @@ pub(in crate::families) fn parse(record: &B5Record) -> Option<B5Pcurve> {
         expanded = expanded.checked_add(usize::try_from(multiplicity).ok()?)?;
         multiplicities.push(multiplicity);
     }
-    let pole_count = expanded.checked_sub(usize::try_from(degree).ok()? + 1)?;
+    let pole_count = expanded.checked_sub(usize::try_from(end_multiplicity).ok()?)?;
     let pole_end = at.checked_add(pole_count.checked_mul(16)?)?;
     (pole_end <= payload.len()).then_some(())?;
     let control_points = (at..pole_end)
@@ -73,7 +78,7 @@ pub(in crate::families) fn parse(record: &B5Record) -> Option<B5Pcurve> {
         wire::bytes::compact_int(payload, &mut at)?,
     ];
     let [lower, upper, one, zero] = read_f64_array::<4>(payload, at)?;
-    at += 32;
+    at = at.checked_add(32)?;
     (one.get() == 1.0 && zero.get() == 0.0 && extensions_end(payload, at)).then_some(())?;
     let limits = KnotLane {
         knots,

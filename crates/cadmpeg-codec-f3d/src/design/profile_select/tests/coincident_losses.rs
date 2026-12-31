@@ -7,6 +7,7 @@ use super::super::{
     EntitySelectionPathResolution, ProfileGeometryWork, ScopeProfile, SketchProfileResolution,
 };
 use super::{group, loop_selection};
+use crate::design::decode::operands::face_sources::indexed_operand_headers;
 use crate::design::decode::operands::sketch_profiles::parse_sketch_profile;
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
@@ -135,7 +136,7 @@ fn each_loft_that_reads_a_coincident_edge_has_one_loss_with_its_id() {
             &work,
             scan,
             &mut groups,
-            &[],
+            &indexed_operand_headers(&[]),
             &resolution,
             (&scopes, &mut []),
         )
@@ -197,9 +198,11 @@ fn a_revolve_that_reads_a_coincident_edge_has_a_loss_with_its_id() {
         group: groups[0].id.clone(),
         profile: None,
         inferred: false,
+        axis_stored: false,
         axis: None,
         axis_sense: None,
         face_against: None,
+        elsewhere: false,
     }];
     let resolution = SketchProfileResolution {
         entities: &entities,
@@ -211,7 +214,7 @@ fn a_revolve_that_reads_a_coincident_edge_has_a_loss_with_its_id() {
             &ProfileGeometryWork::new(),
             scan,
             &mut groups,
-            &headers,
+            &indexed_operand_headers(&headers),
             &resolution,
             (std::slice::from_ref(&scope), &mut revolutions),
         )
@@ -332,9 +335,11 @@ fn assert_revolve_losses(
             group: group.id.clone(),
             profile: None,
             inferred: false,
+            axis_stored: false,
             axis: None,
             axis_sense: None,
             face_against: None,
+            elsewhere: false,
         }];
         let mut groups = [group.clone()];
         let bound = with_scan(&archive, |scan| {
@@ -343,7 +348,7 @@ fn assert_revolve_losses(
                 work,
                 scan,
                 &mut groups,
-                &headers,
+                &indexed_operand_headers(&headers),
                 &resolution,
                 (std::slice::from_ref(&scope), &mut revolutions),
             )
@@ -395,7 +400,7 @@ fn a_loft_section_of_a_ring_reports_the_coincident_direction_that_it_assumes() {
                 work,
                 scan,
                 &mut groups,
-                &headers,
+                &indexed_operand_headers(&headers),
                 &resolution,
                 (std::slice::from_ref(&scope), &mut []),
             )

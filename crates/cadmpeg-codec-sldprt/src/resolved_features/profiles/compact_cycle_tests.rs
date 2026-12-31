@@ -30,7 +30,7 @@ fn region_cycle_fixture(addresses: [u16; 4]) -> (FeatureHistory, FeatureInputLan
 
 fn set_marker_coordinates(lane: &mut FeatureInputLane, coordinates_m: [[f64; 2]; 4]) {
     for (marker, coordinates) in lane.sketch_entities.iter_mut().zip(coordinates_m) {
-        marker.coordinates_m = Some(cadmpeg_ir::units::FiniteVector::new(coordinates).unwrap());
+        marker.coordinates_m = Some(cadmpeg_ir::scalar::FiniteVector::new(coordinates).unwrap());
     }
 }
 
@@ -54,9 +54,11 @@ fn compact_cycle_projection_keeps_a_crossing_profile_and_notes_it() {
 }
 
 fn crossing_note(sketch: &cadmpeg_ir::design::ids::SketchId) -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(format!(
-        "Sketch {sketch} profile crosses itself and is kept"
-    ))
+    crate::loss::SldprtLossCode::SketchProfileCrossingKept
+        .note(format!(
+            "Sketch {sketch} profile crosses itself and is kept"
+        ))
+        .about(sketch)
 }
 
 #[test]
@@ -70,23 +72,15 @@ fn a_replaced_sketch_keeps_the_charges_of_a_sketch_whose_id_extends_its_own() {
 }
 
 #[test]
-fn a_replaced_sketch_takes_a_charge_that_names_it_before_a_colon() {
-    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#markers:1:30");
-    let mut losses = vec![
-        crate::loss::SldprtLossCode::SketchMarkerRecordUnread.note(format!(
-            "sketch {sketch}: marker sldprt:model:marker#7, which the marker layouts skip, \
-             gives no entity: its record states no point"
-        )),
-        crate::loss::SldprtLossCode::SketchArcRecordConflict.note(format!(
-            "the record of {sketch}:entity:3 states an arc where its marker reading gives a line"
-        )),
-    ];
-    super::forget_sketch_notes(&mut losses, &sketch);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert_eq!(
-        losses[0].code,
-        crate::loss::SldprtLossCode::SketchArcRecordConflict.kind()
-    );
+fn a_replaced_sketch_keeps_the_charge_of_another_sketch_whose_text_names_it() {
+    let replaced = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#compact:1:3");
+    let other = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#compact:1:4");
+    let charge = crate::loss::SldprtLossCode::SketchProfileRejected
+        .note(format!("Sketch {other} (feature {replaced}) is not read"))
+        .about(&other);
+    let mut losses = vec![charge.clone(), crossing_note(&replaced)];
+    super::forget_sketch_notes(&mut losses, &replaced);
+    assert_eq!(losses, [charge]);
 }
 
 #[test]

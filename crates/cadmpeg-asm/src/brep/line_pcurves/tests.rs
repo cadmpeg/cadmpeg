@@ -4,7 +4,8 @@
 use super::restate_line_pcurves;
 use crate::brep::carriers::StreamCarriers;
 use crate::brep::{
-    decode_with_carriers, decode_with_purpose, id, inspect_with_header, AsmBrep, DecodePurpose,
+    decode_with_carriers, decode_with_purpose, id, inspect, AsmBrep, DecodeOptions, DecodePurpose,
+    SubtypeSource,
 };
 use crate::ids::IdFormat;
 use crate::nurbs::toks::SubtypeTable;
@@ -409,7 +410,17 @@ fn an_inspection_decode_restates_the_line_pcurve() {
     .expect("fixture is within the service input limit");
     let brep = ctx
         .scratch(bytes.len(), |scratch| {
-            inspect_with_header(scratch, &records, None, "stream", FORMAT)
+            inspect(
+                scratch,
+                &records,
+                DecodeOptions {
+                    header: None,
+                    source_bytes: None,
+                    subtypes: SubtypeSource::Auto,
+                    stream: "stream",
+                    format: FORMAT,
+                },
+            )
         })
         .expect("the inspection decodes")
         .expect("the inspection is within its limits");

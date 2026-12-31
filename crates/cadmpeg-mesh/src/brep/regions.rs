@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coplanar region growing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_ir::identity_hash::FastBuildHasher;
@@ -9,7 +11,7 @@ use cadmpeg_ir::math::array::{dot, sub};
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;
 use super::shape::Shape;
-use super::{MeshBrepError, PLANE_DISTANCE_TOLERANCE_MM};
+use super::MeshBrepError;
 
 pub(super) struct Region {
     pub(super) origin: V3,
@@ -81,7 +83,10 @@ impl Grower<'_> {
             self.mark.fill(0);
             self.stamp = 0;
         }
-        self.stamp += 1;
+        self.stamp = self
+            .stamp
+            .checked_add(1)
+            .ok_or(MeshBrepError::Internal("region stamp overflow"))?;
         let stamp = self.stamp;
         *self.mark.slot_mut(start)? = stamp;
         let group = (!self.mesh.groups.is_empty())
@@ -94,7 +99,11 @@ impl Grower<'_> {
             members.push(t_u32);
             let t = to_usize(t_u32)?;
             for k in 0..3 {
-                let neighbour = *self.twin.slot(3 * t + k)?;
+                let he = t
+                    .checked_mul(3)
+                    .and_then(|base| base.checked_add(k))
+                    .ok_or(MeshBrepError::Internal("half-edge index overflow"))?;
+                let neighbour = *self.twin.slot(he)?;
                 if neighbour == NONE {
                     continue;
                 }
@@ -138,7 +147,7 @@ impl Regions {
                 };
                 self.list.push(part);
                 met.push(true);
-                to_u32(self.list.len() - 1)?
+                to_u32(self.list.len().saturating_sub(1))?
             } else {
                 region
             };
@@ -146,7 +155,9 @@ impl Regions {
             let mut pending = vec![start];
             while let Some(t) = pending.pop() {
                 for k in 0..3 {
-                    let other = *twin.slot(3 * t + k)?;
+                    let corner = (t.checked_mul(3).and_then(|first| first.checked_add(k)))
+                        .ok_or(MeshBrepError::Internal("half-edge index overflow"))?;
+                    let other = *twin.slot(corner)?;
                     if other == NONE {
                         continue;
                     }
@@ -237,7 +248,7 @@ pub(super) fn build(mesh: &Mesh, twin: &[u32]) -> Result<Regions, MeshBrepError>
         twin,
         mark: (0..mesh.tris.len()).map(|_| 0).collect(),
         stamp: 0,
-        tolerance: PLANE_DISTANCE_TOLERANCE_MM,
+        tolerance: mesh.plane_tolerance(),
         loose: false,
     })
 }
@@ -280,7 +291,9 @@ fn grown(mut grower: Grower<'_>) -> Result<Regions, MeshBrepError> {
                 break;
             }
             grow_region(&mut grower, &mut regions, seed)?;
-            retries += 1;
+            retries = retries
+                .checked_add(1)
+                .ok_or(MeshBrepError::Internal("region retry count overflow"))?;
         }
     }
     Ok(regions)

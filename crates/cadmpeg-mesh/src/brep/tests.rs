@@ -925,7 +925,7 @@ fn nesting_of(
     triangles: &[[u32; 3]],
 ) -> (super::mesh::Mesh, super::nesting::Nesting) {
     let welded = weld::weld(positions, triangles, 0.001).unwrap();
-    let mesh = super::mesh::Mesh::build(welded, triangles, None).unwrap();
+    let mesh = super::mesh::Mesh::build(welded, triangles, None, 0.001).unwrap();
     let adjacency = super::adjacency::build(&mesh.tris).unwrap();
     let nesting = super::nesting::components(&mesh, &adjacency.twin).unwrap();
     (mesh, nesting)
@@ -1058,4 +1058,145 @@ fn corners_off_their_planes_state_the_distance() {
     assert!(!vertices.is_empty());
     assert!(vertices.iter().all(|tolerance| tolerance.get() < 2.1e-5));
     assert!(edges > 0);
+}
+
+#[test]
+fn single_triangle_collapsed_by_close_cracks_returns_collapsed() {
+    let positions = [[0.0, 0.0, 0.0], [0.02, 0.0, 0.0], [0.0, 0.02, 0.0]];
+    let err = convert(&positions, &[[0, 1, 2]]).unwrap_err();
+    assert_eq!(err, MeshBrepError::Collapsed);
+}
+
+#[test]
+fn nesting_budget_exhaustion_does_not_turn_separate_cube_into_void() {
+    let mut positions = Vec::new();
+    let mut triangles = Vec::new();
+    // Closed manifold C-shaped solid extruded along Z in [0, 10] with gap [2, 10] x [2, 8].
+    let profile: [[f64; 2]; 8] = [
+        [0.0, 0.0],
+        [10.0, 0.0],
+        [10.0, 2.0],
+        [2.0, 2.0],
+        [2.0, 8.0],
+        [10.0, 8.0],
+        [10.0, 10.0],
+        [0.0, 10.0],
+    ];
+    for &[x, y] in &profile {
+        positions.push([x, y, 0.0]);
+    }
+    for &[x, y] in &profile {
+        positions.push([x, y, 10.0]);
+    }
+    let n = 8_u32;
+    // Side walls (outward CCW).
+    for i in 0..n {
+        let j = (i + 1) % n;
+        triangles.push([i, j, j + n]);
+        triangles.push([i, j + n, i + n]);
+    }
+    // Bottom cap (z = 0, normal -Z) and top cap (z = 10, normal +Z) split into 3 rectangles.
+    let rects: [[u32; 4]; 3] = [[0, 1, 2, 3], [0, 3, 4, 7], [4, 5, 6, 7]];
+    for [a, b, c, d] in rects {
+        triangles.push([a, d, c]);
+        triangles.push([a, c, b]);
+        triangles.push([a + n, b + n, c + n]);
+        triangles.push([a + n, c + n, d + n]);
+    }
+    // Separate small cube standing inside the C-shape's open gap (bbox strictly inside [0,10]^3).
+    add_cube(&mut positions, &mut triangles, [4.0, 4.0, 4.0], 2.0, false);
+
+    let (mesh, mut nesting) = nesting_of(&positions, &triangles);
+    assert_eq!(nesting.components.len(), 2);
+    assert!(nesting.components.iter().all(|c| c.closed));
+    nesting.nest_with_budget(&mesh, 1).unwrap();
+    let cube_idx = nesting
+        .components
+        .iter()
+        .position(|c| (c.volume.abs() - 8.0).abs() < 1e-6)
+        .expect("separate cube component");
+    assert!(nesting.budget_exhausted > 0);
+    assert_eq!(
+        nesting.components[cube_idx].depth, 0,
+        "exhausted budget must not classify a separate cube as a cavity"
+    );
+    assert_eq!(nesting.components[cube_idx].parent, None);
+}
+
+#[test]
+fn partial_nesting_budget_leaves_component_unnested_and_unreversed() {
+    let mut positions = Vec::new();
+    let mut triangles = Vec::new();
+    // Three concentric positive-volume cubes: inner (vol 8) sits inside middle (vol 216) and outer (vol 1000).
+    // With budget 12, inner checks one enclosing shell (12 tris) and runs out before the second,
+    // so it must stay unnested (depth 0, parent None) and must not be reversed as a depth-1 void.
+    add_cube(
+        &mut positions,
+        &mut triangles,
+        [-1.0, -1.0, -1.0],
+        2.0,
+        false,
+    );
+    add_cube(
+        &mut positions,
+        &mut triangles,
+        [-3.0, -3.0, -3.0],
+        6.0,
+        false,
+    );
+    add_cube(
+        &mut positions,
+        &mut triangles,
+        [-5.0, -5.0, -5.0],
+        10.0,
+        false,
+    );
+
+    let (mesh, mut nesting) = nesting_of(&positions, &triangles);
+    assert_eq!(nesting.components.len(), 3);
+    nesting.nest_with_budget(&mesh, 12).unwrap();
+    let inner_idx = nesting
+        .components
+        .iter()
+        .position(|c| (c.volume.abs() - 8.0).abs() < 1e-6)
+        .expect("inner cube component");
+    assert_eq!(nesting.components[inner_idx].depth, 0);
+    assert_eq!(nesting.components[inner_idx].parent, None);
+    assert!(
+        nesting.rewrite(&mesh).unwrap().is_none(),
+        "partially tested inner shell must not be reversed by wrong_sign"
+    );
+}
+
+#[test]
+fn large_oblique_box_rounded_to_f32_metres_keeps_six_faces() {
+    let shift = 60_000.0_f64;
+    let angle = 0.37_f64;
+    let (ca, sa) = (angle.cos(), angle.sin());
+    let rot_round = |[x, y, z]: [f64; 3]| -> [f64; 3] {
+        let rx = x * ca - y * sa + shift;
+        let ry = x * sa + y * ca + shift;
+        let rz = z + shift;
+        // Round to f32 metres and convert back to mm, matching HSF stream storage.
+        let round_m = |mm: f64| {
+            let m = mm / 1000.0;
+            let bytes = cadmpeg_core::convert::f32_from_f64(m)
+                .unwrap()
+                .to_le_bytes();
+            f64::from(f32::from_le_bytes(bytes)) * 1000.0
+        };
+        [round_m(rx), round_m(ry), round_m(rz)]
+    };
+    let (raw_pos, triangles) = grid_cube(8, 0.0);
+    let positions: Vec<[f64; 3]> = raw_pos
+        .into_iter()
+        .map(|p| rot_round([p[0] * 100.0, p[1] * 100.0, p[2] * 100.0]))
+        .collect();
+    let (ir, summary) = convert(&positions, &triangles).unwrap();
+    assert_eq!(
+        summary.faces, 6,
+        "large oblique box should keep 6 planar faces"
+    );
+    assert_eq!(body_kind(&ir), BodyKind::Solid);
+    assert_valid(&ir);
 }

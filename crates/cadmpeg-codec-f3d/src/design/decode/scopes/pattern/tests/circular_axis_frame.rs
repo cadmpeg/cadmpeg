@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Circular-pattern axis frames and the circular-pattern payload.
 
-use super::rectangular_pattern_direction_frame;
+use super::{rectangular_pattern_direction_frame, typed_references};
 use crate::test_support::push_marked_reference;
 
 fn with_record_length(
@@ -17,18 +17,6 @@ fn with_record_length(
     };
     *record_length = Some(length);
     axis
-}
-
-/// `bytes` with a type GUID in each of the references at `references`.
-fn typed_references(mut bytes: Vec<u8>, mut references: Vec<usize>) -> Vec<u8> {
-    let mut type_guid = 36_u32.to_le_bytes().to_vec();
-    type_guid.extend_from_slice(b"5A1BF548-241F-46FD-9FB5-E4B05126EB9D");
-    references.sort_unstable();
-    for at in references.into_iter().rev() {
-        assert_eq!(bytes[at], 1, "reference at {at}");
-        bytes.splice(at + 9..at + 9, type_guid.iter().copied());
-    }
-    bytes
 }
 
 #[test]

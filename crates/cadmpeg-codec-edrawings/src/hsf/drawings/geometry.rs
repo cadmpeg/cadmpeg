@@ -4,6 +4,8 @@
 //! Stream lengths are metres; every coordinate leaving this module is in
 //! millimetres.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::TAU;
 
 use cadmpeg_core::convert::{f32_from_f64, f64_from_index};
@@ -14,11 +16,11 @@ use cadmpeg_ir::drawings::{
 };
 use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2};
-use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector, UnitVector2};
 use cadmpeg_ir::transform::Transform2;
-use cadmpeg_ir::units::{FinitePoint2, FiniteVector, UnitVector2};
 
 use super::super::mesh_decode::{dequantize_code, read_quantized_code};
 use super::super::shape::MILLIMETRES_PER_METRE;
@@ -165,10 +167,11 @@ pub(super) fn decode_clip(
         };
         pts.push(p);
     }
-    let open = if pts.len() >= 2 && points_close(pts[0], pts[pts.len() - 1]) {
-        &pts[..pts.len() - 1]
-    } else {
-        &pts[..]
+    let open = match (pts.first(), pts.last(), pts.len().checked_sub(1)) {
+        (Some(&first), Some(&last), Some(end)) if pts.len() >= 2 && points_close(first, last) => {
+            pts.get(..end).unwrap_or(&pts)
+        }
+        _ => &pts[..],
     };
     if open.len() < 3 {
         return Ok(None);
@@ -262,7 +265,10 @@ pub(super) fn decode_poly_record(
     let Some(raw) = read_xy_f32(points) else {
         return Ok(None);
     };
-    let mut pts = Vec::with_capacity(raw.len() + usize::from(closed));
+    let Some(cap) = raw.len().checked_add(usize::from(closed)) else {
+        return Ok(None);
+    };
+    let mut pts = Vec::with_capacity(cap);
     for [x, y] in raw {
         let Some(p) = transform.point_mm(x, y) else {
             return Ok(None);
@@ -290,7 +296,7 @@ pub(super) fn decode_poly_polyline(
 fn unpack_sample(bytes: &[u8], i: u64, width: u8, bits: u8, bounds: [f32; 2]) -> Option<f32> {
     let code = read_quantized_code(bytes, i, bits, width)?;
     let [lo, hi] = bounds;
-    let value = f32_from_f64(dequantize_code(code, bits, f64::from(lo), f64::from(hi)))?;
+    let value = f32_from_f64(dequantize_code(code, bits, f64::from(lo), f64::from(hi))?)?;
     value.is_finite().then_some(value)
 }
 
@@ -317,25 +323,28 @@ fn decode_quantized_values(
 ) -> Option<Vec<f32>> {
     let corners = read_f32_vec(quant.bounds)?;
     let n = usize::from(dims);
-    if corners.len() != n * 2 {
+    let expected_corners = n.checked_mul(2)?;
+    if corners.len() != expected_corners {
         return None;
     }
-    let total = count.checked_mul(u64::from(dims))?;
+    let dims_u64 = u64::from(dims);
+    let total = count.checked_mul(dims_u64)?;
     let mut values = Vec::with_capacity(usize::try_from(total).ok()?);
     for i in 0..total {
-        let axis = usize::try_from(i % u64::from(dims)).ok()?;
+        let axis = usize::try_from(i.checked_rem(dims_u64)?).ok()?;
         let lo = *corners.get(axis)?;
-        let hi = *corners.get(axis + n)?;
+        let hi = *corners.get(axis.checked_add(n)?)?;
         values.push(unpack_sample(bytes, i, dims, quant.bits, [lo, hi])?);
     }
     Some(values)
 }
 
-pub(super) fn decode_poly_polyline_batch(
+pub(in crate::hsf) type PolyPolylinePoints3d = (Vec<Vec<[f64; 3]>>, usize);
+
+pub(in crate::hsf) fn decode_poly_polyline_points_3d(
     ctx: &DecodeContext<'_>,
     batch: &PolyPolyline<'_>,
-    transform: Affine2D,
-) -> Result<Option<(Vec<DrawingCurveGeometry>, usize)>, CodecError> {
+) -> Result<Option<PolyPolylinePoints3d>, CodecError> {
     let total_points = u64::from(batch.point_count);
     let prim_count = u64::from(batch.primitive_count);
     if total_points > MAX_POLY_POLYLINE_POINTS {
@@ -381,7 +390,11 @@ pub(super) fn decode_poly_polyline_batch(
     let Some(values) = values else {
         return Ok(None);
     };
-    let axes: [u16; 3] = std::array::from_fn(|a| (batch.flags >> (8 + 2 * a)) & 3);
+    let axes: [u16; 3] = [
+        (batch.flags >> 8) & 3,
+        (batch.flags >> 10) & 3,
+        (batch.flags >> 12) & 3,
+    ];
     let leftover_count: u64 = axes
         .iter()
         .map(|&mode| match mode {
@@ -416,43 +429,47 @@ pub(super) fn decode_poly_polyline_batch(
     }
     let mut val_iter = values.into_iter();
     let parts = lengths.len();
-    let mut geometries = Vec::with_capacity(parts);
+    let mut polylines = Vec::with_capacity(parts);
     for (part, length) in lengths.into_iter().enumerate() {
         let mut pts = Vec::with_capacity(length);
         for _ in 0..length {
-            let x = match axes[0] {
-                0 => match val_iter.next() {
-                    Some(v) => f64::from(v),
-                    None => return Ok(None),
-                },
-                1 => 0.0,
-                2 => match axis_slices[0].first() {
-                    Some(&v) => f64::from(v),
-                    None => return Ok(None),
-                },
-                _ => match axis_slices[0].get(part) {
-                    Some(&v) => f64::from(v),
-                    None => return Ok(None),
-                },
-            };
-            let y = match axes[1] {
-                0 => match val_iter.next() {
-                    Some(v) => f64::from(v),
-                    None => return Ok(None),
-                },
-                1 => 0.0,
-                2 => match axis_slices[1].first() {
-                    Some(&v) => f64::from(v),
-                    None => return Ok(None),
-                },
-                _ => match axis_slices[1].get(part) {
-                    Some(&v) => f64::from(v),
-                    None => return Ok(None),
-                },
-            };
-            if axes[2] == 0 && val_iter.next().is_none() {
-                return Ok(None);
+            let mut coord = [0.0_f64; 3];
+            for (axis_idx, slot) in coord.iter_mut().enumerate() {
+                *slot = match axes[axis_idx] {
+                    0 => match val_iter.next() {
+                        Some(v) => f64::from(v),
+                        None => return Ok(None),
+                    },
+                    1 => 0.0,
+                    2 => match axis_slices[axis_idx].first() {
+                        Some(&v) => f64::from(v),
+                        None => return Ok(None),
+                    },
+                    _ => match axis_slices[axis_idx].get(part) {
+                        Some(&v) => f64::from(v),
+                        None => return Ok(None),
+                    },
+                };
             }
+            pts.push(coord);
+        }
+        polylines.push(pts);
+    }
+    Ok(Some((polylines, parts)))
+}
+
+pub(super) fn decode_poly_polyline_batch(
+    ctx: &DecodeContext<'_>,
+    batch: &PolyPolyline<'_>,
+    transform: Affine2D,
+) -> Result<Option<(Vec<DrawingCurveGeometry>, usize)>, CodecError> {
+    let Some((polylines, parts)) = decode_poly_polyline_points_3d(ctx, batch)? else {
+        return Ok(None);
+    };
+    let mut geometries = Vec::with_capacity(parts);
+    for raw_pts in polylines {
+        let mut pts = Vec::with_capacity(raw_pts.len());
+        for [x, y, _] in raw_pts {
             let Some(pt) = transform.point_mm(x, y) else {
                 return Ok(None);
             };
@@ -462,7 +479,9 @@ pub(super) fn decode_poly_polyline_batch(
             geometries.push(geom);
         }
     }
-    let dropped = parts - geometries.len();
+    let Some(dropped) = parts.checked_sub(geometries.len()) else {
+        return Ok(None);
+    };
     Ok(Some((geometries, dropped)))
 }
 
@@ -638,8 +657,12 @@ pub(super) fn decode_nurbs_curve(
         ks
     } else {
         let mut ks = Vec::with_capacity(knot_count);
-        let order = deg_usize + 1;
-        let interior = n - order + 1;
+        let Some(order) = deg_usize.checked_add(1) else {
+            return Ok(None);
+        };
+        let Some(interior) = n.checked_sub(order).and_then(|v| v.checked_add(1)) else {
+            return Ok(None);
+        };
         ks.extend(std::iter::repeat_n(0.0, order));
         let Some(denom) = f64_from_index(interior) else {
             return Ok(None);
@@ -714,8 +737,12 @@ fn polyline_geometry(mut pts: Vec<[f64; 2]>, closed: bool) -> Option<DrawingCurv
     if pts.len() < 2 {
         return None;
     }
-    if closed && !points_close(pts[0], pts[pts.len() - 1]) {
-        pts.push(pts[0]);
+    if closed {
+        if let (Some(&first), Some(&last)) = (pts.first(), pts.last()) {
+            if !points_close(first, last) {
+                pts.push(first);
+            }
+        }
     }
     if pts.len() == 2 {
         return line_geometry(pts[0], pts[1]);

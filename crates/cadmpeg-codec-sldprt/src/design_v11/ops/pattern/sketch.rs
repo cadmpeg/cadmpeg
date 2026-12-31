@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::picks::through;
-use super::{one, PatternLayout, PatternOperands, Reader};
+use super::{PatternLayout, PatternOperands, Reader};
 use crate::design_read::sketches::Helper;
 use crate::design_v11::sketch::selection;
+use crate::sole::sole;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::CodecName;
@@ -34,7 +35,7 @@ pub(super) fn read(
         reader.unread("the geometry-pattern switch of a sketch-driven pattern");
     }
     keep("copy_word", copy_word.map(u32::from));
-    let layout = one(&operands.point_layouts).and_then(|layout| {
+    let layout = sole(&operands.point_layouts).cloned().and_then(|layout| {
         let sketch = reader.sketch_of(&layout.sketch.id)?;
         let records = reader.context.point_records;
         let stated = reader
@@ -70,7 +71,7 @@ fn states_point(entity: &SketchEntity<Planar>, records: &PointRecords) -> bool {
     is_point(entity)
         && records
             .get(&entity.id)
-            .is_some_and(|helper| !helper.is_some_and(Helper::no_position))
+            .is_some_and(|helper| helper.is_none_or(|h| !h.no_position()))
 }
 
 /// The picks of the `stated` points, in their order. None where it is open which
@@ -108,7 +109,7 @@ mod tests {
     use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityRole};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
 
     fn entity(name: &str, construction: bool) -> SketchEntity<Planar> {
         SketchEntity {

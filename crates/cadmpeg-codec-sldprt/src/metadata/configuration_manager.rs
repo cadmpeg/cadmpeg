@@ -39,7 +39,8 @@ pub(super) fn append(
 ) -> Result<(), CodecError> {
     let payload = section.payload();
     for offset in memchr::memmem::find_iter(payload, TOKEN) {
-        let Some(values) = values(payload, offset) else {
+        let declared = super::declares_class(payload, offset, TOKEN);
+        let Some(values) = values(payload, offset).filter(|_| declared) else {
             continue;
         };
         out.push(super::attribute(
@@ -52,7 +53,11 @@ pub(super) fn append(
         )?);
     }
     if declaration_at(payload, 0).is_some_and(|root| {
-        root.name.as_bytes() == TOKEN && values(payload, root.body() - TOKEN.len()).is_none()
+        root.name.as_bytes() == TOKEN
+            && root
+                .body()
+                .and_then(|body| body.checked_sub(TOKEN.len()))
+                .is_none_or(|at| values(payload, at).is_none())
     }) {
         losses.push(crate::loss::SldprtLossCode::MetadataConfigurationManagerOpaque.note(
             "Configuration-manager fields and serializer bounds are unresolved; retained bytes are preserved without editable scalar metadata.",

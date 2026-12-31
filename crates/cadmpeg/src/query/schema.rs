@@ -16,7 +16,7 @@ use clap::{Args, Subcommand};
 use serde_json::{Map, Value};
 
 use super::item::{unknown_arena, ArenaTarget, ParsedArena};
-use super::{cell, print_json};
+use super::print_json;
 use crate::application::refusal::ApplicationError;
 
 /// Target selection for `query schema`.
@@ -193,17 +193,21 @@ fn listing(
         print_json("schema", Value::Object(payload))?;
         return Ok(());
     }
-    println!("arena\telement\trequired");
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    super::write_tsv_row(&mut out, ["arena", "element", "required"])?;
     for (home, (properties, required)) in homes {
         for (arena, node) in *properties {
+            let full = format!("{home}.{arena}");
+            let label = element_label(node, defs);
             let flag = if required.contains(arena.as_str()) {
                 "yes"
             } else {
                 "no"
             };
-            println!("{home}.{arena}\t{}\t{flag}", element_label(node, defs));
+            super::write_tsv_row(&mut out, [full.as_str(), label.as_str(), flag])?;
         }
     }
+    std::io::Write::flush(&mut out)?;
     eprintln!(
         "note: native arena fields are per-document — \
          `cadmpeg query schema file FILE native.<codec>.<arena>` infers them; \
@@ -239,7 +243,7 @@ fn arena_table(
         print_json("schema", payload)?;
         return Ok(());
     }
-    print_type_table(element, defs);
+    print_type_table(element, defs)?;
     Ok(())
 }
 
@@ -259,18 +263,22 @@ fn sidecar(json: bool) -> Result<()> {
         print_json("schema", payload)?;
         return Ok(());
     }
-    print_type_table(&root, defs);
+    print_type_table(&root, defs)?;
     Ok(())
 }
 
-fn print_type_table(element: &Value, defs: &Map<String, Value>) {
+fn print_type_table(element: &Value, defs: &Map<String, Value>) -> Result<()> {
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     let Some(properties) = element.get("properties").and_then(Value::as_object) else {
-        println!("type\t{}", cell(&type_label(element, defs)));
-        return;
+        let label = type_label(element, defs);
+        super::write_tsv_row(&mut out, ["type", label.as_str()])?;
+        std::io::Write::flush(&mut out)?;
+        return Ok(());
     };
     let required = required_set(element.get("required"));
-    println!("field\ttype\trequired\tdescription");
+    super::write_tsv_row(&mut out, ["field", "type", "required", "description"])?;
     for (field, node) in properties {
+        let label = type_label(node, defs);
         let flag = if required.contains(field.as_str()) {
             "yes"
         } else {
@@ -280,12 +288,13 @@ fn print_type_table(element: &Value, defs: &Map<String, Value>) {
             .get("description")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        println!(
-            "{field}\t{}\t{flag}\t{}",
-            cell(&type_label(node, defs)),
-            cell(description)
-        );
+        super::write_tsv_row(
+            &mut out,
+            [field.as_str(), label.as_str(), flag, description],
+        )?;
     }
+    std::io::Write::flush(&mut out)?;
+    Ok(())
 }
 
 fn required_set(required: Option<&Value>) -> std::collections::BTreeSet<&str> {

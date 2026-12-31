@@ -6,16 +6,16 @@
 //! [`AssemblyProjection`].
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
+use cadmpeg_ir::ExternalDocument;
 
 use crate::loss::SldprtLossCode;
 
@@ -38,6 +38,20 @@ pub(super) struct NativeAssembly {
     losses: Vec<LossNote>,
     given_up: Vec<GivenUpPart>,
     root_instances: Vec<super::mirror::RootInstance>,
+    /// The part instances that have a shape of their own.
+    flexible_parts: Vec<FlexibleInstance>,
+    /// Whether a part instance of any model has a shape of its own. Such an
+    /// instance can be suppressed, or belong to another configuration.
+    states_own_shape: bool,
+}
+
+/// A part instance that has a shape of its own in the assembly.
+#[derive(Debug)]
+struct FlexibleInstance {
+    occurrence: OccurrenceId,
+    name: String,
+    /// Whether the root model places the instance.
+    root: bool,
 }
 
 /// The document and configuration of a sub-assembly definition, which
@@ -70,15 +84,18 @@ impl NativeAssembly {
             if !streams.insert(tree.stream.as_str()) {
                 continue;
             }
-            let part = Part::at("sldprt", TREE_PART, 0, tree.stored, [ArenaClass::Model])
-                .named(tree.stream.as_str())
-                .in_stream(tree.stream.clone())
-                .digest_only();
-            assembly.given_up.push(ctx.give_up_part(
-                part,
+            crate::container::give_up_stream_digest_part(
+                ctx,
+                crate::container::DigestPart {
+                    stream: &tree.stream,
+                    stored: tree.stored,
+                    kind: TREE_PART,
+                    arena: ArenaClass::Model,
+                },
                 cause,
                 CodecError::Malformed(message.to_owned()),
-            )?);
+                &mut assembly.given_up,
+            )?;
         }
         Ok(assembly)
     }
@@ -101,6 +118,64 @@ impl NativeAssembly {
 
     pub(super) fn push_loss(&mut self, loss: LossNote) {
         self.losses.push(loss);
+    }
+
+    pub(super) fn push_flexible_part(
+        &mut self,
+        occurrence: OccurrenceId,
+        name: String,
+        root: bool,
+    ) {
+        self.flexible_parts.push(FlexibleInstance {
+            occurrence,
+            name,
+            root,
+        });
+    }
+
+    /// States that an instance in the component tree has a shape of its own,
+    /// in the active configuration or in another one, suppressed or not.
+    pub(super) fn state_own_shape(&mut self) {
+        self.states_own_shape = true;
+    }
+
+    /// The flexible parts that the root model places, with their names.
+    pub(super) fn root_flexible_parts(&self) -> Vec<(&OccurrenceId, &str)> {
+        self.flexible_parts
+            .iter()
+            .filter(|part| part.root)
+            .map(|part| (&part.occurrence, part.name.as_str()))
+            .collect()
+    }
+
+    /// Reports the flexible parts: one loss for each occurrence with a shape of
+    /// its own, or one loss without an occurrence where the document holds
+    /// flexible part references and no instance in the whole component tree
+    /// names such a shape.
+    pub(super) fn report_flexible_parts(&mut self, references: bool) {
+        let code = SldprtLossCode::AssemblyFlexiblePartShapeNotTransferred;
+        if references && !self.states_own_shape && self.flexible_parts.is_empty() {
+            self.losses.push(code.note(
+                "The assembly holds the references of a flexible part, and no component instance \
+                 names a shape of its own. The shape is not transferred; the occurrence keeps the \
+                 shape of the part document.",
+            ));
+        }
+        for FlexibleInstance {
+            occurrence, name, ..
+        } in &self.flexible_parts
+        {
+            self.losses.push(
+                code.note(format!(
+                    "component instance `{name}` is a flexible part. Its shape in the assembly is \
+                     not transferred; the occurrence keeps the shape of the part document."
+                ))
+                .with_provenance(
+                    cadmpeg_ir::SourceProvenance::root("sldprt", 0)
+                        .with_tag(occurrence.to_string()),
+                ),
+            );
+        }
     }
 
     pub(super) fn root_instance_names(&self) -> InstanceNames {
@@ -136,7 +211,7 @@ impl NativeAssembly {
             .into_iter()
             .map(NativeDefinition::into_product_definition)
             .collect();
-        let mut externals = BTreeMap::<(String, Option<String>), ProductDefinitionId>::new();
+        let mut externals = BTreeMap::<(Arc<str>, Option<String>), ProductDefinitionId>::new();
         let mut occurrences = Vec::new();
         let mut owners = BTreeMap::new();
         for (index, definition) in definitions.iter().enumerate() {
@@ -183,11 +258,13 @@ impl NativeAssembly {
             losses: self.losses,
             given_up: self.given_up,
             mates: Vec::new(),
+            flexible_parts: Vec::new(),
             joints: Vec::new(),
             carries_parasolid: false,
             virtual_sites,
             root_instances: self.root_instances,
             mirrors: Vec::new(),
+            keeps_design: false,
         }
     }
 
@@ -282,14 +359,14 @@ impl NativeDefinition {
 pub(super) enum NativePrototype {
     Local(ProductDefinitionId),
     External {
-        document: String,
+        document: Arc<str>,
         object: Option<String>,
     },
     Unresolved,
 }
 
 impl NativePrototype {
-    pub(super) fn external(document: impl Into<String>, configuration: Option<&str>) -> Self {
+    pub(super) fn external(document: impl Into<Arc<str>>, configuration: Option<&str>) -> Self {
         Self::External {
             document: document.into(),
             object: configuration

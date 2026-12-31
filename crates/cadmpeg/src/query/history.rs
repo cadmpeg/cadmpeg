@@ -9,7 +9,7 @@
 //! it is absent for a cycle or a missing base. A current state and an
 //! evaluation with no content have depth 0.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -75,7 +75,11 @@ pub(super) fn run(inputs: &InputCatalog, args: &HistoryArgs) -> Result<(), Appli
 
 fn render(ir: &CadIr, args: &HistoryArgs) -> Result<()> {
     let choices = scope_choices(ir, args.scope.as_deref(), args.config.as_deref())?;
-    semantic::emit(args.json, &table(ir, &choices, args.config.is_some())?)
+    let limits = args.decode.options().policy.limits;
+    semantic::emit(
+        args.json,
+        &table(ir, &choices, args.config.is_some(), &limits)?,
+    )
 }
 
 struct Placed {
@@ -86,12 +90,16 @@ struct Placed {
     row: Vec<Cell>,
 }
 
-fn table(ir: &CadIr, choices: &[ScopeChoice], config_selected: bool) -> Result<Table> {
+fn table(
+    ir: &CadIr,
+    choices: &[ScopeChoice],
+    config_selected: bool,
+    limits: &ResourceLimits,
+) -> Result<Table> {
     let dependencies = ir.design_dependencies()?;
     let index = DesignIndex::new(ir);
     let mut chains = ir.state_chains();
     let mut bodies = ir.state_bodies();
-    let limits = ResourceLimits::default();
     let mut placed = Vec::new();
     for (scope_index, choice) in choices.iter().enumerate() {
         let ranks = feature_ranks(ir, &dependencies, &choice.definition);
@@ -101,8 +109,17 @@ fn table(ir: &CadIr, choices: &[ScopeChoice], config_selected: bool) -> Result<T
             {
                 continue;
             }
+            let body_count = match bodies.at(at, limits) {
+                Ok(set) => Some(set.len()),
+                Err(error) => {
+                    if let Some(limit) = error.resource_limit() {
+                        return Err(cadmpeg_core::CodecError::ResourceLimit(limit).into());
+                    }
+                    None
+                }
+            };
             let stored = StoredCounts {
-                bodies: bodies.at(at, &limits).ok().map(HashSet::len),
+                bodies: body_count,
                 depth: chains.depth(at),
             };
             placed.push(evaluation_row(

@@ -1,70 +1,111 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History state lookup, state pairs, and state reachability.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::HashMap;
-
-use super::fast_map::{FastMap, FastSet};
+use super::fast_map::FastMap;
 use crate::history_records::{AsmDeltaState, AsmHistory};
 
+/// The state `state_id` of the one history that holds it, once.
 pub fn unique_history_state(
     histories: &[AsmHistory],
     state_id: i64,
 ) -> Option<(&AsmHistory, &AsmDeltaState)> {
-    let mut matches = histories.iter().flat_map(|history| {
-        let states = history.states().iter();
-        states
-            .filter(|state| state.state_id == state_id)
-            .map(move |state| (history, state))
-    });
-    let state = matches.next()?;
-    matches.next().is_none().then_some(state)
+    let mut holders = histories
+        .iter()
+        .filter(|history| history.links().holds(state_id));
+    let history = holders.next()?;
+    if holders.next().is_some() {
+        return None;
+    }
+    Some((history, history.state_by_id(state_id)?))
 }
 
+/// The states of one history by state id, each with the state that it names
+/// as its previous one. `None` stands for an id that more than one state has.
 #[derive(Clone, Debug, Default)]
-pub struct HistoryLinks(FastMap<i64, StateLink>);
+pub struct HistoryLinks(FastMap<i64, Option<StateLink>>);
 
 #[derive(Clone, Copy, Debug)]
 struct StateLink {
     index: usize,
-    previous: Option<i64>,
+    follows: StateFollows,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PredecessorRule {
+    TransitionOrHeader,
+    HeaderOnly,
+}
+
+impl AsmHistory {
+    pub fn links(&self) -> &HistoryLinks {
+        self.links_by(PredecessorRule::TransitionOrHeader)
+    }
+
+    pub fn links_by(&self, rule: PredecessorRule) -> &HistoryLinks {
+        self.materialized
+            .links(rule)
+            .get_or_init(|| HistoryLinks::new(self, rule))
+    }
+
+    /// The one state of this history with the id `state_id`.
+    pub fn state_by_id(&self, state_id: i64) -> Option<&AsmDeltaState> {
+        self.states().get(self.links().state(state_id)?)
+    }
 }
 
 impl HistoryLinks {
-    pub fn new(history: &AsmHistory) -> Self {
+    fn new(history: &AsmHistory, rule: PredecessorRule) -> Self {
         let states = history.states();
         let mut nodes = FastMap::with_capacity_and_hasher(
             states.len(),
             std::hash::BuildHasherDefault::default(),
         );
-        let mut ids = nodes.clone();
-        for (index, state) in states.iter().enumerate() {
-            cadmpeg_core::decode::insert_unique(&mut nodes, state.node_index, index);
-            cadmpeg_core::decode::insert_unique(&mut ids, state.state_id, index);
+        for state in states {
+            cadmpeg_core::decode::insert_unique(&mut nodes, state.node_index, state.state_id);
         }
-        let links = ids.into_iter().filter_map(|(id, index)| {
-            let state = &states[index?];
-            let linked = state
+        let mut links = FastMap::with_capacity_and_hasher(
+            states.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for (index, state) in states.iter().enumerate() {
+            let header = state
                 .next_ref
                 .and_then(|node| nodes.get(&node).copied().flatten());
-            let header = linked.map(|index| states[index].state_id);
-            let previous = StateFollows::of(state, header).state();
-            Some((
-                id,
-                StateLink {
-                    index: index?,
-                    previous,
-                },
-            ))
-        });
-        Self(links.collect())
+            let transition = state
+                .transition
+                .as_ref()
+                .filter(|_| rule == PredecessorRule::TransitionOrHeader)
+                .and_then(|transition| transition.previous_state_id);
+            let link = StateLink {
+                index,
+                follows: StateFollows::of(transition, header),
+            };
+            cadmpeg_core::decode::insert_unique(&mut links, state.state_id, link);
+        }
+        Self(links)
+    }
+
+    /// Whether one or more states have the id.
+    pub fn holds(&self, id: i64) -> bool {
+        self.0.contains_key(&id)
+    }
+
+    /// Whether more than one state has the id.
+    pub fn repeats(&self, id: i64) -> bool {
+        matches!(self.0.get(&id), Some(None))
+    }
+
+    fn link(&self, id: i64) -> Option<StateLink> {
+        self.0.get(&id).copied().flatten()
     }
 
     pub fn state(&self, id: i64) -> Option<usize> {
-        self.0.get(&id).map(|link| link.index)
+        self.link(id).map(|link| link.index)
     }
 
     pub fn previous(&self, id: i64) -> Option<i64> {
-        self.0.get(&id)?.previous
+        self.link(id)?.follows.state()
     }
 
     pub fn pair(&self, id: i64, previous: i64) -> Option<(usize, usize)> {
@@ -80,7 +121,18 @@ impl HistoryLinks {
     }
 
     fn follows(&self, id: i64, previous: i64) -> bool {
-        self.previous(id) == Some(previous) && self.0.contains_key(&previous)
+        self.previous(id) == Some(previous) && self.state(previous).is_some()
+    }
+}
+
+/// The previous state that the histories which hold the state `id` agree on.
+pub fn agreed_previous<'l>(
+    histories: impl Iterator<Item = &'l HistoryLinks>,
+    id: i64,
+) -> Option<i64> {
+    match linked_previous_state(histories.enumerate(), id, PreviousState::Unheld, false).0 {
+        PreviousState::Linked(previous, _) => Some(previous),
+        PreviousState::Unheld | PreviousState::Unnamed | PreviousState::Conflicting(_) => None,
     }
 }
 
@@ -106,34 +158,33 @@ pub fn pair_holders<'l>(
 pub struct StateLookup<'a> {
     names: FastMap<&'a str, Option<usize>>,
     holders: FastMap<i64, Vec<usize>>,
-    /// The number of histories that store each state id, once or more often.
-    stores: FastMap<i64, usize>,
-    histories: Vec<HistoryLinks>,
+    /// Whether a state id is stored more than once (`false` = once, `true` = multiple).
+    stores: FastMap<i64, bool>,
+    histories: &'a [AsmHistory],
 }
 
 impl<'a> StateLookup<'a> {
     pub fn new(histories: &'a [AsmHistory]) -> Self {
         let mut names = FastMap::default();
         let mut holders = FastMap::<_, Vec<_>>::default();
-        let mut stores = FastMap::<_, usize>::default();
-        let mut links = Vec::new();
+        let mut stores = FastMap::<_, bool>::default();
         for (h, history) in histories.iter().enumerate() {
             cadmpeg_core::decode::insert_unique(&mut names, history.id.as_str(), h);
-            let held = HistoryLinks::new(history);
-            for &id in held.0.keys() {
-                holders.entry(id).or_default().push(h);
+            for (&id, link) in &history.links().0 {
+                stores
+                    .entry(id)
+                    .and_modify(|multiple| *multiple = true)
+                    .or_insert(false);
+                if link.is_some() {
+                    holders.entry(id).or_default().push(h);
+                }
             }
-            let ids = history.states().iter().map(|state| state.state_id);
-            for id in ids.collect::<FastSet<_>>() {
-                *stores.entry(id).or_default() += 1;
-            }
-            links.push(held);
         }
         Self {
             names,
             holders,
             stores,
-            histories: links,
+            histories,
         }
     }
 
@@ -142,25 +193,19 @@ impl<'a> StateLookup<'a> {
     }
 
     pub fn state(&self, history: usize, id: i64) -> Option<usize> {
-        self.histories.get(history)?.state(id)
+        self.histories.get(history)?.links().state(id)
     }
 
     pub fn previous(&self, history: Option<usize>, id: i64) -> Option<i64> {
-        let h = match history {
-            Some(h) => h,
-            None => {
-                let &[h] = self.holders.get(&id)?.as_slice() else {
-                    return None;
-                };
-                h
-            }
-        };
-        self.histories[h].previous(id)
+        match history {
+            Some(history) => self.histories[history].links().previous(id),
+            None => agreed_previous(self.histories.iter().map(AsmHistory::links), id),
+        }
     }
 
     /// Whether one history alone stores a state `id`.
     pub fn is_in_one_history(&self, id: i64) -> bool {
-        self.stores.get(&id) == Some(&1)
+        self.stores.get(&id) == Some(&false)
     }
 
     pub fn candidates(&self, id: i64, previous: Option<i64>) -> Vec<usize> {
@@ -170,7 +215,7 @@ impl<'a> StateLookup<'a> {
         let Some(previous) = previous else {
             return holders.clone();
         };
-        let histories = holders.iter().map(|&h| (h, &self.histories[h]));
+        let histories = holders.iter().map(|&h| (h, self.histories[h].links()));
         pair_holders(histories, id, previous)
     }
 
@@ -190,17 +235,16 @@ impl<'a> StateLookup<'a> {
                 h
             }
         };
-        let (state, previous) = self.histories[h].pair(id, previous)?;
+        let (state, previous) = self.histories[h].links().pair(id, previous)?;
         Some((h, state, previous))
     }
 }
 
-pub fn histories_of_scope<'a, S: ::std::hash::BuildHasher>(
-    scope_id: &str,
-    scope_histories: &HashMap<String, String, S>,
+pub fn histories_of_scope<'a>(
+    bound: Option<&str>,
     histories: &'a [AsmHistory],
 ) -> &'a [AsmHistory] {
-    let Some(bound) = scope_histories.get(scope_id) else {
+    let Some(bound) = bound else {
         return histories;
     };
     bound_history_index(histories, bound)
@@ -218,15 +262,22 @@ pub fn scope_state_pair<'a>(
     )
 }
 
+fn scope_previous_history_state_id_by(
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    histories: &[AsmHistory],
+    rule: PredecessorRule,
+) -> Option<i64> {
+    scope.previous_history_state_id().or_else(|| {
+        let links = histories.iter().map(|history| history.links_by(rule));
+        agreed_previous(links, scope.history_state_id()?)
+    })
+}
+
 pub fn effective_scope_previous_history_state_id(
     scope: &crate::records::feature::scope::DesignParameterScope,
     histories: &[AsmHistory],
 ) -> Option<i64> {
-    scope.previous_history_state_id().or_else(|| {
-        let state_id = scope.history_state_id()?;
-        let (history, state) = unique_history_state(histories, state_id)?;
-        transition_or_header_previous_state_id(history, state)
-    })
+    scope_previous_history_state_id_by(scope, histories, PredecessorRule::TransitionOrHeader)
 }
 
 #[derive(Clone, Copy)]
@@ -274,13 +325,14 @@ pub enum PredecessorSource {
     OtherHolders(Option<usize>),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum StateConflict {
     Histories(i64, i64),
     TransitionAndHeader(i64, i64),
     HeldTwice,
 }
 
+#[derive(Clone, Copy, Debug)]
 enum StateFollows {
     Names(i64),
     Abstains,
@@ -288,11 +340,7 @@ enum StateFollows {
 }
 
 impl StateFollows {
-    fn of(state: &AsmDeltaState, header: Option<i64>) -> Self {
-        let transition = state
-            .transition
-            .as_ref()
-            .and_then(|transition| transition.previous_state_id);
+    fn of(transition: Option<i64>, header: Option<i64>) -> Self {
         match (transition, header) {
             (Some(transition), Some(header)) if transition != header => {
                 Self::Contradicts(StateConflict::TransitionAndHeader(transition, header))
@@ -310,23 +358,8 @@ impl StateFollows {
     }
 }
 
-fn state_follows(history: &AsmHistory, state_id: i64) -> Option<StateFollows> {
-    let mut states = history
-        .states()
-        .iter()
-        .filter(|state| state.state_id == state_id);
-    let state = states.next()?;
-    if states.next().is_some() {
-        return Some(StateFollows::Contradicts(StateConflict::HeldTwice));
-    }
-    Some(StateFollows::of(
-        state,
-        header_previous_state_id(history, state),
-    ))
-}
-
 fn linked_previous_state<'h>(
-    histories: impl Iterator<Item = (usize, &'h AsmHistory)>,
+    histories: impl Iterator<Item = (usize, &'h HistoryLinks)>,
     state_id: i64,
     mut previous: PreviousState,
     bound: bool,
@@ -334,27 +367,19 @@ fn linked_previous_state<'h>(
     let mut holder = None;
     let mut multiple = false;
     for (index, history) in histories {
-        if matches!(previous, PreviousState::Conflicting(_)) {
-            if bound || multiple {
-                break;
-            }
-            if history
-                .states()
-                .iter()
-                .any(|state| state.state_id == state_id)
-            {
-                multiple = true;
-                break;
-            }
-            continue;
-        }
-        let Some(link) = state_follows(history, state_id) else {
+        let Some(link) = history.0.get(&state_id) else {
             continue;
         };
         multiple |= holder.replace(index).is_some();
+        if matches!(previous, PreviousState::Conflicting(_)) {
+            break;
+        }
+        let link = link.map_or(
+            StateFollows::Contradicts(StateConflict::HeldTwice),
+            |link| link.follows,
+        );
         previous = match (previous, link) {
             (_, StateFollows::Contradicts(conflict)) => PreviousState::Conflicting(conflict),
-            (PreviousState::Conflicting(_), _) => previous,
             (PreviousState::Linked(first, _), StateFollows::Names(second)) if first != second => {
                 PreviousState::Conflicting(StateConflict::Histories(first, second))
             }
@@ -362,7 +387,7 @@ fn linked_previous_state<'h>(
                 PreviousState::Linked(state, PredecessorSource::OtherHolders(_)),
                 StateFollows::Names(_),
             ) => PreviousState::Linked(state, PredecessorSource::OtherHolders(None)),
-            (PreviousState::Linked(..), _) => previous,
+            (PreviousState::Linked(..) | PreviousState::Conflicting(_), _) => previous,
             (PreviousState::Unheld | PreviousState::Unnamed, StateFollows::Names(state)) => {
                 let source = if bound {
                     PredecessorSource::BoundHistory
@@ -379,27 +404,34 @@ fn linked_previous_state<'h>(
     (previous, holder.filter(|_| !multiple))
 }
 
-pub fn scope_states<S: ::std::hash::BuildHasher>(
+pub fn scope_states<'h>(
     scope: &crate::records::feature::scope::DesignParameterScope,
-    scope_histories: &HashMap<String, String, S>,
-    histories: &[AsmHistory],
+    bound: Option<&str>,
+    histories: &'h [AsmHistory],
 ) -> Option<ScopeStates> {
     let state_id = scope.history_state_id()?;
     let named = scope.previous_history_state_id();
     let indexed = || histories.iter().enumerate();
-    let (history, previous) = if let Some(bound) = scope_histories.get(&scope.id) {
-        let bound_histories = || indexed().filter(|(_, history)| &history.id == bound);
+    let links = |(index, history): (usize, &'h AsmHistory)| (index, history.links());
+    let (history, previous) = if let Some(bound) = bound {
         let history = bound_history_index(histories, bound);
         let previous = if let Some(previous) = named {
             PreviousState::Linked(previous, PredecessorSource::Stored)
         } else {
-            let (previous, _) =
-                linked_previous_state(bound_histories(), state_id, PreviousState::Unheld, true);
+            let bound_histories = indexed().filter(|(_, history)| history.id == bound);
+            let (previous, _) = linked_previous_state(
+                bound_histories.map(links),
+                state_id,
+                PreviousState::Unheld,
+                true,
+            );
             match previous {
                 PreviousState::Linked(..) | PreviousState::Conflicting(_) => previous,
                 PreviousState::Unheld | PreviousState::Unnamed => {
                     linked_previous_state(
-                        indexed().filter(|(_, history)| &history.id != bound),
+                        indexed()
+                            .filter(|(_, history)| history.id != bound)
+                            .map(links),
                         state_id,
                         previous,
                         false,
@@ -410,12 +442,7 @@ pub fn scope_states<S: ::std::hash::BuildHasher>(
         };
         (HistoryPlacement::Bound(history), previous)
     } else if let Some(previous) = named {
-        let mut holders = indexed().filter(|(_, history)| {
-            history
-                .states()
-                .iter()
-                .any(|state| state.state_id == state_id)
-        });
+        let mut holders = indexed().filter(|(_, history)| history.links().holds(state_id));
         let history = holders
             .next()
             .filter(|_| holders.next().is_none())
@@ -428,7 +455,7 @@ pub fn scope_states<S: ::std::hash::BuildHasher>(
         )
     } else {
         let (previous, holder) =
-            linked_previous_state(indexed(), state_id, PreviousState::Unheld, false);
+            linked_previous_state(indexed().map(links), state_id, PreviousState::Unheld, false);
         (
             holder.map_or(HistoryPlacement::Unresolved, HistoryPlacement::Inferred),
             previous,
@@ -442,22 +469,14 @@ pub fn scope_states<S: ::std::hash::BuildHasher>(
 }
 
 pub fn bound_history_index(histories: &[AsmHistory], id: &str) -> Option<usize> {
-    let mut matching = histories
-        .iter()
-        .enumerate()
-        .filter(|(_, history)| history.id == id);
-    let (index, _) = matching.next()?;
-    matching.next().is_none().then_some(index)
+    crate::sole_position(histories, |history| history.id == id)
 }
 
 pub fn header_scope_previous_history_state_id(
     scope: &crate::records::feature::scope::DesignParameterScope,
     histories: &[AsmHistory],
 ) -> Option<i64> {
-    scope.previous_history_state_id().or_else(|| {
-        let (history, state) = unique_history_state(histories, scope.history_state_id()?)?;
-        header_previous_state_id(history, state)
-    })
+    scope_previous_history_state_id_by(scope, histories, PredecessorRule::HeaderOnly)
 }
 
 pub fn unique_history_state_pair(
@@ -469,7 +488,7 @@ pub fn unique_history_state_pair(
         histories,
         state_id,
         previous_state_id,
-        transition_or_header_previous_state_id,
+        PredecessorRule::TransitionOrHeader,
     )
 }
 
@@ -482,27 +501,27 @@ pub fn unique_header_history_state_pair(
         histories,
         state_id,
         previous_state_id,
-        header_previous_state_id,
+        PredecessorRule::HeaderOnly,
     )
 }
 
-pub fn unique_state_pair_by(
+fn unique_state_pair_by(
     histories: &[AsmHistory],
     state_id: i64,
     previous_state_id: i64,
-    predecessor: fn(&AsmHistory, &AsmDeltaState) -> Option<i64>,
+    rule: PredecessorRule,
 ) -> Option<(&AsmHistory, &AsmDeltaState, &AsmDeltaState)> {
-    let mut direct = histories.iter().filter_map(|history| {
-        state_pair_by(history, state_id, previous_state_id, true, predecessor)
-    });
-    if let Some(pair) = direct.next() {
-        return direct.next().is_none().then_some(pair);
-    }
-    let mut matches = histories.iter().filter_map(|history| {
-        state_pair_by(history, state_id, previous_state_id, false, predecessor)
-    });
-    let pair = matches.next()?;
-    matches.next().is_none().then_some(pair)
+    let links = histories.iter().map(|history| history.links_by(rule));
+    let &[holder] = pair_holders(links.enumerate(), state_id, previous_state_id).as_slice() else {
+        return None;
+    };
+    let history = &histories[holder];
+    let (state, previous) = history.links_by(rule).pair(state_id, previous_state_id)?;
+    Some((
+        history,
+        &history.states()[state],
+        &history.states()[previous],
+    ))
 }
 
 pub fn history_state_pair(
@@ -511,122 +530,16 @@ pub fn history_state_pair(
     previous_state_id: i64,
     require_direct: bool,
 ) -> Option<(&AsmHistory, &AsmDeltaState, &AsmDeltaState)> {
-    state_pair_by(
+    let links = history.links();
+    if require_direct && !links.follows(state_id, previous_state_id) {
+        return None;
+    }
+    let (state, previous) = links.pair(state_id, previous_state_id)?;
+    Some((
         history,
-        state_id,
-        previous_state_id,
-        require_direct,
-        transition_or_header_previous_state_id,
-    )
-}
-
-pub fn state_pair_by(
-    history: &AsmHistory,
-    state_id: i64,
-    previous_state_id: i64,
-    require_direct: bool,
-    predecessor: fn(&AsmHistory, &AsmDeltaState) -> Option<i64>,
-) -> Option<(&AsmHistory, &AsmDeltaState, &AsmDeltaState)> {
-    let mut states = history
-        .states()
-        .iter()
-        .filter(|state| state.state_id == state_id);
-    let state = states.next()?;
-    if states.next().is_some()
-        || (require_direct && predecessor(history, state) != Some(previous_state_id))
-    {
-        return None;
-    }
-    let mut previous_states = history
-        .states()
-        .iter()
-        .filter(|state| state.state_id == previous_state_id);
-    let previous = previous_states.next()?;
-    if previous_states.next().is_some()
-        || (!require_direct && !state_reaches_by(history, state, previous_state_id, predecessor))
-    {
-        return None;
-    }
-    Some((history, state, previous))
-}
-
-pub fn insert_scope_history_binding<S: ::std::hash::BuildHasher>(
-    resolved: &mut HashMap<String, String, S>,
-    scope_id: &str,
-    history_id: &str,
-) {
-    let scope = scope_id.to_owned();
-    let history = history_id.to_owned();
-    resolved.insert(scope, history);
-}
-
-pub fn history_state_reaches(
-    history: &AsmHistory,
-    state: &AsmDeltaState,
-    previous_state_id: i64,
-) -> bool {
-    if state.state_id == previous_state_id {
-        return true;
-    }
-    let Some(next) = transition_or_header_previous_state_id(history, state) else {
-        return false;
-    };
-    HistoryLinks::new(history)
-        .pair(next, previous_state_id)
-        .is_some()
-}
-
-pub fn state_reaches_by(
-    history: &AsmHistory,
-    state: &AsmDeltaState,
-    previous_state_id: i64,
-    predecessor: fn(&AsmHistory, &AsmDeltaState) -> Option<i64>,
-) -> bool {
-    let mut current = state;
-    let mut states = None;
-    for _ in 0..=history.states().len() {
-        if current.state_id == previous_state_id {
-            return true;
-        }
-        let Some(previous_state_id) = predecessor(history, current) else {
-            return false;
-        };
-        let index = states.get_or_insert_with(|| history_state_index(history));
-        let Some(Some(previous)) = index.remove(&previous_state_id) else {
-            return false;
-        };
-        current = previous;
-    }
-    false
-}
-
-pub fn header_previous_state_id(history: &AsmHistory, state: &AsmDeltaState) -> Option<i64> {
-    state.next_ref.and_then(|node_index| {
-        let mut states = history
-            .states()
-            .iter()
-            .filter(|candidate| candidate.node_index == node_index);
-        let previous = states.next()?;
-        states.next().is_none().then_some(previous.state_id)
-    })
-}
-
-pub fn transition_or_header_previous_state_id(
-    history: &AsmHistory,
-    state: &AsmDeltaState,
-) -> Option<i64> {
-    StateFollows::of(state, header_previous_state_id(history, state)).state()
-}
-
-pub fn history_state_index(history: &AsmHistory) -> FastMap<i64, Option<&AsmDeltaState>> {
-    let mut states = FastMap::with_capacity_and_hasher(
-        history.states().len(),
-        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
-    );
-    for state in history.states() {
-        cadmpeg_core::decode::insert_unique(&mut states, state.state_id, state);
-    }
-    states
+        &history.states()[state],
+        &history.states()[previous],
+    ))
 }
 
 pub fn inserts_body(state: &crate::history_records::AsmDeltaState, slot: i64) -> bool {
@@ -642,3 +555,6 @@ pub fn updates_body(state: &crate::history_records::AsmDeltaState, slot: i64) ->
         .as_ref()
         .is_some_and(|transition| transition.topology.bodies.updated.contains(&slot))
 }
+
+#[cfg(test)]
+mod tests;

@@ -6,8 +6,10 @@ use super::face_property_is_admitted;
 use crate::feature::tests::{reference_list, segment, test_header};
 use crate::feature::{
     PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, PmDcPatternFamily,
-    PmDcPatternFeaturePayload, CIRCULAR_PATTERN_FEATURE_TYPE, FACE_COLLECTION_TYPE, FACE_ITEM_TYPE,
+    PmDcPatternFeaturePayload, CIRCULAR_PATTERN_FEATURE_TYPE, FACE_COLLECTION_TYPE,
 };
+use crate::native::ufrx::{UfrxParsedPrefix, UfrxRecord};
+use crate::pmdc::class_offsets::FACE_ITEM_TYPE;
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList, PmDcU32List};
 use crate::record_identity::{Located, RecordTypeId};
 use cadmpeg_core::serde_erase::json;
@@ -614,44 +616,420 @@ fn a_record_type_resolves_by_its_paged_index() -> TestResult {
     Ok(())
 }
 
-fn reference(
-    reference_id: u32,
-    state: u16,
-) -> TestResult<crate::native::ufrx::ExternalReferenceRecord> {
-    Ok(json::from_value(cadmpeg_core::json!({
-        "id": format!("inventor:ufrx:external-reference#{reference_id}"),
-        "ordinal": reference_id,
-        "path": "part.ipt",
-        "library_id": 0,
-        "library_name": "",
-        "display_name": "",
-        "state_groups": [],
-        "state": [state, 0],
-        "database_id": "0".repeat(32),
-        "reference_id": reference_id,
-        "occurrence_count": 1,
-        "version": 0,
-        "flags": 0
-    }))?)
+/// The findings on the joins of a document. A reference is its state word and
+/// its declared count, and has an id from 1. An occurrence is its reference id
+/// and whether it has an `AmDc` record.
+fn join_findings(
+    document_kind: &str,
+    references: &[(u16, u32)],
+    occurrences: &[(u32, bool)],
+) -> TestResult<Vec<String>> {
+    let unread = UnreadEntries {
+        count: 0,
+        records: 0,
+    };
+    join_findings_of(document_kind, references, &[], occurrences, unread)
+}
+
+fn occurrence_record(id: u32) -> crate::native::AssemblyOccurrenceRecord {
+    crate::native::AssemblyOccurrenceRecord {
+        id: format!("inventor:assembly:occurrence#{id}"),
+        occurrence: crate::native::AssemblyOccurrence {
+            segment_token: "segment".into(),
+            record_ordinal: id,
+            header_value: 0,
+            header_id: 0,
+            next_reference: 0,
+            flags: 0,
+            owner_reference: 0,
+            node_index: 0,
+            state: [0, 0],
+            ordinal_key: id,
+            related_references: Vec::new(),
+            child_reference: 0,
+            occurrence_id: id,
+        },
+    }
+}
+
+/// The entries of an occurrence table after the one that ended its read.
+#[derive(Clone, Copy)]
+struct UnreadEntries {
+    count: u64,
+    /// The `AmDc` records that no read entry names.
+    records: u32,
+}
+
+/// `members` are the member references after `references`: the id of the factory and the
+/// occurrence count of each.
+fn join_findings_of(
+    document_kind: &str,
+    references: &[(u16, u32)],
+    members: &[(u32, u32)],
+    occurrences: &[(u32, bool)],
+    unread: UnreadEntries,
+) -> TestResult<Vec<String>> {
+    let mut external_references = Vec::new();
+    let plain = references
+        .iter()
+        .map(|(state, count)| (*state, *count, None));
+    let members = members
+        .iter()
+        .map(|(factory, count)| (0, *count, Some(*factory)));
+    for (reference_id, (state, occurrence_count, factory)) in (1..).zip(plain.chain(members)) {
+        let mut reference = cadmpeg_core::json!({
+            "id": format!("inventor:ufrx:external-reference#{reference_id}"),
+            "ordinal": reference_id,
+            "path": "part.ipt",
+            "library_id": 0,
+            "library_name": "",
+            "display_name": "",
+            "state_groups": [],
+            "state": [state, 0],
+            "database_id": "0".repeat(32),
+            "reference_id": reference_id,
+            "occurrence_count": occurrence_count,
+            "version": 0,
+            "flags": 0
+        });
+        if let Some(factory) = factory {
+            reference["member_row"] = "part-02".into();
+            reference["member_value"] = factory.into();
+        }
+        external_references.push(json::from_value(reference)?);
+    }
+    let mut data = empty_data();
+    let mut listed = Vec::new();
+    for (id, (reference_id, recorded)) in (1_u32..).zip(occurrences) {
+        listed.push(json::from_value(cadmpeg_core::json!({
+            "id": format!("inventor:ufrx:occurrence#{id}"),
+            "ordinal": id,
+            "reference_id": reference_id,
+            "occurrence_id": id,
+            "occurrence_key": id,
+            "header_value": 0,
+            "header_padding_words": 0,
+            "record_len": 1,
+            "record_sha256": "0".repeat(64)
+        }))?);
+        if *recorded {
+            data.assembly_occurrences.push(occurrence_record(id));
+        }
+    }
+    let records = (1_000..).take(usize::try_from(unread.records)?);
+    data.assembly_occurrences
+        .extend(records.map(occurrence_record));
+    data.ufrx = UfrxRecord::ParsedPrefix(Box::new(UfrxParsedPrefix {
+        id: "inventor:ufrx:state#root".into(),
+        directory_id: 3,
+        schema: 15,
+        section_versions: Vec::new(),
+        original_file_name: String::new(),
+        caption: String::new(),
+        representation: None,
+        legacy_active_design_view: None,
+        model_states: Vec::new(),
+        levels_of_detail: Vec::new(),
+        external_references,
+        embedded_references: Vec::new(),
+        occurrences: listed,
+        unread_occurrence_count: std::num::NonZeroU64::new(unread.count),
+        tail_len: 0,
+        tail_sha256: "0".repeat(64).try_into()?,
+    }));
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    ir.source = Some(cadmpeg_ir::SourceMeta::classified(
+        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
+            cadmpeg_core::dialect_id!("inventor:cfb3-rse31-meta8"),
+        )),
+        [(
+            cadmpeg_core::nonblank_literal!("document_kind"),
+            document_kind.to_owned(),
+        )]
+        .into(),
+    ));
+    let mut findings = Vec::new();
+    let ufrx_joined = super::validate_ufrx(&ir, &data, &mut findings);
+    super::validate_assembly(
+        &crate::native::test_ctx(),
+        &ir,
+        &data,
+        ufrx_joined,
+        &mut findings,
+    )?;
+    Ok(findings
+        .into_iter()
+        .map(|finding| finding.message)
+        .collect())
 }
 
 #[test]
-fn a_state_0x2000_reference_without_a_joined_occurrence_has_no_checked_count() -> TestResult {
-    let joined = std::collections::HashMap::from([(1_u32, 1_u64)]);
-    let suppressed = super::UNJOINED_COUNT_STATE;
+fn an_occurrence_without_a_record_joins_a_reference_with_state_0x2000() -> TestResult {
+    const BIT: u16 = 0x2000;
+    let unresolved =
+        "Inventor UFRxDoc occurrence does not resolve to its file and assembly records";
+    let count = "Inventor external-reference occurrence count does not match its typed records";
+    let sum = |declared: u32, stored: u32| {
+        format!("Inventor external references declare {declared} occurrences, but the typed assembly table contains {stored}")
+    };
+    for (references, occurrences, expected) in [
+        // The declared count of the reference is that of its occurrences.
+        (vec![(0, 1), (BIT, 1)], vec![(1, true), (2, false)], vec![]),
+        (
+            vec![(0, 1), (BIT, 2)],
+            vec![(1, true), (2, false)],
+            vec![count.to_owned(), sum(2, 1)],
+        ),
+        (
+            vec![(0, 1), (BIT, 2)],
+            vec![(1, true)],
+            vec![count.to_owned(), sum(3, 1)],
+        ),
+        (
+            vec![(0, 1), (0, 1)],
+            vec![(1, true), (2, false)],
+            vec![unresolved.to_owned(), sum(2, 1)],
+        ),
+        (
+            vec![(0, 1), (BIT, 0)],
+            vec![(1, true), (2, false)],
+            vec![count.to_owned()],
+        ),
+        // An occurrence that names no reference has a record or none.
+        (vec![(0, 1)], vec![(0, false), (1, true)], vec![]),
+        (vec![(0, 1)], vec![(0, true), (1, true)], vec![]),
+        (
+            vec![(0, 2)],
+            vec![(0, true), (1, true)],
+            vec![count.to_owned(), sum(3, 2)],
+        ),
+        // One of two occurrences of a reference has a record.
+        (vec![(BIT, 2)], vec![(1, true), (1, false)], vec![]),
+        (
+            vec![(BIT, 1)],
+            vec![(1, true), (1, false)],
+            vec![count.to_owned(), sum(0, 1)],
+        ),
+        (
+            vec![(BIT, 3)],
+            vec![(1, true), (1, false)],
+            vec![count.to_owned(), sum(2, 1)],
+        ),
+        // The count of a reference with a recorded occurrence stays checked.
+        (vec![(BIT, 2)], vec![(1, true), (1, true)], vec![]),
+        (
+            vec![(BIT, 2)],
+            vec![(1, true)],
+            vec![count.to_owned(), sum(2, 1)],
+        ),
+        (
+            vec![(0, 2)],
+            vec![(1, true)],
+            vec![count.to_owned(), sum(2, 1)],
+        ),
+        (
+            vec![(0, 1), (0, 1)],
+            vec![(1, true)],
+            vec![count.to_owned(), sum(2, 1)],
+        ),
+    ] {
+        let found = join_findings("assembly", &references, &occurrences)?;
+        assert_eq!(found, expected, "{references:?} {occurrences:?}");
+    }
+    // A part stores no `AmDc` occurrence, and its counts stay checked.
+    for (declared, expected) in [(1, vec![]), (2, vec![count.to_owned()])] {
+        let found = join_findings("part", &[(BIT, declared)], &[(1, false)])?;
+        assert_eq!(found, expected);
+    }
+    Ok(())
+}
 
-    assert_eq!(
-        super::checked_declared_count(&reference(2, suppressed)?, &joined),
-        None
-    );
-    assert_eq!(
-        super::checked_declared_count(&reference(1, suppressed)?, &joined),
-        Some(1)
-    );
-    assert_eq!(
-        super::checked_declared_count(&reference(2, 0)?, &joined),
-        Some(1)
-    );
+#[test]
+fn a_factory_reference_counts_the_member_references_that_name_it() -> TestResult {
+    let unresolved =
+        "Inventor UFRxDoc occurrence does not resolve to its file and assembly records";
+    let count = "Inventor external-reference occurrence count does not match its typed records";
+    let sum = |declared: u32, stored: u32| {
+        format!("Inventor external references declare {declared} occurrences, but the typed assembly table contains {stored}")
+    };
+    for (references, members, occurrences, expected) in [
+        // The factory is reference 1, and the member after it is placed.
+        (vec![(0, 1)], vec![(1, 1)], vec![(2, true)], vec![]),
+        (
+            vec![(0, 2)],
+            vec![(1, 1), (1, 1)],
+            vec![(2, true), (3, true)],
+            vec![],
+        ),
+        // The document lists the factory too, with a record or without one.
+        (
+            vec![(0, 2)],
+            vec![(1, 1)],
+            vec![(2, true), (1, false)],
+            vec![],
+        ),
+        (
+            vec![(0, 2)],
+            vec![(1, 1)],
+            vec![(2, true), (1, true)],
+            vec![],
+        ),
+        // The count is that of the members and the listed occurrences, no more and no less.
+        (
+            vec![(0, 2)],
+            vec![(1, 1)],
+            vec![(2, true)],
+            vec![count.to_owned(), sum(2, 1)],
+        ),
+        (
+            vec![(0, 1)],
+            vec![(1, 1)],
+            vec![(2, true), (1, false)],
+            vec![count.to_owned()],
+        ),
+        (
+            vec![(0, 0)],
+            vec![(1, 1)],
+            vec![(2, true)],
+            vec![count.to_owned()],
+        ),
+        // A member of one factory does not count for another reference.
+        (
+            vec![(0, 1), (0, 1)],
+            vec![(1, 1)],
+            vec![(3, true), (2, false)],
+            vec![unresolved.to_owned(), sum(2, 1)],
+        ),
+        // A member that names no reference, itself, or another member counts for none.
+        (
+            vec![(0, 1)],
+            vec![(9, 1)],
+            vec![(1, true), (2, true)],
+            vec![],
+        ),
+        (
+            vec![(0, 2)],
+            vec![(9, 1)],
+            vec![(1, true), (2, true)],
+            vec![count.to_owned(), sum(3, 2)],
+        ),
+        (
+            vec![(0, 1)],
+            vec![(2, 2)],
+            vec![(1, true), (2, true)],
+            vec![count.to_owned(), sum(3, 2)],
+        ),
+        (
+            vec![(0, 1)],
+            vec![(3, 1), (1, 2)],
+            vec![(2, true), (3, true)],
+            vec![count.to_owned(), sum(3, 2)],
+        ),
+    ] {
+        let found = join_findings_of(
+            "assembly",
+            &references,
+            &members,
+            &occurrences,
+            UnreadEntries {
+                count: 0,
+                records: 0,
+            },
+        )?;
+        assert_eq!(
+            found, expected,
+            "{references:?} {members:?} {occurrences:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn unread_table_entries_explain_the_gaps_of_the_declared_counts() -> TestResult {
+    const BIT: u16 = 0x2000;
+    let count = "Inventor external-reference occurrence count does not match its typed records";
+    let sum = |declared: u32, stored: u32| {
+        format!(
+            "Inventor external references declare {declared} occurrences, but the typed assembly table contains {stored}"
+        )
+    };
+    // Each occurrence of `listed` has an `AmDc` record. `more` counts the other `AmDc` records.
+    for (references, listed, unread, more, expected) in [
+        (vec![(0, 2)], vec![1], 1, 1, vec![]),
+        (vec![(0, 2)], vec![1], 0, 1, vec![count.to_owned()]),
+        (vec![(0, 2)], vec![1], 1, 0, vec![sum(2, 1)]),
+        // One unread entry does not explain two gaps.
+        (
+            vec![(0, 2), (0, 1)],
+            vec![1],
+            1,
+            2,
+            vec![count.to_owned(), count.to_owned()],
+        ),
+        // The unread entry can be the only one of a reference with the state bit.
+        (vec![(0, 1), (BIT, 1)], vec![1], 1, 0, vec![]),
+        (vec![(0, 1), (BIT, 1)], vec![1], 1, 1, vec![]),
+        (
+            vec![(0, 1), (BIT, 1)],
+            vec![1],
+            0,
+            1,
+            vec![count.to_owned()],
+        ),
+        (vec![(0, 1), (BIT, 1)], vec![1], 9, 2, vec![sum(2, 3)]),
+        // Its declared occurrences are all among the unread entries.
+        (vec![(BIT, 2)], vec![], 1, 1, vec![count.to_owned()]),
+        (vec![(BIT, 2)], vec![], 2, 2, vec![]),
+        (
+            vec![(BIT, 2), (BIT, 1)],
+            vec![],
+            1,
+            1,
+            vec![count.to_owned(), count.to_owned(), sum(3, 1)],
+        ),
+        (
+            vec![(0, 2), (BIT, 1)],
+            vec![1],
+            1,
+            2,
+            vec![count.to_owned(), count.to_owned()],
+        ),
+        // The unread entry of a reference with the state bit can lack a record.
+        (vec![(BIT, 2)], vec![1], 1, 1, vec![]),
+        (vec![(BIT, 2)], vec![1], 1, 0, vec![]),
+        (vec![(BIT, 2), (0, 2)], vec![1, 2], 2, 0, vec![sum(4, 2)]),
+    ] {
+        let occurrences = listed.iter().map(|id| (*id, true)).collect::<Vec<_>>();
+        let found = join_findings_of(
+            "assembly",
+            &references,
+            &[],
+            &occurrences,
+            UnreadEntries {
+                count: unread,
+                records: more,
+            },
+        )?;
+        assert_eq!(found, expected, "{references:?} {listed:?} {unread} {more}");
+    }
+    // Two factories with one placed member each. The unread entry lists the second factory, and
+    // it does not explain a gap of the first one too.
+    for (first, expected) in [
+        (1, vec![]),
+        (2, vec![count.to_owned(), count.to_owned(), sum(4, 2)]),
+    ] {
+        let found = join_findings_of(
+            "assembly",
+            &[(BIT, first), (BIT, 2)],
+            &[(1, 1), (2, 1)],
+            &[(3, true), (4, true)],
+            UnreadEntries {
+                count: 1,
+                records: 0,
+            },
+        )?;
+        assert_eq!(found, expected, "count {first}");
+    }
     Ok(())
 }
 
@@ -707,5 +1085,384 @@ fn a_circular_count_word_is_not_a_record_link() -> TestResult {
     let reference = PmDcReference::new(8, true).ok_or("record reference")?;
     assert_eq!(circular_pattern_link_findings(value)?, 0);
     assert_eq!(circular_pattern_link_findings(reference)?, 1);
+    Ok(())
+}
+
+#[test]
+fn distinct_native_defects_emit_distinct_rule_names() -> TestResult {
+    let (ctx, token, mut ir) = empty_native_ir("part")?;
+    let unknown = cadmpeg_ir::NativeUnknownRecord::new(cadmpeg_ir::ids::UnknownId::mint(
+        "inventor:asm:unknown#dup",
+    )?);
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "unknowns", &[unknown.clone(), unknown])?;
+    ir.native.own_mut(token).set_arena(
+        &ctx,
+        "body_native_keys",
+        &[cadmpeg_asm::brep::records::BodyNativeKey {
+            source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+                cadmpeg_asm::asm_format!("inventor"),
+            ),
+            record_index: 1,
+            body: cadmpeg_ir::ids::BodyId::mint("inventor:geometry:body#missing")?,
+            body_ordinal: 0,
+            source_brep: None,
+            asm_body_key: Some(7),
+        }],
+    )?;
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    let rules = findings
+        .iter()
+        .map(|f| f.rule.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(
+        rules.contains("inventor/validate.native-identity"),
+        "expected native-identity finding, got {findings:?}"
+    );
+    assert!(
+        rules.contains("inventor/validate.native-records"),
+        "expected native-records finding, got {findings:?}"
+    );
+
+    let (ctx, token, mut missing) = empty_native_ir("part")?;
+    missing
+        .native
+        .own_mut(token)
+        .arenas_mut()
+        .remove("segment_pairs");
+    let arena_findings = super::validate_native(&ctx, token, &missing)?;
+    assert!(
+        arena_findings
+            .iter()
+            .any(|f| f.rule.as_str() == "inventor/validate.native-arenas"),
+        "expected native-arenas finding, got {arena_findings:?}"
+    );
+    Ok(())
+}
+
+fn empty_native_ir(
+    document_kind: &str,
+) -> TestResult<(
+    cadmpeg_core::decode::DecodeContext<'static>,
+    cadmpeg_ir::native::NativeToken,
+    cadmpeg_ir::document::CadIr,
+)> {
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    ir.source = Some(cadmpeg_ir::SourceMeta::classified(
+        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
+            cadmpeg_core::dialect_id!("inventor:cfb3-rse31-meta8"),
+        )),
+        [(
+            cadmpeg_core::nonblank_literal!("document_kind"),
+            document_kind.to_owned(),
+        )]
+        .into(),
+    ));
+    let token = cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec);
+    let ctx = crate::native::test_ctx();
+    let namespace = ir.native.own_mut(token);
+    for arena in super::ARENAS {
+        match *arena {
+            "protein" => namespace.set_arena(
+                &ctx,
+                arena,
+                &[crate::native::protein::ProteinRecord::Absent {
+                    id: "inventor:protein:state#absent".into(),
+                }],
+            )?,
+            "ufrx" => namespace.set_arena(
+                &ctx,
+                arena,
+                &[crate::native::ufrx::UfrxRecord::Absent {
+                    id: "inventor:ufrx:state#absent".into(),
+                }],
+            )?,
+            "active_carrier" => namespace.set_arena(
+                &ctx,
+                arena,
+                &[crate::native::ActiveCarrierRecord::NotApplicable {
+                    id: "inventor:kernel:active-carrier#none".into(),
+                }],
+            )?,
+            _ => namespace.set_arena::<serde_json::Value>(&ctx, arena, &[])?,
+        }
+    }
+    Ok((ctx, token, ir))
+}
+
+#[test]
+fn validate_native_rejects_dangling_body_native_key() -> TestResult {
+    let (ctx, token, mut ir) = empty_native_ir("part")?;
+    ir.native.own_mut(token).set_arena(
+        &ctx,
+        "body_native_keys",
+        &[cadmpeg_asm::brep::records::BodyNativeKey {
+            source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+                cadmpeg_asm::asm_format!("inventor"),
+            ),
+            record_index: 1,
+            body: cadmpeg_ir::ids::BodyId::mint("inventor:geometry:body#missing")?,
+            body_ordinal: 0,
+            source_brep: None,
+            asm_body_key: Some(7),
+        }],
+    )?;
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.message.contains("body-native-key")),
+        "expected body-native-key finding, got {findings:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn validate_native_rejects_invalid_am_dc_constraints_and_missing_flanges() -> TestResult {
+    // 1. Malformed JSON fails NativeData::load with inventor/validate.native-arenas.
+    let (ctx, token, mut ir) = empty_native_ir("part")?;
+    ir.native.own_mut(token).set_arena(
+        &ctx,
+        "am_dc_constraints",
+        &[cadmpeg_core::json!({
+            "id": "inventor:amdc:constraint#bad",
+            "invalid": true
+        })],
+    )?;
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    assert!(
+        findings.iter().any(|f| {
+            f.rule.as_str() == "inventor/validate.native-arenas"
+                && f.message.contains("am_dc_constraints")
+        }),
+        "expected native-arenas finding for invalid am_dc_constraints JSON, got {findings:?}"
+    );
+
+    // 2. Well-formed AssemblyConstraintRecord with no matching RSe record hits validate_history_and_am_dc.
+    let (ctx, token, mut ir) = empty_native_ir("assembly")?;
+    let valid_constraint = crate::native::AssemblyConstraintRecord {
+        id: "inventor:amdc:constraint#seg-5".into(),
+        segment_token: "seg".into(),
+        record_ordinal: 5,
+        type_id: crate::pmdc::type_id_string(crate::assembly::constraints::CONSTRAINT_NODE_TYPE),
+        header_value: 0,
+        header_id: 0,
+        label_reference: 0,
+        flags: 0,
+        owner_reference: 0,
+        index: 0,
+        invariant: 0,
+        group_reference: 0,
+        kind: 0,
+        sides: Vec::new(),
+        holders: Vec::new(),
+        status: 0,
+        number: 0,
+        bits: 0,
+        suppressed: false,
+        suffix_len: 0,
+        suffix_sha256: "0".repeat(64),
+    };
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "am_dc_constraints", &[valid_constraint])?;
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    assert!(
+        findings.iter().any(|f| {
+            f.check == cadmpeg_ir::report::check::Check::NativeLinks
+                && f.entity.as_deref() == Some("inventor:amdc:constraint#seg-5")
+        }),
+        "expected validate_history_and_am_dc finding for missing RSe record, got {findings:?}"
+    );
+
+    // 3. Missing optional arena when readable source record exists.
+    let (ctx, token, mut ir) = empty_native_ir("part")?;
+    let mut meta = segment_meta("seg", "0".repeat(32).as_str(), 22);
+    meta.kind = "pm_dc".to_owned();
+    let record = cadmpeg_core::json!({
+        "id": "inventor:rse:record#seg-0",
+        "token": "seg",
+        "ordinal": 0,
+        "selector": 0,
+        "type_index": 0,
+        "type_id": crate::pmdc::type_id_string(crate::feature::sheet_metal::flange::TYPE),
+        "payload_offset": 0,
+        "payload_len": 0,
+        "payload_sha256": "0".repeat(64),
+        "trailing_payload_len": 0,
+        "trailer_len": 0,
+        "trailer_sha256": "0".repeat(64),
+    });
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "segment_meta", &[meta])?;
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "rse_records", &[record])?;
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.message.contains("pm_dc_sheet_metal_flanges")),
+        "expected missing pm_dc_sheet_metal_flanges finding, got {findings:?}"
+    );
+
+    // 4. Drawing document with a parsed drawing segment but no drawing_* arenas.
+    let (ctx, token, mut ir) = empty_native_ir("drawing")?;
+    let seg_id = "1".repeat(32);
+    let mut meta = segment_meta("seg", &seg_id, 22);
+    meta.kind = "DlSheetDcSegmentType".to_owned();
+    let mut reg = registry_entry(0, &seg_id);
+    reg.type_name = "DlSheetDcSegmentType".to_owned();
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "segment_registry", &[reg])?;
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "segment_meta", &[meta])?;
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.message.contains("omits drawing_* arenas")),
+        "expected missing drawing_* arenas finding, got {findings:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn validate_native_skips_am_dc_constraints_outside_epoch() -> TestResult {
+    let record = cadmpeg_core::json!({
+        "id": "inventor:rse:record#seg-0",
+        "token": "seg",
+        "ordinal": 0,
+        "selector": 0,
+        "type_index": 0,
+        "type_id": crate::pmdc::type_id_string(crate::assembly::constraints::CONSTRAINT_NODE_TYPE),
+        "payload_offset": 0,
+        "payload_len": 0,
+        "payload_sha256": "0".repeat(64),
+        "trailing_payload_len": 0,
+        "trailer_len": 0,
+        "trailer_sha256": "0".repeat(64),
+    });
+    for saved_major in [None, Some(14_u8)] {
+        let (ctx, token, mut ir) = empty_native_ir("assembly")?;
+        let mut meta = segment_meta("seg", "0".repeat(32).as_str(), 22);
+        meta.kind = "am_dc".to_owned();
+        if let Some(major) = saved_major {
+            let db = crate::native::DatabaseRecord {
+                id: "inventor:rse:database#v0".into(),
+                band: 0,
+                database_id: "0".repeat(32),
+                schema: 0,
+                created_by: crate::native::VersionTupleRecord {
+                    revision: 0,
+                    minor: 0,
+                    major,
+                    state: String::new(),
+                },
+                created_filetime: 0,
+                saved_by: crate::native::VersionTupleRecord {
+                    revision: 0,
+                    minor: 0,
+                    major,
+                    state: String::new(),
+                },
+                saved_filetime: 0,
+                note: String::new(),
+            };
+            ir.native
+                .own_mut(token)
+                .set_arena(&ctx, "databases", &[db])?;
+        }
+        ir.native
+            .own_mut(token)
+            .set_arena(&ctx, "segment_meta", &[meta])?;
+        ir.native
+            .own_mut(token)
+            .set_arena(&ctx, "rse_records", std::slice::from_ref(&record))?;
+        let findings = super::validate_native(&ctx, token, &ir)?;
+        assert!(
+            findings
+                .iter()
+                .all(|f| !f.message.contains("am_dc_constraints")),
+            "expected no am_dc_constraints finding for saved_major={saved_major:?}, got {findings:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn validate_native_skips_unsupported_thread_definition_version() -> TestResult {
+    let (ctx, token, mut ir) = empty_native_ir("part")?;
+    let mut meta = segment_meta("seg", "0".repeat(32).as_str(), 13);
+    meta.kind = "pm_dc".to_owned();
+    let record = cadmpeg_core::json!({
+        "id": "inventor:rse:record#seg-0",
+        "token": "seg",
+        "ordinal": 0,
+        "selector": 0,
+        "type_index": 0,
+        "type_id": crate::pmdc::type_id_string(crate::feature::thread::TYPE),
+        "payload_offset": 0,
+        "payload_len": 0,
+        "payload_sha256": "0".repeat(64),
+        "trailing_payload_len": 0,
+        "trailer_len": 0,
+        "trailer_sha256": "0".repeat(64),
+    });
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "segment_meta", &[meta])?;
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "rse_records", &[record])?;
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    assert!(
+        findings
+            .iter()
+            .all(|f| !f.message.contains("pm_dc_thread_definitions")),
+        "expected no pm_dc_thread_definitions finding for v13 segment, got {findings:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn validate_native_does_not_emit_duplicate_state_admission_errors() -> TestResult {
+    let (ctx, token, mut ir) = empty_native_ir("part")?;
+    let scope = cadmpeg_ir::ids::ProductDefinitionId::mint("inventor:product:definition#part")?;
+    let id = cadmpeg_ir::design::ids::EvaluationId::mint("inventor:test:evaluation#a")?;
+    ir.design
+        .scopes
+        .push(cadmpeg_ir::design::scope::DesignScope::new(scope.clone()));
+    ir.design
+        .evaluations
+        .push(cadmpeg_ir::design::evaluation::Evaluation {
+            content: Some(cadmpeg_ir::design::evaluation::StateContent {
+                base: cadmpeg_ir::design::evaluation::StateBase::Evaluation(id.clone()),
+                delta: cadmpeg_ir::design::evaluation::StateDelta::default(),
+            }),
+            ..cadmpeg_ir::design::evaluation::Evaluation::new(
+                id,
+                scope,
+                cadmpeg_ir::design::refs::Evaluated::State(
+                    cadmpeg_ir::design::refs::Position::Start(
+                        cadmpeg_ir::design::ids::ContainerId::mint(
+                            "inventor:design:container#part",
+                        )?,
+                    ),
+                ),
+                cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
+            )
+        });
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    assert!(
+        findings
+            .iter()
+            .all(|f| f.rule.as_str() != "inventor/design_v11.state-admission"),
+        "validate_native must not duplicate neutral Check::Design state checks: {findings:?}"
+    );
     Ok(())
 }

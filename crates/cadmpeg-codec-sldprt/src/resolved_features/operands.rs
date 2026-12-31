@@ -127,7 +127,7 @@ fn resolve_operand_marker_excluding<'a>(
                     .is_some_and(|coordinates| coordinates.into_iter().all(f64::is_finite))
             })
             .collect::<Vec<_>>();
-        points.sort_unstable_by_key(|left| left.offset());
+        super::endpoints::sort_markers_by_position(&mut points);
         return points
             .get(usize::from(address))
             .copied()
@@ -505,7 +505,7 @@ pub(super) fn linked_coordinate_line_endpoints<'a>(
     {
         return None;
     }
-    (first.id() != second.id()).then_some([first, second])
+    super::typed_relations::distinct_endpoints([first, second])
 }
 
 pub(super) fn coordinate_line_endpoints_with_linked_point<'a>(

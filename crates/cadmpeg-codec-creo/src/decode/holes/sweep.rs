@@ -3,7 +3,7 @@
 
 use crate::decode::operation::{Effect, Extrude, ExtrudeExtent, Operation, Profile, Travel};
 use crate::plane::PlaneEquation;
-use crate::vecmath::normalize;
+use crate::vecmath::{dot, normalize, sub};
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::scalar::NonZeroLength;
 
@@ -16,7 +16,7 @@ use super::placement::{
     axis_aligned_with, cap_square_center_radius, cylinder_from_cap_circles, plane_envelope_corners,
     ExtrusionSpan, SimpleHoleGeometry,
 };
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
 const HOLE_PARALLEL_SINE: f64 = 4.472_135_953_881_546e-5;
@@ -256,6 +256,23 @@ pub(in crate::decode) struct CircularSweepGeometry<'a> {
     pub(in crate::decode) geometry: CylinderSurface,
 }
 
+/// Whether a cap outline can state the radius of the swept cylinder.
+///
+/// A round or chamfer between the two faces shrinks the cap. The cap's edges
+/// then bound that face and not the cylinder. A cap without edge rows states
+/// no contradiction.
+fn cap_meets_cylinder(
+    topology_rows: &[crate::curve::CurveTopologyRow],
+    cap_id: u32,
+    cylinder_id: u32,
+) -> bool {
+    let mut edges = topology_rows
+        .iter()
+        .filter(|row| row.bounds_face(cap_id))
+        .peekable();
+    edges.peek().is_none() || edges.any(|row| row.bounds_face(cylinder_id))
+}
+
 pub(in crate::decode) fn single_cap_circular_sweep_geometry<'a>(
     scan: &'a ContainerScan<'_>,
     feature_id: u32,
@@ -304,6 +321,12 @@ pub(in crate::decode) fn single_cap_circular_sweep_geometry<'a>(
         .filter(|row| {
             row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Cylinder
         })?;
+        cap_meets_cylinder(
+            &scan.curves.topology_rows,
+            cap_id.entity_id,
+            cylinder_row.id,
+        )
+        .then_some(())?;
         let plane = feature_outline_plane(scan, feature_id, cap_id.entity_id)?;
         let axis = normalize(plane.2)?;
         let aligned_axis = axis_aligned_with(axis)?;
@@ -342,7 +365,7 @@ pub(in crate::decode) fn circular_sweep_operation(
     profile: Profile,
     sweep: &CircularSweepGeometry<'_>,
     effect: Effect,
-    solid: Option<bool>,
+    solid: Option<cadmpeg_ir::design::options::BodyForm>,
 ) -> Operation {
     Operation::Extrude(Extrude {
         profile,
@@ -414,6 +437,8 @@ pub(in crate::decode) fn two_cap_circular_sweep_geometry<'a>(
         let extent = ExtrudeExtent::OneSided(termination);
         let aligned_axis = axis_aligned_with(direction)?;
         let squares = [first, second].into_iter().filter_map(|(surface_id, ..)| {
+            cap_meets_cylinder(&scan.curves.topology_rows, surface_id, cylinder_row.id)
+                .then_some(())?;
             cap_square_center_radius(cap_corners(scan, surface_id)?, aligned_axis)
         });
         let geometry = cylinder_from_cap_circles(direction, aligned_axis, squares)?;
@@ -435,11 +460,7 @@ pub(in crate::decode) fn extrusion_span(
     direction: [f64; 3],
     planes: impl IntoIterator<Item = ([f64; 3], [f64; 3])>,
 ) -> Option<ExtrusionSpan> {
-    let direction_length = direction
-        .iter()
-        .map(|value| value * value)
-        .sum::<f64>()
-        .sqrt();
+    let direction_length = dot(direction, direction).sqrt();
     if direction_length <= f64::EPSILON {
         return None;
     }
@@ -449,25 +470,15 @@ pub(in crate::decode) fn extrusion_span(
     let mut smallest_negative: Option<f64> = None;
     let mut largest_negative: Option<f64> = None;
     for (origin, normal) in planes {
-        let normal_length = normal.iter().map(|value| value * value).sum::<f64>().sqrt();
+        let normal_length = dot(normal, normal).sqrt();
         if normal_length <= f64::EPSILON {
             continue;
         }
-        let parallel = normal
-            .iter()
-            .zip(direction)
-            .map(|(left, right)| left * right)
-            .sum::<f64>()
-            .abs();
+        let parallel = dot(normal, direction).abs();
         if (parallel / normal_length - 1.0).abs() > EPS_AXIS_ALIGNMENT {
             continue;
         }
-        let offset = origin
-            .iter()
-            .zip(profile_origin)
-            .zip(direction)
-            .map(|((coordinate, base), axis)| (coordinate - base) * axis)
-            .sum::<f64>();
+        let offset = dot(sub(origin, profile_origin), direction);
         if offset.abs() <= EPS_OFFSET_NONZERO {
             continue;
         }
@@ -541,3 +552,31 @@ pub(in crate::decode) fn extrusion_extent(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod cap_tests {
+    use super::cap_meets_cylinder;
+    use crate::curve::CurveTopologyRow;
+    use std::num::NonZeroU32;
+
+    fn edge(id: u32, faces: [u32; 2]) -> CurveTopologyRow {
+        CurveTopologyRow {
+            id,
+            type_byte: 0,
+            feature_id: 7,
+            directions: [0xf6, 1],
+            faces: faces.map(NonZeroU32::new),
+            next_edges: [id, id],
+            offset: 0,
+        }
+    }
+
+    #[test]
+    fn a_blended_cap_does_not_state_the_cylinder_radius() {
+        let shared = [edge(1, [10, 20])];
+        let blended = [edge(1, [10, 30]), edge(2, [20, 30])];
+        assert!(cap_meets_cylinder(&shared, 10, 20));
+        assert!(!cap_meets_cylinder(&blended, 10, 20));
+        assert!(cap_meets_cylinder(&[], 10, 20));
+    }
+}

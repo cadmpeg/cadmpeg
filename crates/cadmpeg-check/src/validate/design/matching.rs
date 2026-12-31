@@ -15,10 +15,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::names::{Generator, TopoName};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{Curve, Surface};
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::schema::EntitySchema;
@@ -30,6 +30,7 @@ use cadmpeg_ir::topology::{
 
 use super::selections::Stored;
 use super::states::{Extent, States};
+use cadmpeg_ir::queries::states::Arena;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
@@ -77,6 +78,8 @@ pub(super) struct StateTopology<'a> {
     pub(super) vertex_faces: HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
     pub(super) edge_loops: HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
     pub(super) loop_edges: HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
+    face_edges: OnceCell<HashMap<&'a str, Vec<&'a str>, FastBuildHasher>>,
+    face_vertices: OnceCell<HashMap<&'a str, Vec<&'a str>, FastBuildHasher>>,
 }
 
 #[derive(Default)]
@@ -99,36 +102,67 @@ impl<'a> Collected<'a> {
     fn add(
         &mut self,
         topology: &'a Topology,
-        keep: &dyn Fn(&str) -> bool,
-        carry: &dyn Fn(&str) -> bool,
+        keep: &dyn Fn(Arena, &str) -> bool,
+        carry: &dyn Fn(Arena, &str) -> bool,
     ) {
         fn put<'a, T: EntitySchema>(
             into: &mut HashMap<&'a str, &'a T, FastBuildHasher>,
+            arena: Arena,
             records: &'a [T],
-            keep: &dyn Fn(&str) -> bool,
+            keep: &dyn Fn(Arena, &str) -> bool,
         ) {
             if into.is_empty() && !records.is_empty() {
                 into.reserve(records.len());
             }
             for record in records {
                 let id = record.identity();
-                if keep(id) {
+                if keep(arena, id) {
                     into.entry(id).or_insert(record);
                 }
             }
         }
-        put(&mut self.bodies, &topology.bodies, keep);
-        put(&mut self.regions, &topology.regions, keep);
-        put(&mut self.shells, &topology.shells, keep);
-        put(&mut self.faces, &topology.faces, keep);
-        put(&mut self.loops, &topology.loops, keep);
-        put(&mut self.coedges, &topology.coedges, keep);
-        put(&mut self.edges, &topology.edges, keep);
-        put(&mut self.vertices, &topology.vertices, keep);
-        put(&mut self.points, &topology.points, carry);
-        put(&mut self.curves, &topology.curves, carry);
-        put(&mut self.surfaces, &topology.surfaces, carry);
-        put(&mut self.subds, &topology.subds, carry);
+        put(&mut self.bodies, Arena::Body, &topology.bodies, keep);
+        put(&mut self.regions, Arena::Region, &topology.regions, keep);
+        put(&mut self.shells, Arena::Shell, &topology.shells, keep);
+        put(&mut self.faces, Arena::Face, &topology.faces, keep);
+        put(&mut self.loops, Arena::Loop, &topology.loops, keep);
+        put(&mut self.coedges, Arena::Coedge, &topology.coedges, keep);
+        put(&mut self.edges, Arena::Edge, &topology.edges, keep);
+        put(&mut self.vertices, Arena::Vertex, &topology.vertices, keep);
+        put(&mut self.points, Arena::Point, &topology.points, carry);
+        put(&mut self.curves, Arena::Curve, &topology.curves, carry);
+        put(
+            &mut self.surfaces,
+            Arena::Surface,
+            &topology.surfaces,
+            carry,
+        );
+        put(&mut self.subds, Arena::Subd, &topology.subds, carry);
+    }
+
+    fn add_located(&mut self, arena: Arena, topology: &'a Topology, offset: usize) {
+        macro_rules! put_one {
+            ($map:ident, $field:ident) => {
+                if let Some(record) = topology.$field.get(offset) {
+                    self.$map.entry(record.identity()).or_insert(record);
+                }
+            };
+        }
+        match arena {
+            Arena::Body => put_one!(bodies, bodies),
+            Arena::Region => put_one!(regions, regions),
+            Arena::Shell => put_one!(shells, shells),
+            Arena::Face => put_one!(faces, faces),
+            Arena::Loop => put_one!(loops, loops),
+            Arena::Coedge => put_one!(coedges, coedges),
+            Arena::Edge => put_one!(edges, edges),
+            Arena::Vertex => put_one!(vertices, vertices),
+            Arena::Point => put_one!(points, points),
+            Arena::Curve => put_one!(curves, curves),
+            Arena::Surface => put_one!(surfaces, surfaces),
+            Arena::Subd => put_one!(subds, subds),
+            Arena::Pcurve | Arena::ProceduralSurface | Arena::ProceduralCurve => {}
+        }
     }
 
     fn finish(self) -> StateTopology<'a> {
@@ -210,6 +244,8 @@ impl<'a> Collected<'a> {
             vertex_faces,
             edge_loops,
             loop_edges,
+            face_edges: OnceCell::new(),
+            face_vertices: OnceCell::new(),
         }
     }
 }
@@ -217,7 +253,7 @@ impl<'a> Collected<'a> {
 impl<'a> StateTopology<'a> {
     pub(super) fn of_geometry(geometry: &'a Topology) -> Self {
         let mut collected = Collected::default();
-        collected.add(geometry, &|_| true, &|_| true);
+        collected.add(geometry, &|_, _| true, &|_, _| true);
         collected.finish()
     }
 
@@ -225,8 +261,8 @@ impl<'a> StateTopology<'a> {
         let mut collected = Collected::default();
         collected.add(
             geometry,
-            &|id| extents.iter().any(|extent| extent.records.contains(id)),
-            &|_| true,
+            &|_, id| extents.iter().any(|extent| extent.records.contains(id)),
+            &|_, _| true,
         );
         collected.finish()
     }
@@ -234,18 +270,25 @@ impl<'a> StateTopology<'a> {
     fn of_evaluation(states: &States<'a>, evaluation: &str) -> Option<Self> {
         let chain = states.chain(evaluation)?;
         let mut collected = Collected::default();
-        let mut hidden: HashSet<&'a str, FastBuildHasher> = HashSet::default();
-        for &(records, removed) in &chain.layers {
-            collected.add(records, &|id| !hidden.contains(id), &|id| {
-                !hidden.contains(id)
-            });
-            hidden.extend(removed.iter().copied());
+        let mut hidden: HashMap<&'a str, u16, FastBuildHasher> = HashMap::default();
+        for &(delta, removed) in &chain.layers {
+            collected.add(
+                &delta.records,
+                &|arena, id| hidden.get(id).is_none_or(|m| m & arena.bit() == 0),
+                &|arena, id| hidden.get(id).is_none_or(|m| m & arena.bit() == 0),
+            );
+            for (&id, &mask) in removed {
+                *hidden.entry(id).or_insert(0) |= mask;
+            }
         }
         if let Some(extent) = chain.bottom {
             collected.add(
                 states.geometry(),
-                &|id| !hidden.contains(id) && extent.records.contains(id),
-                &|id| !hidden.contains(id),
+                &|arena, id| {
+                    hidden.get(id).is_none_or(|m| m & arena.bit() == 0)
+                        && extent.records.contains(id)
+                },
+                &|arena, id| hidden.get(id).is_none_or(|m| m & arena.bit() == 0),
             );
         }
         Some(collected.finish())
@@ -263,6 +306,21 @@ impl<'a> StateTopology<'a> {
 
     pub(super) fn vertex_bodies(&self, vertex: &str) -> BTreeSet<&'a str> {
         self.recorded(self.owners().of_vertex(vertex))
+    }
+
+    pub(super) fn entity_bodies(&self, id: &str) -> Option<BTreeSet<&'a str>> {
+        let bodies = if let Some((&id, _)) = self.bodies.get_key_value(id) {
+            BTreeSet::from([id])
+        } else if self.faces.contains_key(id) {
+            BTreeSet::from([self.face_body(id)?.id.as_str()])
+        } else if self.edges.contains_key(id) {
+            self.edge_bodies(id)
+        } else if self.vertices.contains_key(id) {
+            self.vertex_bodies(id)
+        } else {
+            return None;
+        };
+        (!bodies.is_empty()).then_some(bodies)
     }
 
     fn recorded(&self, mut bodies: Vec<&'a str>) -> BTreeSet<&'a str> {
@@ -295,6 +353,431 @@ impl<'a> StateTopology<'a> {
     }
 }
 
+/// Document-wide candidate reverse links across current geometry and all
+/// evaluation deltas, filtered to live records when building a targeted
+/// `StateTopology`.
+pub(super) struct ReverseTopology<'a> {
+    shells_by_edge: HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
+    shells_by_vertex: HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
+    loops_by_vertex: HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
+    coedges_by_edge: HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
+    coedges_by_loop: HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
+    edges_by_vertex: HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
+}
+
+impl<'a> ReverseTopology<'a> {
+    pub(super) fn build(states: &States<'a>) -> Self {
+        let mut this = Self {
+            shells_by_edge: HashMap::with_hasher(FastBuildHasher::default()),
+            shells_by_vertex: HashMap::with_hasher(FastBuildHasher::default()),
+            loops_by_vertex: HashMap::with_hasher(FastBuildHasher::default()),
+            coedges_by_edge: HashMap::with_hasher(FastBuildHasher::default()),
+            coedges_by_loop: HashMap::with_hasher(FastBuildHasher::default()),
+            edges_by_vertex: HashMap::with_hasher(FastBuildHasher::default()),
+        };
+        this.add_topology(states.geometry());
+        for eval in states.evaluations() {
+            if let Some(content) = &eval.content {
+                this.add_topology(&content.delta.records);
+            }
+        }
+        let dedup_map = |map: &mut HashMap<&'a str, Vec<&'a str>, FastBuildHasher>| {
+            for ids in map.values_mut() {
+                if ids.len() > 1 {
+                    ids.sort_unstable();
+                    ids.dedup();
+                }
+            }
+        };
+        dedup_map(&mut this.shells_by_edge);
+        dedup_map(&mut this.shells_by_vertex);
+        dedup_map(&mut this.loops_by_vertex);
+        dedup_map(&mut this.coedges_by_edge);
+        dedup_map(&mut this.coedges_by_loop);
+        dedup_map(&mut this.edges_by_vertex);
+        this
+    }
+
+    fn add_topology(&mut self, topology: &'a Topology) {
+        for shell in &topology.shells {
+            let sid = shell.id.as_str();
+            for edge in shell.wire_edges() {
+                self.shells_by_edge
+                    .entry(edge.as_str())
+                    .or_default()
+                    .push(sid);
+            }
+            for vertex in shell.free_vertices() {
+                self.shells_by_vertex
+                    .entry(vertex.as_str())
+                    .or_default()
+                    .push(sid);
+            }
+        }
+        for ring in &topology.loops {
+            let lid = ring.id.as_str();
+            for vertex in ring.vertices() {
+                self.loops_by_vertex
+                    .entry(vertex.as_str())
+                    .or_default()
+                    .push(lid);
+            }
+        }
+        for coedge in &topology.coedges {
+            let cid = coedge.id.as_str();
+            self.coedges_by_edge
+                .entry(coedge.edge.as_str())
+                .or_default()
+                .push(cid);
+            self.coedges_by_loop
+                .entry(coedge.owner_loop.as_str())
+                .or_default()
+                .push(cid);
+        }
+        for edge in &topology.edges {
+            let eid = edge.id.as_str();
+            for vertex in edge.vertices() {
+                self.edges_by_vertex
+                    .entry(vertex.as_str())
+                    .or_default()
+                    .push(eid);
+            }
+        }
+    }
+}
+
+const MODE_LEAF: u8 = 1 << 0;
+const MODE_PARENT: u8 = 1 << 1;
+const MODE_LOOP_UP: u8 = 1 << 2;
+const MODE_LOOP_MEMBERS: u8 = 1 << 3;
+const MODE_COEDGE_OF_EDGE: u8 = 1 << 4;
+const MODE_COEDGE_IN_LOOP: u8 = 1 << 5;
+const MODE_EDGE_UP: u8 = 1 << 6;
+const MODE_VERTEX_OWNER: u8 = 1 << 7;
+
+pub(super) fn targeted_topology<'a>(
+    states: &States<'a>,
+    reverse: &ReverseTopology<'a>,
+    state: &Stored<'a>,
+    seeds: &[&'a str],
+    include_loops: bool,
+) -> Option<StateTopology<'a>> {
+    if seeds.is_empty() {
+        return Some(Collected::default().finish());
+    }
+    let mut collected = Collected::default();
+    let mut resolved: HashMap<&'a str, Vec<(Arena, &'a Topology, usize)>, FastBuildHasher> =
+        HashMap::with_hasher(FastBuildHasher::default());
+    let mut done_modes: HashMap<&'a str, u8, FastBuildHasher> =
+        HashMap::with_hasher(FastBuildHasher::default());
+    let mut seed_set: HashSet<&'a str, FastBuildHasher> =
+        HashSet::with_hasher(FastBuildHasher::default());
+    let mut queued: Vec<(&'a str, u8)> = Vec::with_capacity(seeds.len());
+    for &id in seeds {
+        if seed_set.insert(id) {
+            queued.push((id, MODE_LEAF));
+        }
+    }
+    // Expand seed entities explicitly after resolving them so every seed's
+    // arena determines its needed neighborhood without pulling unrelated records.
+    let mut seed_expanded: HashSet<&'a str, FastBuildHasher> =
+        HashSet::with_hasher(FastBuildHasher::default());
+    let mut wave_ids: Vec<&'a str> = Vec::new();
+    let mut wave_modes: HashMap<&'a str, u8, FastBuildHasher> =
+        HashMap::with_hasher(FastBuildHasher::default());
+    let mut seed_edges_for_loops: HashSet<&'a str, FastBuildHasher> =
+        HashSet::with_hasher(FastBuildHasher::default());
+
+    let enqueue = |id: &'a str,
+                   mode: u8,
+                   done: &HashMap<&'a str, u8, FastBuildHasher>,
+                   wave_modes: &mut HashMap<&'a str, u8, FastBuildHasher>| {
+        let already = done.get(id).copied().unwrap_or(0);
+        let needed = mode & !already;
+        if needed != 0 {
+            *wave_modes.entry(id).or_insert(0) |= needed;
+        }
+    };
+
+    while !queued.is_empty() {
+        wave_ids.clear();
+        for &(id, _) in &queued {
+            if !resolved.contains_key(id) {
+                wave_ids.push(id);
+            }
+        }
+        wave_ids.sort_unstable();
+        wave_ids.dedup();
+        if !wave_ids.is_empty() {
+            let found = match state {
+                Stored::Evaluation(evaluation) => {
+                    states.resolve_topology_records(evaluation, &wave_ids)?
+                }
+                Stored::Extents(extents) => states.resolve_extent_records(extents, &wave_ids),
+            };
+            for &id in &wave_ids {
+                resolved.entry(id).or_default();
+            }
+            for (arena, topology, offset) in found {
+                collected.add_located(arena, topology, offset);
+                let id = match arena {
+                    Arena::Body => topology.bodies[offset].id.as_str(),
+                    Arena::Region => topology.regions[offset].id.as_str(),
+                    Arena::Shell => topology.shells[offset].id.as_str(),
+                    Arena::Face => topology.faces[offset].id.as_str(),
+                    Arena::Loop => topology.loops[offset].id.as_str(),
+                    Arena::Coedge => topology.coedges[offset].id.as_str(),
+                    Arena::Edge => topology.edges[offset].id.as_str(),
+                    Arena::Vertex => topology.vertices[offset].id.as_str(),
+                    Arena::Point => topology.points[offset].id.as_str(),
+                    Arena::Curve => topology.curves[offset].id.as_str(),
+                    Arena::Surface => topology.surfaces[offset].id.as_str(),
+                    Arena::Subd => topology.subds[offset].id.as_str(),
+                    Arena::Pcurve | Arena::ProceduralSurface | Arena::ProceduralCurve => continue,
+                };
+                resolved
+                    .entry(id)
+                    .or_default()
+                    .push((arena, topology, offset));
+            }
+        }
+
+        wave_modes.clear();
+        for (id, requested) in queued.drain(..) {
+            let prev = done_modes.get(id).copied().unwrap_or(0);
+            let run = requested & !prev;
+            if run == 0 {
+                continue;
+            }
+            done_modes.insert(id, prev | run);
+            let Some(records) = resolved.get(id) else {
+                continue;
+            };
+            if seed_set.contains(id) && seed_expanded.insert(id) {
+                for &(arena, topology, offset) in records {
+                    match arena {
+                        Arena::Face => {
+                            let face = &topology.faces[offset];
+                            enqueue(
+                                face.shell.as_str(),
+                                MODE_PARENT,
+                                &done_modes,
+                                &mut wave_modes,
+                            );
+                            enqueue(
+                                face.surface.as_str(),
+                                MODE_LEAF,
+                                &done_modes,
+                                &mut wave_modes,
+                            );
+                        }
+                        Arena::Edge => {
+                            let edge = &topology.edges[offset];
+                            seed_edges_for_loops.insert(id);
+                            if let Some(curve) = edge.curve() {
+                                enqueue(curve.as_str(), MODE_LEAF, &done_modes, &mut wave_modes);
+                            }
+                            for vertex in edge.vertices() {
+                                enqueue(
+                                    vertex.as_str(),
+                                    MODE_VERTEX_OWNER,
+                                    &done_modes,
+                                    &mut wave_modes,
+                                );
+                            }
+                            if let Some(coedges) = reverse.coedges_by_edge.get(id) {
+                                for &cid in coedges {
+                                    enqueue(cid, MODE_COEDGE_OF_EDGE, &done_modes, &mut wave_modes);
+                                }
+                            }
+                            if let Some(shells) = reverse.shells_by_edge.get(id) {
+                                for &sid in shells {
+                                    enqueue(sid, MODE_PARENT, &done_modes, &mut wave_modes);
+                                }
+                            }
+                        }
+                        Arena::Vertex => {
+                            let vertex = &topology.vertices[offset];
+                            enqueue(
+                                vertex.point.as_str(),
+                                MODE_LEAF,
+                                &done_modes,
+                                &mut wave_modes,
+                            );
+                            if let Some(edges) = reverse.edges_by_vertex.get(id) {
+                                for &eid in edges {
+                                    enqueue(eid, MODE_EDGE_UP, &done_modes, &mut wave_modes);
+                                }
+                            }
+                            if let Some(loops) = reverse.loops_by_vertex.get(id) {
+                                for &lid in loops {
+                                    enqueue(lid, MODE_LOOP_UP, &done_modes, &mut wave_modes);
+                                }
+                            }
+                            if let Some(shells) = reverse.shells_by_vertex.get(id) {
+                                for &sid in shells {
+                                    enqueue(sid, MODE_PARENT, &done_modes, &mut wave_modes);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if run & MODE_VERTEX_OWNER != 0 {
+                for &(arena, topology, offset) in records {
+                    if arena == Arena::Vertex {
+                        let vertex = &topology.vertices[offset];
+                        enqueue(
+                            vertex.point.as_str(),
+                            MODE_LEAF,
+                            &done_modes,
+                            &mut wave_modes,
+                        );
+                        if let Some(edges) = reverse.edges_by_vertex.get(id) {
+                            for &eid in edges {
+                                enqueue(eid, MODE_EDGE_UP, &done_modes, &mut wave_modes);
+                            }
+                        }
+                        if let Some(loops) = reverse.loops_by_vertex.get(id) {
+                            for &lid in loops {
+                                enqueue(lid, MODE_LOOP_UP, &done_modes, &mut wave_modes);
+                            }
+                        }
+                        if let Some(shells) = reverse.shells_by_vertex.get(id) {
+                            for &sid in shells {
+                                enqueue(sid, MODE_PARENT, &done_modes, &mut wave_modes);
+                            }
+                        }
+                    }
+                }
+            }
+            if run & MODE_EDGE_UP != 0 {
+                for &(arena, _, _) in records {
+                    if arena == Arena::Edge {
+                        if let Some(coedges) = reverse.coedges_by_edge.get(id) {
+                            for &cid in coedges {
+                                enqueue(cid, MODE_COEDGE_OF_EDGE, &done_modes, &mut wave_modes);
+                            }
+                        }
+                        if let Some(shells) = reverse.shells_by_edge.get(id) {
+                            for &sid in shells {
+                                enqueue(sid, MODE_PARENT, &done_modes, &mut wave_modes);
+                            }
+                        }
+                    }
+                }
+            }
+            if run & MODE_COEDGE_OF_EDGE != 0 {
+                for &(arena, topology, offset) in records {
+                    if arena == Arena::Coedge {
+                        let coedge = &topology.coedges[offset];
+                        let edge_id = coedge.edge.as_str();
+                        let loop_mode = if include_loops && seed_edges_for_loops.contains(edge_id) {
+                            MODE_LOOP_UP | MODE_LOOP_MEMBERS
+                        } else {
+                            MODE_LOOP_UP
+                        };
+                        enqueue(
+                            coedge.owner_loop.as_str(),
+                            loop_mode,
+                            &done_modes,
+                            &mut wave_modes,
+                        );
+                    }
+                }
+            }
+            if run & MODE_COEDGE_IN_LOOP != 0 {
+                for &(arena, topology, offset) in records {
+                    if arena == Arena::Coedge {
+                        let coedge = &topology.coedges[offset];
+                        enqueue(
+                            coedge.edge.as_str(),
+                            MODE_LEAF,
+                            &done_modes,
+                            &mut wave_modes,
+                        );
+                    }
+                }
+            }
+            if run & MODE_LOOP_MEMBERS != 0 {
+                for &(arena, _, _) in records {
+                    if arena == Arena::Loop {
+                        if let Some(coedges) = reverse.coedges_by_loop.get(id) {
+                            for &cid in coedges {
+                                enqueue(cid, MODE_COEDGE_IN_LOOP, &done_modes, &mut wave_modes);
+                            }
+                        }
+                    }
+                }
+            }
+            if run & MODE_LOOP_UP != 0 {
+                for &(arena, topology, offset) in records {
+                    if arena == Arena::Loop {
+                        let ring = &topology.loops[offset];
+                        enqueue(
+                            ring.face.as_str(),
+                            MODE_PARENT,
+                            &done_modes,
+                            &mut wave_modes,
+                        );
+                    }
+                }
+            }
+            if run & MODE_PARENT != 0 {
+                for &(arena, topology, offset) in records {
+                    match arena {
+                        Arena::Face => enqueue(
+                            topology.faces[offset].shell.as_str(),
+                            MODE_PARENT,
+                            &done_modes,
+                            &mut wave_modes,
+                        ),
+                        Arena::Shell => enqueue(
+                            topology.shells[offset].region.as_str(),
+                            MODE_PARENT,
+                            &done_modes,
+                            &mut wave_modes,
+                        ),
+                        Arena::Region => enqueue(
+                            topology.regions[offset].body.as_str(),
+                            MODE_LEAF,
+                            &done_modes,
+                            &mut wave_modes,
+                        ),
+                        Arena::Loop => enqueue(
+                            topology.loops[offset].face.as_str(),
+                            MODE_PARENT,
+                            &done_modes,
+                            &mut wave_modes,
+                        ),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        queued.extend(wave_modes.iter().map(|(&id, &mode)| (id, mode)));
+    }
+    Some(collected.finish())
+}
+
+const NAME_INDEX_CACHE_LIMIT: usize = 32;
+const TOPOLOGY_CACHE_LIMIT: usize = 2;
+
+struct MatcherCaches<'a> {
+    name_indexes: std::cell::RefCell<Vec<(StateKey<'a>, Rc<NameIndex<'a>>)>>,
+    topologies: std::cell::RefCell<Vec<(StateKey<'a>, Option<Rc<StateTopology<'a>>>)>>,
+}
+
+impl MatcherCaches<'_> {
+    fn new() -> Self {
+        Self {
+            name_indexes: std::cell::RefCell::new(Vec::with_capacity(NAME_INDEX_CACHE_LIMIT)),
+            topologies: std::cell::RefCell::new(Vec::with_capacity(TOPOLOGY_CACHE_LIMIT)),
+        }
+    }
+}
+
 struct NameIndex<'a> {
     entries: BTreeMap<&'a str, Entry>,
     names: BTreeMap<TopoName, BTreeSet<&'a str>>,
@@ -303,10 +786,8 @@ struct NameIndex<'a> {
 pub(super) struct Matcher<'a> {
     states: StatesRef<'a>,
     state: StateKey<'a>,
-    name_index: OnceCell<NameIndex<'a>>,
-    face_edges: OnceCell<HashMap<&'a str, Vec<&'a str>, FastBuildHasher>>,
-    face_vertices: OnceCell<HashMap<&'a str, Vec<&'a str>, FastBuildHasher>>,
-    topology: OnceCell<Option<StateTopology<'a>>>,
+    caches: Rc<MatcherCaches<'a>>,
+    name_index: OnceCell<Rc<NameIndex<'a>>>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -316,7 +797,11 @@ enum StateKey<'a> {
 }
 
 impl<'a> Matcher<'a> {
-    fn new(states: StatesRef<'a>, state: &Stored<'a>) -> Option<Self> {
+    fn new(
+        states: StatesRef<'a>,
+        state: &Stored<'a>,
+        caches: Rc<MatcherCaches<'a>>,
+    ) -> Option<Self> {
         let key = match state {
             Stored::Extents(extents) => {
                 StateKey::Extents(extents.iter().map(std::sync::Arc::as_ptr).collect())
@@ -331,74 +816,111 @@ impl<'a> Matcher<'a> {
         Some(Self {
             states,
             state: key,
+            caches,
             name_index: OnceCell::new(),
-            face_edges: OnceCell::new(),
-            face_vertices: OnceCell::new(),
-            topology: OnceCell::new(),
         })
     }
 
     fn name_index(&self) -> &NameIndex<'a> {
-        self.name_index.get_or_init(|| {
-            let entries: BTreeMap<&'a str, Entry> = match &self.state {
-                StateKey::Extents(extents) => {
-                    let extent_ptrs: HashSet<*const Extent<'a>, FastBuildHasher> =
-                        extents.iter().copied().collect();
-                    let extents: Vec<std::sync::Arc<Extent<'a>>> = self
-                        .states
-                        .extents
+        self.name_index
+            .get_or_init(|| {
+                {
+                    let mut cache = self.caches.name_indexes.borrow_mut();
+                    if let Some(pos) = cache
                         .iter()
-                        .filter(|extent| extent_ptrs.contains(&std::sync::Arc::as_ptr(extent)))
-                        .cloned()
-                        .collect();
-                    self.states
-                        .extent_table(&extents)
+                        .position(|(cached_key, _)| cached_key == &self.state)
+                    {
+                        let entry = cache.remove(pos);
+                        let found = Rc::clone(&entry.1);
+                        cache.push(entry);
+                        return found;
+                    }
+                }
+                let entries: BTreeMap<&'a str, Entry> = match &self.state {
+                    StateKey::Extents(extents) => {
+                        let extent_ptrs: HashSet<*const Extent<'a>, FastBuildHasher> =
+                            extents.iter().copied().collect();
+                        let extents: Vec<std::sync::Arc<Extent<'a>>> = self
+                            .states
+                            .extents
+                            .iter()
+                            .filter(|extent| extent_ptrs.contains(&std::sync::Arc::as_ptr(extent)))
+                            .cloned()
+                            .collect();
+                        self.states
+                            .extent_table(&extents)
+                            .into_iter()
+                            .filter_map(|(entity, entry)| {
+                                Some((entity.id(), Entry::of(entry.name.as_ref()?)))
+                            })
+                            .collect()
+                    }
+                    StateKey::Evaluation(evaluation) => self
+                        .states
+                        .table(evaluation)
                         .into_iter()
+                        .flatten()
                         .filter_map(|(entity, entry)| {
                             Some((entity.id(), Entry::of(entry.name.as_ref()?)))
                         })
-                        .collect()
+                        .collect(),
+                };
+                let mut names = BTreeMap::new();
+                for (&id, entry) in &entries {
+                    names
+                        .entry(entry.stripped.clone())
+                        .or_insert_with(BTreeSet::new)
+                        .insert(id);
                 }
-                StateKey::Evaluation(evaluation) => self
-                    .states
-                    .table(evaluation)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|(entity, entry)| {
-                        Some((entity.id(), Entry::of(entry.name.as_ref()?)))
-                    })
-                    .collect(),
-            };
-            let mut names = BTreeMap::new();
-            for (&id, entry) in &entries {
-                names
-                    .entry(entry.stripped.clone())
-                    .or_insert_with(BTreeSet::new)
-                    .insert(id);
-            }
-            NameIndex { entries, names }
-        })
-    }
-
-    pub(super) fn topology(&self) -> Option<&StateTopology<'a>> {
-        self.topology
-            .get_or_init(|| match &self.state {
-                StateKey::Extents(extents) => {
-                    let extents: HashSet<_> = extents.iter().copied().collect();
-                    let extents: Vec<&Extent<'a>> = self
-                        .states
-                        .extents
-                        .iter()
-                        .filter(|extent| extents.contains(&std::sync::Arc::as_ptr(extent)))
-                        .map(std::sync::Arc::as_ref)
-                        .collect();
-                    Some(StateTopology::of_extents(self.states.geometry(), &extents))
+                let built = Rc::new(NameIndex { entries, names });
+                let mut cache = self.caches.name_indexes.borrow_mut();
+                if cache.len() >= NAME_INDEX_CACHE_LIMIT {
+                    cache.remove(0);
                 }
-                StateKey::Evaluation(evaluation) => {
-                    StateTopology::of_evaluation(&self.states, evaluation)
-                }
+                cache.push((self.state.clone(), Rc::clone(&built)));
+                built
             })
             .as_ref()
+    }
+
+    pub(super) fn topology(&self) -> Option<Rc<StateTopology<'a>>> {
+        {
+            let mut cache = self.caches.topologies.borrow_mut();
+            if let Some(pos) = cache
+                .iter()
+                .position(|(cached_key, _)| cached_key == &self.state)
+            {
+                let entry = cache.remove(pos);
+                let found = entry.1.clone();
+                cache.push(entry);
+                return found;
+            }
+        }
+        let built = match &self.state {
+            StateKey::Extents(extents) => {
+                let extents: HashSet<_> = extents.iter().copied().collect();
+                let extents: Vec<&Extent<'a>> = self
+                    .states
+                    .extents
+                    .iter()
+                    .filter(|extent| extents.contains(&std::sync::Arc::as_ptr(extent)))
+                    .map(std::sync::Arc::as_ref)
+                    .collect();
+                Some(Rc::new(StateTopology::of_extents(
+                    self.states.geometry(),
+                    &extents,
+                )))
+            }
+            StateKey::Evaluation(evaluation) => {
+                StateTopology::of_evaluation(&self.states, evaluation).map(Rc::new)
+            }
+        };
+        let mut cache = self.caches.topologies.borrow_mut();
+        if cache.len() >= TOPOLOGY_CACHE_LIMIT {
+            cache.remove(0);
+        }
+        cache.push((self.state.clone(), built.clone()));
+        built
     }
 
     pub(super) fn matches_any(&self, name: &TopoName) -> bool {
@@ -430,10 +952,22 @@ impl<'a> Matcher<'a> {
         let mut candidates = name_index.names.get(&target).cloned().unwrap_or_default();
         match name {
             TopoName::Bounded { faces, .. } => {
-                candidates.extend(self.bounded_candidates(faces));
+                if let Some(topology) = self.topology() {
+                    candidates.extend(self.incident(
+                        faces,
+                        &topology.edge_faces,
+                        &topology.face_edges,
+                    ));
+                }
             }
             TopoName::Meeting { faces, .. } => {
-                candidates.extend(self.meeting(faces));
+                if let Some(topology) = self.topology() {
+                    candidates.extend(
+                        self.incident(faces, &topology.vertex_faces, &topology.face_vertices)
+                            .into_iter()
+                            .filter(|vertex| topology.vertices.contains_key(vertex)),
+                    );
+                }
             }
             _ => {}
         }
@@ -476,16 +1010,6 @@ impl<'a> Matcher<'a> {
         kept
     }
 
-    fn bounded_candidates(&self, faces: &BTreeSet<TopoName>) -> Vec<&'a str> {
-        let Some(topology) = self.topology() else {
-            return Vec::new();
-        };
-        if faces.is_empty() {
-            return topology.edges.keys().copied().collect();
-        }
-        self.incident(faces, &topology.edge_faces, &self.face_edges)
-    }
-
     fn incident(
         &self,
         faces: &BTreeSet<TopoName>,
@@ -520,18 +1044,6 @@ impl<'a> Matcher<'a> {
                     .all(|side| adjacent.iter().any(|face| side.contains(face)))
             })
             .collect()
-    }
-
-    fn meeting(&self, faces: &BTreeSet<TopoName>) -> Vec<&'a str> {
-        let Some(topology) = self.topology() else {
-            return Vec::new();
-        };
-        if faces.is_empty() {
-            return topology.vertices.keys().copied().collect();
-        }
-        let mut vertices = self.incident(faces, &topology.vertex_faces, &self.face_vertices);
-        vertices.retain(|vertex| topology.vertices.contains_key(vertex));
-        vertices
     }
 }
 
@@ -707,10 +1219,11 @@ impl<'a> std::ops::Deref for StatesRef<'a> {
     }
 }
 
-const MATCHER_CACHE_LIMIT: usize = 8;
+const MATCHER_CACHE_LIMIT: usize = 32;
 
 pub(in crate::validate) struct Matchers<'a> {
     states: StatesRef<'a>,
+    caches: Rc<MatcherCaches<'a>>,
     built: std::cell::RefCell<Vec<(StateKey<'a>, Option<Rc<Matcher<'a>>>)>>,
 }
 
@@ -719,6 +1232,7 @@ impl<'a> Matchers<'a> {
     pub(in crate::validate) fn new(states: &'a States<'a>) -> Self {
         Self {
             states: StatesRef::Borrowed(states),
+            caches: Rc::new(MatcherCaches::new()),
             built: std::cell::RefCell::new(Vec::with_capacity(MATCHER_CACHE_LIMIT)),
         }
     }
@@ -726,12 +1240,19 @@ impl<'a> Matchers<'a> {
     pub(in crate::validate) fn shared(states: std::sync::Arc<States<'a>>) -> Self {
         Self {
             states: StatesRef::Owned(states),
+            caches: Rc::new(MatcherCaches::new()),
             built: std::cell::RefCell::new(Vec::with_capacity(MATCHER_CACHE_LIMIT)),
         }
     }
 
     pub(super) fn states(&self) -> &States<'a> {
         &self.states
+    }
+
+    pub(in crate::validate) fn extent_index(
+        &self,
+    ) -> Result<Option<&cadmpeg_ir::queries::ExtentIndex<'a>>, cadmpeg_core::CodecError> {
+        self.states.extent_index()
     }
 
     pub(super) fn get(&self, state: &Stored<'a>) -> Option<Rc<Matcher<'a>>> {
@@ -750,7 +1271,8 @@ impl<'a> Matchers<'a> {
                 return found;
             }
         }
-        let matcher = Matcher::new(self.states.clone(), state).map(Rc::new);
+        let matcher =
+            Matcher::new(self.states.clone(), state, Rc::clone(&self.caches)).map(Rc::new);
         let mut cache = self.built.borrow_mut();
         if cache.len() >= MATCHER_CACHE_LIMIT {
             cache.remove(0);

@@ -6,7 +6,6 @@ use std::f64::consts::TAU;
 use cadmpeg_ir::eval::{admission::EvaluationAdmission, model_surface_point_by_id};
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SurfaceGeometry,
@@ -16,12 +15,13 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::{
-    BodyKind, Coedge, Edge, EdgeCarrier, IncreasingParameterInterval, LoopBoundary, LoopRing,
-    PcurveUse, Point, Sense, Vertex,
+    BodyKind, Coedge, Edge, EdgeCarrier, LoopBoundary, LoopRing, PcurveUse, Point, Sense, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::StepLossCode;
@@ -300,7 +300,7 @@ fn a_cylinder_spline_intersection_edge_is_written_within_the_document_tolerance(
         if spline.degree() != 3 {
             continue;
         }
-        let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(spline)
+        let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(spline)
             .map(IncreasingParameterInterval::endpoints)
             .unwrap();
         for i in 0..=2000 {

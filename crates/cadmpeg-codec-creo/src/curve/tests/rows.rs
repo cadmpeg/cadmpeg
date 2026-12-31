@@ -49,7 +49,7 @@ fn parameter_record(curve_id: u32) -> CurveParameterRecord {
         scalar_tokens: Vec::new(),
         references: Vec::new(),
         opaque_spans: Vec::new(),
-        reference_geometry: [0, 0],
+        reference_geometry: [Some(0); 2],
         offset: usize::try_from(curve_id).expect("fixture index fits usize"),
         body_offset: usize::try_from(curve_id).expect("fixture index fits usize"),
         suffix_offset: usize::try_from(curve_id).expect("fixture index fits usize"),
@@ -249,6 +249,23 @@ fn a_parameter_row_reads_a_packed_curve_id_as_its_topology_row_does() {
 }
 
 #[test]
+fn a_row_can_state_a_null_reference_geometry() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        21, 5, 4, 0xf6, 1, 0xff, 1, 2, 0, 0, 0, 0xf6, 0xe3, 0xe1, 0xe3,
+    ]);
+    let face_ids = BTreeSet::from([1, 2]);
+    let rows = topology_rows_with_face_ids(&payload, Some(&face_ids));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].faces, [1, 2].map(NonZeroU32::new));
+    let records = crate::decode::with_service_context(|ctx| {
+        parameter_records_with_face_ids(ctx, &payload, Some(&face_ids))
+    })
+    .expect("parameter records");
+    assert_eq!(records[0].reference_geometry, [Some(0), None]);
+}
+
+#[test]
 fn reciprocal_face_cycles_disambiguate_a_bounded_row_suffix() {
     fn row(payload: &mut Vec<u8>, id: u8, faces: &[u8], next: [u8; 2]) {
         payload.extend_from_slice(&[id, 0, 4, 1, 0xf6, 0xff]);
@@ -285,7 +302,7 @@ fn fc05_cap_circle(curve_id: u32, ordinate: f64, offset: usize) -> Fc05Circle {
         curve_id,
         center_row_frame: [3.0, 4.0],
         radius_mm: 2.0,
-        sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length([
+        sample_direction_row_frame: cadmpeg_ir::scalar::HypotDirection2::normalized_with_length([
             1.0, 0.0,
         ])
         .expect("unit sample direction")
@@ -478,4 +495,189 @@ fn counted_angular_frame_reads_pi_half_with_ec_and_ee_scalars() {
     let mut bad_ee = body.clone();
     bad_ee[15] = 0x00;
     assert!(crate::curve::two_chart_sample_count(&bad_ee, 2, 2, &cache).is_none());
+}
+
+#[test]
+fn counted_two_chart_frame_reads_tenth_constant_and_four_byte_prefix() {
+    let cache = crate::scalar::ScalarCache::default();
+    let legacy = [
+        0xfc, 0x02, 0xeb, 0x3f, 0xf0, 0x00, 0x00, 0x00, 0x0c, 0x9a, 0x18, 0xe4, 0x0f, 0x00, 0x0c,
+        0x9a, 0x18, 0xe4,
+    ];
+    assert!(matches!(
+        crate::curve::two_chart_sample_count(&legacy, 2, 2, &cache),
+        Some((2, 8, crate::curve::TwoChartScalarMode::Legacy))
+    ));
+    let mut angular = vec![0xfc, 0x02, 0xeb, 0x3f, 0xf0, 0x00, 0x00, 0x00, 0x0c, 0x9a];
+    angular.extend_from_slice(&[0x15, 0x18, 0x0f, 0x00, 0x0c, 0x9a, 0x18, 0xe4]);
+    assert!(matches!(
+        crate::curve::two_chart_sample_count(&angular, 2, 2, &cache),
+        Some((2, 8, crate::curve::TwoChartScalarMode::Angular))
+    ));
+    let mut truncated = legacy.to_vec();
+    truncated.pop();
+    assert!(crate::curve::two_chart_sample_count(&truncated, 2, 2, &cache).is_none());
+}
+
+#[test]
+fn named_non_angular_four_column_array_uses_legacy_scalar_mode() {
+    let cache = crate::scalar::ScalarCache::default();
+    let mut payload = b"crv_array\0\xe0\x01crv_id\0\x07\xe0\x01type\0\x02\
+        \xe0\x02crv_pnt_arr\0\xf9\x03\x04"
+        .to_vec();
+    payload.extend_from_slice(&[
+        0x00, 0x0c, 0x9a, 0x18, 0x0f, 0x18, 0x0e, 0x18, 0x0f, 0x18, 0x0f, 0x18, 0x0f, 0x18,
+    ]);
+    payload.extend_from_slice(
+        b"\xe0\x01crv_hdr_geom_ptr[0]\0\x0a\xe0\x01crv_hdr_geom_ptr[1]\0\x0b\
+          \xe0\x01next_crv_hdr_ptr[0]\0\x00\xe0\x01next_crv_hdr_ptr[1]\0\x00",
+    );
+    payload.extend_from_slice(b"topol_ref_data\0");
+    let section = crate::curve::CurveSection::new(&payload, &cache, None);
+    let mut losses = Vec::new();
+    let (samples, angular, legacy_compat) = crate::decode::with_service_context(|ctx| {
+        crate::curve::two_chart_pcurve_samples_from_section(ctx, &section, &mut losses)
+    })
+    .expect("named legacy array");
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].samples.len(), 3);
+    assert_eq!(samples[0].samples[0], [[0.1, 0.0], [1.0, 0.0]]);
+    assert!(angular.is_empty());
+    assert!(legacy_compat.is_empty());
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::TwoChartScalarFrameUnresolved.kind()));
+
+    let mut bad = payload;
+    let at = bad
+        .windows(b"\xe0\x01crv_hdr_geom_ptr[0]\0".len())
+        .position(|w| w == b"\xe0\x01crv_hdr_geom_ptr[0]\0")
+        .expect("end marker");
+    bad.remove(at - 1);
+    let bad_section = crate::curve::CurveSection::new(&bad, &cache, None);
+    let mut bad_losses = Vec::new();
+    let (bad_samples, _, _) = crate::decode::with_service_context(|ctx| {
+        crate::curve::two_chart_pcurve_samples_from_section(ctx, &bad_section, &mut bad_losses)
+    })
+    .expect("truncated named legacy array");
+    assert!(bad_samples.is_empty());
+    assert!(bad_losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::TwoChartScalarFrameUnresolved.kind()));
+}
+
+#[test]
+fn prototype_pcurve_endpoints_rejects_null_and_truncated_curve_id() {
+    let tail = b"\xe0\x02crv_pnt_arr\0\xf9\x02\x04\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f";
+    for (bad_id, suffix) in [(&[0xe1_u8][..], &tail[..]), (&[0x80_u8][..], &[][..])] {
+        let mut payload = b"crv_array\0\xe0\x01crv_id\0".to_vec();
+        payload.extend_from_slice(bad_id);
+        payload.extend_from_slice(suffix);
+        let mut losses = Vec::new();
+        assert!(
+            crate::curve::prototype_pcurve_endpoints(&payload, &mut losses).is_empty(),
+            "bad id {bad_id:02x?} should be rejected"
+        );
+    }
+}
+
+#[test]
+fn expression_helix_reads_external_dimension_symbol() {
+    let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
+        \xe0\x0aexpression\0\xf8\x03r=d0\0theta=720*t\0z=5*t\0";
+    let mut records = expression_records(payload);
+    let mut external = crate::curve::ExternalRelationSymbols::default();
+    external.observe(
+        "d0".to_owned(),
+        Some(crate::curve::CurveExpressionValue::Length(
+            cadmpeg_ir::scalar::FiniteReal::new(10.0).unwrap(),
+        )),
+    );
+    crate::decode::with_service_context(|ctx| {
+        crate::curve::reevaluate_expression_records(ctx, &mut records, None, None, &external)
+    })
+    .expect("reevaluate");
+    assert_eq!(
+        expression_helix(&records[0]).map(|helix| helix.radius.get()),
+        Some(10.0)
+    );
+}
+
+#[test]
+fn unframed_boundary_anchored_curve_row_reports_loss() {
+    let mut payload = b"crv_array\0topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        21, 0, 4, 1, 0xf6, 0xff, 1, 2, 21, 21, 0, 0, 0xe3, 0xe1, 0xe3,
+    ]);
+    payload.extend_from_slice(&[22, 0, 4, 1, 0xf6, 0xff, 0xe3, 0xe1, 0xe3]);
+    payload.extend_from_slice(&[
+        23, 0, 4, 1, 0xf6, 0xff, 1, 2, 23, 23, 0, 0, 0xe3, 0xe1, 0xe3,
+    ]);
+    let bytes = crate::test_support::build_prt("test", &[("VisibGeom", payload.clone())]);
+    let scan = crate::container::scan_bytes_ok(bytes);
+    let visib_code = crate::loss::CreoLossCode::VisibGeomCurveUntransferred.kind();
+    assert!(
+        scan.framing
+            .local_work_cap_losses
+            .iter()
+            .any(|loss| loss.code == visib_code),
+        "expected VisibGeomCurveUntransferred for the unframed VisibGeom segment, got {:?}",
+        scan.framing.local_work_cap_losses
+    );
+    let novis_bytes = crate::test_support::build_prt("test", &[("NovisGeom", payload)]);
+    let novis_scan = crate::container::scan_bytes_ok(novis_bytes);
+    let novis_code = crate::loss::CreoLossCode::NovisGeomCurveUntransferred.kind();
+    assert!(
+        novis_scan
+            .framing
+            .local_work_cap_losses
+            .iter()
+            .any(|loss| loss.code == novis_code),
+        "expected NovisGeomCurveUntransferred for the unframed NovisGeom segment, got {:?}",
+        novis_scan.framing.local_work_cap_losses
+    );
+    assert!(
+        novis_scan
+            .framing
+            .local_work_cap_losses
+            .iter()
+            .all(|loss| loss.code != visib_code),
+        "NovisGeom framing failure must not be charged as VisibGeomCurveUntransferred"
+    );
+}
+
+#[test]
+fn unreadable_cross_section_curve_row_reports_or_keeps_valid_rows() {
+    let mut payload = b"Sld_Xsections\0crv_array\0\xf2\xf8\x03\
+        \xe0\x01crv_id\0\x01\xe0\x01type\0\x02\
+        topol_ref_data\0"
+        .to_vec();
+    payload.extend_from_slice(&[2, 0, 4, 1, 0xf6, 0, 5, 0, 6, 7, 0, 0xe3, 0xe1, 0xe3]);
+    payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xe3, 0xe1, 0xe3]);
+    let bytes = crate::test_support::build_prt("test", &[("Xsections", payload)]);
+    let scan = crate::container::scan_bytes_ok(bytes);
+    assert!(
+        !scan.curves.cross_section_rows.is_empty()
+            || !scan.framing.local_work_cap_losses.is_empty(),
+        "expected valid cross-section curve row to be kept or a loss reported"
+    );
+}
+
+#[test]
+fn expression_record_keeps_local_sys_with_e0_in_scalar_tail() {
+    let mut payload =
+        b"entity(crv_fr_eqn)\0\xe0\x01id\0\x07\xe0\x02local_sys\0\xf9\x04\x03".to_vec();
+    // 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, origin.x (0x46 with 0xe0 in tail), 0.0, 0.0
+    payload.extend_from_slice(&[0xe4, 0x0f, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f, 0x0f, 0xe4]);
+    payload.extend_from_slice(&[0x46, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe0]);
+    payload.extend_from_slice(&[0x0f, 0x0f]);
+    payload.extend_from_slice(b"\xe0\x0aexpression\0\xf8\x00");
+    let records = expression_records(&payload);
+    assert_eq!(records.len(), 1);
+    let local_system = records[0].local_system.as_ref().expect("local_sys");
+    assert!(
+        local_system.explicit_slots.is_some(),
+        "expected 12 local_sys slots across 0xe0 tail byte, body={:02x?}",
+        local_system.body
+    );
 }

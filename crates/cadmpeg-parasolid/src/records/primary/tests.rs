@@ -390,9 +390,7 @@ fn primary_zero_field_edit_owns_empty_instances() {
         assert_eq!(parsed.records[1].range, start + 6..end);
         assert!(parsed.records.iter().all(|record| record.fields.is_empty()));
         assert!(matches!(parsed.end, PrimaryEnd::Terminated { .. }));
-        let (definition, declaration_end) = super::super::tests::read(&bytes[start..], 0)
-            .unwrap()
-            .unwrap();
+        let (definition, declaration_end) = super::super::tests::read(&bytes[start..], 0).unwrap();
         assert!(definition.fields.is_empty());
         assert_eq!(declaration_end, 4);
     });
@@ -732,5 +730,44 @@ fn strip_user_fields_removes_per_node_trailer_and_flags_nonzero_words() {
 
     let mut truncated = with_nonzero;
     truncated.truncate(truncated.len() - 5);
-    assert!(super::strip_user_fields(&truncated).unwrap().is_none());
+    let partial = super::strip_user_fields(&truncated)
+        .unwrap()
+        .expect("strip_user_fields keeps complete nodes before an early stop");
+    assert_eq!(partial.user_field_words, uf_words);
+    assert!(partial.any_nonzero);
+    assert!(partial.bytes.len() > header_end);
+    assert!(partial.bytes.len() < plain.len());
+}
+
+#[test]
+fn neutral_binary_user_fields_frame_in_primary_records() {
+    let nodes = closed_sheet();
+    let plain = described(": TRANSMIT FILE created by test", &nodes);
+    let parsed = PrimaryRecords::read(&plain).unwrap().unwrap();
+    let header_end = crate::stream::read(&plain, crate::stream::TransmitForm::Transmit)
+        .unwrap()
+        .body_offset();
+    let uf_words = 2u32;
+    let mut with_uf = plain[..header_end - 4].to_vec();
+    with_uf.extend_from_slice(&uf_words.to_be_bytes());
+    let mut cursor = header_end;
+    let mut first = true;
+    for node in parsed.nodes() {
+        let end = node.range().end;
+        with_uf.extend_from_slice(&plain[cursor..end]);
+        let mut trailer = vec![0u8; usize::try_from(uf_words).unwrap() * 4];
+        if first {
+            trailer[3] = 7;
+            first = false;
+        }
+        with_uf.extend_from_slice(&trailer);
+        cursor = end;
+    }
+    with_uf.extend_from_slice(&END);
+
+    let framed = PrimaryRecords::read(&with_uf)
+        .unwrap()
+        .expect("PrimaryRecords::read frames neutral-binary streams with user_fields > 0");
+    assert!(framed.is_terminated());
+    assert_eq!(framed.records().len(), parsed.records().len());
 }

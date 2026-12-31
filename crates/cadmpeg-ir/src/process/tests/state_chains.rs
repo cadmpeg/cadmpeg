@@ -250,6 +250,7 @@ fn codec_boundaries_refuse_state_chains_past_caller_limit() {
         decoded,
         crate::format_id!("test"),
         &Strictness::default(),
+        crate::codec::ContentDigest::Record,
     );
     let decode_refused = matches!(&result, Err(DecodeFailure::Codec(CodecError::ResourceLimit(limit))) if limit.scope == LimitScope::Session);
     let decode_result = format!("{result:?}");

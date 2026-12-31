@@ -68,9 +68,8 @@ fn d16(ir: &CadIr) -> bool {
 }
 
 fn d16_messages(ir: &CadIr) -> Vec<String> {
-    design_findings(ir)
+    crate::validate::design::fixture::design_rule_findings(ir, D16, Some(Severity::Error))
         .into_iter()
-        .filter(|finding| finding.severity == Severity::Error && finding.rule.as_str() == D16)
         .map(|finding| finding.message)
         .collect()
 }
@@ -196,4 +195,18 @@ fn a_dimension_under_another_tag_is_not_compared() {
         &options(3, &json!({"kind": "real", "value": literal(2.0)})),
     );
     assert!(!d16(&overridden_from(base, real)));
+}
+
+#[test]
+fn an_angle_override_uses_angular_tolerance_not_linear_tolerance() {
+    let angle = |value: f64| json!({"kind": "angle", "value": literal(value)});
+    let base = optioned_plane(&literal(10.0), &json!([]), &options(3, &angle(1.0)));
+    let changed = optioned_plane(&literal(10.0), &json!([]), &options(3, &angle(1.0 + 1e-3)));
+    let mut ir = overridden_from(base, changed);
+    ir.tolerances.linear = cadmpeg_ir::scalar::PositiveLength::new(1e-2).unwrap();
+    ir.tolerances.angular = cadmpeg_ir::scalar::PositiveAngle::new(1e-5).unwrap();
+    assert!(
+        d16(&ir),
+        "expected D16 error for 1e-3 rad override under angular=1e-5, linear=1e-2"
+    );
 }

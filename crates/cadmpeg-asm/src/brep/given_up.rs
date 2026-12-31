@@ -12,8 +12,8 @@
 //! marked.
 
 use super::dense::{
-    IdCache, ReachableBits, RecordKind, RecordTableView, R_COEDGE, R_EDGE, R_EMITTED_ENTITY,
-    R_LOOP, R_POINT, R_VERTEX,
+    IdCache, ReachableBits, RecordKind, RecordTableView, R_COEDGE, R_COEDGE_OWNER_MISMATCH, R_EDGE,
+    R_EMITTED_ENTITY, R_LOOP, R_POINT, R_VERTEX,
 };
 use crate::fast_hash::{FastMap, FastSet};
 
@@ -105,7 +105,8 @@ pub(super) fn list_withheld_dense(
     inputs: WithheldDenseInputs<'_>,
     id_cache: &mut IdCache,
 ) -> Result<(), CodecError> {
-    const CANDIDATE_MASK: u32 = R_LOOP | R_COEDGE | R_EDGE | R_VERTEX | R_POINT;
+    const CANDIDATE_MASK: u32 =
+        R_LOOP | R_COEDGE | R_COEDGE_OWNER_MISMATCH | R_EDGE | R_VERTEX | R_POINT;
     let WithheldDenseInputs {
         source,
         view,
@@ -234,6 +235,20 @@ pub(super) fn withheld_cause(
                 "the loop record's coedge ring holds no coedge the loop owns",
             )
         }),
+        _ if kind.is_coedge()
+            && graph.has_reach(index, R_COEDGE_OWNER_MISMATCH)
+            && !graph.has_reach(index, R_COEDGE) =>
+        {
+            Some((
+                "coedge",
+                if r.ref_at(8).is_some_and(|at| graph.record(at).is_some()) {
+                    Undecoded
+                } else {
+                    Unreadable
+                },
+                "the coedge record's loop is no loop of a kept face",
+            ))
+        }
         _ if kind.is_coedge() && graph.has_reach(index, R_COEDGE) => {
             let held = |slot: usize, flag: u32| r.ref_at(slot).map(|at| graph.has_reach(at, flag));
             let (cause, reason) = match (
@@ -319,43 +334,37 @@ pub(super) fn face_children<'g>(
     children.reach(face.ref_at(7), |k| {
         k.is_analytic_surface() || k == RecordKind::Spline
     });
-    let mut next_loop = face.ref_at(4);
-    while let Some(loop_index) = next_loop {
-        let Some(lp) = children
-            .owned(loop_index, |k| k == RecordKind::Loop)
-            .filter(|lp| lp.ref_at(5) == Some(face_index))
-        else {
-            break;
-        };
-        if !children.first_reach(loop_index, lp) {
-            break;
-        }
-        let mut next_coedge = lp.ref_at(4);
-        while let Some(coedge_index) = next_coedge {
-            let Some(coedge) = children
-                .owned(coedge_index, RecordKind::is_coedge)
-                .filter(|coedge| coedge.ref_at(8) == Some(loop_index))
-            else {
-                break;
-            };
-            if !children.first_reach(coedge_index, coedge) {
-                break;
+    let Ok(()) = super::topology::walk_face_coedges::<std::convert::Infallible>(
+        face_index,
+        face,
+        |idx| graph.record(idx),
+        |idx| graph.kind(idx),
+        |entry| match entry {
+            super::topology::FaceLink::Loop(loop_index, lp) => {
+                Ok(children.first_reach(loop_index, lp))
             }
-            children.reach(coedge_pcurve_ref(coedge), |k| k == RecordKind::Pcurve);
-            if let Some(edge) = children.reach(coedge.ref_at(6), RecordKind::is_edge) {
-                children.reach(edge.ref_at(8), |k| {
-                    k.is_analytic_curve() || k == RecordKind::Intcurve
-                });
-                for slot in [3, 5] {
-                    if let Some(vertex) = children.reach(edge.ref_at(slot), RecordKind::is_vertex) {
-                        children.reach(vertex_point_ref(vertex), |k| k == RecordKind::Point);
+            super::topology::FaceLink::MismatchedCoedge(_) => Ok(false),
+            super::topology::FaceLink::Coedge(coedge_index, coedge) => {
+                if !children.first_reach(coedge_index, coedge) {
+                    return Ok(false);
+                }
+                children.reach(coedge_pcurve_ref(coedge), |k| k == RecordKind::Pcurve);
+                if let Some(edge) = children.reach(coedge.ref_at(6), RecordKind::is_edge) {
+                    children.reach(edge.ref_at(8), |k| {
+                        k.is_analytic_curve() || k == RecordKind::Intcurve
+                    });
+                    for slot in [3, 5] {
+                        if let Some(vertex) =
+                            children.reach(edge.ref_at(slot), RecordKind::is_vertex)
+                        {
+                            children.reach(vertex_point_ref(vertex), |k| k == RecordKind::Point);
+                        }
                     }
                 }
+                Ok(true)
             }
-            next_coedge = coedge.ref_at(3);
-        }
-        next_loop = lp.ref_at(3);
-    }
+        },
+    );
     children.reached
 }
 

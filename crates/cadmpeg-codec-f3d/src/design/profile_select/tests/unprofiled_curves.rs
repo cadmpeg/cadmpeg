@@ -11,8 +11,8 @@ use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::new_body;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 
 fn line(sketch: &SketchId, id: &str) -> SketchEntity {
     SketchEntity::new(
@@ -99,6 +99,7 @@ fn interior_intersections_report_region_boundaries_and_keep_open_curve_warnings(
         segment("synthetic:test:id#top", (0.0, 1.0), (1.0, 1.0)),
         segment("synthetic:test:id#open", (2.0, 0.0), (3.0, 0.0)),
     ];
+    let work = crate::design::geometry::ProfileGeometryWork::new();
     let notes = crate::test_support::with_decode_context(|ctx| {
         super::super::unprofiled_region_losses(
             ctx,
@@ -109,9 +110,12 @@ fn interior_intersections_report_region_boundaries_and_keep_open_curve_warnings(
             std::slice::from_ref(&sketch),
             &entities,
             1.0e-6,
+            &work,
         )
     })
     .unwrap();
+    assert!(!work.skipped());
+    assert!(work.losses().is_empty());
     assert_eq!(notes.len(), 5);
     for (id, note) in &notes[..4] {
         assert_eq!(note.code, F3dLossCode::SketchCurveRegionBoundary.kind());
@@ -142,6 +146,7 @@ fn construction_curve_keeps_an_open_chain_out_of_the_region_diagnostic() {
         .with_construction(index == 3)
     })
     .collect::<Vec<_>>();
+    let work = crate::design::geometry::ProfileGeometryWork::new();
     let notes = crate::test_support::with_decode_context(|ctx| {
         super::super::unprofiled_region_losses(
             ctx,
@@ -149,8 +154,47 @@ fn construction_curve_keeps_an_open_chain_out_of_the_region_diagnostic() {
             &[sketch],
             &entities,
             1.0e-6,
+            &work,
         )
     })
     .unwrap();
     assert_eq!(notes[0].1.code, F3dLossCode::SketchCurveUnprofiled.kind());
+}
+
+#[test]
+fn unprofiled_region_losses_reports_arrangement_skip_under_low_cap() {
+    let sketch = empty_sketch(SketchId::mint("synthetic:test:id#low-cap").unwrap());
+    let entities = [
+        ((0.0, 0.0), (1.0, 0.0)),
+        ((1.0, 0.0), (1.0, 1.0)),
+        ((1.0, 1.0), (0.0, 1.0)),
+        ((0.0, 1.0), (0.0, 0.0)),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (start, end))| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:id#edge-{index}")).unwrap(),
+            sketch.id.clone(),
+            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
+        )
+    })
+    .collect::<Vec<_>>();
+    let mut work = crate::design::geometry::ProfileGeometryWork::with_arrangement_work(0);
+    work.isolated_limit = 0;
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::unprofiled_region_losses(
+            ctx,
+            vec![unprofiled(entities[0].id())],
+            &[sketch],
+            &entities,
+            1.0e-6,
+            &work,
+        )
+    })
+    .unwrap();
+    assert!(work
+        .losses()
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureProfileArrangementCapped.kind()));
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Threads in the v11 design layer (§6.4).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -17,6 +17,7 @@ use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
 use super::read::Read;
+use crate::design::scope_histories::ScopeHistories;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -65,7 +66,7 @@ pub(super) fn thread(
     if length.is_none() {
         source.unstated("the length");
     }
-    let mut native_options = options(stored);
+    let mut native_options = options(stored, true);
     if matches!(length, Some(ThreadLength::Blind(_))) {
         native_options.extend(measured_end(stored, source));
     }
@@ -113,11 +114,8 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
     }
     hole.standard = None;
     hole.thread = Some(thread);
-    if stored.external() == Some(false) {
-        hole.native_options.extend(flank_angle(stored));
-    } else {
-        hole.native_options.extend(options(stored));
-    }
+    hole.native_options
+        .extend(options(stored, stored.external() != Some(false)));
 }
 
 /// The hand of a thread: the one it stores, else that of the helical faces of
@@ -217,7 +215,7 @@ fn named_by_hole<'a>(
 /// The ASM histories of the parameter scopes, by scope id: those of the root
 /// document and those of the archive members. A projection that walks no states
 /// has neither.
-pub(super) type ScopeHistories<'a> = [Option<&'a HashMap<String, String>>; 2];
+pub(super) type HistoriesOfScopes<'a> = [Option<&'a ScopeHistories>; 2];
 
 /// The ids of the thread scopes whose hole feature states their thread, each
 /// with whether that feature also states their suppression state and result.
@@ -228,7 +226,7 @@ pub(super) fn stated_by_hole<'a>(
     features: &[Feature],
     stored: &[crate::design::features::Feature<'_>],
     scopes: &'a [DesignParameterScope],
-    histories: ScopeHistories<'_>,
+    histories: HistoriesOfScopes<'_>,
 ) -> BTreeMap<&'a str, bool> {
     let [stated, _] = named_by_hole(features, scopes);
     if stated.is_empty() {
@@ -258,7 +256,7 @@ pub(super) fn stated_by_hole<'a>(
         histories
             .into_iter()
             .flatten()
-            .find_map(|all| all.get(&scope.id))
+            .find_map(|all| all.of(&scope.id))
     };
     let walked = histories.into_iter().any(|all| all.is_some());
     let same_history = |hole: &DesignParameterScope, thread: &DesignParameterScope| {
@@ -373,27 +371,23 @@ fn measured_end(
     ))
 }
 
-fn options(stored: &DesignThreadConstruction) -> NativeOptions {
-    let mut options = flank_angle(stored);
-    options.extend(stored.external().into_iter().map(|external| {
+fn options(stored: &DesignThreadConstruction, include_external: bool) -> NativeOptions {
+    let angle = Angle::new(stored.angle.degrees().to_radians()).map(|angle| {
         (
-            cadmpeg_ir::codec_name!("f3d:external"),
-            NativeOption::Bool(Dimension::Literal(external)),
+            cadmpeg_ir::codec_name!("f3d:flank_angle"),
+            NativeOption::Angle(Dimension::Literal(angle)),
         )
-    }));
-    options
-}
-
-fn flank_angle(stored: &DesignThreadConstruction) -> NativeOptions {
-    Angle::new(stored.angle.degrees().to_radians())
-        .into_iter()
-        .map(|angle| {
+    });
+    let external = include_external
+        .then(|| stored.external())
+        .flatten()
+        .map(|external| {
             (
-                cadmpeg_ir::codec_name!("f3d:flank_angle"),
-                NativeOption::Angle(Dimension::Literal(angle)),
+                cadmpeg_ir::codec_name!("f3d:external"),
+                NativeOption::Bool(Dimension::Literal(external)),
             )
-        })
-        .collect()
+        });
+    angle.into_iter().chain(external).collect()
 }
 
 fn spec(

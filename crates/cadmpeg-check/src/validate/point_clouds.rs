@@ -23,18 +23,8 @@ pub(super) fn check_point_clouds(ir: &CadIr, findings: &mut Vec<Finding>) {
     for cloud in &model.point_clouds {
         let id = Some(cloud.id.as_str());
         let definition = &cloud.definition;
-        match definitions.get(definition.as_str()) {
-            None => record_finding(
-                findings,
-                Check::ReferentialIntegrity,
-                Severity::Error,
-                id,
-                cadmpeg_ir::rule!(
-                    "point_clouds.references-missing-product-definition",
-                    "references missing product definition `{definition}`"
-                ),
-            ),
-            Some(Storage::External(_)) => record_finding(
+        if let Some(Storage::External(_)) = definitions.get(definition.as_str()) {
+            record_finding(
                 findings,
                 Check::ReferentialIntegrity,
                 Severity::Error,
@@ -43,8 +33,7 @@ pub(super) fn check_point_clouds(ir: &CadIr, findings: &mut Vec<Finding>) {
                     "point_clouds.held-external-product-definition",
                     "is held by external product definition `{definition}`"
                 ),
-            ),
-            Some(_) => {}
+            );
         }
         let points = cloud.positions.len();
         if points == 0 {

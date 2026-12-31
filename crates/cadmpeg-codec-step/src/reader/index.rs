@@ -55,17 +55,13 @@ impl CarrierIndex {
                 );
             }
         }
-        let mut surfaces = HashMap::new();
-        for (index, surface) in ir.geometry.surfaces.iter().enumerate() {
-            if let Some(id) = step_instance_id(surface.id.as_str()) {
-                surfaces.insert(id, SurfaceIndex(index));
-            }
-        }
-        Self {
+        let mut index = Self {
             curves,
             points,
-            surfaces,
-        }
+            surfaces: HashMap::new(),
+        };
+        index.refresh_surfaces(ir);
+        index
     }
 
     pub(super) fn get(&self, id: u64) -> Option<&Point3> {

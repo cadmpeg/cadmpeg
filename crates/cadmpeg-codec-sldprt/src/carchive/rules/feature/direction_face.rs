@@ -1,15 +1,12 @@
 //! The face plane a direction specification's reference can write after itself.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::super::reader::{Reader, Res};
 use super::super::frame::frame_end;
+use super::super::refs::{handle_run_end, HANDLE_ONLY_LEAD};
 use super::{next_named_object, next_object_within, M12345};
 
-/// The words before the face's handle block: u16 `0`, u32 `1` and u32 `0`.
-const FACE_HEAD: [u8; 10] = [0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
 const FACE_RUN_REACH: usize = 40;
-/// The bytes from the end of that run to the box: u32 `0`, the version, twelve zero bytes and
-/// i32 `-1`.
-const RUN_TO_BOX: usize = 4 + 4 + 12 + 4;
 /// The bytes from the box to the frame's flag byte: the box (four f64), a point and a normal.
 const BOX_TO_FLAG: usize = 10 * 8;
 /// How far the next named feature can stand after the frame's f64 `1`.
@@ -21,17 +18,26 @@ const NAMED_REACH: usize = 64;
 /// `-1`), the box, a point and a normal, a flag byte, twelve f64 (three when the flag is `0`),
 /// f64 `1`, then values up to the next named feature.
 pub(super) fn face_plane_end(r: &Reader<'_>) -> Res<Option<usize>> {
-    if !r.eq(r.p, &FACE_HEAD) {
+    if !r.eq(r.p, &HANDLE_ONLY_LEAD) {
         return Ok(None);
     }
-    let Some(run) = r.find(&M12345, r.p + FACE_HEAD.len(), r.p + FACE_RUN_REACH) else {
+    let Some(start) = r.p.checked_add(HANDLE_ONLY_LEAD.len()) else {
         return Ok(None);
     };
-    let box_at = run + M12345.len() + RUN_TO_BOX;
-    let flag_at = box_at + BOX_TO_FLAG;
-    if !r.ffs(box_at - 4, 4) {
+    let Some(limit) = r.p.checked_add(FACE_RUN_REACH) else {
         return Ok(None);
-    }
+    };
+    let Some(run) = r.find(&M12345, start, limit) else {
+        return Ok(None);
+    };
+    let Some(box_at) =
+        handle_run_end(r, run).filter(|&end| end.checked_sub(4).is_some_and(|at| r.ffs(at, 4)))
+    else {
+        return Ok(None);
+    };
+    let Some(flag_at) = box_at.checked_add(BOX_TO_FLAG) else {
+        return Ok(None);
+    };
     let Some(end) = frame_end(r, flag_at) else {
         return Ok(None);
     };

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Appearances that a design sets on component occurrences.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{AppearanceBinding, AppearancePrecedence, AppearanceTarget};
+use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::ids::{AppearanceId, BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
@@ -27,6 +29,7 @@ use cadmpeg_f3d_native::records::references::DesignVisualToken;
 
 pub(super) const TYPE_GUID: &str = "10506394-5BEB-4090-9B33-CF4AC5EBF26D";
 const TYPE_VERSION: u32 = 2;
+const RGBA_F32_BYTES: usize = 4 * size_of::<f32>();
 // resource-cap: MAX_BOUND_INSTANCES = 4
 pub(crate) const MAX_BOUND_INSTANCES: usize = 1 << 20;
 const OCCURRENCE_TYPE_VERSION: u32 = 2;
@@ -88,72 +91,50 @@ pub(crate) struct Unstated {
 impl Unstated {
     pub(crate) fn losses(&self) -> Vec<LossNote> {
         let mut losses = Vec::new();
-        if !self.bodies.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceAssumed.note_records_if_any(
                 &self.bodies,
                 "body or bodies inside an occurrence with an appearance keep their own; that their records state an appearance set on the body is assumed (DR-4246).",
             ));
-        }
-        if !self.unclear.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceAssumed.note_records_if_any(
                 &self.unclear,
                 "body or bodies take the appearance of an occurrence in place of one of the physical-material library; that this is the appearance of their material, and none is set on them, is assumed (DR-4246).",
             ));
-        }
-        if !self.undecoded.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceAssumed.note_records_if_any(
                 &self.undecoded,
                 "body or bodies of a snapshot body map take the appearance of an occurrence in place of their own, which no decoded appearance gives; that the occurrence appearance holds is assumed (DR-4351).",
             ));
-        }
-        if !self.paths.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceAssumed.note_records_if_any(
                 &self.paths,
                 "appearance(s) are bound to the occurrence path of a record that also lists other occurrences; that the path alone counts is assumed (DR-4246).",
             ));
-        }
-        if !self.versions.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceAssumed.note_records_if_any(
                 &self.versions,
                 &format!("appearance(s) are bound from a record of a type version other than {TYPE_VERSION}; that it has the members of that version is assumed (DR-4246)."),
             ));
-        }
-        if !self.root_bodies.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceAssumed.note_records_if_any(
                 &self.root_bodies,
                 "body or bodies directly in the root component take the appearance set on that component; that it applies to them as it does to the bodies of its occurrences is assumed (DR-4246).",
             ));
-        }
-        if !self.root_hidden.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceAssumed.note_records_if_any(
                 &self.root_hidden,
                 "body or bodies show an appearance set on an occurrence or on the body in place of the one set on the root component; that the nearer one holds is assumed (DR-4246).",
             ));
-        }
-        if !self.materials.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceAssumed.note_records_if_any(
                 &self.materials,
                 "record(s) of a component or an occurrence name the appearance of a material; that they set no appearance is assumed (DR-4246).",
             ));
-        }
-        if !self.tokens.is_empty() {
-            losses.push(F3dLossCode::VisualTokenAssumed.note_records(
+        losses.extend(F3dLossCode::VisualTokenAssumed.note_records_if_any(
                 &self.tokens,
                 "appearance(s) set on a component or an occurrence have a visual token that several decoded appearances have, and are the one with the letter case of the token, or the first of several that show the same; that the design means it is assumed (DR-4246A).",
             ));
-        }
-        if !self.several.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceNative.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceNative.note_records_if_any(
                 &self.several,
                 "appearance(s) set on a component or an occurrence are not stated, because several decoded appearances that differ have the visual token (DR-4246A); the records remain in the source image.",
             ));
-        }
-        if !self.native.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceNative.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceNative.note_records_if_any(
                 &self.native,
                 "appearance(s) set on a component or an occurrence are not stated, in whole or for some of the bodies inside; the records remain in the source image.",
             ));
-        }
         losses
     }
 }
@@ -179,6 +160,11 @@ impl OccurrenceAppearances {
     pub(super) fn insert_own(&mut self, body: BodyId, origin: OwnAppearance) {
         let held = self.own.entry(body).or_insert(origin);
         *held = origin.max(*held);
+    }
+
+    #[cfg(test)]
+    pub(super) fn yields(&self, body: &BodyId) -> bool {
+        self.own.get(body) == Some(&OwnAppearance::Undecoded)
     }
 
     /// Let the own appearance of each body that `undecoded` admits yield to that
@@ -208,27 +194,15 @@ pub(super) fn read_stream(
     metadata: &crate::metastream::MetaStream,
 ) -> Result<OccurrenceAppearances, CodecError> {
     let mut out = OccurrenceAppearances::default();
-    let versions = metadata
-        .types
-        .iter()
-        .filter(|row| row.is_type(TYPE_GUID))
-        .flat_map(|row| {
-            row.entities
-                .values()
-                .map(|entity| (*entity, row.version))
-                .collect::<Vec<_>>()
-        })
-        .collect::<HashMap<u64, u32>>();
+    let versions = metadata.typed_versions(TYPE_GUID);
     if versions.is_empty() {
         return Ok(out);
     }
     let records_of = |guid: &str, version: Option<u32>| {
         metadata
-            .types
-            .iter()
-            .filter(|row| row.is_type(guid))
-            .filter(|row| version.is_none_or(|version| row.version == version))
-            .flat_map(|row| row.entities.values().copied())
+            .entities_matching(|row| {
+                row.is_type(guid) && version.is_none_or(|version| row.version == version)
+            })
             .collect::<HashSet<u64>>()
     };
     let mut occurrences = records_of(
@@ -255,6 +229,10 @@ pub(super) fn read_stream(
         let Some(version) = versions.get(&frame.entity_id) else {
             continue;
         };
+        let Some(version) = version else {
+            out.unread.push(record_name(&stream, frame.entity_id));
+            continue;
+        };
         match read_record(&bytes[frame.start..frame.end], &named) {
             Some(Statement::Set {
                 occurrences,
@@ -277,7 +255,7 @@ pub(super) fn read_stream(
 
 fn u32_at(record: &[u8], at: &mut usize) -> Option<u32> {
     let value = View::u32_le_at(record, *at)?;
-    *at += 4;
+    *at = at.checked_add(4)?;
     Some(value)
 }
 
@@ -307,7 +285,7 @@ fn read_record(record: &[u8], named: &StreamRecords) -> Option<Statement> {
     {
         return None;
     }
-    at += 1;
+    at = at.checked_add(1)?;
     let mut members = Vec::new();
     let mut components = Vec::new();
     for _ in 0..u32_at(record, &mut at)? {
@@ -321,12 +299,13 @@ fn read_record(record: &[u8], named: &StreamRecords) -> Option<Statement> {
             return None;
         }
     }
-    if record.get(at..at + 2)? != [0; 2] {
+    let zeros_end = at.checked_add(2)?;
+    if record.get(at..zeros_end)? != [0; 2] {
         return None;
     }
-    at += 2 + 4 * size_of::<f32>();
+    at = zeros_end.checked_add(RGBA_F32_BYTES)?;
     local_target(record, &mut at)?;
-    at += 1;
+    at = at.checked_add(1)?;
     let (visual, end) = lp_visual_token(record, at)?;
     at = end;
     let visual = DesignVisualToken::try_from(visual).ok()?;
@@ -338,10 +317,11 @@ fn read_record(record: &[u8], named: &StreamRecords) -> Option<Statement> {
     text(record, &mut at, 0)?;
     text(record, &mut at, 0)?;
     for expected in [0.0_f32, 1.0] {
-        if record.get(at..at + 4)? != expected.to_le_bytes() {
+        let next = at.checked_add(4)?;
+        if record.get(at..next)? != expected.to_le_bytes() {
             return None;
         }
-        at += 4;
+        at = next;
     }
 
     let mut path = Vec::new();
@@ -352,7 +332,7 @@ fn read_record(record: &[u8], named: &StreamRecords) -> Option<Statement> {
     let occurrences = match (path.is_empty(), record.get(at)?) {
         (false, 1 | 2) => NamedOccurrences::Path(path),
         (true, 3) => {
-            at += 1;
+            at = at.checked_add(1)?;
             let count = index_from_u32(u32_at(record, &mut at)?);
             if count == 0 || count != members.len() {
                 return None;
@@ -467,6 +447,7 @@ pub(crate) fn bind(
     parents: &BTreeMap<OccurrenceId, OccurrenceId>,
     carriers: &HashMap<&str, (&str, u32)>,
     appearances: &OccurrenceAppearances,
+    placeholders: &BTreeSet<AppearanceId>,
     limit: usize,
 ) -> Unstated {
     if appearances.set.is_empty() {
@@ -490,6 +471,16 @@ pub(crate) fn bind(
         .iter()
         .map(|selection| selection.appearance().map(|shown| shown.id.clone()))
         .collect::<Vec<Option<AppearanceId>>>();
+    let decoded_bodies = ir
+        .model
+        .appearance_bindings
+        .iter()
+        .filter(|binding| !placeholders.contains(&binding.appearance))
+        .filter_map(|binding| match &binding.target.entity {
+            AppearanceTarget::Body(body) => Some(body),
+            _ => None,
+        })
+        .collect::<HashSet<_>>();
     let records_with = |wanted: fn(&Selection<'_>) -> bool| {
         (0..selected.len())
             .filter(|record| wanted(&selected[*record]))
@@ -560,7 +551,10 @@ pub(crate) fn bind(
     } in &placed
     {
         for body in *bodies {
-            *instances.entry(body).or_default() += 1;
+            let count = instances.entry(body).or_default();
+            if let Some(next) = count.checked_add(1) {
+                *count = next;
+            }
         }
         let keys = path
             .iter()
@@ -613,6 +607,7 @@ pub(crate) fn bind(
         let Some(appearance) = &assets[nearest] else {
             continue;
         };
+        let has_look = !placeholders.contains(appearance);
         for body in *bodies {
             match appearances.own.get(body) {
                 Some(OwnAppearance::Set) => continue,
@@ -622,12 +617,17 @@ pub(crate) fn bind(
                 }
                 Some(OwnAppearance::Unclear | OwnAppearance::Undecoded) | None => {}
             }
+            if !has_look && decoded_bodies.contains(body) {
+                continue;
+            }
             if bound == limit {
                 partial.insert(nearest);
                 continue;
             }
-            bound += 1;
-            match appearances.own.get(body) {
+            if let Some(next) = bound.checked_add(1) {
+                bound = next;
+            }
+            match appearances.own.get(body).filter(|_| has_look) {
                 Some(OwnAppearance::Undecoded) => {
                     undecoded.insert(body);
                 }
@@ -663,7 +663,11 @@ pub(crate) fn bind(
     for record in (0..appearances.set.len())
         .filter(|record| !repeats.contains(record) && !several.contains(record))
         .filter(|record| {
-            assets[*record].is_none() || !populated.contains(record) || partial.contains(record)
+            assets[*record]
+                .as_ref()
+                .is_none_or(|appearance| placeholders.contains(appearance))
+                || !populated.contains(record)
+                || partial.contains(record)
         })
     {
         native.push(&appearances.set[record].name());
@@ -691,6 +695,15 @@ pub(crate) fn bind(
         .iter()
         .map(|appearance| (appearance.id.clone(), appearance.base_color))
         .collect::<HashMap<_, _>>();
+    let colored = ir
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| body.color.is_some())
+        .map(|body| body.id.clone())
+        .collect::<HashSet<_>>();
+    let mut hidden = BTreeSet::new();
+    let mut stated_records = BTreeSet::new();
     let mut whole_bodies = HashSet::new();
     let mut bindings = Vec::new();
     for (body, shown) in by_body {
@@ -702,10 +715,19 @@ pub(crate) fn bind(
         if uniform {
             whole_bodies.insert(body.clone());
         }
+        if uniform {
+            stated_records.extend(shown.iter().map(|(_, record, _)| *record));
+        }
         let stated = if uniform { 1 } else { shown.len() };
         for (path, record, appearance) in shown.into_iter().take(stated) {
             let set = &appearances.set[record];
             let path = if uniform { Vec::new() } else { path };
+            // On an instance, the binding would hide the colour of the body.
+            if !path.is_empty() && placeholders.contains(&appearance) && colored.contains(body) {
+                hidden.insert(record);
+                continue;
+            }
+            stated_records.insert(record);
             let id = cadmpeg_f3d_native::ids::occurrence_appearance_binding_id(
                 &set.stream,
                 set.entity,
@@ -725,6 +747,10 @@ pub(crate) fn bind(
                 )
             });
         }
+    }
+
+    for records in [&mut paths, &mut versions] {
+        records.retain(|record| !hidden.contains(record) || stated_records.contains(record));
     }
 
     let mut replaced = HashMap::<BodyId, AppearanceBinding>::new();

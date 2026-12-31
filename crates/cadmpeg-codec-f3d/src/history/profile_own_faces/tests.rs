@@ -3,6 +3,7 @@
 use super::{bind, Inputs};
 use crate::design::extrude_travel::TravelStart;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_histories::ScopeHistories;
 use crate::history::face_operand_history::{FaceNames, OwnNameFace};
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::new_body;
@@ -23,7 +24,7 @@ use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOpera
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 const GROUP: &str = "f3d:Design/BulkStream.dat:design-construction-operand-group#100";
 
@@ -170,9 +171,11 @@ fn bound(case: Case, mut operands: Vec<DesignFaceOperand>) -> Bound {
     extrusion.travel.start = start;
     let mut named = Vec::new();
     let note = |group: &str| -> LossNote {
-        F3dLossCode::FeatureExtrudeProfileFaceSetDisputed.note(format!(
-            "Extrude profile group {group} stays native: a cap cannot be read."
-        ))
+        F3dLossCode::FeatureExtrudeProfileFaceSetDisputed
+            .note(format!(
+                "Extrude profile group {group} stays native: a cap cannot be read."
+            ))
+            .about(group)
     };
     let mut losses = vec![note(GROUP), note("another")];
     crate::test_support::with_decode_context(|ctx| {
@@ -184,7 +187,7 @@ fn bound(case: Case, mut operands: Vec<DesignFaceOperand>) -> Bound {
                 operands: &mut operands,
                 own_names: &mut named,
                 histories: std::slice::from_ref(&history),
-                scope_histories: &HashMap::new(),
+                scope_histories: &ScopeHistories::default(),
                 contradicted: &contradicted,
                 linear_tolerance: 1e-6,
                 angular_tolerance: 1e-9,
@@ -347,6 +350,32 @@ fn a_deleted_face_with_every_name_needs_no_vertex_of_a_changed_neighbour() {
     second.candidate_faces.clear();
     two_names.recipe_references.insert(1, second);
     assert!(selected(&two_names, plane, &[100]).is_empty());
+}
+
+#[test]
+fn a_member_whose_nodes_do_not_read_takes_the_deleted_face_with_its_names() {
+    let selected = |tagged: &[i64], start: TravelStart, deleted: &[i64]| {
+        let mut topology = on_planes(tetrahedron_topology(), &[(100, 0.0), (101, 0.0)]);
+        topology.persistent_subentity_tags = tagged
+            .iter()
+            .map(|&face| face_name_tag(face, "face0", &[0]))
+            .collect();
+        let mut operand = member(110, 0);
+        operand.recipe_nodes.clear();
+        let case = Case {
+            start,
+            ..Case::deleting(topology, deleted)
+        };
+        let bound = bound(case, vec![operand]);
+        assert_eq!(is_native(&bound), bound.faces[0].is_empty());
+        bound.faces[0].clone()
+    };
+    let plane = TravelStart::ProfilePlane;
+    assert_eq!(selected(&[100], plane.clone(), &[100]), [100]);
+    assert!(selected(&[100], plane.clone(), &[101]).is_empty());
+    assert!(selected(&[100, 101], plane.clone(), &[100]).is_empty());
+    assert!(selected(&[103], plane, &[103]).is_empty(), "no plane");
+    assert!(selected(&[100], TravelStart::Offset(1.0), &[100]).is_empty());
 }
 
 #[test]

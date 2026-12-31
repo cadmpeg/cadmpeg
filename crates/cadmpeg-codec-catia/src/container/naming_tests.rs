@@ -135,3 +135,26 @@ fn zero_identifier_block_is_the_document_name() {
     );
     assert!(preamble_scan.external_references.is_empty());
 }
+
+#[test]
+fn multiple_document_identity_blocks_report_ambiguity() {
+    use crate::test_support::test_container::document_identity_segment;
+
+    let mut two = document_identity_segment("A.CATPart");
+    two.extend_from_slice(&document_identity_segment("B.CATProduct"));
+    let decoded = CatiaCodec
+        .decode(
+            &mut Cursor::new(outer_body_catpart(&two)),
+            &cadmpeg_ir::codec::DecodeOptions::default(),
+        )
+        .expect("decode");
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::CatiaLossCode::SourceDocumentNameAmbiguous.kind()),
+        "{:?}",
+        decoded.report().losses
+    );
+}

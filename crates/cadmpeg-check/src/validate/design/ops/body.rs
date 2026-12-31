@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Patterns, template instances, and body operations (§6.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 
 use super::picks::{self, Class};
-use super::{assembly, error, Site};
+use super::{assembly, error, missing_record, Site};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
@@ -29,7 +31,10 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::report::check::Finding;
 
-use super::super::names::{layout_coordinates, literal_count, stated_count, LayoutCoordinates};
+use super::super::names::{
+    check_pattern_index, layout_coordinates, literal_count, stated_count, IndexFault,
+    LayoutCoordinates,
+};
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
 
 #[derive(Clone, Copy)]
@@ -338,9 +343,10 @@ fn check_generated_members(
 ) {
     for &feature in listed {
         match index.features.get(feature) {
-            None => error(
+            None => missing_record(
                 findings,
                 site.entity,
+                feature,
                 cadmpeg_ir::rule!(
                     "design.no-feature-design",
                     "{what} {feature} is no feature of the design"
@@ -367,10 +373,13 @@ fn check_generated_members(
     else {
         return;
     };
+    let Some(start) = at.checked_add(1_usize) else {
+        return;
+    };
     let wanted: BTreeSet<&str> = listed.iter().copied().collect();
     let following: BTreeSet<&str> = keys
         .iter()
-        .skip(at + 1)
+        .skip(start)
         .take(wanted.len())
         .filter_map(|key| match key {
             MemberKey::Feature(id) => Some(*id),
@@ -410,8 +419,8 @@ pub(super) fn check_indices<'i>(
                 ),
             );
         }
-        if index.0.iter().all(|&coordinate| coordinate == 0) {
-            error(
+        check_pattern_index(expected, index, |fault| match fault {
+            IndexFault::AllZeros => error(
                 findings,
                 site.entity,
                 cadmpeg_ir::rule!(
@@ -419,13 +428,8 @@ pub(super) fn check_indices<'i>(
                     "instance index {:?} is all zeros, the seed's",
                     index.0
                 ),
-            );
-        }
-        let Some(expected) = expected else {
-            continue;
-        };
-        if !expected.counts(index) {
-            error(
+            ),
+            IndexFault::Count => error(
                 findings,
                 site.entity,
                 cadmpeg_ir::rule!(
@@ -433,11 +437,8 @@ pub(super) fn check_indices<'i>(
                     "instance index {:?} has other than one coordinate per run",
                     index.0
                 ),
-            );
-            continue;
-        }
-        if !expected.in_range(index) {
-            error(
+            ),
+            IndexFault::Range => error(
                 findings,
                 site.entity,
                 cadmpeg_ir::rule!(
@@ -445,10 +446,8 @@ pub(super) fn check_indices<'i>(
                     "instance index {:?} lies outside a run's coordinate range",
                     index.0
                 ),
-            );
-        }
-        if !expected.seed_only(index) {
-            error(
+            ),
+            IndexFault::SeedOnly => error(
                 findings,
                 site.entity,
                 cadmpeg_ir::rule!(
@@ -456,8 +455,8 @@ pub(super) fn check_indices<'i>(
                     "instance index {:?} has no zero coordinate under seed_only",
                     index.0
                 ),
-            );
-        }
+            ),
+        });
     }
 }
 
@@ -569,7 +568,9 @@ pub(super) fn check_layout(
                 }) = stage
                 {
                     if at > 0
-                        && made.is_some_and(|made| *count == 0 || made % u64::from(*count) != 0)
+                        && made.is_some_and(|made| {
+                            *count == 0 || made.checked_rem(u64::from(*count)) != Some(0)
+                        })
                     {
                         error(
                             findings,
@@ -696,7 +697,9 @@ fn instances(stage: &CompositeStage) -> Option<u64> {
         CompositeStage::Linear(LinearLayout { first, second, .. }) => {
             let first = literal_count(&first.run.spacing).map(u64::from)?;
             match second {
-                Some(second) => Some(first * literal_count(&second.run.spacing).map(u64::from)?),
+                Some(second) => {
+                    first.checked_mul(literal_count(&second.run.spacing).map(u64::from)?)
+                }
                 None => Some(first),
             }
         }
@@ -705,7 +708,7 @@ fn instances(stage: &CompositeStage) -> Option<u64> {
         }) => {
             let angular = run(&angular.spacing)?;
             match radial {
-                Some(radial) => Some(angular * literal_count(&radial.spacing).map(u64::from)?),
+                Some(radial) => angular.checked_mul(literal_count(&radial.spacing).map(u64::from)?),
                 None => Some(angular),
             }
         }
@@ -953,9 +956,10 @@ pub(super) fn check_template_instance(
             .get(parameter.parameter.as_str())
             .map(|p| p.scope.as_str());
         if scope.is_none() || (site.scope.is_some() && scope != site.scope) {
-            error(
+            missing_record(
                 findings,
                 site.entity,
+                parameter.parameter.as_str(),
                 cadmpeg_ir::rule!(
                     "design.template-parameter-no-parameter-instance-scope",
                     "template parameter {} is no parameter of the instance's scope",
@@ -1064,14 +1068,12 @@ pub(super) fn check_split(site: Site<'_, '_>, split: &Split, findings: &mut Vec<
                 SplitTool::Geometry {
                     tools: geometry, ..
                 } => {
-                    if let Some([alone]) = picks::named(geometry) {
-                        if matches!(picks::class(alone), Class::Datum | Class::Principal(_)) {
-                            error(
-                                findings,
-                                site.entity,
-                                cadmpeg_ir::rule!("design.splittool-geometry-picks-one-datum-principal", "SplitTool::Geometry picks one datum or principal entity alone, which is SplitTool::Plane"),
-                            );
-                        }
+                    if SplitTool::sole_plane(geometry).is_some() {
+                        error(
+                            findings,
+                            site.entity,
+                            cadmpeg_ir::rule!("design.splittool-geometry-picks-one-datum-principal", "SplitTool::Geometry picks one datum or principal entity alone, which is SplitTool::Plane"),
+                        );
                     }
                     picks::classes(geometry)
                 }

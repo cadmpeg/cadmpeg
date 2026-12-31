@@ -24,9 +24,9 @@ use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::export::ExportReport;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::test_support::round_trip::measured;
 use cadmpeg_measure::value::Quantity;
@@ -86,7 +86,7 @@ fn walk_world_bodies(
             .expect("finite world transform");
         let cols = wt
             .linear_columns()
-            .map(cadmpeg_ir::units::FiniteVector3::get);
+            .map(cadmpeg_ir::scalar::FiniteVector3::get);
         let det = cols[0].dot(cols[1].cross(cols[2])).abs();
         let scale = cols[0].norm();
         let vol = row

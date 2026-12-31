@@ -67,7 +67,7 @@ pub enum VariableBlendRenderMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct VariableBlendInterpolationPoint<R = f64, V = Vector3, P = Point3> {
     /// Law parameter.
     pub parameter: R,
@@ -145,7 +145,7 @@ impl From<EdgeOffsetDiscriminator> for i64 {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum VariableBlendTerminal<R = f64> {
     /// Native double token.
     Double(R),
@@ -309,7 +309,7 @@ impl<R, V, P> VariableBlendValuePayload<R, V, P> {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum VariableBlendRadii<R = f64, V = Vector3, P = Point3> {
     /// One radius law controls both support sides.
     Single {
@@ -371,7 +371,7 @@ impl<R, V, P> VariableBlendRadii<R, V, P> {
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum VariableBlendCrossSection<R = f64, V = Vector3, P = Point3> {
     /// Circular section with no additional parameters.
     Circular {},
@@ -493,7 +493,7 @@ pub enum VariableBlendSurfaceSubtype {
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct VariableBlendConstruction<R = f64, V = Vector3, P = Point3> {
     /// Native surface subtype selecting the variable-blend behavior class.
     pub subtype: VariableBlendSurfaceSubtype,

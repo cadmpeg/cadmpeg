@@ -12,7 +12,7 @@ use cadmpeg_ir::design::walk::{Visit, VisitMut, Walk, WalkMut};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId};
-use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 
 use super::chamfer_side::EdgeUses;
 use super::feature::ReadFeature;
@@ -310,7 +310,7 @@ impl<'a> Resolver<'a> {
             .or_else(numbered)?
             .into_iter()
             .map(|(shape, index)| {
-                let edge = (*self.occurrences.get(&(shape.id.as_str(), "Edge", index))?)?;
+                let edge = occurrence_id(&self.occurrences, shape.id.as_str(), "Edge", index)?;
                 uses.first_face_is_against(&shape.id, edge)
             })
             .collect()
@@ -323,9 +323,7 @@ impl<'a> Resolver<'a> {
         index: usize,
         entities: &FastMap<&str, &T>,
     ) -> Option<T> {
-        let id = (*self
-            .occurrences
-            .get(&(shape.id.as_str(), indexed_name, index))?)?;
+        let id = occurrence_id(&self.occurrences, shape.id.as_str(), indexed_name, index)?;
         entities.get(id).copied().cloned()
     }
 }
@@ -463,6 +461,13 @@ pub(crate) fn resolve_state_picks(
     if ir.design.features.is_empty() && ir.design.sketches.is_empty() {
         return Ok(());
     }
+    let stateless = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| feature.is_stateless())
+        .map(|feature| &feature.id)
+        .collect::<HashSet<_>>();
     let mut entering = HashMap::new();
     for container in &ir.design.containers {
         let Container::Ordered { members, .. } = container else {
@@ -474,7 +479,9 @@ pub(crate) fn resolve_state_picks(
                 if let Some(prev) = previous {
                     entering.insert(feature.clone(), prev.clone());
                 }
-                previous = Some(feature);
+                if !stateless.contains(feature) {
+                    previous = Some(feature);
+                }
             }
         }
     }
@@ -692,6 +699,16 @@ fn indexed(name: &str) -> Option<(&'static str, usize)> {
         .find_map(|kind| Some((kind, indexed.strip_prefix(kind)?.parse().ok()?)))
 }
 
+/// The unique topology record mapped to `(property, kind, index)`.
+fn occurrence_id<'a>(
+    occurrences: &FastMap<(&'a str, &'a str, usize), Option<&'a str>>,
+    property: &str,
+    kind: &str,
+    index: usize,
+) -> Option<&'a str> {
+    *occurrences.get(&(property, kind, index))?
+}
+
 fn native_occurrence<'a>(
     pick: &Picked,
     owners: &HashMap<FeatureId, String>,
@@ -713,7 +730,7 @@ fn native_occurrence<'a>(
         return None;
     };
     let (kind, index) = indexed(name.as_str())?;
-    let id = (*occurrences.get(&(shape.id.as_str(), kind, index))?)?;
+    let id = occurrence_id(occurrences, shape.id.as_str(), kind, index)?;
     Some((kind, id))
 }
 
@@ -726,7 +743,7 @@ struct WitnessIndex<'a> {
     faces: HashMap<&'a str, usize>,
 }
 fn edge_witness(
-    topology: &cadmpeg_ir::document::Topology,
+    topology: &cadmpeg_ir::brep::Topology,
     lookup: &WitnessIndex<'_>,
     edge_id: &str,
 ) -> Result<Option<Witness>, CodecError> {
@@ -753,7 +770,7 @@ fn edge_witness(
 }
 
 fn face_witness(
-    topology: &cadmpeg_ir::document::Topology,
+    topology: &cadmpeg_ir::brep::Topology,
     lookup: &WitnessIndex<'_>,
     face_id: &str,
 ) -> Option<Witness> {
@@ -761,4 +778,161 @@ fn face_witness(
     let surface = &topology.surfaces[*lookup.surfaces.get(face.surface.as_str())?];
     let witness = Witness::of_face(face, &surface.geometry);
     (witness != Witness::default()).then_some(witness)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, HashMap};
+
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::design::container::{Container, OrderedKind};
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::refs::Member;
+    use cadmpeg_ir::design::selection::{
+        Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection,
+    };
+    use cadmpeg_ir::CadIr;
+
+    use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml, ValueRecord};
+    use cadmpeg_brep::topology_transfer::TopologyOccurrence;
+
+    #[test]
+    fn input_anchor_after_stateless_sketch_resolves_prior_stateful_feature() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+
+        let body_id = ContainerId::mint("fcstd:design:container#Body").unwrap();
+        let pad_id = FeatureId::mint("fcstd:design:feature#Pad1").unwrap();
+        let sketch_id = FeatureId::mint("fcstd:design:feature#Sketch2").unwrap();
+        let pocket_id = FeatureId::mint("fcstd:design:feature#Pocket1").unwrap();
+        let sk_id = SketchId::mint("fcstd:design:sketch#Sketch2").unwrap();
+
+        let pick = Picked {
+            native: crate::facts::native_name("Face1"),
+            ..Picked::new(PickTarget::Native {
+                within: Some(NativeOwner::Feature(pad_id.clone())),
+            })
+        };
+        let sel = Selection::new(
+            Anchor::Input,
+            Picks::Named(Members::new(vec![pick]).unwrap()),
+        );
+
+        let mut pad = Feature::new(
+            pad_id.clone(),
+            FeatureDefinition::new(FeatureOperation::Native {
+                kind: cadmpeg_ir::codec_name!("fcstd:PartDesign::Pad"),
+                marker: None,
+                geometry: None,
+                native_options: BTreeMap::default(),
+                source_settings: BTreeMap::default(),
+            }),
+        );
+        pad.native_ref =
+            cadmpeg_ir::native::native_record_id("fcstd:native:object#Pad1".to_owned());
+
+        let mut sk_feat = Feature::new(
+            sketch_id.clone(),
+            FeatureDefinition::new(FeatureOperation::Sketch(sk_id)),
+        );
+        sk_feat.native_ref =
+            cadmpeg_ir::native::native_record_id("fcstd:native:object#Sketch2".to_owned());
+
+        let mut pocket = Feature::new(
+            pocket_id.clone(),
+            FeatureDefinition::new(FeatureOperation::Native {
+                kind: cadmpeg_ir::codec_name!("fcstd:PartDesign::Pocket"),
+                marker: None,
+                geometry: None,
+                native_options: BTreeMap::from([(
+                    cadmpeg_ir::codec_name!("fcstd:Support"),
+                    NativeOption::Selection(sel),
+                )]),
+                source_settings: BTreeMap::default(),
+            }),
+        );
+        pocket.native_ref =
+            cadmpeg_ir::native::native_record_id("fcstd:native:object#Pocket1".to_owned());
+
+        let mut ir = CadIr::empty();
+        ir.design.containers.push(Container::Ordered {
+            id: body_id,
+            name: None,
+            kind: OrderedKind::Body,
+            members: vec![
+                Member::Feature(pad_id.clone()),
+                Member::Feature(sketch_id),
+                Member::Feature(pocket_id),
+            ],
+            folders: Vec::new(),
+            rollback: None,
+            placement: None,
+        });
+        ir.design.features = vec![pad, sk_feat, pocket];
+
+        let properties = vec![PropertyRecord {
+            id: "fcstd:native:property#Pad1:Shape".to_owned(),
+            owner: "fcstd:native:object#Pad1".to_owned(),
+            name: "Shape".to_owned(),
+            type_name: "Part::PropertyPartShape".to_owned(),
+            family: PropertyFamily::Unknown,
+            status: None,
+            order: 0,
+            body: PropertyBody::Persisted {
+                values: vec![ValueRecord {
+                    tag: "Part".to_owned(),
+                    order: 0,
+                    attributes: BTreeMap::from([("file".to_owned(), "Pad1.brp".to_owned())]),
+                    text: None,
+                    raw_xml: String::new(),
+                }],
+                links: Vec::new(),
+                side_entries: Vec::new(),
+                dynamic: None,
+            },
+            xml: RetainedXml::from_text("<Property/>".to_owned(), 0).unwrap(),
+        }];
+        let occurrences = vec![TopologyOccurrence {
+            property: "fcstd:native:property#Pad1:Shape".to_owned(),
+            indexed_name: "Face",
+            source_index: 1,
+            topology_id: "fcstd:model:face#Pad1:Shape:Pad1.brp:1".to_owned(),
+        }];
+        let state_ids = HashMap::from([(
+            pad_id,
+            HashMap::from([(
+                "fcstd:model:face#Pad1:Shape:Pad1.brp:1".to_owned(),
+                "fcstd:model:face#state1:1".to_owned(),
+            )]),
+        )]);
+        super::resolve_state_picks(
+            &ctx,
+            &mut ir,
+            &properties,
+            &occurrences,
+            &state_ids,
+            &HashMap::default(),
+        )
+        .unwrap();
+        let FeatureOperation::Native { native_options, .. } =
+            &ir.design.features[2].definition.operation
+        else {
+            panic!("expected native")
+        };
+        let NativeOption::Selection(sel) =
+            &native_options[&cadmpeg_ir::codec_name!("fcstd:Support")]
+        else {
+            panic!("expected selection")
+        };
+        let Picks::Named(members) = &sel.picks else {
+            panic!("expected named picks")
+        };
+        assert!(
+            members.as_slice()[0].resolved.is_some(),
+            "Anchor::Input after stateless Sketch2 must resolve against Pad1"
+        );
+    }
 }

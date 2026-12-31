@@ -45,6 +45,7 @@ mod history;
 mod inspect;
 mod look;
 mod loss;
+mod materials;
 mod migrate;
 mod notes;
 mod package;
@@ -52,6 +53,8 @@ mod points;
 mod section;
 mod seed_replay;
 mod source;
+mod spelling;
+mod views;
 mod writer;
 
 #[doc(hidden)]
@@ -63,7 +66,8 @@ use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ContainerSummary;
 
 /// Codec for `SolidCraft` designs.
@@ -72,6 +76,8 @@ pub struct SolidcraftCodec;
 
 /// Exports a neutral model as a STEP document.
 pub type StepExporter = fn(&cadmpeg_ir::document::CadIr) -> Result<Vec<u8>, CodecError>;
+
+pub use writer::import::export_step_with;
 
 /// Encoder with an optional STEP exporter for imported geometry.
 #[derive(Default)]

@@ -2,6 +2,8 @@
 //! `Vectorworks` document header settings, name/reference tables, classes,
 //! layers, colour palette, and `TDMD` user-data record parsers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View, WorkBudget};
@@ -12,7 +14,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::loss::VwxLossCode;
 use crate::records::{kind, Record, RecordHeaderLayout, RecordTree};
 
-const INCH_IN_METRES: f64 = 0.0254;
+const INCH_IN_METRES: f64 = UnitSymbol::In.canonical().0 / UnitSymbol::M.canonical().0;
 const UNIT_MATCH_REL_TOL: f64 = 1.0e-6;
 const SECONDARY_UNIT_STRIDE: usize = 0x5c6;
 const DOC_HEADER_LEN_V146: usize = 0x858;
@@ -99,22 +101,24 @@ impl UnitSystemInfo {
     /// Maps the unit system to a canonical CADIR length symbol when the scale
     /// matches a standard unit factor.
     pub(crate) fn to_length_symbol(&self) -> Option<UnitSymbol> {
-        const CANDIDATES: &[(f64, UnitSymbol)] = &[
-            (25_400_000.0, UnitSymbol::Nm),
-            (25_400.0, UnitSymbol::Um),
-            (25.4, UnitSymbol::Mm),
-            (2.54, UnitSymbol::Cm),
-            (0.0254, UnitSymbol::M),
-            (0.000_025_4, UnitSymbol::Km),
-            (1.0, UnitSymbol::In),
-            (1.0 / 12.0, UnitSymbol::Ft),
-            (1.0 / 36.0, UnitSymbol::Yd),
-            (1.0 / 63_360.0, UnitSymbol::Mi),
+        const CANDIDATES: &[UnitSymbol] = &[
+            UnitSymbol::Nm,
+            UnitSymbol::Um,
+            UnitSymbol::Mm,
+            UnitSymbol::Cm,
+            UnitSymbol::M,
+            UnitSymbol::Km,
+            UnitSymbol::In,
+            UnitSymbol::Ft,
+            UnitSymbol::Yd,
+            UnitSymbol::Mi,
         ];
         if !self.units_per_inch.is_finite() || self.units_per_inch <= 0.0 {
             return None;
         }
-        for &(upi, sym) in CANDIDATES {
+        let inch_mm = UnitSymbol::In.canonical().0;
+        for &sym in CANDIDATES {
+            let upi = inch_mm / sym.canonical().0;
             if (self.units_per_inch - upi).abs() <= upi * UNIT_MATCH_REL_TOL {
                 return Some(sym);
             }
@@ -360,7 +364,10 @@ fn decode_pascal_str(bytes: &[u8], offset: usize, room: usize) -> (String, bool)
         return (String::new(), false);
     };
     let text_len = usize::from(raw_len).min(max_len);
-    let Some(text_slice) = slice.get(1..1 + text_len) else {
+    let Some(text_end) = text_len.checked_add(1) else {
+        return (String::new(), false);
+    };
+    let Some(text_slice) = slice.get(1..text_end) else {
         return (String::new(), false);
     };
     if text_slice.is_ascii() {
@@ -735,13 +742,14 @@ impl<'a> Tdmd<'a> {
         let entry_off = dir_index.checked_mul(TDMD_DIR_ENTRY_LEN)?;
         let number = View::u16_le_at(self.body, entry_off)?;
         let dir_bytes = self.field_count.checked_mul(TDMD_DIR_ENTRY_LEN)?;
-        let start = index_from_u32(View::u32_le_at(self.body, entry_off + 2)?);
+        let start = index_from_u32(View::u32_le_at(self.body, entry_off.checked_add(2)?)?);
         if start < dir_bytes {
             return None;
         }
-        let end = if dir_index + 1 < self.field_count {
-            let next_off = (dir_index + 1).checked_mul(TDMD_DIR_ENTRY_LEN)?;
-            index_from_u32(View::u32_le_at(self.body, next_off + 2)?)
+        let next_dir = dir_index.checked_add(1)?;
+        let end = if next_dir < self.field_count {
+            let next_off = next_dir.checked_mul(TDMD_DIR_ENTRY_LEN)?;
+            index_from_u32(View::u32_le_at(self.body, next_off.checked_add(2)?)?)
         } else {
             self.body.len()
         };
@@ -1045,7 +1053,7 @@ fn parse_name_list(
             retain_name_entry(ctx, len)?;
             let text = cadmpeg_core::decode::utf16le_lossy_text(text_bytes, len / 2, false)?;
             if text.len() > len {
-                ctx.retain_bytes(u64_from_index(text.len() - len), "vwx.name-entry")?;
+                ctx.retain_bytes(u64_from_index(text.len().abs_diff(len)), "vwx.name-entry")?;
             }
             tables.names.names.insert(ref_num, text);
         }
@@ -1110,7 +1118,7 @@ fn parse_name_list(
             retain_name_entry(ctx, len)?;
             let text = cadmpeg_core::decode::utf16le_lossy_text(text_bytes, len / 2, false)?;
             if text.len() > len {
-                ctx.retain_bytes(u64_from_index(text.len() - len), "vwx.name-entry")?;
+                ctx.retain_bytes(u64_from_index(text.len().abs_diff(len)), "vwx.name-entry")?;
             }
             tables.names.names.insert(ref_num, text);
         }
@@ -1139,7 +1147,10 @@ fn parse_ref_table(
         153 | 162 | 176 => REF_ENTRY_LEN_V153,
         _ => REF_ENTRY_LEN,
     };
-    let available_slots = cursor.remaining() / entry_len;
+    let available_slots = cursor
+        .remaining()
+        .checked_div(entry_len)
+        .ok_or_else(|| CodecError::Malformed("reference entry length is zero".into()))?;
     let expected_slots = if format_version < 200 {
         index_from_u32(declared_count).checked_add(1)
     } else {

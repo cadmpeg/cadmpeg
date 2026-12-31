@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scale Body operands in the part frame.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::extents::{slot, FeatureSlots};
 use crate::feature_list::{project_part_functions, Listed};
@@ -22,15 +23,15 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::NonZeroReal;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use std::collections::BTreeMap;
 
 fn origin(bytes: &[u8]) -> Option<FinitePoint3> {
-    let at = scale_vertex_proxy::POINT;
+    let at: usize = scale_vertex_proxy::POINT;
     FinitePoint3::new(Point3::new(
         View::f64_le_at(bytes, at)? * MM_PER_M,
-        View::f64_le_at(bytes, at + 8)? * MM_PER_M,
-        View::f64_le_at(bytes, at + 16)? * MM_PER_M,
+        View::f64_le_at(bytes, at.checked_add(8)?)? * MM_PER_M,
+        View::f64_le_at(bytes, at.checked_add(16)?)? * MM_PER_M,
     ))
 }
 

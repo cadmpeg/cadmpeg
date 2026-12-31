@@ -183,7 +183,7 @@ fn arena_identity_types_enforce_the_entity_identity_grammar() {
         crate::design::ids::SpreadsheetId,
         "fcstd:design:spreadsheet#Sheet"
     );
-    check!(crate::drawings::DrawingId, "fcstd:drawing:page#Page");
+    check!(crate::ids::DrawingId, "fcstd:drawing:page#Page");
 }
 
 #[test]

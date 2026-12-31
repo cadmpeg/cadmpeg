@@ -13,6 +13,8 @@ const MINUS_TWO_QUAD: [u8; 16] = [
 
 const CLASS_MARKER: &[u8] = &[0xff, 0xff, 0x01, 0x00];
 
+use crate::word::is_class_token;
+
 const NAME_MARKER: &[u8] = &[0x04, 0x80, 0xff, 0xfe, 0xff];
 
 /// The place of the flag byte in [`SCALAR_HEADER`].
@@ -52,10 +54,6 @@ const SKETCH_ANGLE_TOLERANCE: f64 = 1.0e-9;
 pub(crate) const SPATIAL_VERTEX_PREFIX: &[u8] = &[
     0xff, 0xfe, 0xff, 0x06, b'V', 0x00, b'e', 0x00, b'r', 0x00, b't', 0x00, b'e', 0x00, b'x', 0x00,
 ];
-
-fn is_class_token(token: u16) -> bool {
-    token & 0x8000 != 0 && token != u16::MAX
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DeclaredEnd(usize);
@@ -122,6 +120,8 @@ mod lane_objects;
 
 pub(crate) mod lofts;
 
+pub(crate) mod macro_meshes;
+
 pub(crate) mod markers;
 
 mod measure;
@@ -187,6 +187,7 @@ pub(crate) mod walked_patterns;
 
 pub(crate) mod suppression;
 
+pub(crate) mod spatial_rows;
 pub(crate) mod sweeps;
 
 mod grid;

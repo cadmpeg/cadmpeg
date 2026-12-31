@@ -165,14 +165,12 @@ fn kind(key: &ValueKey) -> (u8, &'static str) {
 
 fn write_tsv(groups: &[Accum]) -> Result<()> {
     let mut out = io::BufWriter::new(io::stdout().lock());
-    writeln!(out, "value\tkind\tcount")?;
+    super::write_tsv_row(&mut out, ["value", "kind", "count"])?;
     for group in groups {
-        writeln!(
-            out,
-            "{}\t{}\t{}",
-            super::cell(&group.display),
-            kind(&group.key).1,
-            group.count
+        let count = group.count.to_string();
+        super::write_tsv_row(
+            &mut out,
+            [group.display.as_str(), kind(&group.key).1, count.as_str()],
         )?;
     }
     out.flush().context("writing group rows")?;

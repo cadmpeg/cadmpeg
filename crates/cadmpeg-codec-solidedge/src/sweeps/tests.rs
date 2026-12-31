@@ -8,7 +8,7 @@ use cadmpeg_ir::design::options::{BodyForm, Boolean};
 use cadmpeg_ir::design::selection::PickTarget;
 
 use crate::feature_list::feature_id;
-use crate::sketches::sketch_id;
+use crate::feature_list::sketch_id;
 use crate::test_support::decode;
 use crate::test_support::picked_sketch;
 use crate::test_support::square;
@@ -356,5 +356,60 @@ fn malformed_sweep_feature_marks_unstated_members() {
     assert_eq!(
         refused.ir().design.features[0].unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+}
+
+#[test]
+fn unreadable_guide_keeps_sweep_and_marks_unstated() {
+    use crate::test_support::{
+        feature_with_groups, part_body, profile_group, Object, SKETCH_CLASSES,
+    };
+    let mut body = part_body("JMMultiSweepProtrusionFunction");
+    let mut extra = Vec::new();
+    let mut classes = SKETCH_CLASSES.to_vec();
+    let proxy_form = u16::try_from(classes.len()).unwrap();
+    classes.push("CLSID_JMTopologyProxy");
+    let double_form = u16::try_from(classes.len()).unwrap();
+    classes.push("Double Value Object");
+    body.resize(body.len() + 60, 0);
+    body.extend_from_slice(&0x8000_0010_u32.to_le_bytes());
+    body.extend_from_slice(&2_u32.to_le_bytes());
+    body.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
+    body.extend_from_slice(&101_u32.to_le_bytes());
+    body.extend_from_slice(&[0xab; 16]);
+    body.extend_from_slice(&310_u32.to_le_bytes());
+    body.extend_from_slice(&[0xab; 16]);
+    extra.extend(profile_group(100, &PATH_FRAME, 1, 105, &path()));
+    extra.push(Object {
+        id: 310,
+        form: proxy_form,
+        flags: 0,
+        body: edge_seq_proxy(b"SEGetSmoothEdgeSeq\0", false),
+    });
+    body.extend_from_slice(&0x8000_0010_u32.to_le_bytes());
+    body.extend_from_slice(&1_u32.to_le_bytes());
+    body.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
+    body.extend_from_slice(&201_u32.to_le_bytes());
+    body.extend_from_slice(&[0xab; 16]);
+    extra.extend(profile_group(200, &SECTION_FRAME, 1, 205, &square()));
+    let end = body.len();
+    body.resize(end + 632, 0);
+    for (index, offset) in [600, 628].into_iter().enumerate() {
+        let id = 4000 + u32::try_from(index).unwrap();
+        body[end + offset..end + offset + 4].copy_from_slice(&id.to_le_bytes());
+        extra.push(Object {
+            id,
+            form: double_form,
+            flags: 0,
+            body: 1.0_f64.to_le_bytes().to_vec(),
+        });
+    }
+    let result = decode(feature_with_groups(body, extra, &classes));
+    let sweep = sweep_of(&result);
+    assert!(sweep.guides.is_empty());
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert_eq!(
+        marks(&result),
+        [Some(cadmpeg_ir::topology::Unstated::Members)]
     );
 }

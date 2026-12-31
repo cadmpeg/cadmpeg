@@ -50,6 +50,7 @@ pub(crate) struct Sources<'a> {
     pub(crate) surface: &'a str,
     pub(crate) depth: usize,
     pub(crate) body: Option<&'a str>,
+    pub(crate) tau: f64,
 }
 
 impl Sources<'_> {
@@ -110,17 +111,18 @@ pub(crate) struct Carrier<'ir> {
 }
 
 fn leaf_kind(geometry: &SolvedSurfaceGeometry) -> (SurfaceKind, &'static str) {
-    match geometry {
-        SolvedSurfaceGeometry::Plane(_) => (SurfaceKind::Plane, "plane"),
-        SolvedSurfaceGeometry::Cylinder(_) => (SurfaceKind::Cylinder, "cylinder"),
-        SolvedSurfaceGeometry::Cone(_) => (SurfaceKind::Cone, "cone"),
-        SolvedSurfaceGeometry::Sphere(_) => (SurfaceKind::Sphere, "sphere"),
-        SolvedSurfaceGeometry::Torus(_) => (SurfaceKind::Torus, "torus"),
-        SolvedSurfaceGeometry::Nurbs(_) => (SurfaceKind::Nurbs, "nurbs"),
-        SolvedSurfaceGeometry::Polygonal(_) => (SurfaceKind::Polygonal, "polygonal"),
-        SolvedSurfaceGeometry::Transformed(_) => (SurfaceKind::Unknown, "transformed"),
-        SolvedSurfaceGeometry::Unknown { .. } => (SurfaceKind::Unknown, "unknown"),
-    }
+    let kind = match geometry {
+        SolvedSurfaceGeometry::Plane(_) => SurfaceKind::Plane,
+        SolvedSurfaceGeometry::Cylinder(_) => SurfaceKind::Cylinder,
+        SolvedSurfaceGeometry::Cone(_) => SurfaceKind::Cone,
+        SolvedSurfaceGeometry::Sphere(_) => SurfaceKind::Sphere,
+        SolvedSurfaceGeometry::Torus(_) => SurfaceKind::Torus,
+        SolvedSurfaceGeometry::Nurbs(_) => SurfaceKind::Nurbs,
+        SolvedSurfaceGeometry::Polygonal(_) => SurfaceKind::Polygonal,
+        SolvedSurfaceGeometry::Transformed(_) => return (SurfaceKind::Unknown, "transformed"),
+        SolvedSurfaceGeometry::Unknown { .. } => SurfaceKind::Unknown,
+    };
+    (kind, kind.as_str())
 }
 
 impl<'ir> Carrier<'ir> {
@@ -624,10 +626,10 @@ impl Parameters<'_> {
             (SolvedSurfaceGeometry::Torus(torus), Some(Chart::Torus(chart))) => {
                 let major = torus.major_radius().get();
                 let minor = torus.minor_radius().get();
-                let form = if minor.abs() < major {
-                    TorusForm::Ring
-                } else if minor.abs() == major {
+                let form = if chart.is_horn_within(self.sources.tau) {
                     TorusForm::Horn
+                } else if minor.abs() < major {
+                    TorusForm::Ring
                 } else {
                     TorusForm::Spindle
                 };

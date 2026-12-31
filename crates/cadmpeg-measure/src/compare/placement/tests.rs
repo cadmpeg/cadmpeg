@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::products::{
-    ExternalDocument, InstanceBodies, NestedOverride, Occurrence, ProductDefinition,
-    ProductDefinitionKind, Storage,
+    InstanceBodies, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::compare::instances::world_instances;
 use crate::compare::PlacementClass;

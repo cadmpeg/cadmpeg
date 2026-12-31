@@ -114,10 +114,10 @@ pub(super) fn read(
     let foot = Point3::from(axis.origin);
     let out = Vector3::from(topology::sub(start, axis.origin));
     let along = Vector3::from(z).scale(out.dot(Vector3::from(z)));
-    let across = <[f64; 3]>::from(out - along);
+    let across = [out.x - along.x, out.y - along.y, out.z - along.z];
     Ok(Helix {
         frame: SketchFrame {
-            origin: (foot + along).into(),
+            origin: [foot.x + along.x, foot.y + along.y, foot.z + along.z],
             normal: z,
             u_axis: topology::unit(across)?,
         },
@@ -171,12 +171,14 @@ fn on_face(
 }
 
 fn reference(axis: [f64; 3]) -> Reading<[f64; 3]> {
-    let axis = cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(axis))
+    let axis = cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(axis))
         .ok_or("a vector has zero length")?;
-    Ok((*cadmpeg_ir::units::reference::ReferenceRule::ONSHAPE_HELIX
-        .direction(axis)
-        .as_raw())
-    .into())
+    Ok(
+        (*cadmpeg_ir::scalar::reference::ReferenceRule::ONSHAPE_HELIX
+            .direction(axis)
+            .as_raw())
+        .into(),
+    )
 }
 
 impl Helix {

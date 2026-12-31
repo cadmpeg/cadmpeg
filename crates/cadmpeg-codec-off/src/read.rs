@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! OFF, ASCII.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 

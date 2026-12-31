@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stanford PLY, ASCII and binary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::{assemble_f32_le, assemble_f64_le, assemble_u16_le, assemble_u32_le};
 use cadmpeg_core::convert::{truncate_f64_to_u32, truncate_f64_to_usize};
 use cadmpeg_core::CodecError;
@@ -113,8 +115,9 @@ fn header(bytes: &[u8]) -> Result<(Encoding, Vec<Element>, &[u8]), CodecError> {
             .position(|byte| *byte == b'\n')
             .or_else(|| rest.iter().position(|byte| *byte == b'\r'))
             .ok_or_else(|| malformed("the PLY header does not end"))?;
-        let line = String::from_utf8_lossy(&rest[..end]).into_owned();
-        rest = &rest[end + 1..];
+        let (line, after) = rest.split_at(end);
+        let line = String::from_utf8_lossy(line).into_owned();
+        rest = after.get(1..).unwrap_or_default();
         let words: Vec<&str> = line.split_ascii_whitespace().collect();
         match words.as_slice() {
             ["format", name, ..] => {

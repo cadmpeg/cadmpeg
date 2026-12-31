@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STL, binary and ASCII.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::{assemble_f32_le, assemble_u32_le};
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::CodecError;
@@ -15,8 +17,7 @@ const FACET_BYTES: usize = 50;
 const PROBED_FACETS: usize = 16;
 
 fn float(bytes: &[u8], at: usize) -> Option<f64> {
-    let bytes: [u8; 4] = bytes.get(at..at + 4)?.try_into().ok()?;
-    Some(f64::from(assemble_f32_le(bytes)))
+    Some(f64::from(assemble_f32_le(*bytes.get(at..)?.first_chunk()?)))
 }
 
 fn facet_count(bytes: &[u8]) -> Option<usize> {
@@ -40,8 +41,8 @@ fn facets_plausible(bytes: &[u8], count: usize) -> bool {
             .take(count.min(PROBED_FACETS))
             .all(|facet| {
                 let mut square = 0.0;
-                for at in 0..12 {
-                    let Some(value) = float(facet, at * 4).filter(|value| value.is_finite()) else {
+                for (at, lane) in facet.chunks_exact(4).take(12).enumerate() {
+                    let Some(value) = float(lane, 0).filter(|value| value.is_finite()) else {
                         return false;
                     };
                     if at < 3 {
@@ -93,7 +94,8 @@ fn read_binary(bytes: &[u8]) -> Result<ReadFile, CodecError> {
     for facet in facets.chunks_exact(FACET_BYTES).take(count) {
         let mut corners = [0_u32; 3];
         for (slot, start) in corners.iter_mut().zip([12, 24, 36]) {
-            let [x, y, z] = [0, 4, 8].map(|step| float(facet, start + step).unwrap_or(f64::NAN));
+            let lane = facet.get(start..).unwrap_or_default();
+            let [x, y, z] = [0, 4, 8].map(|step| float(lane, step).unwrap_or(f64::NAN));
             *slot = mesh.push_vertex(Point3::new(x, y, z))?;
         }
         mesh.triangles.push(corners);

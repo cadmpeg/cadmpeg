@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! B-rep records of the `UsdGeom` intrinsic primitives (spec §11.5), in
 //! scene units, so that a primitive becomes a B-rep body through the same
-//! import as a `BrepArray` prim.
+//! import as a B-rep prim.
 //!
 //! A solid of revolution comes from a profile in `(ρ, z)` that runs from the
 //! axis at the bottom to the axis at the top: each segment is a face, each
 //! profile point off the axis a circle edge, and each face that is not a disc
 //! has a seam at `θ = 0`.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
@@ -82,20 +84,23 @@ impl Records {
     }
 
     fn vertex(&mut self, position: [f64; 3]) -> usize {
+        let id = self.brep.vertices.len();
         self.brep.vertices.push(position);
-        self.brep.vertices.len() - 1
+        id
     }
 
     fn edge(&mut self, vertices: [usize; 2], curve: AnalyticCurve, range: [f64; 2]) -> usize {
+        let curve_id = self.brep.analytic_curves.len();
         self.brep.analytic_curves.push(curve);
+        let edge_id = self.brep.edges.len();
         self.brep.edges.push(EdgeRecord {
             vertices,
-            curve: Some((Catalog::Analytic, self.brep.analytic_curves.len() - 1)),
+            curve: Some((Catalog::Analytic, curve_id)),
             range,
             same_sense: true,
             tolerance: None,
         });
-        self.brep.edges.len() - 1
+        edge_id
     }
 
     fn line(&mut self, from: usize, to: usize) -> usize {
@@ -113,33 +118,38 @@ impl Records {
     }
 
     fn face(&mut self, loops: &[Vec<(usize, bool)>], surface: AnalyticSurface) -> usize {
+        let surface_id = self.brep.analytic_surfaces.len();
         self.brep.analytic_surfaces.push(surface);
         let mut indices = Vec::new();
         for uses in loops {
             let mut oriented = Vec::new();
             for (edge, orientation) in uses {
+                let oriented_id = self.brep.oriented_edges.len();
                 self.brep.oriented_edges.push(OrientedEdgeRecord {
                     edge: *edge,
                     orientation: *orientation,
                     pcurve: None,
                 });
-                oriented.push(self.brep.oriented_edges.len() - 1);
+                oriented.push(oriented_id);
             }
+            let loop_id = self.brep.loops.len();
             self.brep.loops.push(LoopRecord {
                 oriented_edges: oriented,
                 vertex: None,
                 poles: Vec::new(),
             });
-            indices.push(self.brep.loops.len() - 1);
+            indices.push(loop_id);
         }
         let id = self.brep.faces.len();
         self.brep.faces.push(FaceRecord {
             loops: indices,
-            surface: (Catalog::Analytic, self.brep.analytic_surfaces.len() - 1),
+            surface: (Catalog::Analytic, surface_id),
             same_sense: true,
             id: self.next_face,
         });
-        self.next_face += 1;
+        if let Some(next) = self.next_face.checked_add(1) {
+            self.next_face = next;
+        }
         id
     }
 
@@ -199,7 +209,10 @@ pub(crate) fn revolved(points: &[[f64; 2]], segments: &[Segment], axis: Axis) ->
         }
     }
     for (index, segment) in segments.iter().enumerate() {
-        let (a, b) = (index, index + 1);
+        let Some(b) = index.checked_add(1) else {
+            break;
+        };
+        let a = index;
         let ([rho_a, z_a], [rho_b, z_b]) = (points[a], points[b]);
         if z_a == z_b {
             let normal = if rho_b > rho_a { [0.0, 0.0, -1.0] } else { Z };
@@ -319,7 +332,11 @@ fn polyhedron(points: &[[f64; 3]], faces: &[(Vec<usize>, [f64; 3])], closed: boo
     for (corners, normal) in faces {
         let mut uses = Vec::new();
         for (index, corner) in corners.iter().enumerate() {
-            let next = corners[(index + 1) % corners.len()];
+            let Some(next_idx) = index.checked_add(1) else {
+                break;
+            };
+            let next_pos = next_idx.checked_rem(corners.len()).unwrap_or(0);
+            let next = corners[next_pos];
             let key = ((*corner).min(next), (*corner).max(next));
             let edge = *edges
                 .entry(key)

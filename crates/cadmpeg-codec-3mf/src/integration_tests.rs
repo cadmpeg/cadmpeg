@@ -30,7 +30,7 @@ fn a_written_file_keeps_each_mesh() {
         let points: Vec<Point3> = tessellation
             .vertices()
             .into_iter()
-            .map(cadmpeg_ir::units::FinitePoint3::get)
+            .map(cadmpeg_ir::scalar::FinitePoint3::get)
             .collect();
         assert_eq!(points, mesh.positions);
         assert_eq!(tessellation.triangles(), mesh.triangles);

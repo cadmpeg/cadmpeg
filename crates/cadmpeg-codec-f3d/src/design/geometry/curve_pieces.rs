@@ -2,12 +2,14 @@
 //! The pieces into which points divide a sketch curve. A stored piece number
 //! counts them along the curve.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{point_distance, sketch_geometry_parameter_range, sketch_geometry_speed_bound, Point2};
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
-use cadmpeg_ir::math::planar::line_projection_parameter;
-use cadmpeg_ir::math::planar::segment::{directed_angle_parameter, point_chord_distance};
+use cadmpeg_ir::numeric::planar::line_projection_parameter;
+use cadmpeg_ir::numeric::planar::segment::{directed_angle_parameter, point_chord_distance};
 use cadmpeg_ir::scalar::PositiveLength;
 
 use std::f64::consts::TAU;
@@ -16,6 +18,8 @@ pub(super) struct CurvePieces {
     pub(super) ranges: Vec<[f64; 2]>,
     pub(super) parameter_tolerance: f64,
     pub(super) periodic: bool,
+    /// Whether the curve is a spline whose first and last point are one point.
+    closed_spline: bool,
 }
 
 impl CurvePieces {
@@ -27,6 +31,7 @@ impl CurvePieces {
                 ranges: circle_pieces(&angles, parameter_tolerance),
                 parameter_tolerance,
                 periodic: true,
+                closed_spline: false,
             });
         }
         let range = sketch_geometry_parameter_range(&entity.geometry)?;
@@ -36,12 +41,48 @@ impl CurvePieces {
             ranges: windows(&parameters),
             parameter_tolerance: tolerance / speed.max(tolerance),
             periodic: false,
+            closed_spline: is_closed_spline(&entity.geometry, tolerance),
         })
     }
 
     pub(super) fn numbered(&self, ordinal: u32, count: u32) -> Option<[f64; 2]> {
         numbered(&self.ranges, ordinal, count)
     }
+
+    /// As [`Self::numbered`], for a closed spline that `count` nodes away from
+    /// its ends divide. The first of its `count` pieces runs through the ends
+    /// of its parameter range, and `ranges` has the two parts of this piece. A
+    /// ring along this piece lists the parts as two entries. When two nodes
+    /// divide the spline, the entries have the ordinals one and two, and the
+    /// second is the part before the end of the range when `runs` holds for it.
+    pub(super) fn numbered_through_ends(
+        &self,
+        ordinal: u32,
+        count: u32,
+        runs: impl FnOnce([f64; 2]) -> bool,
+    ) -> Option<[f64; 2]> {
+        let with_both_parts = count.checked_add(1)?;
+        if !self.closed_spline || count < 2 || ordinal > count {
+            return None;
+        }
+        if (ordinal, count) == (2, 2) {
+            let part = numbered(&self.ranges, with_both_parts, with_both_parts)?;
+            if runs(part) {
+                return Some(part);
+            }
+        }
+        numbered(&self.ranges, ordinal, with_both_parts)
+    }
+}
+
+fn is_closed_spline(geometry: &SketchGeometry, tolerance: f64) -> bool {
+    let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = geometry else {
+        return false;
+    };
+    PlanarSpans::build(curve).is_some_and(|spans| {
+        let [start, end] = spans.domain().map(|parameter| spans.point_at(parameter));
+        point_distance(start, end) <= tolerance
+    })
 }
 
 pub(super) fn numbered(pieces: &[[f64; 2]], ordinal: u32, count: u32) -> Option<[f64; 2]> {
@@ -94,11 +135,7 @@ fn node_angles<'a>(
 ) -> Vec<f64> {
     let mut angles = nodes
         .into_iter()
-        .map(|point| {
-            (point.v - center.v)
-                .atan2(point.u - center.u)
-                .rem_euclid(TAU)
-        })
+        .map(|point| f64::rem_euclid((point.v - center.v).atan2(point.u - center.u), TAU))
         .collect::<Vec<_>>();
     angles.sort_by(f64::total_cmp);
     angles.dedup_by(|next, kept| *next - *kept <= tolerance);

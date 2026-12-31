@@ -9,16 +9,16 @@
 //! moved by the solved frame. Onshape mates move along and about the
 //! connector's z axis.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind, JointOffset};
-use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
+use cadmpeg_ir::design::scope::OccurrenceDesign;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
@@ -100,49 +100,31 @@ pub(in crate::reader) fn project(
     if features.is_empty() && grounded.is_empty() {
         return Ok(());
     }
-    ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(features.len()) + 2,
-        "Onshape assembly design",
-    )?;
+    let charge = cadmpeg_core::decode::u64_from_index(features.len())
+        .checked_add(2)
+        .ok_or_else(|| CodecError::malformed("assembly entity charge overflows"))?;
+    ctx.charge_entities(charge, "Onshape assembly design")?;
     let container = super::super::id("container", "Assembly");
     let container_id: cadmpeg_ir::design::ids::ContainerId = container
         .clone()
         .try_into()
         .map_err(|_| CodecError::malformed("the assembly container id is not an id"))?;
-    let roots = if features.is_empty() {
-        Vec::new()
-    } else {
-        ir.design.containers.push(Container::Ordered {
-            name: None,
-            id: container_id.clone(),
-            kind: cadmpeg_ir::design::container::OrderedKind::Timeline,
-            members: features
-                .iter()
-                .map(|feature| Member::Feature(feature.id.clone()))
-                .collect(),
-            folders: Vec::new(),
-            rollback: None,
-            placement: None,
-        });
-        vec![container_id]
-    };
     if ir.spanned_definitions(root).len() > 1 {
         for feature in &mut features {
             feature.component.get_or_insert_with(|| root.clone());
         }
     }
+    if !features.is_empty() {
+        ir.add_scope_timeline(root, container_id, features, Vec::new(), None);
+    }
     let occurrences = grounded
         .iter()
         .map(|occurrence| (occurrence.clone(), OccurrenceDesign::grounded()))
         .collect();
-    let mut scope = DesignScope {
-        roots,
-        occurrences,
-        ..DesignScope::new(root.clone())
-    };
+    let mut scope = ir.scope_entry(root).clone();
+    scope.occurrences = occurrences;
     scope.unproduced = ir.unproduced_bodies(&scope);
-    ir.design.features.extend(features);
-    ir.design.scopes.push(scope);
+    *ir.scope_entry(root) = scope;
     Ok(())
 }
 

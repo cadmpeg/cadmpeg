@@ -164,7 +164,9 @@ fn equation_scan() -> (crate::container::ContainerScan<'static>, usize) {
 fn native_equation_row_uses_definition_source_base() {
     let (scan, row_start) = equation_scan();
     crate::decode::with_service_context(|ctx| {
-        let records = crate::decode::records::sketch_records(ctx, &scan).expect("records");
+        let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+        let records =
+            crate::decode::records::sketch_records(ctx, &scan, &mut carriers).expect("records");
         let record = json::to_value(&records[0]).expect("native record");
         assert_eq!(record["equations"].as_array().expect("equations").len(), 1);
         assert_eq!(record["equations"][0]["offset"], 1000 + row_start);
@@ -225,10 +227,10 @@ fn retained_circle_scan() -> crate::container::ContainerScan<'static> {
     definition.saved_section = None;
     definition.segments = Some(crate::feature::definitions::FeatureSegmentTable {
         declared_count: 1,
-        has_elided_prototype: false,
         entity_ref: None,
         rows: std::iter::once(crate::feature::segment_rows::SegmentRow::Circle(
             crate::feature::definitions::FeatureCircleSegment {
+                construction: false,
                 center_id: 0,
                 radius_ref: 0,
                 external_id: 11,
@@ -303,7 +305,7 @@ fn assert_retained_circle_is_the_profile(scan: &crate::container::ContainerScan<
         .iter()
         .find(|curve| curve.stored.id.as_str().ends_with(":11"))
         .expect("circle 11");
-    assert!(!circle.stored.construction);
+    assert_eq!(circle.stored.construction, Some(false));
     assert!(section
         .profiles
         .iter()
@@ -350,7 +352,6 @@ fn a_saved_retained_table_circle_is_the_profile() {
     let definition = &mut scan.features.definitions[0];
     definition.order_table = Some(crate::feature::definitions::FeatureOrderTable {
         declared_count: 1,
-        has_prototype: false,
         entity_ref: None,
         rows: vec![crate::feature::definitions::FeatureOrderRow {
             external_id: 11,
@@ -374,3 +375,171 @@ fn a_saved_retained_table_circle_is_the_profile() {
     });
     assert_retained_circle_is_the_profile(&scan);
 }
+
+#[test]
+fn dropped_duplicate_relation_constraint_emits_a_loss_note() {
+    let mut scan = empty_section_scan();
+    let definition = &mut scan.features.definitions[0];
+    definition.saved_section = None;
+    let relation = |offset| crate::feature::definitions::FeatureRelation {
+        relation_id: 1,
+        used: 1,
+        operands: Vec::new(),
+        operand_vectors: None,
+        sign: 1,
+        dimension_id: None,
+        relation_type: 1,
+        body: Vec::new(),
+        offset,
+    };
+    definition.relations = Some(crate::feature::definitions::FeatureRelationTable {
+        declared_count: 2,
+        entity_ref: None,
+        rows: vec![relation(10), relation(20)],
+        rows_end: Some(30),
+        skamps: None,
+        triples: None,
+        offset: 0,
+    });
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        super::transfer_sketches(
+            ctx,
+            &scan,
+            &mut cadmpeg_ir::document::CadIr::empty(),
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut losses,
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("transfer the sketches");
+    assert!(
+        !losses.is_empty(),
+        "expected a loss note when duplicate relation constraints are dropped"
+    );
+}
+
+/// The curves of a repeated section whose unnamed `segtab` has `first_row` as
+/// its only row. The section has the points 0 `(0, 2)`, 1 `(2, 0)`, and 2
+/// `(0, 0)`, and the radius 0 has the value 2.
+fn first_unnamed_row_curves(first_row: &[u8]) -> Vec<crate::decode::section::SectionEntity> {
+    let mut payload = b"\xe3S2D0007\0\xf8\x01\xf7\x4d\xfb\xe2\xf7\x4e".to_vec();
+    payload.extend_from_slice(first_row);
+    payload.extend_from_slice(b"\xf1\xf7\x1b\xe3\xe2\x00\xf6\xf2\xf7\x4d\xe2");
+    let (_, mut repeated) =
+        crate::feature::definitions::definitions_and_positional_replays(&payload)
+            .expect("one repeated section");
+    assert_eq!(repeated.len(), 1);
+
+    let mut scan = empty_section_scan();
+    let definition = &mut scan.features.definitions[0];
+    definition.saved_section = None;
+    definition.segments = repeated.remove(0).segments;
+    let rows = [
+        (1, 0, 0.0),
+        (2, 0, 2.0),
+        (1, 1, 2.0),
+        (2, 1, 0.0),
+        (1, 2, 0.0),
+        (2, 2, 0.0),
+        (3, 0, 2.0),
+    ]
+    .map(|(variable_type, key, value)| {
+        crate::test_support::variable_row(variable_type, key, Some(value))
+    });
+    definition.variables = Some(crate::feature::definitions::FeatureVariableTable {
+        declared_count: 7,
+        entity_ref: None,
+        rows: rows.into(),
+        rows_end: 0,
+        offset: 0,
+    });
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    crate::decode::with_service_context(|ctx| {
+        super::transfer_sketches(
+            ctx,
+            &scan,
+            &mut cadmpeg_ir::document::CadIr::empty(),
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut Vec::new(),
+            &mut carriers,
+        )
+    })
+    .expect("transfer the sketches");
+    let [section] = carriers.sections() else {
+        panic!("one section expected");
+    };
+    section
+        .curves
+        .iter()
+        .map(|curve| curve.stored.clone())
+        .collect()
+}
+
+#[test]
+fn the_first_unnamed_arc_row_is_a_sketch_arc() {
+    let curves =
+        first_unnamed_row_curves(b"\xc0\x80\x03\xf6\x00\xe4\x00\x01\x02\x00\xf6\x00\xf6\x0b\xe2");
+    let [arc] = curves.as_slice() else {
+        panic!("one curve expected");
+    };
+    assert!(arc.id.as_str().ends_with(":11"));
+    let crate::decode::section::SectionGeometry::Arc {
+        center,
+        radius,
+        start_angle,
+        end_angle,
+    } = &arc.geometry
+    else {
+        panic!("arc expected");
+    };
+    assert_eq!([center.u, center.v], [0.0, 0.0]);
+    assert!((radius.get() - 2.0).abs() < 1.0e-12);
+    // Counterclockwise from the first point (0, 2) to the second (2, 0).
+    assert!((start_angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    assert!((end_angle.get() - std::f64::consts::TAU).abs() < 1.0e-12);
+}
+
+#[test]
+fn a_first_unnamed_arc_row_with_another_orientation_has_no_arc_geometry() {
+    let curves =
+        first_unnamed_row_curves(b"\xc0\x80\x03\xf6\x00\xe4\x00\x01\x02\x01\xf6\x00\xf6\x0b\xe2");
+    let [arc] = curves.as_slice() else {
+        panic!("one curve expected");
+    };
+    assert!(matches!(
+        arc.geometry,
+        crate::decode::section::SectionGeometry::Native { .. }
+    ));
+}
+
+#[test]
+fn the_first_unnamed_circle_row_is_a_sketch_circle() {
+    let curves =
+        first_unnamed_row_curves(b"\xc0\x80\x0a\x00\xe5\xf6\xe4\x02\x00\x00\x00\xf6\x0b\xe2");
+    let [circle] = curves.as_slice() else {
+        panic!("one curve expected");
+    };
+    assert!(circle.id.as_str().ends_with(":11"));
+    let crate::decode::section::SectionGeometry::Circle { center, radius } = &circle.geometry
+    else {
+        panic!("circle expected");
+    };
+    assert_eq!([center.u, center.v], [0.0, 0.0]);
+    assert!((radius.get() - 2.0).abs() < 1.0e-12);
+}
+
+#[test]
+fn a_first_unnamed_circle_row_without_its_radius_has_no_circle_geometry() {
+    let curves =
+        first_unnamed_row_curves(b"\xc0\x80\x0a\x00\xe5\xf6\xe4\x02\x00\x00\x05\xf6\x0b\xe2");
+    let [circle] = curves.as_slice() else {
+        panic!("one curve expected");
+    };
+    assert!(matches!(
+        circle.geometry,
+        crate::decode::section::SectionGeometry::Native { .. }
+    ));
+}
+
+mod construction;

@@ -10,8 +10,8 @@
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::{Face, Sense};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::super::names::class;
 use super::Reader;
@@ -35,14 +35,19 @@ pub(super) fn narrows(
 fn side_faces<'a>(reader: &Reader<'a>) -> Option<Vec<Option<&'a Face>>> {
     let context = reader.context;
     let source = reader.record.source_value()?;
-    let faces = context.names.identities().iter().filter(|identity| {
-        matches!(
-            identity.values[..],
-            [class::FROM_SKETCH_ENTITY | class::FROM_SKETCH_ENTITY_3INT, producer, ..]
-                if producer == source
-        )
-    });
-    let faces = faces.map(|identity| context.faces.iter().find(|row| row.id == identity.target));
+    let faces = context
+        .identities_of_producer(source)
+        .iter()
+        .filter(|identity| {
+            matches!(
+                identity.values[..],
+                [
+                    class::FROM_SKETCH_ENTITY | class::FROM_SKETCH_ENTITY_3INT,
+                    ..
+                ]
+            )
+        })
+        .map(|identity| context.face(&identity.target));
     Some(faces.collect())
 }
 

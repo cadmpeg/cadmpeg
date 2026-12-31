@@ -12,7 +12,7 @@ use crate::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, Surface
 use crate::ids::{ProceduralSurfaceId, SurfaceId};
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
-use crate::units::FiniteVector3;
+use crate::scalar::FiniteVector3;
 use crate::CadIr;
 
 fn rational_bicubic() -> NurbsSurface {

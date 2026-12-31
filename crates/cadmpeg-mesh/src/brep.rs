@@ -69,6 +69,8 @@
 //! one model need distinct scopes. Entities are appended to the arenas in
 //! creation order; the caller runs [`CadIr::finalize`] afterwards.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) use shape::perpendicular;
 
 use cadmpeg_core::CodecError;
@@ -181,6 +183,8 @@ pub enum MeshBrepError {
         /// The point.
         index: usize,
     },
+    /// The placement of the body is not finite.
+    NonFinitePlacement,
     /// A coordinate exceeds the limit.
     CoordinateTooLarge,
     /// An entity is not valid.
@@ -208,6 +212,7 @@ impl std::fmt::Display for MeshBrepError {
             Self::NonFinitePosition { index } => {
                 write!(f, "point {index} has a non-finite coordinate")
             }
+            Self::NonFinitePlacement => f.write_str("the placement of the body is not finite"),
             Self::CoordinateTooLarge => f.write_str("coordinate too large to weld"),
             Self::Model(message) => write!(f, "invalid B-rep entity: {message}"),
             Self::Internal(message) => write!(f, "internal mesh B-rep error: {message}"),
@@ -221,9 +226,10 @@ impl MeshBrepError {
     /// Whether the source or the conversion is the cause.
     pub const fn cause(&self) -> Cause {
         match self {
-            Self::AllDegenerate | Self::IndexOutOfRange { .. } | Self::NonFinitePosition { .. } => {
-                Cause::Unreadable
-            }
+            Self::AllDegenerate
+            | Self::IndexOutOfRange { .. }
+            | Self::NonFinitePosition { .. }
+            | Self::NonFinitePlacement => Cause::Unreadable,
             Self::Empty
             | Self::Collapsed
             | Self::TooLarge
@@ -328,6 +334,8 @@ pub struct MeshBrepSummary {
     pub signed_volume_mm3: f64,
     /// Whether the second weld distance was used.
     pub fine_weld: bool,
+    /// Components whose nesting was not found within the limit of the work.
+    pub nesting_budget_exhausted: usize,
     /// The group of each face, in the order of the faces.
     pub face_groups: Vec<u32>,
 }
@@ -440,9 +448,11 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
     let welded = weld::weld(input.positions, input.triangles, tolerance)?;
     let welded_points = {
         let referenced = welded.map.iter().filter(|&&m| m != geom::NONE).count();
-        referenced - welded.positions.len()
+        referenced
+            .checked_sub(welded.positions.len())
+            .ok_or(MeshBrepError::Internal("welded point count underflow"))?
     };
-    let mut mesh = mesh::Mesh::build(welded, input.triangles, input.groups)?;
+    let mut mesh = mesh::Mesh::build(welded, input.triangles, input.groups, tolerance)?;
     if mesh.tris.is_empty() {
         return Err(
             if input
@@ -457,8 +467,8 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
         );
     }
     let mut adjacency = adjacency::build(&mesh.tris)?;
-    let mut t_junction_splits = 0;
-    let mut crack_merged_points = 0;
+    let mut t_junction_splits = 0_usize;
+    let mut crack_merged_points = 0_usize;
     if adjacency.open_edges > 0 {
         let t_tolerance = T_JUNCTION_TOLERANCE_MM.max(tolerance);
         let mut tris = std::mem::take(&mut mesh.tris);
@@ -470,7 +480,9 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
             t_tolerance,
             &mut adjacency,
         )?;
-        t_junction_splits += first_splits;
+        t_junction_splits = t_junction_splits
+            .checked_add(first_splits)
+            .ok_or(MeshBrepError::Internal("t-junction split count overflow"))?;
         let mut changed = first_splits > 0;
         if adjacency.open_edges > 0 {
             let crack_tolerance = CRACK_TOLERANCE_MM.max(tolerance);
@@ -481,7 +493,14 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
                 crack_tolerance,
                 &adjacency.open_he,
             )? {
-                mesh.dropped += tris.len() - merged.tris.len();
+                let dropped = tris
+                    .len()
+                    .checked_sub(merged.tris.len())
+                    .ok_or(MeshBrepError::Internal("crack merge grew triangle count"))?;
+                mesh.dropped = mesh
+                    .dropped
+                    .checked_add(dropped)
+                    .ok_or(MeshBrepError::Internal("dropped triangle count overflow"))?;
                 tris = merged.tris;
                 groups = merged.groups;
                 adjacency = adjacency::build(&tris)?;
@@ -492,7 +511,9 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
                     t_tolerance,
                     &mut adjacency,
                 )?;
-                t_junction_splits += second_splits;
+                t_junction_splits = t_junction_splits
+                    .checked_add(second_splits)
+                    .ok_or(MeshBrepError::Internal("t-junction split count overflow"))?;
                 crack_merged_points = merged.splits;
                 changed = true;
             }
@@ -501,6 +522,9 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
             let group_slice = (!groups.is_empty()).then_some(groups.as_slice());
             if mesh.replace_triangles(&tris, group_slice)? {
                 adjacency = adjacency::build(&mesh.tris)?;
+            }
+            if mesh.tris.is_empty() {
+                return Err(MeshBrepError::Collapsed);
             }
         } else {
             mesh.tris = tris;
@@ -575,6 +599,7 @@ fn finish_mesh(
     } = prepared;
     let mut before = nesting::components(&mesh, &adjacency.twin)?;
     before.nest(&mesh)?;
+    let nesting_budget_exhausted = before.budget_exhausted;
     let mut reversed_components = 0;
     let mut deduped_double_sided = 0;
     let mut old_of_new = None;
@@ -665,7 +690,7 @@ fn finish_mesh(
         *component_of_region.slot_mut(to_usize(region)?)? = *current.component_of.slot(t)?;
     }
     let mut flat = run_set.flat_closed_shells(&component_of_region, current.components.len())?;
-    let mut curved_faces = 0;
+    let mut curved_faces = 0_usize;
     for ((region, rings), &component) in regions
         .list
         .iter()
@@ -673,7 +698,7 @@ fn finish_mesh(
         .zip(&component_of_region)
     {
         if region.shape.is_some() && !rings.is_empty() {
-            curved_faces += 1;
+            curved_faces = curved_faces.saturating_add(1);
             *flat.slot_mut(to_usize(component)?)? = false;
         }
     }
@@ -736,6 +761,7 @@ fn finish_mesh(
         closed,
         signed_volume_mm3: mesh.signed_volume,
         fine_weld: false,
+        nesting_budget_exhausted,
         face_groups: emitted.face_groups,
     })
 }

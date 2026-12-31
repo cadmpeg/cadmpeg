@@ -21,7 +21,7 @@ fn surface_curve_fixture() -> (
 ) {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::{FinitePoint2, NonzeroPoint2};
+    use cadmpeg_ir::scalar::{FinitePoint2, NonzeroPoint2};
 
     let pcurve_id = cadmpeg_ir::ids::PcurveId::mint("xt:s0:pcurve#544").expect("a pcurve id");
     let mut ir = cadmpeg_ir::CadIr::empty();
@@ -654,7 +654,7 @@ fn the_charts_that_something_reads_are_searched_first() {
         chart: super::PointChart::new(
             (0..points)
                 .map(|x| Point3::new(f64::from(x), 0.0, 0.0))
-                .map(|point| cadmpeg_ir::units::FinitePoint3::new(point).expect("a point"))
+                .map(|point| cadmpeg_ir::scalar::FinitePoint3::new(point).expect("a point"))
                 .collect(),
             0.0,
             1.0,
@@ -753,8 +753,8 @@ fn torus_parameter_frame_reversed_separates_support_uv_validation_memo_key() {
     use cadmpeg_ir::ids::SurfaceId;
     use cadmpeg_ir::index::ModelIndex;
     use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, OrthonormalFrame3};
     use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
-    use cadmpeg_ir::units::{FinitePoint3, FiniteVector, OrthonormalFrame3};
 
     use super::super::carrier::geometry_work::GeometryWorkBudget;
     use super::super::carrier::intersection::{IntersectionCurve, SupportUvLane};
@@ -806,6 +806,7 @@ fn torus_parameter_frame_reversed_separates_support_uv_validation_memo_key() {
         terminator_extended: [false, false],
         limit_absent: false,
         rows_after_chart: false,
+        base_scale_assumed: false,
     };
     let build_ir = |reversed: bool| {
         let mut ir = CadIr::empty();
@@ -863,5 +864,639 @@ fn torus_parameter_frame_reversed_separates_support_uv_validation_memo_key() {
     assert!(
         validate(&neg_index)[0].is_none(),
         "reversed-frame torus rejects serialized UV lane"
+    );
+}
+
+#[test]
+fn store_intersection_support_uv_defers_publication_until_commit_fork() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, WorkBudget};
+    use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::SurfaceId;
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::scalar::FiniteVector;
+    use cadmpeg_ir::SourceMeta;
+
+    struct TestHooks {
+        solves: ReplaySolves,
+        admitted: u64,
+    }
+
+    impl XtHostHooks for TestHooks {
+        fn source_meta(
+            &mut self,
+            _parsed: &super::super::graph::ParsedStreams<'_>,
+        ) -> Result<SourceMeta, cadmpeg_core::CodecError> {
+            Err(cadmpeg_core::CodecError::malformed(
+                "the test hooks have no source metadata",
+            ))
+        }
+
+        fn admitted_entities(&mut self) -> (&mut u64, &'static str) {
+            (&mut self.admitted, "test entities")
+        }
+
+        fn extract_native(
+            &mut self,
+            _ctx: &DecodeContext<'_>,
+            _parsed: &mut super::super::graph::ParsedStreams<'_>,
+        ) -> Result<(), cadmpeg_core::CodecError> {
+            Ok(())
+        }
+
+        fn apply_body_selection(
+            &mut self,
+            _ir: &mut CadIr,
+        ) -> Result<(), cadmpeg_core::CodecError> {
+            Ok(())
+        }
+
+        fn attach_native(
+            &mut self,
+            _ctx: &DecodeContext<'_>,
+            _ir: &mut CadIr,
+            _annotations: &mut AnnotationBuilder,
+            _unknowns: &mut Vec<cadmpeg_ir::native::unknown::UnknownRecord>,
+        ) -> Result<(), cadmpeg_core::CodecError> {
+            Ok(())
+        }
+
+        fn retain_stream_data(
+            &mut self,
+            _ctx: &DecodeContext<'_>,
+            _stream_index: usize,
+            _stream: &XtStream<'_>,
+            _unknown: &mut cadmpeg_ir::native::unknown::UnknownRecord,
+        ) -> Result<(), cadmpeg_core::CodecError> {
+            Ok(())
+        }
+
+        fn fit_workers(
+            &self,
+            requested: usize,
+        ) -> Option<cadmpeg_core::parallelism::WorkerLease<'_>> {
+            Some(self.solves.fit_workers(requested))
+        }
+
+        fn replay_solves(&self) -> Option<&ReplaySolves> {
+            Some(&self.solves)
+        }
+    }
+
+    use super::super::carrier::geometry_work::GeometryWorkBudget;
+    use super::super::carrier::intersection::{CurveScan, IntersectionCurve, SupportUvLane};
+    use super::super::carrier::support_uv::{
+        validate_serialized_support_uv_with_index, SerializedSupportUvFit,
+    };
+    use super::super::emitted::replay_solves::ReplaySolves;
+    use super::super::graph::StreamView;
+    use super::super::identity::{
+        ParasolidAnnotationProfile, ParasolidIdentityProfile, XtIdScope, XtProfiles,
+    };
+    use super::super::issue::GeometryWorkLimits;
+    use super::super::layout_profile::ParasolidFixedLayout;
+    use super::super::policy::ParasolidProjectionPolicy;
+    use super::super::topology::{CompositeCurve, Graph};
+    use super::super::{XtKind, XtOrigin, XtStream};
+    use super::{
+        scan_intersections, support_uv_validation_memo_key, BlendBoundaries, CompletionLedger,
+        DecodeBudgets, DecodeState, PendingParts, StreamCarriers, StreamPass, XtCarrierCensus,
+        XtHost, XtHostHooks, XtProjectionHost,
+    };
+    use crate::xmt::NonNullXmt;
+
+    let plane_chart = |xmt: u32, y_offset: f64| -> (CompositeCurve, IntersectionCurve) {
+        let points = vec![
+            Point3::new(0.0, y_offset, 0.0),
+            Point3::new(1.0, y_offset, 0.0),
+            Point3::new(2.0, y_offset, 0.0),
+        ];
+        let samples = ChartSamples::from_test_values(points, vec![0.0, 1.0, 2.0]).unwrap();
+        let lane = SupportUvLane::from_checked(
+            vec![
+                FiniteVector::new([0.0, y_offset]).unwrap(),
+                FiniteVector::new([1.0, y_offset]).unwrap(),
+                FiniteVector::new([2.0, y_offset]).unwrap(),
+            ],
+            3,
+        )
+        .unwrap();
+        let composite = CompositeCurve {
+            xmt,
+            header_references: [None; 5],
+            sense: false,
+            references: [None; 6],
+            pos: 0,
+            end: 0,
+        };
+        let curve = IntersectionCurve {
+            references: [None; 6],
+            xmt,
+            primary_support: NonNullXmt::try_from(2).unwrap(),
+            secondary_support: None,
+            pos: 0,
+            samples,
+            point_chart: None,
+            fit_tolerance: Some(FitTolerance::try_new(1.0e-3).unwrap()),
+            support_uv: [Some(lane), None],
+            ext_support_uv: [None, None],
+            terminator_extended: [false, false],
+            limit_absent: false,
+            rows_after_chart: false,
+            base_scale_assumed: false,
+        };
+        (composite, curve)
+    };
+
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+
+    let mut ir = CadIr::empty();
+    let plane_id = SurfaceId::mint("test:suv_batch:plane#2").unwrap();
+    let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 20.0, 20.0], false);
+    let corner = |x, y| Point3::new(x, y, 0.0);
+    let nurbs = NurbsSurface::new(
+        axis(),
+        axis(),
+        NurbsPoleGrid::Polynomial {
+            rows: vec![
+                vec![corner(0.0, 0.0), corner(0.0, 20.0)],
+                vec![corner(20.0, 0.0), corner(20.0, 20.0)],
+            ],
+        },
+        false,
+    )
+    .unwrap();
+    ir.geometry.surfaces.push(Surface::new(
+        plane_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+    ));
+    let surfaces_by_xmt = BTreeMap::from([(2_u32, plane_id)]);
+
+    let mut composites = Vec::new();
+    let mut curves = Vec::new();
+    for i in 0..18_u32 {
+        let (comp, curve) = plane_chart(100 + i, f64::from(i));
+        composites.push(comp);
+        curves.push(curve);
+    }
+
+    let single_work = {
+        let index = ModelIndex::new_model_only(&ir);
+        let budget = GeometryWorkBudget::from_context(&ctx, 10_000);
+        let points = curves[0].samples.points();
+        let _ = validate_serialized_support_uv_with_index(
+            &index,
+            &SerializedSupportUvFit {
+                surfaces_by_xmt: &surfaces_by_xmt,
+                supports: [Some(curves[0].primary_support), None],
+                points: &points,
+                fit_tolerance: 1.0e-3,
+                lanes: &curves[0].support_uv,
+            },
+            &budget,
+        )
+        .unwrap();
+        budget.consumed()
+    };
+    assert!(single_work > 0);
+    // Enough for exactly 2 constructions; forks 2..17 succeed inside eval_one
+    // and then fail commit_fork / charge_by.
+    let tight_total = 2 * single_work + single_work / 2;
+
+    let solves = ReplaySolves::default();
+    let mut hooks = TestHooks {
+        solves: solves.clone(),
+        admitted: 0,
+    };
+    let identity = ParasolidIdentityProfile::new("test");
+    let annotation = ParasolidAnnotationProfile;
+    let profiles = XtProfiles::new(&identity, &annotation);
+    let projection = ParasolidProjectionPolicy::new(profiles);
+    let container_stream = StreamHandle::new(cadmpeg_ir::stream_name!("test:container"));
+    let layout = ParasolidFixedLayout;
+    let host = XtHost {
+        profiles,
+        stream_base: 0,
+        container_stream: container_stream.clone(),
+        codec_format: cadmpeg_ir::design::names::CodecId::new("test").unwrap(),
+        part_codec: "test",
+        profile: &layout,
+        hooks: &mut hooks,
+    };
+    let projection_host = XtProjectionHost {
+        profiles,
+        projection: &projection,
+        container_stream,
+        chart_edge_tolerance: false,
+        ring_partners: super::RingPartners::Optional,
+        unpaired_fin_link: super::super::topology::UnpairedFinLink::Refused,
+        dummy_fin_end: super::super::topology::DummyFinEnd::Unread,
+        derive_intersection_lanes: true,
+        stored_ownership: false,
+        chain_cut_loops: crate::xt::project::ChainCutLoops::Drop,
+    };
+    let stream = XtStream {
+        bytes: &[],
+        origin: XtOrigin {
+            carrier: crate::Carrier::new("test:xt".to_owned()),
+            offset: 0,
+            compressed: false,
+        },
+        kind: XtKind::Partition,
+        schema: None,
+        mesh_file: None,
+    };
+    let view = StreamView {
+        source: &[],
+        primary: None,
+        graph: std::rc::Rc::new(Graph::default()),
+        offset_surfaces: Vec::new(),
+        blend_surfaces: Vec::new(),
+        swept_surfaces: Vec::new(),
+        spun_surfaces: Vec::new(),
+        trimmed_curves: Vec::new(),
+        surface_curves: Vec::new(),
+        intersections: CurveScan {
+            source_constructions: composites.clone(),
+            curves: curves.clone(),
+            constructions: composites,
+            rejected: crate::xt::carrier::intersection::RejectionCounts::default(),
+            uncharted: Vec::new(),
+            duplicates: Vec::new(),
+            unread: Vec::new(),
+        },
+    };
+    let pass = StreamPass {
+        host: &host,
+        projection: &projection,
+        projection_host: &projection_host,
+        container_scope: &XtIdScope::new("test", "c").unwrap(),
+        si: 0,
+        ordinal: 0,
+        scope: XtIdScope::new("test", "s0").unwrap(),
+        stream: &stream,
+        view: &view,
+        source_stream: StreamHandle::new(cadmpeg_ir::stream_name!("test:xt")),
+    };
+    let carriers = StreamCarriers {
+        surfaces_by_xmt: surfaces_by_xmt.clone(),
+        ..StreamCarriers::default()
+    };
+    let mut state = DecodeState {
+        ir: ir.clone(),
+        annotations: AnnotationBuilder::new(),
+        unknowns: Vec::new(),
+        stream_unknowns: Vec::new(),
+        counts: XtCarrierCensus::default(),
+        native_facts: Vec::new(),
+        projection_issues: Vec::new(),
+        given_up: Vec::new(),
+        parts: PendingParts::new("test"),
+        stored_resolutions: BTreeMap::new(),
+        stream_tolerances: BTreeMap::new(),
+        derived_bodies: Vec::new(),
+        completion_streams: Vec::new(),
+        model_endpoint_witnesses: BTreeMap::new(),
+        support_uv_lane_geometry_exhausted: false,
+        chart_edges: BTreeMap::new(),
+        bounded_trims: Vec::new(),
+        completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders::default(),
+        blend_boundaries: BlendBoundaries::default(),
+        record_provenance: false,
+    };
+    let budgets = DecodeBudgets {
+        transfer_limit: 0,
+        support_uv_limit: 0,
+        geometry_limits: GeometryWorkLimits::default(),
+        exact_transfer_budget: WorkBudget::new(0),
+        transfer_budget: WorkBudget::new(0),
+        support_uv_validation_budget: WorkBudget::new(0),
+        support_budget: WorkBudget::new(0),
+        coupled_support_budget: WorkBudget::new(0),
+        adaptive_geometry_budget: GeometryWorkBudget::from_context(&ctx, 0),
+        point_chart_geometry_budget: GeometryWorkBudget::from_context(&ctx, 0),
+        completion_geometry_budget: GeometryWorkBudget::from_context(&ctx, 0),
+        attachment_geometry_budget: GeometryWorkBudget::from_context(&ctx, 0),
+        fin_pcurve_check_budget: GeometryWorkBudget::from_context(&ctx, 0),
+        support_uv_geometry_budget: GeometryWorkBudget::from_context(&ctx, 0),
+        coupled_support_uv_geometry_budget: GeometryWorkBudget::from_context(&ctx, 0),
+        serialized_support_uv_geometry_budget: GeometryWorkBudget::from_context(&ctx, tight_total),
+        completion_ledger: CompletionLedger::default(),
+    };
+
+    let _ = scan_intersections(&mut state, &pass, &carriers, &budgets).unwrap();
+    assert!(
+        budgets.serialized_support_uv_geometry_budget.remaining() < single_work,
+        "tight budget must reject later forks and fall through to serial retry"
+    );
+
+    let index = ModelIndex::new_model_only(&ir);
+    let published: Vec<usize> = curves
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, curve)| {
+            let key = support_uv_validation_memo_key(
+                &index,
+                &surfaces_by_xmt,
+                curve,
+                1.0e-3,
+                ir.tolerances.linear.get(),
+            )?;
+            solves
+                .lookup_intersection_support_uv(&ctx, &key, |_| true)
+                .map(|_| idx)
+        })
+        .collect();
+    assert!(
+        published.iter().all(|&idx| idx < 2),
+        "only committed constructions (0, 1) may be published; got {published:?}"
+    );
+    assert!(
+        published.contains(&0) && published.contains(&1),
+        "committed constructions (0, 1) should be published; got {published:?}"
+    );
+}
+
+#[test]
+fn unresolved_intersection_unknown_id_uses_stream_ordinal() {
+    use super::super::carrier::intersection::CurveScan;
+    use super::super::graph::StreamView;
+    use super::super::identity::{
+        ParasolidAnnotationProfile, ParasolidIdentityProfile, XtIdScope, XtIdentityKind, XtProfiles,
+    };
+    use super::super::layout_profile::ParasolidFixedLayout;
+    use super::super::policy::ParasolidProjectionPolicy;
+    use super::super::topology::{CompositeCurve, Graph};
+    use super::super::{XtKind, XtOrigin, XtStream};
+    use super::{
+        emit_intersections, BlendBoundaries, DecodeState, PendingParts, StreamCarriers,
+        StreamIntersections, StreamPass, XtCarrierCensus, XtHost, XtHostHooks, XtProjectionHost,
+    };
+    use cadmpeg_core::decode::DecodeContext;
+    use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::SourceMeta;
+
+    struct NoopHooks {
+        admitted: u64,
+    }
+    impl XtHostHooks for NoopHooks {
+        fn source_meta(
+            &mut self,
+            _parsed: &super::super::graph::ParsedStreams<'_>,
+        ) -> Result<SourceMeta, cadmpeg_core::CodecError> {
+            Err(cadmpeg_core::CodecError::malformed("no source metadata"))
+        }
+
+        fn admitted_entities(&mut self) -> (&mut u64, &'static str) {
+            (&mut self.admitted, "test entities")
+        }
+
+        fn extract_native(
+            &mut self,
+            _ctx: &DecodeContext<'_>,
+            _parsed: &mut super::super::graph::ParsedStreams<'_>,
+        ) -> Result<(), cadmpeg_core::CodecError> {
+            Ok(())
+        }
+
+        fn apply_body_selection(
+            &mut self,
+            _ir: &mut CadIr,
+        ) -> Result<(), cadmpeg_core::CodecError> {
+            Ok(())
+        }
+
+        fn attach_native(
+            &mut self,
+            _ctx: &DecodeContext<'_>,
+            _ir: &mut CadIr,
+            _annotations: &mut AnnotationBuilder,
+            _unknowns: &mut Vec<cadmpeg_ir::native::unknown::UnknownRecord>,
+        ) -> Result<(), cadmpeg_core::CodecError> {
+            Ok(())
+        }
+
+        fn retain_stream_data(
+            &mut self,
+            _ctx: &DecodeContext<'_>,
+            _stream_index: usize,
+            _stream: &XtStream<'_>,
+            _unknown: &mut cadmpeg_ir::native::unknown::UnknownRecord,
+        ) -> Result<(), cadmpeg_core::CodecError> {
+            Ok(())
+        }
+    }
+
+    let mut hooks = NoopHooks { admitted: 0 };
+    let identity = ParasolidIdentityProfile::new("test");
+    let annotation = ParasolidAnnotationProfile;
+    let profiles = XtProfiles::new(&identity, &annotation);
+    let projection = ParasolidProjectionPolicy::new(profiles);
+    let container_scope = XtIdScope::new("test", "c").unwrap();
+    let container_stream = StreamHandle::new(cadmpeg_ir::stream_name!("test:container"));
+    let layout = ParasolidFixedLayout;
+    let host = XtHost {
+        profiles,
+        stream_base: 5,
+        container_stream: container_stream.clone(),
+        codec_format: cadmpeg_ir::design::names::CodecId::new("test").unwrap(),
+        part_codec: "test",
+        profile: &layout,
+        hooks: &mut hooks,
+    };
+    let projection_host = XtProjectionHost {
+        profiles,
+        projection: &projection,
+        container_stream,
+        chart_edge_tolerance: false,
+        ring_partners: super::RingPartners::Optional,
+        unpaired_fin_link: super::super::topology::UnpairedFinLink::Refused,
+        dummy_fin_end: super::super::topology::DummyFinEnd::Unread,
+        derive_intersection_lanes: true,
+        stored_ownership: false,
+        chain_cut_loops: crate::xt::project::ChainCutLoops::Drop,
+    };
+    let stream = XtStream {
+        bytes: &[],
+        origin: XtOrigin {
+            carrier: crate::Carrier::new("test:xt".to_owned()),
+            offset: 0,
+            compressed: false,
+        },
+        kind: XtKind::Partition,
+        schema: None,
+        mesh_file: None,
+    };
+    let view = StreamView {
+        source: &[],
+        primary: None,
+        graph: std::rc::Rc::new(Graph::default()),
+        offset_surfaces: Vec::new(),
+        blend_surfaces: Vec::new(),
+        swept_surfaces: Vec::new(),
+        spun_surfaces: Vec::new(),
+        trimmed_curves: Vec::new(),
+        surface_curves: Vec::new(),
+        intersections: CurveScan::default(),
+    };
+    let pass = StreamPass {
+        host: &host,
+        projection: &projection,
+        projection_host: &projection_host,
+        container_scope: &container_scope,
+        si: 0,
+        ordinal: 5,
+        scope: XtIdScope::new("test", "s5").unwrap(),
+        stream: &stream,
+        view: &view,
+        source_stream: StreamHandle::new(cadmpeg_ir::stream_name!("test:xt")),
+    };
+    let mut state = DecodeState {
+        ir: CadIr::empty(),
+        annotations: AnnotationBuilder::new(),
+        unknowns: Vec::new(),
+        stream_unknowns: Vec::new(),
+        counts: XtCarrierCensus::default(),
+        native_facts: Vec::new(),
+        projection_issues: Vec::new(),
+        given_up: Vec::new(),
+        parts: PendingParts::new("test"),
+        stored_resolutions: BTreeMap::new(),
+        stream_tolerances: BTreeMap::new(),
+        derived_bodies: Vec::new(),
+        completion_streams: Vec::new(),
+        model_endpoint_witnesses: BTreeMap::new(),
+        support_uv_lane_geometry_exhausted: false,
+        chart_edges: BTreeMap::new(),
+        bounded_trims: Vec::new(),
+        completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders::default(),
+        blend_boundaries: BlendBoundaries::default(),
+        record_provenance: false,
+    };
+    let mut carriers = StreamCarriers::default();
+    let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::default();
+    let intersections = StreamIntersections {
+        constructions: vec![CompositeCurve {
+            xmt: 42,
+            header_references: [None; 5],
+            sense: true,
+            references: [None; 6],
+            pos: 0,
+            end: 0,
+        }],
+        charted: BTreeMap::new(),
+        uncharted: BTreeMap::new(),
+        support_uv: BTreeMap::new(),
+    };
+    emit_intersections(
+        &mut state,
+        &pass,
+        &mut carriers,
+        &mut procedural_admission,
+        intersections,
+    )
+    .unwrap();
+    let expected: cadmpeg_ir::ids::UnknownId = container_scope
+        .id_from_display_kind(profiles.identity.kind(XtIdentityKind::RetainedStream), 5)
+        .unwrap();
+    let actual = state
+        .ir
+        .geometry
+        .curves
+        .iter()
+        .find_map(|curve| match curve.geometry.solved() {
+            Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Unknown { record }) => record.clone(),
+            _ => None,
+        })
+        .expect("emitted unresolved intersection curve unknown record");
+    assert_eq!(actual, expected);
+    let procedural_actual = state
+        .ir
+        .geometry
+        .procedural_curves
+        .iter()
+        .find_map(|curve| match curve.definition() {
+            ProceduralCurveDefinition::Unknown { record, .. } => record.clone(),
+            _ => None,
+        })
+        .expect("emitted procedural intersection unknown record");
+    assert_eq!(procedural_actual, expected);
+}
+
+#[test]
+fn swept_surface_zero_or_null_scale_is_unset_while_nonzero_scale_is_checked() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::math::Vector3;
+
+    assert!(!super::swept_scale_is_stated(None));
+    assert!(!super::swept_scale_is_stated(Some(0.0)));
+    assert!(!super::swept_scale_is_stated(Some(-0.0)));
+    assert!(super::swept_scale_is_stated(Some(1.0e-3)));
+    assert!(super::swept_scale_is_stated(Some(-1.0e-3)));
+
+    let curve_id = CurveId::mint("test:xt:curve#1").expect("valid curve id");
+    let section = SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        )
+        .expect("circle"),
+    );
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.geometry
+        .curves
+        .push(Curve::new(curve_id.clone(), CurveGeometry::Solved(section)));
+    let mut curves_by_xmt = BTreeMap::new();
+    curves_by_xmt.insert(10, curve_id);
+    let dir = cadmpeg_ir::scalar::SumSquaresUnitVector3::new(Vector3::new(0.0, 0.0, 1.0))
+        .expect("direction");
+    let swept = [
+        crate::xt::topology::SweptSurface {
+            xmt: 20,
+            section: 10,
+            direction: dir,
+            scale: Some(0.0),
+            pos: 0,
+        },
+        crate::xt::topology::SweptSurface {
+            xmt: 21,
+            section: 10,
+            direction: dir,
+            scale: Some(0.01),
+            pos: 100,
+        },
+        crate::xt::topology::SweptSurface {
+            xmt: 22,
+            section: 10,
+            direction: dir,
+            scale: Some(0.02),
+            pos: 200,
+        },
+    ];
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let ctx = cadmpeg_core::decode::DecodeContext::new(
+        &arena,
+        &policy,
+        cadmpeg_core::decode::DecodeDepth::Design,
+    );
+    let matched = super::section_radius_scales(&ctx, &ir, &swept, &curves_by_xmt)
+        .expect("scale check completes");
+    assert!(
+        matched.contains(&21),
+        "matching circle radius must be accepted"
+    );
+    assert!(!matched.contains(&20), "zero scale is skipped");
+    assert!(
+        !matched.contains(&22),
+        "mismatched nonzero scale is rejected"
     );
 }

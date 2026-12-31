@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Part Studio history and assembly projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::archive;
-use cadmpeg_core::serde_erase::json;
 mod assembly;
 mod derived;
 mod design;
@@ -124,66 +125,28 @@ fn loss(report: &mut Report, subject: &str, reason: &str, has_step: bool, code: 
     );
 }
 
-struct OccurrenceCounts<'a> {
-    counts: std::collections::HashMap<&'a [u8], usize>,
-    longest: usize,
-    token: Vec<u8>,
-    skipped: bool,
-}
-
-impl std::io::Write for OccurrenceCounts<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        for chunk in bytes.split_inclusive(|byte| *byte == b'"') {
-            let part = chunk.strip_suffix(b"\"");
-            let fragment = part.unwrap_or(chunk);
-            if fragment.len() > self.longest - self.token.len() {
-                self.skipped = true;
-            }
-            if !self.skipped {
-                self.token.extend_from_slice(fragment);
-            }
-            if part.is_some() {
-                if !self.skipped {
-                    if let Some(count) = self.counts.get_mut(self.token.as_slice()) {
-                        *count += 1;
-                    }
-                }
-                self.token.clear();
-                self.skipped = false;
-            }
-        }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 pub(super) fn part_studio_bodies(model: &mut Model) {
-    use cadmpeg_ir::products::owner;
+    use cadmpeg_ir::products::first_listing;
     let rows = &model.ir.model;
     if rows.occurrences.len() < 2 {
         return;
     }
+    let owners: std::collections::HashMap<_, _> =
+        first_listing(&rows.product_definitions, |definition| {
+            &definition.occurrences
+        });
     let owner = rows
         .occurrences
         .first()
-        .and_then(|o| owner(&rows.product_definitions, &o.id));
+        .and_then(|o| owners.get(&o.id).copied());
     if owner.is_some_and(|root| !root.is_root() || root.occurrences.len() != rows.occurrences.len())
     {
         return;
     }
     let owner_id = owner.map(|root| root.id.clone());
     let mut placed = std::collections::BTreeSet::new();
-    let mut owners = std::collections::HashMap::new();
-    for definition in &rows.product_definitions {
-        for id in &definition.occurrences {
-            owners.entry(id).or_insert(&definition.id);
-        }
-    }
     for occurrence in &rows.occurrences {
-        if owners.get(&occurrence.id).copied() != owner_id.as_ref()
+        if owners.get(&occurrence.id).map(|held| &held.id) != owner_id.as_ref()
             || occurrence.transform != Some(cadmpeg_ir::transform::Transform::identity())
             || occurrence.suppressed == Some(true)
             || occurrence.visible == Some(false)
@@ -212,26 +175,46 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
     {
         return;
     }
-    let counts: std::collections::HashMap<_, _> = rows
-        .occurrences
-        .iter()
-        .map(|o| (o.id.as_str().as_bytes(), 0usize))
-        .collect();
-    let mut counter = OccurrenceCounts {
-        longest: counts.keys().map(|key| key.len()).max().unwrap_or_default(),
-        counts,
-        token: Vec::new(),
-        skipped: false,
-    };
-    if json::to_writer(&mut counter, &model.ir).is_err() {
+    if model.ir.process != cadmpeg_ir::document::Process::default() {
         return;
     }
-    let named = |id: &str| counter.counts[id.as_bytes()];
-    if rows
-        .occurrences
-        .iter()
-        .any(|occurrence| named(occurrence.id.as_str()) != if owner_id.is_some() { 2 } else { 1 })
-    {
+    let keep = {
+        let mut counts: std::collections::HashMap<&str, usize> = rows
+            .occurrences
+            .iter()
+            .map(|o| (o.id.as_str(), 0usize))
+            .collect();
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        ) else {
+            return;
+        };
+        let mut bump = |id: &str| {
+            if let Some(count) = counts.get_mut(id) {
+                if let Some(next) = count.checked_add(1) {
+                    *count = next;
+                }
+            }
+            Ok(())
+        };
+        if model.ir.visit_identity_references(&ctx, &mut bump).is_err()
+            || model
+                .ir
+                .design
+                .visit_occurrence_references(&ctx, &mut bump)
+                .is_err()
+        {
+            return;
+        }
+        let expected = if owner_id.is_some() { 2 } else { 1 };
+        rows.occurrences
+            .iter()
+            .all(|occurrence| counts[occurrence.id.as_str()] == expected)
+    };
+    if !keep {
         return;
     }
     model.ir.model.occurrences.clear();
@@ -269,9 +252,12 @@ fn creator_made_final_body(
     final_state: usize,
     inputs: &topology::Inputs<'_>,
 ) -> bool {
+    let Some(after_ordinal) = ordinal.checked_add(1) else {
+        return false;
+    };
     let (Ok(before), Ok(after), Ok(last)) = (
         inputs.parts(ordinal),
-        inputs.parts(ordinal + 1),
+        inputs.parts(after_ordinal),
         inputs.parts(final_state),
     ) else {
         return false;
@@ -298,7 +284,10 @@ pub(super) fn part_bodies(
     let last = inputs.parts(final_state).ok();
     let mut claims = Vec::new();
     for &ordinal in creators {
-        let (Ok(before), Ok(after)) = (inputs.parts(ordinal), inputs.parts(ordinal + 1)) else {
+        let Some(after_ordinal) = ordinal.checked_add(1) else {
+            continue;
+        };
+        let (Ok(before), Ok(after)) = (inputs.parts(ordinal), inputs.parts(after_ordinal)) else {
             continue;
         };
         for (native, name) in after.iter().filter(|(id, _)| !before.contains_key(*id)) {
@@ -527,10 +516,7 @@ struct Session<'s, 'a> {
     studios: std::collections::BTreeMap<String, Result<std::rc::Rc<Model>, String>>,
 }
 
-fn root_document(
-    manifest: &Value,
-    element: Option<&str>,
-) -> cadmpeg_ir::products::ExternalDocument {
+fn root_document(manifest: &Value, element: Option<&str>) -> cadmpeg_ir::ExternalDocument {
     use cadmpeg_core::text::NonBlankString;
     let field = |pointer: &str| manifest.pointer(pointer).and_then(Value::as_str);
     let version = if field("/document/workspace_or_version") == Some("v") {
@@ -538,7 +524,7 @@ fn root_document(
     } else {
         field("/document/microversion")
     };
-    cadmpeg_ir::products::ExternalDocument {
+    cadmpeg_ir::ExternalDocument {
         document_id: field("/document/id").and_then(NonBlankString::new),
         version: version.and_then(NonBlankString::new),
         object: element.and_then(NonBlankString::new),
@@ -680,10 +666,12 @@ fn studio_in(
         match decoded {
             Ok(mut decoded) => {
                 if depth > 0 {
-                    let label = assembly::component_label(&step_path);
-                    for loss in &mut decoded.body.losses {
-                        loss.message.insert_str(0, &label);
-                    }
+                    decoded.body.losses = decoded
+                        .body
+                        .losses
+                        .into_iter()
+                        .map(|loss| assembly::of_component(loss, &step_path))
+                        .collect();
                 }
                 Some(Model::from_step(
                     decoded,
@@ -892,6 +880,22 @@ fn studio_in(
         };
         let mut ref_loss: Option<OnshapeLossCode> = None;
         let mut frozen_derived = None;
+        let skipped_replay = !features::is_custom(feature)
+            && matches!(
+                feature.get("featureType").and_then(Value::as_str),
+                Some(
+                    "loft"
+                        | "sheetMetalStart"
+                        | "sheetMetalFlange"
+                        | "sheetMetalHem"
+                        | "sheetMetalCornerBreak"
+                        | "offsetSurface"
+                        | "extendSurface"
+                        | "fill"
+                        | "boundarySurface"
+                        | "ruledSurface"
+                )
+            );
         let mapped = if let Err(reason) = &suppressed {
             Err(reason.clone().into())
         } else if variables::is_reference(feature) {
@@ -965,6 +969,8 @@ fn studio_in(
             && feature.get("featureType").and_then(Value::as_str) == Some(derived::BOOLEAN_TYPE)
         {
             derived::boolean(feature, ordinal, &inputs, &history)
+        } else if skipped_replay {
+            Err(refusal::Refusal::form("projected without stored replay"))
         } else {
             features::map(
                 feature,
@@ -1000,7 +1006,7 @@ fn studio_in(
         if dependencies.producers.is_empty() && dependencies.identities.is_empty() {
             let operation = match feature.get("featureType").and_then(Value::as_str) {
                 Some("sweep") if sweep::validate_record(feature).is_ok() => Some(Operation::Sweep),
-                Some("split" | "splitPart") => Some(Operation::Sweep),
+                Some("split" | "splitPart") => Some(Operation::Native),
                 _ => None,
             };
             if let Some(operation) = operation {
@@ -1051,19 +1057,10 @@ fn studio_in(
                     .is_ok_and(|recovery| recovery.exhausted());
                 let code = ref_loss
                     .unwrap_or_else(|| mapping_loss_code(feature, region_budget_exhausted, &cause));
-                loss(report, name, &reason, model.final_step, code);
-                if design::Source::independently_projected(feature) && suppressed.is_ok() {
-                    let note = report.notes.pop();
-                    if !matches!(
-                        feature.get("featureType").and_then(Value::as_str),
-                        Some(
-                            "offsetSurface"
-                                | "extendSurface"
-                                | "fill"
-                                | "boundarySurface"
-                                | "ruledSurface"
-                        )
-                    ) {
+                if !(skipped_replay && suppressed.is_ok()) {
+                    loss(report, name, &reason, model.final_step, code);
+                    if design::Source::independently_projected(feature) && suppressed.is_ok() {
+                        let note = report.notes.pop();
                         legacy = note.map(|note| design::Legacy {
                             note,
                             reason,
@@ -1077,8 +1074,10 @@ fn studio_in(
             read = design::Read::Frozen(snapshot);
         }
         if features::is_custom(feature) && suppressed == Ok(false) {
-            if let Ok(snapshot) = inputs.frozen(ordinal + 1) {
-                read = design::Read::Frozen(snapshot);
+            if let Some(after_ordinal) = ordinal.checked_add(1) {
+                if let Ok(snapshot) = inputs.frozen(after_ordinal) {
+                    read = design::Read::Frozen(snapshot);
+                }
             }
         }
         let assignment =
@@ -1143,22 +1142,26 @@ fn studio_in(
                 Some("extrude" | "revolve")
             )
         {
-            if let (Ok(before), Ok(after)) = (inputs.parts(ordinal), inputs.parts(ordinal + 1)) {
-                let made: Vec<_> = after
-                    .iter()
-                    .filter(|(key, _)| !before.contains_key(*key))
-                    .collect();
-                if let [(native, Some(part_name))] = made.as_slice() {
-                    let body = id("body", native);
-                    if single_body.is_none()
-                        && !part_bodies.contains_key(&ordinal)
-                        && !inputs
-                            .parts(features.len())
-                            .is_ok_and(|final_parts| final_parts.contains_key(*native))
-                    {
-                        report.push_coded(name, OnshapeLossCode::HistoricalPartName, format!("intermediate body {body} has name {part_name:?}, but no current body is matched to it"));
+            if let Some(after_ordinal) = ordinal.checked_add(1) {
+                if let (Ok(before), Ok(after)) =
+                    (inputs.parts(ordinal), inputs.parts(after_ordinal))
+                {
+                    let made: Vec<_> = after
+                        .iter()
+                        .filter(|(key, _)| !before.contains_key(*key))
+                        .collect();
+                    if let [(native, Some(part_name))] = made.as_slice() {
+                        let body = id("body", native);
+                        if single_body.is_none()
+                            && !part_bodies.contains_key(&ordinal)
+                            && !inputs
+                                .parts(features.len())
+                                .is_ok_and(|final_parts| final_parts.contains_key(*native))
+                        {
+                            report.push_coded(name, OnshapeLossCode::HistoricalPartName, format!("intermediate body {body} has name {part_name:?}, but no current body is matched to it"));
+                        }
+                        result = Some(vec![body.clone()]);
                     }
-                    result = Some(vec![body.clone()]);
                 }
             }
         }
@@ -1217,7 +1220,8 @@ fn retain_derived_studios(
     sources: &design::Sources<'_>,
 ) -> Result<(), Error> {
     use cadmpeg_core::text::NonBlankString;
-    use cadmpeg_ir::products::{ExternalDocument, Storage};
+    use cadmpeg_ir::products::Storage;
+    use cadmpeg_ir::ExternalDocument;
     let mut existing_definitions: std::collections::BTreeSet<_> = model
         .ir
         .model
@@ -1287,7 +1291,7 @@ fn project_design<'a>(
     history: &history::History,
     inputs: &topology::Inputs<'a>,
 ) -> Result<(), Error> {
-    let refused = cadmpeg_ir::design::projection::project_layer(
+    let refused = cadmpeg_ir::changes::projection::project_layer(
         ctx,
         &cadmpeg_ir::codec_id!("onshape"),
         ir,

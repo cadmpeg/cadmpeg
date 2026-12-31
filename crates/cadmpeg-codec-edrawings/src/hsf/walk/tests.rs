@@ -535,3 +535,15 @@ fn poly_polyline_checks_lengths() {
     let err = walk(&bad_flag).unwrap_err();
     assert_eq!((err.opcode, err.flag), (0x10, Some(0x40)));
 }
+
+#[test]
+fn packed_length_uses_checked_u64_arithmetic() {
+    use super::records::packed_length;
+
+    assert_eq!(packed_length(2, 3, 10), Some(8));
+    assert_eq!(packed_length(5, 3, 8), Some(15));
+    assert_eq!(
+        packed_length(u32::MAX, 128, 31),
+        Some((u64::from(u32::MAX) * 128 * 31).div_ceil(32) * 4)
+    );
+}

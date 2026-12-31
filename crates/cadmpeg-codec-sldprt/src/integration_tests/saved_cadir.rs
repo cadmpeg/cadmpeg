@@ -157,7 +157,7 @@ fn the_native_patch_and_history_comparison_share_the_partition() {
     use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::report::export::WritePath;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     let mut body = triangle_body();
     body.extend(cadmpeg_parasolid::test_support::parasolid::edge_use(
@@ -318,4 +318,108 @@ fn a_saved_part_synthesizes_as_its_decode_does() {
         (bytes, report.losses, report.notes)
     };
     assert_eq!(synthesized(&saved(decoded.ir())), synthesized(decoded.ir()));
+}
+
+fn unit_table_payload(unit_code: u16) -> Vec<u8> {
+    use crate::layout::units_length_unit_block as block;
+    let new_class = b"\xff\xff\x01\x00";
+    let mut payload = b"\xff\xff\x01\x00\x0e\x00moUnitsTable_c".to_vec();
+    payload.extend_from_slice(&16u16.to_le_bytes());
+    let mut base = vec![0xaa; 32];
+    for word in [8u32, 0, 1, 1] {
+        base.extend_from_slice(&word.to_le_bytes());
+    }
+    base.extend(vec![0xbb; block::UNIT_CODE - 48]);
+    let push_obj = |out: &mut Vec<u8>, class: &[u8], added: &[u8]| {
+        out.extend_from_slice(new_class);
+        out.extend_from_slice(&u16::try_from(class.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(class);
+        out.extend_from_slice(&base);
+        out.extend_from_slice(added);
+    };
+    let mut code = unit_code.to_le_bytes().to_vec();
+    code.extend_from_slice(&[0, 0]);
+    push_obj(&mut payload, b"moLengthUserUnits_c", &code);
+    push_obj(&mut payload, b"moAngleUserUnits_c", &[0, 0]);
+    push_obj(&mut payload, b"moNumberUserUnits_c", &[]);
+    payload.extend_from_slice(new_class);
+    payload.extend_from_slice(&16u16.to_le_bytes());
+    payload.extend_from_slice(b"moDensityUnits_c");
+    payload
+}
+
+fn read_span_mm(bytes: &[u8]) -> (Option<cadmpeg_ir::design::units::UnitSymbol>, Option<f64>) {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let scan = crate::test_support::container::scan(bytes);
+    let unit = crate::design_v11::length_unit(&scan);
+    let mut given_up = Vec::new();
+    let mut losses = Vec::new();
+    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
+    let histories =
+        crate::history::histories(&ctx, &scan, &mut annotations, &mut losses, &mut given_up)
+            .expect("histories");
+    let mut parameters =
+        crate::history::parameters::project_parameters(&ctx, &histories).expect("parameters");
+    crate::history::parameters::evaluate_parameters(&ctx, &histories, &mut parameters, unit)
+        .expect("evaluate");
+    let span = parameters
+        .iter()
+        .find(|parameter| parameter.name == "Span")
+        .and_then(|parameter| match &parameter.value {
+            Some(crate::design_read::parameters::ParameterValue::Length(value)) => {
+                Some(value.get())
+            }
+            _ => None,
+        });
+    (unit, span)
+}
+
+#[test]
+fn mixed_length_equation_uses_document_unit_in_reader_and_patch_writer() {
+    use cadmpeg_ir::design::units::UnitSymbol;
+    for (unit_code, expected_unit, expected_before, expected_after) in [
+        (0u16, UnitSymbol::Mm, 12.0, 22.0),
+        (3u16, UnitSymbol::In, 60.8, 70.8),
+    ] {
+        let mut bytes = sldprt_with_body(&triangle_body());
+        bytes.extend(make_block(
+            0x20,
+            "Contents/Config-0",
+            &unit_table_payload(unit_code),
+        ));
+        bytes.extend(make_block(
+            0x42,
+            "swXmlContents/KeyWords",
+            br#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">10mm</Dimension><Dimension Name="Span">="Depth@Boss" + 2</Dimension></Extrusion></Keywords>"#,
+        ));
+        bytes.extend(make_block(
+            0x43,
+            "Contents/SolidWorks",
+            br#"<?xml version="1.0"?><swSolidWorks swVersion="13100"><swModel swName="part" swConfigurationName="Default"/></swSolidWorks>"#,
+        ));
+        let source = native_envelope_fixture(&bytes);
+
+        let (unit, read_span) = read_span_mm(&source);
+        assert_eq!(unit, Some(expected_unit));
+        let read_span = read_span
+            .unwrap_or_else(|| panic!("unit_code={unit_code}: Span should have a length value"));
+        assert!(
+            (read_span - expected_before).abs() < 1e-9,
+            "unit_code={unit_code}: read {read_span}, expected {expected_before}"
+        );
+
+        let decoded = decode(source);
+        let mut edited = decoded.ir().clone();
+        set_depth(&mut edited, &depth(decoded.ir()));
+        let rewritten = written(&edited, &decoded).expect("patch write");
+        let (after_unit, after_span) = read_span_mm(&rewritten);
+        assert_eq!(after_unit, Some(expected_unit));
+        let after_span = after_span.unwrap_or_else(|| {
+            panic!("unit_code={unit_code}: rewritten Span should have a length value")
+        });
+        assert!(
+            (after_span - expected_after).abs() < 1e-9,
+            "unit_code={unit_code}: after patch {after_span}, expected {expected_after}"
+        );
+    }
 }

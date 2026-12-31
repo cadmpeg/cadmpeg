@@ -13,7 +13,7 @@
 
 use cadmpeg_ir::assets::AssetId;
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
-use cadmpeg_ir::drawings::DrawingId;
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId,
     Identity, IdentityError, IdentityKey, LayerId, LoopId, NativeId, OccurrenceId, PmiId, PointId,

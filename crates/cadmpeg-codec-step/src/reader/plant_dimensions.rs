@@ -11,6 +11,7 @@
 //! whose shape representation states the geometry context. The decode reads
 //! every value as stated and reports a context whose items agree on another
 //! length unit.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -161,8 +162,8 @@ fn items(exchange: &Exchange, representation: u64) -> Vec<u64> {
     exchange
         .records()
         .get(representation)
-        .and_then(super::topology::representation_item_values)
-        .map(|values| values.iter().filter_map(Value::reference).collect())
+        .and_then(super::representation::items)
+        .map(Iterator::collect)
         .unwrap_or_default()
 }
 

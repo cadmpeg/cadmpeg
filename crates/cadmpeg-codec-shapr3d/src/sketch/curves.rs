@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Curve decoding for JSON `SketchCurves.Data` and legacy typed curve tables.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -14,7 +15,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 use serde_json::Value;
 
 use crate::history::value::METRES_TO_MM;
@@ -494,25 +495,52 @@ fn unroll_periodic(
         .ok_or_else(|| CurveDecodeError::Unsupported("periodic NURBS knot cap overflow".into()))?;
     let mut extended = Vec::with_capacity(cap);
     for k in (1..=degree).rev() {
-        let idx = n
-            .checked_sub(k % n)
-            .map_or(0, |v| if v == n { 0 } else { v });
+        let rem = k
+            .checked_rem(n)
+            .ok_or_else(|| CurveDecodeError::Unsupported("periodic NURBS wrap overflow".into()))?;
+        let idx = if rem == 0 {
+            0
+        } else {
+            n.checked_sub(rem).ok_or_else(|| {
+                CurveDecodeError::Unsupported("periodic NURBS wrap overflow".into())
+            })?
+        };
         let km1 = k
             .checked_sub(1)
             .ok_or_else(|| CurveDecodeError::Unsupported("periodic NURBS wrap underflow".into()))?;
+        let wraps_idx = km1
+            .checked_div(n)
+            .and_then(|q| q.checked_add(1))
+            .ok_or_else(|| CurveDecodeError::Unsupported("periodic NURBS wrap overflow".into()))?;
         let wraps =
-            f64::from(u32::try_from(km1 / n + 1).map_err(|_| {
+            f64::from(u32::try_from(wraps_idx).map_err(|_| {
                 CurveDecodeError::Unsupported("periodic NURBS wrap overflow".into())
             })?);
-        extended.push(base[idx] - period * wraps);
+        let base_knot = *base.get(idx).ok_or_else(|| {
+            CurveDecodeError::Unsupported("periodic NURBS base index invalid".into())
+        })?;
+        extended.push(base_knot - period * wraps);
     }
     extended.append(&mut base);
     for k in 0..=degree {
+        let wraps_idx = k
+            .checked_div(n)
+            .and_then(|q| q.checked_add(1))
+            .ok_or_else(|| CurveDecodeError::Unsupported("periodic NURBS wrap overflow".into()))?;
         let wraps =
-            f64::from(u32::try_from(1 + k / n).map_err(|_| {
+            f64::from(u32::try_from(wraps_idx).map_err(|_| {
                 CurveDecodeError::Unsupported("periodic NURBS wrap overflow".into())
             })?);
-        extended.push(extended[degree + (k % n)] + period * wraps);
+        let rem = k
+            .checked_rem(n)
+            .ok_or_else(|| CurveDecodeError::Unsupported("periodic NURBS wrap overflow".into()))?;
+        let slot = degree
+            .checked_add(rem)
+            .ok_or_else(|| CurveDecodeError::Unsupported("periodic NURBS wrap overflow".into()))?;
+        let knot = *extended.get(slot).ok_or_else(|| {
+            CurveDecodeError::Unsupported("periodic NURBS extended index invalid".into())
+        })?;
+        extended.push(knot + period * wraps);
     }
     let repeat = degree.min(poles.len());
     poles.extend_from_within(..repeat);
@@ -591,7 +619,9 @@ fn decode_fit_spline(
                 continue;
             };
             if let (Some(idx_u32), Some(dir)) = (u32::try_from(idx).ok(), unit_vector2(dx, dy)) {
-                omitted_magnitudes += 1;
+                omitted_magnitudes = omitted_magnitudes.checked_add(1).ok_or_else(|| {
+                    CurveDecodeError::Unreadable("fit spline handle count overflows usize".into())
+                })?;
                 handles.insert(
                     idx_u32,
                     SplineHandle {
@@ -710,7 +740,7 @@ fn decode_ellipse(
 }
 
 pub(super) fn ccw_sweep(from: f64, to: f64) -> f64 {
-    (to - from).rem_euclid(std::f64::consts::TAU)
+    f64::rem_euclid(to - from, std::f64::consts::TAU)
 }
 
 pub(super) fn orient_legacy_arc_ccw(

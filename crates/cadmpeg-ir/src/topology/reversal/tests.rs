@@ -2,8 +2,8 @@
 
 use super::super::{AnchoredVertexUse, LoopBoundary, LoopRing, PcurveUse};
 use super::reverse_uses;
-use crate::geometry::procedural_curves::DirectedParameterRange;
 use crate::ids::{CoedgeId, PcurveId, VertexId};
+use crate::scalar::DirectedParameterRange;
 
 fn range(ends: [f64; 2]) -> DirectedParameterRange {
     DirectedParameterRange::new(ends).expect("a directed range")

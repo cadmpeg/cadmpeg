@@ -5,22 +5,22 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{PlaneValue, Relation, ScalarDimension};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::design::extrude::{
-    ExtrudeClass, ReadDirection, ReadDirectionSource, ReadExtent, ReadExtrude, ReadInnerTaper,
-    ReadSide, ReadTermination, SideNames,
+    ExtrudeClass, ReadDirection, ReadDirectionSource, ReadExtrude, ReadInnerTaper, ReadSide,
+    ReadTermination, SideNames,
 };
-use crate::design::operand::ReadProfile;
+use crate::design::operand::{ReadExtent, ReadProfile};
 
 use super::{
-    face_maker_loops, kinds, stated_boolean, Angle, BodyForm, Construction, ConstructionInput,
-    Dimension, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, FeatureOperation, HoleDraft,
-    InputReference, Length, Limit, LimitOffset, LoopNesting, LossNote, NativeOption, SketchPlane,
-    SolidOutput, Span, Stating, SymmetricMeasure, UnitVector3,
+    extent_span, face_maker_loops, geometry_limit, kinds, stated_boolean, Angle, BodyForm,
+    Construction, ConstructionInput, Dimension, Extrude, ExtrudeDirection, ExtrudeDraft,
+    ExtrudeOrigin, FeatureOperation, HoleDraft, InputReference, Length, Limit, LoopNesting,
+    LossNote, NativeOption, SketchPlane, SolidOutput, Span, Stating, UnitVector3,
 };
 
-const EPS_OFFSET_PERPENDICULAR: f64 = 1e-9;
+use crate::native::PERPENDICULAR_TOLERANCE as EPS_OFFSET_PERPENDICULAR;
 
 pub(super) fn state(
     read: &ReadExtrude,
@@ -36,38 +36,22 @@ pub(super) fn state(
     let direction = stated_direction(&read.direction, read, stating, &mut dropped);
     let travel = travel_direction(read, stating);
     let against = travel.map(UnitVector3::reversed);
-    let (span, first, second) = match &read.extent {
-        ReadExtent::OneSided { side } => (
-            Some(Span::one_side(side_limit(
+    let (first, second) = match &read.extent {
+        ReadExtent::OneSided(side) | ReadExtent::Symmetric(side) => (Some(side), None),
+        ReadExtent::TwoSided { first, second } => (Some(first), Some(second)),
+    };
+    let span = extent_span(
+        &read.extent,
+        |side, reversed, dropped| {
+            side_limit(
                 side,
                 stating,
-                travel,
-                &mut dropped,
-            ))),
-            Some(side),
-            None,
-        ),
-        ReadExtent::TwoSided { first, second } => (
-            Some(Span::between(
-                side_limit(second, stating, against, &mut dropped),
-                side_limit(first, stating, travel, &mut dropped),
-            )),
-            Some(first),
-            Some(second),
-        ),
-        ReadExtent::Symmetric { side } => (
-            match side_limit(side, stating, travel, &mut dropped) {
-                Limit::Amount(amount) => Some(Span::symmetric(amount, SymmetricMeasure::Total)),
-                Limit::ThroughAll => Some(Span::each_side(Limit::ThroughAll)),
-                _ => {
-                    dropped.push("mirrored termination");
-                    None
-                }
-            },
-            Some(side),
-            None,
-        ),
-    };
+                if reversed { against } else { travel },
+                dropped,
+            )
+        },
+        &mut dropped,
+    );
     let draft = stated_draft(read, stating, part_extrusion, span.as_ref(), first, second);
     let class = read.face_maker.as_deref();
     let mapped = class.and_then(face_maker_loops);
@@ -280,34 +264,16 @@ fn side_limit(
         ReadTermination::ThroughAll => Limit::ThroughAll,
         ReadTermination::ToFirst => Limit::Next,
         ReadTermination::ToLast => Limit::Last,
-        ReadTermination::ToFace { selection, offset } => {
-            let offset = offset.filter(|value| value.get() != 0.0);
-            match stating.end_plane(selection) {
-                Some(plane) => Limit::ToPlane(match offset {
-                    Some(value) => {
-                        offset_plane(plane, value, offset_name, travel, stating, dropped)
-                    }
-                    None => plane,
-                }),
-                None => Limit::ToGeometry {
-                    target: stating.ordered_selection(selection),
-                    offset: offset.map(|value| {
-                        LimitOffset::Translated(stating.dimension(offset_name, value, value.get()))
-                    }),
-                    extend: None,
-                    far: None,
-                },
-            }
+        ReadTermination::ToFace { selection, offset } => geometry_limit(
+            selection,
+            *offset,
+            offset_name,
+            stating,
+            |plane, value, name| offset_plane(plane, value, name, travel, stating, dropped),
+        ),
+        ReadTermination::ToShape { selection } => {
+            geometry_limit(selection, None, offset_name, stating, |plane, _, _| plane)
         }
-        ReadTermination::ToShape { selection } => match stating.end_plane(selection) {
-            Some(plane) => Limit::ToPlane(plane),
-            None => Limit::ToGeometry {
-                target: stating.ordered_selection(selection),
-                offset: None,
-                extend: None,
-                far: None,
-            },
-        },
     }
 }
 
@@ -325,7 +291,7 @@ fn stated_draft(
             Some(stating.dimension(side.names.taper, value, value.get()))
         })
     };
-    let symmetric = matches!(read.extent, ReadExtent::Symmetric { .. });
+    let symmetric = matches!(read.extent, ReadExtent::Symmetric(_));
     let holes = if part_extrusion {
         read.inner_wire_taper.map(|mode| match mode {
             ReadInnerTaper::Inverted => HoleDraft::WithRegion,

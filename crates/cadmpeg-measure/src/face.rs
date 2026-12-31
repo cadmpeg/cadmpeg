@@ -344,6 +344,7 @@ impl<'ir> FaceInput<'_, 'ir> {
                         .body(body)
                         .is_some_and(|body| body.transform.is_some())
                 }),
+                tau,
             }),
             _ => unreported_carrier(face),
         };
@@ -522,7 +523,7 @@ impl<'ir> FaceInput<'_, 'ir> {
             .as_ref()
             .ok()
             .and_then(Chart::critical_box)
-            .map_or(0.0, |aabb| aabb.diagonal());
+            .map_or(0.0, Aabb::diagonal);
         let scale = match (&hull, &boundary) {
             (Some(Ok(hull)), _) => hull.diagonal(),
             (_, Ok(boundary)) => boundary

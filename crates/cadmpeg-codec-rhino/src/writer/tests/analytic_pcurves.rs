@@ -16,11 +16,11 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PointId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use super::written;
@@ -704,11 +704,7 @@ fn a_stated_pcurve_stays_beside_the_computed_ones() {
     high.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         spline.expect("a solved curve").expect("a spline"),
     ));
-    assert_kept_out(
-        "no pcurve for the spline",
-        &ir,
-        &format!("{KEPT_OUT}edge test:band:edge#high: it follows no parallel and no meridian"),
-    );
+    assert_round_trip("traced spline on a sphere", &ir);
     state_line(&mut ir, "high", [0.0, 1.0], [1.0, 0.0]);
     ir.finalize();
     assert_round_trip("one stated pcurve on a sphere", &ir);
@@ -1305,7 +1301,7 @@ fn with_other_face(band: &CadIr, edge: &str, coedge: &str, pcurve: Option<&str>)
             ),
             metadata: PcurveMetadata::general(
                 None,
-                Some(cadmpeg_ir::units::FiniteVector::new([0.0, TAU]).expect("a range")),
+                Some(cadmpeg_ir::scalar::FiniteVector::new([0.0, TAU]).expect("a range")),
                 None,
             ),
         });
@@ -1529,6 +1525,55 @@ fn a_band_whose_ring_states_a_vertex_use_keeps_its_loss() {
         .expect("a ring"),
     );
     assert_unseamed("ring with a vertex use", &ir, OPEN_LOOP);
+}
+
+#[test]
+fn sphere_patch_under_a_tilted_circle_is_written() {
+    use cadmpeg_ir::geometry::analytic::SphereSurface;
+
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let z = Vector3::new(0.0, 0.0, 1.0);
+    let x = Vector3::new(1.0, 0.0, 0.0);
+    let sphere = SolvedSurfaceGeometry::Sphere(
+        SphereSurface::try_new(origin, z, x, RADIUS).expect("sphere"),
+    );
+    let v0 = PI / 6.0;
+    let tilt = PI / 6.0;
+    let r = RADIUS * v0.cos();
+    let center = Point3::new(
+        0.0,
+        -RADIUS * v0.sin() * tilt.sin(),
+        RADIUS * v0.sin() * tilt.cos(),
+    );
+    let normal = Vector3::new(0.0, -tilt.sin(), tilt.cos());
+    let top = CircleCurve::try_new(center, normal, x, r).expect("tilted circle");
+    let p_start = Point3::new(r, center.y, center.z);
+    let u0 = p_start.y.atan2(p_start.x);
+    let v_start = (p_start.z / RADIUS).asin();
+    let v_end = v0 + tilt;
+    let corners = [
+        Point3::new(RADIUS * u0.cos(), RADIUS * u0.sin(), 0.0),
+        Point3::new(0.0, RADIUS, 0.0),
+        Point3::new(0.0, RADIUS * v_end.cos(), RADIUS * v_end.sin()),
+        p_start,
+    ];
+    let equator = CircleCurve::try_new(origin, z, x, RADIUS).expect("equator");
+    let meridian_at = |u: f64| {
+        let normal = Vector3::new(u.sin(), -u.cos(), 0.0);
+        let x_axis = Vector3::new(u.cos(), u.sin(), 0.0);
+        CircleCurve::try_new(origin, normal, x_axis, RADIUS).expect("meridian")
+    };
+    let sides = [
+        (SolvedCurveGeometry::Circle(equator), [u0, FRAC_PI_2]),
+        (
+            SolvedCurveGeometry::Circle(meridian_at(FRAC_PI_2)),
+            [0.0, v_end],
+        ),
+        (SolvedCurveGeometry::Circle(top), [0.0, FRAC_PI_2]),
+        (SolvedCurveGeometry::Circle(meridian_at(u0)), [0.0, v_start]),
+    ];
+    let ir = four_sided(sphere, corners, sides);
+    assert_round_trip("sphere patch under a tilted circle", &ir);
 }
 
 mod apex;

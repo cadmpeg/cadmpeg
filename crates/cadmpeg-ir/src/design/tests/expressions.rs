@@ -492,3 +492,26 @@ fn a_ladder_evaluates_the_value_of_its_first_true_condition_only() {
         Err(EvalError::Domain("division by zero"))
     );
 }
+
+#[test]
+fn min_and_max_reject_one_argument_in_evaluate_and_check_types() {
+    use crate::design::expr::{Function, Node};
+    use crate::design::expr_eval::{check_types, evaluate, ExpressionSite, Type};
+
+    for function in [Function::Min, Function::Max] {
+        let one_arg: Node<ParameterRef> = Node::Call {
+            function,
+            args: vec![read("5").unwrap()],
+        };
+        let checked = check_types(&one_arg, ExpressionSite::Parameter, &|_| Ok(Type::Unknown));
+        let evaluated = evaluate(&one_arg, &mut |_| None);
+        assert!(
+            checked.is_err(),
+            "{function:?} should fail type check with 1 arg"
+        );
+        assert!(
+            evaluated.is_err(),
+            "{function:?} should fail evaluate with 1 arg, got {evaluated:?}"
+        );
+    }
+}
