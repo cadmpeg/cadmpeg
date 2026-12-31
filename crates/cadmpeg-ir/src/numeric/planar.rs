@@ -907,7 +907,7 @@ pub fn polygon_boundaries_intersect(
 pub fn polygon_is_simple(corners: &[Point2], tolerance: f64) -> bool {
     let after = |skip| corners.iter().cycle().skip(skip);
     corners.len() >= 3
-        && corners.iter().all(|corner| corner.is_finite())
+        && corners.iter().all(Point2::is_finite)
         && corners
             .iter()
             .zip(after(1))
