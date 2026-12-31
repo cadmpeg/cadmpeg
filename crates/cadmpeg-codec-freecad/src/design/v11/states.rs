@@ -1202,7 +1202,7 @@ fn missing_carriers(
             .copied()
             .filter(|other| !std::ptr::eq(*other, topology))
     };
-    let mut records: Vec<&(dyn Names + Sync)> = Vec::with_capacity(topology.record_count());
+    let mut records: Vec<&(dyn Names + Sync)> = Vec::with_capacity(topology.entity_count());
     macro_rules! records {
         ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
             for record in &topology.$arena {
@@ -1280,7 +1280,7 @@ impl<T: RewriteIdentities> Names for T {
 }
 
 fn append_carriers(topology: &mut Topology, mut extra: Topology) {
-    if extra.record_count() == 0 {
+    if extra.entity_count() == 0 {
         return;
     }
     macro_rules! extend {
@@ -1912,7 +1912,7 @@ fn matches(topology: &Topology, base: &mut Resolved) -> Result<IdMap, CodecError
         }
     }
 
-    let records = topology.record_count();
+    let records = topology.entity_count();
     let mut map = IdMap::with_capacity_and_hasher(records, FastBuildHasher::default());
     let mut used = RecordIds::with_capacity_and_hasher(records, FastBuildHasher::default());
 
