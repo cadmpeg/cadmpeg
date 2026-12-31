@@ -8,9 +8,8 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 
 use crate::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use crate::geometry::pcurve::PcurveGeometry;
-use crate::geometry::{
-    ProceduralSurfaceDefinition, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::{CurveId, SurfaceId};
 use crate::index::{ModelIndex, StandardIndex};
 use crate::scalar::{interpolate, FiniteReal, IncreasingParameterInterval};

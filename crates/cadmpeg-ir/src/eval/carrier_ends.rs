@@ -1229,5 +1229,18 @@ fn mapped_pcurve_parameter_near_point(
         .map(|foot| foot.parameters[0]))
 }
 
+fn pcurve_parameter_extremes(
+    ctx: &DecodeContext<'_>,
+    pcurve: &crate::geometry::pcurve::Pcurve,
+) -> Result<Option<[f64; 2]>, ResourceLimit> {
+    match pcurve
+        .parameter_range()
+        .map(crate::scalar::FiniteVector::get)
+    {
+        Some(range) => Ok(Some(range)),
+        None => pcurve.geometry.trim_range(ctx),
+    }
+}
+
 #[cfg(test)]
 mod tests;
