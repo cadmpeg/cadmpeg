@@ -8,10 +8,10 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use super::visits::*;
-use crate::arena_records::ArenaRecord;
 use crate::changes::removal::{each_arena, Arenas};
 use crate::design::refs::Position;
 use crate::nodes::Nodes;
+use crate::schema::ArenaRecord;
 use crate::test_support::changes::configuration;
 use crate::CadIr;
 
