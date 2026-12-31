@@ -57,6 +57,17 @@ const PROFILE_PROXY_HEADER: ProxyHeader = [0x04, 0x49, 0x02];
 const PROFILE_SET_PROXY_HEADER: ProxyHeader = [0x04, 0x41, 0x06];
 const PIERCE_PROXY_HEADER: ProxyHeader = [0x0E, 0x20, 0x00];
 const REF_PLANE_PROXY_HEADER: ProxyHeader = [0x04, 0x48, 0x00];
+/// Further headers of proxies that embed the source of a projected curve.
+const LINK_PROXY_HEADERS: [ProxyHeader; 8] = [
+    [0x02, 0x46, 0x02],
+    [0x02, 0x42, 0x00],
+    [0x02, 0x42, 0xFF],
+    [0x04, 0x49, 0x00],
+    [0x04, 0x48, 0x01],
+    [0x04, 0x48, 0x02],
+    [0x04, 0x48, 0x03],
+    [0x0B, 0x07, 0x00],
+];
 
 /// Embedded 2D projected curve class markers inside `CLSID_JMTopologyProxy` (§5.5).
 const G2D_LINE_MARKER: [u8; 19] = [
@@ -362,7 +373,9 @@ fn is_projected_curve_header(header: ProxyHeader, allow_offset_headers: bool) ->
         || (allow_offset_headers
             && (header == CSYS_AXIS_PROXY_HEADER
                 || header == EDGE_PROXY_ALT_HEADER
-                || header == PROFILE_PROXY_HEADER))
+                || header == PROFILE_PROXY_HEADER
+                || header == REF_PLANE_PROXY_HEADER
+                || LINK_PROXY_HEADERS.contains(&header)))
 }
 
 fn projected_curve_2d(bytes: &[u8], allow_offset_headers: bool) -> Option<ProjectedCurve2d> {

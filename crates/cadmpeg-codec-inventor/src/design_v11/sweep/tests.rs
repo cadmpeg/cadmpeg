@@ -177,7 +177,7 @@ fn partial_projection_emits_unread_selections_and_losses() {
         assert_eq!(
             losses
                 .iter()
-                .any(|note| note.message.contains("1 further section selection")),
+                .any(|note| note.message.contains("1 further rings of the profile")),
             further
         );
     }

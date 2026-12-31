@@ -1330,14 +1330,15 @@ fn constraint(
             use cadmpeg_ir::design::options::NativeOption;
             let op_type = &kind.as_str()["solidcraft:".len()..];
             let fields_key = cadmpeg_ir::codec_name!("solidcraft:operand_fields");
-            let Some(NativeOption::Text(Dimension::Literal(field_list))) =
-                native_options.get(&fields_key)
+            let Some(field_list) = native_options
+                .get(&fields_key)
+                .and_then(NativeOption::literal_text)
             else {
                 return Err(refuse(&format!(
                     "{op_type} is missing solidcraft:operand_fields"
                 )));
             };
-            let fields: Vec<_> = field_list.as_str().split(',').collect();
+            let fields: Vec<_> = field_list.split(',').collect();
             if fields.len() != operands.len() {
                 return Err(refuse(&format!(
                     "{op_type} operand field count does not match operands"

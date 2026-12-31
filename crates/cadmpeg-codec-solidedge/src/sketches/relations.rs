@@ -385,8 +385,10 @@ pub(super) fn project(
         derived: BTreeMap::new(),
         unread: BTreeMap::new(),
         disagrees: BTreeMap::new(),
-        assumed_dimensions: 0,
         assumed_fixed_points: 0,
+        assumed_states: 0,
+        assumed_points: 0,
+        projections_with_other_ends: BTreeSet::new(),
     };
     for sketch in sketches {
         for &member_id in &sketch.extra_unread {
@@ -427,15 +429,21 @@ pub(super) fn project(
             }
         }
     }
+    out.projections_with_other_ends
+        .retain(|id| !out.derived.contains_key(id));
     out.entities.sort_by(|a, b| a.id.cmp(&b.id));
     out.constraints.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
 }
 
 pub(super) struct ProjectedRelations {
-    pub(super) assumed_dimensions: usize,
     /// Fix relations whose point number is read by an assumption (§5.5).
     pub(super) assumed_fixed_points: usize,
+    pub(super) assumed_states: usize,
+    pub(super) assumed_points: usize,
+    /// Sketch curves without a derivation that lie on a projected curve with
+    /// other ends.
+    pub(super) projections_with_other_ends: BTreeSet<SketchEntityId>,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
     pub(super) derived: BTreeMap<SketchEntityId, Derivation>,

@@ -14,6 +14,7 @@ mod dressup;
 mod extrude;
 mod flex;
 mod hole;
+mod mold;
 mod offset_witness;
 pub(super) mod outside;
 mod pattern;
@@ -67,6 +68,7 @@ pub(super) struct Out {
     /// The structural members.
     members: Vec<FeatureId>,
     weld_beads: Vec<FeatureId>,
+    molds: Vec<FeatureId>,
     gussets: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
@@ -142,6 +144,8 @@ pub(super) struct Out {
     planar_boundaries: Vec<FeatureId>,
     /// The sweeps whose path is one of two chains of a sketch.
     piece_paths: Vec<FeatureId>,
+    /// The composite curves whose second list holds more references than the first.
+    composite_lists: Vec<FeatureId>,
     extension_methods: Vec<FeatureId>,
     /// The fillets of two distances, whose sides the order gives.
     fillet_distances: Vec<FeatureId>,
@@ -153,6 +157,8 @@ pub(super) struct Out {
     thicken_words: Vec<FeatureId>,
     /// The domes with no option byte set.
     plain_domes: Vec<FeatureId>,
+    /// The ribs whose flags are read.
+    rib_words: Vec<FeatureId>,
 }
 
 /// The operands whose missing reading has a loss code of its own.
@@ -401,6 +407,15 @@ impl Out {
                 )),
             );
         }
+        for feature in &self.composite_lists {
+            notes.push(
+                SldprtLossCode::DesignCompositeCurveListAssumed.note(format!(
+                "{feature}: the composite curve stores two lists of references that differ, and \
+                 the decoder takes its members from the first; the reading of the second as \
+                 references to earlier curves is assumed (DI-6306)"
+            )),
+            );
+        }
         if !self.centroid_centers.is_empty() {
             let features = self.centroid_centers.iter();
             notes.push(SldprtLossCode::DesignScaleCenterAssumed.note(format!(
@@ -546,6 +561,17 @@ impl Out {
                  keeps, because the features that follow agree with this reading; {} features \
                  rest on it: {}",
                 self.surface_words.len(),
+                NamedCount::of(features)
+            )));
+        }
+        if !self.rib_words.is_empty() {
+            let features = self.rib_words.iter();
+            notes.push(SldprtLossCode::DesignRibWordsAssumed.note(format!(
+                "the flags 0x1, 0x2 and 0x10 of a rib are read as growth along the sketch normal, \
+                 thickness on both sides and growth to the other side of the curves, as the walls \
+                 of ribs in a stored solid lie; the end at which a draft states the thickness is \
+                 not read; {} ribs rest on it: {}",
+                self.rib_words.len(),
                 NamedCount::of(features)
             )));
         }
@@ -752,6 +778,15 @@ impl Out {
                 NamedCount::of(features),
             )));
         }
+        if !self.molds.is_empty() {
+            let features = self.molds.iter();
+            notes.push(SldprtLossCode::DesignMoldOperandNative.note(format!(
+                "{} mold features keep the operands that CADIR has no form for as native options; \
+                 the loops of a shut-off surface stand in one boundary: {}",
+                self.molds.len(),
+                NamedCount::of(features),
+            )));
+        }
         if !self.weld_beads.is_empty() {
             let features = self.weld_beads.iter();
             notes.push(SldprtLossCode::DesignWeldBeadNative.note(format!(
@@ -771,6 +806,12 @@ impl Out {
         }
         notes.extend(operand_note(&merge_unread(&self.unread, configured_unread)));
         notes
+    }
+
+    /// Adds the sweep paths that the projection `other` of a configuration retains.
+    pub(super) fn retain_paths_of(&mut self, other: &Self) {
+        let paths = other.retained_paths.iter();
+        self.retained_paths.extend(paths.cloned());
     }
 
     pub(super) fn unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
