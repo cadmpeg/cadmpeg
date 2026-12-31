@@ -120,6 +120,7 @@ pub enum ChartPointLayout {
 }
 
 impl ChartPointLayout {
+    /// The bytes of one stored chart row.
     pub const fn row_width(self) -> usize {
         match self {
             Self::Xyz3 => 24,
