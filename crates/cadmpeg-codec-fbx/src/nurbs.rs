@@ -7,7 +7,7 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::wire_body::WireBodyIds;
-use cadmpeg_ir::eval::bspline_span_at;
+use cadmpeg_ir::eval::{bspline_span_at, nurbs_weight_holds};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -420,6 +420,9 @@ pub(crate) fn eval_clamped_bspline_homogeneous(
         let pt = *pts.get(start.checked_add(j)?)?;
         work.push([pt[0] * pt[3], pt[1] * pt[3], pt[2] * pt[3], pt[3]]);
     }
+    let largest = work
+        .iter()
+        .fold(0.0_f64, |most, row| most.max(row[3].abs()));
     for r in 1..=degree {
         for j in (r..=degree).rev() {
             let left = start.checked_add(j)?;
@@ -441,7 +444,7 @@ pub(crate) fn eval_clamped_bspline_homogeneous(
         }
     }
     let out = work[degree];
-    if !out[3].is_finite() || out[3] <= 0.0 {
+    if out[3] <= 0.0 || !nurbs_weight_holds(out[3], largest, degree, 0) {
         return None;
     }
     let inv_w = 1.0 / out[3];

@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::eval::nurbs_weight_holds;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::eval::SpanBasis;
@@ -48,7 +49,12 @@ pub(crate) fn bspline_curve_point<const N: usize>(
     let basis = basis(&curve.knots, curve.order, t)?;
     let weighted = basis.blend(|index| curve.weighted.get(index).copied())?;
     let [weight] = basis.blend(|index| Some([*curve.weights.get(index)?]))?;
-    (weight != 0.0 && weight.is_finite()).then(|| scale(weighted, weight.recip()))
+    let largest = basis
+        .values()
+        .filter_map(|(index, _)| curve.weights.get(index))
+        .fold(0.0_f64, |most, weight| most.max(weight.abs()));
+    nurbs_weight_holds(weight, largest, curve.order.checked_sub(1)?, 0)
+        .then(|| scale(weighted, weight.recip()))
 }
 
 fn wrap(knots: &[f64], order: usize, periodic: bool, t: f64) -> Option<f64> {
@@ -70,11 +76,10 @@ pub(crate) fn bspline_surface_point(surface: &BsplineSurface, uv: Vec2) -> Optio
     let v_at = wrap(&surface.v_knots, surface.v_order, v_periodic, uv[1])?;
     let u_basis = basis(&surface.u_knots, surface.u_order, u_at)?;
     let v_basis = basis(&surface.v_knots, surface.v_order, v_at)?;
-    let [weighted @ .., weight] = u_basis.blend(|u| {
+    u_basis.rational_surface(&v_basis, |u, v| {
         let row = u.checked_mul(surface.v_count)?;
-        v_basis.blend(|v| surface.poles.get(row.checked_add(v)?).copied())
-    })?;
-    (weight != 0.0 && weight.is_finite()).then(|| scale(weighted, weight.recip()))
+        surface.poles.get(row.checked_add(v)?).copied()
+    })
 }
 
 pub(crate) fn surface_point(surface: &SurfaceGeometry, uv: Vec2) -> Option<Vec3> {

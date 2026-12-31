@@ -1622,6 +1622,7 @@ fn surface_sample<const PARTIALS: bool>(
     let (v_span, v_basis, dv) =
         basis::<PARTIALS>(&surface.v_knots, q, surface.v_count, v, &mut v_buffer)?;
     let mut sums = [[0.0; 4]; 3];
+    let mut largest = 0.0_f64;
     for (a, nu) in u_basis.iter().enumerate() {
         for (b, nv) in v_basis.iter().enumerate() {
             let index = u_span
@@ -1631,6 +1632,7 @@ fn surface_sample<const PARTIALS: bool>(
                 .checked_add(v_span.checked_sub(q)?.checked_add(b)?)?;
             let weight = surface.weights.get(index)?;
             let point = surface.points.get(index)?;
+            largest = largest.max(weight.abs());
             let mut accumulate = |lane: usize, scale: f64| {
                 let sum = &mut sums[lane];
                 for axis in 0..3 {
@@ -1645,12 +1647,12 @@ fn surface_sample<const PARTIALS: bool>(
             }
         }
     }
-    Some(sums)
+    cadmpeg_ir::eval::nurbs_weight_holds(sums[0][3], largest, p, q).then_some(sums)
 }
 
 pub(crate) fn surface_point(surface: &NurbsSurfaceRecord, uv: [f64; 2]) -> Option<V3> {
-    let sum = surface_homogeneous(surface, uv)?;
-    (sum[3] != 0.0).then(|| [sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3]])
+    let [x, y, z, weight] = surface_homogeneous(surface, uv)?;
+    Some([x / weight, y / weight, z / weight])
 }
 
 pub(crate) fn surface_domain(surface: &NurbsSurfaceRecord) -> Option<ParamBox> {
@@ -1706,9 +1708,6 @@ fn project(surface: &NurbsSurfaceRecord, point: V3, start: [f64; 2]) -> Option<[
 fn surface_jet(surface: &NurbsSurfaceRecord, uv: [f64; 2]) -> Option<(V3, [V3; 2])> {
     let [point, du, dv] = surface_sample::<true>(surface, uv)?;
     let weight = point[3];
-    if weight == 0.0 {
-        return None;
-    }
     let at = [0, 1, 2].map(|axis| point[axis] / weight);
     let partial = |lane: [f64; 4]| [0, 1, 2].map(|axis| (lane[axis] - at[axis] * lane[3]) / weight);
     Some((at, [partial(du), partial(dv)]))

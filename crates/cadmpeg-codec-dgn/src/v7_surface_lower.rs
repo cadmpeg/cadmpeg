@@ -10,7 +10,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::eval::bspline_span_at;
+use cadmpeg_ir::eval::{bspline_span_at, nurbs_weight_holds};
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface,
 };
@@ -1413,6 +1413,9 @@ fn eval_homog_1d(
         let w = weights.and_then(|ws| ws.get(pi).copied()).unwrap_or(1.0);
         work.push([p[0] * w, p[1] * w, p[2] * w, w]);
     }
+    let largest = work
+        .iter()
+        .fold(0.0_f64, |most, row| most.max(row[3].abs()));
     for level in 1..=degree {
         for c in (level..=degree).rev() {
             let il = span.checked_add(c)?.checked_sub(degree)?;
@@ -1433,7 +1436,7 @@ fn eval_homog_1d(
             ];
         }
     }
-    Some(work[degree])
+    nurbs_weight_holds(work[degree][3], largest, degree, 0).then(|| work[degree])
 }
 
 pub(crate) fn eval_curve_1d(
@@ -1444,9 +1447,6 @@ pub(crate) fn eval_curve_1d(
     param: f64,
 ) -> Option<[f64; 3]> {
     let [hx, hy, hz, hw] = eval_homog_1d(degree, knots, poles, weights, param)?;
-    if !hw.is_finite() || hw.abs() <= 1e-15 {
-        return None;
-    }
     let pt = [hx / hw, hy / hw, hz / hw];
     pt.iter().all(|v| v.is_finite()).then_some(pt)
 }
@@ -1465,9 +1465,6 @@ fn extract_iso_u(
     for (u_idx, row) in rows.iter().enumerate() {
         let w_row = weights.and_then(|ws| ws.get(u_idx).map(Vec::as_slice));
         let [hx, hy, hz, hw] = eval_homog_1d(v_deg, v_knots, row, w_row, v_param)?;
-        if !hw.is_finite() || hw <= 1e-15 {
-            return None;
-        }
         poles.push([hx / hw, hy / hw, hz / hw]);
         if let Some(ws) = &mut out_w {
             ws.push(hw);
@@ -1490,9 +1487,6 @@ fn extract_iso_v(
         let col_pts: Vec<[f64; 3]> = rows.iter().map(|r| r[v_idx]).collect();
         let col_w: Option<Vec<f64>> = weights.map(|ws| ws.iter().map(|r| r[v_idx]).collect());
         let [hx, hy, hz, hw] = eval_homog_1d(u_deg, u_knots, &col_pts, col_w.as_deref(), u_param)?;
-        if !hw.is_finite() || hw <= 1e-15 {
-            return None;
-        }
         poles.push([hx / hw, hy / hw, hz / hw]);
         if let Some(ws) = &mut out_w {
             ws.push(hw);

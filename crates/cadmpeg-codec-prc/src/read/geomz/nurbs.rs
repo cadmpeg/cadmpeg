@@ -6,7 +6,7 @@
 use crate::space::{cross as vec_cross, vec_add, vec_len, vec_scale, vec_sub};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
-use cadmpeg_ir::eval::fill_bspline_basis_with_partials;
+use cadmpeg_ir::eval::{fill_bspline_basis_with_partials, nurbs_weight_holds};
 
 use crate::bits::{BitError, BitReader};
 
@@ -657,6 +657,7 @@ pub(crate) fn eval_surface(
     let mut sum_u = [0.0f64; 3];
     let mut sum_v = [0.0f64; 3];
     let mut weight = 0.0f64;
+    let mut largest = 0.0f64;
     let mut weight_u = 0.0f64;
     let mut weight_v = 0.0f64;
     for row in 0..=pu {
@@ -672,6 +673,7 @@ pub(crate) fn eval_surface(
                 .as_ref()
                 .and_then(|ws| ws.get(idx).copied())
                 .unwrap_or(1.0);
+            largest = largest.max(wt.abs());
             let n_v = *nv.get(column)?;
             let dn_v = *dnv.get(column)?;
             let blend = n_u * n_v * wt;
@@ -687,7 +689,7 @@ pub(crate) fn eval_surface(
             weight_v += blend_v;
         }
     }
-    if !(weight.is_finite() && weight.abs() > 0.0) {
+    if !nurbs_weight_holds(weight, largest, pu, pv) {
         return None;
     }
     let point = [sum[0] / weight, sum[1] / weight, sum[2] / weight];

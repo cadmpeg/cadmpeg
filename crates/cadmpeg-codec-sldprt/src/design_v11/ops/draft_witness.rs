@@ -200,18 +200,15 @@ fn wall_point(
 ) -> Option<Point3> {
     let along = SpanBasis::at(wall.u_knots().as_slice(), wall.u_count(), u)?;
     let across = SpanBasis::at(wall.v_knots().as_slice(), wall.v_count(), v)?;
-    let [scaled @ .., weight] = along.blend(|row| {
-        across.blend(|column| {
-            let pole = wall.pole(row, column)?.get();
-            let weight = match weights {
-                Some(rows) => rows.get(row)?.get(column)?.get(),
-                None => 1.0,
-            };
-            Some([pole.x * weight, pole.y * weight, pole.z * weight, weight])
-        })
+    let place = along.rational_surface(&across, |row, column| {
+        let pole = wall.pole(row, column)?.get();
+        let weight = match weights {
+            Some(rows) => rows.get(row)?.get(column)?.get(),
+            None => 1.0,
+        };
+        Some([pole.x * weight, pole.y * weight, pole.z * weight, weight])
     })?;
-    let place: [f64; 3] = scaled.map(|value: f64| value / weight);
-    (weight != 0.0).then(|| Point3::from(place))
+    Some(Point3::from(place))
 }
 
 fn side(leans: impl Iterator<Item = Option<f64>>, sine: f64) -> Option<bool> {

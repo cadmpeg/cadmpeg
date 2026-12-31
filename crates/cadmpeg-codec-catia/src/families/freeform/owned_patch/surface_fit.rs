@@ -278,7 +278,10 @@ impl TensorRow<'_> {
             dv = add_scaled(dv, slope, pole);
         }
         let weight = point[3];
-        if weight == 0.0 {
+        let largest = self.poles[first..first + basis.len()]
+            .iter()
+            .fold(0.0_f64, |most, [pole, _]| most.max(pole[3].abs()));
+        if !eval::nurbs_weight_holds(weight, largest, self.degree, 0) {
             return None;
         }
         let point = Point3::new(point[0] / weight, point[1] / weight, point[2] / weight);

@@ -33,7 +33,8 @@ use super::curves::{
 };
 use super::nurbs::{eval_iso_corner, eval_surface, read_compressed_nurbs};
 use crate::model::geomz::{
-    CompressedCircle, CompressedCurveEnds, CompressedCurveKind, CompressedReadWarning, KnotForm,
+    CompressedCircle, CompressedCurveEnds, CompressedCurveKind, CompressedNurbsSurface,
+    CompressedReadWarning, KnotForm,
 };
 
 struct StubHost;
@@ -715,4 +716,32 @@ fn composite_curves_nested_past_the_limit_are_refused() {
             read_inline_curve(&mut reader, ctx, &mut state, &mut read_base).expect_err("too deep");
         assert!(refused.to_string().contains("nesting"), "{refused}");
     });
+}
+
+#[test]
+fn a_surface_point_with_a_canceled_weight_sum_is_refused() {
+    let surface = CompressedNurbsSurface {
+        degree_u: 1,
+        degree_v: 1,
+        mult_u: vec![2, 2],
+        mult_v: vec![2, 2],
+        count_u: 2,
+        count_v: 2,
+        closed_u: false,
+        closed_v: false,
+        control_points: vec![
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ],
+        knots_u: vec![0.0, 0.0, 1.0, 1.0],
+        knots_v: vec![0.0, 0.0, 1.0, 1.0],
+        knot_form_u: KnotForm::Uniform,
+        knot_form_v: KnotForm::Uniform,
+        weights: Some(vec![1.0, 1.0, -1.0, -1.0 - f64::EPSILON]),
+        zero_weight_bits: false,
+        corners: [[None; 2]; 2],
+    };
+    assert_eq!(eval_surface(&surface, 0.5, 0.5), None);
 }

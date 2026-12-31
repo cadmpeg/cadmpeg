@@ -1583,6 +1583,7 @@ fn eval_nurbs_surface_mm(
     let v_knots = surf.v_knots();
     let u_knots = surf.u_knots();
     scratch.row_pts.clear();
+    let mut largest = 1.0_f64;
     match surf.pole_grid() {
         NurbsPoleGrid::Polynomial { rows } => {
             for row in rows {
@@ -1606,6 +1607,7 @@ fn eval_nurbs_surface_mm(
                 for wp in row {
                     let p = wp.point.get();
                     let w = wp.weight.get();
+                    largest = largest.max(w.abs());
                     scratch.col_buf.push([p.x * w, p.y * w, p.z * w, w]);
                 }
                 scratch.row_pts.push(eval_de_boor_4(
@@ -1619,7 +1621,7 @@ fn eval_nurbs_surface_mm(
         }
     }
     let out = eval_de_boor_4(u_deg, u_knots, &scratch.row_pts, u, &mut scratch.work)?;
-    if !out[3].is_finite() || out[3].abs() <= 1.0e-18 {
+    if !cadmpeg_ir::eval::nurbs_weight_holds(out[3], largest, u_deg, v_deg) {
         return None;
     }
     Some([out[0] / out[3], out[1] / out[3], out[2] / out[3]])

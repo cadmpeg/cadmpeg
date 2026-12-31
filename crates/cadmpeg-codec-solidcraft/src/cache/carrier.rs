@@ -92,19 +92,13 @@ fn angle(offset: V3, reference: V3, transverse: V3, radii: [f64; 2]) -> f64 {
     )
 }
 
-fn projected([x, y, z, weight]: [f64; 4]) -> Option<V3> {
-    (weight != 0.0).then(|| [x / weight, y / weight, z / weight])
-}
-
 fn curve_point(curve: &Curve, t: f64) -> Option<V3> {
     match curve {
         Curve::Spline { knots, points } => {
             SpanBasis::at(knots, points.len(), t)?.blend(|pole| points.get(pole).copied())
         }
-        Curve::RationalSpline { knots, homogeneous } => projected(
-            SpanBasis::at(knots, homogeneous.len(), t)?
-                .blend(|pole| homogeneous.get(pole).copied())?,
-        ),
+        Curve::RationalSpline { knots, homogeneous } => SpanBasis::at(knots, homogeneous.len(), t)?
+            .rational(|pole| homogeneous.get(pole).copied()),
         _ => None,
     }
 }
@@ -133,7 +127,10 @@ fn surface_point(surface: &Surface, u: f64, v: f64) -> Option<V3> {
             u_knots,
             v_knots,
             homogeneous,
-        } => projected(blended([u_knots, v_knots], homogeneous, [u, v])?),
+        } => SpanBasis::at(u_knots, homogeneous.len(), u)?.rational_surface(
+            &SpanBasis::at(v_knots, homogeneous.first()?.len(), v)?,
+            |row, column| homogeneous.get(row)?.get(column).copied(),
+        ),
         _ => None,
     }
 }

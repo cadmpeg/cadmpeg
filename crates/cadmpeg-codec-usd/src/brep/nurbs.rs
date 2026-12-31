@@ -402,7 +402,10 @@ impl<'c, const N: usize> SpanPointCache<'c, N> {
             let mut ww = active.homog_w;
             de_boor_fixed(degree, knots, first, t, &mut work, Some(&mut ww))?;
             let weight = ww[degree];
-            if weight == 0.0 {
+            let largest = self.curve.weights[first..=active.span]
+                .iter()
+                .fold(0.0_f64, |most, weight| most.max(weight.abs()));
+            if !cadmpeg_ir::eval::nurbs_weight_holds(weight, largest, degree, 0) {
                 return None;
             }
             let mut point = [0.0; N];
@@ -526,7 +529,11 @@ pub(crate) fn point_at<const N: usize>(
     cadmpeg_ir::eval::de_boor_blend(degree, knots, first, t, work, None, 0.0)?;
     let row = work.get(degree)?;
     let weight = *row.get(N)?;
-    if weight == 0.0 {
+    let largest = weights
+        .get(first..=span)?
+        .iter()
+        .fold(0.0_f64, |most, weight| most.max(weight.abs()));
+    if !cadmpeg_ir::eval::nurbs_weight_holds(weight, largest, degree, 0) {
         return None;
     }
     let mut point = [0.0; N];

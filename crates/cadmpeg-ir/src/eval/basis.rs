@@ -65,6 +65,37 @@ impl SpanBasis {
         }
         Some(sum)
     }
+
+    /// The point of a rational curve over rows `[x, y, z, w]` whose
+    /// coordinates hold the factor `w`. `None` where `row` lacks a row or the
+    /// weights cancel here.
+    pub fn rational(&self, row: impl Fn(usize) -> Option<[f64; 4]>) -> Option<[f64; 3]> {
+        let largest = self.values().try_fold(0.0_f64, |most, (index, _)| {
+            Some(most.max(row(index)?[3].abs()))
+        })?;
+        let [x, y, z, weight] = self.blend(&row)?;
+        crate::eval::nurbs_weight_holds(weight, largest, self.values().count() - 1, 0)
+            .then(|| [x / weight, y / weight, z / weight])
+    }
+
+    /// [`Self::rational`] of a surface whose rows lie along this basis and
+    /// whose columns lie along `across`.
+    pub fn rational_surface(
+        &self,
+        across: &Self,
+        pole: impl Fn(usize, usize) -> Option<[f64; 4]>,
+    ) -> Option<[f64; 3]> {
+        let mut largest = 0.0_f64;
+        for (row, _) in self.values() {
+            for (column, _) in across.values() {
+                largest = largest.max(pole(row, column)?[3].abs());
+            }
+        }
+        let [x, y, z, weight] = self.blend(|row| across.blend(|column| pole(row, column)))?;
+        let degrees = [self, across].map(|axis| axis.values().count() - 1);
+        crate::eval::nurbs_weight_holds(weight, largest, degrees[0], degrees[1])
+            .then(|| [x / weight, y / weight, z / weight])
+    }
 }
 
 pub(super) fn bspline_span<'ctx, 'arena: 'ctx>(

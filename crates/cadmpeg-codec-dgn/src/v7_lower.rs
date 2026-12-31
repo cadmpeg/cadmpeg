@@ -10,7 +10,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::brep::wire_body::WireBodyIds;
-use cadmpeg_ir::eval::bspline_span_at;
+use cadmpeg_ir::eval::{bspline_span_at, nurbs_weight_holds};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsPoles, WeightedPole};
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
@@ -1391,6 +1391,9 @@ fn eval_bspline_point(
             .unwrap_or(1.0);
         work.push([pole[0] * weight, pole[1] * weight, pole[2] * weight, weight]);
     }
+    let largest = work
+        .iter()
+        .fold(0.0_f64, |most, row| most.max(row[3].abs()));
     for level in 1..=degree {
         for col_idx in (level..=degree).rev() {
             let idx_left = span.checked_add(col_idx)?.checked_sub(degree)?;
@@ -1415,7 +1418,7 @@ fn eval_bspline_point(
         }
     }
     let [hx, hy, hz, hw] = work[degree];
-    if !hw.is_finite() || hw.abs() <= 1e-15 {
+    if !nurbs_weight_holds(hw, largest, degree, 0) {
         return None;
     }
     let pt = [hx / hw, hy / hw, hz / hw];

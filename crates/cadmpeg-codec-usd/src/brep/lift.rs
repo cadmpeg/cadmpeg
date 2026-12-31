@@ -15,6 +15,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::convert::f64_from_index;
+use cadmpeg_ir::eval::nurbs_weight_holds;
 use cadmpeg_ir::geometry::nurbs::bezier::{split, HomogeneousBezierSpan};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::numeric::solve::solve_dense;
@@ -158,7 +159,11 @@ fn bezier_point(coefficients: &[[f64; 4]], s: f64) -> Option<[f64; 3]> {
             sum[axis] += coefficient[axis] * value;
         }
     }
-    (sum[3] > 0.0).then(|| [sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3]])
+    let largest = coefficients
+        .iter()
+        .fold(0.0_f64, |most, coefficient| most.max(coefficient[3].abs()));
+    let holds = nurbs_weight_holds(sum[3], largest, coefficients.len() - 1, 0);
+    (holds && sum[3] > 0.0).then(|| [sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3]])
 }
 
 struct Composition<'a> {

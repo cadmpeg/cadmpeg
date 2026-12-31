@@ -849,6 +849,9 @@ fn eval_nurbs_1d(
         let weight = *weights.get(idx).unwrap_or(&1.0);
         work.push([pt[0] * weight, pt[1] * weight, pt[2] * weight, weight]);
     }
+    let largest = work
+        .iter()
+        .fold(0.0_f64, |most, row| most.max(row[3].abs()));
     cadmpeg_ir::eval::de_boor_blend(
         degree,
         knots,
@@ -859,7 +862,7 @@ fn eval_nurbs_1d(
         1.0e-18,
     )?;
     let out = work[degree];
-    if !out[3].is_finite() || out[3].abs() <= 1.0e-18 {
+    if !cadmpeg_ir::eval::nurbs_weight_holds(out[3], largest, degree, 0) {
         return None;
     }
     Some([out[0] / out[3], out[1] / out[3], out[2] / out[3]])

@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::eval::nurbs_weight_holds;
 use cadmpeg_ir::numeric::minimum::sampled;
 use cadmpeg_ir::numeric::planar::encloses;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1533,14 +1534,16 @@ fn bernstein_deriv(deg: usize, i: usize, t: f64) -> f64 {
 fn eval_bezier_curve(degree: usize, positions: &[[f64; 3]], weights: &[f64], t: f64) -> [f64; 3] {
     let mut num = [0.0; 3];
     let mut den = 0.0;
+    let mut largest = 0.0_f64;
     for i in 0..=degree {
+        largest = largest.max(weights[i].abs());
         let bw = bernstein(degree, i, t) * weights[i];
         num[0] += bw * positions[i][0];
         num[1] += bw * positions[i][1];
         num[2] += bw * positions[i][2];
         den += bw;
     }
-    if den.abs() <= 1.0e-15 {
+    if !nurbs_weight_holds(den, largest, degree, 0) {
         positions[0]
     } else {
         [num[0] / den, num[1] / den, num[2] / den]
@@ -1601,6 +1604,7 @@ fn eval_bezier_surface_with_partials(
     let mut dnum_u = [0.0; 3];
     let mut dnum_v = [0.0; 3];
     let mut den = 0.0;
+    let mut largest = 0.0_f64;
     let mut dden_u = 0.0;
     let mut dden_v = 0.0;
 
@@ -1611,6 +1615,7 @@ fn eval_bezier_surface_with_partials(
             let bv = bernstein(deg_n, j, v);
             let dbv = bernstein_deriv(deg_n, j, v);
             let w = weights[i][j];
+            largest = largest.max(w.abs());
             let p = positions[i][j];
             let bw = bu * bv * w;
             let bw_u = dbu * bv * w;
@@ -1625,7 +1630,7 @@ fn eval_bezier_surface_with_partials(
             dden_v += bw_v;
         }
     }
-    if den.abs() <= 1.0e-15 {
+    if !nurbs_weight_holds(den, largest, deg_m, deg_n) {
         return (positions[0][0], [0.0; 3], [0.0; 3]);
     }
     let pt = [num[0] / den, num[1] / den, num[2] / den];

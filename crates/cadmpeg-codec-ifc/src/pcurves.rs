@@ -927,6 +927,7 @@ fn eval_pcurve_2d(geom: &PcurveGeometry, s: f64) -> Option<Vec2> {
             let mut nu = 0.0;
             let mut nv = 0.0;
             let mut den = 0.0;
+            let mut largest = 0.0_f64;
             for (idx, nj) in basis.values() {
                 let p = pts.get(idx)?;
                 let w = weights
@@ -934,12 +935,13 @@ fn eval_pcurve_2d(geom: &PcurveGeometry, s: f64) -> Option<Vec2> {
                     .and_then(|ws| ws.get(idx))
                     .copied()
                     .unwrap_or(1.0);
+                largest = largest.max(w.abs());
                 let coeff = nj * w;
                 nu += coeff * p.u;
                 nv += coeff * p.v;
                 den += coeff;
             }
-            if !den.is_finite() || den.abs() <= 1e-18 {
+            if !cadmpeg_ir::eval::nurbs_weight_holds(den, largest, degree, 0) {
                 return None;
             }
             Some([nu / den, nv / den])
