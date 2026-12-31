@@ -4662,6 +4662,7 @@ mod tests {
     mod lowering;
     mod native_unlock;
     mod profile_correctness;
+    mod projected_curves;
     mod record_rules;
     mod several_bodies;
     mod split_face_pattern;
