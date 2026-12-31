@@ -249,12 +249,16 @@ fn a_path_without_the_marker_behind_its_identity_pair_names_no_place() {
     let mut bytes = locator(3, None, &KEYS);
     let mut component = Vec::new();
     lp_utf16(&mut component, COMPONENT);
-    let marker_at = bytes
+    let pair_end = bytes
         .windows(component.len())
         .position(|w| w == component)
         .unwrap()
         + component.len();
-    bytes[marker_at] = 3;
+    let wrapper_at = bytes
+        .windows(7)
+        .position(|w| w == b"\x03\x00\x00\x00258")
+        .unwrap();
+    bytes.drain(pair_end..wrapper_at);
     assert_eq!(reader(&bytes).place(SCOPE, 100), None);
 }
 
