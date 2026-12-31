@@ -15,7 +15,7 @@ use cadmpeg_ir::transform::Transform;
 use crate::design::names::Names;
 use crate::design::v11::sketches::frame_part;
 use crate::native::{
-    id_key, parse_finite, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord,
+    id_key, parse_finite, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord, ValueRecord,
 };
 use crate::placement::placement_matrix_unreported;
 
@@ -179,10 +179,16 @@ impl<'a> Graph<'a> {
     }
 }
 
+/// The first value element of a property, where no later element repeats it.
+fn first_value(property: &PropertyRecord) -> Option<&ValueRecord> {
+    let (first, rest) = property.values().split_first()?;
+    rest.iter()
+        .all(|value| value.tag != first.tag)
+        .then_some(first)
+}
+
 pub(super) fn value(property: &PropertyRecord) -> Option<&str> {
-    property
-        .values()
-        .first()?
+    first_value(property)?
         .attributes
         .get("value")
         .map(String::as_str)
@@ -230,15 +236,14 @@ pub(super) fn base(property: &PropertyRecord, axis: &str) -> Option<f64> {
 
 fn axis_coordinate(property: &PropertyRecord, axis: &str, attrs: [&str; 3]) -> Option<f64> {
     parse_finite(crate::facts::axis_text(
-        property.values().first()?,
+        first_value(property)?,
         axis,
         attrs,
     )?)
 }
 
 pub(super) fn vector(property: &PropertyRecord) -> Option<[f64; 3]> {
-    crate::facts::vector_value(property.values().first()?)
-        .map(cadmpeg_ir::scalar::FiniteVector::get)
+    crate::facts::sole_vector(property).map(cadmpeg_ir::scalar::FiniteVector::get)
 }
 
 pub(super) fn point(property: &PropertyRecord) -> Option<FinitePoint3> {

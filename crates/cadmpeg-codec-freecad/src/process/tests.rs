@@ -1255,8 +1255,9 @@ fn a_property_with_two_value_elements_is_not_read() {
     };
     assert_eq!(starts("One"), 1);
     assert_eq!(starts("Two"), 0);
-    assert!(read.holds("One.NumPasses"));
-    assert!(!read.holds("Two.NumPasses"));
+    let finishing = |name: &str| read.operation(name, "/technology/finishing_stepover");
+    assert!(finishing("One").is_object());
+    assert!(finishing("Two").is_null());
 }
 
 #[test]

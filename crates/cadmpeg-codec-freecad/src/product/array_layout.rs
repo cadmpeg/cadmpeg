@@ -247,7 +247,9 @@ where
         Some(placement) => crate::placement::own_placement_matrix(placement)?
             .ok_or("PathObject Placement is not stated")?
             .transform(),
-        None if property(target_props, "AttachmentSupport").is_some() => {
+        None if crate::attachment::support_property(|name| property(target_props, name))
+            .is_some() =>
+        {
             return Err("PathObject has no stored Placement".into());
         }
         None => Transform::identity(),
