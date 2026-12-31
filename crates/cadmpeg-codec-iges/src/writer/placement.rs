@@ -552,7 +552,7 @@ fn composite_map(
         let geometry = solved_curve(child)
             .and_then(flatten_curve)
             .map_err(|error| error.to_string())?;
-        let span = curve_reference_span(ctx, index.ir, &lookup, &segment.curve, &geometry)
+        let span = curve_reference_span(ctx, index.ir, lookup, &segment.curve, &geometry)
             .map_err(|error| error.to_string())?;
         let [start, end] = span.range.finite_components().map(FiniteReal::get);
         let (map, _) = maps

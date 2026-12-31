@@ -1433,6 +1433,9 @@ fn attach_segments(
     }
 }
 
+/// The datums of one compartment of a datum system, each with its modifiers.
+type DatumCell = Vec<(PmiId, Vec<DatumModifier>)>;
+
 fn datum_references_for_compartment(
     value: &Value,
     precedence: u32,
@@ -1441,7 +1444,7 @@ fn datum_references_for_compartment(
     typed: &mut HashSet<u64>,
     measurements: &mut MeasureContext<'_>,
     ctx: &DecodeContext<'_>,
-) -> Result<Result<Vec<(PmiId, Vec<DatumModifier>)>, String>, CodecError> {
+) -> Result<Result<DatumCell, String>, CodecError> {
     let Some(compartment_id) = value.reference() else {
         return Ok(Err(format!("compartment {precedence} is no reference")));
     };
