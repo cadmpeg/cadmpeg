@@ -54,7 +54,7 @@ use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::topology::owners::surfaces_of_loops;
+use cadmpeg_ir::topology::owners::{curves_of_edges, surfaces_of_loops};
 use cadmpeg_ir::topology::{BodyKind, Color, Face, LoopBoundary, PcurveUse, Sense};
 use cadmpeg_lower::use_intervals::UseIntervals;
 
@@ -1568,11 +1568,7 @@ fn pcurve_unit_class(surface: &SurfaceGeometry) -> PcurveUnits {
 fn unattached_coedge_supports(ir: &CadIr) -> BTreeSet<(&CurveId, &SurfaceId)> {
     let model = &ir.geometry;
     let records = TopologyRecords::new(model);
-    let edge_curves: BTreeMap<_, _> = model
-        .edges
-        .iter()
-        .filter_map(|edge| Some((&edge.id, edge.curve()?)))
-        .collect();
+    let edge_curves = curves_of_edges(&model.edges);
     model
         .coedges
         .iter()

@@ -22,7 +22,7 @@ use crate::xt::identity::XtScopeRole;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::eval::foot::{self, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::geometry::periods::{lifted, LoopWalk};
-use cadmpeg_ir::topology::owners::{loops_from_faces, surfaces_of_loops};
+use cadmpeg_ir::topology::owners::surfaces_of_loops;
 
 fn solve_restate_batch<C: Sync, V: Send, R: Send>(
     ctx: &DecodeContext<'_>,
@@ -3246,12 +3246,7 @@ fn coedge_pcurves_on_caches(
     chart_tolerances: &HashMap<&cadmpeg_ir::ids::ProceduralCurveId, f64>,
     linear: f64,
 ) -> Result<CoedgePcurveMoves, CodecError> {
-    let faces: HashMap<_, _> = brep
-        .faces
-        .iter()
-        .map(|face| (&face.id, &face.surface))
-        .collect();
-    let loop_surfaces = loops_from_faces(&faces, &brep.loops);
+    let loop_surfaces = surfaces_of_loops(&brep.faces, &brep.loops);
     let blend_loops: std::collections::HashSet<_> = brep
         .faces
         .iter()
