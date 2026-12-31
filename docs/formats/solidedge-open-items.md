@@ -64,7 +64,12 @@ whose cached planar witness matches the limit plane and whose resulting face
 passes through the hinge line at the draft angle). A later feature can remove
 or modify the face that lay on a limit plane.
 The meaning of the side for two planes that cross inside the profile is open;
-the decoder keeps the stored order with `feature.limit-order-assumed`. Save one
+the decoder keeps the stored order with `feature.limit-order-assumed`. The
+result for two planes that cross in the region of an open profile, but not on
+its curves, is also open; the decoder keeps the order of the curves with the
+same loss (§6.2). Save a cutout with one open line and a tilted end plane that
+crosses the start plane inside the body, on the removed side, and compare the
+walls. Save one
 extent between crossing planes with side `1` and with side `2`, and compare the
 walls. The part of a picked body that ends the extent is open; the decoder
 charges `feature.limit-body-assumed`. Save an extent that ends at a
@@ -586,7 +591,8 @@ that control the origin within the plane and the undirected x axis.
 **Question.** Which way does the walk of an open chain go when other members
 join both ends of the first listed member? With several open chains of a
 protrusion or of a revolved feature, which material region does the side
-select? What does an empty profile-side reference select for an open
+select? How does a chain extend past an end that is an arc, an elliptical arc
+or a spline? What does an empty profile-side reference select for an open
 protrusion? Does the thickness side of a base
 contour flange (§15.5) use the same walk, with value `1` on its left?
 
@@ -611,8 +617,11 @@ The decoder reads the other cases by the same rules and charges
 `feature.open-profile-side-assumed`. It states no side for chains that disagree.
 For the thickness side of a base contour flange it uses the same walk (§15.5)
 and charges `sheet-metal.contour-thickness-assumed`.
+It does not assume an extension of a curved end: for limit planes that are not
+parallel it charges `feature.limit-order-assumed` (§6.2).
 
-**Need.** Save a cutout whose first listed member lies inside the chain, and
+**Need.** Save a cutout with one arc, and one with one spline, whose ends lie
+inside the body, and compare the walls past the two ends. Save a cutout whose first listed member lies inside the chain, and
 compare the trimmed walls with the walk. Save a protrusion with two open
 profiles in matching and in opposing directions, and one with two open chains
 in one profile, and compare the added material regions. Repeat with a revolved
@@ -789,20 +798,30 @@ two-sided asymmetric finite cutout bound to named variables, and compare the
 `0x200` select, what do non-zero reference entities and rotated reference
 directions in `CLSID_JHoriz2d` and `CLSID_JVert2d` mean, how are proxy operands
 in sketch relations represented, and how are `CLSID_JEllipse2d`,
-`CLSID_JChamferCns2d`, `CLSID_JSlotCns2d`, `CLSID_JPattern2d`,
-`CLSID_JPatternCns2d`, and the shorter forms of older named constraints
-structured?
+`CLSID_JChamferCns2d`, `CLSID_JSlotCns2d`, `CLSID_JPattern2d`
+and `CLSID_JPatternCns2d` structured? In the shorter relation records, which
+point of a spline, an elliptical arc or a `CLSID_JPoint2d` does a point number
+name, and what does the value `4` of an orientation record state?
 
 **Known.** Section 5.5 defines selector bits `0x1`, `0x2`, `0x4` and `0x20` for
 `CLSID_JKeyPoint2d` (46 bytes), `CLSID_JPointOn2d` (34 bytes),
 `CLSID_JAlignHz2d` (74 bytes), `CLSID_JAlignVt2d` (74 bytes) and
-`CLSID_JIntersect2d` (38 bytes), plus `CLSID_JColinear2d` (22 bytes) and
+`CLSID_JIntersect2d` (38 bytes), and for one fixed point of a line, circle, arc
+or hole position in `CLSID_JFix2d` (30 bytes). The point number of a hole
+position, a sketch point, an elliptical arc or a spline end, and a point number
+with the whole-curve selector, are assumptions that charge
+`sketch.fixed-point-assumed`. A fixed point with another number or selector
+stays unread. Section 5.5 also defines
+`CLSID_JColinear2d` (22 bytes) and
 `CLSID_JSymmetric2d` (26 bytes, selector `0x0` for lines and `0x4` for
 centered curves; selector `0x6` and proxy axes stay unread). Section 5.5 also
-states the older named constraint classes at the current record lengths; their
-shorter forms (`KeyPoint Constraint` 30 bytes, `OnElement Constraint` 26 bytes,
-`Horizontal Constraint` and `Vertical Constraint` 18 bytes) lack the extended
-selector or direction fields and stay unread. Selector bit `0x200` occurs on
+states the older named constraint classes at the current record lengths and the
+shorter records of older saves, with the point numbers of lines, arcs, circles
+and holes. A shorter record with another point number, or with a point number on
+a spline, an elliptical arc or a `CLSID_JPoint2d`, stays unread. An 18-byte
+orientation record stores `0` or `4` at offset 14 and a 38-byte record can store
+`4` at offset 18; the decoder does not use the value. A 46-byte alignment record
+has six bytes at offset 24 without a known field. Selector bit `0x200` occurs on
 `CLSID_JBspCurve2d` paired with an index word at offset 30. Selector bit `0x40`
 occurs with `CLSID_JMTopologyProxy` and `CLSID_JPoint2d`, and `0x80` occurs
 with circular arcs and circles. Selector bit `0x8` occurs on circular entities,
@@ -839,11 +858,10 @@ resolve to `Operand::Frame(XAxis / YAxis)` or `Operand::Model` in
 marker) resolve to `Operand::Model` with a point witness in the sketch plane.
 The neutral IR `Operand::Model` carries
 no endpoint or keypoint selector, and edge monikers carry no structured
-`TopoName`, so other proxy operands in sketch relations stay unread. Relations with a null (`0`) operand,
-conflicting signed directions inside one `CLSID_JOffsetCns2d` (the neutral IR
-`SketchOffset` carries one signed distance along each source's left normal),
-and shorter legacy `CLSID_JHoriz2d` / `CLSID_JVert2d` records (18 bytes) also
-stay unread. `CLSID_JChamferCns2d` (54 bytes) stores three
+`TopoName`, so other proxy operands in sketch relations stay unread. Relations with a null (`0`) operand
+and conflicting signed directions inside one `CLSID_JOffsetCns2d` (the neutral
+IR `SketchOffset` carries one signed distance along each source's left normal)
+also stay unread. `CLSID_JChamferCns2d` (54 bytes) stores three
 curve identifiers at offsets 8, 12 and 16 and two `f64` distances at offsets 32
 and 40.
 
@@ -852,8 +870,12 @@ ellipse, two lines and a mirror axis. Save one variant per change: attach a
 line end to a spline interior point; attach a line end to a circle quadrant
 point; rotate the sketch coordinate system and place a horizontal constraint;
 place a symmetric constraint about a model edge and about a reference plane;
-place a chamfer constraint between two lines. Compare the changed selector
+place a chamfer constraint between two lines; fix the centre of a hole, the
+end of a spline and the end of an elliptical arc. Compare the changed selector
 words, reference direction vectors, proxy headers and operand identifiers.
+In an older save with the shorter relation records, attach a line end to each
+end of a spline and of an elliptical arc, and make a line horizontal by each
+available command. Compare the point numbers and the value at offset 14.
 Extend the neutral IR if projected model-edge keypoints must be stated.
 
 ### DR-4524. Sketch dimension angle sectors and remaining dimension kinds

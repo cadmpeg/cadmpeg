@@ -1053,6 +1053,17 @@ pub(crate) struct ProfileSideCurves {
     pub(crate) clockwise: BTreeSet<u32>,
 }
 
+/// Exchange the start and the end angle of a circular or an elliptical arc.
+pub(crate) fn exchange_ends(curve: &mut PlanarCurve) {
+    match curve {
+        PlanarCurve::Arc { start, end, .. } => std::mem::swap(start, end),
+        PlanarCurve::Ellipse {
+            range: Some(range), ..
+        } => range.reverse(),
+        _ => {}
+    }
+}
+
 pub(crate) fn profile_side_curves(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1071,13 +1082,7 @@ pub(crate) fn profile_side_curves(
             continue;
         }
         clockwise.insert(*key);
-        match curve {
-            PlanarCurve::Arc { start, end, .. } => std::mem::swap(start, end),
-            PlanarCurve::Ellipse {
-                range: Some(range), ..
-            } => range.reverse(),
-            _ => {}
-        }
+        exchange_ends(curve);
     }
     Ok(ProfileSideCurves {
         curves: profile.curves,
@@ -2020,6 +2025,12 @@ pub(crate) fn project(
                 projected.assumed_dimensions
             )),
         );
+    }
+    if projected.assumed_fixed_points > 0 {
+        losses.push(SolidEdgeLossCode::SketchFixedPointAssumed.note(format!(
+            "{} fix relation(s) name the fixed point by an assumed point number",
+            projected.assumed_fixed_points
+        )));
     }
     for ((class, reason), count) in projected.unread {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(

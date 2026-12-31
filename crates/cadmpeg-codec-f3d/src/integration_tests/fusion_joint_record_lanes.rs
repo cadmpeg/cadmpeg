@@ -233,19 +233,20 @@ fn a_joint_to_the_origin_of_its_component_picks_there_in_a_file_and_in_an_archiv
     let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("sub.f3d", design)]);
     let result = decode(archive);
     let ir = result.ir();
-    let (_, contexts) = only_joint(ir);
+    let (component, contexts) = only_joint(ir);
+    let name = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| Some(&definition.id) == component)
+        .and_then(|definition| definition.source_name.as_deref());
+    assert_eq!(name, Some("Sub"));
     let mut paths = contexts
         .iter()
         .map(|context| path_names(ir, context.as_ref()))
         .collect::<Vec<_>>();
     paths.sort();
-    assert_eq!(
-        paths,
-        [
-            vec!["Sub".to_owned()],
-            vec!["Sub".to_owned(), "A".to_owned()]
-        ]
-    );
+    assert_eq!(paths, [vec![], vec!["A".to_owned()]]);
 }
 
 /// Fusion holds the two frames of a revolute joint together, so the frame on

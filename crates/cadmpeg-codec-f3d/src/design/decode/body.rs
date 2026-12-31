@@ -35,6 +35,7 @@ use std::collections::{HashMap, HashSet};
 
 pub(crate) fn decode_body_members(
     scan: &ContainerScan,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<DesignBodyMember>, CodecError> {
     let mut out = Vec::new();
     let mut prefix = Vec::new();
@@ -55,20 +56,25 @@ pub(crate) fn decode_body_members(
         else {
             continue;
         };
+        let mut report = |reason: &str| {
+            losses.push(
+                crate::loss::F3dLossCode::BodyMembersUnreadable
+                    .note(format!("{}: BodiesRoot member list {reason}", entry.name)),
+            );
+        };
         let Some(count_offset) = start.checked_add(prefix.len()) else {
+            report("offset overflows");
             continue;
         };
         let mut view = View::over_retained(bytes);
-        if view.seek(count_offset).is_none() {
-            continue;
-        }
-        let Some(count) = view.u32_le().map(index_from_u32) else {
-            continue;
-        };
-        if count > 100_000 {
-            continue;
-        }
-        let Some(count) = bounded_len(u64_from_index(count), 11, view.remaining()) else {
+        let Some(count) = view
+            .seek(count_offset)
+            .and_then(|()| view.u32_le())
+            .map(index_from_u32)
+            .filter(|&count| count <= 100_000)
+            .and_then(|count| bounded_len(u64_from_index(count), 11, view.remaining()))
+        else {
+            report("has a truncated or out-of-bounds count");
             continue;
         };
 
@@ -102,6 +108,8 @@ pub(crate) fn decode_body_members(
         }
         if decoded.len() == count && bytes.get(view.position()) == Some(&0) {
             out.extend(decoded);
+        } else {
+            report("entry or closing terminator is malformed");
         }
     }
     Ok(out)
@@ -1870,11 +1878,29 @@ mod tests {
         zip.write_all(&bulk).unwrap();
         let archive = zip.finish().unwrap().into_inner();
         with_scan(&archive, |scan| {
-            let members = super::decode_body_members(scan).unwrap();
+            let mut losses = Vec::new();
+            let members = super::decode_body_members(scan, &mut losses).unwrap();
+            assert!(losses.is_empty());
             assert_eq!(members.len(), 1);
             assert_eq!(
                 members[0].id(),
                 &cadmpeg_f3d_native::ids::native_design_body_member_id(ENTRY, member_offset)
+            );
+        });
+        let mut bad = bulk;
+        bad[member_offset] = 9;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        write_synthetic_manifests(&mut zip, stored);
+        zip.start_file(ENTRY, stored).unwrap();
+        zip.write_all(&bad).unwrap();
+        let bad_archive = zip.finish().unwrap().into_inner();
+        with_scan(&bad_archive, |scan| {
+            let mut losses = Vec::new();
+            let members = super::decode_body_members(scan, &mut losses).unwrap();
+            assert!(members.is_empty());
+            assert_eq!(
+                losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+                [&F3dLossCode::BodyMembersUnreadable.kind()]
             );
         });
     }

@@ -365,7 +365,8 @@ fn lower_model(
     let has_meshes = !product.surface_meshes.is_empty() || !product.face_meshes.is_empty();
     let has_clouds = !product.point_clouds.is_empty();
     let has_exact_brep = !doc.exact_brep.is_empty();
-    if !has_products && !has_meshes && !has_clouds && !has_exact_brep {
+    let has_views = !product.saved_views.is_empty();
+    if !has_products && !has_meshes && !has_clouds && !has_exact_brep && !has_views {
         let pmi_result = crate::pmi_lower::lower_pmi(
             &doc.exchange,
             &doc.pmi_extras,
@@ -610,7 +611,7 @@ fn lower_model(
     let point_cloud_owner = build_point_cloud_owner_map(product, &internal_def_ids);
 
     // Lower SurfaceMesh and FaceMesh tessellations.
-    lower_meshes(
+    let (emitted_surface_meshes, emitted_face_meshes) = lower_meshes(
         product,
         mm_per_unit,
         &root_def_id,
@@ -659,6 +660,29 @@ fn lower_model(
         &doc.exchange,
         &doc.pmi_extras,
         &brep_result.map,
+        mm_per_unit,
+        doc.units.angular_rad_per_unit,
+        ir,
+    );
+
+    // Lower deduplicated color/transparency appearances.
+    let emitted_occurrences: BTreeSet<cadmpeg_ir::ids::OccurrenceId> =
+        occurrences.iter().map(|o| o.id.clone()).collect();
+    crate::appearances::lower_appearances(
+        &product.appearances,
+        &crate::appearances::AppearanceLowerCtx {
+            topo_map: &brep_result.map,
+            emitted_surface_meshes: &emitted_surface_meshes,
+            emitted_face_meshes: &emitted_face_meshes,
+            defs_by_id: &defs_by_id,
+            emitted_occurrences: &emitted_occurrences,
+        },
+        ir,
+    );
+
+    // Lower `<ViewSet>` saved views.
+    crate::views::lower_saved_views(
+        &product.saved_views,
         mm_per_unit,
         doc.units.angular_rad_per_unit,
         ir,
@@ -1006,19 +1030,41 @@ fn lower_meshes(
     surface_owner: &BTreeMap<u64, ProductDefinitionId>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) {
+) -> (BTreeSet<u64>, BTreeSet<u64>) {
     let surface_by_id: BTreeMap<u64, &QifSurfaceMesh> = product
         .surface_meshes
         .iter()
         .map(|mesh| (mesh.id, mesh))
         .collect();
     let mut consumed_surface_ids: BTreeSet<u64> = BTreeSet::new();
+    let mut emitted_surface_meshes: BTreeSet<u64> = BTreeSet::new();
+    let mut emitted_face_meshes: BTreeSet<u64> = BTreeSet::new();
 
     for mesh in &product.surface_meshes {
         if mesh.has_binary_vertices || mesh.has_binary_triangles {
+            let detail = if mesh.binary_pending_reasons.is_empty() {
+                "stores binary vertex/triangle arrays that are not decoded".to_owned()
+            } else {
+                mesh.binary_pending_reasons.join("; ")
+            };
+            losses.push(
+                QifLossCode::BinaryMeshPending
+                    .note(format!("QIF SurfaceMesh id={} {detail}", mesh.id)),
+            );
+            continue;
+        }
+        if !mesh.binary_pending_reasons.is_empty() {
             losses.push(QifLossCode::BinaryMeshPending.note(format!(
-                "QIF SurfaceMesh id={} stores binary vertex/triangle arrays that are not decoded",
-                mesh.id
+                "QIF SurfaceMesh id={} {}",
+                mesh.id,
+                mesh.binary_pending_reasons.join("; ")
+            )));
+        }
+        if !mesh.binary_invalid_reasons.is_empty() {
+            losses.push(QifLossCode::MeshInvalid.note(format!(
+                "QIF SurfaceMesh id={} {}",
+                mesh.id,
+                mesh.binary_invalid_reasons.join("; ")
             )));
             continue;
         }
@@ -1046,15 +1092,29 @@ fn lower_meshes(
             losses,
         ) {
             consumed_surface_ids.insert(mesh.id);
+            emitted_surface_meshes.insert(mesh.id);
             ir.model.tessellations.push(tess);
         }
     }
 
     for face_mesh in &product.face_meshes {
         if face_mesh.has_binary_triangles {
-            losses.push(QifLossCode::BinaryMeshPending.note(format!(
-                "QIF FaceMesh id={} stores binary triangle arrays that are not decoded",
-                face_mesh.id
+            let detail = if face_mesh.binary_pending_reasons.is_empty() {
+                "stores binary triangle arrays that are not decoded".to_owned()
+            } else {
+                face_mesh.binary_pending_reasons.join("; ")
+            };
+            losses.push(
+                QifLossCode::BinaryMeshPending
+                    .note(format!("QIF FaceMesh id={} {detail}", face_mesh.id)),
+            );
+            continue;
+        }
+        if !face_mesh.binary_invalid_reasons.is_empty() {
+            losses.push(QifLossCode::MeshInvalid.note(format!(
+                "QIF FaceMesh id={} {}",
+                face_mesh.id,
+                face_mesh.binary_invalid_reasons.join("; ")
             )));
             continue;
         }
@@ -1105,9 +1165,12 @@ fn lower_meshes(
             },
             losses,
         ) {
+            emitted_face_meshes.insert(face_mesh.id);
             ir.model.tessellations.push(tess);
         }
     }
+
+    (emitted_surface_meshes, emitted_face_meshes)
 }
 
 struct MeshBuildInput<'a> {

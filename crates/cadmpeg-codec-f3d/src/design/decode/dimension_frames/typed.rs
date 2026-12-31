@@ -12,10 +12,10 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 
 use super::{
-    annotation_property_block, dimension_companion_keys, dimension_geometry_indices,
-    dimension_parameter_index, registered_dimension_frames, sketch_entity_indices,
-    DimensionDecodeInputs, NullLocus, DIMENSION_PRESENTATION_V3_PAIR_TYPE_GUID,
-    DIMENSION_PRESENTATION_V3_TYPE_GUID,
+    annotation_property_block, dimension_class_tag, dimension_companion_keys,
+    dimension_geometry_indices, dimension_parameter_index, registered_dimension_frames,
+    sketch_entity_indices, DimensionDecodeInputs, NullLocus,
+    DIMENSION_PRESENTATION_V3_PAIR_TYPE_GUID, DIMENSION_PRESENTATION_V3_TYPE_GUID,
 };
 use crate::design::decode::meta::{
     decode_types, stream_types_by_class_tag, stream_types_by_entity, CachedDesignPrimaryFrame,
@@ -28,9 +28,7 @@ use crate::layout::sketch_item_dimension_frame_head_typed as head;
 use crate::layout::sketch_item_dimension_frame_paired_typed as paired;
 use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
-use cadmpeg_f3d_native::bytes::{
-    lp_ascii_filtered_view, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN,
-};
+use cadmpeg_f3d_native::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
@@ -134,7 +132,7 @@ impl StreamContext<'_> {
     }
 
     fn class_type(&self, bytes: &[u8], at: usize) -> Option<&str> {
-        let (class_tag, _) = lp_ascii_filtered_view(bytes, at, 3..=3, u8::is_ascii_digit)?;
+        let (class_tag, _) = dimension_class_tag(bytes, at)?;
         self.class_types
             .get(&class_tag.parse::<u32>().ok()?)
             .copied()
@@ -377,7 +375,7 @@ fn parse_typed_dimension_frame(
     source: &Source<'_>,
     context: &StreamContext<'_>,
 ) -> Option<DesignDimensionAnnotationFrame> {
-    let (class_tag, after_tag) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
+    let (class_tag, after_tag) = dimension_class_tag(bytes, start)?;
     let frame_type = context.class_type(bytes, start)?;
     let head_bytes = bytes.get(start..)?;
     if head_bytes.get(head::ZERO_RUN..head::MARKER) != Some(&head::ZERO_RUN_VALUE)
@@ -421,8 +419,7 @@ fn parse_typed_dimension_frame(
         Source::Index(record) if record.member_end < record.end => record.member_end,
         Source::Index(_) => return None,
     };
-    let (paired_class_tag, _) =
-        lp_ascii_filtered_view(bytes, paired_byte_offset, 3..=3, u8::is_ascii_digit)?;
+    let (paired_class_tag, _) = dimension_class_tag(bytes, paired_byte_offset)?;
     if !context
         .class_type(bytes, paired_byte_offset)?
         .eq_ignore_ascii_case(DIMENSION_PRESENTATION_V3_PAIR_TYPE_GUID)

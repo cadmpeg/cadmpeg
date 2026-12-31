@@ -58,6 +58,8 @@ pub(crate) enum ChainAnchor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OpenChainOrientation {
     pub(crate) reverse: bool,
+    /// Whether the walk goes from the last link to the first.
+    pub(crate) against_links: bool,
     pub(crate) anchor: ChainAnchor,
 }
 
@@ -89,6 +91,7 @@ pub(crate) fn orient_open_chain(
         .ok_or("chain direction does not read")?;
     Ok(OpenChainOrientation {
         reverse: against ^ is_clockwise,
+        against_links: first_against ^ first.reversed,
         anchor,
     })
 }

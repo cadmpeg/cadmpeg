@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::carchive::reader::WalkedEntity;
+use crate::design_read::SweepPath;
+use crate::loss::SldprtLossCode;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::test_support::carchive::walk_of;
 
@@ -33,7 +35,16 @@ fn a_sweep_along_edges_takes_those_of_its_second_group() {
         walk_of(&mut exact, &lane.id).groups = groups.collect();
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
-        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let datums = crate::resolved_features::datums::Datums::default();
+        let lanes = &native.feature_input_lanes;
+        let retained = SweepPath::Retained("its path record".to_owned());
+        let read = crate::design_read::DesignRead {
+            nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
+            sweep_paths: std::collections::HashMap::from([(record_id(&native, "Last"), retained)]),
+            ..Default::default()
+        };
+        let (timeline, _, typed) =
+            super::super::typed_timeline_with_read(&ir, &native, None, objects, &read);
         let Operation::Sweep(sweep) = &timeline_feature(&timeline, "Last").definition.operation
         else {
             panic!("a sweep")
@@ -43,5 +54,8 @@ fn a_sweep_along_edges_takes_those_of_its_second_group() {
             _ => 0,
         };
         assert_eq!(count, known);
+        // The design names the edges, so the native record is no loss.
+        let retained = noted(&typed.operations, SldprtLossCode::FeatureSweepPathRetained);
+        assert_eq!(retained.is_some(), known == 0);
     }
 }

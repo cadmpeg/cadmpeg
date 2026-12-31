@@ -1363,7 +1363,39 @@ A `CLSID_JFix2d` object has 30 bytes:
 | Offset | Field |
 | ---: | --- |
 | 8 | `u32` identifier of the fixed curve |
-| 12 | 18-byte whole-entity selector |
+| 12 | `u32` point number |
+| 16 | six zero bytes |
+| 22 | `u32` point number, repeated |
+| 26 | `u32` selector of the fixed part |
+
+A relation that fixes the whole curve stores `0xFFFFFFFF` in both point number
+fields and the selector `0x00004000`. A relation that fixes one point of the
+curve stores the number of the point in both fields. Its selector is the
+keypoint selector of the same point:
+
+| Curve | Point number | Selector | Point |
+| --- | ---: | ---: | --- |
+| line | `0` | `0x1` | start |
+| line | `1` | `0x2` | end |
+| line | `2` | `0x20` | midpoint |
+| circle or hole position | `0` | `0x4` | centre |
+| arc | `0` | `0x4` | centre |
+| arc | `1` | `0x1` | stored start |
+| arc | `2` | `0x2` | stored end |
+
+The stored start and end of a clockwise arc map to the canonical points as for
+the other keypoint selectors. The point number of a hole position is an
+assumption from the point indices of the dimension operands below. The decoder
+also assumes these point numbers:
+
+- `0` with `0x4` for a `CLSID_JPoint2d` member
+- the numbers of a circular arc for an elliptical arc
+- `0` with `0x1` for the start and `1` with `0x2` for the end of a spline
+
+Each assumed point number charges `sketch.fixed-point-assumed` (DR-4523). The
+decoder states the fixed point as a fixed keypoint of the curve. The relation
+stays unread when the two point numbers differ, when the selector does not agree
+with the point number, or when the curve is of another type.
 
 A `CLSID_JSymmetric2d` object has 26 bytes and states reflection symmetry of
 two operands about an axis line:
@@ -1383,13 +1415,98 @@ major axis directions, and arc ends and midpoints when bounded, or point
 coordinates.
 
 Older named constraint classes (`KeyPoint Constraint`, `OnElement Constraint`,
+`AlignHorizontal Constraint`, `AlignVertical Constraint`,
 `Horizontal Constraint`, `Vertical Constraint`, `Concentric Constraint`,
-`Equal Constraint`, `Parallel Constraint` and `Tangent Constraint`) share the
-layouts of `CLSID_JKeyPoint2d`, `CLSID_JPointOn2d`, `CLSID_JHoriz2d`,
-`CLSID_JVert2d`, `CLSID_JConcentric2d`, `CLSID_JEqual2d`, `CLSID_JParallel2d`
-and `CLSID_JTangent2d` when stored at the same record lengths. The decoder
-reads them under those assumed layouts with `feature.legacy-operands-assumed`
-(§4.2). Shorter records remain unread.
+`Equal Constraint`, `Parallel Constraint`, `Perpendicular Constraint` and
+`Tangent Constraint`) share the layouts of `CLSID_JKeyPoint2d`,
+`CLSID_JPointOn2d`, `CLSID_JAlignHz2d`, `CLSID_JAlignVt2d`, `CLSID_JHoriz2d`,
+`CLSID_JVert2d`, `CLSID_JConcentric2d`, `CLSID_JEqual2d`, `CLSID_JParallel2d`,
+`CLSID_JPerpendicular2d` and `CLSID_JTangent2d` when stored at the same record
+lengths. The decoder reads them under those assumed layouts with
+`feature.legacy-operands-assumed` (§4.2).
+
+Older saves store some of these relations in shorter records, under the older
+or the current class name. A shorter record names a point of a curve by a point
+number and not by a selector. The number gives this selector:
+
+| Curve | `0` | `1` | `2` |
+| --- | --- | --- | --- |
+| line | start (`0x1`) | end (`0x2`) | midpoint (`0x20`) |
+| arc | centre (`0x4`) | stored start (`0x1`) | stored end (`0x2`) |
+| circle, `CLSID_JHole2d` | centre (`0x4`) | | |
+
+A shared-point or alignment record of 26 or 30 bytes stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first curve |
+| 12 | `u32` identifier of the second curve |
+| 16 | `u32` point number on the first curve |
+| 20 | `u32` point number on the second curve |
+| 24 | zero bytes to the end |
+
+An alignment record of 46 bytes stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first curve |
+| 12 | `u32` identifier of the second curve |
+| 16 | `u32` point number on the first curve |
+| 20 | `u32` point number on the second curve |
+| 30 | `u32` point number on the first curve, again |
+| 34 | `u32` keypoint selector on the first curve |
+| 38 | `u32` point number on the second curve, again |
+| 42 | `u32` keypoint selector on the second curve |
+
+A point-on-curve record of 22 or 26 bytes stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the curve whose keypoint lies on the other curve |
+| 12 | `u32` identifier of the host curve |
+| 16 | `u32` point number on the curve at offset 8 |
+| 20 | zero bytes to the end |
+
+An orientation record of 14 or 18 bytes stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the line |
+| 12 | two zero bytes |
+| 14 | `u32` `0` or `4`, in the 18-byte record only |
+
+The 38-byte orientation record can store the same value `4` at offset 18. The
+meaning of the value is not known, and the decoder does not use it. The decoder
+also does not use bytes 24 through 29 of a 46-byte alignment record.
+
+A pair record of 18 bytes stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first curve |
+| 12 | `u32` identifier of the second curve |
+| 16 | two zero bytes |
+
+The 18-byte pair record occurs for the equal, tangent, perpendicular and
+parallel relations. The shorter orientation and alignment records state no
+reference direction. Their relation is to the sketch axes.
+
+The decoder states the relation of a shorter record only when the saved
+geometry has it within the tolerances of the longer records. A relation that
+the saved geometry does not have is reported in `sketch.relation-disagrees`.
+For a shorter record, the decoder also makes these tests:
+
+- A point on an ellipse or a spline is on that curve. An elliptical arc counts
+  with its whole ellipse.
+- A line that is perpendicular to an arc or a circle passes through the centre.
+- Two curves whose tangency their circles, lines and ellipses do not decide
+  have parallel tangents at an end that they share.
+
+A shorter record stays unread in `sketch.relations-unread` when the saved
+geometry does not decide the relation, when the table gives no point for the
+number on that curve, when the point number and the selector of a 46-byte
+record do not agree, when a zero byte is not zero, or when an operand is not a
+curve of the sketch.
 
 A `CLSID_JFilletCns2d` object has 62 bytes linking two curves through one
 tangent arc:
@@ -1527,11 +1644,11 @@ A member whose layout and operands parse but whose stored value or geometry
 disagrees with the saved sketch state is reported by class and reason in
 `sketch.relation-disagrees`.
 
-A fixed-curve selector is `u32` `0xFFFFFFFF` followed by the bytes
-`00 00 00 00 00 00 FF FF FF FF 00 40 00 00`. With the same suffix, selector
-`0` fixes the start of a line and selector `1` fixes its end. Other point-fix
-selectors stay unread. Each generated keypoint has the construction role of
-its curve.
+A `CLSID_JFix2d` object on a line can hold point number `0` or `1` at offset
+12 with the whole-curve values at offsets 22 and 26. The decoder assumes that
+such an object fixes the start (`0`) or the end (`1`) of the line, with
+`sketch.fixed-point-assumed` (DR-4523). Each
+generated keypoint has the construction role of its curve.
 
 A dimension has a design parameter when it has a name, is driven, has a
 readable formula or external formula link, or is an input of a stated formula.
@@ -1656,11 +1773,37 @@ the feature unresolved with `feature.extent-unread`. The decoder requires
 exactly one end operand. For two planes, it compares intersection heights along
 the profile normal over the sketch curves that read. A spline counts with its
 poles, because it lies in their convex hull. The lower plane starts the span. Planes that touch at the edge of the profile keep this order.
+This comparison is complete for a closed profile only: the difference of the
+two heights is linear, so its values in the region lie between its values on
+the boundary.
 The side does not order two planes: with side `2` the end plane can be the
 lower one, and the side can be empty. When the planes cross inside the
 profile or among the poles of a spline, or no curve establishes the order, the
 decoder assumes that the span runs from the stored start plane to the stored
 end plane and charges `feature.limit-order-assumed`.
+
+The region of an open profile reaches past the sketch curves. It is the stated
+side of the chain and of the extensions of its two ends, and the body limits
+it. The file states no bound of the body before the feature. Parallel planes
+keep one order in the whole region. Planes that are not parallel cross on one
+line of the profile plane, and their order is opposite in the half-plane past
+that line. The order of the curves is certain for the region when all these
+conditions are true for each open chain:
+
+- The two ends of the chain are lines. A line extends along itself. The
+  extension of an arc, an elliptical arc or a spline is not settled (DR-4247).
+- Neither extension meets the chain or the other extension.
+- Neither extension enters the half-plane.
+- The half-plane is not on the side of the chain that the feature uses. A side
+  that does not read, or that charges
+  `feature.open-profile-side-assumed`, counts as both sides.
+
+Each chain uses the line in its own profile plane. Planes whose height
+difference does not change in that plane do not cross in it.
+
+When a condition is false, the decoder keeps the order of the curves as an
+assumption and charges `feature.limit-order-assumed`.
+
 A plane perpendicular to the profile plane, or limits that coincide over the
 profile, leave the feature unresolved with `feature.extent-unread`.
 

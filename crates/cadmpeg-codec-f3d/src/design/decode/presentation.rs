@@ -1706,6 +1706,28 @@ mod tests {
     }
 
     #[test]
+    fn typed_browser_node_entities_ignores_unregistered_records() {
+        const GUID: &str = "11111111-2222-8333-a444-555555555555";
+        let mut bytes = Vec::new();
+        push_browser_node(&mut bytes, "256", 43, GUID, [0, 1, 1], 42);
+        let meta = meta_of(
+            vec![design_type(
+                "00000000-0000-4000-8000-000000000099",
+                None,
+                1,
+                "",
+                vec![43],
+            )],
+            vec![primary_record(43, 0)],
+        );
+        let frames = design_primary_frames(&bytes, &meta).unwrap();
+        let mut losses = Vec::new();
+        let entities = super::browser_node_entities(&bytes, &meta, &frames, &mut losses).unwrap();
+        assert!(entities.is_empty());
+        assert!(losses.is_empty());
+    }
+
+    #[test]
     fn a_default_body_name_is_no_user_name_in_any_interface_language() {
         let named = |name: &str| BodyPresentation {
             byte_offset: 0,

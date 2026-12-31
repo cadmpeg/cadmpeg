@@ -391,6 +391,8 @@ fn component_paths(
                 .map(ComponentPathTransform::try_from)
                 .transpose()
                 .ok()?;
+            let closing_chain = crate::xref::component_path_closing_chain(&carrier.frame_bytes)
+                .and_then(|chain| chain.to_design_closing_chain());
             Some(DesignComponentPath {
                 id: format!(
                     "{scope}:design-component-path#{}",
@@ -423,6 +425,7 @@ fn component_paths(
                     })
                     .collect(),
                 transform,
+                closing_chain,
                 frame_bytes: carrier.frame_bytes.into(),
             })
         })
@@ -1291,33 +1294,17 @@ fn occurrence_property_prelude(
     record_index: u32,
     component: (u64, Option<&str>),
 ) -> Option<PropertyPrelude> {
-    if frame.get(at) != Some(&0) {
-        return None;
-    }
-    let count = View::u32_le_at(frame, at.checked_add(1)?)?;
-    let mut at = at.checked_add(5)?;
-    let count =
-        cadmpeg_core::decode::bounded_len(u64::from(count), 5, frame.len().checked_sub(at)?)?;
-    if count == 0 {
-        return None;
-    }
-    let mut names = ctx
-        .alloc_filled(count, String::new(), "F3D occurrence property names")
-        .ok()?;
-    for slot in &mut names {
-        let (name, end) = lp_ascii_filtered_view(frame, at, 1..=64, u8::is_ascii_alphanumeric)?;
-        name.clone_into(slot);
-        at = end;
-    }
-    if frame.get(at) != Some(&0) {
-        return None;
-    }
-    at = at.checked_add(1)?;
-    if cadmpeg_f3d_native::bytes::take_reference(frame, &mut at)?.local()?
-        != (u64::from(record_index), None)
-    {
-        return None;
-    }
+    let mut at = at;
+    let names = cadmpeg_f3d_native::bytes::take_occurrence_prelude_header(
+        frame,
+        &mut at,
+        u64::from(record_index),
+        |count| {
+            ctx.alloc_filled(count, String::new(), "F3D occurrence property names")
+                .ok()
+        },
+        |names, index, name| name.clone_into(&mut names[index]),
+    )?;
     let map_record_index = match cadmpeg_f3d_native::bytes::take_owned_reference(frame, &mut at)? {
         cadmpeg_f3d_native::bytes::Reference::Null => None,
         reference => match reference.into_local()? {

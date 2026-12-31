@@ -15,6 +15,7 @@ pub(crate) fn placement(
     let root = components.roots.get(&components.root_component?)?;
     let mut visited = BTreeSet::new();
     let mut world = Transform::identity();
+    let mut superseded = None;
     loop {
         if !visited.insert(owner)
             || components
@@ -53,7 +54,22 @@ pub(crate) fn placement(
         {
             return None;
         }
-        let local = super::neutral_transform(carrier.pose().rows()).ok()?;
+        let rows = if carrier.current_pose.is_some() {
+            let superseded = superseded.get_or_insert_with(|| {
+                super::paths::superseded_paths(
+                    sources.paths,
+                    sources.occurrences,
+                    sources.components,
+                )
+            });
+            super::paths::current_pose(carrier, superseded).map_or_else(
+                || carrier.pose().rows(),
+                |pose| crate::xref::pose_rows(pose.transform),
+            )
+        } else {
+            carrier.pose().rows()
+        };
+        let local = super::neutral_transform(rows).ok()?;
         world = local.compose(world).ok()?;
         owner = carrier.owner_entity;
     }
