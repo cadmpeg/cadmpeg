@@ -6250,7 +6250,7 @@ impl EmitBackend for DeferredEmit<'_, '_> {
             fin.current.current(),
             &sources,
             fin.delta_id,
-        )?;
+        );
         reader.projected_ends = sources
             .iter()
             .try_fold(reader.projected_ends, |acc, source| {
@@ -6962,7 +6962,7 @@ impl Reader<'_, '_> {
         current: &Current<'_>,
         sources: &[&StoredSourceMeta],
         evaluation: &EvaluationId,
-    ) -> Result<(), CodecError> {
+    ) {
         let mut helices = HashSet::<&str>::new();
         for change in changes {
             if let Some(delta) = change.delta_ref(arena) {
@@ -7005,7 +7005,7 @@ impl Reader<'_, '_> {
             .map(Note::record)
             .collect::<HashSet<_>>();
         if noted.is_empty() {
-            return Ok(());
+            return;
         }
         let mut stated_ids = FastSet::<String>::default();
         if rewrites.is_empty() {
@@ -7039,7 +7039,6 @@ impl Reader<'_, '_> {
                     .push(note.loss(&format!("{evaluation} {}", note.record())));
             }
         }
-        Ok(())
     }
 
     fn carry_deferred(
