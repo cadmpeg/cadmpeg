@@ -43,14 +43,10 @@ const ROW_SUFFIX_LEN: u8 = 5;
 
 fn checked_positions<T, O: CheckedOffset, const N: usize>(
     indices: &[CompactIndexTarget<T>; N],
-    mut offset: O,
+    offset: O,
 ) -> Option<[O; N]> {
-    let mut out = [offset; N];
-    for (slot, index) in out.iter_mut().zip(indices) {
-        *slot = offset;
-        offset = offset.checked_add_u16(u16::from(index.atom.byte_len()))?;
-    }
-    Some(out)
+    super::compact::compact_offsets(indices, offset, |index| usize::from(index.atom.byte_len()))
+        .map(|(positions, _)| positions)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

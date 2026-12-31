@@ -129,11 +129,12 @@ impl TryFrom<DataBlockCountedIndexLaneWire> for DataBlockCountedIndexLane {
                 .map_err(|error| format!("anchor_index/raw_anchor_index: {error}"))?,
             target: wire.anchor_data_block,
         };
-        let frame = CountedLane::<String, u64>::new(anchor, members, wire.source_offset)
-            .ok_or("source_offset: counted lane extent overflows")?;
-        if frame.anchor().offset != wire.anchor_source_offset {
-            return Err("anchor_source_offset: inconsistent with counted lane".into());
-        }
+        let frame = crate::om::check_wire(
+            CountedLane::<String, u64>::new(anchor, members, wire.source_offset),
+            |frame| frame.anchor().offset == wire.anchor_source_offset,
+            "source_offset: counted lane extent overflows",
+            "anchor_source_offset: inconsistent with counted lane",
+        )?;
         if frame
             .members()
             .map(|index| index.offset)
@@ -194,11 +195,12 @@ impl TryFrom<DataBlockAbrReferenceLaneWire> for DataBlockAbrReferenceLane {
                 _ => return Err("slot_indices/slot_data_blocks/raw_slot_indices: inconsistent null or target token".into()),
             };
         }
-        let frame = AbrLane::<String, u64>::new(slots, wire.source_offset)
-            .ok_or("source_offset: ABR lane extent overflows")?;
-        if frame.slots().each_ref().map(|slot| slot.offset) != wire.slot_source_offsets {
-            return Err("slot_source_offsets: inconsistent with compact token widths".into());
-        }
+        let frame = crate::om::check_wire(
+            AbrLane::<String, u64>::new(slots, wire.source_offset),
+            |frame| frame.slots().each_ref().map(|slot| slot.offset) == wire.slot_source_offsets,
+            "source_offset: ABR lane extent overflows",
+            "slot_source_offsets: inconsistent with compact token widths",
+        )?;
         Ok(Self {
             id: wire.id,
             section_ordinal: wire.section_ordinal,

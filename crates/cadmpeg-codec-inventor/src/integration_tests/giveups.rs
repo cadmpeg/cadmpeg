@@ -738,6 +738,11 @@ fn protein_disagreeing_definition_catalog_members_collapse_category() {
         .find(|appearance| appearance.asset_guid.as_deref() == Some("phys-1"))
         .expect("PhysMatSchema appearance");
     assert_eq!(phys_appearance.category, None);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::InventorLossCode::MaterialCatalogConflict.kind()));
 }
 
 #[test]

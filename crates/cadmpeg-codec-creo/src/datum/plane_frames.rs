@@ -24,8 +24,7 @@ pub(crate) enum Refusal {
 }
 
 fn matrix(values: [f64; 12]) -> Option<PositionalFrame> {
-    let [ux, vx, nx, uy, vy, ny, uz, vz, nz, origin @ ..] = values;
-    let (first, second, normal) = ([ux, uy, uz], [vx, vy, vz], [nx, ny, nz]);
+    let [first, second, normal, origin] = vecmath::local_system_columns(values);
     ([first, second, normal]
         .into_iter()
         .all(|axis| (vecmath::dot(axis, axis) - 1.0).abs() <= EPS_FRAME)
@@ -80,9 +79,7 @@ fn check_outline(
             return Err(Refusal::Envelope);
         }
         let u = frame.ref_direction();
-        let v: [f64; 3] = cadmpeg_ir::math::Vector3::from(frame.axis())
-            .cross(cadmpeg_ir::math::Vector3::from(u))
-            .into();
+        let v = crate::vecmath::cross(frame.axis(), u);
         let corners = [[u0, v0], [u0, v1], [u1, v0], [u1, v1]]
             .map(|[s, t]| std::array::from_fn::<_, 3, _>(|i| origin[i] + s * u[i] + t * v[i]));
         if !(0..3).all(|i| {

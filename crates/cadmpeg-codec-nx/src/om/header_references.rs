@@ -52,16 +52,14 @@ pub(crate) struct HeaderReferences(pub(crate) [Option<FeatureReferenceToken>; 4]
 impl HeaderReferences {
     pub(super) fn read(bytes: &[u8]) -> Option<Self> {
         let mut at = 0_usize;
-        let mut tokens = [None; 4];
-        for token in &mut tokens {
-            if *bytes.get(at)? == 0xff {
-                at = at.checked_add(1)?;
+        let tokens = super::read_fixed_array(bytes, &mut at, |bytes, offset| {
+            if *bytes.get(offset)? == 0xff {
+                Some((None, 1))
             } else {
-                let value = FeatureReferenceToken::read(bytes.get(at..)?)?;
-                at = at.checked_add(value.raw().len())?;
-                *token = Some(value);
+                let value = FeatureReferenceToken::read(bytes.get(offset..)?)?;
+                Some((Some(value), value.raw().len()))
             }
-        }
+        })?;
         Some(Self(tokens))
     }
 
@@ -136,21 +134,20 @@ macro_rules! checked_header {
     ($offset:ty) => {
         impl OperationHeader<$offset> {
             pub(crate) fn new(offset: $offset, objects: HeaderReferences) -> Option<Self> {
-                let mut at = offset.checked_add(<$offset>::from(FIXED_HEADER_LEN))?;
-                let mut object_offsets = [at; 4];
-                let mut objects_len = 0_u8;
-                for (slot, token) in object_offsets.iter_mut().zip(objects.0) {
-                    *slot = at;
-                    let len = token.as_ref().map_or(1_u8, |token| token.byte_len());
-                    objects_len = objects_len.checked_add(len)?;
-                    at = at.checked_add(<$offset>::from(len))?;
-                }
+                let start = offset.checked_add(<$offset>::from(FIXED_HEADER_LEN))?;
+                let (object_offsets, end_offset) =
+                    super::compact::compact_offsets(&objects.0, start, |token| {
+                        token
+                            .as_ref()
+                            .map_or(1, |token| usize::from(token.byte_len()))
+                    })?;
+                let objects_len = u8::try_from(end_offset.checked_sub(start)?).ok()?;
                 let byte_len = FIXED_HEADER_LEN.checked_add(objects_len)?;
                 Some(Self {
                     offset,
                     objects,
                     byte_len,
-                    end_offset: at,
+                    end_offset,
                     object_offsets,
                 })
             }

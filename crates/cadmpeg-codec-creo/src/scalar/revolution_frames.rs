@@ -3,7 +3,7 @@
 
 use super::{
     complete_frame_origins, fill_scalar_runs, grouped_lattice_literal, named_constant,
-    replace_constant_tail, rotation_plane_axes, ScalarCache, StatefulScalarKind,
+    rotation_plane_axes, ScalarCache, StatefulScalarKind,
 };
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::FiniteVector;
@@ -95,10 +95,9 @@ pub(crate) fn run(
 }
 
 pub(super) fn supports(values: FiniteVector<12>) -> Option<FiniteVector<12>> {
-    let m = values.get();
-    FiniteVector::new([
-        m[0], m[3], m[6], 0.0, 0.0, 0.0, m[1], m[4], m[7], m[9], m[10], m[11],
-    ])
+    let [[ux, uy, uz], [vx, vy, vz], _, [ox, oy, oz]] =
+        crate::vecmath::local_system_columns(values.get());
+    FiniteVector::new([ux, uy, uz, 0.0, 0.0, 0.0, vx, vy, vz, ox, oy, oz])
 }
 
 pub(crate) fn parameter_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
@@ -110,7 +109,7 @@ pub(crate) fn parameter_literal(body: &[u8], cursor: usize) -> Option<(f64, usiz
             .flatten()
     };
     let value = match view.u8()? {
-        0x00 => replace_constant_tail(constant(view.u8()?)?, &mut view, 1)?,
+        0x00 => super::replaced_constant(0x00, &mut view, constant)?,
         tag @ 0x11..=0x17 => constant(tag)?,
         _ => return None,
     };
