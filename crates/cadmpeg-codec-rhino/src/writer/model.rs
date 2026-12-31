@@ -1514,64 +1514,28 @@ impl LoopUvPolygon {
         })
     }
 
-    fn strictly_contains_point(&self, point: cadmpeg_ir::math::Point2, tol: f64) -> bool {
-        use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses};
-        use cadmpeg_ir::scalar::FinitePoint2;
+    /// The distance within which this loop touches another point or side.
+    fn contact(&self) -> f64 {
+        let span = (self.max.u - self.min.u).max(self.max.v - self.min.v);
+        (span * LOOP_UV_CONTAINMENT_RELATIVE_TOL).max(EPS_WRITE_DEGENERATE)
+    }
 
-        if point.u <= self.min.u + tol
-            || point.u >= self.max.u - tol
-            || point.v <= self.min.v + tol
-            || point.v >= self.max.v - tol
-        {
-            return false;
-        }
-        let Some(probe) = FinitePoint2::new(point) else {
-            return false;
-        };
-        let mut inside = false;
-        let n = self.points.len();
-        for i in 0..n {
-            let a = self.points[i];
-            let b = self.points[(i + 1) % n];
-            if let (Some(fa), Some(fb)) = (FinitePoint2::new(a), FinitePoint2::new(b)) {
-                if point_segment_distance(probe, fa, fb) <= tol {
-                    return false;
-                }
-            }
-            inside ^= ray_crosses(point, a, b);
-        }
-        inside
+    fn crosses_itself(&self) -> bool {
+        use cadmpeg_ir::numeric::planar::rings::{loop_crosses_itself, polygon_sides};
+
+        loop_crosses_itself(&polygon_sides(&self.points), self.contact())
     }
 
     fn strictly_encloses(&self, other: &Self) -> bool {
-        use cadmpeg_ir::numeric::planar::segments_intersect;
+        use cadmpeg_ir::numeric::planar::{polygon_boundaries_intersect, strictly_inside_polygon};
 
-        if self.abs_twice_area <= other.abs_twice_area {
-            return false;
-        }
-        let span = (self.max.u - self.min.u).max(self.max.v - self.min.v);
-        let tol = (span * LOOP_UV_CONTAINMENT_RELATIVE_TOL).max(EPS_WRITE_DEGENERATE);
-        if !other
-            .points
-            .iter()
-            .all(|&pt| self.strictly_contains_point(pt, tol))
-        {
-            return false;
-        }
-        let outer_len = self.points.len();
-        let inner_len = other.points.len();
-        for outer_idx in 0..outer_len {
-            let outer_start = self.points[outer_idx];
-            let outer_end = self.points[(outer_idx + 1) % outer_len];
-            for inner_idx in 0..inner_len {
-                let inner_start = other.points[inner_idx];
-                let inner_end = other.points[(inner_idx + 1) % inner_len];
-                if segments_intersect(outer_start, outer_end, inner_start, inner_end, tol) {
-                    return false;
-                }
-            }
-        }
-        true
+        let tol = self.contact();
+        self.abs_twice_area > other.abs_twice_area
+            && other
+                .points
+                .iter()
+                .all(|&point| strictly_inside_polygon(point, &self.points, tol))
+            && !polygon_boundaries_intersect(&self.points, &other.points, tol, false)
     }
 }
 
@@ -1737,6 +1701,13 @@ fn resolve_unspecified_loop_roles(
             ))?;
             continue;
         };
+        if polygons.iter().any(LoopUvPolygon::crosses_itself) {
+            fail(format!(
+                "face {} has a loop that crosses itself in parameter space",
+                face.source.id.as_str()
+            ))?;
+            continue;
+        }
         let explicit_outers = face
             .loops
             .iter()
