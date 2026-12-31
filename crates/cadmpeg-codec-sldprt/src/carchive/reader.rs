@@ -2565,8 +2565,7 @@ impl<'b> Reader<'b> {
     /// The one shift of `shifts` that puts an open object at the index that the back-reference at
     /// the start of the body opening `opening` states, and the index that the map gives that object.
     fn owned_shift(&self, shifts: &[u32], opening: [u8; OPENING_BYTES]) -> Option<(u32, u32)> {
-        let [low, high, ..] = opening;
-        let word = u16::from_le_bytes([low, high]);
+        let word = View::u16_le_at(&opening, 0)?;
         if word == 0 || word >= LONG_TAG_WORD {
             return None;
         }
