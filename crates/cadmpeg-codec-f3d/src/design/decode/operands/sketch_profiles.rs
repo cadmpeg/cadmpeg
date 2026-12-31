@@ -848,7 +848,7 @@ fn profile_selection_head(
     let start = usize::try_from(header.byte_offset).ok()?;
     let reference_at = start.checked_add(typed_selection::IDENTITY_REFERENCE)?;
     let mut after_reference = reference_at;
-    let (target, inline_type) = take_reference(bytes, &mut after_reference)?.local()?;
+    let (target, inline_type) = take_reference(bytes, &mut after_reference)?.into_local()?;
     let typed = inline_type.is_some();
     let (constant_one, asset_at) = if typed {
         (typed_selection::CONSTANT_ONE, typed_selection::LEN)
@@ -1244,7 +1244,7 @@ fn sketchless_profile_selection(
         chain,
         SKETCHLESS_PROFILE_CHAIN_MARKER,
     )?;
-    let (target, inline_type) = take_reference(bytes, &mut end)?.local()?;
+    let (target, inline_type) = take_reference(bytes, &mut end)?.into_local()?;
     (target == u64::from(header.record_index) && inline_type.is_some() == head.typed)
         .then_some((head.asset_guid, head.owner_text))
 }
@@ -1455,7 +1455,7 @@ fn sketchless_rings_span(
     if bytes.get(zeros..start) != Some(&[0; 10][..]) {
         return None;
     }
-    let (target, _) = take_reference(bytes, &mut start)?.local()?;
+    let (target, _) = take_reference(bytes, &mut start)?.into_local()?;
     let end = next_indexed_record_offset(bytes, zeros)?;
     (target == u64::from(record_index)
         && indexed_record_header_at(bytes, end)?.record_index == identity_index)

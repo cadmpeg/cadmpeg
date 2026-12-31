@@ -25,9 +25,7 @@ use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignProfileCurveSelection,
 };
-use cadmpeg_f3d_native::records::topology::extrude_selection::{
-    DesignExtrudeOperandRole, DesignOperandRole,
-};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeOperandRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
