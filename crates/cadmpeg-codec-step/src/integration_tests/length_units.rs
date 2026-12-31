@@ -365,3 +365,47 @@ fn an_exchange_without_instances_has_no_unit_to_assume() {
         [true, true]
     );
 }
+
+#[test]
+fn a_context_with_one_resolved_and_one_unresolved_length_unit_reports_its_scaling() {
+    let mixed = "\
+         #1=(LENGTH_UNIT() NAMED_UNIT(*));\n\
+         #2=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#7);\n\
+         #7=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
+         #3=(CONVERSION_BASED_UNIT('inch',#2) LENGTH_UNIT() NAMED_UNIT(*));\n\
+         #4=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n\
+         #5=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#3,#4)) REPRESENTATION_CONTEXT('mixed','3D'));\n\
+         #10=CARTESIAN_POINT('mixed',(1.,0.,0.));\n\
+         #12=SHAPE_REPRESENTATION('mixed rep',(#10),#5);";
+    let result = decode_exchange(mixed);
+    let point = result
+        .ir()
+        .geometry
+        .points
+        .iter()
+        .find(|point| point.id.as_str() == "step:data:point#10")
+        .expect("point #10");
+    assert!((point.position().get().x - 25.4).abs() < 1.0e-12);
+    assert!(result.report().losses.iter().any(|loss| loss.code
+        == StepLossCode::DocumentLengthUnitUnresolved.kind()
+        && !loss.message.contains("coordinates are unscaled")));
+}
+
+#[test]
+fn contexts_with_different_plane_angle_units_do_not_report_unscaled_angles() {
+    let two = "\
+         #1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
+         #4=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n\
+         #20=PLANE_ANGLE_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(0.0174532925199433),#4);\n\
+         #21=(CONVERSION_BASED_UNIT('degree',#20) NAMED_UNIT(*) PLANE_ANGLE_UNIT());\n\
+         #5=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#4)) REPRESENTATION_CONTEXT('radians','3D'));\n\
+         #6=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#21)) REPRESENTATION_CONTEXT('degrees','3D'));\n\
+         #10=CARTESIAN_POINT('radians',(1.,0.,0.));\n\
+         #11=CARTESIAN_POINT('degrees',(2.,0.,0.));\n\
+         #12=SHAPE_REPRESENTATION('radians rep',(#10),#5);\n\
+         #13=SHAPE_REPRESENTATION('degrees rep',(#11),#6);";
+    let result = decode_exchange(two);
+    assert!(result.report().losses.iter().any(|loss| loss.code
+        == StepLossCode::DocumentAngleUnitUnresolved.kind()
+        && !loss.message.contains("angles are unscaled")));
+}

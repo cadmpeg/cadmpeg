@@ -321,3 +321,39 @@ fn a_plane_frame_ends_before_a_linkage_of_one_or_two_reference_bytes() {
         assert_ne!(read(other), plain, "{other:x?}");
     }
 }
+
+#[test]
+fn a_face_with_a_matrix_column_frame_holds_no_positional_plane() {
+    let slot = |offset: usize, value: f64| crate::surface::SurfaceParameterScalar {
+        value: Some(value),
+        raw: vec![0].into(),
+        offset,
+    };
+    let slots = [-2.0, 8.0, -3.0, 2.0, 8.0, 3.0]
+        .into_iter()
+        .enumerate()
+        .map(|(offset, value)| slot(offset, value))
+        .collect();
+    let record = crate::surface::SurfaceParameterRecord {
+        surface_id: 18,
+        body: vec![0, 0, 0, 0, 0, 0, 0xf7, 0x1f],
+        scalar_tokens: Vec::new(),
+        opaque_spans: Vec::new(),
+        scalar_frames: vec![crate::surface::SurfaceParameterScalarFrame { offset: 0, slots }],
+        carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
+            crate::surface::SurfaceKind::Plane,
+        ),
+        type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
+        boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
+        offset: 0,
+        body_offset: 0,
+    };
+    let rows = [crate::test_support::surface_row(
+        18,
+        crate::surface::SurfaceKind::Plane,
+        1,
+        0,
+    )];
+    let planes = crate::surface::positional_frame_planes(&[record], &rows);
+    assert!(planes.is_empty());
+}

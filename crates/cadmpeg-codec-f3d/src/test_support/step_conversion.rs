@@ -23,9 +23,9 @@ pub(crate) struct StepConversion {
     pub(crate) step: Vec<u8>,
 }
 
-struct Checked<'a> {
-    input: EncodeInput<'a>,
-    report: ValidationReport,
+pub(crate) struct Checked<'a> {
+    pub(crate) input: EncodeInput<'a>,
+    pub(crate) report: ValidationReport,
 }
 
 impl CheckedDocument for Checked<'_> {

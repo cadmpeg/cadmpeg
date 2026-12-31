@@ -892,6 +892,19 @@ fn a_stream_with_a_damaged_acis_header_gives_up_the_body_and_keeps_the_design() 
     assert!(decoded.ir().geometry.bodies.is_empty());
 }
 
+#[test]
+fn a_stream_with_a_damaged_record_gives_up_the_body_and_keeps_the_design() {
+    let patched = with_sab(BOX, |stream| {
+        let at = first_token_of(stream, "face", 2);
+        stream[at] = 0xff;
+    });
+    let decoded = AlibreCodec
+        .decode(&mut Cursor::new(&patched), &DecodeOptions::default())
+        .unwrap();
+    assert!(!decoded.ir().design.features.is_empty());
+    assert!(decoded.ir().geometry.bodies.is_empty());
+}
+
 const FREE_SECTOR: u32 = 0xffff_ffff;
 
 struct SabSectors {

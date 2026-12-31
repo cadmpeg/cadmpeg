@@ -872,3 +872,33 @@ fn a_thread_takes_its_hand_from_the_helices_about_the_axis_of_its_face() {
         Some(Hand::Left)
     );
 }
+
+/// A face whose axis resolves and about which no helix turns leaves the hand
+/// unstated, whatever turns elsewhere.
+#[test]
+fn a_thread_without_a_helix_about_the_axis_of_its_face_states_no_hand() {
+    use cadmpeg_ir::geometry::{analytic::CylinderSurface, InlineSurface};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let mut document = document(&unstated_hand());
+    add_helical_body(&mut document.ir, "other", Hand::Right, 100.0);
+    let cylinder = CylinderSurface::try_new(
+        Point3::new(0.0, 0.0, 7.0),
+        Vector3::new(0.0, 0.0, -1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        5.0,
+    )
+    .unwrap();
+    let mut face = face_at(7, 0.0);
+    face.witness.surface = Some(InlineSurface::Cylinder(cylinder));
+    let scope = &mut document.records.design_parameter_scopes[0];
+    scope
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    scope.input_states = vec![state(4, vec![face])];
+    document.records.design_face_operands = vec![face_operand(101, 7)];
+    assert_eq!(stated_thread(&document.stated()).spec.hand, None);
+}

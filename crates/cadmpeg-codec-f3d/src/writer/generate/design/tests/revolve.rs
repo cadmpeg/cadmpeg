@@ -880,3 +880,49 @@ fn a_revolve_about_an_axis_without_a_sketch_line_is_written_as_a_revolve() {
         .collect::<Vec<_>>();
     assert_eq!(kinds, ["sketch", "revolve"], "{:#?}", report.losses);
 }
+
+/// A tube timeline whose second revolve the rollback bar stands before,
+/// written after `edit` changed the scope's roots.
+fn written_rollback_with(edit: impl FnOnce(&mut Vec<cadmpeg_ir::design::ids::ContainerId>)) {
+    let mut ir = tube_design();
+    let second = feature(
+        "second",
+        FeatureOperation::Revolve(Box::new(revolve(Some(axis("axis"))))),
+    );
+    let second_id = second.id.clone();
+    ir.design.features.push(second);
+    let Some(Container::Ordered {
+        members, rollback, ..
+    }) = ir.design.containers.last_mut()
+    else {
+        panic!("the tube's timeline");
+    };
+    members.push(Member::Feature(second_id.clone()));
+    *rollback = Some(Rollback::Before(Member::Feature(second_id)));
+    edit(&mut ir.design.scopes[0].roots);
+
+    let (_, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
+    let [Container::Ordered {
+        members, rollback, ..
+    }] = decoded.design.containers.as_slice()
+    else {
+        panic!("one decoded timeline: {:#?}", decoded.design.containers);
+    };
+    assert_eq!(members.len(), 3);
+    assert_eq!(rollback, &Some(Rollback::Before(members[2].clone())));
+}
+
+#[test]
+fn a_missing_root_of_a_scope_keeps_the_rollback() {
+    written_rollback_with(|roots| {
+        roots.push(
+            cadmpeg_ir::design::ids::ContainerId::mint("synthetic:test:container#missing")
+                .expect("container id"),
+        );
+    });
+}
+
+#[test]
+fn a_timeline_listed_twice_keeps_the_rollback() {
+    written_rollback_with(|roots| roots.push(roots[0].clone()));
+}

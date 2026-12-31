@@ -1106,8 +1106,23 @@ fn a_missing_container_of_a_scope_is_written_with_the_loss() {
     let missing =
         cadmpeg_ir::design::ids::ContainerId::mint("synthetic:test:container#missing").unwrap();
     ir.design.scopes[0].roots.push(missing);
-    let (_, written, _) = write_bytes_as(&ir, MissingStateForm::GeometryTrue);
-    assert!(!written.design.features.is_empty());
+    let checked = crate::test_support::step_conversion::Checked {
+        input: cadmpeg_ir::codec::write::EncodeInput::new(&ir, None)
+            .with_missing_states(MissingStateForm::GeometryTrue),
+        report: cadmpeg_check::validate::validate_neutral(&ir).expect("check"),
+    };
+    let mut bytes = Vec::new();
+    let report = cadmpeg_ir::codec::write::Encoder::plan(
+        &crate::F3dCodec,
+        cadmpeg_ir::codec::write::EncodeInput::checked(&checked),
+    )
+    .and_then(|plan| plan.write_to(&mut bytes))
+    .expect("the writer writes the design scope");
+    assert!(
+        !cadmpeg_test_support::losses::charged_local(&report.losses, "record.invalid").is_empty()
+    );
+    let written = crate::test_support::native_fixture::decode_full(&bytes);
+    assert!(!written.ir().design.features.is_empty());
 }
 
 #[test]

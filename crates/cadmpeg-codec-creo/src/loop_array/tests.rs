@@ -129,3 +129,19 @@ fn an_overfull_loop_table_reports_the_rows_that_it_holds() {
         == crate::loss::CreoLossCode::LoopArrayOverfull.kind()
         && loss.message.contains("holds 3 rows")));
 }
+
+/// Bytes after the last declared row that read as a row prefix and close no
+/// row are not a counted row.
+#[test]
+fn an_overfull_loop_table_without_a_further_row_states_no_row_count() {
+    let rows = [row(1, &[0xe2, 0x10]).as_slice(), &[8, 2, 3, 4, 5, 6, 7]].concat();
+    let data = build_prt("c", &[("VisibGeom", loop_array_frame(1, &rows))]);
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
+    let loss = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == crate::loss::CreoLossCode::LoopArrayOverfull.kind())
+        .expect("overfull loss");
+    assert!(!loss.message.contains("holds 1 rows"), "{}", loss.message);
+}
