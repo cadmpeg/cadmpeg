@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_ir::design::ids::ConfigurationId;
 
@@ -176,8 +177,14 @@ fn read(
         .iter()
         .map(|(suffix, key)| ((stream.clone(), *suffix), Some(body(key))))
         .collect();
-    let mut found =
-        unbound(&records, &scope, &Tails::new(), &pairs, &HashMap::new()).remove(&id("base"))?;
+    let mut found = unbound(
+        &records,
+        &scope,
+        &Tails::new(),
+        &pairs,
+        &ScopeHistories::default(),
+    )
+    .remove(&id("base"))?;
     let Reported { id: of, unbound } = found.pop()?;
     assert!(found.is_empty() && of == id("base"));
     Some(unbound)
@@ -250,9 +257,11 @@ fn a_body_that_a_derived_base_revises_is_not_one_that_it_inserts() {
         body_slots: slots,
         ..Default::default()
     };
-    let bound = |history: &str| HashMap::from([(derived.id.clone(), history.to_owned())]);
+    let bound = |history: &str| {
+        crate::test_support::history::settled_histories([(derived.id.clone(), history.to_owned())])
+    };
     for (histories, expected) in [
-        (HashMap::new(), &["4"][..]),
+        (ScopeHistories::default(), &["4"][..]),
         (bound("f3d:BREP.part.smbh:asm-history#1"), &["4"][..]),
         (bound("f3d:BREP.other.smbh:asm-history#2"), &[][..]),
     ] {
@@ -315,7 +324,7 @@ fn left_of_tapped(
         &scope,
         &tails,
         &PairBodies::new(),
-        &HashMap::new(),
+        &ScopeHistories::default(),
     );
     StatedOutputs::read(&ctx, &ir, &scope, &unbound, &BTreeSet::new()).note(&mut losses);
     losses

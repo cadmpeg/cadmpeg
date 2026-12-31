@@ -2,7 +2,7 @@
 //! Scope history binding through the saved result bodies of a derived base
 //! scope.
 
-use crate::history::scope_histories::bind_scope_histories;
+use crate::history::scope_histories;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
@@ -112,7 +112,7 @@ fn bound_among(
         .map(|source| history(&source.to_string()))
         .collect::<Vec<_>>();
     let mut losses = Vec::new();
-    let found = bind_scope_histories(
+    let found = scope_histories::read(
         scopes,
         bindings,
         &[],
@@ -126,8 +126,8 @@ fn bound_among(
     let found = scopes
         .iter()
         .map(|scope| {
-            let id = found.get(&scope.id)?;
-            let at = histories.iter().position(|history| history.id == *id)?;
+            let id = found.of(&scope.id)?;
+            let at = histories.iter().position(|history| history.id == id)?;
             Some(sources[at])
         })
         .collect();

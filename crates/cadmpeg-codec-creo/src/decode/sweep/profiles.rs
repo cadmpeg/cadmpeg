@@ -15,7 +15,7 @@ use cadmpeg_ir::geometry::{nurbs::NurbsCurve, pcurve::PcurveGeometry};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::{angle_in_sweep, loop_winding, PlanarSegment};
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteReal, PositiveLength};
 
 macro_rules! require_some {
     ($value:expr) => {
@@ -640,43 +640,71 @@ impl ValidatedProfile {
 
 pub(in super::super) type ExtrusionProfile = Vec<ProfileEntity>;
 
+pub(in super::super) fn resolved_sketch_profiles_with_reason(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    sketch_id: &SketchId,
+    minimum_entity_count: usize,
+) -> Result<Result<Vec<ExtrusionProfile>, String>, cadmpeg_core::CodecError> {
+    let Some(section) = source_carriers.section(sketch_id) else {
+        return Ok(Err("sketch has no section carriers".to_owned()));
+    };
+    if section.profiles.is_empty() {
+        return Ok(Err("sketch has no profiles".to_owned()));
+    }
+    let mut profiles = Vec::new();
+    for (profile_index, profile) in section.profiles.iter().enumerate() {
+        let mut geometries = Vec::new();
+        for entity_use in profile {
+            let Some(curve) = section.curve(&entity_use.entity) else {
+                return Ok(Err(format!(
+                    "profile {profile_index} references unresolved curve {}",
+                    entity_use.entity
+                )));
+            };
+            let geometry = curve.stored.geometry.clone();
+            let Some(row) = ProfileEntity::new(ctx, geometry, entity_use.reversed)? else {
+                return Ok(Err(format!(
+                    "profile {profile_index} has an unusable curve {}",
+                    entity_use.entity
+                )));
+            };
+            geometries.push(row);
+        }
+        if geometries.len() < minimum_entity_count {
+            return Ok(Err(format!(
+                "profile {profile_index} has fewer than {minimum_entity_count} curves"
+            )));
+        }
+        let ends = geometries
+            .iter()
+            .map(|entity| [entity.start(), entity.end()]);
+        if uses_close(ends) != Some(true) {
+            return Ok(Err(format!(
+                "profile {profile_index} is not a closed chain of resolved curves"
+            )));
+        }
+        profiles.push(geometries);
+    }
+    Ok(Ok(profiles))
+}
+
+#[cfg(test)]
 pub(in super::super) fn resolved_sketch_profiles(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     sketch_id: &SketchId,
     minimum_entity_count: usize,
 ) -> Result<Option<Vec<ExtrusionProfile>>, cadmpeg_core::CodecError> {
-    let Some(section) = source_carriers.section(sketch_id) else {
-        return Ok(None);
-    };
-    if section.profiles.is_empty() {
-        return Ok(None);
-    }
-    let mut profiles = Vec::new();
-    for profile in &section.profiles {
-        let mut geometries = Vec::new();
-        for entity_use in profile {
-            let Some(curve) = section.curve(&entity_use.entity) else {
-                return Ok(None);
-            };
-            let geometry = curve.stored.geometry.clone();
-            let Some(row) = ProfileEntity::new(ctx, geometry, entity_use.reversed)? else {
-                return Ok(None);
-            };
-            geometries.push(row);
-        }
-        if geometries.len() < minimum_entity_count {
-            return Ok(None);
-        }
-        let ends = geometries
-            .iter()
-            .map(|entity| [entity.start(), entity.end()]);
-        if uses_close(ends) != Some(true) {
-            return Ok(None);
-        }
-        profiles.push(geometries);
-    }
-    Ok(Some(profiles))
+    Ok(
+        resolved_sketch_profiles_with_reason(
+            ctx,
+            source_carriers,
+            sketch_id,
+            minimum_entity_count,
+        )?
+        .ok(),
+    )
 }
 
 #[cfg(test)]
@@ -831,19 +859,24 @@ pub(in super::super) fn line_arc_intersect(
         return false;
     }
     let parameter_tolerance = tolerance / length;
-    cadmpeg_ir::numeric::planar::line_circle_intersections(
+    let accepts = |(t, point): (cadmpeg_ir::scalar::FiniteReal, FinitePoint2)| {
+        (-parameter_tolerance..=1.0 + parameter_tolerance).contains(&t.get())
+            && point_on_profile_arc([point.u, point.v], arc, tolerance)
+            && !permitted_contact([point.u, point.v], contacts, tolerance)
+    };
+    match cadmpeg_ir::numeric::planar::line_circle_contacts(
         start,
         end,
         Point2::new(arc.0[0], arc.0[1]),
         arc.1,
-    )
-    .is_some_and(|parameters| {
-        parameters.into_iter().any(|(t, point)| {
-            (-parameter_tolerance..=1.0 + parameter_tolerance).contains(&t.get())
-                && point_on_profile_arc([point.u, point.v], arc, tolerance)
-                && !permitted_contact([point.u, point.v], contacts, tolerance)
-        })
-    })
+        tolerance,
+    ) {
+        cadmpeg_ir::numeric::planar::LineCircleContacts::None => false,
+        cadmpeg_ir::numeric::planar::LineCircleContacts::Touch(t, point) => accepts((t, point)),
+        cadmpeg_ir::numeric::planar::LineCircleContacts::Crossings(parameters) => {
+            parameters.into_iter().any(accepts)
+        }
+    }
 }
 
 pub(in super::super) fn arcs_intersect(
@@ -882,6 +915,20 @@ pub(in super::super) fn arcs_intersect(
     }
     if (other_center.u - center.u).hypot(other_center.v - center.v) <= tolerance {
         return false;
+    }
+    let accepts = |point: FinitePoint2| {
+        point_on_profile_arc([point.u, point.v], first, tolerance)
+            && point_on_profile_arc([point.u, point.v], second, tolerance)
+            && !permitted_contact([point.u, point.v], contacts, tolerance)
+    };
+    if let Some(touch) = cadmpeg_ir::numeric::planar::circle_touch(
+        center,
+        radius,
+        other_center,
+        other_radius,
+        tolerance,
+    ) {
+        return accepts(touch);
     }
     cadmpeg_ir::numeric::planar::circle_intersections(center, radius, other_center, other_radius)
         .is_some_and(|points| {
@@ -972,106 +1019,128 @@ fn append_nurbs_profile_span_with_midpoint(
 ) -> Result<Result<(), ProfileSamplingStop>, cadmpeg_core::CodecError> {
     // resource-cap: MAX_DEPTH = 4
     const MAX_DEPTH: usize = 24;
-    let _depth = ctx.enter_nested("creo NURBS profile sampling depth")?;
+    enum HalveAbort {
+        Stop(ProfileSamplingStop),
+        Codec(cadmpeg_core::CodecError),
+    }
     if !(span.start.is_finite() && span.end.is_finite() && span.start < span.end) {
         return Ok(Err(ProfileSamplingStop::Unresolved));
     }
-    let middle = span.start + (span.end - span.start) * 0.5;
-    if middle == span.start || middle == span.end {
-        return Ok(append_nurbs_profile_point(points, span.end_point));
+    let base_depth = span.depth;
+    let tolerance = span.tolerance;
+    let base_points = points.len();
+    let mut accepted = 0_usize;
+    let is_linear = nurbs.degree() == 1 && nurbs.weights().is_none();
+    let mut midpoints: std::collections::BTreeMap<u64, [f64; 2]> =
+        std::collections::BTreeMap::new();
+    if let Some((param, point)) = known_midpoint {
+        midpoints.insert(param.to_bits(), point);
     }
-    if nurbs.degree() == 1
-        && nurbs.weights().is_none()
-        && span.tolerance.is_finite()
-        && span.tolerance > 0.0
-        && span
-            .start_point
-            .iter()
-            .all(|coord| coord.is_finite() && coord.abs() < 1.0e100)
-        && span
-            .end_point
-            .iter()
-            .all(|coord| coord.is_finite() && coord.abs() < 1.0e100)
-    {
-        return Ok(append_nurbs_profile_point(points, span.end_point));
-    }
-    let middle_point = match known_midpoint.filter(|(param, _)| param.to_bits() == middle.to_bits())
-    {
-        Some((_, point)) => Some(point),
-        None => nurbs_profile_point(ctx, evaluator, nurbs, middle)?,
-    };
-    let first_quarter = span.start + (span.end - span.start) * 0.25;
-    let third_quarter = span.start + (span.end - span.start) * 0.75;
-    let (Some(middle_point), Some(first_quarter_point), Some(third_quarter_point)) = (
-        middle_point,
-        nurbs_profile_point(ctx, evaluator, nurbs, first_quarter)?,
-        nurbs_profile_point(ctx, evaluator, nurbs, third_quarter)?,
-    ) else {
-        return Ok(Err(ProfileSamplingStop::Unresolved));
-    };
-    let chord = [span.start_point, span.end_point];
-    let flatness =
-        cadmpeg_ir::math::array::segment_distance(first_quarter_point, chord[0], chord[1])
-            .max(cadmpeg_ir::math::array::segment_distance(
+    let _depth = ctx.enter_nested("creo NURBS profile sampling depth")?;
+    let result = cadmpeg_ir::numeric::halve::halve_spans(
+        &[span.start, span.end],
+        &[span.start_point, span.end_point],
+        |sub, _| {
+            let mut accept = || {
+                if base_points
+                    .checked_add(accepted)
+                    .is_none_or(|count| count >= MAX_NURBS_PROFILE_POINTS)
+                {
+                    return Err(HalveAbort::Stop(ProfileSamplingStop::Capped {
+                        bound: "MAX_NURBS_PROFILE_POINTS",
+                        value: MAX_NURBS_PROFILE_POINTS,
+                    }));
+                }
+                accepted = accepted.checked_add(1).ok_or(HalveAbort::Stop(
+                    ProfileSamplingStop::Capped {
+                        bound: "MAX_NURBS_PROFILE_POINTS",
+                        value: MAX_NURBS_PROFILE_POINTS,
+                    },
+                ))?;
+                Ok(cadmpeg_ir::numeric::halve::Step::Accept)
+            };
+            let middle = sub.start + (sub.end - sub.start) * 0.5;
+            if middle == sub.start || middle == sub.end {
+                return accept();
+            }
+            if is_linear
+                && tolerance.is_finite()
+                && tolerance > 0.0
+                && sub
+                    .from
+                    .iter()
+                    .all(|coord| coord.is_finite() && coord.abs() < 1.0e100)
+                && sub
+                    .to
+                    .iter()
+                    .all(|coord| coord.is_finite() && coord.abs() < 1.0e100)
+            {
+                return accept();
+            }
+            let middle_point = match midpoints.remove(&middle.to_bits()) {
+                Some(point) => Some(point),
+                None => {
+                    nurbs_profile_point(ctx, evaluator, nurbs, middle).map_err(HalveAbort::Codec)?
+                }
+            };
+            let first_quarter = sub.start + (sub.end - sub.start) * 0.25;
+            let third_quarter = sub.start + (sub.end - sub.start) * 0.75;
+            let (Some(middle_point), Some(first_quarter_point), Some(third_quarter_point)) = (
                 middle_point,
-                chord[0],
-                chord[1],
-            ))
-            .max(cadmpeg_ir::math::array::segment_distance(
-                third_quarter_point,
-                chord[0],
-                chord[1],
-            ));
-    if !(flatness.is_finite() && span.tolerance.is_finite() && span.tolerance > 0.0) {
-        return Ok(Err(ProfileSamplingStop::Unresolved));
-    }
-    if flatness <= span.tolerance {
-        return Ok(append_nurbs_profile_point(points, span.end_point));
-    }
-    if span.depth >= MAX_DEPTH {
-        return Ok(Err(ProfileSamplingStop::Capped {
-            bound: "MAX_DEPTH",
-            value: MAX_DEPTH,
-        }));
-    }
-    let Some(next_depth) = span.depth.checked_add(1) else {
-        return Ok(Err(ProfileSamplingStop::Capped {
-            bound: "MAX_DEPTH",
-            value: MAX_DEPTH,
-        }));
-    };
-    if let Err(stop) = append_nurbs_profile_span_with_midpoint(
-        ctx,
-        evaluator,
-        nurbs,
-        &NurbsProfileSpan {
-            start: span.start,
-            end: middle,
-            start_point: span.start_point,
-            end_point: middle_point,
-            tolerance: span.tolerance,
-            depth: next_depth,
+                nurbs_profile_point(ctx, evaluator, nurbs, first_quarter)
+                    .map_err(HalveAbort::Codec)?,
+                nurbs_profile_point(ctx, evaluator, nurbs, third_quarter)
+                    .map_err(HalveAbort::Codec)?,
+            ) else {
+                return Err(HalveAbort::Stop(ProfileSamplingStop::Unresolved));
+            };
+            let flatness =
+                cadmpeg_ir::math::array::segment_distance(first_quarter_point, sub.from, sub.to)
+                    .max(cadmpeg_ir::math::array::segment_distance(
+                        middle_point,
+                        sub.from,
+                        sub.to,
+                    ))
+                    .max(cadmpeg_ir::math::array::segment_distance(
+                        third_quarter_point,
+                        sub.from,
+                        sub.to,
+                    ));
+            if !(flatness.is_finite() && tolerance.is_finite() && tolerance > 0.0) {
+                return Err(HalveAbort::Stop(ProfileSamplingStop::Unresolved));
+            }
+            if flatness <= tolerance {
+                return accept();
+            }
+            let current_depth = usize::try_from(sub.depth)
+                .ok()
+                .and_then(|d| base_depth.checked_add(d));
+            if current_depth.is_none_or(|d| d >= MAX_DEPTH) {
+                return Err(HalveAbort::Stop(ProfileSamplingStop::Capped {
+                    bound: "MAX_DEPTH",
+                    value: MAX_DEPTH,
+                }));
+            }
+            midpoints.insert(first_quarter.to_bits(), first_quarter_point);
+            midpoints.insert(third_quarter.to_bits(), third_quarter_point);
+            Ok(cadmpeg_ir::numeric::halve::Step::Split {
+                middle_t: middle,
+                middle: middle_point,
+            })
         },
-        Some((first_quarter, first_quarter_point)),
-        points,
-    )? {
-        return Ok(Err(stop));
+    );
+    match result {
+        Ok((_, out_points)) => {
+            for point in out_points.into_iter().skip(1) {
+                if let Err(stop) = append_nurbs_profile_point(points, point) {
+                    return Ok(Err(stop));
+                }
+            }
+            Ok(Ok(()))
+        }
+        Err(HalveAbort::Stop(stop)) => Ok(Err(stop)),
+        Err(HalveAbort::Codec(err)) => Err(err),
     }
-    append_nurbs_profile_span_with_midpoint(
-        ctx,
-        evaluator,
-        nurbs,
-        &NurbsProfileSpan {
-            start: middle,
-            end: span.end,
-            start_point: middle_point,
-            end_point: span.end_point,
-            tolerance: span.tolerance,
-            depth: next_depth,
-        },
-        Some((third_quarter, third_quarter_point)),
-        points,
-    )
 }
 
 fn nurbs_profile_polyline(

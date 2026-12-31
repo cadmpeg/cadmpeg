@@ -46,7 +46,7 @@ const DOCUMENT_EXTENSIONS: [&str; 4] = [".catpart", ".catproduct", ".catshape", 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProductAdmission {
     NotTransferred,
-    Transferred(ProductLosses),
+    Transferred(Box<ProductLosses>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +56,8 @@ pub(crate) struct ProductLosses {
     unread_components: bool,
     recorded_part_numbers: Vec<Placed>,
     assumed_paths: AssumedPaths,
+    external_occurrences: u64,
+    external_documents: u64,
     inactive: Vec<Placed>,
     connections: ConnectionLosses,
 }
@@ -235,6 +237,16 @@ pub(crate) fn record_losses(
                 "a component takes the first of several stored filenames that have the stem of its \
                  part number",
             ));
+            if found.external_occurrences > 0 {
+                losses.push(
+                    CatiaLossCode::AssemblyComponentsExternal
+                        .note(format!(
+                            "{} occurrence(s) reference {} external document(s) that are not opened",
+                            found.external_occurrences, found.external_documents
+                        ))
+                        .with_count(found.external_occurrences),
+                );
+            }
         }
         ProductAdmission::NotTransferred if kind.is_non_part() => {
             losses.push(CatiaLossCode::SourceNonPartDocumentKind.note(format!(
@@ -304,7 +316,7 @@ pub(crate) fn admission(
     );
     let structure = graph::read(ctx, design.bytes(), &named, &[])?;
     Ok(match structure.as_ref() {
-        Some(structure) => ProductAdmission::Transferred(losses(structure, |_| None)),
+        Some(structure) => ProductAdmission::Transferred(Box::new(losses(structure, |_| None))),
         None => ProductAdmission::NotTransferred,
     })
 }
@@ -334,10 +346,10 @@ pub(crate) fn apply(
     };
     let (definitions, assumed_paths) = emit(ctx, ir, structure, own_name, references)?;
     joints::emit(ctx, ir, structure, &definitions)?;
-    Ok(ProductAdmission::Transferred(ProductLosses {
+    Ok(ProductAdmission::Transferred(Box::new(ProductLosses {
         assumed_paths,
         ..losses(structure, |instance| Some(occurrence_id(instance)))
-    }))
+    })))
 }
 
 /// The losses of `structure`, whose instance `occurrence` finds by its entity id.
@@ -364,6 +376,16 @@ fn losses(structure: &Structure, occurrence: impl Fn(u32) -> Placed) -> ProductL
     inactive.extend(contextual(&|state| {
         state.activation.suppressed() == Some(true)
     }));
+    let external: Vec<_> = structure
+        .instances()
+        .map(|instance| &instance.component)
+        .filter(|component| {
+            matches!(
+                component,
+                Component::Document(_) | Component::Unlinked { .. }
+            )
+        })
+        .collect();
     ProductLosses {
         placements: PlacementLosses {
             unread: structure
@@ -382,6 +404,8 @@ fn losses(structure: &Structure, occurrence: impl Fn(u32) -> Placed) -> ProductL
                 && !matches!(instance.component, Component::Embedded(_))
         }),
         assumed_paths: Vec::new(),
+        external_occurrences: u64_from_index(external.len()),
+        external_documents: u64_from_index(external.iter().collect::<HashSet<_>>().len()),
         inactive,
         connections: ConnectionLosses::of(&structure.constraints),
     }

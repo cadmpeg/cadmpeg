@@ -239,10 +239,32 @@ fn later_records_whose_marks_all_lie_on_the_main_line_are_built() {
 }
 
 #[test]
+fn a_current_mark_after_the_marks_of_all_records_ends_the_tree() {
+    let read = |holders: &[Option<&str>]| {
+        join(
+            &chain(&[14, 11, 8, 1]),
+            &records(&[8, 11]),
+            &owners(holders),
+        )
+    };
+    assert_eq!(
+        read(&[Some("A"), Some("B")]),
+        Reading::End {
+            last: "B".to_owned(),
+            recorded: names(&["A", "B"]),
+        }
+    );
+    assert_eq!(
+        read(&[Some("A"), None]),
+        Reading::Unread(Unread::HolderUnresolved { current: 14 })
+    );
+}
+
+#[test]
 fn marks_that_fix_no_position_name_their_reason() {
     let walk = owners(&[Some("A"), None, Some("C")]);
     assert_eq!(
-        join(&chain(&[14, 11, 8, 1]), &records(&[8, 11]), &walk),
+        join(&chain(&[14, 11, 8, 1]), &records(&[21, 11]), &walk),
         Reading::Unread(Unread::AfterLastFeature {
             current: 14,
             last: 11

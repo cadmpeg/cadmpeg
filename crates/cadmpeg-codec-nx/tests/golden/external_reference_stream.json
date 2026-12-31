@@ -502,6 +502,18 @@
           },
           "message": "The Parasolid stream at stream@120 declares schema \"SCH_TEST_1_9999\", which has no declared grammar. It was admitted as the `parasolid:unknown` residual layer without substituting another schema grammar; bounded structural recovery retains the source stream.",
           "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "assembly.external-components-not-opened",
+              "kind": "assembly_components_external",
+              "namespace": "nx"
+            }
+          },
+          "message": "EXTREFSTREAM names external part(s) that are not opened",
+          "severity": "warning"
         }
       ],
       "notes": [

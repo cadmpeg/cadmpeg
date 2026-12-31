@@ -59,7 +59,7 @@ fn a_decode_states_the_name_and_the_element_counts() {
         .report()
         .losses
         .iter()
-        .any(|loss| loss.code.local_code() == "model.decode-pending"));
+        .all(|loss| loss.code.local_code() != "model.decode-pending"));
 }
 
 #[test]

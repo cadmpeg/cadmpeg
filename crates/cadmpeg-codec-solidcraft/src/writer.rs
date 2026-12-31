@@ -156,11 +156,11 @@ pub(crate) fn plan(
     }
     let image = match input.kept_source(ctx, source_image.as_str())? {
         KeptSource::Unavailable => return generate(Consumption::source_unavailable(LABEL)),
-        KeptSource::Unedited(image) => return retained_body(input.ir, image, None),
+        KeptSource::Unedited(image) => return retained_body(input.ir(), image, None),
         KeptSource::Edited(image) => image,
     };
     let in_catalog = target.entry().is_some();
-    let patch = match semantic::patch(ctx, input.ir, image) {
+    let patch = match semantic::patch(ctx, input.ir(), image) {
         Ok(patch) => patch,
         Err(error) if in_catalog && !matches!(error, CodecError::ResourceLimit(_)) => {
             return generate(Consumption::Degraded {
@@ -170,10 +170,10 @@ pub(crate) fn plan(
         Err(error) => return Err(error),
     };
     if !in_catalog || patch.dropped.is_empty() {
-        return retained_body(input.ir, image, Some(patch));
+        return retained_body(input.ir(), image, Some(patch));
     }
     new_or_patched(patch.declined(), generate, || {
-        retained_body(input.ir, image, Some(patch))
+        retained_body(input.ir(), image, Some(patch))
     })
 }
 
