@@ -20,10 +20,7 @@ use crate::one_zero::OneZero;
 
 pub(crate) fn from_str<T: de::DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
     let normalized = normalize_negative_zero(text);
-    let mut deserializer = crate::bounds::deserializer(&normalized)?;
-    let value = T::deserialize(&mut deserializer)?;
-    deserializer.end()?;
-    Ok(value)
+    crate::bounds::read_json(&normalized)
 }
 
 pub(crate) fn from_value<T: de::DeserializeOwned>(

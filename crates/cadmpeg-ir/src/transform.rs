@@ -455,6 +455,31 @@ impl Transform {
             FiniteVector3::from_components(first[column], second[column], third[column])
         })
     }
+
+    /// If this transform is a similarity (mutually orthogonal columns of equal
+    /// positive length), returns `(uniform_scale, positive_determinant)`.
+    #[must_use]
+    pub fn similarity_scale(self) -> Option<(f64, bool)> {
+        const SIMILARITY_TOLERANCE: f64 = 1.0e-9;
+        let [c0, c1, c2] = self.linear_columns().map(FiniteVector3::get);
+        let n0 = c0.dot(c0);
+        let n1 = c1.dot(c1);
+        let n2 = c2.dot(c2);
+        if !(n0.is_finite() && n1.is_finite() && n2.is_finite() && n0 > 0.0) {
+            return None;
+        }
+        let tol = SIMILARITY_TOLERANCE * n0;
+        let ok = (n1 - n0).abs() <= tol
+            && (n2 - n0).abs() <= tol
+            && c0.dot(c1).abs() <= tol
+            && c0.dot(c2).abs() <= tol
+            && c1.dot(c2).abs() <= tol;
+        if !ok {
+            return None;
+        }
+        let det = c0.cross(c1).dot(c2);
+        Some((n0.sqrt(), det >= 0.0))
+    }
 }
 
 checked_feature_geometry!(

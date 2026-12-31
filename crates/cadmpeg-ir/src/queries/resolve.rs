@@ -77,27 +77,15 @@ impl Design {
         if base.is_some_and(|record| record.unstated.is_some()) {
             return Err(EditError::Unstated(scope.as_str().to_owned()));
         }
-        let base = base.map(|record| &record.active_arrangements);
-        let mut in_force: Vec<&Arrangement> = Vec::new();
-        for named in chain
-            .iter()
-            .map(|level| &level.active_arrangements)
-            .chain(base)
-        {
-            for id in named {
-                let Some(arrangement) = self
-                    .arrangements
-                    .iter()
-                    .find(|candidate| &candidate.id == id)
-                else {
-                    continue;
-                };
-                if !crate::design::configuration::replaced(&in_force, arrangement) {
-                    if arrangement.unstated.is_some() {
-                        return Err(EditError::Unstated(id.as_str().to_owned()));
-                    }
-                    in_force.push(arrangement);
-                }
+        let base = base.map(|record| record.active_arrangements.as_slice());
+        let in_force = crate::design::configuration::active_arrangements(chain, base, |id| {
+            self.arrangements
+                .iter()
+                .find(|candidate| &candidate.id == id)
+        });
+        for arrangement in &in_force {
+            if arrangement.unstated.is_some() {
+                return Err(EditError::Unstated(arrangement.id.as_str().to_owned()));
             }
         }
         Ok(in_force)
@@ -343,28 +331,28 @@ impl CadIr {
         feature: &Feature,
         chain: &[&DesignConfiguration],
     ) -> Result<bool, EditError> {
-        let own = chain.iter().find_map(|level| {
-            level
-                .overrides
-                .features
-                .get(&feature.id)
-                .and_then(|state| state.suppressed)
-        });
+        let overrides = chain
+            .iter()
+            .filter_map(|level| level.overrides.features.get(&feature.id));
         Ok(
-            crate::design::configuration::suppressed_in::<EditError>(feature, own, |parameter| {
-                self.design_parameter(parameter)?;
-                Ok(crate::design::expr_eval::boolean_parameter_value(
-                    chain,
-                    parameter,
-                    &|target| self.design_parameter(target).ok(),
-                    &|program| {
-                        self.design
-                            .programs
-                            .iter()
-                            .find(|candidate| &candidate.id == program)
-                    },
-                ))
-            })?
+            crate::design::configuration::suppressed_in_overrides::<EditError>(
+                feature,
+                overrides,
+                |parameter| {
+                    self.design_parameter(parameter)?;
+                    Ok(crate::design::expr_eval::boolean_parameter_value(
+                        chain,
+                        parameter,
+                        &|target| self.design_parameter(target).ok(),
+                        &|program| {
+                            self.design
+                                .programs
+                                .iter()
+                                .find(|candidate| &candidate.id == program)
+                        },
+                    ))
+                },
+            )?
             .unwrap_or(false),
         )
     }

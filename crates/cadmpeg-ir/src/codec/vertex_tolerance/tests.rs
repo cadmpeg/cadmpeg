@@ -954,3 +954,90 @@ fn non_similarity_transformed_parabola_minimizes_distance_in_model_space() {
         "expected model-space distance ~0.01, got {distance}"
     );
 }
+
+#[test]
+fn placed_spline_and_scaled_plane_surfaces_measure_distance_and_clearance() {
+    use super::{clears, surface_distance, ComparedCarrier};
+    use crate::geometry::analytic::PlaneSurface;
+    use crate::geometry::nurbs::{NurbsPoles, NurbsSurface};
+    use crate::geometry::{PlacedSurface, SolvedSurfaceGeometry, SurfaceGeometry};
+    use crate::transform::Transform;
+
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+    let scale_and_shift = Transform::affine([
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0, 0.0],
+        [0.0, 0.0, 2.0, 10.0],
+    ])
+    .unwrap();
+    // Flat bilinear NURBS patch at z=0 in [0, 1]^2; after scaling by 2 and shifting +10 in z,
+    // it lies at z=10 in [0, 2]^2.
+    let nurbs = NurbsSurface::new(
+        1,
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        NurbsPoles::Polynomial {
+            points: vec![
+                vec![
+                    FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                    FinitePoint3::new(Point3::new(0.0, 1.0, 0.0)).unwrap(),
+                ],
+                vec![
+                    FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
+                    FinitePoint3::new(Point3::new(1.0, 1.0, 0.0)).unwrap(),
+                ],
+            ],
+        },
+        false,
+        false,
+        false,
+    )
+    .unwrap();
+    let placed_nurbs = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+        PlacedSurface::try_new(
+            Box::new(SolvedSurfaceGeometry::Nurbs(nurbs)),
+            scale_and_shift,
+        )
+        .unwrap(),
+    ));
+    let point = Point3::new(1.0, 1.0, 10.5);
+    let dist = surface_distance(&ctx, &placed_nurbs, point)
+        .unwrap()
+        .expect("placed spline surface must measure distance");
+    assert!(
+        (dist - 0.5).abs() < 1e-6,
+        "expected distance 0.5 from placed spline surface, got {dist}"
+    );
+    assert!(
+        clears(ComparedCarrier::Surface("s", &placed_nurbs), point, 0.4),
+        "radius 0.4 must clear placed spline surface at distance 0.5"
+    );
+    assert!(
+        !clears(ComparedCarrier::Surface("s", &placed_nurbs), point, 0.6),
+        "radius 0.6 must not clear placed spline surface at distance 0.5"
+    );
+
+    // Uniformly scaled plane: signed_distance must scale by 2.
+    let plane = PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let placed_plane = SolvedSurfaceGeometry::Transformed(
+        PlacedSurface::try_new(
+            Box::new(SolvedSurfaceGeometry::Plane(plane)),
+            scale_and_shift,
+        )
+        .unwrap(),
+    );
+    let signed = placed_plane
+        .signed_distance(point)
+        .expect("uniformly scaled plane must yield signed_distance");
+    assert!(
+        (signed - 0.5).abs() < 1e-9,
+        "expected signed distance 0.5 on scaled+shifted plane, got {signed}"
+    );
+}

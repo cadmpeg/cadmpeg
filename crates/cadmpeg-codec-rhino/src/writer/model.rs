@@ -224,13 +224,22 @@ enum ObjectCurveGeometry<'a> {
 impl<'a> WritableObjectCurve<'a> {
     pub(super) fn try_new(curve: &'a cadmpeg_ir::geometry::Curve) -> Result<Self, CodecError> {
         let geometry = match &curve.geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => {
+            CurveGeometry::Solved(ref solved @ SolvedCurveGeometry::Circle(ref circle)) => {
                 check_frame(curve.id.as_str(), *circle.frame(), "circle")?;
                 let range = curve
                     .parameter_range
-                    .map_or([0.0, std::f64::consts::TAU], |range| {
-                        FiniteReal::raw_array(range.finite_endpoints())
-                    });
+                    .map(|range| FiniteReal::raw_array(range.finite_endpoints()))
+                    .or_else(|| {
+                        solved
+                            .closed_traversal_range()
+                            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
+                    })
+                    .ok_or_else(|| {
+                        CodecError::NotImplemented(format!(
+                            "circle {} has no finite parameter range",
+                            curve.id.as_str()
+                        ))
+                    })?;
                 let span = range[1] - range[0];
                 if !(span > 0.0 && span <= std::f64::consts::TAU) {
                     return Err(CodecError::NotImplemented(format!(

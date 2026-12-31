@@ -2,7 +2,7 @@
 //! The part of a document that one output of an encode set holds (§3.4,
 //! Encode sets).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -60,16 +60,16 @@ pub(super) fn output_document(
     outside: &mut Option<NamedOutside>,
 ) -> Result<(CadIr, Released), CodecError> {
     let model = &ir.model;
-    let definitions: BTreeMap<&ProductDefinitionId, &ProductDefinition> = model
-        .product_definitions
-        .iter()
-        .map(|definition| (&definition.id, definition))
-        .collect();
-    let prototypes: BTreeMap<&OccurrenceId, &ProductDefinitionId> = model
-        .occurrences
-        .iter()
-        .map(|occurrence| (&occurrence.id, &occurrence.prototype))
-        .collect();
+    let definitions = crate::queries::design::first_by(
+        &model.product_definitions,
+        |definition| &definition.id,
+        |_, definition| definition,
+    );
+    let prototypes = crate::queries::design::first_by(
+        &model.occurrences,
+        |occurrence| &occurrence.id,
+        |_, occurrence| &occurrence.prototype,
+    );
     let is_root = definition == root;
     let mut held: BTreeSet<&ProductDefinitionId> = definition.into_iter().collect();
     if is_root {
@@ -490,7 +490,7 @@ fn design_records(design: &Design) -> [(&'static str, ScopedRecords<'_>); 23] {
 /// (§2.2).
 fn unheld_records(
     ir: &CadIr,
-    definitions: &BTreeMap<&ProductDefinitionId, &ProductDefinition>,
+    definitions: &HashMap<&ProductDefinitionId, &ProductDefinition>,
     root: Option<&ProductDefinitionId>,
     held: &BTreeSet<ProductDefinitionId>,
 ) -> (Vec<Seed>, Vec<Seed>) {

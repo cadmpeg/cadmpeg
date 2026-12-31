@@ -1167,16 +1167,44 @@ fn surface_distance(
     surface: &SurfaceGeometry,
     point: Point3,
 ) -> Result<Option<f64>, ResourceLimit> {
-    let Some(solved) = surface.solved() else {
+    let Some(orig_solved) = surface.solved() else {
         return Ok(None);
     };
+    let mut solved = orig_solved;
+    let mut local_point = point;
+    let mut transformed = false;
+    let mut similarity = true;
+    let mut scale = 1.0_f64;
+    while let SolvedSurfaceGeometry::Transformed(placed) = solved {
+        let transform = *placed.transform();
+        match transform.similarity_scale() {
+            Some((s, _)) => scale *= s,
+            None => similarity = false,
+        }
+        let Some((inverse_point, _)) = crate::eval::inverse_affine_point(transform, local_point)
+        else {
+            return Ok(None);
+        };
+        local_point = inverse_point;
+        transformed = true;
+        solved = placed.basis();
+    }
     let SolvedSurfaceGeometry::Nurbs(nurbs) = solved else {
-        return Ok(solved.signed_distance(point).map(f64::abs));
+        if !transformed {
+            return Ok(orig_solved.signed_distance(point).map(f64::abs));
+        }
+        if similarity {
+            return Ok(solved
+                .signed_distance(local_point)
+                .map(|d| (d * scale).abs())
+                .filter(|d| d.is_finite()));
+        }
+        return Ok(None);
     };
     let parameters = crate::eval::nurbs_surface_closest_parameter_with_budget(
         ctx,
         nurbs,
-        point,
+        local_point,
         None,
         &WorkBudget::new(SURFACE_PROJECTION_WORK),
     )?;
@@ -1185,7 +1213,7 @@ fn surface_distance(
     };
     let parameters = parameters.get();
     Ok(
-        finite_or_refusal(surface_point(ctx, solved, parameters.u, parameters.v))?
+        finite_or_refusal(surface_point(ctx, orig_solved, parameters.u, parameters.v))?
             .map(|at| Point3::distance(at.get(), point))
             .filter(|distance| distance.is_finite()),
     )
@@ -1195,35 +1223,40 @@ fn clears(carrier: ComparedCarrier<'_>, point: Point3, radius: f64) -> bool {
     let ComparedCarrier::Surface(_, surface) = carrier else {
         return false;
     };
-    let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface.solved() else {
+    let Some(mut solved) = surface.solved() else {
+        return false;
+    };
+    let mut local_point = point;
+    let mut local_radius = radius;
+    while let SolvedSurfaceGeometry::Transformed(placed) = solved {
+        let transform = *placed.transform();
+        let Some((scale, _)) = transform.similarity_scale() else {
+            return false;
+        };
+        let Some((inverse_point, _)) = crate::eval::inverse_affine_point(transform, local_point)
+        else {
+            return false;
+        };
+        local_point = inverse_point;
+        local_radius /= scale;
+        if !local_radius.is_finite() {
+            return false;
+        }
+        solved = placed.basis();
+    }
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = solved else {
         return false;
     };
     crate::eval::surface_clearance::nurbs_surface_clears_point_with_budget(
         nurbs,
-        point,
-        radius,
+        local_point,
+        local_radius,
         &WorkBudget::new(SURFACE_CLEARANCE_WORK),
     ) == Some(true)
 }
 
-const SIMILARITY_TOLERANCE: f64 = 1.0e-9;
-
 fn is_similarity_transform(transform: crate::transform::Transform) -> bool {
-    let [c0, c1, c2] = transform
-        .linear_columns()
-        .map(crate::scalar::FiniteVector3::get);
-    let n0 = c0.dot(c0);
-    let n1 = c1.dot(c1);
-    let n2 = c2.dot(c2);
-    if !(n0.is_finite() && n1.is_finite() && n2.is_finite() && n0 > 0.0) {
-        return false;
-    }
-    let tol = SIMILARITY_TOLERANCE * n0;
-    (n1 - n0).abs() <= tol
-        && (n2 - n0).abs() <= tol
-        && c0.dot(c1).abs() <= tol
-        && c0.dot(c2).abs() <= tol
-        && c1.dot(c2).abs() <= tol
+    transform.similarity_scale().is_some()
 }
 
 fn curve_distance(

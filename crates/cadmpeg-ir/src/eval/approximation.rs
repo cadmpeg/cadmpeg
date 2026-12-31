@@ -2038,10 +2038,22 @@ fn trims_meet_vertices(
                     if misses.within(allowance).is_none() {
                         return false;
                     }
-                    let (Some(curve), Some(edge_range)) = (
-                        edge.curve(),
-                        edge.param_range().map(crate::scalar::FiniteVector::get),
-                    ) else {
+                    let Some(curve) = edge.curve() else {
+                        continue;
+                    };
+                    let Some(edge_range) = edge
+                        .param_range()
+                        .map(crate::scalar::FiniteVector::get)
+                        .or_else(|| {
+                            let solved = index
+                                .curves(curve.as_str(), StandardIndex)?
+                                .geometry
+                                .solved()?;
+                            solved
+                                .closed_traversal_range()
+                                .map(crate::scalar::IncreasingParameterInterval::endpoints)
+                        })
+                    else {
                         continue;
                     };
                     let eval_edge = |t: f64| {

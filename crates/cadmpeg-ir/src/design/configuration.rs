@@ -124,7 +124,53 @@ pub fn suppressed_in<E>(
     let Some((parameter, negated)) = dimension.binding() else {
         return Ok(dimension.literal());
     };
-    Ok(boolean(parameter)?.map(|value| value != negated))
+    Ok(boolean(parameter)?.and_then(|value| {
+        super::dimension::Dimension::<bool>::from_cache(
+            &super::parameter::ParameterValue::Boolean(value),
+            negated,
+        )
+        .ok()
+    }))
+}
+
+/// Picks the first stated `suppressed` override from `overrides` and resolves
+/// `feature`'s suppression via [`suppressed_in`].
+///
+/// # Errors
+///
+/// Returns the error from `boolean`.
+pub fn suppressed_in_overrides<'a, E>(
+    feature: &super::feature::Feature,
+    overrides: impl IntoIterator<Item = &'a FeatureStateOverride>,
+    boolean: impl FnMut(&ParameterId) -> Result<Option<bool>, E>,
+) -> Result<Option<bool>, E> {
+    let own = overrides.into_iter().find_map(|state| state.suppressed);
+    suppressed_in(feature, own, boolean)
+}
+
+/// Collects the arrangements in force from `chain` followed by `base`, keeping
+/// each arrangement not replaced by an earlier one.
+pub fn active_arrangements<'a>(
+    chain: impl IntoIterator<Item = &'a DesignConfiguration>,
+    base: Option<&'a [ArrangementId]>,
+    lookup: impl Fn(&ArrangementId) -> Option<&'a Arrangement>,
+) -> Vec<&'a Arrangement> {
+    let mut in_force: Vec<&Arrangement> = Vec::new();
+    for named in chain
+        .into_iter()
+        .map(|level| level.active_arrangements.as_slice())
+        .chain(base)
+    {
+        for id in named {
+            let Some(arrangement) = lookup(id) else {
+                continue;
+            };
+            if !replaced(&in_force, arrangement) {
+                in_force.push(arrangement);
+            }
+        }
+    }
+    in_force
 }
 
 impl DesignConfiguration {

@@ -282,10 +282,9 @@ impl CadIr {
                 .overrides()
                 .filter_map(|level| level.features.get(id))
                 .collect();
-            let own = entries.iter().find_map(|entry| entry.suppressed);
-            let suppressed = crate::design::configuration::suppressed_in::<EditError>(
+            let suppressed = crate::design::configuration::suppressed_in_overrides::<EditError>(
                 record,
-                own,
+                entries.iter().copied(),
                 |parameter| {
                     let bound = records
                         .parameter(parameter)

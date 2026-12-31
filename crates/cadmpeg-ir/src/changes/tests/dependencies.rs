@@ -767,6 +767,11 @@ fn flat_rollback_keeps_input_dependencies_in_direct_edges_and_dependents() {
         vec![feature(1), feature(2), feature(3)],
         "features_from must walk past rollback bars"
     );
+    // An evaluation of After(f3) behind the rollback bar must go stale when f3 changes.
+    assert!(
+        index.invalidates(&BTreeSet::from([feature(3)]), &Evaluated::State(after(3))),
+        "editing f3 behind the rollback bar must invalidate State(After(f3))"
+    );
 }
 
 #[test]

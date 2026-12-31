@@ -75,14 +75,13 @@ impl<'a> Reading<'a> {
     /// Whether a feature is suppressed; `None` where that is a dimension
     /// that is not literal (§10, Bounded values), or is not known.
     pub(super) fn suppressed(self, index: &DesignIndex<'a>, feature: &Feature) -> Option<bool> {
-        let own = index
-            .records
-            .feature_overrides(&feature.id, self.configuration, self.arrangement)?
-            .into_iter()
-            .find_map(|stated| stated.suppressed);
-        cadmpeg_ir::design::configuration::suppressed_in::<std::convert::Infallible>(
+        let overrides =
+            index
+                .records
+                .feature_overrides(&feature.id, self.configuration, self.arrangement)?;
+        cadmpeg_ir::design::configuration::suppressed_in_overrides::<std::convert::Infallible>(
             feature,
-            own,
+            overrides,
             |_| Ok(None),
         )
         .ok()

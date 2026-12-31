@@ -12,7 +12,6 @@ use cadmpeg_ir::eval::decode;
 use cadmpeg_ir::math::array::cross;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap};
-use std::f64::consts::TAU;
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::DecodeContext;
@@ -93,9 +92,16 @@ pub(crate) fn sample_edge(
         (Some(range), _, _) => (range, true),
         (
             None,
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)),
+            CurveGeometry::Solved(
+                solved @ (SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)),
+            ),
             _,
-        ) => ([0.0, TAU], true),
+        ) => {
+            let Some(domain) = solved.closed_traversal_range() else {
+                return Ok(());
+            };
+            (domain.endpoints(), true)
+        }
         (None, CurveGeometry::Solved(SolvedCurveGeometry::Line(line)), Some(ends)) => {
             let origin = line.origin().get();
             let direction = *line.direction().as_raw();

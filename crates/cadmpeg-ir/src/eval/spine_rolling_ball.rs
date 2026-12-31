@@ -1750,7 +1750,13 @@ fn sweep_foot(
                     let closed = nurbs.periodic() || spine_closes(admission, curve, domain)?;
                     (domain, closed)
                 }
-                _ => ([0.0, std::f64::consts::TAU], true),
+                _ => (
+                    curve
+                        .closed_traversal_range()
+                        .ok_or(EvaluationFailure::NoValue)?
+                        .endpoints(),
+                    true,
+                ),
             };
             let interval =
                 ParameterInterval::new(domain).map_err(|_| EvaluationFailure::NoValue)?;
