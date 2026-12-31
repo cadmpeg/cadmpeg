@@ -3,7 +3,7 @@
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::math::Vector3;
 
-use super::{only_line_carrier_pair, only_point_and_line, places, separation};
+use super::{only_line_carrier_pair, only_point_and_line, places, separated_by, separation};
 
 fn line(start: [f64; 2], end: [f64; 2]) -> Straight {
     let [start, end] = [start, end].map(|[u, v]| Vector3::new(u, v, 0.0));
@@ -69,4 +69,12 @@ fn angle_matches_accepts_reflex_angles() {
         3.0 * std::f64::consts::FRAC_PI_2,
         1.0e-6
     ));
+}
+
+#[test]
+fn parallel_lines_are_a_distance_apart_at_both_ends() {
+    let first = Shape::Line(line([0.0, 0.0], [1.0e6, 0.0]));
+    // The sine is 5e-10: parallel, but 0.5 µm farther at the far end.
+    let second = Shape::Line(line([0.0, 10.0], [1.0e6, 10.0005]));
+    assert!(!separated_by(first, second, 10.0, 1.0e-4));
 }

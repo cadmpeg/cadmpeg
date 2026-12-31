@@ -139,11 +139,9 @@ impl DesignExtrudeSelectionGroup {
         let stride = if wire.typed_references { 51 } else { 11 };
         let mut unique = std::collections::HashSet::new();
         for member in &wire.members {
-            if unique.contains(member) {
+            if !unique.insert(member) {
                 return Err("members must be distinct".into());
             }
-            {}
-            unique.insert(member);
         }
         if wire.member_count_offset != offsets[0]
             || wire.opaque_index_offset != offsets[1]

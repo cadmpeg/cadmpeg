@@ -49,6 +49,14 @@ fn only_parallel_lines_have_a_distance() {
 }
 
 #[test]
+fn parallel_lines_have_one_distance_at_both_ends() {
+    let first = line([0.0, 0.0], [1.0e6, 0.0]);
+    // The sine is 5e-10: parallel, but 0.5 µm farther at the far end.
+    let second = line([0.0, 1.0], [1.0e6, 1.0005]);
+    assert_eq!(line_distance(first, second), None);
+}
+
+#[test]
 fn the_angle_of_two_lines_keeps_small_and_large_values() {
     const ANGLE: f64 = 1e-8;
     let first = line([0.0, 0.0], [1.0, 0.0]);

@@ -5938,10 +5938,9 @@ pub(super) fn exact_coincident_loci(
     let mut unique = HashSet::new();
     let mut loci_by_entity = Vec::new();
     for entity in entities {
-        if unique.contains(entity.id()) {
+        if !unique.insert(entity.id()) {
             return Ok(None);
         }
-        unique.insert(entity.id());
         loci_by_entity.push(loci(entity)?);
     }
     let mut unique_solution: Option<Vec<SketchLocus>> = None;
@@ -5949,7 +5948,6 @@ pub(super) fn exact_coincident_loci(
         let mut solution = Vec::new();
         solution.push(first_locus.clone());
         for member_loci in loci_by_entity.iter().skip(1) {
-            {}
             let mut matches = member_loci.iter().filter(|(_, candidate)| {
                 (candidate.u - position.u).hypot(candidate.v - position.v)
                     <= EPS_DIMENSIONS_EXACT_COINCIDENT_LOCI_E9
