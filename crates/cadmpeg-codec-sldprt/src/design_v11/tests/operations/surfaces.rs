@@ -124,6 +124,7 @@ fn surface_with(
         boxes: boxes.collect(),
         moves: moves.collect(),
         cuts: Vec::new(),
+        sections: Vec::new(),
     };
     walk_of(&mut exact, &lane.id).surfaces = surfaces;
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);

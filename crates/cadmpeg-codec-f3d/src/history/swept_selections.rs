@@ -22,7 +22,7 @@ use crate::design::decode::operands::sketch_profiles::{
 };
 use crate::design::extrude_travel::LimitGroups;
 use crate::design::extrusions::Extrusion;
-use crate::design::face_resolve::{body_recipe_faces, group_faces};
+use crate::design::face_resolve::{body_recipe_faces, group_faces, FaceGroupMembers};
 use crate::design::profile_select::ellipse_rings::stated_regions;
 use crate::design::revolutions::Revolution;
 use crate::design::scope_members::{Operands, ScopeGroups};
@@ -275,7 +275,7 @@ fn limits(
             Some(target) if target.group == group.id => {
                 target.face.map(|(state_id, slot)| (state_id, vec![slot]))
             }
-            _ => group_faces(scope, group, faces),
+            _ => group_faces(scope, group, faces, FaceGroupMembers::Resolved),
         }?;
         Some((group.id.clone(), state_id, slots, body))
     };

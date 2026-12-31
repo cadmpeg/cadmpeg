@@ -218,7 +218,7 @@ fn form_tracking_fixed_slots_retain_members_after_malformed_and_null_slots() {
 #[test]
 fn form_tracking_variable_references_retain_inline_typed_members() {
     for (guid, matches) in [
-        ("C46D3EEB-40E1-43FA-83DC-9CB204335417", true),
+        (crate::design::registrations::TRACKED_RECORD_TYPE, true),
         ("00000000-0000-4000-8000-000000000001", false),
     ] {
         let mut bytes = indexed_frame(b"429", 226, 36);
@@ -238,7 +238,7 @@ fn form_tracking_variable_references_retain_inline_typed_members() {
         bytes.extend_from_slice(&indexed_frame(b"264", 226, 30));
         let meta = form_meta(&[
             ("E079B079-016A-43C2-ACC7-9627B32A8960", 0, &[226]),
-            ("C46D3EEB-40E1-43FA-83DC-9CB204335417", 1, &[228]),
+            (crate::design::registrations::TRACKED_RECORD_TYPE, 1, &[228]),
         ]);
         let construction = body_construction(&bytes, &meta, &form_scope(220, vec![226]), &[]);
         let list = &construction.inputs().lists[0];

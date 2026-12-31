@@ -109,28 +109,12 @@ fn decode_with_scanned_header(
     let groups: Vec<DesignConstructionOperandGroup> = role
         .into_iter()
         .map(|role| {
-            json::from_value(cadmpeg_core::json!({
-                "id": format!("{STREAM}:group#90"),
-                "scope_record_index": 50,
-                "scope_reference_ordinal": 0,
-                "record_index": 90,
-                "byte_offset": 1000,
-                "class_tag": "256",
-                "members": [100],
-                "member_offsets": [1026],
-                "frame": {
-                    "member_count_offset": 1021,
-                    "opaque_index": 1,
-                    "opaque_index_offset": 1072,
-                    "opaque_scalar": 0.0,
-                    "opaque_scalar_offset": 1076,
-                    "variant": false
-                },
-                "role": role.raw(),
-                "role_offset": 1054,
-                "paired_class_tag": "257",
-                "paired_byte_offset": 1125
-            }))
+            json::from_value(crate::test_support::history::operand_group_with(
+        &format!("{STREAM}:group#90"),
+        50,
+        &[100],
+        &cadmpeg_core::json!({"record_index": 90, "scope_reference_ordinal": 0, "class_tag": "256", "role": role.raw(), "paired_class_tag": "257"}),
+    ))
             .unwrap()
         })
         .collect();

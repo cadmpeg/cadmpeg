@@ -4,7 +4,10 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::{point_distance, sketch_geometry_parameter_range, sketch_geometry_speed_bound, Point2};
+use super::{
+    elliptical_arcs, point_distance, sketch_geometry_parameter_range, sketch_geometry_speed_bound,
+    Point2,
+};
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
@@ -185,6 +188,9 @@ pub(super) fn split_parameters(
                     }
                 }
             }
+        }
+        SketchGeometry::Curve(curve @ PlanarCurve::Ellipse { .. }) => {
+            parameters.extend(elliptical_arcs::node_angles(curve, range, nodes, tolerance));
         }
         _ => {}
     }

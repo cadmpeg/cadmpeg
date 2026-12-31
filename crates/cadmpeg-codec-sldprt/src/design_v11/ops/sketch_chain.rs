@@ -3,15 +3,24 @@
 
 use crate::resolved_features::sweeps::paths;
 use crate::sole::sole;
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::scalar::FinitePoint2;
 
-pub(super) fn order(curves: &[&PlanarCurve]) -> Option<(Vec<usize>, bool)> {
+/// A curve with its evaluated ends where it states none, as a spline without
+/// end knots.
+pub(super) type Member<'a> = (&'a PlanarCurve, Option<[FinitePoint2; 2]>);
+
+fn ends(&(curve, evaluated): &Member<'_>) -> Option<[FinitePoint2; 2]> {
+    curve.ends().or(evaluated)
+}
+
+/// The order of the chain of `curves`.
+pub(super) fn order(curves: &[Member<'_>]) -> Option<(Vec<usize>, bool)> {
     let ends = curves
         .iter()
-        .map(|curve| Some(curve.ends()?.map(FinitePoint2::get)))
+        .map(|member| Some(ends(member)?.map(FinitePoint2::get)))
         .collect::<Vec<_>>();
-    let is_line = |curve: usize| matches!(curves[curve], PlanarCurve::Line { .. });
+    let is_line = |curve: usize| matches!(curves[curve].0, PlanarCurve::Line { .. });
     paths::order(&ends, is_line, |curve| curve)
 }
 
@@ -19,7 +28,7 @@ pub(super) fn order(curves: &[&PlanarCurve]) -> Option<(Vec<usize>, bool)> {
 /// tells: the chain of the curves or that of the copies, whichever has a free end that
 /// `on_section` holds for.
 pub(super) fn of_copies(
-    curves: &[&PlanarCurve],
+    curves: &[Member<'_>],
     copied: &[bool],
     on_section: impl Fn(FinitePoint2) -> bool,
 ) -> Option<(Vec<usize>, bool)> {
@@ -30,7 +39,7 @@ pub(super) fn of_copies(
         let chain = members.iter().map(|index| curves[*index]);
         let chain = chain.collect::<Vec<_>>();
         let (order, along) = order(&chain)?;
-        let ends = chain.iter().filter_map(|curve| curve.ends()).flatten();
+        let ends = chain.iter().filter_map(ends).flatten();
         let ends = ends.collect::<Vec<_>>();
         let met = |end: &FinitePoint2| {
             let near = |other: &&FinitePoint2| {
@@ -43,13 +52,6 @@ pub(super) fn of_copies(
         reaches.then(|| (order.into_iter().map(|at| members[at]).collect(), along))
     });
     sole(chains)
-}
-
-pub(super) fn curve(definition: &EntityDefinition<Planar>) -> Option<&PlanarCurve> {
-    match definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }
 }
 
 #[cfg(test)]
@@ -72,8 +74,19 @@ mod tests {
         }
     }
 
+    fn ordered(curves: &[&PlanarCurve]) -> Option<(Vec<usize>, bool)> {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let ends = |curve: &&PlanarCurve| curve.evaluated_ends(&ctx).unwrap();
+        order(
+            &curves
+                .iter()
+                .map(|curve| (*curve, ends(curve)))
+                .collect::<Vec<_>>(),
+        )
+    }
+
     fn chain(curves: &[PlanarCurve]) -> Option<Vec<usize>> {
-        order(&curves.iter().collect::<Vec<_>>()).map(|(order, _)| order)
+        ordered(&curves.iter().collect::<Vec<_>>()).map(|(order, _)| order)
     }
 
     #[test]
@@ -84,7 +97,7 @@ mod tests {
             line([0.0, 0.0], [0.0, 5.0]),
             line([0.0, 0.0], [0.0, 6.0]),
         ];
-        let curves = curves.iter().collect::<Vec<_>>();
+        let curves = curves.iter().map(|curve| (curve, None)).collect::<Vec<_>>();
         let copied = [false, true, false, true];
         let ending = |at: [f64; 2]| {
             let on_section = |end: FinitePoint2| end == point(at[0], at[1]);
@@ -131,10 +144,25 @@ mod tests {
         let late = line([10.0, 0.0], [20.0, 0.0]);
         let early = line([0.0, 0.0], [10.0, 0.0]);
         assert_eq!(chain(&[late.clone(), early.clone()]), Some(vec![1, 0]));
-        assert_eq!(order(&[&late, &early]), Some((vec![1, 0], true)));
+        assert_eq!(ordered(&[&late, &early]), Some((vec![1, 0], true)));
         let against = line([30.0, 0.0], [20.0, 0.0]);
-        let mixed = order(&[&late, &against, &early]);
+        let mixed = ordered(&[&late, &against, &early]);
         assert_eq!(mixed, Some((vec![2, 0, 1], false)));
+    }
+
+    #[test]
+    fn a_spline_without_end_knots_joins_the_chain() {
+        let spline = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 1.0, 2.0, 3.0],
+            vec![Point2::new(10.0, 0.0), Point2::new(20.0, 0.0)],
+            None,
+            false,
+        )
+        .unwrap();
+        let first = line([0.0, 0.0], [10.0, 0.0]);
+        let curves = [first, PlanarCurve::Nurbs(spline)];
+        assert_eq!(chain(&curves), Some(vec![0, 1]));
     }
 
     #[test]
@@ -149,7 +177,7 @@ mod tests {
             center: point(0.0, 0.0),
             radius: PositiveLength::new(1.0).unwrap(),
         };
-        assert_eq!(order(&[&circle]), Some((vec![0], false)));
+        assert_eq!(ordered(&[&circle]), Some((vec![0], false)));
         assert_eq!(chain(&[one, circle]), None);
         assert_eq!(chain(&[]), None);
     }

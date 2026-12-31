@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeCheckpoint, DecodeContext};
 use cadmpeg_core::dialect::DialectLayers;
@@ -183,6 +183,20 @@ pub(super) enum ClassifiedMember {
 }
 
 impl ArchiveSession {
+    /// The Design assets of the documents in the archive, in lowercase, or
+    /// `None` where the asset of a document is not known.
+    pub(super) fn held_assets(&self) -> Option<BTreeSet<String>> {
+        self.members
+            .values()
+            .map(|member| match member {
+                ClassifiedMember::Scanned { asset, .. } => {
+                    asset.as_deref().map(str::to_ascii_lowercase)
+                }
+                ClassifiedMember::Unreadable(_) => None,
+            })
+            .collect()
+    }
+
     pub(super) fn member_checkpoint(&self, path: &str) -> Result<&DecodeCheckpoint, CodecError> {
         match self.members.get(path) {
             Some(ClassifiedMember::Scanned { checkpoint, .. }) => Ok(checkpoint.as_ref()),
