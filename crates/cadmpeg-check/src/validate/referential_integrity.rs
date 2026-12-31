@@ -514,6 +514,8 @@ mod tests {
     use cadmpeg_ir::report::Severity;
     use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh, TessellationTextureAssignment};
 
+    type Case<T> = (&'static str, &'static str, fn(&str) -> T);
+
     #[test]
     fn model_target_is_checked_against_its_named_state() {
         use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
@@ -1304,7 +1306,6 @@ mod tests {
                 ir.model.presentation_layers.push(record);
             },
         );
-        type Case<T> = (&'static str, &'static str, fn(&str) -> T);
         let layer_items: &[Case<PresentationItem>] = &[
             ("layer.body", "test:model:body#missing", |id| {
                 PresentationItem::Body {
