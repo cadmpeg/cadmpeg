@@ -2522,8 +2522,9 @@ impl<'b> Reader<'b> {
     /// at that index: a class this stream declared below it whose body opening the six bytes after
     /// the tag are. The walk passed objects that its rules do not count, so the class takes the
     /// tag's index and every index from the one the declaration took moves by the difference
-    /// (sldprt.md §2.3). `None` where the map holds no class below the tag whose body opening those
-    /// bytes are, or where two of them state them.
+    /// (sldprt.md §2.3). Where two such classes state those bytes, [`Self::owned_shift`] chooses
+    /// between them. `None` where the map holds no class below the tag whose body opening those
+    /// bytes are, or where the bytes do not choose one.
     fn passed_class(&mut self, index: u32, at: usize) -> Option<Arc<str>> {
         if self.passed_indices == PassedIndices::Unread {
             return None;
@@ -2533,23 +2534,25 @@ impl<'b> Reader<'b> {
         let bytes = self.b.get(opening_start..opening_end)?;
         let mut opening = [0_u8; OPENING_BYTES];
         opening.copy_from_slice(bytes);
-        let mut found = None;
-        for passed in 1..=PASSED_INDICES {
-            let Some(below) = index.checked_sub(passed) else {
-                break;
-            };
-            if self.declared_openings.get(&below) != Some(&opening) {
-                continue;
+        let shifts: Vec<u32> = (1..=PASSED_INDICES)
+            .filter(|&passed| {
+                index
+                    .checked_sub(passed)
+                    .is_some_and(|below| self.declared_openings.get(&below) == Some(&opening))
+            })
+            .collect();
+        let (shift, owner) = match shifts.as_slice() {
+            [] => return None,
+            &[shift] => (shift, None),
+            several => {
+                let (shift, owner) = self.owned_shift(several, opening)?;
+                (shift, Some(owner))
             }
-            if found.is_some() {
-                return None;
-            }
-            found = Some(below);
-        }
-        let below = found?;
-        let shift = index.checked_sub(below)?;
+        };
+        let below = index.checked_sub(shift)?;
         let class = self.known.get(&below).cloned()?;
-        if !self.shift_passed(below, index) {
+        let from = owner.map_or(below, |owner| owner.min(below));
+        if !self.shift_passed(from, shift) {
             return None;
         }
         self.layout_assumptions.push(format!(
@@ -2560,10 +2563,26 @@ impl<'b> Reader<'b> {
         Some(class)
     }
 
-    fn shift_passed(&mut self, below: u32, index: u32) -> bool {
-        let Some(shift) = index.checked_sub(below).filter(|shift| *shift > 0) else {
-            return false;
-        };
+    /// The one shift of `shifts` that puts an open object at the index that the back-reference at
+    /// the start of the body opening `opening` states, and the index that the map gives that object.
+    fn owned_shift(&self, shifts: &[u32], opening: [u8; OPENING_BYTES]) -> Option<(u32, u32)> {
+        let [low, high, ..] = opening;
+        let word = u16::from_le_bytes([low, high]);
+        if word == 0 || word >= LONG_TAG_WORD {
+            return None;
+        }
+        let mut owned = shifts.iter().filter_map(|&shift| {
+            let owner = u32::from(word).checked_sub(shift)?;
+            let at = self.positions.get(&owner)?;
+            let open = self.open.iter().any(|(_, open)| open == at);
+            open.then_some((shift, owner))
+        });
+        let found = owned.next()?;
+        owned.next().is_none().then_some(found)
+    }
+
+    /// Moves every map index from `below` up by `shift`, and the counter with them.
+    fn shift_passed(&mut self, below: u32, shift: u32) -> bool {
         let Some(counter) = self.counter.checked_add(shift) else {
             return false;
         };

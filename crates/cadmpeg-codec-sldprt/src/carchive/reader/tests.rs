@@ -598,3 +598,46 @@ fn an_edge_record_inside_a_bend_child_belongs_to_the_flange() {
     assert_eq!(owners("moEdgeFlange_c"), ["Child1"]);
     assert!(owners("moExtrusion_c").is_empty());
 }
+
+/// `docs/formats/sldprt.md` §2.3: two classes whose bodies open with the same back-reference to the
+/// object that holds them.
+#[test]
+fn the_open_object_that_a_body_names_chooses_between_two_classes_of_one_opening() {
+    const OWNER: u32 = 20;
+    const TAG_INDEX: u32 = 28;
+    let class = |name: &str| Arc::<str>::from(name);
+    let opening = [21, 0, 5, 0x80, 7, 0];
+    let mut bytes = vec![28, 0x80];
+    bytes.extend(opening);
+    for (owner_at, owner_open, chosen) in [
+        (OWNER, true, Some("moSurfaceIdRep_c")),
+        (OWNER - 2, true, Some("moFilletSurfIdRep_c")),
+        (OWNER - 1, true, None),
+        (OWNER, false, None),
+    ] {
+        let ctx = service_decode_context();
+        let known = HashMap::from([
+            (25, class("moFilletSurfIdRep_c")),
+            (27, class("moSurfaceIdRep_c")),
+        ]);
+        let mut reader = Reader::new(&ctx, &bytes, 0, known, 30, None);
+        reader.declared_openings.insert(25, opening);
+        reader.declared_openings.insert(27, opening);
+        reader.positions.insert(owner_at, 100);
+        if owner_open {
+            reader.open.push(("VarFillet_c".into(), 100));
+        }
+        let found = reader.passed_class(TAG_INDEX, 0);
+        assert_eq!(found.as_deref(), chosen, "{owner_at} {owner_open}");
+        if chosen.is_some() {
+            assert_eq!(reader.positions.get(&21), Some(&100));
+            assert_eq!(reader.known.get(&TAG_INDEX).map(|name| &**name), chosen);
+            assert_eq!(reader.counter, 30 + 21 - owner_at);
+            assert_eq!(reader.layout_assumptions.len(), 1);
+        } else {
+            assert_eq!(reader.positions.get(&owner_at), Some(&100));
+            assert_eq!(reader.counter, 30);
+            assert!(reader.layout_assumptions.is_empty());
+        }
+    }
+}
