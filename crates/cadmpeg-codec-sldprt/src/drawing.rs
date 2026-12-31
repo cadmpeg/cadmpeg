@@ -51,7 +51,7 @@ const SHEET_IMAGE_PREFIX: &str = "images/sheet_";
 
 const SHEET_SIZE_TRAILER: &[u8] = &[0x00, 0x00, 0x00, 0x00, 0x00];
 use cadmpeg_ir::assets::PNG_MAGIC;
-const METRES_TO_MILLIMETRES: f64 = 1000.0;
+const METRES_TO_MILLIMETRES: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 const MIN_SHEET_METRES: f64 = 0.001;
 // resource-cap: MAX_SHEET_METRES = N
 const MAX_SHEET_METRES: f64 = 100.0;

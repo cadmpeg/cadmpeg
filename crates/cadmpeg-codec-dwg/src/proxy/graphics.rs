@@ -17,7 +17,7 @@ use cadmpeg_ir::pmi::{
     Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm, TextStyle,
 };
 use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength};
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+use cadmpeg_ir::tessellation::{fan_indices, Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Color, Edge, EdgeCarrier, EdgeEnds, Point, Region, Shell, Vertex,
 };
@@ -1171,8 +1171,7 @@ fn emit_grid_mesh(
             ) else {
                 return;
             };
-            triangles.push([i0, i1, i2]);
-            triangles.push([i0, i2, i3]);
+            triangles.extend(fan_indices([i0, i1, i2, i3]));
         }
     }
     push_tessellation(emit, vertices, triangles, color, ir);

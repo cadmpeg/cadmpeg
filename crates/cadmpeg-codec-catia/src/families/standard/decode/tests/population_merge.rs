@@ -4,7 +4,40 @@
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::{dropped_with, needs, record_undecoded_kind, Cause, GivenUpRecord};
 
-use crate::families::standard::decode::merge_population_losses;
+use crate::families::standard::decode::{population_loss, rescope_standard_id};
+
+/// The losses that a decode holds after a later population with `losses` joins it.
+fn joined_losses(
+    losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    scope: &str,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let side = || crate::families::FamilyOutput {
+        ir: cadmpeg_ir::CadIr::empty(),
+        report: cadmpeg_ir::codec::DecodeBody::new(
+            cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {},
+        ),
+        annotations: cadmpeg_ir::Annotations::default(),
+        unknowns: Vec::new(),
+        given_up: Vec::new(),
+        admitted_model_entities: 0,
+        face_families: crate::face_family::FaceFamilies::default(),
+    };
+    let mut merged = side();
+    let mut later = side();
+    later.report.losses = losses;
+    crate::test_support::with_service_context(|ctx| {
+        crate::families::join(
+            ctx,
+            &mut merged,
+            &mut later,
+            &|id| rescope_standard_id(id, scope),
+            |loss| population_loss(loss, scope),
+        )
+    })
+    .expect("join the population")
+    .expect("no annotation collides");
+    merged.report.losses
+}
 
 fn id(text: &str) -> Identity {
     Identity::new(text).expect("a typed id")
@@ -20,9 +53,7 @@ fn a_population_merge_keeps_and_rescopes_its_give_ups_and_dropped_records() {
     .loss();
     let dropped = dropped_with(id("catia:standard:loop#7"), id("catia:standard:face#3"));
     let summary = crate::loss::CatiaLossCode::GeometryCarrierSummary.note("population summary");
-    let mut merged = Vec::new();
-    merge_population_losses(&mut merged, vec![charge, summary, dropped], "population-1")
-        .expect("rescope the population give-ups");
+    let merged = joined_losses(vec![charge, summary, dropped], "population-1");
 
     let [charge, dropped] = merged.as_slice() else {
         panic!("the charge and the dropped-with note: {merged:?}");
@@ -53,9 +84,7 @@ fn a_later_population_keeps_a_counted_loss_under_its_name() {
         .note("3 faces have no surface.");
     let file =
         crate::loss::CatiaLossCode::GeometryCarrierSummary.note("The file states its carriers.");
-    let mut merged = Vec::new();
-    merge_population_losses(&mut merged, vec![counted, file], "population-2")
-        .expect("keep the counted loss");
+    let merged = joined_losses(vec![counted, file], "population-2");
     let [kept] = merged.as_slice() else {
         panic!("the counted loss: {merged:?}");
     };

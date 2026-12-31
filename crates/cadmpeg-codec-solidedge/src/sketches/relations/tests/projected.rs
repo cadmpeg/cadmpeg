@@ -13,9 +13,9 @@ use super::{
 };
 use crate::test_support::{decode, messages};
 
-const LINE: &str = "CLSID_JLine2d";
+pub(super) const LINE: &str = "CLSID_JLine2d";
 const CIRCLE: &str = "CLSID_JCircle2d";
-const ARC: &str = "CLSID_JArc2d";
+pub(super) const ARC: &str = "CLSID_JArc2d";
 pub(super) const PROXY: &str = "CLSID_JMTopologyProxy";
 pub(super) const PARALLEL: &str = "CLSID_JParallel2d";
 pub(super) const PERPENDICULAR: &str = "CLSID_JPerpendicular2d";
@@ -23,7 +23,7 @@ pub(super) const TANGENT: &str = "CLSID_JTangent2d";
 pub(super) const COLLINEAR: &str = "CLSID_JColinear2d";
 pub(super) const CONCENTRIC: &str = "CLSID_JConcentric2d";
 pub(super) const EQUAL: &str = "CLSID_JEqual2d";
-const EDGE_TAG: [u8; 5] = [0xC8, 0x02, 0x93, 0x42, 0x02];
+pub(super) const EDGE_TAG: [u8; 5] = [0xC8, 0x02, 0x93, 0x42, 0x02];
 
 pub(super) const RELATION: u32 = 300;
 pub(super) const PROXY_ID: u32 = 400;
@@ -84,7 +84,7 @@ pub(super) fn witness(operand: &Operand<Planar>) -> &Witness {
     pick.witness.as_ref().unwrap()
 }
 
-fn line_proxy(values: [f64; 4]) -> Vec<u8> {
+pub(super) fn line_proxy(values: [f64; 4]) -> Vec<u8> {
     make_g2d_proxy(EDGE_TAG, &G2D_LINE_MARKER, &values, None)
 }
 
@@ -459,7 +459,7 @@ fn a_listed_proxy_is_no_unread_relation_when_a_relation_uses_it() {
 }
 
 /// The fifth tag byte of a reference plane proxy in newer saves.
-const PLANE_BYTE: u8 = 0x00;
+pub(super) const PLANE_BYTE: u8 = 0x00;
 
 /// A proxy of the reference plane 410 with the fifth tag byte `last` that holds
 /// `line` in the sketch.

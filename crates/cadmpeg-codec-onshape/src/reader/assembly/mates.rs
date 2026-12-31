@@ -9,6 +9,7 @@ use crate::archive::source_record;
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
 use crate::reader::history::History;
+use crate::reader::MM_PER_METRE;
 use crate::reader::{expression, parameter};
 use crate::reader::{id, optional_rows, rows, text, Mapping};
 use cadmpeg_ir::design::construction::FrameAxis;
@@ -350,9 +351,9 @@ fn mated_frame(entity: &Value) -> Mapping<Transform> {
     let [yx, yy, yz] = vector("yAxis")?;
     let [zx, zy, zz] = vector("zAxis")?;
     let frame = Transform::affine([
-        [xx, yx, zx, ox * 1000.0],
-        [xy, yy, zy, oy * 1000.0],
-        [xz, yz, zz, oz * 1000.0],
+        [xx, yx, zx, ox * MM_PER_METRE],
+        [xy, yy, zy, oy * MM_PER_METRE],
+        [xz, yz, zz, oz * MM_PER_METRE],
     ])
     .ok_or("mate frame exceeds finite coordinates")?;
     if !frame.is_proper_rigid() {

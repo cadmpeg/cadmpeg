@@ -7,6 +7,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::find;
@@ -380,14 +381,7 @@ pub(crate) fn parse_extrude_construction(
         .unwrap_or_default()
         {
             if let Some(curve) = row.curve {
-                chain_rows
-                    .entry(curve)
-                    .and_modify(|known| {
-                        if *known != Some(row) {
-                            *known = None;
-                        }
-                    })
-                    .or_insert(Some(row));
+                insert_consistent(&mut chain_rows, curve, row);
             }
         }
         collect_linked_sketches(

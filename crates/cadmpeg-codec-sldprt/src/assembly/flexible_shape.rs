@@ -8,6 +8,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::word::class_tag_before;
+use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::decode::insert_unique;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View, WorkBudget};
@@ -152,14 +154,7 @@ impl<'a> Sections<'a> {
     }
 
     pub(super) fn push_mesh(&mut self, name: &'a str, payload: &'a [u8]) {
-        self.meshes
-            .entry(name)
-            .and_modify(|first| {
-                if first.is_some_and(|first| first != payload) {
-                    *first = None;
-                }
-            })
-            .or_insert(Some(payload));
+        insert_consistent(&mut self.meshes, name, payload);
     }
 
     /// Whether the document holds a reference of a flexible part.
@@ -264,10 +259,7 @@ impl<'a> Sections<'a> {
                 continue;
             };
             if keys.contains(key) {
-                blocks
-                    .entry(*key)
-                    .and_modify(|first| *first = None)
-                    .or_insert(Some(at));
+                insert_unique(&mut blocks, *key, at);
             }
         }
         blocks
