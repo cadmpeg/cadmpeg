@@ -155,7 +155,7 @@ impl<'de> Deserialize<'de> for JournalRow {
                 schema,
                 ordinal,
             )
-            .map_err(|error| error.to_string())?;
+            .map_err(ToString::to_string)?;
             if wire.end_offset != row.end_offset() {
                 return Err("end_offset: disagrees with journal row extent".to_string());
             }

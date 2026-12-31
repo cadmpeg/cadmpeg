@@ -62,7 +62,7 @@ impl<'de> Deserialize<'de> for StateMessageText<String> {
             text: String,
         }
         cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: Wire| {
-            let text = Self::new(wire.text).map_err(|error| error.to_string())?;
+            let text = Self::new(wire.text).map_err(ToString::to_string)?;
             if wire.declared_length != text.declared_length() {
                 return Err("declared_length: disagrees with text length plus two".to_string());
             }

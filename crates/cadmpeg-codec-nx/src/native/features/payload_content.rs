@@ -196,7 +196,7 @@ where
                 .collect();
             let blocks = B::try_from(rows)
                 .map_err(|_| "data_blocks count does not match the payload lane")?;
-            Self::new(blocks, wire.sha256).map_err(|error| error.to_string())
+            Self::new(blocks, wire.sha256)
         })
     }
 }

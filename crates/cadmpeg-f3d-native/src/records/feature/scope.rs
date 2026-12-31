@@ -2129,9 +2129,9 @@ fn frame_from_wire<R, T>(
     make_ref: impl FnOnce(Located<u32>) -> R,
     build: impl FnOnce(SketchPlacementMatrix, u64, Option<R>) -> T,
 ) -> Result<Option<T>, String> {
-    let reference = Located::from_wire(reference, reference_offset, &format!("{prefix}_reference"))
-        .map_err(|error| error.to_string())?
-        .map(make_ref);
+    let reference =
+        Located::from_wire(reference, reference_offset, &format!("{prefix}_reference"))?
+            .map(make_ref);
     match (transform, transform_offset) {
         (None, None) if reference.is_none() && extras_absent => Ok(None),
         (Some(transform), Some(transform_offset)) => {
@@ -2272,7 +2272,6 @@ where
                     reference_offset: entity_reference_offset,
                 })
                 .map(Some)
-                .map_err(|error| error.to_string())
             }
             _ => Err(
                 "entity_id, entity_suffix, and entity_reference_offset must occur together".into(),

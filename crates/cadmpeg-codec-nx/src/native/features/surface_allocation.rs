@@ -199,7 +199,7 @@ impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
                     Ok((b.id.as_str(), index))
                 })
                 .collect::<Result<Vec<(&str, u32)>, &str>>()?;
-            check_consecutive_block_ids(expected_blocks).map_err(|error| error.to_string())?;
+            check_consecutive_block_ids(expected_blocks).map_err(ToString::to_string)?;
             if !check_byte_adjacent(
                 blocks
                     .iter()

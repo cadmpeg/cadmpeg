@@ -58,8 +58,7 @@ impl<'de> Deserialize<'de> for PointScalarLaneValues {
                     .checked_sub(5)
                     .ok_or("source_offsets[1]: target prefix underflow")?;
                 let positions =
-                    PointScalarPositions::new(wire.source_offsets[0], target_source_offset)
-                        .map_err(|error| error.to_string())?;
+                    PointScalarPositions::new(wire.source_offsets[0], target_source_offset)?;
                 if positions.source_offsets() != wire.source_offsets {
                     return Err(
                         "source_offsets: inconsistent point scalar lane positions".to_string()

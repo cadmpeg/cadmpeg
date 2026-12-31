@@ -388,16 +388,14 @@ impl<'de> Deserialize<'de> for FeatureDatumPlaneHeader {
                     &wire.descriptor_source_offsets,
                     "descriptor_indices",
                     CompactIndexAtom::from_wire,
-                )
-                .map_err(|error| error.to_string())?;
+                )?;
                 let objects = wire_tokens(
                     wire.object_indices,
                     wire.raw_object_indices,
                     &wire.object_source_offsets,
                     "object_indices",
                     PayloadIndexToken::from_wire,
-                )
-                .map_err(|error| error.to_string())?;
+                )?;
                 let branch = match (descriptors.as_slice(), objects.as_slice()) {
                     ([], []) => None,
                     ([descriptor], [object]) => Some(DatumPlaneBranch::Single {

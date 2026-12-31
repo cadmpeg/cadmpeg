@@ -248,9 +248,8 @@ impl<'de> Deserialize<'de> for StateSlots<Option<StateIndexToken>> {
             deserializer,
             |wire: Vec<OmOperationStateSlotWire>| {
                 StateSlots::new(wire)
-                    .map_err(|error| error.to_string())?
+                    .map_err(ToString::to_string)?
                     .try_map_slots(|ordinal, slot| slot.into_slot(ordinal))
-                    .map_err(|error| error.to_string())
             },
         )
     }

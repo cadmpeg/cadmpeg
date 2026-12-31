@@ -339,8 +339,7 @@ impl<'de, F: StateFrameWire> Deserialize<'de> for OmOperationStateRecord<F> {
         cadmpeg_core::absent_key::deserialize_admitted(
             deserializer,
             |wire: OmStateRecordWire<F::Wire>| {
-                let frame = F::from_wire(wire.source_offset, wire.fields)
-                    .map_err(|error| error.to_string())?;
+                let frame = F::from_wire(wire.source_offset, wire.fields)?;
                 if wire.end_offset != frame.end_offset() {
                     return Err(F::END_OFFSET_ERR.to_string());
                 }
