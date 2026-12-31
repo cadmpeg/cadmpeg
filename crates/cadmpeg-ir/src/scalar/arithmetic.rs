@@ -241,6 +241,15 @@ pub fn reflect_parameter(
         .map_or(Some(FiniteReal::ZERO), |value| value.finite().ok())
 }
 
+/// Reverse knots and negate each value (`t -> -t`).
+#[doc(hidden)]
+pub fn reverse_negated_knots(knots: &mut [f64]) {
+    knots.reverse();
+    for knot in knots {
+        *knot = -*knot;
+    }
+}
+
 /// The knots of a spline that is traversed as `start + end - t`: each value
 /// reflected by [`reflect_parameter`], in the opposite order. Where that value
 /// is not finite, the knot is the plain `start + end - knot`.

@@ -6,8 +6,9 @@ use std::hash::Hash;
 
 use super::owners::{loops_from_faces, BodyOwners};
 use super::{Body, BodyKind, Coedge, Face, Loop, LoopBoundary, Region, Sense, Shell, ShellMember};
+use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use crate::identity_hash::FastBuildHasher;
-use crate::ids::{BodyId, EdgeId, FaceId, LoopId};
+use crate::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, SurfaceId};
 
 /// The uses of each edge by a set of faces: the forward uses less the
 /// reversed uses.
@@ -44,6 +45,16 @@ impl<K: Eq + Hash> EdgeBalance<K> {
     }
 }
 
+/// Whether the whole of an analytic surface closes in itself, so that a face
+/// on it that only points bound has no open side: a sphere or a torus.
+#[must_use]
+pub fn closes_over_points(surface: &SurfaceGeometry) -> bool {
+    matches!(
+        surface.solved(),
+        Some(SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_))
+    )
+}
+
 /// The records that state the boundaries of bodies.
 #[derive(Debug, Clone, Copy)]
 pub struct Boundaries<'a> {
@@ -55,6 +66,8 @@ pub struct Boundaries<'a> {
     pub shells: &'a [Shell],
     /// Their faces.
     pub faces: &'a [Face],
+    /// The surfaces of the faces.
+    pub surfaces: &'a [Surface],
     /// The loops of the faces.
     pub loops: &'a [Loop],
     /// The edge uses of the loops.
@@ -88,8 +101,9 @@ impl Boundaries<'_> {
     /// edges or free vertices is general, one whose faces close is a solid, and
     /// any other is a sheet. A face whose stated boundary has no loop, or only
     /// loops of one vertex, is a whole closed surface, so it closes in itself,
-    /// except where `open` holds. An edge for which `collapsed` holds is a point and bounds no
-    /// area.
+    /// except where `open` holds. A sphere or torus face also closes in itself
+    /// where each of its loops is one vertex or runs only over edges for which
+    /// `collapsed` holds. Such an edge is a point and bounds no area.
     #[must_use]
     pub fn kinds(
         &self,
@@ -119,13 +133,26 @@ impl Boundaries<'_> {
             .filter(|loop_| matches!(loop_.boundary, LoopBoundary::Vertex { .. }))
             .map(|loop_| &loop_.id)
             .collect();
+        let point_rings = self.point_rings(&collapsed);
+        let closed_surfaces: HashSet<&SurfaceId, FastBuildHasher> = if point_rings.is_empty() {
+            HashSet::default()
+        } else {
+            (self.surfaces.iter())
+                .filter(|surface| closes_over_points(&surface.geometry))
+                .map(|surface| &surface.id)
+                .collect()
+        };
         for face in self.faces {
             if let Some(&body) = owners.of_face(face).and_then(|id| ordinals.get(id)) {
                 faces.insert(&face.id, body);
                 let boundary = &mut boundaries[body];
                 boundary.faces = true;
                 let whole = !face.loops.is_partial()
-                    && (face.loops.stated()).all(|loop_| vertex_loops.contains(loop_));
+                    && (face.loops.stated()).all(|loop_| {
+                        vertex_loops.contains(loop_)
+                            || (point_rings.contains(loop_)
+                                && closed_surfaces.contains(&face.surface))
+                    });
                 boundary.open_faces |= !whole || open(&face.id);
             }
         }
@@ -139,6 +166,29 @@ impl Boundaries<'_> {
         }
         boundaries.iter().map(Boundary::kind).collect()
     }
+
+    /// The loops whose edges all collapse to points. A ring with a missing edge
+    /// use, or with one that names another loop, is not among them.
+    fn point_rings(
+        &self,
+        collapsed: impl Fn(&EdgeId) -> bool,
+    ) -> HashSet<&LoopId, FastBuildHasher> {
+        let points: HashMap<&CoedgeId, &LoopId, FastBuildHasher> = (self.coedges.iter())
+            .filter(|coedge| collapsed(&coedge.edge))
+            .map(|coedge| (&coedge.id, &coedge.owner_loop))
+            .collect();
+        if points.is_empty() {
+            return HashSet::default();
+        }
+        (self.loops.iter())
+            .filter(|loop_| match &loop_.boundary {
+                LoopBoundary::Vertex { .. } => false,
+                LoopBoundary::Ring(ring) => (ring.coedges().iter())
+                    .all(|coedge| points.get(coedge).is_some_and(|owner| **owner == loop_.id)),
+            })
+            .map(|loop_| &loop_.id)
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -147,10 +197,11 @@ mod tests {
     use crate::brep::Topology;
     use crate::examples::unit_cube;
     use crate::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface, TorusSurface};
-    use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use crate::ids::{CoedgeId, EdgeId, FaceId, LoopId, SurfaceId};
     use crate::math::{Point3, Vector3};
     use crate::topology::Sense::{self, Forward, Reversed};
-    use crate::topology::{BodyKind, FaceLoops, LoopBoundary};
+    use crate::topology::{BodyKind, FaceLoops, LoopBoundary, LoopRing};
 
     fn kind(geometry: &Topology, open: bool, collapsed: &str) -> BodyKind {
         let boundaries = Boundaries {
@@ -158,6 +209,7 @@ mod tests {
             regions: &geometry.regions,
             shells: &geometry.shells,
             faces: &geometry.faces,
+            surfaces: &geometry.surfaces,
             loops: &geometry.loops,
             coedges: &geometry.coedges,
         };
@@ -253,6 +305,113 @@ mod tests {
             assert_eq!(kind(&one, false, ""), single, "{surface:?}");
             assert_eq!(kind(&one, true, ""), double, "{surface:?}");
         }
+    }
+
+    /// The one face of a body, bounded by one ring over one edge.
+    fn face_over_one_edge() -> Topology {
+        let mut one = unit_cube().expect("the example builds").geometry;
+        one.faces.truncate(1);
+        let loop_id = one.faces[0].loops.stated().next().unwrap().clone();
+        one.faces[0].loops = FaceLoops::unspecified(vec![loop_id.clone()]);
+        one.loops.retain(|lp| lp.id == loop_id);
+        let coedge_id = one.loops[0].coedges()[0].clone();
+        one.coedges.retain(|coedge| coedge.id == coedge_id);
+        one.loops[0].boundary = LoopBoundary::Ring(LoopRing::single(coedge_id));
+        one
+    }
+
+    #[test]
+    fn point_boundaries_close_only_whole_spheres_and_tori() {
+        let mut one = face_over_one_edge();
+        let loop_id = one.loops[0].id.clone();
+        let collapsed = one.coedges[0].edge.to_string();
+        let center = Point3::new(0.0, 0.0, 0.0);
+        let (axis, reference) = (Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+        for (surface, expected) in [
+            (
+                SolvedSurfaceGeometry::Sphere(
+                    SphereSurface::try_new(center, axis, reference, 2.0).unwrap(),
+                ),
+                BodyKind::Solid,
+            ),
+            (
+                SolvedSurfaceGeometry::Torus(
+                    TorusSurface::try_new(center, axis, reference, 5.0, 2.0).unwrap(),
+                ),
+                BodyKind::Solid,
+            ),
+            (
+                SolvedSurfaceGeometry::Plane(
+                    PlaneSurface::try_new(center, axis, reference).unwrap(),
+                ),
+                BodyKind::Sheet,
+            ),
+        ] {
+            one.surfaces = vec![Surface::new(
+                one.faces[0].surface.clone(),
+                SurfaceGeometry::Solved(surface),
+            )];
+            assert_eq!(kind(&one, false, &collapsed), expected);
+            assert_eq!(kind(&one, true, &collapsed), BodyKind::Sheet);
+            assert_eq!(kind(&one, false, ""), BodyKind::Sheet);
+            let mut incomplete = one.clone();
+            incomplete.coedges.clear();
+            assert_eq!(kind(&incomplete, false, &collapsed), BodyKind::Sheet);
+            incomplete = one.clone();
+            incomplete.faces[0].loops = FaceLoops::PartialUnspecified {
+                loops: vec![loop_id.clone()],
+            };
+            assert_eq!(kind(&incomplete, false, &collapsed), BodyKind::Sheet);
+        }
+    }
+
+    #[test]
+    fn a_sphere_bounded_by_a_point_does_not_close_an_open_shell_beside_it() {
+        let cube = unit_cube().expect("the example builds").geometry;
+        let mut sphere = face_over_one_edge();
+        let center = Point3::new(0.0, 0.0, 9.0);
+        let (axis, reference) = (Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+        let collapsed = EdgeId::mint("test:pole:edge#0").unwrap();
+        let surface = SurfaceId::mint("test:pole:surface#0").unwrap();
+        let loop_id = LoopId::mint("test:pole:loop#0").unwrap();
+        let face = FaceId::mint("test:pole:face#0").unwrap();
+        let coedge = CoedgeId::mint("test:pole:coedge#0").unwrap();
+        sphere.coedges[0].id = coedge.clone();
+        sphere.coedges[0].edge = collapsed.clone();
+        sphere.coedges[0].owner_loop = loop_id.clone();
+        sphere.loops[0].id = loop_id.clone();
+        sphere.loops[0].face = face.clone();
+        sphere.loops[0].boundary = LoopBoundary::Ring(LoopRing::single(coedge));
+        sphere.faces[0].id = face;
+        sphere.faces[0].surface = surface.clone();
+        sphere.faces[0].loops = FaceLoops::unspecified(vec![loop_id]);
+        let carrier = Surface::new(
+            surface,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+                SphereSurface::try_new(center, axis, reference, 2.0).unwrap(),
+            )),
+        );
+
+        let mut beside = cube;
+        beside.faces.push(sphere.faces[0].clone());
+        beside.surfaces.push(carrier);
+        beside.loops.push(sphere.loops[0].clone());
+        beside.coedges.push(sphere.coedges[0].clone());
+        assert_eq!(kind(&beside, false, collapsed.as_str()), BodyKind::Solid);
+
+        let missing = beside.faces.remove(0);
+        beside.loops.retain(|lp| lp.face != missing.id);
+        let kept: Vec<_> = beside.loops.iter().map(|lp| lp.id.clone()).collect();
+        (beside.coedges).retain(|coedge| kept.contains(&coedge.owner_loop));
+        assert_eq!(kind(&beside, false, collapsed.as_str()), BodyKind::Sheet);
+
+        beside.faces.drain(1..beside.faces.len() - 1);
+        beside.faces[0].loops = FaceLoops::PartialUnspecified { loops: Vec::new() };
+        beside.loops = sphere.loops;
+        beside.coedges = sphere.coedges;
+        assert_eq!(kind(&beside, false, collapsed.as_str()), BodyKind::Sheet);
+        beside.faces.remove(0);
+        assert_eq!(kind(&beside, false, collapsed.as_str()), BodyKind::Solid);
     }
 
     fn closes(uses: &[(&str, Sense)]) -> Option<bool> {

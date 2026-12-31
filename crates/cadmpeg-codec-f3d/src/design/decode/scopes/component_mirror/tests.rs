@@ -113,7 +113,8 @@ impl Mirror {
         for key in self.keys {
             lp_utf16(&mut bytes, key);
         }
-        word(&mut bytes, 2);
+        let identity = "11111111-1111-1111-1111-111111111111";
+        crate::test_support::push_typed_path_suffix(&mut bytes, [identity, identity]);
 
         record(&mut bytes, WRAPPER);
         bytes.push(0);

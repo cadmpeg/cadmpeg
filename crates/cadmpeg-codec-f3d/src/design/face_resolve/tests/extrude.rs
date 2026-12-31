@@ -2,7 +2,7 @@
 use super::{face, start_geometry_fixture};
 use crate::design::face_resolve::{
     extrude_start_plane_candidate, extrude_start_plane_geometry_candidates,
-    extrude_target_plane_candidate, retain_face_operand_resolution, ExtrudeFaceResolution,
+    extrude_target_plane_candidates, retain_face_operand_resolution, ExtrudeFaceResolution,
 };
 use crate::design::scope_members::{OperandPlaces, Operands, ScopeGroups};
 use crate::design::sketches::Sketch;
@@ -231,38 +231,20 @@ fn target_plane_operand(candidates: &[i64]) -> DesignFaceOperand {
 }
 
 fn target_face_group() -> DesignConstructionOperandGroup {
-    json::from_value(cadmpeg_core::json!({
-        "id": "f3d:test:construction-group#150",
-        "scope_record_index": 100,
-        "scope_reference_ordinal": 0,
-        "record_index": 150,
-        "byte_offset": 0,
-        "class_tag": "338",
-        "members": [200],
-        "member_offsets": [0],
-        "frame": {
-            "member_count_offset": 0,
-            "auxiliary_record_indices": [],
-            "auxiliary_record_offsets": [],
-            "auxiliary_paths": [],
-            "trailing_record_indices": [],
-            "trailing_record_offsets": [],
-            "trailing_transforms": [],
-            "trailing_dual_transforms": [],
-            "trailing_flags": [],
-            "opaque_index": 1,
-            "opaque_index_offset": 18,
-            "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22,
-            "variant": false
-        },
-        "role": DesignOperandRole::FACES.raw(),
-        "extrude_role": "faces",
-        "extrude_face_role": "termination",
-        "role_offset": 0,
-        "paired_class_tag": "261",
-        "paired_byte_offset": 0
-    }))
+    json::from_value(crate::test_support::history::operand_group_with(
+        "f3d:test:construction-group#150",
+        100,
+        &[200],
+        &cadmpeg_core::json!({
+            "record_index": 150,
+            "class_tag": "338",
+            "role": DesignOperandRole::FACES.raw(),
+            "extrude_role": "faces",
+            "extrude_face_role": "termination",
+            "paired_class_tag": "261",
+            "paired_byte_offset": 0,
+        }),
+    ))
     .expect("target face group")
 }
 
@@ -335,12 +317,12 @@ fn extrude_target_geometry_requires_one_forward_parallel_plane() {
             linear_tolerance: TARGET_LINEAR_TOLERANCE,
             angular_tolerance: TARGET_ANGULAR_TOLERANCE,
         };
-        extrude_target_plane_candidate(&group, &resolution, origin, sweep_direction)
+        extrude_target_plane_candidates(&group, &resolution, origin, sweep_direction)
     };
 
-    assert_eq!(candidate(&[1, 3, 4]), Some(face(1)));
-    assert!(candidate(&[1, 2, 3, 4]).is_none());
-    assert!(candidate(&[3, 4]).is_none());
+    assert_eq!(candidate(&[1, 3, 4]), [face(1)]);
+    assert_eq!(candidate(&[1, 2, 3, 4]), [face(1), face(2)]);
+    assert!(candidate(&[3, 4]).is_empty());
 
     let mut operands = [target_plane_operand(&[1])];
     operands[0].recipe_references = vec![super::reference(3, "selected", 201)];
@@ -353,7 +335,9 @@ fn extrude_target_geometry_requires_one_forward_parallel_plane() {
         linear_tolerance: TARGET_LINEAR_TOLERANCE,
         angular_tolerance: TARGET_ANGULAR_TOLERANCE,
     };
-    assert!(extrude_target_plane_candidate(&group, &resolution, origin, sweep_direction).is_none());
+    assert!(
+        extrude_target_plane_candidates(&group, &resolution, origin, sweep_direction).is_empty()
+    );
 }
 
 fn extrude_root_fixture() -> (DesignParameterScope, [DesignConstructionOperandGroup; 2]) {
@@ -363,30 +347,25 @@ fn extrude_root_fixture() -> (DesignParameterScope, [DesignConstructionOperandGr
         12,
     )
     .unwrap();
-    let root: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
-        "id": "f3d:test:group#100",
-        "scope_record_index": 12,
-        "scope_reference_ordinal": 0,
-        "record_index": 100,
-        "byte_offset": 1000,
-        "class_tag": "332",
-        "members": [101],
-        "member_offsets": [1026],
-        "frame": {
-            "member_count_offset": 1021,
-            "opaque_index": 1,
-            "opaque_index_offset": 1072,
-            "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 1076,
-            "variant": false
-        },
-        "role": DesignOperandRole::PROFILE.raw(),
-        "extrude_role": "profile",
-        "role_offset": 1054,
-        "paired_class_tag": "259",
-        "paired_byte_offset": 1125
-    }))
-    .unwrap();
+    let root: DesignConstructionOperandGroup =
+        json::from_value(crate::test_support::history::operand_group_with(
+            "f3d:test:group#100",
+            12,
+            &[101],
+            &cadmpeg_core::json!({
+                "record_index": 100,
+                "byte_offset": 1000,
+                "class_tag": "332",
+                "member_offsets": [1026],
+                "frame": crate::test_support::history::operand_group_frame_wire(1021, 1072),
+                "role": DesignOperandRole::PROFILE.raw(),
+                "extrude_role": "profile",
+                "role_offset": 1054,
+                "paired_class_tag": "259",
+                "paired_byte_offset": 1125,
+            }),
+        ))
+        .unwrap();
     let mut child = root.clone();
     child.id = "f3d:test:group#101".into();
     child.record_index = 101;

@@ -382,7 +382,7 @@ fn owner_scoped_angular_dimension_requires_one_matching_line_pair() {
         .expect("identity grammar");
 
     assert!(matches!(
-        owner_scoped_angular_dimension_definition(&[horizontal.clone(), sloped.clone(), vertical.clone()], &sketch, &parameter, parameter.evaluated_value().get(), &parameter_id),
+        owner_scoped_angular_dimension_definition(&[horizontal.clone(), sloped.clone(), vertical.clone()], &sketch, &parameter, parameter.evaluated_value().get(), &parameter_id, 0.0),
         Some(SketchConstraintDefinition::Angle {
             first,
             second,
@@ -397,9 +397,36 @@ fn owner_scoped_angular_dimension_requires_one_matching_line_pair() {
         &sketch,
         &parameter,
         parameter.evaluated_value().get(),
-        &parameter_id
+        &parameter_id,
+        0.0
     )
     .is_none());
+
+    // The ends of lines of 10 mm allow this angle within the tolerance.
+    let long = |name: &str, angle: f64| {
+        let end = Point2::new(10.0 * angle.cos(), 10.0 * angle.sin());
+        sketch_entity(
+            &sketch,
+            name,
+            SketchGeometry::line(Point2::new(0.0, 0.0), end).unwrap(),
+        )
+    };
+    let entities = [
+        long("flat", 0.0),
+        long("steep", std::f64::consts::FRAC_PI_6 + 5.0e-7),
+    ];
+    let search = |linear_tolerance| {
+        owner_scoped_angular_dimension_definition(
+            &entities,
+            &sketch,
+            &parameter,
+            parameter.evaluated_value().get(),
+            &parameter_id,
+            linear_tolerance,
+        )
+    };
+    assert!(search(0.0).is_none());
+    assert!(search(1.0e-5).is_some());
 }
 
 #[test]
@@ -498,7 +525,7 @@ fn preceding_incident_angular_dimension_excludes_later_symmetric_geometry() {
         ParameterId::mint("synthetic:test:parameter#angle").expect("identity grammar");
 
     assert!(matches!(
-        preceding_incident_angular_dimension_definition(stream, &points, &curves, &projected, &sketch, (&parameter, parameter.evaluated_value().get(), &parameter_id)),
+        preceding_incident_angular_dimension_definition(stream, &points, &curves, &projected, &sketch, (&parameter, parameter.evaluated_value().get(), &parameter_id), 0.0),
         Some(SketchConstraintDefinition::Angle {
             first,
             second,
@@ -749,10 +776,12 @@ fn geometric_membership_rejects_large_residuals_and_short_line_false_positives()
     assert!(!point_lies_on_sketch_geometry(
         Point2::new(short_length / 2.0, 0.0001),
         &geometry,
+        0.0,
     ));
     assert!(point_lies_on_sketch_geometry(
         Point2::new(short_length / 2.0, 0.0),
         &geometry,
+        0.0,
     ));
 }
 

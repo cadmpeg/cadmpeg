@@ -179,8 +179,7 @@ fn a_recipe_program_over_the_limit_costs_the_mirror_plane_and_is_reported() {
                     &[],
                 ),
                 &[],
-                std::slice::from_ref(&recipe),
-                &mut losses,
+                (std::slice::from_ref(&recipe), &mut losses),
             )
         })
     })

@@ -320,7 +320,7 @@ fn by_role<'a>(group: Option<&'a Group>, records: &impl Records<'a>) -> Round<'a
     let (law, weight) = match sole_weight(&weights) {
         Some(weight) => (
             law_of_roles(|roles, quantity| records.ordered(roles, quantity)),
-            weight,
+            weight.first().copied(),
         ),
         None => (Law::Unread, None),
     };
@@ -334,12 +334,8 @@ fn by_role<'a>(group: Option<&'a Group>, records: &impl Records<'a>) -> Round<'a
 
 /// The tangency weight of one radius law: none or one. Several weights state no
 /// law.
-pub(crate) fn sole_weight<S: Copy>(weights: &[S]) -> Option<Option<S>> {
-    match weights {
-        [] => Some(None),
-        &[weight] => Some(Some(weight)),
-        _ => None,
-    }
+pub(crate) fn sole_weight<S>(weights: &[S]) -> Option<&[S]> {
+    (weights.len() <= 1).then_some(weights)
 }
 
 pub(crate) fn law_of_roles<S: Copy>(ordered: impl Fn(&[&str], Quantity) -> Vec<S>) -> Law<S> {
@@ -724,7 +720,7 @@ mod tests {
 
     #[test]
     fn two_tangency_weights_state_no_radius_law() {
-        let scope = Default::default();
+        let scope = DesignFilletScope::default();
         let rounds = rounds(&scope, &TwoWeights);
         assert!(matches!(
             rounds

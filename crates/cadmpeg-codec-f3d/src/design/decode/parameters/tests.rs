@@ -188,7 +188,20 @@ fn class_287_parameter_record_with_expression_trailer(
 fn a_unit_token_holds_at_most_64_units() {
     let parse = |length: usize| {
         let unit = "a".repeat(length);
-        let record = compact_owned_parameter_record(5, 0, "1", "d1", Some(&unit), "n", 1.0);
+        // A record without an owner, so that only the compact form reads it.
+        let record = compact_parameter_record(CompactParameter {
+            class_tag: b"328",
+            record_index: 6,
+            owner: None,
+            source_ordinal: 0,
+            expression: "1",
+            expression_trailer: [0; 5],
+            source_kind: "d1",
+            unit: Some(&unit),
+            name: "n",
+            evaluated_value: 1.0,
+            collection: 19,
+        });
         super::parse_design_parameter_record(&record).is_some()
     };
     assert!(parse(64));
@@ -930,38 +943,14 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
 
 #[test]
 fn parameter_companion_orders_recipes_by_payload_byte_offset() {
-    let stream = "f3d:Design/BulkStream.dat";
-    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
-        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
-            id: format!("{stream}:design-parameter#20"),
-            byte_offset: 1,
-            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
-                "305".to_owned(),
-            )
-            .unwrap(),
-            record_index: 20,
-            source_ordinal: 0,
-            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
-                "Linear Dimension-1".into(),
-                Some(21),
-                None,
-            )
-            .unwrap(),
-            expression: "distance".into(),
-            expression_offset: 40,
-            source_kind_offset: 60,
-
-            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
-                value: "mm".into(),
-                offset: 70,
-            }),
-            name: "d1".into(),
-            name_offset: 80,
-            evaluated_value: 2.0,
-            evaluated_value_offset: 90,
-        },
-    )
-    .unwrap();
+    let stream = "f3d:A";
+    let parameter = crate::design::test_support::millimetre_parameter(
+        0,
+        "Linear Dimension-1",
+        "distance",
+        "d1",
+        2.0,
+    );
     let owner = DesignParameterOwner::try_from(
         cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
             id: format!("{stream}:design-parameter-owner#21"),

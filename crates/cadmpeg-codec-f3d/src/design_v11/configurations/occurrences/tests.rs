@@ -218,6 +218,7 @@ fn reference(ordinal: u32, carrier: Option<u32>) -> XrefReference {
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        nested_contained_poses: Vec::new(),
         hidden_contained: Vec::new(),
         id: format!("f3d:xref:reference#{ordinal}-occurrence-0"),
         ordinal,

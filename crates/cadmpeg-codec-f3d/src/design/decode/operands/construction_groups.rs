@@ -642,7 +642,7 @@ pub(super) fn parse_construction_operand_group_in_stream(
                 variant,
                 closing_flag,
                 close.paired_at,
-                paired_class_tag.to_owned(),
+                paired_class_tag.clone(),
                 compact,
             ))
             .is_some()
@@ -1062,7 +1062,7 @@ pub(super) fn parse_construction_operand_transform(
             transform_offset: u64::try_from(transform_at).ok()?,
             following_record_index,
             following_byte_offset: u64::try_from(following_at).ok()?,
-            following_class_tag: crate::design::decode::text::class_tag_from_view(&following_class_tag,
+            following_class_tag: crate::design::decode::text::class_tag_from_view(following_class_tag,
             )
             .ok()?,
         },

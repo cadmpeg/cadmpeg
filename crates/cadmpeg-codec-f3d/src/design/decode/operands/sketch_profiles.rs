@@ -13,6 +13,7 @@ use super::tail_marker::{
 use crate::container::ContainerScan;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::text::{design_record_id, relaxed_guid_end};
+use crate::design::scope_members::ScopeGroups;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::layout::{
     compact_reference_profile_chain_record as compact_profile_chain,
@@ -1279,13 +1280,14 @@ pub(crate) fn sketchless_profiles(
 
     let headers = indexed_operand_headers(headers);
     let mut found = Vec::new();
+    let scope_groups = ScopeGroups::of(groups);
     for extrusion in extrusions {
         let scope = extrusion.scope;
         let Some((stream, prologue)) = native_stream(&scope.id).zip(scope.extrude_prologue())
         else {
             continue;
         };
-        let Some((_, member)) = sole_native_member(extrusion, stream, groups) else {
+        let Some((_, member)) = sole_native_member(extrusion, &scope_groups) else {
             continue;
         };
         let Some(header) = headers.get(&(stream, member)) else {
@@ -1342,8 +1344,7 @@ impl SketchlessProfile {
 /// member, when the profile is not read.
 fn sole_native_member(
     extrusion: &crate::design::extrusions::Extrusion<'_>,
-    stream: &str,
-    groups: &[DesignConstructionOperandGroup],
+    groups: &ScopeGroups<'_>,
 ) -> Option<(u32, u32)> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
@@ -1353,11 +1354,10 @@ fn sole_native_member(
     ) {
         return None;
     }
-    let mut profiles = groups.iter().filter(|group| {
-        group.scope_record_index == extrusion.scope.record_index
-            && group.extrude_role() == Some(DesignExtrudeOperandRole::Profile)
-            && native_stream(&group.id) == Some(stream)
-    });
+    let mut profiles = groups
+        .of_scope(extrusion.scope)
+        .iter()
+        .filter(|group| group.extrude_role() == Some(DesignExtrudeOperandRole::Profile));
     let (Some(group), None) = (profiles.next(), profiles.next()) else {
         return None;
     };
@@ -1380,13 +1380,14 @@ pub(crate) fn unregistered_sketch_profiles(
     use crate::design::decode::scopes::extrude::pick_normal::pick_normal;
 
     let mut found = Vec::new();
+    let scope_groups = ScopeGroups::of(groups);
     for extrusion in extrusions {
         let scope = extrusion.scope;
         let Some((stream, prologue)) = native_stream(&scope.id).zip(scope.extrude_prologue())
         else {
             continue;
         };
-        let Some((group, member)) = sole_native_member(extrusion, stream, groups) else {
+        let Some((group, member)) = sole_native_member(extrusion, &scope_groups) else {
             continue;
         };
         let mut selections = curves.iter().filter(|selection| {

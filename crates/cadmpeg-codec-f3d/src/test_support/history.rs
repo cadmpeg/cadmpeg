@@ -11,6 +11,11 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalTransition, AsmHistory, AsmPreamble, AsmStateSnapshot,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandGroupFrame,
+    DesignConstructionOperandRole,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileOperandDraft,
 };
@@ -41,39 +46,64 @@ pub(crate) fn sketch_profile_operand(record_index: u32) -> DesignSketchProfileOp
     .unwrap()
 }
 
+/// The stored form of `operand_group_draft` for a group at record 43 that
+/// holds role `0x10`, with its members eleven bytes apart.
 pub(crate) fn operand_group_wire(
     id: &str,
     scope_record_index: u32,
     members: &[u32],
 ) -> serde_json::Value {
-    let member_offsets: Vec<u64> = (0..u64::try_from(members.len()).unwrap())
-        .map(|ordinal| ordinal * 11)
-        .collect();
+    let members = crate::design::test_support::located_members(members, 0);
+    let mut draft = crate::design::test_support::operand_group_draft(
+        id.to_owned(),
+        scope_record_index,
+        43,
+        members,
+        DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X10),
+    );
+    draft.class_tag = "261".to_owned().try_into().unwrap();
+    draft.paired_class_tag = "266".to_owned().try_into().unwrap();
+    draft.paired_byte_offset = 200;
+    json::to_value(DesignConstructionOperandGroup::try_from(draft).unwrap()).unwrap()
+}
+
+/// The stored form of `operand_group_frame`.
+pub(crate) fn operand_group_frame_wire(
+    member_count_offset: u64,
+    opaque_index_offset: u64,
+) -> serde_json::Value {
+    json::to_value(
+        DesignConstructionOperandGroupFrame::try_from(crate::test_support::operand_group_frame(
+            member_count_offset,
+            opaque_index_offset,
+        ))
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+/// The stored form of a counted frame whose identity record is record 9.
+pub(crate) fn counted_operand_group_frame_wire() -> serde_json::Value {
     cadmpeg_core::json!({
-        "id": id,
-        "byte_offset": 0,
-        "class_tag": "261",
-        "record_index": 43,
-        "scope_record_index": scope_record_index,
-        "scope_reference_ordinal": 0,
-        "members": members,
-        "member_offsets": member_offsets,
-        "role": 68_719_476_736_u64,
-        "role_offset": 0,
-        "paired_byte_offset": 200,
-        "paired_class_tag": "266",
-        "frame": {
-            "member_count_offset": 0,
-            "opaque_index": 1,
-            "opaque_index_offset": 18,
-            "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22,
-            "trailing_flags": [],
-            "trailing_record_indices": [],
-            "trailing_record_offsets": [],
-            "variant": false
-        }
+        "layout": "counted", "member_count_offset": 0,
+        "identity_record_index": 9, "identity_record_offset": 0,
+        "opaque_index": 1, "opaque_index_offset": 18,
+        "opaque_scalar": 1.0, "opaque_scalar_offset": 22, "variant": false,
     })
+}
+
+/// `operand_group_wire` with the fields of `stated` in place of its own.
+pub(crate) fn operand_group_with(
+    id: &str,
+    scope_record_index: u32,
+    members: &[u32],
+    stated: &serde_json::Value,
+) -> serde_json::Value {
+    let mut group = operand_group_wire(id, scope_record_index, members);
+    if let (Some(group), Some(stated)) = (group.as_object_mut(), stated.as_object()) {
+        group.extend(stated.clone());
+    }
+    group
 }
 
 pub(crate) fn edge_sample(

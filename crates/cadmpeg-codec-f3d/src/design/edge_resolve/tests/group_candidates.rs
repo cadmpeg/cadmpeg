@@ -2,7 +2,7 @@
 //! Edge-group candidate derivations over complete operand groups.
 
 use super::treatment_edges;
-use super::{group, identity, recipe_edge_operand};
+use super::{group, group_with_members, identity, recipe_edge_operand};
 use crate::design::edge_resolve::group_edges::GroupEdges;
 use crate::design::scope_members::Operands;
 use cadmpeg_core::serde_erase::json;
@@ -145,18 +145,7 @@ fn fragment_transition_group() -> (
 #[test]
 fn complete_transition_selection_precedes_fragment_lane_singletons() {
     let (operands, identities, boundaries) = fragment_transition_group();
-    let mut selection_group = group(2, 10);
-    selection_group
-        .try_set_members(
-            [10, 11, 12]
-                .into_iter()
-                .map(|value| cadmpeg_f3d_native::records::identity::Located {
-                    value,
-                    offset: u64::from(value) * 11,
-                })
-                .collect(),
-        )
-        .unwrap();
+    let selection_group = group_with_members(2, &[10, 11, 12]);
     let boundaries = boundaries.iter().map(|b| (b.id.as_str(), b)).collect();
     for (operand, edge) in operands.iter().zip([101, 103, 105]) {
         assert_eq!(
@@ -191,18 +180,7 @@ fn complete_transition_selection_precedes_fragment_lane_singletons() {
 #[test]
 fn fragment_fallback_keeps_partial_edges_and_resolves_only_unresolved_members() {
     let (operands, _, boundaries) = fragment_transition_group();
-    let mut selection_group = group(2, 10);
-    selection_group
-        .try_set_members(
-            [10, 11, 12]
-                .into_iter()
-                .map(|value| cadmpeg_f3d_native::records::identity::Located {
-                    value,
-                    offset: u64::from(value) * 11,
-                })
-                .collect(),
-        )
-        .unwrap();
+    let selection_group = group_with_members(2, &[10, 11, 12]);
     let mut selection = partial(&[104, 102], &[operands[2].id.as_str()]);
     let boundaries = boundaries.iter().map(|b| (b.id.as_str(), b)).collect();
     let mut notes = Vec::new();
@@ -271,27 +249,10 @@ fn two_side_operand(
     operand
 }
 
-fn two_face_treatment_group(
-) -> cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup {
-    let mut selection_group = group(2, 10);
-    selection_group
-        .try_set_members(
-            [10, 11]
-                .into_iter()
-                .map(|value| cadmpeg_f3d_native::records::identity::Located {
-                    value,
-                    offset: u64::from(value) * 11,
-                })
-                .collect(),
-        )
-        .unwrap();
-    selection_group
-}
-
 fn resolve_two_face_treatment(
     operands: &[cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand],
 ) -> (GroupEdges, Vec<cadmpeg_ir::report::loss::LossNote>) {
-    let group = two_face_treatment_group();
+    let group = group_with_members(2, &[10, 11]);
     let mut losses = Vec::new();
     let selection = crate::design::edge_resolve::treatment_group(
         &group,

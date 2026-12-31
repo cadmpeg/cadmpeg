@@ -562,7 +562,7 @@ fn append_path(
     record: u32,
     (keys, context): (&[&str], &str),
 ) {
-    use crate::test_support::{lp_utf16, push_reference_u64};
+    use crate::test_support::{lp_utf16, push_reference_u64, push_typed_path_suffix};
     let mut wrapper = vec![0; 11];
     wrapper.extend_from_slice(&1_u32.to_le_bytes());
     push_reference_u64(&mut wrapper, u64::from(record + 2));
@@ -574,13 +574,10 @@ fn append_path(
 
     let mut path = vec![0; 10];
     path.extend_from_slice(&u32::try_from(keys.len()).unwrap().to_le_bytes());
-    for text in keys
-        .iter()
-        .chain(&["11111111-1111-1111-1111-111111111111", context])
-    {
-        lp_utf16(&mut path, text);
+    for key in keys {
+        lp_utf16(&mut path, key);
     }
-    path.extend_from_slice(&2_u32.to_le_bytes());
+    push_typed_path_suffix(&mut path, ["11111111-1111-1111-1111-111111111111", context]);
     records.append_unpaired(
         (
             cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,

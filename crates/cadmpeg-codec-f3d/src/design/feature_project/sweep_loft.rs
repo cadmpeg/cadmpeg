@@ -240,10 +240,11 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
     if !budget.charge_by(edges.len()) {
         return Ok(None);
     }
-    let mut joints = PointGrid::<Point3, 3>::new(tolerance);
-    let ends = edges
-        .iter()
-        .map(|(_, ends)| ends.map(|end| joints.weld(end)))
+    let points = edges.iter().flat_map(|(_, ends)| *ends);
+    let joints = PointGrid::<Point3, 3>::of(tolerance, points).joints();
+    let ends = joints
+        .chunks_exact(2)
+        .map(|ends| [ends[0], ends[1]])
         .collect::<Vec<_>>();
     let is_line =
         |edge: usize| matches!(edges[edge].0.geometry, SpatialSketchGeometry::Line { .. });

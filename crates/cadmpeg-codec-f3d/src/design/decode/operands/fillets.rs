@@ -339,7 +339,8 @@ pub(super) fn radius_law_of(
             .map(|(_, parameter)| parameter.record_index)
             .collect::<Vec<_>>()
     };
-    let weight = sole_weight(&of_roles(&["TangencyWeight"]))?;
+    let weights = of_roles(&["TangencyWeight"]);
+    let weight = sole_weight(&weights)?.first().copied();
     let law = match law_of_roles(|roles, _| of_roles(roles)) {
         Law::Radius(radius) => DesignFilletRadiusLaw::Constant {
             radius_parameter_record_index: radius,

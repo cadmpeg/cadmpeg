@@ -16,9 +16,6 @@ use crate::schema::{choice, index, integers, read_attribute, token, vectors3, Is
 use crate::stage::{Prim, Resolved, Stage};
 use crate::text::syntax::{MetaValue, Value};
 
-// resource-cap: MAX_CLIPPED_FACE = 4
-const MAX_CLIPPED_FACE: usize = 8192;
-
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Normals {
     None,
@@ -189,11 +186,21 @@ pub(crate) fn read(
         integers(prim, "faceVertexCounts", issues).ok_or_else(|| issues.cause_since(since))?;
     let indices =
         integers(prim, "faceVertexIndices", issues).ok_or_else(|| issues.cause_since(since))?;
-    let holes: BTreeSet<usize> = integers(prim, "holeIndices", issues)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(index)
+    let raw_holes = integers(prim, "holeIndices", issues).unwrap_or_default();
+    let holes: BTreeSet<usize> = raw_holes
+        .iter()
+        .filter_map(|value| index(*value).filter(|face| *face < counts.len()))
         .collect();
+    if raw_holes
+        .iter()
+        .any(|value| index(*value).is_none_or(|face| face >= counts.len()))
+    {
+        issues.malformed(
+            prim,
+            "holeIndices",
+            "a hole index names no face of the mesh",
+        );
+    }
     let mut unread_tokens = Vec::new();
     let left_handed = choice(
         prim,
@@ -218,13 +225,10 @@ pub(crate) fn read(
     let mut face_triangles: Vec<Vec<u32>> = Vec::new();
     for (face, count) in counts.iter().enumerate() {
         face_triangles.push(Vec::new());
-        let Some(count) = index(*count) else {
-            if let Some(next) = rejected_faces.checked_add(1) {
-                rejected_faces = next;
-            }
-            continue;
-        };
-        let Some(end) = start.checked_add(count).filter(|end| *end <= indices.len()) else {
+        let Some(end) = index(*count)
+            .and_then(|count| start.checked_add(count))
+            .filter(|end| *end <= indices.len())
+        else {
             if let Some(next) = counts
                 .len()
                 .checked_sub(face)
@@ -263,7 +267,7 @@ pub(crate) fn read(
                 .filter_map(|(vertex, _)| points.get(*vertex))
                 .map(|[x, y, z]| Point3::new(*x, *y, *z)),
         );
-        if !cadmpeg_tessellate::polygon(&ring, MAX_CLIPPED_FACE, &mut cuts) {
+        if !cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut cuts) {
             if let Some(next) = approximated_faces.checked_add(1) {
                 approximated_faces = next;
             }

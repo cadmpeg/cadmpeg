@@ -7,7 +7,7 @@ use super::super::{GroupPlaces, Reader, BODY_SELECTION_TYPE};
 use crate::design::decode::occurrence_path::PATH_WRAPPER_TYPE_GUID;
 use crate::metastream::IndexedRecordOffsets;
 use crate::test_support::history::operand_group_wire;
-use crate::test_support::lp_utf16;
+use crate::test_support::{lp_utf16, push_typed_path_suffix};
 use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 use cadmpeg_f3d_native::records::feature::geometric_relationship::{LOCATOR_TYPE, SELECTION_TYPE};
 use cadmpeg_f3d_native::records::identity::Located;
@@ -62,10 +62,8 @@ fn locator(bytes: &mut Vec<u8>, index: u32, key: &str, context: &str) {
     header(bytes, "258", index + 2);
     bytes.extend([0; 10]);
     bytes.extend(1_u32.to_le_bytes());
-    for text in [key, ASSET, context] {
-        lp_utf16(bytes, text);
-    }
-    bytes.extend(2_u32.to_le_bytes());
+    lp_utf16(bytes, key);
+    push_typed_path_suffix(bytes, [ASSET, context]);
 }
 
 /// The recipe selection `index` of type `version` in the component of
