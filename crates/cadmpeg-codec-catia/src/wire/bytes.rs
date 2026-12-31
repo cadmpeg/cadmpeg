@@ -129,17 +129,19 @@ pub(crate) struct AllocationReference {
 }
 
 impl AllocationReference {
-    /// The place that this reference names, counted from the place of its own record.
-    pub(crate) fn target_place(self, place: usize) -> Option<usize> {
-        let value = usize::try_from(self.value).ok()?;
+    /// The allocation address that this reference names in a record at `own`.
+    pub(crate) fn target_address(self, own: u64) -> Option<u64> {
+        let value = u64::from(self.value);
         match self.encoding {
-            AllocationReferenceEncoding::BackwardDistance => place.checked_sub(value),
-            AllocationReferenceEncoding::OwnedChild => place.checked_add(1)?.checked_add(value),
-            AllocationReferenceEncoding::WidthCoded
-            | AllocationReferenceEncoding::Selector2
+            AllocationReferenceEncoding::BackwardDistance
+            | AllocationReferenceEncoding::WidthCoded => {
+                own.checked_sub(value).filter(|_| value != 0)
+            }
+            AllocationReferenceEncoding::OwnedChild
             | AllocationReferenceEncoding::TaggedU8
             | AllocationReferenceEncoding::TaggedU16
-            | AllocationReferenceEncoding::TaggedU24 => None,
+            | AllocationReferenceEncoding::TaggedU24 => own.checked_add(value)?.checked_add(1),
+            AllocationReferenceEncoding::Selector2 => None,
         }
     }
 }

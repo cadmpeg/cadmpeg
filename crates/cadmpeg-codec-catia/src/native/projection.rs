@@ -45,13 +45,12 @@ pub(crate) fn consolidated_owner_packets(
         .collect::<Vec<_>>();
     let mut owner_charts = HashMap::new();
     for chart in crate::families::b2::records::b2_owner_charts_from_records(bytes, records) {
-        let native_reference =
-            |reference: crate::families::b2::records::B2OwnerChartBridgeReference| {
-                CatiaOwnerChartBridgeReference::new(
-                    reference.value,
-                    native_allocation_reference_encoding(reference.encoding),
-                )
-            };
+        let native_reference = |reference: crate::wire::bytes::AllocationReference| {
+            CatiaOwnerChartBridgeReference::new(
+                reference.value,
+                native_allocation_reference_encoding(reference.encoding),
+            )
+        };
         let key = (chart.source_index, chart.owner_pos);
         let value = CatiaOwnerChartRelation {
             carrier_byte_offset: u64_from_index(chart.carrier_pos),

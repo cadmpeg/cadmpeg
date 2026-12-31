@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::by_address;
 use super::*;
 use crate::test_support::test_b2::append_b2_frame;
-use crate::wire::bytes::AllocationReferenceEncoding;
 use crate::wire::records::consolidated_records;
 
 fn backward(distance: usize) -> u8 {
@@ -89,14 +89,7 @@ fn decode_strip_with_notes(
         tensors: &BTreeMap::new(),
         physical: Some,
         rolling: RollingSupports::default(),
-        resolve: |index: usize, reference: AllocationReference| {
-            let value = usize::try_from(reference.value).ok()?;
-            match reference.encoding {
-                AllocationReferenceEncoding::OwnedChild => index.checked_add(1)?.checked_add(value),
-                AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
-                _ => None,
-            }
-        },
+        resolve: by_address(&records),
     };
     let ir = CadIr::empty();
     let carriers = BTreeMap::new();

@@ -120,3 +120,68 @@ fn bridge_radius_enforces_backward_distance_and_sheet_control_pairings() {
         );
     }
 }
+
+#[test]
+fn face_packet_references_count_allocation_addresses() {
+    use crate::test_support::test_b2::b2_frame_advancing;
+    // A backward distance of one byte is stored as `4 * distance + 1`.
+    let back = |distance: u8| 4 * distance + 1;
+    let mut bytes = vec![0xa5, 0x03, 0x32, 1, 0, 0, 0, 0x05, 0x05];
+    for _ in 0..4 {
+        bytes.extend(b2_frame_advancing(0x5d, 1, &[0x05]));
+    }
+    bytes.extend(b2_frame_advancing(0x19, 2, &[0x05]));
+    // Edge `i` follows vertex `j` by `6 + i - j` addresses.
+    for i in 0..4_u8 {
+        let ends = [i, (i + 1) % 4].map(|j| back(6 + i - j));
+        bytes.extend(b2_frame_advancing(
+            0x5e,
+            1,
+            &[0x05, ends[0], ends[1], 0x01, 0x01, 0x01],
+        ));
+    }
+    for _ in 0..4 {
+        let mut line = vec![0x05, 0x01];
+        for value in [0.0_f64, 0.0, 1.0] {
+            line.extend(value.to_le_bytes());
+        }
+        bytes.extend(b2_frame_advancing(0x18, 1, &line));
+    }
+    bytes.extend(b2_frame_advancing(0x19, 2, &[0x05]));
+    let mut bridge = vec![0x85, back(17), 0x11, 0x0d, 0x09, 0x05, 0x11, 0x05];
+    bridge.extend(2.5_f64.to_le_bytes());
+    bridge.extend([0x03, 0x05]);
+    bridge.extend(0.0_f64.to_le_bytes());
+    bridge.extend([0x01, 0x05]);
+    bytes.extend(b2_frame_advancing(0x37, 1, &bridge));
+    let mut owner = vec![0x89];
+    for i in 0..4_u8 {
+        owner.extend([back(7 - i), back(11 - i)]);
+    }
+    owner.extend([back(1), 0x84, 0x41, 0xbb, 0x05, 0x0d]);
+    for value in [0.0_f64, 0.0, 1.0, 2.5] {
+        owner.extend(value.to_le_bytes());
+    }
+    owner.push(1);
+    owner.extend([0; 24]);
+    bytes.extend(b2_frame_advancing(0x62, 1, &owner));
+    bytes.extend(b2_frame_advancing(0x5f, 1, &[0x82, back(2), back(1), 0x05]));
+
+    let records = crate::wire::records::consolidated_records(&bytes);
+    let journal = super::AllocationJournal::new(&records);
+    let face = records.len() - 1;
+    let boundary = super::boundary(
+        &bytes,
+        &records,
+        face,
+        |index, reference, family, class| super::resolve(&journal, index, reference, family, class),
+        Some,
+        false,
+    )
+    .expect("a face packet with wider header steps between its records");
+    assert_eq!(boundary.carrier, records[0].byte_offset());
+    assert_eq!(
+        boundary.sides.map(|side| side.vertices),
+        [[1, 2], [2, 3], [3, 4], [4, 1]].map(|ends| ends.map(|v: usize| records[v].byte_offset()))
+    );
+}

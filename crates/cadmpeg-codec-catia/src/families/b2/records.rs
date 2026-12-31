@@ -340,28 +340,21 @@ pub(crate) enum B2OwnerChartCarrier {
     A32,
 }
 
-/// One allocation-local reference in a class-`0x37` owner-chart bridge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct B2OwnerChartBridgeReference {
-    pub(crate) value: u32,
-    pub(crate) encoding: AllocationReferenceEncoding,
-}
-
 /// Structurally complete class-`0x37` owner-chart bridge.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum B2OwnerChartBridge {
     SupportedSurface {
         pos: usize,
-        carrier_surface: B2OwnerChartBridgeReference,
-        support_surfaces: [B2OwnerChartBridgeReference; 2],
-        support_pcurves: [B2OwnerChartBridgeReference; 2],
+        carrier_surface: AllocationReference,
+        support_surfaces: [AllocationReference; 2],
+        support_pcurves: [AllocationReference; 2],
         middle_controls: [CatiaOwnerChartMiddleControl; 2],
         terminal_control: CatiaOwnerChartTerminalControl,
         construction_radius: PositiveLength,
     },
     Extended {
         pos: usize,
-        references: [B2OwnerChartBridgeReference; 8],
+        references: [AllocationReference; 8],
     },
 }
 
@@ -1078,11 +1071,7 @@ fn parse_owner_chart_bridge(
     let mut at = frame.payload.checked_add(1_usize)?;
     let mut references = [None; 8];
     for slot in references.iter_mut().take(count) {
-        let reference = allocation_reference(data, &mut at)?;
-        *slot = Some(B2OwnerChartBridgeReference {
-            value: reference.value,
-            encoding: reference.encoding,
-        });
+        *slot = Some(allocation_reference(data, &mut at)?);
     }
     let carrier_reference = references[0]?;
     if (require_unit_carrier_ref && carrier_reference.value != 1)
@@ -1154,6 +1143,7 @@ pub(crate) fn b2_rolling_ball_constructions_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Vec<B2RollingBallConstruction> {
+    let journal = AllocationJournal::with_sources(data, &[], records);
     let mut constructions = Vec::new();
     for (index, record) in records.iter().enumerate() {
         let candidate = (|| {
@@ -1182,21 +1172,10 @@ pub(crate) fn b2_rolling_ball_constructions_from_records(
                 support_pcurves[0],
                 support_pcurves[1],
             ];
-            if references.iter().any(|reference| {
-                reference.encoding != AllocationReferenceEncoding::BackwardDistance
-                    || reference.value == 0
-            }) {
-                return None;
-            }
             let target = |slot: usize, family: ConsolidatedFamily, class: u8| {
-                let distance = usize::try_from(references[slot].value).ok()?;
-                let target_index = index.checked_sub(distance)?;
-                let target = records.get(target_index)?;
-                (target.family() == family
-                    && target.class() == class
-                    && target.source_index() == record.source_index()
-                    && records_are_contiguous(records.get(target_index..=index)?))
-                .then_some(target.byte_offset())
+                let target = journal.resolve_reference(index, references[slot])?;
+                (target.family() == family && target.class() == class)
+                    .then_some(target.byte_offset())
             };
             Some(B2RollingBallConstruction {
                 pos,

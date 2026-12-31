@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::*;
+use super::by_address;
 use crate::test_support::test_a5a8::a5_freeform_curve_stream;
-use crate::wire::bytes::AllocationReferenceEncoding;
 use crate::wire::records::consolidated_records;
 
 fn extended_stream(constant_radius: bool, mapped: bool) -> Vec<u8> {
@@ -52,11 +52,7 @@ fn with_carrier<T>(bytes: &[u8], run: impl FnOnce(Carrier<'_>) -> T) -> Option<T
     let source = Source {
         bytes,
         records: &records,
-        resolve: |index: usize, reference: AllocationReference| {
-            (reference.encoding == AllocationReferenceEncoding::BackwardDistance)
-                .then(|| index.checked_sub(usize::try_from(reference.value).ok()?))
-                .flatten()
-        },
+        resolve: by_address(&records),
         physical: Some,
         tensors: &BTreeMap::new(),
         referenced_tensors: RefCell::default(),

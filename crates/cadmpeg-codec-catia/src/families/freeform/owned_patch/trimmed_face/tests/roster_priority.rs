@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::*;
+use super::by_address;
 use crate::wire::bytes::AllocationReferenceEncoding;
 use crate::wire::records::consolidated_records;
 
@@ -30,14 +31,13 @@ fn wide_roster_does_not_override_a_companion_station_or_expand_the_trim() {
     ]);
     bytes.extend(incidence);
     let records = consolidated_records(&bytes);
+    let journal = by_address(&records);
     let resolve = |index: usize, reference: AllocationReference| {
-        let value = usize::try_from(reference.value).ok()?;
-        match reference.encoding {
-            AllocationReferenceEncoding::TaggedU24 if value == 0x0012_3456 => Some(roster),
-            AllocationReferenceEncoding::OwnedChild => index.checked_add(1)?.checked_add(value),
-            AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
-            _ => None,
+        // The roster's address is no frame of the fixture.
+        if reference.encoding == AllocationReferenceEncoding::TaggedU24 {
+            return (reference.value == 0x0012_3456).then_some(roster);
         }
+        journal(index, reference)
     };
     assert_eq!(
         stations::StationLookup {

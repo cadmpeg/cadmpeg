@@ -172,21 +172,10 @@ impl<'a> AllocationJournal<'a> {
         origin: usize,
         reference: AllocationReference,
     ) -> Option<&'a ConsolidatedRecord> {
-        let value = u64::from(reference.value);
         let Some(address) = self.locations.get(origin)?.address else {
             return self.resolve_unaddressed(origin, reference);
         };
-        let target = match reference.encoding {
-            AllocationReferenceEncoding::BackwardDistance
-            | AllocationReferenceEncoding::WidthCoded => address.checked_sub(value)?,
-            AllocationReferenceEncoding::OwnedChild
-            | AllocationReferenceEncoding::TaggedU8
-            | AllocationReferenceEncoding::TaggedU16
-            | AllocationReferenceEncoding::TaggedU24 => {
-                address.checked_add(value)?.checked_add(1)?
-            }
-            AllocationReferenceEncoding::Selector2 => return None,
-        };
+        let target = reference.target_address(address)?;
         self.resolve_address(origin, target)
     }
 
@@ -195,7 +184,14 @@ impl<'a> AllocationJournal<'a> {
         origin: usize,
         reference: AllocationReference,
     ) -> Option<&'a ConsolidatedRecord> {
-        self.record_in_scope(origin, reference.target_place(origin)?)
+        // Without addresses, only an encoding that counts records names one.
+        let value = usize::try_from(reference.value).ok()?;
+        let target = match reference.encoding {
+            AllocationReferenceEncoding::BackwardDistance => origin.checked_sub(value)?,
+            AllocationReferenceEncoding::OwnedChild => origin.checked_add(1)?.checked_add(value)?,
+            _ => return None,
+        };
+        self.record_in_scope(origin, target)
     }
 
     /// The record index that `reference` in the record `origin` names.

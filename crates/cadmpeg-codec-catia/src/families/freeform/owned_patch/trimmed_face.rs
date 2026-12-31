@@ -3234,12 +3234,20 @@ mod tests {
     mod rolling_spans;
     mod roster_priority;
 
+    /// The record that a reference names, by the allocation address.
+    pub(super) fn by_address(
+        records: &[crate::wire::records::ConsolidatedRecord],
+    ) -> impl Fn(usize, crate::wire::bytes::AllocationReference) -> Option<usize> + '_ {
+        let journal = crate::families::consolidated::allocation::AllocationJournal::new(records);
+        move |index, reference| journal.resolve_index(index, reference)
+    }
+
     fn mapped_spline_trim(bytes: &[u8]) -> super::Trim {
         use super::*;
         use crate::wire::records::consolidated_records;
 
         let records = consolidated_records(bytes);
-        let resolve = |index, reference: AllocationReference| reference.target_place(index);
+        let resolve = by_address(&records);
         let source = Source {
             bytes,
             records: &records,
@@ -3277,7 +3285,7 @@ mod tests {
 
         let bytes = include_bytes!("../../../../tests/fixtures/endpoint_stations/mapped-trim.bin");
         let records = consolidated_records(bytes);
-        let resolve = |index, reference: AllocationReference| reference.target_place(index);
+        let resolve = by_address(&records);
         let source = Source {
             bytes,
             records: &records,

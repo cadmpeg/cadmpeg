@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::super::by_address;
 use super::*;
 
 fn split_spherical_cap() -> DecodedFace<'static> {
@@ -161,7 +162,6 @@ fn a_retry_needs_a_new_site_of_an_own_vertex() {
 #[test]
 fn sphere_circle_trim_rejects_offset_v0_and_out_of_range_u_bounds() {
     use crate::test_support::test_b2::append_b2_frame;
-    use crate::wire::bytes::AllocationReferenceEncoding;
     use crate::wire::records::consolidated_records;
 
     let trim_for = |u_bounds: [f64; 2], v0: f64| {
@@ -201,16 +201,7 @@ fn sphere_circle_trim_rejects_offset_v0_and_out_of_range_u_bounds() {
             tensors: &BTreeMap::new(),
             physical: Some,
             rolling: RollingSupports::default(),
-            resolve: |index: usize, reference: AllocationReference| {
-                let value = usize::try_from(reference.value).ok()?;
-                match reference.encoding {
-                    AllocationReferenceEncoding::OwnedChild => {
-                        index.checked_add(1)?.checked_add(value)
-                    }
-                    AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
-                    _ => None,
-                }
-            },
+            resolve: by_address(&records),
         };
         let mut carrier = split_spherical_cap().carrier;
         if let Carrier::Sphere(ref mut sphere) = carrier {

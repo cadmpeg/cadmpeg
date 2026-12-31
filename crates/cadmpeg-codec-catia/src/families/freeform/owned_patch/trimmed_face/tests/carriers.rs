@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::*;
+use super::by_address;
 use crate::wire::bytes::AllocationReferenceEncoding;
 use crate::wire::records::consolidated_records;
 
@@ -46,14 +47,7 @@ fn with_carrier<T>(
     let source = Source {
         bytes,
         records: &records,
-        resolve: |index: usize, reference: AllocationReference| {
-            let value = usize::try_from(reference.value).ok()?;
-            match reference.encoding {
-                AllocationReferenceEncoding::OwnedChild => index.checked_add(1)?.checked_add(value),
-                AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
-                _ => None,
-            }
-        },
+        resolve: by_address(&records),
         physical: Some,
         tensors,
         referenced_tensors: RefCell::default(),
@@ -277,14 +271,7 @@ fn cyclic_extrusion_and_surface_copy_returns_none_without_overflow() {
     let source = Source {
         bytes: &bytes,
         records: &records,
-        resolve: |index: usize, reference: AllocationReference| {
-            let value = usize::try_from(reference.value).ok()?;
-            match reference.encoding {
-                AllocationReferenceEncoding::OwnedChild => index.checked_add(1)?.checked_add(value),
-                AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
-                _ => None,
-            }
-        },
+        resolve: by_address(&records),
         physical: Some,
         tensors: &BTreeMap::new(),
         referenced_tensors: RefCell::default(),
@@ -335,13 +322,7 @@ fn affine_surface_copy_accepts_unequal_orthogonal_scales_and_reflections_and_rej
         let source = Source {
             bytes,
             records: &records,
-            resolve: |index: usize, reference: AllocationReference| {
-                let value = usize::try_from(reference.value).ok()?;
-                match reference.encoding {
-                    AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
-                    _ => None,
-                }
-            },
+            resolve: by_address(&records),
             physical: Some,
             tensors: &tensors,
             referenced_tensors: RefCell::default(),
@@ -687,16 +668,7 @@ fn extrusion_ring_carrier_accepts_b_family_08_and_wide_18_counts() {
         let source = Source {
             bytes: &bytes,
             records: &records,
-            resolve: |index: usize, reference: AllocationReference| {
-                let value = usize::try_from(reference.value).ok()?;
-                match reference.encoding {
-                    AllocationReferenceEncoding::OwnedChild => {
-                        index.checked_add(1)?.checked_add(value)
-                    }
-                    AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
-                    _ => None,
-                }
-            },
+            resolve: by_address(&records),
             physical: Some,
             tensors: &BTreeMap::new(),
             referenced_tensors: RefCell::default(),

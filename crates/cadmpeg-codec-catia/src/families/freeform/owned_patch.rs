@@ -35,12 +35,12 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use crate::admission::FamilyEntityAdmission;
 use crate::families::b2::records::{b2_edge_nodes_from_records, b2_parameter_points_from_records};
+use crate::families::consolidated::allocation::AllocationJournal;
 use crate::nurbs::exact_isocurve;
 use crate::solve::closed_walk::link_directions;
-use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
+use crate::wire::bytes::{allocation_reference, AllocationReference};
 use crate::wire::records::{
-    records_are_contiguous, ConsolidatedFamily as Family, ConsolidatedFrameFlag as Flag,
-    ConsolidatedRecord, SourceExtent,
+    ConsolidatedFamily as Family, ConsolidatedFrameFlag as Flag, ConsolidatedRecord, SourceExtent,
 };
 
 use super::interval_parameter;
@@ -139,21 +139,15 @@ fn payload<'a>(data: &'a [u8], record: &ConsolidatedRecord) -> Option<&'a [u8]> 
 }
 
 fn resolve(
-    records: &[ConsolidatedRecord],
+    journal: &AllocationJournal<'_>,
     index: usize,
     reference: AllocationReference,
     family: Family,
     class: u8,
 ) -> Option<usize> {
-    if reference.encoding == AllocationReferenceEncoding::BackwardDistance && reference.value == 0 {
-        return None;
-    }
-    let target = reference.target_place(index)?;
-    let frame = records.get(target)?;
-    (frame.family() == family
-        && frame.class() == class
-        && records_are_contiguous(records.get(index.min(target)..=index.max(target))?))
-    .then_some(target)
+    let target = journal.resolve_index(index, reference)?;
+    let frame = journal.record(target)?;
+    (frame.family() == family && frame.class() == class).then_some(target)
 }
 
 fn boundary(
@@ -543,6 +537,7 @@ pub(super) fn append(
     let members = roster::members(admission.context(), data, sources, records, refusal)?;
     let fit_limit = MAX_FIT_CANDIDATES_FLOOR.max(records.len().div_ceil(8));
     let fit_budget = WorkBudget::new(fit_limit);
+    let journal = AllocationJournal::with_sources(data, sources, records);
     for (index, frame) in records.iter().enumerate() {
         let key = (frame.source_index(), frame.source_range().start);
         if frame.class() != 0x5f || frame.family() != Family::B || frame.flag() != Flag::Flag03 {
@@ -568,7 +563,7 @@ pub(super) fn append(
             data,
             records,
             index,
-            |index, reference, family, class| resolve(records, index, reference, family, class),
+            |index, reference, family, class| resolve(&journal, index, reference, family, class),
             Some,
             false,
         ) else {

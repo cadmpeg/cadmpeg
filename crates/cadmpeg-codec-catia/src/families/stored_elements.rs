@@ -20,9 +20,7 @@ use super::named_carrier::{CarrierClass, NamedCarrier};
 use crate::container::logical_record_streams;
 use crate::families::scan::FamilyScan;
 use crate::naming_report::NamingReport;
-use crate::wire::bytes::{
-    allocation_reference, compact_int, f64_le, f64_point, AllocationReferenceEncoding as Encoding,
-};
+use crate::wire::bytes::{allocation_reference, compact_int, f64_le, f64_point};
 use crate::wire::records::stated_journal_records;
 use crate::wire::tokens::object_ref;
 
@@ -375,19 +373,9 @@ impl<'s> Store<'s> {
             return Some(Link(Some(object_ref(payload, at)?)));
         }
         let reference = allocation_reference(payload, at)?;
-        let own = (*name)?;
-        Some(Link(match reference.encoding {
-            Encoding::BackwardDistance | Encoding::WidthCoded => own
-                .checked_sub(reference.value)
-                .filter(|_| reference.value != 0),
-            Encoding::OwnedChild
-            | Encoding::TaggedU8
-            | Encoding::TaggedU16
-            | Encoding::TaggedU24 => own
-                .checked_add(reference.value)
-                .and_then(|name| name.checked_add(1)),
-            Encoding::Selector2 => None,
-        }))
+        let own = u64::from((*name)?);
+        let target = reference.target_address(own);
+        Some(Link(target.and_then(|name| u32::try_from(name).ok())))
     }
 
     fn references(&self, index: usize) -> Option<(Vec<Link>, &'s [u8])> {
