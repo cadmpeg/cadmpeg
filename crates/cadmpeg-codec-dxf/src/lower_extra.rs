@@ -31,15 +31,12 @@ pub(crate) struct DimMeasureInput {
     pub(crate) extrusion: [f64; 3],
 }
 
-/// Maps DXF `DIMENSION` group code `70` low 3 bits to neutral kind, quantity, and label.
+/// Maps DXF `DIMENSION` group code `70` low 3 bits to neutral kind and quantity.
 pub(crate) const fn dimension_kind_and_quantity(dim_type: i64) -> (PmiDimensionKind, PmiQuantity) {
     match dim_type & 0x07 {
-        0 => (PmiDimensionKind::Linear, PmiQuantity::Length),
-        1 => (PmiDimensionKind::Linear, PmiQuantity::Length),
-        2 => (PmiDimensionKind::Angular, PmiQuantity::Angle),
+        2 | 5 => (PmiDimensionKind::Angular, PmiQuantity::Angle),
         3 => (PmiDimensionKind::Diameter, PmiQuantity::Length),
         4 => (PmiDimensionKind::Radius, PmiQuantity::Length),
-        5 => (PmiDimensionKind::Angular, PmiQuantity::Angle),
         6 => (PmiDimensionKind::Ordinate, PmiQuantity::Length),
         _ => (PmiDimensionKind::Linear, PmiQuantity::Length),
     }
