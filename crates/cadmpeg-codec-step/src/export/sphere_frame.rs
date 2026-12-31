@@ -333,7 +333,7 @@ fn winding_rim<'t>(
                 -1.0
             };
     }
-    ((angle.abs() - std::f64::consts::TAU).abs() <= PARAMETER_ROUNDING).then_some(rim)
+    cadmpeg_ir::scalar::is_full_turn(angle, PARAMETER_ROUNDING).then_some(rim)
 }
 
 /// A frame whose axis passes through an opening that a loop of `bounds` goes

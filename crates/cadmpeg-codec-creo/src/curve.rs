@@ -9,6 +9,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::collections::insert_consistent_option;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
@@ -1064,18 +1065,8 @@ pub(crate) struct ExternalRelationSymbols {
 
 impl ExternalRelationSymbols {
     pub(crate) fn observe(&mut self, mut name: String, value: Option<CurveExpressionValue>) {
-        use std::collections::btree_map::Entry;
-
         name.make_ascii_lowercase();
-        match self.values.entry(name) {
-            Entry::Vacant(entry) => {
-                entry.insert(value);
-            }
-            Entry::Occupied(mut entry) if entry.get() != &value => {
-                entry.insert(None);
-            }
-            Entry::Occupied(_) => {}
-        }
+        insert_consistent_option(&mut self.values, name, value);
     }
 }
 

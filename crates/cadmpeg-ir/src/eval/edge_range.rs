@@ -49,7 +49,7 @@ pub fn seam_allowance(period: IncreasingParameterInterval) -> f64 {
 /// Whether an angular sweep, of either sign, is one full turn.
 #[must_use]
 pub fn is_full_turn(sweep: f64) -> bool {
-    (sweep.abs() - TAU).abs() < EPS_EDGE_RANGE_FULL_TURN
+    crate::scalar::is_full_turn(sweep, EPS_EDGE_RANGE_FULL_TURN)
 }
 
 /// A range moved by whole periods so that it starts within `period`. A start

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::reader::MM_PER_METRE;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -342,7 +343,7 @@ impl<'a> Inputs<'a> {
             .as_f64()
             .or_else(|| value.get("value").and_then(Value::as_f64))?;
         let factor = if dimension == super::expression::Dimension::Length {
-            1000.0
+            MM_PER_METRE
         } else {
             1.0
         };
@@ -1098,7 +1099,9 @@ fn load_response(
         for vertex in optional_rows(body, "vertices")? {
             let vertex_id = text(vertex, "id")?;
             owners.insert(vertex_id.to_owned(), text(body, "id")?.to_owned());
-            let at = vertex.get("point").and_then(|at| vector(at, 1000.0).ok());
+            let at = vertex
+                .get("point")
+                .and_then(|at| vector(at, MM_PER_METRE).ok());
             if vertices.insert(vertex_id.to_owned(), at).is_some()
                 || !body_vertices.insert(vertex_id.to_owned())
             {
@@ -1213,7 +1216,7 @@ pub(super) fn cylinder_axis_frame(surface: &Value) -> Mapping<([f64; 3], [f64; 3
             surface
                 .get("origin")
                 .ok_or("the cylinder origin is missing")?,
-            1000.0,
+            MM_PER_METRE,
         )?,
         unit(vector(
             surface.get("axis").ok_or("the cylinder axis is missing")?,
@@ -1226,7 +1229,7 @@ fn face_sample(id: &str, face: &Value) -> Option<FaceSample> {
     let surface = face.get("surface")?;
     let (origin, direction) = match text(surface, "type").ok()? {
         "PLANE" => (
-            vector(surface.get("origin")?, 1000.0).ok()?,
+            vector(surface.get("origin")?, MM_PER_METRE).ok()?,
             unit(vector(surface.get("normal")?, 1.0).ok()?).ok()?,
         ),
         "CYLINDER" => cylinder_axis_frame(surface).ok()?,
@@ -1293,8 +1296,8 @@ fn intersection_sample_with_adjacent(edge: &Value, adjacent: &[&Value]) -> Optio
         }
     };
     let geometry = edge.get("geometry")?;
-    let start = vector(geometry.get("startPoint")?, 1000.0).ok()?;
-    let mid = vector(geometry.get("midPoint")?, 1000.0).ok()?;
+    let start = vector(geometry.get("startPoint")?, MM_PER_METRE).ok()?;
+    let mid = vector(geometry.get("midPoint")?, MM_PER_METRE).ok()?;
     let start_tangent = unit(cross(normal(first, start)?, normal(second, start)?)).ok()?;
     let stated = unit(vector(geometry.get("startVector")?, 1.0).ok()?).ok()?;
     let alignment = (0..3).map(|i| stated[i] * start_tangent[i]).sum::<f64>();
@@ -1318,15 +1321,15 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
         .ok_or("the input edge has no geometric data")?;
     let mid = vector(
         geometry.get("midPoint").ok_or("edge midpoint is missing")?,
-        1000.0,
+        MM_PER_METRE,
     )?;
     let start = vector(
         geometry.get("startPoint").ok_or("edge start is missing")?,
-        1000.0,
+        MM_PER_METRE,
     )?;
     let end = vector(
         geometry.get("endPoint").ok_or("edge end is missing")?,
-        1000.0,
+        MM_PER_METRE,
     )?;
     let tangent = match text(curve, "type")? {
         "LINE" => unit(vector(
@@ -1336,7 +1339,7 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
         "CIRCLE" => {
             let center = vector(
                 curve.get("origin").ok_or("circle center is missing")?,
-                1000.0,
+                MM_PER_METRE,
             )?;
             let axis = unit(vector(
                 curve
@@ -1371,7 +1374,7 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
         "ELLIPSE" => {
             let center = vector(
                 curve.get("origin").ok_or("ellipse center is missing")?,
-                1000.0,
+                MM_PER_METRE,
             )?;
             let normal = unit(vector(
                 curve.get("normal").ok_or("ellipse normal is missing")?,
@@ -1387,7 +1390,7 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
                 super::number(curve, key)
                     .ok()
                     .filter(|r| *r > 0.0)
-                    .map(|r| r * 1000.0)
+                    .map(|r| r * MM_PER_METRE)
                     .ok_or_else(|| format!("ellipse {key} is missing or not positive"))
             };
             let (a, b) = (radius("majorRadius")?, radius("minorRadius")?);
@@ -1718,7 +1721,7 @@ impl State {
             return Err("the sketch attachment surface is not planar".into());
         }
         Ok(
-            json!({"origin":point(vector(surface.get("origin").ok_or("the sketch attachment support origin is missing")?,1000.0)?),
+            json!({"origin":point(vector(surface.get("origin").ok_or("the sketch attachment support origin is missing")?,MM_PER_METRE)?),
             "normal":point(unit(vector(surface.get("normal").ok_or("the sketch attachment support normal is missing")?,1.0)?)?)}),
         )
     }
@@ -1733,7 +1736,7 @@ impl State {
                 ..
             },
         ) = self.cylinder_axis(&selection)?;
-        let radius = super::number(&face["surface"], "radius")? * 1000.0;
+        let radius = super::number(&face["surface"], "radius")? * MM_PER_METRE;
         if !(radius > 0.0 && radius.is_finite()) {
             return Err("the cylinder radius is not positive".into());
         }
@@ -1758,7 +1761,7 @@ impl State {
                     let center = edge
                         .pointer("/curve/origin")
                         .ok_or("a cylinder boundary circle has no origin")?;
-                    note(vector(center, 1000.0)?);
+                    note(vector(center, MM_PER_METRE)?);
                     continue;
                 }
                 let geometry = edge
@@ -1769,7 +1772,7 @@ impl State {
                         geometry
                             .get(key)
                             .ok_or("a cylinder boundary edge end is missing")?,
-                        1000.0,
+                        MM_PER_METRE,
                     )?);
                 }
             }
@@ -1805,7 +1808,10 @@ impl State {
             return Err("a curved revolve axis is not supported yet".into());
         }
         Ok(Axis {
-            origin: vector(curve.get("origin").ok_or("axis origin is missing")?, 1000.0)?,
+            origin: vector(
+                curve.get("origin").ok_or("axis origin is missing")?,
+                MM_PER_METRE,
+            )?,
             direction: unit(vector(
                 curve.get("direction").ok_or("axis direction is missing")?,
                 1.0,

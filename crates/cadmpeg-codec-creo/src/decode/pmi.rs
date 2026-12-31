@@ -11,6 +11,7 @@ mod references;
 pub(super) mod tags;
 mod targets;
 
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::options::NativeOptions;
@@ -184,16 +185,9 @@ fn transfer_tolerances(
                 continue;
             }
             let key = (element.owner, element.owner_type);
-            match owners.entry(key) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some((element, name)));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    if entry.get().is_some_and(|(existing, _)| existing != element) {
-                        entry.insert(None);
-                    }
-                }
-            }
+            insert_agreeing(&mut owners, key, (element, name), |(held, _), (next, _)| {
+                held == next
+            });
         }
         element_tables.push((name, elements));
     }

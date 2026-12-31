@@ -5,6 +5,7 @@
 use cadmpeg_ir::ids::{ProductDefinitionId, TessellationId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::tessellation::fan_indices;
 use cadmpeg_ir::tessellation::{
     Meshed, ShadedTriangle, ShadedVertex, Tessellation, TessellationMesh,
 };
@@ -159,22 +160,13 @@ fn read_points_and_facets(obj: &GraphObject) -> Option<FacetData> {
         if next_tris > MAX_MESH_TRIANGLES {
             return None;
         }
-        let a = u32::try_from(arr[0].as_i64()?).ok()?;
-        let b = u32::try_from(arr[1].as_i64()?).ok()?;
-        let c = u32::try_from(arr[2].as_i64()?).ok()?;
-        if a >= pt_limit || b >= pt_limit || c >= pt_limit {
-            return None;
-        }
-        triangles.push([a, b, c]);
-        tri_facet_idx.push(facet_idx);
+        let corners = arr.iter().map(|corner| {
+            let corner = u32::try_from(corner.as_i64()?).ok()?;
+            (corner < pt_limit).then_some(corner)
+        });
         // Fan any quad/n-gon facets cleanly into triangles.
-        for k in 3..arr.len() {
-            let prev = u32::try_from(arr[k - 1].as_i64()?).ok()?;
-            let cur = u32::try_from(arr[k].as_i64()?).ok()?;
-            if prev >= pt_limit || cur >= pt_limit {
-                return None;
-            }
-            triangles.push([a, prev, cur]);
+        for [a, b, c] in fan_indices(corners) {
+            triangles.push([a?, b?, c?]);
             tri_facet_idx.push(facet_idx);
         }
     }

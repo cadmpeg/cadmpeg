@@ -5,6 +5,7 @@
 
 use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::points_agree_within;
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::disjoint_set;
@@ -1095,14 +1096,7 @@ fn surface_owned_body_components(
         cadmpeg_core::decode::unique_btree_index(scan.surfaces.rows.iter().map(|row| (row.id, ())));
     let mut owners = BTreeMap::<u32, Option<SurfaceOwner>>::new();
     for row in &scan.surfaces.row_owners {
-        owners
-            .entry(row.surface_id)
-            .and_modify(|owner| {
-                if *owner != Some(row.owner) {
-                    *owner = None;
-                }
-            })
-            .or_insert(Some(row.owner));
+        insert_consistent(&mut owners, row.surface_id, row.owner);
     }
     let inferred_wires = scan.framing.solid_geometry_root.is_some();
     let namespaces = NativeSurfaceNamespaces::new(scan);
