@@ -1960,12 +1960,10 @@ impl<'a> Projector<'a> {
                 &instance_names,
                 "local occurrence(s) take the instance name of their carrier frame as their occurrence name; the role of that name is assumed (DR-1100).",
             ));
-        if !agreed_bodies.is_empty() {
-            losses.push(F3dLossCode::ComponentBodyOwnerPlacementAgreed.note_records(
-                &agreed_bodies.iter().map(BodyId::as_str).collect(),
-                "body(ies) without Body-container membership have several candidate owners, and every candidate places them at the stored frame; the owner is unproven and the bodies stay in their entity-cluster component at that placement.",
-            ));
-        }
+        losses.extend(F3dLossCode::ComponentBodyOwnerPlacementAgreed.note_records_if_any(
+            &agreed_bodies.iter().map(BodyId::as_str).collect(),
+            "body(ies) without Body-container membership have several candidate owners, and every candidate places them at the stored frame; the owner is unproven and the bodies stay in their entity-cluster component at that placement.",
+        ));
         losses.extend(F3dLossCode::ComponentBodyOwnerFallback.note_records_if_any(
                 &fallback_owners,
                 "solved body binding(s) keep their stored frames because their Body-container component ownership is unadmitted.",

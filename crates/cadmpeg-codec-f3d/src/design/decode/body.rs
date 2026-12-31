@@ -181,6 +181,7 @@ pub(crate) fn decode_body_bounds(
             .filter(|offset| *offset <= end)
             .unwrap_or(end);
         let intervals = [(first, second), (second, third), (third, third_end)];
+        let mut ambiguous_frame = false;
         let mut repeated = body_bound_candidates(bytes, intervals[0].0, intervals[0].1).filter_map(
             |(marker_offset, values)| {
                 let frame = bytes.get(marker_offset..marker_offset.checked_add(49)?)?;
@@ -198,13 +199,26 @@ pub(crate) fn decode_body_bounds(
                         .filter_map(|(offset, _)| offset.checked_add(1));
                     value_offsets[ordinal] = match (matches.next(), matches.next()) {
                         (Some(offset), None) => offset,
-                        _ => return None,
+                        (Some(_), Some(_)) => {
+                            ambiguous_frame = true;
+                            return None;
+                        }
+                        (None, _) => return None,
                     };
                 }
                 Some((values, value_offsets))
             },
         );
         let Some((values, value_offsets)) = repeated.next() else {
+            if ambiguous_frame {
+                super::record::RecordFrame::new(&entry.name, first, third_end).give_up(
+                    cadmpeg_ir::unknown::part::Cause::Undecoded,
+                    format_args!(
+                        "Design entity {record_index} has repeated Body bounds in a later record"
+                    ),
+                    given_up,
+                );
+            }
             continue;
         };
         if repeated.any(|candidate| candidate.0 != values || candidate.1 != value_offsets) {
@@ -2847,7 +2861,19 @@ mod tests {
         }
         let mut repeated = bulk.clone();
         indexed_header(&mut repeated, *b"257", 8);
-        for bulk in [bulk, repeated] {
+        let mut duplicate_later = Vec::new();
+        indexed_header(&mut duplicate_later, *b"256", 7);
+        duplicate_later.extend_from_slice(&[0; 5]);
+        for (record_index, copies) in [(8, 1), (9, 2), (10, 1)] {
+            indexed_header(&mut duplicate_later, *b"257", record_index);
+            for _ in 0..copies {
+                duplicate_later.push(1);
+                for value in [4.0_f64, 6.0, 1.5, -1.0, 0.0, -0.25] {
+                    duplicate_later.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+        }
+        for bulk in [bulk, repeated, duplicate_later] {
             let entity = body_entity(ENTRY, 0, "0_7");
             let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
             let stored = cadmpeg_container::member_options(CompressionMethod::Stored);

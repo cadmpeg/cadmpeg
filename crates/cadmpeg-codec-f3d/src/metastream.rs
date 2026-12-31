@@ -57,14 +57,14 @@ pub(crate) fn indexed_header_tag(
 pub(crate) const SKETCH_CURVE_BASE_TYPE: (&str, &str) =
     ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", "Geometry");
 
-/// The version of the sole type row matching `(guid, module)`.
+/// The version of the sole type row matching `guid` (and `module`, if stated).
 pub(crate) fn sole_type_version<'a>(
     rows: impl Iterator<Item = (&'a str, &'a str, u32)>,
-    (guid, module): (&str, &str),
+    (guid, module): (&str, Option<&str>),
 ) -> Option<u32> {
     let mut matched = rows
         .filter(|&(row_module, row_guid, _)| {
-            row_module == module && row_guid.eq_ignore_ascii_case(guid)
+            module.is_none_or(|m| row_module == m) && row_guid.eq_ignore_ascii_case(guid)
         })
         .map(|(_, _, version)| version);
     let version = matched.next()?;
@@ -166,12 +166,20 @@ impl MetaStream {
         sole_rows(self.types.iter().enumerate())
     }
 
-    /// Entity IDs registered by any type row whose GUID matches `guid`.
-    pub(crate) fn entities_for_guid<'a>(&'a self, guid: &'a str) -> impl Iterator<Item = u64> + 'a {
+    /// Entity IDs registered by any type row satisfying `predicate`.
+    pub(crate) fn entities_matching<'a>(
+        &'a self,
+        predicate: impl Fn(&SegmentTypeData) -> bool + 'a,
+    ) -> impl Iterator<Item = u64> + 'a {
         self.types
             .iter()
-            .filter(move |row| row.is_type(guid))
+            .filter(move |row| predicate(row))
             .flat_map(|row| row.entities.values().copied())
+    }
+
+    /// Entity IDs registered by any type row whose GUID matches `guid`.
+    pub(crate) fn entities_for_guid<'a>(&'a self, guid: &'a str) -> impl Iterator<Item = u64> + 'a {
+        self.entities_matching(move |row| row.is_type(guid))
     }
 
     /// The version of each entity that a row of type `guid` registers, and

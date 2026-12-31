@@ -1439,21 +1439,17 @@ pub(crate) fn bind_with_body_bindings(
             &assumed_tokens,
             "body or bodies have a visual token or a preset that several decoded appearances have, and take the one with the letter case of the token, or the first of several that show the same; that the design means it is assumed (DR-4246A).",
         ));
-    if !selections.several.is_empty() {
-        losses.push(F3dLossCode::BodyAppearanceUnread.note_records(
-            &selections.several.iter().map(BodyId::as_str).collect(),
-            "body or bodies do not take an appearance that their records name, because several decoded appearances that differ have its visual token (DR-4246A); each keeps the appearance that another record gives it, or states none.",
-        ));
-    }
+    losses.extend(F3dLossCode::BodyAppearanceUnread.note_records_if_any(
+        &selections.several.iter().map(BodyId::as_str).collect(),
+        "body or bodies do not take an appearance that their records name, because several decoded appearances that differ have its visual token (DR-4246A); each keeps the appearance that another record gives it, or states none.",
+    ));
     selections
         .absent
         .retain(|body| !stored_appearances.contains(body));
-    if !selections.absent.is_empty() {
-        losses.push(F3dLossCode::BodyAppearanceUnread.note_records(
-            &selections.absent.iter().map(BodyId::as_str).collect(),
-            "body or bodies do not take an appearance that a record names, because no decoded appearance has its visual token; each keeps the appearance that another record gives it, or states no look.",
-        ));
-    }
+    losses.extend(F3dLossCode::BodyAppearanceUnread.note_records_if_any(
+        &selections.absent.iter().map(BodyId::as_str).collect(),
+        "body or bodies do not take an appearance that a record names, because no decoded appearance has its visual token; each keeps the appearance that another record gives it, or states no look.",
+    ));
     losses.extend(F3dLossCode::BodyPresentationVersionAssumed.note_records_if_any(
             &versions,
             "body or bodies take their appearance from a body-presentation record of a type version for which that reading is assumed (DR-4237A).",
@@ -1470,12 +1466,10 @@ pub(crate) fn bind_with_body_bindings(
             &assumed_default_colors,
             "face entry or entries of body-presentation records store the default colour in a type version for which it is assumed to state no colour (DR-4237A).",
         ));
-    if !stored_appearances.is_empty() {
-        losses.push(F3dLossCode::BodyAppearanceUnread.note_records(
-            &stored_appearances.iter().map(BodyId::as_str).collect(),
-            "body or bodies state no appearance although their records store a visual token; the token names no decoded appearance, the library after it is not read, or the record does not name its body.",
-        ));
-    }
+    losses.extend(F3dLossCode::BodyAppearanceUnread.note_records_if_any(
+        &stored_appearances.iter().map(BodyId::as_str).collect(),
+        "body or bodies state no appearance although their records store a visual token; the token names no decoded appearance, the library after it is not read, or the record does not name its body.",
+    ));
     let has_topology_assignments = !assignments.is_empty()
         || !body_overrides.is_empty()
         || !material_appearances.is_empty()
@@ -2455,27 +2449,7 @@ fn record_node_candidate(
     visual_index: usize,
     nodes: &FastMap<String, u64>,
 ) -> Option<u64> {
-    let read = &strings[..=visual_index];
-    let library = read
-        .iter()
-        .rposition(|(_, value)| {
-            value == cadmpeg_f3d_native::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID
-        })
-        .or_else(|| named_physical_library(read))
-        .unwrap_or(0);
-    let mut named = NamedEntity::None;
-    for (_, value) in &strings[window_start(library)..visual_index] {
-        if let Some(&entity) = nodes.get(&value.to_ascii_lowercase()) {
-            push_node(&mut named, entity);
-            if matches!(named, NamedEntity::Several) {
-                return None;
-            }
-        }
-    }
-    match named {
-        NamedEntity::One(entity) => Some(entity),
-        NamedEntity::None | NamedEntity::Several => None,
-    }
+    BodyNodeWindow::new(strings, nodes).candidate(visual_index)
 }
 
 fn bind_bodies(

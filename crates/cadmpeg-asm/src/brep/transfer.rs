@@ -240,8 +240,9 @@ pub fn transfer_typed(
     ))
 }
 
-/// The record counts of the topology and carrier arenas, which [`AsmBrep`] and
-/// [`Topology`] name alike.
+/// The record counts of [`AsmBrep`]'s topology and carrier arenas (separate
+/// type from [`Topology`], which derives `entity_count()` via
+/// `declare_home_arenas!`).
 macro_rules! arena_counts {
     ($graph:ident) => {
         [
@@ -266,40 +267,22 @@ pub fn charge_entity_count(ctx: &DecodeContext<'_>, total: u64) -> Result<(), Co
     ctx.charge_entities(total, "admit ASM entities")
 }
 
-fn charge_counts(
-    ctx: &DecodeContext<'_>,
-    arenas: [usize; 12],
-    subds: usize,
-    surfaces: usize,
-    curves: usize,
-    attributes: usize,
-) -> Result<(), CodecError> {
-    let total = arenas
-        .into_iter()
-        .chain([subds, surfaces, curves, attributes])
-        .try_fold(0_u64, |total, count| {
-            total
-                .checked_add(u64_from_index(count))
-                .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))
-        })?;
-    charge_entity_count(ctx, total)
+fn add_counts(counts: impl IntoIterator<Item = usize>) -> Result<u64, CodecError> {
+    counts.into_iter().try_fold(0_u64, |total, count| {
+        total
+            .checked_add(u64_from_index(count))
+            .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))
+    })
 }
 
-/// Charges the topology/carrier arenas, subdivision cages, procedural lists,
-/// and `attributes` of `topology` against `ctx`.
+/// Charges the entities of `topology` (via [`Topology::entity_count`], generated
+/// by `declare_home_arenas!`) plus `attributes` against `ctx`.
 pub fn charge_topology(
     ctx: &DecodeContext<'_>,
     topology: &Topology,
     attributes: usize,
 ) -> Result<(), CodecError> {
-    charge_counts(
-        ctx,
-        arena_counts!(topology),
-        topology.subds.len(),
-        topology.procedural_surfaces.len(),
-        topology.procedural_curves.len(),
-        attributes,
-    )
+    charge_entity_count(ctx, add_counts([topology.entity_count(), attributes])?)
 }
 
 /// Localizes subset curves, charges entity counts, and attaches procedural
@@ -364,9 +347,9 @@ fn transfer_prepared(
         }
     }
 
-    let arenas = match from.as_deref() {
-        Some(brep) => arena_counts!(brep),
-        None => arena_counts!(geometry),
+    let base_count = match from.as_deref() {
+        Some(brep) => add_counts(arena_counts!(brep))?,
+        None => u64_from_index(geometry.entity_count()),
     };
     let (dst_curves, dst_edges, dst_coedges) = match from.as_deref_mut() {
         Some(brep) => (
@@ -381,12 +364,11 @@ fn transfer_prepared(
         ),
     };
     super::subsets::localize_subsets(dst_curves, dst_edges, dst_coedges, &curves)?;
-    let subds = if from.is_none() {
-        geometry.subds.len()
-    } else {
-        0
-    };
-    charge_counts(ctx, arenas, subds, surfaces.len(), curves.len(), attributes)?;
+    let extra = add_counts([surfaces.len(), curves.len(), attributes])?;
+    let total = base_count
+        .checked_add(extra)
+        .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))?;
+    charge_entity_count(ctx, total)?;
     if let Some(brep) = from {
         move_arena(&mut geometry.bodies, &mut brep.bodies);
         move_arena(&mut geometry.regions, &mut brep.regions);

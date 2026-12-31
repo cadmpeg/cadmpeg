@@ -611,6 +611,21 @@ pub(crate) mod tests {
 
     #[test]
     fn ambiguous_canvas_layout_is_recorded_and_absent_is_not() {
+        // The eight current `DesignCanvasGeometryLayout` variants are pairwise
+        // disjoint by first-boundary offset (24/25/26/30) and discriminator bytes
+        // (`[0,0]` vs `[36,0]` at ref+9..11 for 24/25, `bytes[73]` 0 vs 1 for 26,
+        // `bytes[62]` 1 vs 0 for 30), so `parse_canvas_image_checked` returns
+        // `Absent` when no layout matches and `admit_canvas_image` exercises the
+        // defensive `Ambiguous` branch.
+        let (_, scope) = fixture();
+        let empty = [];
+        let parsed = parse_canvas_image_checked(
+            &empty,
+            &IndexedRecordOffsets::build(&empty),
+            "Design/BulkStream.dat",
+            &scope,
+        );
+        assert!(matches!(parsed, super::CanvasImageParse::Absent));
         let mut ambiguous = crate::loss::named_records::NamedRecords::default();
         assert!(super::admit_canvas_image(
             super::CanvasImageParse::Absent,

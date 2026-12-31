@@ -20,7 +20,7 @@ use crate::design::decode::text::design_record_id;
 use crate::layout::design_parameter_wide_expression_trailer as wide_trailer;
 use crate::layout::dimension_annotation_absent_metadata as annotation_absent_metadata;
 use crate::layout::grouped_recipe_reference_prefix as grouped_recipe;
-use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
+use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::error::readable;
@@ -1397,8 +1397,7 @@ impl<'a> DimensionOwners<'a> {
 }
 
 fn unique_locus_pair(
-    bytes: &[u8],
-    offsets: Option<&IndexedRecordOffsets>,
+    offsets: &IndexedRecordOffsets,
     start: usize,
     end: usize,
     parse: impl Fn(usize) -> Option<DesignDimensionLocusPair>,
@@ -1406,10 +1405,7 @@ fn unique_locus_pair(
     let parse = |at| parse(at).filter(|pair| pair.paired_byte_offset() < u64_from_index(end));
     let mut candidate = parse(start);
     let mut position = start.checked_add(1);
-    while let Some(at) = position.and_then(|position| match offsets {
-        Some(offsets) => offsets.next_offset(position),
-        None => next_indexed_record_offset(bytes, position),
-    }) {
+    while let Some(at) = position.and_then(|position| offsets.next_offset(position)) {
         if at >= end {
             break;
         }
@@ -1434,9 +1430,10 @@ fn find_dimension_locus_pair(
     null_locus: NullLocus,
     layout: LocusPairLayout,
 ) -> Option<DesignDimensionLocusPair> {
+    let offsets = IndexedRecordOffsets::build(bytes);
     find_dimension_locus_pair_with_offsets(
         bytes,
-        None,
+        &offsets,
         (start, end),
         companion_record_index,
         geometry_indices,
@@ -1447,14 +1444,14 @@ fn find_dimension_locus_pair(
 
 fn find_dimension_locus_pair_with_offsets(
     bytes: &[u8],
-    offsets: Option<&IndexedRecordOffsets>,
+    offsets: &IndexedRecordOffsets,
     (start, end): (usize, usize),
     companion_record_index: u32,
     geometry_indices: &HashSet<u32>,
     null_locus: NullLocus,
     layout: LocusPairLayout,
 ) -> Option<DesignDimensionLocusPair> {
-    unique_locus_pair(bytes, offsets, start, end, |at| {
+    unique_locus_pair(offsets, start, end, |at| {
         parse_dimension_locus_pair_with_offsets(
             bytes,
             offsets,
@@ -1519,24 +1516,13 @@ fn locus_pair_head<'a>(
 
 fn paired_record<'a>(
     bytes: &'a [u8],
-    offsets: Option<&IndexedRecordOffsets>,
-    mut position: usize,
+    offsets: &IndexedRecordOffsets,
+    position: usize,
     record_index: u32,
 ) -> Option<(usize, &'a str)> {
-    if let Some(offsets) = offsets {
-        let at = offsets.first_at_or_after(position, record_index)?;
-        let (candidate_tag, _) = lp_ascii_filtered_view(bytes, at, 0..=2000, u8::is_ascii_graphic)?;
-        return Some((at, candidate_tag));
-    }
-    loop {
-        let at = next_indexed_record_offset(bytes, position)?;
-        let (candidate_tag, candidate_after_tag) =
-            lp_ascii_filtered_view(bytes, at, 0..=2000, u8::is_ascii_graphic)?;
-        if View::u32_le_at(bytes, candidate_after_tag) == Some(record_index) {
-            return Some((at, candidate_tag));
-        }
-        position = at.checked_add(1)?;
-    }
+    let at = offsets.first_at_or_after(position, record_index)?;
+    let (candidate_tag, _) = lp_ascii_filtered_view(bytes, at, 0..=2000, u8::is_ascii_graphic)?;
+    Some((at, candidate_tag))
 }
 
 #[cfg(test)]
@@ -1548,9 +1534,10 @@ fn parse_dimension_locus_pair(
     null_locus: NullLocus,
     layout: LocusPairLayout,
 ) -> Option<DesignDimensionLocusPair> {
+    let offsets = IndexedRecordOffsets::build(bytes);
     parse_dimension_locus_pair_with_offsets(
         bytes,
-        None,
+        &offsets,
         start,
         companion_record_index,
         geometry_indices,
@@ -1561,7 +1548,7 @@ fn parse_dimension_locus_pair(
 
 fn parse_dimension_locus_pair_with_offsets(
     bytes: &[u8],
-    offsets: Option<&IndexedRecordOffsets>,
+    offsets: &IndexedRecordOffsets,
     start: usize,
     companion_record_index: u32,
     geometry_indices: &HashSet<u32>,
@@ -1854,7 +1841,7 @@ pub(crate) fn decode_dimension_annotation_frames(
                 };
                 if let Some(mut frame) = parse_dimension_annotation_frame_with_offsets(
                     bytes,
-                    Some(&offsets),
+                    &offsets,
                     at,
                     end,
                     containing_companion_record_index,
@@ -1914,7 +1901,7 @@ pub(crate) fn decode_dimension_annotation_frames(
             }
             let Some(mut frame) = parse_dimension_annotation_frame_with_offsets(
                 bytes,
-                Some(&offsets),
+                &offsets,
                 start,
                 end,
                 None,
@@ -2066,11 +2053,12 @@ pub(crate) fn unread_dimension_frames(
             continue;
         }
         let bytes = scan.entry_bytes(&entry.name)?;
+        let offsets = IndexedRecordOffsets::build(bytes);
         for record in frames {
             let offset = u64_from_index(record.start);
             if has_dimension_frame_head(bytes, record.start)
                 && !read.contains(&(stream.as_str(), offset))
-                && frame_owner(bytes, record.start, record.end)
+                && frame_owner(bytes, &offsets, record.start, record.end)
                     .is_none_or(|owner| !stated.contains(&(stream.as_str(), owner)))
             {
                 unread.entry(stream.clone()).or_default().push(offset);
@@ -2091,11 +2079,15 @@ fn has_dimension_frame_head(bytes: &[u8], start: usize) -> bool {
 
 /// The parameter owner that the dimension frame at `start` names between its
 /// annotation payload and its return run, in either reference form.
-fn frame_owner(bytes: &[u8], start: usize, end: usize) -> Option<u32> {
+fn frame_owner(
+    bytes: &[u8],
+    offsets: &IndexedRecordOffsets,
+    start: usize,
+    end: usize,
+) -> Option<u32> {
     let record_index = View::u32_le_at(bytes, start.checked_add(7)?)?;
     let operands = start.checked_add(24)?;
-    let scan_end = end.checked_add(11)?.min(bytes.len());
-    let (paired, _) = paired_record(bytes.get(..scan_end)?, None, operands, record_index)
+    let (paired, _) = paired_record(bytes, offsets, operands, record_index)
         .filter(|(paired, _)| *paired < end)?;
     let reaches_paired = |run_end: usize| {
         bytes
@@ -2174,9 +2166,10 @@ fn parse_dimension_annotation_frame(
     governed_owners: &HashMap<u32, u32>,
     references: FrameReferences<'_>,
 ) -> Option<DesignDimensionAnnotationFrame> {
+    let offsets = IndexedRecordOffsets::build(bytes);
     parse_dimension_annotation_frame_with_offsets(
         bytes,
-        None,
+        &offsets,
         start,
         end,
         companion_record_index,
@@ -2187,7 +2180,7 @@ fn parse_dimension_annotation_frame(
 
 fn parse_dimension_annotation_frame_with_offsets(
     bytes: &[u8],
-    offsets: Option<&IndexedRecordOffsets>,
+    offsets: &IndexedRecordOffsets,
     start: usize,
     end: usize,
     companion_record_index: Option<u32>,
@@ -2241,30 +2234,13 @@ fn parse_dimension_annotation_frame_with_offsets(
     }
     let (entity_genesis, metadata_absent, annotation_byte_offset) =
         annotation_property_block(bytes, position)?;
-    let (paired_byte_offset, paired_class_tag) = if let Some(offsets) = offsets {
+    let (paired_byte_offset, paired_class_tag) = {
         let at = offsets.first_at_or_after(annotation_byte_offset, record_index)?;
         if at >= end {
             return None;
         }
         let (tag, _) = lp_ascii_filtered_view(bytes, at, 0..=2000, u8::is_ascii_graphic)?;
         (at, tag)
-    } else {
-        let scan_end = end
-            .checked_add(11)
-            .map_or(bytes.len(), |limit| limit.min(bytes.len()));
-        let scan_bytes = &bytes[..scan_end];
-        let mut paired_search = annotation_byte_offset;
-        loop {
-            let at = next_indexed_record_offset(scan_bytes, paired_search)?;
-            if at >= end {
-                return None;
-            }
-            let (tag, after) = lp_ascii_filtered_view(bytes, at, 0..=2000, u8::is_ascii_graphic)?;
-            if View::u32_le_at(bytes, after) == Some(record_index) {
-                break (at, tag);
-            }
-            paired_search = at.checked_add(1)?;
-        }
     };
     let mut matched_tail = None;
     for tail in paired_byte_offset
@@ -2519,7 +2495,7 @@ pub(crate) fn decode_dimension_presentation_frames(
             };
             let Some(parsed) = parse_dimension_presentation_frame_with_offsets(
                 bytes,
-                Some(&offsets),
+                &offsets,
                 start,
                 primary_type_guid,
                 geometry_indices,
@@ -2566,9 +2542,10 @@ fn parse_dimension_presentation_frame(
     sketch_entities: &HashSet<u32>,
     paired_classes: &HashSet<u64>,
 ) -> Option<DesignDimensionPresentationFrame> {
+    let offsets = IndexedRecordOffsets::build(bytes);
     parse_dimension_presentation_frame_with_offsets(
         bytes,
-        None,
+        &offsets,
         start,
         primary_type_guid,
         geometry_indices,
@@ -2579,7 +2556,7 @@ fn parse_dimension_presentation_frame(
 
 fn parse_dimension_presentation_frame_with_offsets(
     bytes: &[u8],
-    offsets: Option<&IndexedRecordOffsets>,
+    offsets: &IndexedRecordOffsets,
     start: usize,
     primary_type_guid: &str,
     geometry_indices: &HashSet<u32>,
@@ -2625,7 +2602,7 @@ fn parse_dimension_presentation_frame_with_offsets(
         position = position.checked_add(15)?;
     }
     let presentation_byte_offset = position;
-    let (paired_byte_offset, paired_class_tag) = if let Some(offsets) = offsets {
+    let (paired_byte_offset, paired_class_tag) = {
         let candidate_offsets = offsets.offsets(record_index);
         let first = candidate_offsets.partition_point(|&at| at < position);
         let mut found = None;
@@ -2649,26 +2626,6 @@ fn parse_dimension_presentation_frame_with_offsets(
             }
         }
         found?
-    } else {
-        let mut paired_search = position;
-        loop {
-            let at = next_indexed_record_offset(bytes, paired_search)?;
-            let (tag, after) = lp_ascii_filtered_view(bytes, at, 3..=3, u8::is_ascii_digit)?;
-            if View::u32_le_at(bytes, after) == Some(record_index)
-                && !tag.starts_with('0')
-                && tag
-                    .parse::<u64>()
-                    .ok()
-                    .is_some_and(|class_tag| paired_classes.contains(&class_tag))
-            {
-                let paired = bytes.get(at..)?;
-                if paired.get(11..19) != Some(&[0; 8]) || paired.get(19) != Some(&1) {
-                    return None;
-                }
-                break (at, tag);
-            }
-            paired_search = at.checked_add(1)?;
-        }
     };
     let owner_reference_offset = paired_byte_offset.checked_add(20)?;
     let owner_reference = View::u32_le_at(bytes, owner_reference_offset)?;
@@ -2739,9 +2696,10 @@ fn find_dimension_locus_groups(
     geometry_indices: &HashSet<u32>,
     sketch_entities: &HashSet<u32>,
 ) -> Vec<DesignDimensionLocusGroup> {
+    let offsets = IndexedRecordOffsets::build(bytes);
     find_dimension_locus_groups_with_offsets(
         bytes,
-        None,
+        &offsets,
         start,
         end,
         companion_record_index,
@@ -2752,7 +2710,7 @@ fn find_dimension_locus_groups(
 
 fn find_dimension_locus_groups_with_offsets(
     bytes: &[u8],
-    offsets: Option<&IndexedRecordOffsets>,
+    offsets: &IndexedRecordOffsets,
     start: usize,
     end: usize,
     companion_record_index: u32,
@@ -2774,10 +2732,7 @@ fn find_dimension_locus_groups_with_offsets(
         candidates.push(group);
     }
     let mut position = start.checked_add(1);
-    while let Some(at) = position.and_then(|position| match offsets {
-        Some(offsets) => offsets.next_offset(position),
-        None => next_indexed_record_offset(bytes, position),
-    }) {
+    while let Some(at) = position.and_then(|position| offsets.next_offset(position)) {
         if at >= end {
             break;
         }

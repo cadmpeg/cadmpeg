@@ -1530,9 +1530,10 @@ impl StateReader {
                                                     decoder
                                                         .engine
                                                         .borrow_mut()
-                                                        .accept_wave_step_output_consumer(
+                                                        .accept_wave_step_output(
                                                             attempt_ctx,
                                                             &wave_step.output,
+                                                            None,
                                                         )
                                                 } else if wave_step
                                                     .output
@@ -2341,7 +2342,7 @@ impl StateDecoder<'_> {
                 match self.engine.borrow_mut().accept_wave_step_output(
                     ctx,
                     wave.output,
-                    wave.checkpoint,
+                    Some(wave.checkpoint),
                 ) {
                     Ok(()) => {
                         *wave.accepted = true;
@@ -2678,49 +2679,9 @@ impl StateDecoder<'_> {
         follows: bool,
         sequence: u64,
     ) -> Result<Result<row_snapshot::RowSnapshot, String>, CodecError> {
-        let helix_axes_assumed = asm.stats.helix_axes_assumed;
-        let mut brep = Brep::from_asm(asm)?;
-        brep.retain_bodies(ctx, kept)?;
-        if let Some(namespace) = self.blob.namespace {
-            brep.qualify_ids(ctx, cadmpeg_f3d_native::ids::ID_FORMAT, namespace)?;
-        }
-        let has_subsets = brep.asm.procedural_curves.iter().any(|(_, pc)| {
-            matches!(
-                pc.definition(),
-                cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(_)
-            )
-        });
-        let mut scratch = CadIr::empty();
-        scratch.tolerances = *self.tolerances;
-        let mut notes = Vec::new();
-        let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
-            ctx,
-            &mut scratch.geometry,
-            &mut brep.asm,
-            0,
-        )
-        .and_then(|()| geometry_admission::admit_noted(ctx, &mut scratch, &mut notes));
-        match admitted {
-            Ok(projected_ends) => {
-                let mut records = StateRecords {
-                    records: scratch.geometry,
-                    projected_ends,
-                    unknowns: brep.asm.unknowns,
-                    notes,
-                    helix_axes_assumed,
-                    sequence,
-                };
-                records = self.qualify(ctx, records)?;
-                let is_live_eligible = !has_subsets && records.records.subds.is_empty();
-                record_transfer_eligibility(follows, is_live_eligible);
-                Ok(Ok(row_snapshot::RowSnapshot::from_state_records(&records)))
-            }
-            Err(error) if error.is_fatal() => Err(error),
-            Err(error) => {
-                #[cfg(test)]
-                engine::note(|obs| obs.transfers.push(engine::TransferEligibility::Fresh));
-                Ok(Err(format!("its records do not transfer: {error}")))
-            }
+        match self.fresh_inner(ctx, asm, kept, sequence, false, Some((0, follows)))? {
+            Ok(records) => Ok(Ok(row_snapshot::RowSnapshot::from_state_records(&records))),
+            Err(reason) => Ok(Err(reason)),
         }
     }
 
@@ -2741,6 +2702,18 @@ impl StateDecoder<'_> {
         sequence: u64,
         already_scoped: bool,
     ) -> Result<Result<StateRecords, String>, CodecError> {
+        self.fresh_inner(ctx, asm, kept, sequence, already_scoped, None)
+    }
+
+    fn fresh_inner(
+        &self,
+        ctx: &DecodeContext<'_>,
+        asm: AsmBrep,
+        kept: &[BodyId],
+        sequence: u64,
+        already_scoped: bool,
+        whole_local: Option<(usize, bool)>,
+    ) -> Result<Result<StateRecords, String>, CodecError> {
         let helix_axes_assumed = asm.stats.helix_axes_assumed;
         let mut brep = Brep::from_asm(asm)?;
         brep.retain_bodies(ctx, kept)?;
@@ -2751,9 +2724,17 @@ impl StateDecoder<'_> {
                 brep.qualify_ids(ctx, cadmpeg_f3d_native::ids::ID_FORMAT, namespace)?;
             }
         }
+        let has_subsets = whole_local.is_some_and(|_| {
+            brep.asm.procedural_curves.iter().any(|(_, pc)| {
+                matches!(
+                    pc.definition(),
+                    cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(_)
+                )
+            })
+        });
         let mut scratch = CadIr::empty();
         scratch.tolerances = *self.tolerances;
-        let attributes = brep.asm.attributes.len();
+        let attributes = whole_local.map_or(brep.asm.attributes.len(), |(count, _)| count);
         let mut notes = Vec::new();
         let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
             ctx,
@@ -2772,10 +2753,21 @@ impl StateDecoder<'_> {
                     helix_axes_assumed,
                     sequence,
                 };
-                Ok(Ok(self.qualify(ctx, records)?))
+                let records = self.qualify(ctx, records)?;
+                if let Some((_, follows)) = whole_local {
+                    let is_live_eligible = !has_subsets && records.records.subds.is_empty();
+                    record_transfer_eligibility(follows, is_live_eligible);
+                }
+                Ok(Ok(records))
             }
             Err(error) if error.is_fatal() => Err(error),
-            Err(error) => Ok(Err(format!("its records do not transfer: {error}"))),
+            Err(error) => {
+                if whole_local.is_some() {
+                    #[cfg(test)]
+                    engine::note(|obs| obs.transfers.push(engine::TransferEligibility::Fresh));
+                }
+                Ok(Err(format!("its records do not transfer: {error}")))
+            }
         }
     }
 

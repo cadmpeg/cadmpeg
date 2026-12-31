@@ -1327,29 +1327,15 @@ impl PagedArcIrArenas {
     /// Exact logical entity count matching `Topology::entity_count()`.
     #[inline]
     pub(crate) fn entity_count(&self) -> usize {
-        let total = [
-            self.bodies.len(),
-            self.regions.len(),
-            self.shells.len(),
-            self.faces.len(),
-            self.loops.len(),
-            self.coedges.len(),
-            self.edges.len(),
-            self.vertices.len(),
-            self.points.len(),
-            self.surfaces.len(),
-            self.curves.len(),
-            self.subds.len(),
-            self.pcurves.len(),
-            self.procedural_surfaces.len(),
-            self.procedural_curves.len(),
-        ]
-        .into_iter()
-        .try_fold(0_usize, usize::checked_add);
-        assert!(total.is_some(), "F3D logical entity count overflow");
-        let Some(total) = total else {
-            return 0_usize;
-        };
+        let mut total = 0_usize;
+        macro_rules! count {
+            ($($field:ident $arm:ident),*) => {
+                $(total = total
+                    .checked_add(self.$field.len())
+                    .expect("F3D logical entity count overflow");)*
+            };
+        }
+        topology_arenas!(count);
         total
     }
 

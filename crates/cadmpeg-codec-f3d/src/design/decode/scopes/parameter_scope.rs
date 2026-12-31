@@ -2629,7 +2629,7 @@ impl ItemForm {
                     .map(|row| (row.module.as_str(), row.type_guid.as_str(), row.version)),
                 (
                     guid,
-                    cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
+                    Some(cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION),
                 ),
             )
         };

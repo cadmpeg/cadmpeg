@@ -4353,13 +4353,11 @@ fn decode_sketch_curve_identities_with_frames(
         });
     }
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);
-    if !unread_fixed.is_empty() {
-        let scope = ids::native_scope(stream);
-        losses.push(F3dLossCode::SketchFixedLineUnprojected.note_records(
-            &unread_fixed,
-            &format!("sketch curve(s) in {scope} store the fixed byte `1` but are neither circular curves nor lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."),
-        ));
-    }
+    let scope = ids::native_scope(stream);
+    losses.extend(F3dLossCode::SketchFixedLineUnprojected.note_records_if_any(
+        &unread_fixed,
+        &format!("sketch curve(s) in {scope} store the fixed byte `1` but are neither circular curves nor lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."),
+    ));
     losses.extend(F3dLossCode::SketchSplineLayoutAssumed.note_records_if_any(
             &assumed_spline_layout,
             &format!("sketch spline(s) in {stream} store a u32 other than 0 and 5 after the fit tolerance, a run of references that f3d.md §3.1 does not settle, or a value that is not usable at its place; each is read in the form that its other values fit (DR-4614)."),
@@ -4380,13 +4378,11 @@ fn decode_sketch_curve_identities_with_frames(
             "circular sketch curve(s)",
         ),
     ] {
-        if !curves.is_empty() {
-            let scope = ids::native_scope(stream);
-            losses.push(code.note_records(
-                curves,
-                &format!("{what} in {scope} store the fixed byte `1` and a display colour other than the colour that f3d.md §3.1 gives for a fixed curve; each is read as a fixed curve."),
-            ));
-        }
+        let scope = ids::native_scope(stream);
+        losses.extend(code.note_records_if_any(
+            curves,
+            &format!("{what} in {scope} store the fixed byte `1` and a display colour other than the colour that f3d.md §3.1 gives for a fixed curve; each is read as a fixed curve."),
+        ));
     }
     losses.extend(F3dLossCode::SketchCurveTailConstructionAssumed.note_records_if_any(
             &open_construction,
@@ -4848,7 +4844,7 @@ fn sketch_curve_base_version(meta: &crate::metastream::MetaStream) -> Option<u32
         meta.types
             .iter()
             .map(|row| (row.module.as_str(), row.type_guid.as_str(), row.version)),
-        SKETCH_CURVE_BASE_TYPE,
+        (SKETCH_CURVE_BASE_TYPE.0, Some(SKETCH_CURVE_BASE_TYPE.1)),
     )
 }
 

@@ -389,7 +389,10 @@ impl GeneratedDesignRegistry {
             self.types
                 .iter()
                 .map(|row| (row.module.as_str(), row.type_guid.as_str(), row.version)),
-            crate::metastream::SKETCH_CURVE_BASE_TYPE,
+            (
+                crate::metastream::SKETCH_CURVE_BASE_TYPE.0,
+                Some(crate::metastream::SKETCH_CURVE_BASE_TYPE.1),
+            ),
         )
     }
 

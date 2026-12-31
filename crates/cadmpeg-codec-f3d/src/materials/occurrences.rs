@@ -198,19 +198,11 @@ pub(super) fn read_stream(
     if versions.is_empty() {
         return Ok(out);
     }
-    let records_of = |guid: &str, version: Option<u32>| {
-        metadata
-            .types
-            .iter()
-            .filter(|row| row.is_type(guid))
-            .filter(|row| version.is_none_or(|version| row.version == version))
-            .flat_map(|row| row.entities.values().copied())
-            .collect::<HashSet<u64>>()
-    };
-    let mut occurrences = records_of(
-        OCCURRENCE_PLACEMENT_TYPE_GUID,
-        Some(OCCURRENCE_TYPE_VERSION),
-    );
+    let mut occurrences = metadata
+        .entities_matching(|row| {
+            row.is_type(OCCURRENCE_PLACEMENT_TYPE_GUID) && row.version == OCCURRENCE_TYPE_VERSION
+        })
+        .collect::<HashSet<u64>>();
     let frames = crate::metastream::primary_record_frames(metadata, bytes.len())?;
     let root_instances = frames
         .iter()

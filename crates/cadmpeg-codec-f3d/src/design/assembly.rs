@@ -1280,16 +1280,14 @@ pub(crate) fn project_assembly_joints_with_paths(
             &assumed_additional_owner_motion,
             "Design assembly relation(s) assume no extra neutral motion constraints from their counted owner runs; the decoded joint motion supplies the relation with a fixed fallback. Additional owner roles and values remain native, and source parameter expressions remain feature source properties.",
         ));
-    if !assumed_connector_operands.is_empty() {
-        losses.push(F3dLossCode::AssemblyConnectorOperandsAssumed.note_records(
-            &assumed_connector_operands,
-            "Design assembly joint(s) use native scope identities and connector element paths with missing document containers; the operand context is assumed.",
-        ));
-        losses.push(F3dLossCode::AssemblyMotionBindingAssumed.note_records(
-            &assumed_connector_operands,
-            "Design assembly joint(s) use adjacent decoded motion when available and otherwise a fixed relation; the scope-to-motion binding is assumed.",
-        ));
-    }
+    losses.extend(F3dLossCode::AssemblyConnectorOperandsAssumed.note_records_if_any(
+        &assumed_connector_operands,
+        "Design assembly joint(s) use native scope identities and connector element paths with missing document containers; the operand context is assumed.",
+    ));
+    losses.extend(F3dLossCode::AssemblyMotionBindingAssumed.note_records_if_any(
+        &assumed_connector_operands,
+        "Design assembly joint(s) use adjacent decoded motion when available and otherwise a fixed relation; the scope-to-motion binding is assumed.",
+    ));
     losses.extend(F3dLossCode::AssemblyAlignmentPartial.note_records_if_any(
             &partial_alignments,
             "Design assembly joint scope(s) were retained natively with partial alignment: joint motion binding, tail activation state or operand paths are unresolved.",
@@ -1335,18 +1333,14 @@ pub(crate) fn project_assembly_joints_with_paths(
             "rigid group member(s) have native locators and no assembly joint: their operands or connector frames cannot form its pair.",
         ));
     let (linked, unbound_links) = motion_link::project(scopes, motions, paths, &mut joints);
-    if !unbound_links.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointUnprojected.note_records(
-            &unbound_links.into_iter().collect(),
-            "MotionLink scope(s) retain their source relation because their two joints could not be bound, or because both joints translate and no coupling states the ratio of two translations.",
-        ));
-    }
-    if !linked.is_empty() {
-        losses.push(F3dLossCode::AssemblyMotionLinkDirectionAssumed.note_records(
-            &linked.iter().copied().collect(),
-            "MotionLink scope(s) are assumed to move both joints in the positive sense of their own motions, or in opposite senses where the link is reversed (open item DR-4590).",
-        ));
-    }
+    losses.extend(F3dLossCode::AssemblyJointUnprojected.note_records_if_any(
+        &unbound_links.into_iter().collect(),
+        "MotionLink scope(s) retain their source relation because their two joints could not be bound, or because both joints translate and no coupling states the ratio of two translations.",
+    ));
+    losses.extend(F3dLossCode::AssemblyMotionLinkDirectionAssumed.note_records_if_any(
+        &linked.iter().copied().collect(),
+        "MotionLink scope(s) are assumed to move both joints in the positive sense of their own motions, or in opposite senses where the link is reversed (open item DR-4590).",
+    ));
     for scope in linked {
         assumed_active.push(scope);
     }

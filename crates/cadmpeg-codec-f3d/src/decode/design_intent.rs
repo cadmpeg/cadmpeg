@@ -2989,14 +2989,12 @@ fn extend_related_design_records(
     let indices = scope_related_indices(&design.design_parameter_scopes);
     append_related_record_headers(scan, &mut design.design_record_headers, &indices)?;
     let mut profile_losses = Vec::new();
-    if !unread_companions.is_empty() {
-        profile_losses.push(
-            crate::loss::F3dLossCode::ParameterCompanionUnread.note_records(
-                &unread_companions,
-                "parameter companion record(s) could not be read; their dimension data is absent.",
-            ),
-        );
-    }
+    profile_losses.extend(
+        crate::loss::F3dLossCode::ParameterCompanionUnread.note_records_if_any(
+            &unread_companions,
+            "parameter companion record(s) could not be read; their dimension data is absent.",
+        ),
+    );
     for scope in design.design_parameter_scopes.iter_mut().filter(|scope| {
         scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::MoveFace
     }) {

@@ -1057,12 +1057,7 @@ impl<'a, 'm> PrimaryRecords<'a, 'm> {
             meta,
             ..
         } = *self;
-        let mut unresolved = meta
-            .types
-            .iter()
-            .filter(|row| row.is_type(type_guid))
-            .flat_map(|row| row.entities.values().copied())
-            .collect::<BTreeSet<_>>();
+        let mut unresolved = meta.entities_for_guid(type_guid).collect::<BTreeSet<_>>();
         if unresolved.is_empty() || meta.records.is_empty() {
             return TypedFrames::default();
         }

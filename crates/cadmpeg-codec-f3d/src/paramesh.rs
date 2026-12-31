@@ -473,8 +473,7 @@ fn checked_str(
     valid: impl FnOnce(&str) -> bool,
     reason: &str,
 ) -> Result<String, CodecError> {
-    let value = std::str::from_utf8(bytes)
-        .map_err(|_| CodecError::malformed(format_args!("paramesh {context} is not {encoding}")))?;
+    let value = proto_str_as(bytes, context, encoding)?;
     if !valid(value) {
         return Err(CodecError::malformed(format_args!(
             "paramesh {context} {reason}"
@@ -516,9 +515,13 @@ fn proto_u32(value: u64, field: &str) -> Result<u32, CodecError> {
         .map_err(|_| CodecError::malformed(format_args!("paramesh {field} is out of range")))
 }
 
-fn proto_str<'a>(bytes: &'a [u8], field: &str) -> Result<&'a str, CodecError> {
+fn proto_str_as<'a>(bytes: &'a [u8], field: &str, encoding: &str) -> Result<&'a str, CodecError> {
     std::str::from_utf8(bytes)
-        .map_err(|_| CodecError::malformed(format_args!("paramesh {field} is not UTF-8")))
+        .map_err(|_| CodecError::malformed(format_args!("paramesh {field} is not {encoding}")))
+}
+
+fn proto_str<'a>(bytes: &'a [u8], field: &str) -> Result<&'a str, CodecError> {
+    proto_str_as(bytes, field, "UTF-8")
 }
 
 fn require_field<T>(slot: Option<T>, record: &str, field: &str) -> Result<T, CodecError> {
@@ -782,112 +785,41 @@ fn mesh_registry(message: &[u8]) -> Result<MeshRegistry, CodecError> {
     })
 }
 
-fn mp_tag(bytes: &[u8], at: &mut usize, ctx: &str, empty: &str) -> Result<u8, CodecError> {
-    let tag = *bytes
-        .get(*at)
-        .ok_or_else(|| CodecError::malformed(format_args!("paramesh {ctx} is {empty}")))?;
-    *at = at
-        .checked_add(1)
-        .ok_or_else(|| CodecError::malformed(format_args!("paramesh {ctx} offset overflows")))?;
-    Ok(tag)
-}
-
-fn mp_take<'a>(
-    bytes: &'a [u8],
-    at: &mut usize,
-    count: usize,
-    ctx: &str,
-) -> Result<&'a [u8], CodecError> {
-    cadmpeg_core::bytes::take_at(bytes, at, count)
-        .ok_or_else(|| CodecError::malformed(format_args!("paramesh {ctx} is truncated")))
-}
-
-fn mp_map_len(
-    bytes: &[u8],
-    at: &mut usize,
-    allow_extended: bool,
-    ctx: &str,
-) -> Result<usize, CodecError> {
-    match mp_tag(bytes, at, ctx, "empty")? {
-        tag @ 0x80..=0x8f => Ok(usize::from(tag & 0x0f)),
-        0xde if allow_extended => {
-            let raw = mp_take(bytes, at, 2, ctx)?;
-            View::u16_be_at(raw, 0)
-                .map(usize::from)
-                .ok_or_else(|| CodecError::malformed(format_args!("paramesh {ctx} is truncated")))
-        }
-        _ => Err(CodecError::malformed(format_args!(
-            "paramesh {ctx} is not a MessagePack map"
-        ))),
-    }
-}
-
-fn mp_key(
-    bytes: &[u8],
-    at: &mut usize,
-    allow_extended: bool,
-    ctx: &str,
-    kind: &str,
-) -> Result<String, CodecError> {
-    let count = match mp_tag(bytes, at, ctx, "truncated")? {
-        tag @ 0xa0..=0xbf => usize::from(tag & 0x1f),
-        0xd9 if allow_extended => usize::from(mp_tag(bytes, at, ctx, "truncated")?),
-        _ => {
-            return Err(CodecError::malformed(format_args!(
-                "paramesh {ctx} key is not a string"
-            )))
-        }
-    };
-    let raw = mp_take(bytes, at, count, ctx)?;
-    Ok(proto_str(raw, kind)?.to_owned())
-}
-
-fn mp_uint_after_tag(
-    bytes: &[u8],
-    at: &mut usize,
-    tag: u8,
-    ctx: &str,
-) -> Result<Option<u64>, CodecError> {
-    let width = match tag {
-        0x00..=0x7f => return Ok(Some(u64::from(tag))),
-        0xcc => 1,
-        0xcd => 2,
-        0xce => 4,
-        0xcf => 8,
-        _ => return Ok(None),
-    };
-    let raw = mp_take(bytes, at, width, ctx)?;
-    raw.iter()
-        .try_fold(0_u64, |total, &byte| {
-            total
-                .checked_shl(8)
-                .map(|shifted| shifted | u64::from(byte))
-        })
-        .ok_or_else(|| CodecError::malformed(format_args!("paramesh {ctx} integer overflow")))
-        .map(Some)
-}
-
+// paramesh uses cadmpeg_container::msgpack::decode and refuses wider map/key
+// headers and unsupported scalar/array kinds because the mesh format defines
+// only fixmap/map16 name tables (fixstr/str8 keys -> uint) and fixmap stream
+// descriptors (fixstr keys -> uint, bool, or 2..=4-element uint arrays).
 fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError> {
-    let mut at = 0_usize;
-    let count = mp_map_len(bytes, &mut at, true, "name table")?;
-    let mut entries = Vec::new();
-    for _ in 0..count {
-        let name = mp_key(bytes, &mut at, true, "name table", "stream name")?;
-        if name.is_empty() {
+    let cadmpeg_container::msgpack::MsgPackValue::Map(pairs) =
+        cadmpeg_container::msgpack::decode(bytes)?
+    else {
+        return Err(CodecError::malformed(
+            "paramesh name table is not a MessagePack map",
+        ));
+    };
+    if pairs.len() > usize::from(u16::MAX) {
+        return Err(CodecError::malformed(
+            "paramesh name table is not a MessagePack map",
+        ));
+    }
+    let mut entries = Vec::with_capacity(pairs.len());
+    for (key, value) in pairs {
+        let cadmpeg_container::msgpack::MsgPackValue::Str(name) = key else {
             return Err(CodecError::malformed(
-                "paramesh name table has an empty stream name",
+                "paramesh name table key is not a string",
+            ));
+        };
+        if name.is_empty() || name.len() > usize::from(u8::MAX) {
+            return Err(CodecError::malformed(
+                "paramesh name table has an empty or oversized stream name",
             ));
         }
-        let tag = mp_tag(bytes, &mut at, "name table", "truncated")?;
-        let id = mp_uint_after_tag(bytes, &mut at, tag, "name table")?.ok_or_else(|| {
-            CodecError::malformed("paramesh name table holds a non-integer stream id")
-        })?;
+        let cadmpeg_container::msgpack::MsgPackValue::Uint(id) = value else {
+            return Err(CodecError::malformed(
+                "paramesh name table holds a non-integer stream id",
+            ));
+        };
         entries.push((name, id));
-    }
-    if at != bytes.len() {
-        return Err(CodecError::malformed(
-            "paramesh name table has trailing bytes",
-        ));
     }
     UniqueStreamNames::new(entries)
 }
@@ -909,67 +841,60 @@ enum StreamDescriptorValue {
 }
 
 fn stream_descriptor(bytes: &[u8]) -> Result<Vec<(String, StreamDescriptorValue)>, CodecError> {
-    fn value(
-        bytes: &[u8],
-        at: &mut usize,
-        allow_array: bool,
-    ) -> Result<StreamDescriptorValue, CodecError> {
-        let tag = mp_tag(bytes, at, "stream descriptor", "truncated")?;
-        if let Some(number) = mp_uint_after_tag(bytes, at, tag, "stream descriptor")? {
-            return Ok(StreamDescriptorValue::Integer(number));
-        }
-        match tag {
-            0xc2 => Ok(StreamDescriptorValue::Boolean(false)),
-            0xc3 => Ok(StreamDescriptorValue::Boolean(true)),
-            0x92..=0x94 if allow_array => {
-                let mut values = [0; 4];
-                let count =
-                    usize::from(tag.checked_sub(0x90).ok_or_else(|| {
-                        CodecError::malformed("paramesh split stream size invalid")
-                    })?);
-                for slot in &mut values[..count] {
-                    let StreamDescriptorValue::Integer(number) = value(bytes, at, false)? else {
-                        return Err(CodecError::malformed(
-                            "paramesh split stream size is not an integer",
-                        ));
-                    };
-                    *slot = number;
-                }
-                Ok(match count {
-                    2 => StreamDescriptorValue::Array2([values[0], values[1]]),
-                    3 => StreamDescriptorValue::Array3([values[0], values[1], values[2]]),
-                    _ => StreamDescriptorValue::Array4(values),
-                })
-            }
-            _ => Err(CodecError::malformed(
-                "paramesh stream descriptor value is not a supported scalar",
-            )),
-        }
+    use cadmpeg_container::msgpack::MsgPackValue;
+    let MsgPackValue::Map(pairs) = cadmpeg_container::msgpack::decode(bytes)? else {
+        return Err(CodecError::malformed(
+            "paramesh stream descriptor is not a MessagePack map",
+        ));
+    };
+    if pairs.len() > 15 {
+        return Err(CodecError::malformed(
+            "paramesh stream descriptor is not a MessagePack fixmap",
+        ));
     }
-
-    let mut at = 0_usize;
-    let count = mp_map_len(bytes, &mut at, false, "stream descriptor")?;
-    let mut entries = Vec::new();
-    for _ in 0..count {
-        let key = mp_key(
-            bytes,
-            &mut at,
-            false,
-            "stream descriptor",
-            "stream descriptor key",
-        )?;
+    let mut entries = Vec::with_capacity(pairs.len());
+    for (key, value) in pairs {
+        let MsgPackValue::Str(key) = key else {
+            return Err(CodecError::malformed(
+                "paramesh stream descriptor key is not a string",
+            ));
+        };
+        if key.len() > 31 {
+            return Err(CodecError::malformed(
+                "paramesh stream descriptor key exceeds fixstr length",
+            ));
+        }
         if entries.iter().any(|(existing, _)| existing == &key) {
             return Err(CodecError::malformed(
                 "paramesh stream descriptor repeats a key",
             ));
         }
-        let descriptor_value = value(bytes, &mut at, true)?;
+        let descriptor_value = match value {
+            MsgPackValue::Uint(number) => StreamDescriptorValue::Integer(number),
+            MsgPackValue::Bool(flag) => StreamDescriptorValue::Boolean(flag),
+            MsgPackValue::Array(items) if (2..=4).contains(&items.len()) => {
+                let mut values = [0; 4];
+                for (slot, item) in values.iter_mut().zip(&items) {
+                    let MsgPackValue::Uint(number) = item else {
+                        return Err(CodecError::malformed(
+                            "paramesh split stream size is not an integer",
+                        ));
+                    };
+                    *slot = *number;
+                }
+                match items.len() {
+                    2 => StreamDescriptorValue::Array2([values[0], values[1]]),
+                    3 => StreamDescriptorValue::Array3([values[0], values[1], values[2]]),
+                    _ => StreamDescriptorValue::Array4(values),
+                }
+            }
+            _ => {
+                return Err(CodecError::malformed(
+                    "paramesh stream descriptor value is not a supported scalar",
+                ))
+            }
+        };
         entries.push((key, descriptor_value));
-    }
-    if at != bytes.len() {
-        return Err(CodecError::malformed(
-            "paramesh stream descriptor has trailing bytes",
-        ));
     }
     Ok(entries)
 }
@@ -1729,11 +1654,12 @@ fn registry_feature_edges(
                 "paramesh feature-edge declaration is not a message",
             ));
         };
-        if declaration.replace(entry).is_some() {
-            return Err(CodecError::malformed(
-                "paramesh registry repeats its feature-edge declaration",
-            ));
-        }
+        set_once(
+            &mut declaration,
+            entry,
+            "registry",
+            "feature-edge declaration",
+        )?;
     }
     let Some(entry) = declaration else {
         return Ok(Vec::new());
@@ -1746,17 +1672,15 @@ fn registry_feature_edges(
                 "paramesh feature-edge declaration has an undefined field",
             ));
         };
-        let name = std::str::from_utf8(name)
-            .map_err(|_| CodecError::malformed("paramesh feature-edge stream name is not UTF-8"))?;
-        if stream_name.replace(name).is_some() {
-            return Err(CodecError::malformed(
-                "paramesh feature-edge declaration repeats its stream name",
-            ));
-        }
+        let name = proto_str(name, "feature-edge stream name")?;
+        set_once(
+            &mut stream_name,
+            name,
+            "feature-edge declaration",
+            "stream name",
+        )?;
     }
-    let stream_name = stream_name.ok_or_else(|| {
-        CodecError::malformed("paramesh feature-edge declaration has no stream name")
-    })?;
+    let stream_name = require_field(stream_name, "feature-edge declaration", "stream name")?;
     let stream = name_table
         .iter()
         .position(|(name, _)| name == stream_name)

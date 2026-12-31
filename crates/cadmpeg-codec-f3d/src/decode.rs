@@ -984,11 +984,10 @@ pub(crate) fn refresh_parameter_unit_loss(
         }
     }
     losses.retain(|loss| loss.code != F3dLossCode::ParameterUnitUntyped.kind());
-    if !untyped.is_empty() {
-        losses.insert(
-            at,
-            F3dLossCode::ParameterUnitUntyped.note_records(&untyped, UNTYPED_UNITS),
-        );
+    if let Some(loss) =
+        F3dLossCode::ParameterUnitUntyped.note_records_if_any(&untyped, UNTYPED_UNITS)
+    {
+        losses.insert(at, loss);
     }
     Ok(())
 }

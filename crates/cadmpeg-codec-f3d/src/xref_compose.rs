@@ -253,12 +253,10 @@ pub(crate) fn project_occurrences(
             projection.occurrences.push(child);
         }
     }
-    if !current_poses.is_empty() {
-        projection.losses.push(F3dLossCode::XrefPlacementCurrentPose.note_records(
-            &current_poses.iter().map(cadmpeg_ir::ids::OccurrenceId::as_str).collect(),
-            "external occurrence(s) at the document root take their current pose from a component-path carrier; their occurrence-placement matrices stay in the native frames.",
-        ));
-    }
+    projection.losses.extend(F3dLossCode::XrefPlacementCurrentPose.note_records_if_any(
+        &current_poses.iter().map(cadmpeg_ir::ids::OccurrenceId::as_str).collect(),
+        "external occurrence(s) at the document root take their current pose from a component-path carrier; their occurrence-placement matrices stay in the native frames.",
+    ));
     projection.at_current_pose = current_poses;
     projection.losses.extend(F3dLossCode::XrefCurrentPoseNative.note_records_if_any(
             &native_poses,
@@ -1641,12 +1639,10 @@ pub(crate) mod operation_pose {
                 &assumed_versions,
                 "occurrence definition(s) take the pose of a version-two or version-three operation table; these tables are assumed to carry the pose semantics of a version-one table (DR-1253).",
             ));
-        if !applied.is_empty() {
-            losses.push(F3dLossCode::OperationPoseApplied.note_records(
-                &applied.iter().map(String::as_str).collect(),
-                &format!("occurrence definition(s) take their direct operation table's final pose in every instance; {count} instance transform(s) changed."),
-            ));
-        }
+        losses.extend(F3dLossCode::OperationPoseApplied.note_records_if_any(
+            &applied.iter().map(String::as_str).collect(),
+            &format!("occurrence definition(s) take their direct operation table's final pose in every instance; {count} instance transform(s) changed."),
+        ));
         Ok(projection)
     }
 }

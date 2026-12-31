@@ -326,27 +326,12 @@ fn parse_top_level_body<'a>(
     } else {
         let _legacy_generation = cursor.u32("top-level manifest legacy generation")?;
     }
-    let registry_count = bounded_count(
-        cursor.u32("top-level manifest registry count")?,
-        0..=MAX_REGISTRY_ENTRIES,
+    parse_capability_registry(
+        cursor,
         "top-level manifest registry count",
+        "top-level manifest registry",
+        "top-level manifest registry",
     )?;
-
-    let mut registry_names = BTreeSet::new();
-    for ordinal in 0..registry_count {
-        let field = format!("top-level manifest registry name {ordinal}");
-        let name = cursor.ascii(&field)?;
-
-        if name.is_empty() || registry_names.contains(&name) {
-            return Err(malformed(
-                "top-level manifest registry",
-                format_args!("empty or duplicate name {name:?}"),
-            ));
-        }
-        registry_names.insert(name);
-        let field = format!("top-level manifest registry value {ordinal}");
-        let _value = cursor.u32(&field)?;
-    }
 
     let start = cursor.position();
     let (bases, end) = parse_asset_tail(bytes, start)?;
@@ -679,31 +664,38 @@ fn parse_asset_header(bytes: &[u8]) -> Result<AssetManifestHeader<'_>, CodecErro
     parsed
 }
 
-fn parse_capability_registry(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
-    let capability_count = cursor.count(
-        "Fusion asset manifest capability count",
-        MAX_REGISTRY_ENTRIES,
-    )?;
+fn parse_capability_registry(
+    cursor: &mut Cursor<'_>,
+    count_field: &str,
+    registry_field: &str,
+    entry_label: &str,
+) -> Result<(), CodecError> {
+    let capability_count = cursor.count(count_field, MAX_REGISTRY_ENTRIES)?;
     let mut capability_names = BTreeSet::new();
     for ordinal in 0..capability_count {
-        let field = format!("Fusion asset manifest capability name {ordinal}");
+        let field = format!("{entry_label} name {ordinal}");
         let name = cursor.ascii(&field)?;
 
         if name.is_empty() || capability_names.contains(&name) {
             return Err(malformed(
-                "Fusion asset manifest capabilities",
+                registry_field,
                 format_args!("empty or duplicate name {name:?}"),
             ));
         }
         capability_names.insert(name);
-        let field = format!("Fusion asset manifest capability value {ordinal}");
+        let field = format!("{entry_label} value {ordinal}");
         let _value = cursor.u32(&field)?;
     }
     Ok(())
 }
 
 fn parse_current_design_asset<'a>(cursor: &mut Cursor<'a>) -> Result<Option<&'a str>, CodecError> {
-    parse_capability_registry(cursor)?;
+    parse_capability_registry(
+        cursor,
+        "Fusion asset manifest capability count",
+        "Fusion asset manifest capabilities",
+        "Fusion asset manifest capability",
+    )?;
     cursor.expect_ascii("Fusion asset manifest kind", "Neutron3DAssetType")?;
     cursor.expect_u8("Fusion asset manifest subtype mode", 0)?;
     let subtype = cursor.ascii("Fusion asset manifest subtype")?;

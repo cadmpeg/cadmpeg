@@ -442,17 +442,7 @@ impl F3dIncrementalDecoder {
             }
             return HotUnitOutcome::IncompleteTable;
         };
-        let input = AsmStepInput {
-            changes,
-            bulletin_duplicates: Vec::new(),
-            bytes: source.bytes,
-            header: Some(source.header),
-            token_table: source.carriers.table(),
-            shared: None,
-            stream: source.stream,
-            subtype_defs_mutated: false,
-            force_whole_decode: None,
-        };
+        let input = step_input(changes, source);
         let before = asm.checkpoint();
         let applied = if forced_fail {
             Err(AsmStepError::Codec(CodecError::malformed(
@@ -545,6 +535,23 @@ impl F3dIncrementalDecoder {
         self.apply_step_on_snapshot(ctx, snapshot, (changes, slots, refill), source, workers)
     }
 
+    fn step_input<'a>(
+        changes: Vec<AsmSlotChange>,
+        source: &UnitSource<'a, '_>,
+    ) -> AsmStepInput<'a> {
+        AsmStepInput {
+            changes,
+            bulletin_duplicates: Vec::new(),
+            bytes: source.bytes,
+            header: Some(source.header),
+            token_table: source.carriers.table(),
+            shared: None,
+            stream: source.stream,
+            subtype_defs_mutated: false,
+            force_whole_decode: None,
+        }
+    }
+
     /// Executes a subphase-barriered multi-step wave of `AsmStepInput`s through
     /// [`AsmIncrementalEngine::apply_wave`] on a checkpointed scratch context so
     /// per-want admission replays exact `AdditiveTraceTotals` during commit.
@@ -562,17 +569,7 @@ impl F3dIncrementalDecoder {
         };
         let inputs: Vec<WaveStepInput<'_>> = wave_changes
             .iter()
-            .map(|changes| WaveStepInput {
-                changes: changes.to_vec(),
-                bulletin_duplicates: Vec::new(),
-                bytes: source.bytes,
-                header: Some(source.header),
-                token_table: source.carriers.table(),
-                shared: None,
-                stream: source.stream,
-                subtype_defs_mutated: false,
-                force_whole_decode: None,
-            })
+            .map(|changes| step_input(changes.to_vec(), source))
             .collect();
         let wave_arena = DecodeArena::new();
         let wave_ctx = ctx.checkpoint().resume(&wave_arena);
@@ -595,17 +592,7 @@ impl F3dIncrementalDecoder {
     ) -> Result<WaveExecutionOutput, AsmStepError> {
         let inputs: Vec<WaveStepInput<'_>> = wave_changes
             .iter()
-            .map(|changes| WaveStepInput {
-                changes: changes.to_vec(),
-                bulletin_duplicates: Vec::new(),
-                bytes: source.bytes,
-                header: Some(source.header),
-                token_table: source.carriers.table(),
-                shared: None,
-                stream: source.stream,
-                subtype_defs_mutated: false,
-                force_whole_decode: None,
-            })
+            .map(|changes| step_input(changes.to_vec(), source))
             .collect();
         let wave_arena = DecodeArena::new();
         let wave_ctx = ctx_checkpoint.resume(&wave_arena);
@@ -614,12 +601,13 @@ impl F3dIncrementalDecoder {
 
     /// Commits one pre-decoded wave step output onto `F3dEngineSnapshot`:
     /// replays its exact `AdditiveTraceTotals` onto `ctx`, verifies
-    /// `check_added_links`, and advances `sketch_regions` in `O(Δ)`.
+    /// `check_added_links`, rewinds the engine when `step_checkpoint` is given
+    /// (non-pipelined commit), and advances `sketch_regions` in `O(Δ)`.
     pub(super) fn accept_wave_step_output(
         &mut self,
         ctx: &DecodeContext<'_>,
         out: &AsmStepOutput,
-        step_checkpoint: &AsmRewindCheckpoint,
+        step_checkpoint: Option<&AsmRewindCheckpoint>,
     ) -> Result<(), WaveStepAcceptError> {
         let Some(snapshot) = self.snapshot.as_mut() else {
             return Err(WaveStepAcceptError::NotInitialized);
@@ -630,38 +618,18 @@ impl F3dIncrementalDecoder {
         if let Err(error) = check_added_links(out) {
             return Err(WaveStepAcceptError::Links(error.to_string()));
         }
-        if let Some(asm) = snapshot.asm.as_mut() {
-            asm.rewind(step_checkpoint);
+        if let Some(checkpoint) = step_checkpoint {
+            if let Some(asm) = snapshot.asm.as_mut() {
+                asm.rewind(checkpoint);
+            }
         }
         if snapshot.sketch_regions.apply_step(out).is_err() {
-            self.snapshot = None;
-            return Err(WaveStepAcceptError::Links(
-                "the sketch regions of the engine's rows lost count".to_owned(),
-            ));
-        }
-        Ok(())
-    }
-
-    /// Consumer-only wave step commit used while a Producer thread concurrently
-    /// executes Wave `W+1` on the detached `AsmIncrementalEngine`.
-    pub(super) fn accept_wave_step_output_consumer(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        out: &AsmStepOutput,
-    ) -> Result<(), WaveStepAcceptError> {
-        let Some(snapshot) = self.snapshot.as_mut() else {
-            return Err(WaveStepAcceptError::NotInitialized);
-        };
-        if !out.trace_totals().apply_to(ctx) {
-            return Err(WaveStepAcceptError::ResourceLimit);
-        }
-        if let Err(error) = check_added_links(out) {
-            return Err(WaveStepAcceptError::Links(error.to_string()));
-        }
-        if snapshot.sketch_regions.apply_step(out).is_err() {
-            return Err(WaveStepAcceptError::SketchLost(
-                "the sketch regions of the engine's rows lost count".to_owned(),
-            ));
+            let msg = "the sketch regions of the engine's rows lost count".to_owned();
+            if step_checkpoint.is_some() {
+                self.snapshot = None;
+                return Err(WaveStepAcceptError::Links(msg));
+            }
+            return Err(WaveStepAcceptError::SketchLost(msg));
         }
         Ok(())
     }

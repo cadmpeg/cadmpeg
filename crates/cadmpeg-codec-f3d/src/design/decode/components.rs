@@ -189,12 +189,10 @@ pub(crate) fn decode_component_occurrences(
             })
             .map(|frame| record_name(&scope, frame.entity_id))
             .collect::<Vec<_>>();
-        if !unread.is_empty() {
-            losses.push(crate::loss::F3dLossCode::LocalOccurrenceEnvelopeNative.note_records(
-                &unread.iter().map(String::as_str).collect(),
-                "registered local occurrence envelope(s) retain their native records because their complete field grammar is unresolved.",
-            ));
-        }
+        losses.extend(crate::loss::F3dLossCode::LocalOccurrenceEnvelopeNative.note_records_if_any(
+            &unread.iter().map(String::as_str).collect(),
+            "registered local occurrence envelope(s) retain their native records because their complete field grammar is unresolved.",
+        ));
         losses.extend(unadmitted_paths_loss(unadmitted_paths.len(), &scope));
         losses.extend(admitted.losses);
         given_up.extend(admitted.given_up);
@@ -3249,7 +3247,25 @@ mod tests {
 
     #[test]
     fn bind_roots_and_cluster_owner_report_ambiguity() {
+        let mut bytes = Vec::new();
+        let push_root = |bytes: &mut Vec<u8>, record: u32, target: u64| {
+            let start = bytes.len();
+            indexed_header(bytes, *b"311", record);
+            bytes.extend_from_slice(&0_u32.to_le_bytes());
+            push_ascii(bytes, "rootInstance");
+            bytes.push(1);
+            bytes.extend_from_slice(&1_u32.to_le_bytes());
+            bytes.push(1);
+            bytes.extend_from_slice(&target.to_le_bytes());
+            (start, bytes.len())
+        };
+        let first = push_root(&mut bytes, 20, 10);
+        let second = push_root(&mut bytes, 21, 30);
+
         let mut stream = super::StreamComponents::default();
+        stream.bind_roots(&bytes, [first, second]);
+        assert_eq!(stream.root_component, None);
+        assert_eq!(stream.ambiguous_root_components, [10, 30]);
         stream.roots.insert(
             1,
             super::ComponentDefinition {
@@ -3276,7 +3292,6 @@ mod tests {
             stream.cluster_owner(60).and_then(|d| d.name.as_deref()),
             Some("A")
         );
-        stream.ambiguous_root_components = vec![1, 2];
         let streams = std::collections::BTreeMap::from([("s".to_owned(), stream)]);
         assert_eq!(
             super::ambiguous_cluster_roots_loss(&streams)

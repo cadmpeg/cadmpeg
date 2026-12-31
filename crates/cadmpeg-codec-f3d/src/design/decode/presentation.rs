@@ -103,10 +103,7 @@ fn registered_frames<'a>(
         .iter()
         .map(|record| record.entity_id)
         .collect::<std::collections::HashSet<_>>();
-    meta.types
-        .iter()
-        .filter(move |row| row.is_type(type_guid))
-        .flat_map(|row| row.entities.values().copied())
+    meta.entities_for_guid(type_guid)
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .filter_map(move |entity| match frames.get(&entity) {
@@ -384,8 +381,9 @@ fn scene_node_guid(bytes: &[u8], start: usize, end: usize) -> Result<Option<Stri
 }
 
 /// Index browser-node GUIDs (lowercased) to body entity suffixes from
-/// [`browser_nodes`]. Unreadable registered records are reported through
-/// `losses`, and GUIDs mapping to conflicting entity suffixes are dropped with
+/// [`browser_nodes`]. Unreadable-record notes are discarded here so the
+/// stream's visibility reader reports them once; GUIDs mapping to conflicting
+/// entity suffixes are dropped with
 /// [`crate::loss::F3dLossCode::BodyVisibilityAmbiguous`].
 pub(crate) fn browser_node_entities(
     bytes: &[u8],
@@ -393,7 +391,7 @@ pub(crate) fn browser_node_entities(
     primary_frames: &[DesignPrimaryFrame<'_>],
     losses: &mut Vec<LossNote>,
 ) -> Result<cadmpeg_f3d_native::history_records::fast_map::FastMap<String, u64>, CodecError> {
-    let nodes = browser_nodes(bytes, meta, primary_frames, losses)?;
+    let nodes = browser_nodes(bytes, meta, primary_frames, &mut Vec::new())?;
     let mut entities = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
     let mut ambiguous = crate::loss::named_records::NamedRecords::default();
     let mut dropped = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
