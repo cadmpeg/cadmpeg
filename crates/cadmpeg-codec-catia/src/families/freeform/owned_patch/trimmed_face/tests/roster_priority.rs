@@ -2,6 +2,7 @@
 
 use super::super::*;
 use super::by_address;
+use crate::families::consolidated::allocation::AllocationJournal;
 use crate::wire::bytes::AllocationReferenceEncoding;
 use crate::wire::records::consolidated_records;
 
@@ -15,10 +16,17 @@ fn wide_roster_does_not_override_a_companion_station_or_expand_the_trim() {
     bytes[3] = 5;
     let roster = consolidated_records(&bytes).len();
     bytes.extend([0xb2, 3, 0x05, 2, 5, 0x81, 3]);
+    // The incidence follows the roster, one address after it.
+    let distance = {
+        let records = consolidated_records(&bytes);
+        let journal = AllocationJournal::new(&records);
+        let address = |index| journal.address(index).expect("an addressed fixture record");
+        address(roster) + 1 - address(3)
+    };
     let mut incidence = vec![
         0x82,
         3,
-        u8::try_from(4 * (roster + 1 - 3) + 1).expect("compact fixture reference"),
+        u8::try_from(4 * distance + 1).expect("compact fixture reference"),
         0x80,
     ];
     incidence.extend(0.5_f64.to_le_bytes());

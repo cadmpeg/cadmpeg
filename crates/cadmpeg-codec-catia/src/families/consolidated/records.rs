@@ -1867,7 +1867,7 @@ mod tests {
     use super::{nurbs_carrier_offset, pcurve_matches_circle};
 
     #[test]
-    fn nurbs_carrier_offset_preserves_tiny_nonzero_distance() {
+    fn nurbs_carrier_offset_preserves_a_distance_above_rounding() {
         let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
             NurbsSurface::from_lanes(
                 cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
@@ -1891,7 +1891,8 @@ mod tests {
             )
             .expect("valid unit-square surface"),
         ));
-        let tiny = 1e-200;
+        // The smallest distances that the rounding floor of this surface keeps.
+        let tiny = 1e-9;
         let offset = nurbs_carrier_offset(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &surface,

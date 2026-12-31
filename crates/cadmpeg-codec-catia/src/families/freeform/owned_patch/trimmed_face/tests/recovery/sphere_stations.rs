@@ -193,6 +193,8 @@ fn sphere_circle_trim_rejects_offset_v0_and_out_of_range_u_bounds() {
         append_b2_frame(&mut bytes, 0x5d, &[1]);
         append_b2_frame(&mut bytes, 0x5e, &[5, 9, 5, 1, 1, 1]);
         append_b2_frame(&mut bytes, 0x1d, &payload);
+        // The face that names the vertex and the curve.
+        append_b2_frame(&mut bytes, 0x5f, &[1]);
         let records = consolidated_records(&bytes);
         let source = Source {
             referenced_tensors: std::cell::RefCell::default(),
