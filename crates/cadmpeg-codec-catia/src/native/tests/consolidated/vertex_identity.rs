@@ -131,8 +131,8 @@ fn native_namespace_merges_shared_consolidated_vertex_identity() {
     assert_eq!(
         shared.incident_edge_nodes,
         [
-            "catia:consolidated:edge-node#0",
-            "catia:consolidated:edge-node#1"
+            "catia:consolidated:edge-node#0000000395",
+            "catia:consolidated:edge-node#0000000803"
         ]
     );
     assert_eq!(

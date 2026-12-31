@@ -253,10 +253,10 @@ fn native_namespace_retains_two_support_chamfers() {
     assert_eq!(
         face.parameter_points,
         [
-            "catia:consolidated:parameter-point#0",
-            "catia:consolidated:parameter-point#1",
-            "catia:consolidated:parameter-point#2",
-            "catia:consolidated:parameter-point#3",
+            "catia:consolidated:parameter-point#0000000226",
+            "catia:consolidated:parameter-point#0000000257",
+            "catia:consolidated:parameter-point#0000000288",
+            "catia:consolidated:parameter-point#0000000319",
         ]
     );
 
@@ -316,7 +316,7 @@ fn native_namespace_retains_resolved_consolidated_revolution_carriers() {
     assert_eq!(revolution.profile_range.endpoints(), [-4.0, 9.0]);
     assert_eq!(
         revolution.profile_circle.as_deref(),
-        Some("catia:consolidated:circle#0")
+        Some("catia:consolidated:circle#0000000000")
     );
 
     crate::test_support::assert_native_round_trip(&native);
@@ -782,12 +782,16 @@ fn native_namespace_retains_consolidated_historical_edge_runs() {
     let run = &native.consolidated_edge_runs[0];
     assert_eq!(
         run.pcurves,
-        ["catia:consolidated:pcurve#0", "catia:consolidated:pcurve#1"]
+        [
+            "catia:consolidated:pcurve#0000000000",
+            "catia:consolidated:pcurve#0000000147"
+        ]
     );
-    assert_eq!(run.node, "catia:consolidated:edge-node#0");
     let [node] = native.consolidated_edge_nodes.as_slice() else {
         panic!("one consolidated edge node");
     };
+    let node_id = crate::native::consolidated_id("edge-node", node.byte_offset);
+    assert_eq!(run.node, node_id);
     assert_eq!(node.vertex_refs, [139, 142]);
     assert_eq!(
         native.vertex_identity_ids(node),
@@ -806,7 +810,7 @@ fn native_namespace_retains_consolidated_historical_edge_runs() {
     assert_eq!(native.consolidated_vertex_identities[0].identity, 139);
     assert_eq!(
         native.consolidated_vertex_identities[0].incident_edge_nodes,
-        ["catia:consolidated:edge-node#0"]
+        [node_id]
     );
 
     let file = standard_catpart_with_outer_body(bytes.clone());

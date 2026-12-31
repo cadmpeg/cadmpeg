@@ -136,6 +136,9 @@ fn an_unchanged_color_follows_the_class_the_mark_and_the_attribute_set() {
     };
     assert!(line(0).plain("VPLine", &[0x19, 0, 0, 0, 1, 1]));
     assert!(line(0).plain("VPLine", &[0x19, 0, 0, 0, 1, 2]));
+    // A curve stores the symbol of a new element beside its own attributes.
+    assert!(line(0).plain("VPLine", &[0x1d, 0, 0, 0, 8, 1, 2]));
+    assert!(!line(0).plain("VPLine", &[0x1d, 0, 0, 0, 6, 1, 2]));
     assert!(!line(0).plain("VPLine", &[0x19, 0xff, 0xff, 0xff, 1, 1]));
     assert!(!line(2).plain("VPLine", &[0x19, 0, 0, 0, 1, 1]));
     assert!(Subject {

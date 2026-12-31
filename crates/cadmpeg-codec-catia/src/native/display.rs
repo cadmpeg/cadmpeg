@@ -207,7 +207,7 @@ impl<'n> Subject<'n> {
         };
         let symbols: &[u8] = match self.class {
             FIT_POINT_CLASS => &[8, 6],
-            "2DPoint" => &[8],
+            class if is_drawn_class(class) => &[8],
             _ => &[],
         };
         let plain_line = line == [None; 2]

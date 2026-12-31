@@ -167,7 +167,7 @@ pub(super) fn transfer_closed_face_topology(
         for (index, curve) in ir.geometry.curves.iter().enumerate() {
             curves.entry(curve.id.as_str().to_owned()).or_insert(index);
         }
-        // Constructions whose curve cannot be turned onto its coedge.
+        // Stored curves that have no orientation on their coedge.
         let mut withdrawn = Vec::new();
         let mut unreversed = 0_usize;
         let mut constructions = HashMap::new();
@@ -392,7 +392,12 @@ pub(super) fn transfer_closed_face_topology(
                         .map(|pcurve| pcurve.parameter_range)
                 })?;
                 let curve = &mut ir.geometry.curves[curve_index];
-                if construction.is_none() {
+                let stated = !matches!(
+                    curve.geometry,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
+                );
+                if construction.is_none() && stated {
+                    unreversed = unreversed.checked_add(1)?;
                     curve.geometry =
                         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
                 }

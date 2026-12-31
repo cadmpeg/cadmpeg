@@ -3591,7 +3591,7 @@ A record can store the look that a user did not change. That look is no loss whe
 | sketch line with the axis mark | line type, thickness | 4, 1 |
 | `GSMAxisExplicit` | line type, thickness | 4, 2 |
 | `MechanicalTool`, `HybridBody` | line type, thickness of `VPEdge` | 1, 2 |
-| sketch point | symbol | 8 |
+| sketch curve or point | symbol | 8 |
 | `2DCstPoint` | symbol | 8 or 6 |
 | each record | bit `20` outside `VPAsm` | 0 |
 

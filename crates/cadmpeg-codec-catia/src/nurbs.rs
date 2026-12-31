@@ -825,7 +825,7 @@ impl LaneRefusals {
             crate::loss::CatiaLossCode::GeometryEdgeCurveNotTransferred,
             cadmpeg_core::decode::u64_from_index(count),
             format!(
-                "{count} stored edge curve(s) cannot be turned onto their coedges; each is \
+                "{count} stored edge curve(s) have no orientation on their coedges; each is \
                  transferred as an unknown curve without its procedural construction."
             ),
         );

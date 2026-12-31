@@ -5825,10 +5825,14 @@ impl CatiaNative {
         ),
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Result<Self, cadmpeg_core::CodecError> {
-        let consolidated_records = crate::wire::records::consolidated_records_in_sources(
+        let mut consolidated_records = crate::wire::records::consolidated_records_in_sources(
             bytes,
             sources.iter().map(|source| source.iter()),
         )?;
+        // Two sources can name the same stored bytes. A native record is named
+        // by its bytes, so the file holds it once.
+        let mut starts = HashSet::new();
+        consolidated_records.retain(|record| starts.insert(record.byte_offset()));
         let mut native = Self::decode_with_records(
             ctx,
             bytes,

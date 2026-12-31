@@ -1175,10 +1175,6 @@ where
             None => scan_source_records(&source, source_index, &mut records),
         }
     }
-    // Two sources can name the same stored bytes. One record of the file is one
-    // record.
-    let mut starts = std::collections::HashSet::new();
-    records.retain(|record| starts.insert(record.byte_offset()));
     Ok(records)
 }
 

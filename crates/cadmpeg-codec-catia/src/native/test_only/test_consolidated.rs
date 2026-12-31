@@ -329,7 +329,7 @@ mod tests {
     #[test]
     fn validate_consolidated_tori_accepts_left_handed_frame() {
         let torus = CatiaConsolidatedTorus {
-            id: "catia:consolidated:torus#0".to_owned(),
+            id: crate::native::consolidated_id("torus", 0),
             byte_offset: 0,
             center: FinitePoint3::from_coordinates(
                 FiniteReal::ZERO,
