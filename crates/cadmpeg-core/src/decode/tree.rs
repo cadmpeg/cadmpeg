@@ -136,7 +136,7 @@ impl DecodeContext<'_> {
         plan: &XmlPlan,
         operation: &'static str,
     ) -> Result<XmlDocument<'input>, CodecError> {
-        match self.parse_charged_xml(text, &plan, operation)? {
+        match self.parse_charged_xml(text, plan, operation)? {
             Ok(tree) => {
                 self.note_xml(plan.unread, operation);
                 Ok(XmlDocument::original(tree))
