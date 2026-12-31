@@ -31,6 +31,7 @@ use crate::resolved_features::terminations::CombineSelection;
 
 mod body_identifiers;
 mod body_moves;
+mod boundary;
 mod class_operations;
 mod composite_curves;
 mod deformations;

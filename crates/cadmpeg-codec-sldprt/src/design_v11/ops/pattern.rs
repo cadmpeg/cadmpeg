@@ -1019,9 +1019,8 @@ fn filled(mut reader: Reader<'_>, fill: &WalkedFill) -> FeatureOperation {
         reader.unread("the direction of a fill pattern");
     }
     keep("direction", direction);
-    let boundary = fill.boundary.iter();
-    let boundary = boundary.map(|bound| reader.entity(bound.as_ref()?));
-    let boundary = picks::named(boundary).filter(|_| !fill.boundary.is_empty());
+    let bounds = fill.boundary.iter().map(Option::as_ref);
+    let boundary = reader.joined(bounds).filter(|_| !fill.boundary.is_empty());
     if boundary.is_none() {
         reader.unread("the boundary of a fill pattern");
     }

@@ -149,6 +149,9 @@ pub struct ProjectedBrep {
     pub approximations: Vec<ApproximationEvent>,
     /// The curves of [`Self::curves`] that copy an intersection chart.
     pub bounded_charts: std::collections::BTreeMap<CurveId, BoundedChart>,
+    /// The curves of [`Self::pcurves`] whose stored geometry the completion
+    /// replaced with one it computed.
+    pub restated_pcurves: std::collections::BTreeSet<cadmpeg_ir::ids::PcurveId>,
 }
 
 pub(crate) fn mint<T: From<Identity>>(
