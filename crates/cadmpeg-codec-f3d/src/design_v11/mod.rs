@@ -86,6 +86,7 @@ mod thread;
 mod timeline;
 mod treatment;
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -144,7 +145,7 @@ pub(crate) struct Sources<'a> {
 
 pub(crate) struct Walk<'a> {
     pub(crate) histories: states::HistorySource<'a>,
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) history_owners: &'a HashMap<String, crate::design::components::HistoryPairOwner>,
     pub(crate) fidelity: &'a SourceFidelity,
 }
@@ -156,7 +157,7 @@ pub(crate) struct Reads<'a> {
     pub(crate) walk: Option<&'a Walk<'a>>,
     /// The history that each scope of an archive binds, in its root document
     /// and in its members.
-    pub(crate) member_scope_histories: Option<&'a HashMap<String, String>>,
+    pub(crate) member_scope_histories: Option<&'a ScopeHistories>,
     pub(crate) removed_occurrences:
         Option<&'a crate::design::decode::removed_occurrences::RemovalTargets>,
     pub(crate) history_facts: records::HistoryFacts,
@@ -195,7 +196,7 @@ pub(crate) struct Projected {
 
 pub(crate) use extrude::absent_limit::{take as take_absent_limits, AbsentLimit};
 pub(crate) use output_states::StatedOutputs;
-pub(crate) use stored::consumed::{rewrite_omitted_operands, Restated};
+pub(crate) use stored::consumed::{omitted_operands_loss, rewrite_omitted_operands, Restated};
 
 pub(crate) struct RestateState<'a> {
     pub(crate) absent_limits: &'a mut BTreeMap<FeatureId, AbsentLimit>,
@@ -320,7 +321,7 @@ pub(crate) fn project(
         .into_iter()
         .chain(member_scope_histories)
     {
-        linked_items::release_parts(&mut ordinals, scope_records, histories);
+        linked_items::release_parts(&mut ordinals, scope_records, |scope| histories.of(scope));
     }
     let linked_features = features::linked_features(scope_records, &ordinals);
     let mut stored = features::read(
@@ -449,9 +450,8 @@ pub(crate) fn project(
     }
     let history_of = |id: &str| {
         member_scope_histories
-            .and_then(|histories| histories.get(id))
-            .or_else(|| walk.and_then(|walk| walk.scope_histories.get(id)))
-            .map(String::as_str)
+            .and_then(|histories| histories.of(id))
+            .or_else(|| walk.and_then(|walk| walk.scope_histories.of(id)))
     };
     let tails_index = StateTailsIndex::new(records);
     losses.extend(tails_index.assumed_results(ctx, history_of));
@@ -1058,7 +1058,7 @@ pub(crate) fn project(
     match (root, walk) {
         (Some(root), walk) if !ctx.wants(Product::StoredStates) => {
             states_omitted = records.stored_histories;
-            let empty_histories = HashMap::new();
+            let empty_histories = ScopeHistories::default();
             let empty_consumed = BTreeMap::new();
             let empty_working = BTreeSet::new();
             let mut cleared = state_picks::resolve(

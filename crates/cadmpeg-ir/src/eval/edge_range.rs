@@ -598,14 +598,11 @@ pub fn conic_frame_projection(
     geometry: &SolvedCurveGeometry,
     point: Point3,
 ) -> Option<(f64, Option<f64>)> {
-    let mut transforms = Vec::new();
-    let mut current = geometry;
+    let (current, transforms) = geometry.unplaced_with_placements();
     let mut local = point;
-    while let SolvedCurveGeometry::Transformed(placed) = current {
-        let inverse = placed.transform().try_inverse_affine().ok()?;
+    for transform in &transforms {
+        let inverse = transform.try_inverse_affine().ok()?;
         local = inverse.apply_point(local)?.get();
-        transforms.push(*placed.transform());
-        current = placed.basis();
     }
     let (center, frame, circle_radius) = match current {
         SolvedCurveGeometry::Circle(circle) => (

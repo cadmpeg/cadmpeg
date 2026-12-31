@@ -8,7 +8,7 @@ use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 
-use super::record_finding;
+use super::{record_finding, record_missing};
 
 pub(super) fn check_point_clouds(ir: &CadIr, findings: &mut Vec<Finding>) {
     let model = &ir.model;
@@ -24,11 +24,11 @@ pub(super) fn check_point_clouds(ir: &CadIr, findings: &mut Vec<Finding>) {
         let id = Some(cloud.id.as_str());
         let definition = &cloud.definition;
         match definitions.get(definition.as_str()) {
-            None => record_finding(
+            None => record_missing(
                 findings,
                 Check::ReferentialIntegrity,
-                Severity::Error,
-                id,
+                cloud.id.as_str(),
+                definition.as_str(),
                 cadmpeg_ir::rule!(
                     "point_clouds.references-missing-product-definition",
                     "references missing product definition `{definition}`"

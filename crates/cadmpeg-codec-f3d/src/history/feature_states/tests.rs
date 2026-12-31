@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{last_state_in, last_states, FeatureStates, LeftState};
+use crate::design::scope_histories::HistoryDraft;
 use crate::test_support::history::{delta_state, history};
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -41,7 +42,7 @@ fn a_feature_leaves_a_state_of_its_bound_history_or_of_the_one_holder() {
         .zip(&scopes)
         .map(|(position, scope)| ((STREAM, scope.record_index), position))
         .collect::<HashMap<_, _>>();
-    let bindings = HashMap::from([
+    let bindings = crate::test_support::history::drafted_histories([
         (scopes[0].id.clone(), "second".to_owned()),
         (scopes[3].id.clone(), "first".to_owned()),
     ]);
@@ -74,7 +75,7 @@ fn a_scope_without_a_position_follows_no_feature() {
     let histories = [states("first", &[4])];
     let scopes = [scope(100, Some(4)), scope(101, None)];
     let positions = HashMap::from([((STREAM, 100), 1)]);
-    let bindings = HashMap::new();
+    let bindings = HistoryDraft::default();
     let features = FeatureStates::new(&scopes, &positions, &histories, &bindings);
     assert!(features.before(&scopes[1]).is_empty());
 }

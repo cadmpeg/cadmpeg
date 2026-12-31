@@ -944,14 +944,18 @@ fn parse_handle_map(
             return Err("work bound exceeded");
         }
         let sec_start = pos;
-        let len_end = pos.checked_add(2).ok_or("handle page offset overflow")?;
-        let len_bytes = sec.get(pos..len_end).ok_or("truncated handle page size")?;
+        let len_bytes = cadmpeg_core::bytes::take_at_checked(sec, &mut pos, 2).map_err(
+            |error| match error {
+                cadmpeg_core::bytes::RangeError::Truncated => "truncated handle page size",
+                cadmpeg_core::bytes::RangeError::Overflow
+                | cadmpeg_core::bytes::RangeError::AddressSpace => "handle page offset overflow",
+            },
+        )?;
         let page_size = usize::from(
             View::over_retained(len_bytes)
                 .u16_be()
                 .ok_or("truncated handle page size")?,
         );
-        pos = len_end;
         if page_size <= 2 {
             break;
         }

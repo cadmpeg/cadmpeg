@@ -69,7 +69,7 @@ fn ctc_03_sketches_lie_on_their_coordinate_systems() {
             &result.report().losses,
             &NxLossCode::SketchConstraintsUnread.kind()
         ),
-        ["The decoder does not read every constraint or dimension of the 21 NX sketch(es)."]
+        ["The decoder does not read every constraint or dimension of the 6 NX sketch(es)."]
     );
     assert!(!design.sketch_constraints.is_empty());
 }

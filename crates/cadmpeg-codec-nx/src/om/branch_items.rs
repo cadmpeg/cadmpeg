@@ -148,7 +148,11 @@ impl<T> TryFrom<Vec<T>> for BranchItems<T> {
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for BranchItems<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(Vec::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_validated::<_, Vec<T>, _>(
+            deserializer,
+            |items| Self::new(items).ok(),
+            "branch items must contain 1 through 254 entries",
+        )
     }
 }
 

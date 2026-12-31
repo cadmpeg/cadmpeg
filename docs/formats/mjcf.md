@@ -6,11 +6,23 @@
 
 MJCF is the XML model format of the MuJoCo simulator, documented in its [XML reference](https://mujoco.readthedocs.io/en/stable/XMLreference.html). A model is a tree of bodies with joints, masses, and collision geometry. It states no exact geometry and no design history.
 
-cadmpeg writes MJCF (§3) and reads the identity of a model (§2). The records that the source does not state come from [`simulation.md`](../simulation.md), with or without `--simulation`.
+cadmpeg writes MJCF (§3) and reads single-file MJCF models into neutral CADIR (§2). The records that the source does not state come from [`simulation.md`](../simulation.md), with or without `--simulation`.
 
 ## 2. Reading
 
-The root element of a model is `mujoco`, in no namespace. MJCF states no version. The decode records the attribute `model` of the root and counts the elements `body`, `joint`, `geom`, `mesh`, and `actuator`. It reports `mjcf/model.decode-pending`: it reads no body, joint, or geometry. It does not follow an `include` or read a mesh file.
+The root element of a model is `mujoco`, in no namespace. MJCF states no version. The decode records the attribute `model` of the root and counts the elements `body`, `joint`, `geom`, `mesh`, and `actuator` in `source.attributes`.
+
+The reader converts MJCF metres to canonical CADIR millimetres (lengths × 10³, moments of inertia × 10⁶), preserving kilograms, seconds, and radians, and lowers:
+
+- **`<compiler>` & `<option>`:** `angle` (`degree` default, or `radian`), `eulerseq` (default `xyz`, lowercase intrinsic / uppercase extrinsic), `coordinate` (`local` or `global`), `autolimits` (default `true`), and `gravity` (into `PhysicsScene`).
+- **`<default>` inheritance:** nested `<default class="...">` hierarchies for `geom`, `joint`, `material`, `equality`, and actuators (`general`, `position`, `velocity`, `motor`), with `childclass` propagation down `<body>` subtrees.
+- **`<asset>`:** `<material>` into `Appearance` records (`rgba`, `specular`, `shininess`, `reflectance`) and inline `<mesh vertex="..." face="..." scale="..."/>` into `Tessellation` meshes. External `<mesh file="..."/>` references emit `mjcf/mesh.external-not-read`.
+- **`<worldbody>`:** nested `<body>` trees (bounded by explicit depth and element caps) into `ProductDefinition` + `Occurrence` placements (world coordinates in mm) resolving `pos`, `quat`, `euler`, `axisangle`, `xyaxes`, and `zaxis`. `<inertial>` (`pos`, orientation, `mass`, `diaginertia`, or `fullinertia` via symmetric eigendecomposition) lowers into `MassProperties`. Static direct children of `<worldbody>` are grounded; moving bodies carry `RigidBody` records and root chains carry `Articulation` records.
+- **`<geom>`:** `box`, `sphere`, `capsule` (exact `ColliderShape` primitives, including `fromto`), `cylinder`, `ellipsoid`, `plane` (lowered to triangle meshes + colliders), and inline `mesh` (transformed to body frame in mm + convex-hull collider). `contype`/`conaffinity` zero disables the collider; `group="3"` marks hidden geometry; `friction` creates a `PhysicalMaterial`; `material`/`rgba` create `AppearanceBinding` records. Unsupported geom types (such as `hfield` or `sdf`) emit `mjcf/geom.unsupported`.
+- **`<joint>` & `<freejoint>`:** `hinge`, `slide`, and `ball` joints lower into design `Joint` features (`JointMotion::Revolute`, `Slider`, `Ball`) with `pos`, `axis`, `ref`, and `range` (respecting `autolimits` and `limited`). Passive parameters (`damping`, `stiffness`, `armature`, `frictionloss`, `springref`) are retained in `native_options`. Nested bodies with no joint carry a `JointMotion::Rigid` joint. `<freejoint>` bodies remain ungrounded.
+- **`<equality>` & `<actuator>`:** linear `<equality><joint joint1="..." joint2="..." polycoef="..."/></equality>` lowers into `JointKind::Coupling` (`Coupling::Linear`), accounting for `ref` and unit conversions. `<general>`, `<position>`, `<velocity>`, and `<motor>` actuators (with `<keyframe><key name="initial" ctrl="..."/></keyframe>` targets) lower into `JointDrive` records.
+
+External `<include file="..."/>` emits `mjcf/include.not-followed`. Unsupported `<equality>` forms (non-linear `polycoef`, `weld`, `connect`, `distance`, `tendon`) emit `mjcf/equality.unsupported`. `<tendon>`, `<sensor>`, and non-`exclude` `<contact>` elements emit `mjcf/element.unsupported`. Invalid numeric, orientation, or reference attributes emit `mjcf/attribute.invalid`. `mjcf/model.decode-pending` is no longer emitted when a model is decoded.
 
 ## 3. Writing
 
