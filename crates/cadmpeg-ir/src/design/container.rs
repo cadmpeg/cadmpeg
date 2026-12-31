@@ -267,24 +267,17 @@ impl Folder {
     /// Moves the run for the member removed at index `at` of the container,
     /// and reports whether it still holds a member.
     pub(crate) fn remove_member(&mut self, at: u32) -> bool {
-        if self.first > at {
-            if let Some(prev) = self.first.checked_sub(1_u32) {
-                self.first = prev;
+        match self.remap(|index| match index.cmp(&at) {
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => index.checked_sub(1_u32),
+            std::cmp::Ordering::Less => Some(index),
+        }) {
+            Remapped::Run(next) => {
+                self.first = next.first;
+                self.last = next.last;
+                true
             }
-            if let Some(prev) = self.last.checked_sub(1_u32) {
-                self.last = prev;
-            }
-            true
-        } else if self.last >= at {
-            if self.first == self.last {
-                return false;
-            }
-            if let Some(prev) = self.last.checked_sub(1_u32) {
-                self.last = prev;
-            }
-            true
-        } else {
-            true
+            Remapped::Empty | Remapped::Split => false,
         }
     }
 

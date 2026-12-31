@@ -518,10 +518,7 @@ pub fn relist<I: Ord + Clone>(
     if owned.is_empty() {
         return;
     }
-    let mut places = BTreeMap::new();
-    for (at, definition) in definitions.iter().enumerate() {
-        places.entry(&definition.id).or_insert(at);
-    }
+    let places = crate::identity_hash::first_by(definitions, |d| &d.id, |at, _| at);
     let places: Vec<(&I, usize)> = owned
         .iter()
         .filter_map(|(id, owner)| Some((*id, *places.get(owner)?)))

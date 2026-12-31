@@ -5446,11 +5446,11 @@ entries do not by themselves define the drafted-face selection.
 
 `Cross Section` and its German operation-family name `Querschnitt` are
 non-modeling cross-section definitions. A current-state `Body` or `Körper`
-record with no recipe, root feature-definition class, or feature reference name
-is a solid-body model-tree node. A `Surface` record under the same conditions
-is a surface-body model-tree node. A recipe, root class, or reference name
-takes precedence and identifies the corresponding modeling operation. `Mirror`
-identifies a reflection operation.
+record with no recipe, root feature-definition class, or operation-selecting
+reference name is a solid-body model-tree node. A `Surface` record under the
+same conditions is a surface-body model-tree node. A recipe, root class, or
+operation-selecting reference name takes precedence and identifies the
+corresponding modeling operation. `Mirror` identifies a reflection operation.
 
 `MdlStatus.mod_track_data.rec_arr` stores a modification audit trail. A named
 `mtrack_record_ptr` prototype includes the action, item identity, attributes,
@@ -5483,12 +5483,39 @@ current-model records and exact identity joins. Missing evidence leaves the
 operation unresolved.
 
 `MdlRefInfo` feature-reference entries encode
-`f7 0x71 <own-ref-id> <reference-type> <feature-id> <name> 00 <own-ref-id> <own-ref-id>`.
-The three identifiers before the name and the two closing identifiers are
-compact integers. The repeated closing identifiers delimit the name entry and
-must equal its opening `own-ref-id`. The feature identifier joins the stored
-name to the corresponding independently identified model feature. Multiple names for one feature define a
-display name only when their bytes agree.
+`<own-ref-id> <reference-type> <feature-id> <name> 00 <own-ref-id> <new-id> <attributes>`.
+The identifiers, the type, and the attributes are compact integers; an
+identifier can have the packed form `c0..df XX YY`. `new-id` equals
+`own-ref-id`. The two closing identifiers delimit the entry and must equal its
+opening `own-ref-id`. An entry with feature identifier zero and an empty name
+refers to no feature. Its three `own-ref-id` lanes can have the form
+`f5 <high> <low>`.
+
+The entries are the elements of a reference list. A positional list opens with
+`<feature> f6`, an optional `f7` class reference, and
+`f8 <count> f7 <array-class> fb e3 f7 <array-class + 1>`; the first entry
+follows this class reference and the later entries have none. A labelled list
+opens with `e0 00 ref_info_arr 00 f8 <count> f7 <array-class> fb e3`. Its first
+entry stores its fields under the labels `id`, `type`, `feat_id`, `feat_name`,
+`own_ref_id`, `new_id`, `attributes`, and `srch_keys`; its later entries are
+positional. The class numbers differ between files. After its attributes an
+entry stores its search keys, either as `f8 <count>` and that number of
+identifiers or as identifiers alone, then an optional `f1 f7 <array-class>`.
+`e3` separates two entries. A list ends at its stored count. A list that breaks
+off before its count keeps the entries that closed and reports
+`reference.list-incomplete`. An entry that follows a class reference
+`f7 <class>` outside a list is also a name entry.
+
+The feature identifier joins the stored name to the step of the model feature
+with that identifier. An operation name from the current-state record takes
+precedence over the reference name. Multiple names for one feature define a
+display name only when their bytes agree. A step that has no name because its
+reference names disagree reports `feature.reference-names-differ`.
+
+A user can edit a display name, and its language follows the user interface.
+A reference name therefore labels a step and selects no operation. Only the
+name of an entry after the class reference `f7 71` supplies an operation
+family, a sheet-extrusion form, or the model identity of a feature row.
 
 The current-state record's root schema class selects the operation definition.
 Feature rows supply a schema class only when the current-state record does not
@@ -5998,7 +6025,7 @@ model-feature identifiers. Without either structural join, a `MdlStatus` or
 `DEPDB_DATA` operation state establishes ownership only when its root class or
 defined operation family agrees with the row's root class, or when the row
 class is outside the defined operation-class set. An `MdlRefInfo`
-feature-name entry establishes
+feature-name entry after the class reference `f7 71` establishes
 ownership for a section row, or for a datum-plane row when the stored name is
 `Datum Plane id <feature-id>`, `Bezugsebene ID <feature-id>`, or
 `DTM<decimal-ordinal>`. The exact `PRT_CSYS_DEF` name establishes ownership of
@@ -9005,12 +9032,9 @@ entry with state `00` relates its new surface to a surface of another feature.
 A missing or ambiguous relation leaves the face unread. The operation is
 native `creo:designated_area`. Its options retain the face and new surface ids.
 
-A positional `MdlRefInfo` list starts with `<feature> f6`, an optional `f7`
-class reference, and `f8 <count> f7 <array-class> fb e3 f7 <array-class + 1>`.
-Only a complete counted list supplies operands. Each name entry stores
-`<entity> <reference-type> <source-feature> <name> 00`
-and repeats the entity id twice before its attribute. Identity lanes accept
-packed three-byte integers. Type `180`, attribute `00`, names a sketch loop;
+The entries of the positional `MdlRefInfo` lists of the feature supply the
+operands. Only a list that holds its stored count supplies them.
+Type `180`, attribute `00`, names a sketch loop;
 type `62`, attribute `08`, names a curve of the loops. Distinct entries from
 one sketch state `creo:sketch_loop_feature`, `creo:sketch_loop_ids` and
 `creo:sketch_loop_curve_ids` in stored order. An unlisted sketch feature is

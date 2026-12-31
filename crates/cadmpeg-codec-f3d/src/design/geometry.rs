@@ -5,7 +5,6 @@
 
 use crate::design::sketches::{neutral_curve, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
-use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use crate::design::trimmed_regions::TrimmedRegions;
@@ -5600,10 +5599,13 @@ pub(super) fn sketch_geometry_parameter_range(
             end: end_angle,
             ..
         }) => Some([start_angle.get(), end_angle.get()]),
-        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => Some([
-            curve.knots()[index_from_u32(curve.degree())],
-            curve.knots()[curve.pole_rows().count()],
-        ]),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => {
+            cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+                curve.degree(),
+                curve.knots(),
+                curve.pole_rows().count(),
+            )
+        }
         _ => None,
     }
 }
