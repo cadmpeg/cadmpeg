@@ -319,77 +319,61 @@ pub(crate) fn decode_fillet_radius_groups(
         let [group] = scope_groups.as_slice() else {
             continue;
         };
-        let law = law_of_roles(|roles, _| {
-            owned_parameters
-                .iter()
-                .filter(|(_, parameter)| roles.contains(&parameter.source_kind_str()))
-                .map(|(_, parameter)| parameter.record_index)
-                .collect()
-        });
-        let (scalars, law) = match law {
-            Law::Radius(radius) => (
-                1,
-                DesignFilletRadiusLaw::Constant {
-                    radius_parameter_record_index: radius,
-                },
-            ),
-            Law::Chord(chord) => (
-                1,
-                DesignFilletRadiusLaw::Chordal {
-                    chord_length_parameter_record_index: chord,
-                },
-            ),
-            Law::Offsets {
-                stored: [one, two], ..
-            } => (
-                2,
-                DesignFilletRadiusLaw::Asymmetric {
-                    offset_one_parameter_record_index: one,
-                    offset_two_parameter_record_index: two,
-                },
-            ),
-            Law::Variable {
-                ends: [start, end],
-                middle,
-            } => {
-                let Some(scalars) = middle
-                    .len()
-                    .checked_mul(2_usize)
-                    .and_then(|count| count.checked_add(2_usize))
-                else {
-                    continue;
-                };
-                (
-                    scalars,
-                    DesignFilletRadiusLaw::Variable {
-                        start_radius_parameter_record_index: start,
-                        end_radius_parameter_record_index: end,
-                        middle: middle
-                            .into_iter()
-                            .map(|[radius, position]| DesignFilletMidpoint {
-                                radius_parameter_record_index: radius,
-                                parameter_record_index: position,
-                            })
-                            .collect(),
-                    },
-                )
-            }
-            Law::Unread => continue,
-        };
-        if weights.len() > 1 || scalars.checked_add(weights.len()) != Some(owned_parameters.len()) {
-            continue;
+        if let Some((law, weight)) = radius_law_of(&owned_parameters) {
+            push_fillet_radius_group(&mut out, stream, 0, group, law, weight);
         }
-        push_fillet_radius_group(
-            &mut out,
-            stream,
-            0,
-            group,
-            law,
-            weights.first().map(|parameter| parameter.record_index),
-        );
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out
+}
+
+/// The radius law that the parameters of one operand group state, and its
+/// tangency weight. A parameter whose role no law has takes no part.
+pub(super) fn radius_law_of(
+    parameters: &[(u32, &DesignParameter)],
+) -> Option<(DesignFilletRadiusLaw, Option<u32>)> {
+    let of_roles = |roles: &[&str]| {
+        parameters
+            .iter()
+            .filter(|(_, parameter)| roles.contains(&parameter.source_kind_str()))
+            .map(|(_, parameter)| parameter.record_index)
+            .collect::<Vec<_>>()
+    };
+    let weight = match of_roles(&["TangencyWeight"]).as_slice() {
+        [] => None,
+        &[weight] => Some(weight),
+        _ => return None,
+    };
+    let law = match law_of_roles(|roles, _| of_roles(roles)) {
+        Law::Radius(radius) => DesignFilletRadiusLaw::Constant {
+            radius_parameter_record_index: radius,
+        },
+        Law::Chord(chord) => DesignFilletRadiusLaw::Chordal {
+            chord_length_parameter_record_index: chord,
+        },
+        Law::Offsets {
+            stored: [one, two], ..
+        } => DesignFilletRadiusLaw::Asymmetric {
+            offset_one_parameter_record_index: one,
+            offset_two_parameter_record_index: two,
+        },
+        Law::Variable {
+            ends: [start, end],
+            middle,
+        } => DesignFilletRadiusLaw::Variable {
+            start_radius_parameter_record_index: start,
+            end_radius_parameter_record_index: end,
+            middle: middle
+                .into_iter()
+                .map(|[radius, position]| DesignFilletMidpoint {
+                    radius_parameter_record_index: radius,
+                    parameter_record_index: position,
+                })
+                .collect(),
+        },
+        Law::Unread => return None,
+    };
+    Some((law, weight))
 }
 
 fn reference_order_sets<'a>(
