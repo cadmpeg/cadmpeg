@@ -299,8 +299,12 @@ fn a_reference_stream_that_does_not_open_is_given_up_by_name() {
     assert!(external_paths(&decoded).is_empty());
     assert!(
         decoded.report().losses.iter().any(|loss| {
-            loss.code.to_string() == "decode:record.unreadable"
-                && loss.entity.as_deref().is_some_and(|id| id.contains("Ref0"))
+            loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+                && loss
+                    .provenance
+                    .as_ref()
+                    .and_then(|provenance| provenance.source_stream())
+                    .is_some_and(|stream| stream.as_str() == "inventor:RSeStorage/RefdFiles/Ref0")
         }),
         "{:#?}",
         decoded.report().losses
