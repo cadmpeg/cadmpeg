@@ -7360,10 +7360,16 @@ fn reflected_geometry_matches_at_tolerance(
                 SketchGeometry::Curve(curve) => Shape::of_planar(curve),
                 _ => None,
             };
-            let at = |point: &Point2| [point.u, point.v];
-            let shapes = shape(first).zip(shape(second));
-            shapes
-                .zip(Shape::segment(at(axis_start), at(axis_end)))
+            // The axis is unbounded: its direction is exact, so its length
+            // does not widen the tolerance.
+            let along = Vector3::new(axis_end.u - axis_start.u, axis_end.v - axis_start.v, 0.0);
+            let length = along.norm();
+            let through = Vector3::new(axis_start.u, axis_start.v, 0.0);
+            let axis = (length > EPS_REFLECTION_AXIS_LENGTH && length.is_finite())
+                .then(|| Shape::Line(Straight::new(through, along.scale(1.0 / length))));
+            shape(first)
+                .zip(shape(second))
+                .zip(axis)
                 .and_then(|((first, second), axis)| {
                     let tolerance = SolvedCoordinates { linear_tolerance };
                     first.mirrors(second, axis, &tolerance)

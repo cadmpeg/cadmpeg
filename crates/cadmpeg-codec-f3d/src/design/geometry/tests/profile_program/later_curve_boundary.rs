@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 use std::collections::HashSet;
 
 fn selected(
@@ -273,8 +275,6 @@ fn mirrored_boundaries_match_independent_of_start_and_orientation() {
 
 #[test]
 fn a_possible_island_in_a_later_curve_face_keeps_the_face_with_an_assumption() {
-    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-
     let (sketch, _) = divided_circle(false);
     let mut entities = lines(
         &sketch,
@@ -286,26 +286,15 @@ fn a_possible_island_in_a_later_curve_face_keeps_the_face_with_an_assumption() {
             ("later", (10.0, 5.0), (10.0, 10.0)),
         ],
     );
-    let corner = |u: f64, v: f64| Point2::new(10.0 + u * 3.0, 5.0 + v * 2.0);
-    let curve = PcurveNurbs::from_lanes(
-        2,
-        vec![-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
-        vec![
-            corner(-1.0, -1.0),
-            corner(1.0, -1.0),
-            corner(1.0, 1.0),
-            corner(-1.0, 1.0),
-            corner(-1.0, -1.0),
-            corner(1.0, -1.0),
-        ],
-        None,
-        true,
-    )
-    .unwrap();
     entities.push(SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#straddling").unwrap(),
         sketch.id.clone(),
-        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
+            center: FinitePoint2::new(Point2::new(10.0, 5.0)).unwrap(),
+            major: UnitVector2::new([1.0, 0.0]).unwrap(),
+            radii: [3.0, 2.0].map(|radius| PositiveLength::new(radius).unwrap()),
+            range: None,
+        }),
     ));
     let ids = |indices: &[usize]| -> HashSet<SketchEntityId> {
         indices

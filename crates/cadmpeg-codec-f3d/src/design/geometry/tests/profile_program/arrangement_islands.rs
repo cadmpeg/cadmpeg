@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 
 fn selection(
@@ -40,34 +41,27 @@ fn all_faces(
     .expect("the arrangement")
 }
 
+/// A full ellipse, which has a box but is not an edge of the arrangement.
 fn outside_curve(
     sketch: &SketchId,
     name: &str,
     center: (f64, f64),
     reach: (f64, f64),
 ) -> SketchEntity {
-    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-
-    let corner = |u: f64, v: f64| Point2::new(center.0 + u * reach.0, center.1 + v * reach.1);
-    let curve = PcurveNurbs::from_lanes(
-        2,
-        vec![-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
-        vec![
-            corner(-1.0, -1.0),
-            corner(1.0, -1.0),
-            corner(1.0, 1.0),
-            corner(-1.0, 1.0),
-            corner(-1.0, -1.0),
-            corner(1.0, -1.0),
-        ],
-        None,
-        true,
-    )
-    .unwrap();
+    let (major, radii) = if reach.0 >= reach.1 {
+        ([1.0, 0.0], [reach.0, reach.1])
+    } else {
+        ([0.0, 1.0], [reach.1, reach.0])
+    };
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
         sketch.clone(),
-        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
+            center: FinitePoint2::new(Point2::new(center.0, center.1)).unwrap(),
+            major: UnitVector2::new(major).unwrap(),
+            radii: radii.map(|radius| PositiveLength::new(radius).unwrap()),
+            range: None,
+        }),
     )
 }
 

@@ -1880,7 +1880,6 @@ fn split_carrier_resolves_duplicate_pair_records_by_record_id() {
 #[test]
 fn cap_replacement_clears_transition_assumptions_and_keeps_prior_flags() {
     use crate::design::geometry::profile_notes::ProfileNotes;
-    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 
     let name = "f3d:model:sketch#cap_clears_transition";
     let sk_id = SketchId::mint(name).unwrap();
@@ -1899,27 +1898,17 @@ fn cap_replacement_clears_transition_assumptions_and_keeps_prior_flags() {
     );
     let s3 = line_entity(&sk_id, "s3", Point2::new(0.0, 10.0), Point2::new(0.0, 0.0));
     let div = line_entity(&sk_id, "div", Point2::new(5.0, 0.0), Point2::new(5.0, 10.0));
-    let corner = |u: f64, v: f64| Point2::new(u * 2.0, 5.0 + v * 1.0);
+    // A full ellipse has a box but is not an edge of the arrangement.
     let straddling = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#straddling").unwrap(),
         sk_id.clone(),
-        SketchGeometry::Curve(cadmpeg_ir::design::ops::sketch::PlanarCurve::Nurbs(
-            PcurveNurbs::from_lanes(
-                2,
-                vec![-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
-                vec![
-                    corner(-1.0, -1.0),
-                    corner(1.0, -1.0),
-                    corner(1.0, 1.0),
-                    corner(-1.0, 1.0),
-                    corner(-1.0, -1.0),
-                    corner(1.0, -1.0),
-                ],
-                None,
-                true,
-            )
-            .unwrap(),
-        )),
+        SketchGeometry::Curve(cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
+            center: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(0.0, 5.0)).unwrap(),
+            major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
+            radii: [2.0, 1.0]
+                .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap()),
+            range: None,
+        }),
     );
     let entities = vec![
         s0.clone(),

@@ -379,24 +379,14 @@ fn each_extrude_that_reads_a_coincident_edge_has_a_direction_loss_with_its_id() 
 
 #[test]
 fn a_selection_that_an_unread_curve_may_cut_reports_no_island_assumption() {
-    let corner = |u: f64, v: f64| Point2::new(1.2 + 0.285 * u, 1.2 + 0.285 * v);
-    let outside = SketchGeometry::Curve(PlanarCurve::Nurbs(
-        cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-            2,
-            vec![-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
-            vec![
-                corner(-1.0, -1.0),
-                corner(1.0, -1.0),
-                corner(1.0, 1.0),
-                corner(-1.0, 1.0),
-                corner(-1.0, -1.0),
-                corner(1.0, -1.0),
-            ],
-            None,
-            true,
-        )
-        .unwrap(),
-    ));
+    // A full ellipse has a box but is not an edge of the arrangement.
+    let outside = SketchGeometry::Curve(PlanarCurve::Ellipse {
+        center: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(1.2, 1.2)).unwrap(),
+        major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
+        radii: [0.285, 0.285]
+            .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap()),
+        range: None,
+    });
     let geometry = vec![
         line((-1.0, -1.0), (1.0, -1.0)),
         line((1.0, -1.0), (1.0, 1.0)),

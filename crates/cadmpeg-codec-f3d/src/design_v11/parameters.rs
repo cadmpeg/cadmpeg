@@ -30,6 +30,7 @@ mod tests;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
 use cadmpeg_ir::design::expr::{parse, Node};
@@ -252,7 +253,7 @@ pub(crate) fn project(
         ),
     ] {
         losses.extend(code.note_named_list(
-            &ids.into_iter().collect(),
+            &NamedCount::showing(usize::MAX).with(ids),
             &format!("{what}, which the design omits"),
         ));
     }
@@ -277,7 +278,7 @@ pub(crate) fn project(
         .map(|(parameter, ..)| parameter.id.as_str())
         .collect::<Vec<_>>();
     losses.extend(F3dLossCode::ParameterJointOriginOwnerAssumed.note_named_list(
-        &joint_origins.into_iter().collect(),
+        &NamedCount::showing(usize::MAX).with(joint_origins),
         "model parameter(s) of joint origin(s) with no timeline position are assumed to be parameters, without a position, of the one joint whose decoded operands name the joint origin, where the creation times do not show that one operation created both; a joint scope with no decoded operand frame and no datum envelope is not compared",
     ));
     let unplaced = |parameter: &Parameter| {

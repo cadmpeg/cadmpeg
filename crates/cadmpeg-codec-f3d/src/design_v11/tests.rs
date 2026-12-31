@@ -799,7 +799,9 @@ fn parameters_state_literals_and_source_text_in_their_scope() {
         crate::loss::F3dLossCode::ParameterOwnerOutsideTimeline.kind()
     );
     assert!(
-        outside.message.ends_with(legacy[8].id.as_str()),
+        outside
+            .message
+            .ends_with(&format!("{}.", legacy[8].id.as_str())),
         "{}",
         outside.message
     );
@@ -808,7 +810,9 @@ fn parameters_state_literals_and_source_text_in_their_scope() {
         crate::loss::F3dLossCode::ParameterOwnerUnresolvedOmitted.kind()
     );
     assert!(
-        unresolved.message.ends_with(legacy[6].id.as_str()),
+        unresolved
+            .message
+            .ends_with(&format!("{}.", legacy[6].id.as_str())),
         "{}",
         unresolved.message
     );
@@ -1036,7 +1040,11 @@ fn a_hosted_referenced_designs_user_parameters_stay_off_the_scope_that_hosts_it(
         loss.code,
         crate::loss::F3dLossCode::ParameterReferencedDesignUnscoped.kind()
     );
-    let named = loss.message.split_whitespace().collect::<BTreeSet<_>>();
+    let named = loss
+        .message
+        .split_whitespace()
+        .map(|word| word.trim_end_matches([',', '.']))
+        .collect::<BTreeSet<_>>();
     for unscoped in &legacy[..3] {
         assert!(named.contains(unscoped.id.as_str()), "{}", loss.message);
     }
@@ -1088,7 +1096,11 @@ fn each_class_of_parameter_the_design_omits_charges_one_loss_naming_them() {
     assert_eq!(losses.len(), expected.len(), "{losses:?}");
     for (loss, (code, omitted)) in losses.iter().zip(expected) {
         assert_eq!(loss.code, code.kind());
-        let words = loss.message.split_whitespace().collect::<Vec<_>>();
+        let words = loss
+            .message
+            .split_whitespace()
+            .map(|word| word.trim_end_matches([',', '.']))
+            .collect::<Vec<_>>();
         assert_eq!(words[0], omitted.len().to_string(), "{}", loss.message);
         for parameter in omitted {
             assert!(words.contains(&parameter.id.as_str()), "{}", loss.message);

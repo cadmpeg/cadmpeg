@@ -249,7 +249,12 @@ fn a_joint_origin_parameter_belongs_to_its_joint_with_an_assumed_owner() {
     let assumed = losses
         .iter()
         .filter(|loss| loss.code == F3dLossCode::ParameterJointOriginOwnerAssumed.kind())
-        .map(|loss| loss.message.split_whitespace().collect::<Vec<_>>())
+        .map(|loss| {
+            loss.message
+                .split_whitespace()
+                .map(|word| word.trim_end_matches([',', '.']))
+                .collect::<Vec<_>>()
+        })
         .collect::<Vec<_>>();
     let [words] = assumed.as_slice() else {
         panic!("one loss: {losses:?}")
@@ -561,7 +566,9 @@ fn a_parameter_owner_that_an_unscoped_item_names_belongs_to_the_feature_of_the_i
         loss.code,
         crate::loss::F3dLossCode::ParameterOwnerUnresolvedOmitted.kind()
     );
-    assert!(loss.message.ends_with(owned[1].id.as_str()));
+    assert!(loss
+        .message
+        .ends_with(&format!("{}.", owned[1].id.as_str())));
 }
 
 #[test]
@@ -636,5 +643,7 @@ fn a_dimension_owner_without_a_scope_belongs_to_the_feature_of_its_sketch() {
         loss.code,
         crate::loss::F3dLossCode::ParameterOwnerUnresolvedOmitted.kind()
     );
-    assert!(loss.message.ends_with(stated[1].id.as_str()));
+    assert!(loss
+        .message
+        .ends_with(&format!("{}.", stated[1].id.as_str())));
 }

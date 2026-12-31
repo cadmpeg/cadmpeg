@@ -255,7 +255,6 @@ fn an_invalid_operand_group_finding_names_the_failing_checks() {
     };
     assert_eq!(
         finding.message,
-        "Fusion Design construction operand group has an invalid frame: scope, record_header, \
-         frame_records, resolved_members"
+        "Fusion Design construction operand group has an invalid frame: scope, record_header, resolved_members"
     );
 }

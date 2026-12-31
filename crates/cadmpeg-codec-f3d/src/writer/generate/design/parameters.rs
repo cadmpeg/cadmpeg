@@ -625,7 +625,7 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
     ));
     integers.sort_unstable();
     losses.extend(F3dLossCode::WriterIntegerAsReal.note_named_list(
-        &integers.iter().collect(),
+        &cadmpeg_core::text::NamedCount::showing(usize::MAX).with(&integers),
         "integer parameter(s) were written as Fusion user parameters, which hold a real",
     ));
     let mut plan = ParameterPlan {

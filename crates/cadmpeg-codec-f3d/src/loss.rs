@@ -1225,6 +1225,7 @@ mod tests {
             [
                 "cam.tool-number-reference-assumed",
                 "cam.structure-assumed",
+                "cam.object-id-repeated",
                 "cam.setup-assumed",
                 "cam.tool-reference-last-assumed",
                 "cam.native-only",
@@ -1754,6 +1755,7 @@ mod tests {
                 "sketch.curve-undecoded",
                 "sketch.container-undecoded",
                 "configuration.projection-native",
+                "sketch.record-number-repeated",
                 "sketch.owner-conflict",
                 "sketch.relation-owner-unresolved",
                 "sketch.relation-final-byte-assumed",

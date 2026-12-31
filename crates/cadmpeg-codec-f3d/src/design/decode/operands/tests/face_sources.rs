@@ -113,7 +113,7 @@ fn face_source_identity_uses_registration_and_segment_instead_of_class_literals(
 }
 
 #[test]
-fn indexed_operand_headers_keeps_the_later_record_and_drops_an_id_with_no_stream() {
+fn indexed_operand_headers_drop_a_repeated_number_and_an_id_with_no_stream() {
     use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
     use cadmpeg_f3d_native::records::references::DesignClassTag;
 
@@ -141,9 +141,5 @@ fn indexed_operand_headers_keeps_the_later_record_and_drops_an_id_with_no_stream
         },
     ];
     let index = indexed_operand_headers(&headers);
-    assert_eq!(index.len(), 1);
-    assert_eq!(
-        index.get(&("Bulk", 7)).map(|header| header.byte_offset),
-        Some(20)
-    );
+    assert!(index.is_empty());
 }

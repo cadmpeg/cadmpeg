@@ -223,7 +223,8 @@ fn a_pin_into_a_linked_design_is_charged() {
             .expect("the pin");
         for loss in losses {
             assert_eq!(loss.code.to_string(), PIN_LOSS);
-            assert!(loss.message.ends_with(pin.id.as_str()), "{}", loss.message);
+            let named = format!("{}.", pin.id.as_str());
+            assert!(loss.message.ends_with(&named), "{}", loss.message);
         }
     }
 }

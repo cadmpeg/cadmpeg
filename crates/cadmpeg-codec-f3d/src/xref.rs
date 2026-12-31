@@ -2583,6 +2583,16 @@ fn component_path_closing(
 
 type MatrixDecoder = fn(&[u8], usize) -> Option<[[f64; 4]; 4]>;
 
+/// The length of an identity flag and what follows it: 1 states the identity,
+/// 0 is followed by a matrix.
+fn identity_flag_length(flag: u8) -> Option<usize> {
+    match flag {
+        1 => Some(1),
+        0 => Some(129),
+        _ => None,
+    }
+}
+
 fn placement_matrix_end(
     body: &[u8],
     at: usize,
@@ -2590,14 +2600,13 @@ fn placement_matrix_end(
     decode_matrix: MatrixDecoder,
 ) -> Option<(Option<[[f64; 4]; 4]>, usize)> {
     if identity_marker {
-        match body.get(at) {
-            Some(1) => Some((None, at.checked_add(1)?)),
-            Some(0) => {
-                let matrix = decode_matrix(body, at.checked_add(1)?)?;
-                Some((Some(matrix), at.checked_add(129)?))
-            }
-            _ => None,
-        }
+        let end = at.checked_add(identity_flag_length(*body.get(at)?)?)?;
+        let matrix = if body.get(at) == Some(&1) {
+            None
+        } else {
+            Some(decode_matrix(body, at.checked_add(1)?)?)
+        };
+        Some((matrix, end))
     } else {
         let matrix = decode_matrix(body, at)?;
         Some((Some(matrix), at.checked_add(128)?))
@@ -3726,8 +3735,9 @@ pub(crate) fn legacy_typed_component_insert_carrier(
 
 fn legacy_occurrence_role(body: &[u8]) -> Option<Utf16View<'_>> {
     let flag_at = legacy_occurrence_prefix(body, false)?.end;
-    let (_, mut at) =
-        placement_matrix_end(body, flag_at, true, decode_matrix::<XrefPlacementTransform>)?;
+    // The role does not depend on whether the matrix is a placement: a record
+    // with a matrix that is not one fails under its role.
+    let mut at = flag_at.checked_add(identity_flag_length(*body.get(flag_at)?)?)?;
     if View::u32_le_at(body, at)? != 0 {
         return None;
     }
