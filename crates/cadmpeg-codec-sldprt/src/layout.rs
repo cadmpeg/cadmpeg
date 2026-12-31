@@ -3743,6 +3743,9 @@ pub(crate) mod compact_principal_plane_component {
     /// Offset of `basis` (`f64[9]`, little-endian). Spec §2.
     #[cfg(test)]
     pub(crate) const BASIS: usize = 15;
+    /// Offset of `translation` (`f64[3]`, little-endian). Spec §2.
+    #[cfg(test)]
+    pub(crate) const TRANSLATION: usize = 87;
     /// Offset of `trailer_reserved` (`bytes[3]`). Spec §2.
     #[cfg(test)]
     pub(crate) const TRAILER_RESERVED: usize = 119;

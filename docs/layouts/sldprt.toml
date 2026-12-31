@@ -15855,7 +15855,7 @@ name = "translation"
 offset = 87
 type = "f64[3]"
 source = "spec"
-anchor = "Its translation is zero"
+anchor = "Its translation `t`, in metres, has a zero normal component"
 
 [[record.field]]
 name = "scale"
@@ -15958,7 +15958,7 @@ name = "translation"
 offset = 91
 type = "f64[3]"
 source = "spec"
-anchor = "Its translation is zero"
+anchor = "Its translation `t`, in metres, has a zero normal component"
 
 [[record.field]]
 name = "scale"
@@ -16406,8 +16406,8 @@ name = "translation"
 offset = 87
 type = "f64[3]"
 source = "spec"
-anchor = "Its translation is zero"
-note = "Zero."
+anchor = "Its translation `t`, in metres, has a zero normal component"
+note = "In metres; the normal component is zero."
 
 [[record.field]]
 name = "scale"
@@ -16428,7 +16428,7 @@ name = "second_flag"
 offset = 122
 type = "u8"
 source = "spec"
-anchor = "in `compact_principal_plane_component_second_translation`, the flag byte `0`, a zero translation and f64 `1`"
+anchor = "in `compact_principal_plane_component_second_translation`, the flag byte `0`, the translation of the first frame and f64 `1`"
 value = 0
 
 [[record.field]]
@@ -16436,15 +16436,15 @@ name = "second_translation"
 offset = 123
 type = "f64[3]"
 source = "spec"
-anchor = "in `compact_principal_plane_component_second_translation`, the flag byte `0`, a zero translation and f64 `1`"
-note = "Zero."
+anchor = "in `compact_principal_plane_component_second_translation`, the flag byte `0`, the translation of the first frame and f64 `1`"
+note = "The translation of the first frame."
 
 [[record.field]]
 name = "second_scale"
 offset = 147
 type = "f64"
 source = "spec"
-anchor = "in `compact_principal_plane_component_second_translation`, the flag byte `0`, a zero translation and f64 `1`"
+anchor = "in `compact_principal_plane_component_second_translation`, the flag byte `0`, the translation of the first frame and f64 `1`"
 
 [[record.field]]
 name = "trailer_reserved"
@@ -16529,8 +16529,8 @@ name = "translation"
 offset = 87
 type = "f64[3]"
 source = "spec"
-anchor = "Its translation is zero"
-note = "Zero."
+anchor = "Its translation `t`, in metres, has a zero normal component"
+note = "In metres; the normal component is zero."
 
 [[record.field]]
 name = "scale"
@@ -16551,7 +16551,7 @@ name = "second_flag"
 offset = 122
 type = "u8"
 source = "spec"
-anchor = "in `compact_principal_plane_component_second_rotation`, the flag byte `1`, a row-major rotation, a zero translation and f64 `1`"
+anchor = "in `compact_principal_plane_component_second_rotation`, the flag byte `1`, a row-major rotation, the translation of the first frame and f64 `1`"
 value = 1
 
 [[record.field]]
@@ -16559,7 +16559,7 @@ name = "second_basis"
 offset = 123
 type = "f64[9]"
 source = "spec"
-anchor = "in `compact_principal_plane_component_second_rotation`, the flag byte `1`, a row-major rotation, a zero translation and f64 `1`"
+anchor = "in `compact_principal_plane_component_second_rotation`, the flag byte `1`, a row-major rotation, the translation of the first frame and f64 `1`"
 note = "The identity, a half turn about one axis of the first frame, or a turn about its normal."
 
 [[record.field]]
@@ -16567,15 +16567,15 @@ name = "second_translation"
 offset = 195
 type = "f64[3]"
 source = "spec"
-anchor = "in `compact_principal_plane_component_second_rotation`, the flag byte `1`, a row-major rotation, a zero translation and f64 `1`"
-note = "Zero."
+anchor = "in `compact_principal_plane_component_second_rotation`, the flag byte `1`, a row-major rotation, the translation of the first frame and f64 `1`"
+note = "The translation of the first frame."
 
 [[record.field]]
 name = "second_scale"
 offset = 219
 type = "f64"
 source = "spec"
-anchor = "in `compact_principal_plane_component_second_rotation`, the flag byte `1`, a row-major rotation, a zero translation and f64 `1`"
+anchor = "in `compact_principal_plane_component_second_rotation`, the flag byte `1`, a row-major rotation, the translation of the first frame and f64 `1`"
 
 [[record.field]]
 name = "trailer_reserved"
