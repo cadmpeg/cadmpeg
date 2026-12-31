@@ -4,9 +4,8 @@
 use crate::loss::CreoLossCode;
 use crate::psb;
 use crate::scalar::{frame_scalar, named_constant, replace_constant_tail};
-use crate::uniqueness::exactly_one;
 use cadmpeg_core::bytes::{find_from, find_iter};
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{exactly_one, View};
 use cadmpeg_ir::report::loss::LossNote;
 
 const TABLE: &[u8] = b"\xe0\x00feat_defs_";
