@@ -62,6 +62,11 @@ pub(crate) struct FinjplSegment {
 }
 
 impl FinjplSegment {
+    /// The identity of the native record of this segment.
+    pub(crate) fn record_id(&self) -> String {
+        format!("catia:outer:finjpl#{:010}", self.range.start)
+    }
+
     pub(crate) fn kind(&self) -> FinjplKind {
         match self.type_word {
             0x0000_0080 | 0x0000_0082 | 0x0000_0084 | 0x0000_0086 | 0x0000_008e | 0x0000_0090
@@ -691,6 +696,23 @@ pub(crate) fn coherent_e5_record_count(data: &[u8]) -> usize {
 const E5_RECORD_KINDS: [u8; 4] = [0x03, 0x13, 0x43, 0x53];
 const E5_TEMPLATE_KINDS: [u8; 2] = [0x83, 0xc3];
 
+/// The head of an `E5 0D` record frame.
+pub(crate) struct E5Head<'a> {
+    pub(crate) class_word: u16,
+    pub(crate) record_id: u32,
+    pub(crate) payload: &'a [u8],
+}
+
+/// Read the head of a complete record frame.
+pub(crate) fn e5_head(frame: &[u8]) -> Option<E5Head<'_>> {
+    use crate::layout::e5_record_frame as header;
+    Some(E5Head {
+        class_word: View::u16_le_at(frame, header::CLASS)?,
+        record_id: View::u32_le_at(frame, header::RECORD_ID)?,
+        payload: frame.get(header::LEN..)?,
+    })
+}
+
 /// Return every record frame in a bounded stream region.
 ///
 /// The inventory is every valid `E5 0D` frame of an [`E5_RECORD_KINDS`] kind.
@@ -766,14 +788,15 @@ fn e5_record_walk_count(data: &[u8], start: usize) -> (usize, usize) {
 }
 
 fn e5_frame_end(data: &[u8], position: usize) -> Option<usize> {
-    let header = data.get(position..position.checked_add(13)?)?;
+    use crate::layout::e5_record_frame as frame;
+    let header = data.get(position..position.checked_add(frame::LEN)?)?;
     if header[..2] != E5_MARKER[..2]
         || !(E5_RECORD_KINDS.contains(&header[2]) || E5_TEMPLATE_KINDS.contains(&header[2]))
     {
         return None;
     }
-    let size = usize::from(View::u16_le_at(header, 5)?);
-    let end = position.checked_add(size.checked_add(13)?)?;
+    let size = usize::from(View::u16_le_at(header, frame::PAYLOAD_SIZE)?);
+    let end = position.checked_add(size.checked_add(frame::LEN)?)?;
     (end <= data.len()).then_some(end)
 }
 

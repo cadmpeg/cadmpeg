@@ -5,8 +5,8 @@ use cadmpeg_core::serde_erase::json;
 #[test]
 fn counted_lists_preserve_child_ordinals_and_reference_forms() {
     let bytes = [0xb2, 0x03, 0x60, 5, 0x49, 0x84, 0x03, 0x07, 0x0b, 0x0f];
-    let native = crate::test_support::with_service_context(|_ctx| {
-        records(&bytes, &consolidated_records(&bytes))
+    let native = crate::test_support::with_service_context(|ctx| {
+        records(ctx, &bytes, &consolidated_records(&bytes))
     })
     .expect("complete counted list");
     let [record] = native.as_slice() else {

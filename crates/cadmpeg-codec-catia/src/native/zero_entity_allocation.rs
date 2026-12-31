@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Persistent zero-entity allocation graph references.
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +45,7 @@ fn record_id(records: &[CatiaZeroEntityRecord], ordinal: u32) -> Result<String, 
 }
 
 pub(crate) fn derive(
+    ctx: &DecodeContext<'_>,
     topology: Option<AllocationTopology>,
     records: &[CatiaZeroEntityRecord],
 ) -> Result<Vec<CatiaZeroEntityAllocationEdge>, CodecError> {
@@ -62,6 +64,7 @@ pub(crate) fn derive(
             })
         });
         let uses = [first?, second?];
+        ctx.charge_entities(1, "admit CATIA outer record")?;
         output.push(CatiaZeroEntityAllocationEdge {
             id: format!("catia:zero-entity:allocation-edge#{}", edge.record_ordinal),
             edge_record: record_id(records, edge.record_ordinal)?,
@@ -112,7 +115,6 @@ pub(super) fn validate(
             {
                 return None;
             }
-            let mut vertices = [0, 0];
             for (index, (&distance, side)) in [first_vertex_distance, second_vertex_distance]
                 .iter()
                 .zip(&edge.uses)
@@ -140,7 +142,6 @@ pub(super) fn validate(
                 {
                     return None;
                 }
-                vertices[index] = vertex_ordinal;
                 let base = header_distance.checked_add(pair.base_columns[index])?;
                 let matches = runs
                     .iter()
@@ -168,9 +169,6 @@ pub(super) fn validate(
                 {
                     return None;
                 }
-            }
-            if vertices[0] == vertices[1] {
-                return None;
             }
         }
         let support_count: usize = runs.iter().map(|r| r.supports.len()).sum();

@@ -63,11 +63,14 @@ impl ObjectLayer {
         place: impl Fn(u64, u64) -> GraphPlace,
     ) -> Result<Self, CodecError> {
         let mut layer = Self {
-            catalogs: scan
-                .catalogs
-                .into_iter()
-                .map(CatiaCatalog::from_source)
-                .collect(),
+            catalogs: super::admit_records(
+                ctx,
+                scan.catalogs
+                    .into_iter()
+                    .map(CatiaCatalog::from_source)
+                    .map(Ok),
+                "admit CATIA native record",
+            )?,
             object_graphs: Vec::new(),
             entity_records: Vec::new(),
             value_blocks: scan.value_blocks,
@@ -102,7 +105,7 @@ impl ObjectLayer {
                 legacy_run,
             } = place(u64_from_index(graph.pos), u64_from_index(graph.total_len));
             let (mut graph, mut entities) =
-                native_object_graph(graph, entities, finjpl_segment, outer_container);
+                native_object_graph(ctx, graph, entities, finjpl_segment, outer_container)?;
             graph.legacy_run = legacy_run;
             let catalog = graph
                 .catalog_byte_offset
