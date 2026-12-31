@@ -461,19 +461,15 @@ pub(crate) fn jpeg_extent(data: &[u8]) -> Option<(usize, JpegFrame)> {
         if length < 2 {
             return None;
         }
-        let payload = at.checked_add(2)?;
-        let end = at.checked_add(length)?;
-        if end > data.len() {
-            return None;
-        }
+        // The length counts its own two bytes.
+        let segment = take_at(data, &mut at, length)?.get(2..)?;
         if JpegFrame::is_marker(marker) {
-            let read = JpegFrame::from_segment(&data[payload..end])?;
+            let read = JpegFrame::from_segment(segment)?;
             if frame.replace(read).is_some() {
                 return None;
             }
         }
         in_entropy = marker == 0xda;
-        at = end;
     }
     None
 }

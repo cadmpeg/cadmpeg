@@ -1253,11 +1253,7 @@ fn emit_shell_mesh(
             emit.summary.malformed = true;
             break;
         };
-        let Some(face_end) = pos.checked_add(n) else {
-            emit.summary.malformed = true;
-            break;
-        };
-        let Some(outer_slice) = face_list.get(pos..face_end) else {
+        let Some(outer_slice) = take_at(face_list, &mut pos, n) else {
             emit.summary.malformed = true;
             break;
         };
@@ -1269,7 +1265,7 @@ fn emit_shell_mesh(
                 }
             }
         }
-        pos = face_end;
+
         let mut holes: Vec<Vec<u32>> = Vec::new();
         let mut truncated = false;
         while let Some(&raw_hole) = face_list.get(pos) {
@@ -1287,12 +1283,7 @@ fn emit_shell_mesh(
                 break;
             };
             pos = next_pos;
-            let Some(hole_end) = pos.checked_add(hlen) else {
-                emit.summary.malformed = true;
-                truncated = true;
-                break;
-            };
-            let Some(hole_slice) = face_list.get(pos..hole_end) else {
+            let Some(hole_slice) = take_at(face_list, &mut pos, hlen) else {
                 emit.summary.malformed = true;
                 truncated = true;
                 break;
@@ -1305,7 +1296,7 @@ fn emit_shell_mesh(
                     }
                 }
             }
-            pos = hole_end;
+
             if hole.len() >= 3 {
                 holes.push(hole);
             }

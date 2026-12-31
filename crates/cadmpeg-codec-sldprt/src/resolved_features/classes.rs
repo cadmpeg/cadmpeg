@@ -10,6 +10,7 @@ use crate::classification::FeatureInputClassRole;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::history::WalkedClasses;
 use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::u64_from_index;
 use std::borrow::Borrow;
@@ -553,11 +554,10 @@ fn legacy_repeated_hole_wizard_classes<'h, 'a>(
     let mut hole_shapes = HashSet::<&str>::new();
     let mut history_start = 0_usize;
     for history in histories {
-        let Some(history_end) = history_start.checked_add(history.features.len()) else {
+        let Some(history_classes) = take_at(classes, &mut history_start, history.features.len())
+        else {
             break;
         };
-        let history_classes = &classes[history_start..history_end];
-        history_start = history_end;
         for feature in &history.features {
             if !feature.name.is_empty() {
                 cadmpeg_core::decode::insert_unique(&mut by_name, &feature.name, feature);

@@ -15,6 +15,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::bytes::{take_at_checked, RangeError};
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, ExpandWriter, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
@@ -1960,13 +1961,13 @@ pub(crate) fn decode_mesh_container(
         let body_at = at
             .checked_add(12)
             .ok_or_else(|| CodecError::malformed("paramesh chunk is out of range"))?;
-        let body_end = body_at
-            .checked_add(body_count)
-            .ok_or_else(|| CodecError::malformed("paramesh chunk is out of range"))?;
-        let body = bytes
-            .get(body_at..body_end)
-            .ok_or_else(|| CodecError::malformed("paramesh chunk body is truncated"))?;
-        at = body_end;
+        at = body_at;
+        let body = take_at_checked(bytes, &mut at, body_count).map_err(|error| {
+            CodecError::malformed(match error {
+                RangeError::Overflow => "paramesh chunk is out of range",
+                _ => "paramesh chunk body is truncated",
+            })
+        })?;
         match kind {
             CHUNK_NAME_TABLE => {
                 if matches!(state, MeshChunkState::Streams(_)) {
