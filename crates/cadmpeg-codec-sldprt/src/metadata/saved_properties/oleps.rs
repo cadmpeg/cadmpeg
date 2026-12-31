@@ -12,7 +12,7 @@ use cadmpeg_container::property_set::{
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeValue;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::property_sections::{open, stated_code_page, unread};
 
@@ -260,7 +260,16 @@ pub(super) fn append_summary(
             return Ok(());
         }
     };
+    // A second section of one format would state the same properties again.
+    let mut formats = BTreeSet::new();
     for entry in set.sections() {
+        if !formats.insert(entry.fmtid) {
+            note_loss(
+                losses,
+                format!("Summary stream {stream_name} repeats a property section."),
+            );
+            continue;
+        }
         if entry.fmtid == USER_DEFINED_PROPERTIES {
             let (section_count, slots) = match ctx.run_part(|| {
                 let section = Section::read(root, entry.offset)?;
@@ -303,7 +312,7 @@ pub(super) fn append_summary(
                             &property,
                             super::Statement {
                                 namespace: cadmpeg_ir::identity_namespace!(
-                                    "sldprt", "metadata", "summary"
+                                    "sldprt", "metadata", "summary-user"
                                 ),
                                 family: "summary_user_property",
                                 name: name.to_owned(),
