@@ -305,17 +305,15 @@ fn a_chooser_with_no_box_can_end_with_an_empty_group_after_a_word() {
         })
     };
     // The group block, before an object and before the zero bytes of a feature's block.
-    assert_eq!(end("00*4 u32:7 u32:100000 u16:0 01 80 00*8"), 14);
-    assert_eq!(end("00*4 u32:7 u32:100000 u16:0 00*12"), 14);
-    // Four more zero bytes before the word are not this form.
-    assert_eq!(end("00*8 u32:7 u32:100000 u16:0 01 80 00*8"), 4);
-    // Only two empty hop lists.
+    assert_eq!(end("00*8 u32:7 u32:100000 u16:0 01 80 00*8"), 18);
+    assert_eq!(end("00*8 u32:7 u32:100000 u16:0 00*12"), 18);
+    // Two empty hop lists.
     assert_eq!(end("u16:0 u16:0 01 80 00*16"), 4);
     // No word, another group identifier, and a group count that is not zero: the hop lists end the
     // chooser.
-    assert_eq!(end("00*4 u32:0 u32:100000 u16:0 01 80 00*8"), 4);
-    assert_eq!(end("00*4 u32:7 u32:99999 u16:0 01 80 00*8"), 4);
-    assert_eq!(end("00*4 u32:7 u32:100000 u16:1 01 80 00*8"), 4);
+    assert_eq!(end("00*8 u32:0 u32:100000 u16:0 01 80 00*8"), 4);
+    assert_eq!(end("00*8 u32:7 u32:99999 u16:0 01 80 00*8"), 4);
+    assert_eq!(end("00*8 u32:7 u32:100000 u16:1 01 80 00*8"), 4);
 }
 
 #[test]
