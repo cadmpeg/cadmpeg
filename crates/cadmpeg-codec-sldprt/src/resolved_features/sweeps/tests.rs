@@ -394,7 +394,9 @@ fn configurations_that_disagree_on_the_twist_keep_the_path() {
 
 #[test]
 fn the_walk_states_the_twist_of_a_lane_whose_path_does_not_read() {
-    use crate::carchive::reader::{WalkedSweep, WalkedSweepCurve, WalkedSweepOptions};
+    use crate::carchive::reader::{
+        WalkedSweep, WalkedSweepCurve, WalkedSweepOptions, WalkedSweepSection,
+    };
     use cadmpeg_ir::scalar::Angle;
 
     let input = input(false, true);
@@ -409,7 +411,7 @@ fn the_walk_states_the_twist_of_a_lane_whose_path_does_not_read() {
     let stated = SweepTwist::Angle(Angle::HALF_TURN);
     crate::test_support::carchive::walk_of(&mut exact, &lane.id).sweeps = vec![WalkedSweep {
         name: sweep.name.clone(),
-        section: None,
+        section: WalkedSweepSection::Unread,
         path: None,
         chain: None,
         partial: false,
