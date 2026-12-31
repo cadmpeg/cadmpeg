@@ -2685,10 +2685,6 @@ fn dist2(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-fn dist3(a: Point3, b: Point3) -> f64 {
-    vec_len(vec_sub(a, b))
-}
-
 fn vec_len(v: Vector3) -> f64 {
     v.dot(v).sqrt()
 }
