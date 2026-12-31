@@ -24,6 +24,8 @@ pub(crate) enum MjcfLossCode {
     UnsupportedElement,
     /// A numeric, orientation, or reference attribute could not be parsed cleanly.
     InvalidAttribute,
+    /// Body mass and inertia could not be derived from its `<geom>` elements.
+    InertiaNotDerived,
 }
 }
 
@@ -46,6 +48,7 @@ impl MjcfLossCode {
             Self::UnsupportedEquality => ("equality.unsupported", LossTaxonomy::DecodeDiagnostic),
             Self::UnsupportedElement => ("element.unsupported", LossTaxonomy::DecodeDiagnostic),
             Self::InvalidAttribute => ("attribute.invalid", LossTaxonomy::DecodeDiagnostic),
+            Self::InertiaNotDerived => ("inertia.not-derived", LossTaxonomy::DecodeDiagnostic),
         }
     }
 
@@ -70,6 +73,7 @@ mod tests {
             (MjcfLossCode::UnsupportedEquality, "equality.unsupported"),
             (MjcfLossCode::UnsupportedElement, "element.unsupported"),
             (MjcfLossCode::InvalidAttribute, "attribute.invalid"),
+            (MjcfLossCode::InertiaNotDerived, "inertia.not-derived"),
         ];
         assert_eq!(MjcfLossCode::ALL.len(), expected.len());
         for (variant, text) in expected {
