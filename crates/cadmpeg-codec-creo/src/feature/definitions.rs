@@ -1105,6 +1105,15 @@ pub(crate) struct DefinitionBodyPosition<'a> {
 pub(crate) struct SourcePosition(usize);
 
 impl FeatureDefinition {
+    /// Whether the definition stores the curve chain of a sweep and draws no
+    /// section.
+    pub(crate) fn is_curve_chain(&self) -> bool {
+        const CHAIN: &[u8] = b"data(subft_crvedge_chn)\0";
+        self.segments.is_none()
+            && self.trim_entities.is_none()
+            && find_bytes(&self.body, CHAIN, 0, self.body.len()).is_some()
+    }
+
     pub(crate) fn body_position(
         &self,
         relative: usize,
