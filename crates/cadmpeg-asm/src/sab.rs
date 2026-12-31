@@ -1828,6 +1828,8 @@ pub struct SolvedPartition {
     /// Reason framing stopped before a malformed or truncated record when
     /// `end == PartitionEnd::Unread`.
     pub unread_reason: Option<String>,
+    /// Whether the stream's save format requires an explicit end record.
+    pub requires_end_record: bool,
 }
 
 /// How the solved partition of a binary model stream ends.
@@ -1854,6 +1856,7 @@ impl SolvedPartition {
             PartitionEnd::Trailing | PartitionEnd::History | PartitionEnd::Unread => {
                 Some(self.limit)
             }
+            PartitionEnd::Unmarked if self.requires_end_record => Some(self.limit),
             PartitionEnd::Closed | PartitionEnd::Unmarked => None,
         }
     }
@@ -1871,14 +1874,30 @@ impl SolvedPartition {
             .flatten()
     }
 
-    /// Loss description for a malformed or truncated tail that framing stopped
-    /// before, or `None` when the partition finished cleanly.
+    /// Loss description when framing stopped early before a malformed or
+    /// truncated record, ignoring whether the slice carries an end record.
     #[must_use]
-    pub fn unread_tail_loss(&self) -> Option<String> {
+    pub fn truncated_tail_loss(&self) -> Option<String> {
         let (offset, reason) = self.unread_tail()?;
         Some(format!(
             "the binary record stream stopped at byte {offset} ({reason}); earlier complete records were kept"
         ))
+    }
+
+    /// Loss description for a malformed or truncated tail that framing stopped
+    /// before, or for a stream that ends without an end record, or `None` when
+    /// the partition finished cleanly.
+    #[must_use]
+    pub fn unread_tail_loss(&self) -> Option<String> {
+        if let Some(text) = self.truncated_tail_loss() {
+            return Some(text);
+        }
+        (self.end == PartitionEnd::Unmarked && self.requires_end_record).then(|| {
+            format!(
+                "the binary record stream ended at byte {} without an end record; earlier complete records were kept",
+                self.limit
+            )
+        })
     }
 
     /// Refuse a stream that stores another record, or bytes that do not lex,
@@ -1964,6 +1983,10 @@ pub fn frame_solved_with_workers(
             None => PartitionEnd::Unmarked,
         },
         unread_reason,
+        requires_end_record: header
+            .metadata
+            .save_format_version
+            .is_none_or(|version| version >= crate::kernel_header::FIRST_TERMINATOR_SAVE_FORMAT),
     })
 }
 
@@ -3686,6 +3709,37 @@ mod tests {
             let err = super::frame_solved(ctx, &bytes, start, &header)
                 .expect_err("truncated record 0 must still fail");
             assert!(matches!(err, super::StreamFailure::Parse(_)), "{err:?}");
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn frame_solved_skips_unmarked_loss_before_save_format_106() {
+        let mut bytes = Vec::from(crate::acis_header::MAGIC.as_slice());
+        for value in [105_u32, 0, 1, 0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in ["ACIS", "1.0 synthetic", "Synthetic"] {
+            bytes.push(0x07);
+            bytes.push(u8::try_from(value.len()).expect("short string"));
+            bytes.extend_from_slice(value.as_bytes());
+        }
+        for value in [10.0_f64, 1.0e-6, 1.0e-10] {
+            bytes.push(0x06);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let start = bytes.len();
+        bytes.extend_from_slice(b"\x0d\x04body\x0c");
+        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+        bytes.push(0x11);
+        let header = crate::acis_header::parse(&bytes).expect("ACIS header");
+        crate::test_support::with_service_context(&bytes, |ctx| {
+            let solved = super::frame_solved(ctx, &bytes, start, &header)
+                .expect("pre-106 stream frames without end record");
+            assert_eq!(solved.end, super::PartitionEnd::Unmarked);
+            assert!(!solved.requires_end_record);
+            assert_eq!(solved.unread(), None);
+            assert_eq!(solved.unread_tail_loss(), None);
         })
         .unwrap();
     }

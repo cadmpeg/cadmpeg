@@ -415,7 +415,7 @@ pub(crate) struct Loop {
 }
 
 /// Exact millimetre length of one international inch.
-pub(crate) const MM_PER_INCH: f64 = 25.4;
+pub(crate) const MM_PER_INCH: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 
 /// Formats a 16-byte `SketchUp` GUID in mixed-endian field order
 /// (`Data1: u32 LE`, `Data2: u16 LE`, `Data3: u16 LE`, `Data4: 8 bytes`).

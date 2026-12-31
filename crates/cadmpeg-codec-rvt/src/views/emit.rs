@@ -43,7 +43,7 @@ use super::types::{
     ViewKind, ViewRecord, ViewerRecord,
 };
 
-const MM_PER_POINT: f64 = 25.4 / 72.0;
+const MM_PER_POINT: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0 / 72.0;
 // resource-cap: MAX_SCHEDULE_EMITTED_ROWS = 2
 const MAX_SCHEDULE_EMITTED_ROWS: usize = 256;
 const MIN_VEC_NORM_SQ: f64 = 1.0e-18;

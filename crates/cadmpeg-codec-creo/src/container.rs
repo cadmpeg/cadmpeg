@@ -1347,9 +1347,13 @@ fn unit_system_from_length_scale_mm(
     let millimetres = scale.get();
     if (millimetres - 1.0).abs() <= EPS_UNIT_SCALE_AGREEMENT {
         legacy::PrincipalUnitSystem::MillimeterNewtonSecond
-    } else if (millimetres - 10.0).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+    } else if (millimetres - cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0).abs()
+        <= EPS_UNIT_SCALE_AGREEMENT
+    {
         legacy::PrincipalUnitSystem::CentimeterGramSecond
-    } else if (millimetres - 25.4).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+    } else if (millimetres - cadmpeg_ir::design::units::UnitSymbol::In.canonical().0).abs()
+        <= EPS_UNIT_SCALE_AGREEMENT
+    {
         legacy::PrincipalUnitSystem::InchPoundMassSecond
     } else {
         legacy::PrincipalUnitSystem::LegacyLengthScale(scale)

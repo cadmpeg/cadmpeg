@@ -47,6 +47,14 @@ pub enum XtLoss {
         /// First byte of the unread suffix.
         offset: usize,
     },
+    /// A framed stream declared nonzero user-field trailer words that are not
+    /// transferred.
+    PrimaryUserFieldsUnread {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Declared 4-byte user-field words skipped after each node.
+        words: u32,
+    },
     /// A framed primary node family that states model content has no
     /// consumer.
     PrimaryFamilyUnread {
@@ -1016,6 +1024,18 @@ fn node_family_name(kind: u16) -> String {
 }
 
 impl XtLoss {
+    /// Whether this fact duplicates a host-reported nonzero user-field trailer
+    /// warning or early-stop framing loss.
+    #[must_use]
+    pub const fn is_reported_by_host(
+        &self,
+        reported_user_fields: bool,
+        reported_stop: bool,
+    ) -> bool {
+        matches!(self, Self::PrimaryUserFieldsUnread { .. } if reported_user_fields)
+            || matches!(self, Self::PrimaryFramingStopped { .. } if reported_stop)
+    }
+
     /// The ordinal, in the caller's stream list, of the stream that the fact
     /// is about. A fact about the model has none.
     #[must_use]
@@ -1024,6 +1044,7 @@ impl XtLoss {
             Self::PrimaryEdgeUnresolved { stream, .. }
             | Self::PrimaryNodeUnresolved { stream, .. }
             | Self::PrimaryFramingStopped { stream, .. }
+            | Self::PrimaryUserFieldsUnread { stream, .. }
             | Self::PrimaryFamilyUnread { stream, .. }
             | Self::SchemaBaseUnestablished { stream, .. }
             | Self::SchemaFieldListsAssumed { stream, .. }
@@ -1086,6 +1107,11 @@ impl std::fmt::Display for XtLoss {
             Self::PrimaryFramingStopped { offset, .. } => write!(
                 f,
                 "node framing stops at stream byte {offset}; later nodes are not transferred"
+            ),
+            Self::PrimaryUserFieldsUnread { words, .. } => write!(
+                f,
+                "{}",
+                crate::records::PrimaryReadLosses::user_field_clause(*words)
             ),
             Self::PrimaryFamilyUnread { kind, count, .. } => write!(
                 f,

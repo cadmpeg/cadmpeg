@@ -58,7 +58,7 @@ pub(super) fn resolve(
         let loss = crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(format!(
             "Feature {feature} takes the profile of its section group {} from the end face that it adds in the plane of the Sketch: the regions of the Sketch whose boundary equals this face, which each curve that the stored rings name and the Sketch holds as profile geometry bounds.",
             group.record_index
-        ));
+        )).with_entity(feature.as_str());
         (shown, loss)
     }))
 }
