@@ -16,6 +16,7 @@ use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use std::collections::BTreeSet;
 
 /// The edges of the changed faces on one plane in one state.
 #[derive(Default)]
@@ -305,17 +306,17 @@ fn encloses_undecided(
             open.push(piece.region);
         }
     }
-    let mut next = 0_usize;
-    while let Some(&region) = open.get(next) {
-        let Some(step) = next.checked_add(1_usize) else {
-            return true;
-        };
-        next = step;
-        for &(from, to) in &neighbors {
-            if from == region && !open.contains(&to) {
-                open.push(to);
-            }
-        }
-    }
-    undecided.iter().any(|region| !open.contains(region))
+    // A segment borders at most two regions, so each pair joins both ways.
+    let uses = neighbors
+        .iter()
+        .enumerate()
+        .flat_map(|(pair, &(from, to))| [(from, pair), (to, pair)]);
+    let groups = cadmpeg_ir::disjoint_set::labels(sampled.len(), uses);
+    let open = open
+        .into_iter()
+        .map(|region| groups[region])
+        .collect::<BTreeSet<_>>();
+    undecided
+        .iter()
+        .any(|&region| !open.contains(&groups[region]))
 }

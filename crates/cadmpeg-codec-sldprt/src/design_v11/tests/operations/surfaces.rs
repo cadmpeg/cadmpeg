@@ -123,8 +123,7 @@ fn surface_with(
         words: words.into_iter().map(|words| (end, words)).collect(),
         boxes: boxes.collect(),
         moves: moves.collect(),
-        cuts: Vec::new(),
-        sections: Vec::new(),
+        ..WalkedSurfaces::default()
     };
     walk_of(&mut exact, &lane.id).surfaces = surfaces;
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);

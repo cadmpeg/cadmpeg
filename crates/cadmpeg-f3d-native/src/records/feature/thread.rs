@@ -253,6 +253,28 @@ impl DesignThreadForm {
         }
     }
 
+    /// Whether `groups` are the face-selection groups that this form states in
+    /// `scope`. The counted trailer of a standard-prefix form gives their count.
+    pub fn face_groups_hold(
+        self,
+        groups: &[u32],
+        scope: &super::scope::DesignParameterScope,
+        owners: &[crate::records::parameters::DesignParameterOwner],
+    ) -> bool {
+        match self {
+            Self::StandardLegacy | Self::StandardCompact => {
+                !groups.is_empty()
+                    && scope
+                        .reference_members()
+                        .values()
+                        .step_by(2)
+                        .take(groups.len())
+                        .eq(groups)
+            }
+            _ => groups == self.scoped_face_groups(scope, owners),
+        }
+    }
+
     pub const fn face_reference_start(self) -> usize {
         match self {
             Self::CompactExtended(_) | Self::CompactOwnersLeading | Self::StandardOwnersLeading => {
