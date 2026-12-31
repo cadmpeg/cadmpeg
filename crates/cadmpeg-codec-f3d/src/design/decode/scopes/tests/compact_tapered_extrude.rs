@@ -187,7 +187,16 @@ fn a_form_without_a_second_taper_behind_symmetric_extents_stays_unread() {
     let foreign_taper = frame(SYMMETRIC, 2, Some(99));
     let mut moved_count = frame(SYMMETRIC, 2, Some(TAPER));
     moved_count.reference_count += 10;
-    for refused in [other_direction, no_taper, foreign_taper, moved_count] {
+    let mut early_slots = frame(SYMMETRIC, 2, Some(TAPER));
+    let last_reference = early_slots.first_side - 1 - MARKED_REFERENCE_LEN;
+    early_slots.bytes[last_reference..early_slots.first_side].fill(0);
+    for refused in [
+        other_direction,
+        no_taper,
+        foreign_taper,
+        moved_count,
+        early_slots,
+    ] {
         assert_eq!(read(&refused), None);
     }
 }
