@@ -1579,23 +1579,6 @@ pub(crate) fn ortho_ref_dir(axis: [f64; 3], hint: [f64; 3]) -> [f64; 3] {
     }
 }
 
-pub(crate) fn rotate_around_axis(
-    p: [f64; 3],
-    origin: [f64; 3],
-    axis: [f64; 3],
-    angle: f64,
-) -> [f64; 3] {
-    let v = sub(p, origin);
-    let (s, c) = angle.sin_cos();
-    let k_cross_v = vec_cross(axis, v);
-    let k_dot_v = vec_dot(axis, v);
-    let rotated = add(
-        add(scale_vec(v, c), scale_vec(k_cross_v, s)),
-        scale_vec(axis, k_dot_v * (1.0 - c)),
-    );
-    add(origin, rotated)
-}
-
 pub(crate) fn next_idx(idx: usize, count: usize) -> usize {
     idx.checked_add(1).filter(|&n| n < count).unwrap_or(0)
 }

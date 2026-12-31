@@ -11,17 +11,17 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, TessellationId};
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 use cadmpeg_ir::tessellation::{Meshed, ShadedVertex, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::{BodyKind, Color, LoopRing, Sense};
+use cadmpeg_ir::transform::Turn;
 
 use crate::v7_elements::V7Element;
 use crate::v7_surface_lower::{
     add, alloc_vertex, build_knot_vector, centroid, col, dedup_ring, emit_cone_or_cylinder_brep,
-    emit_line_edge_pts, eval_curve_1d, next_idx, ortho_ref_dir, polygon_plane, pt3,
-    rotate_around_axis, scale_vec, sub, vec3, vec_cross, vec_dot, vec_norm, BrepScratch,
-    ConeBrepSpec, SurfaceLowerEnv, SurfaceLowerOutcome, CIRCLE_RATIO_TOL, DEGENERATE_LEN_TOL,
-    PLANAR_TOL_MM,
+    emit_line_edge_pts, eval_curve_1d, next_idx, ortho_ref_dir, polygon_plane, pt3, scale_vec, sub,
+    vec3, vec_cross, vec_dot, vec_norm, BrepScratch, ConeBrepSpec, SurfaceLowerEnv,
+    SurfaceLowerOutcome, CIRCLE_RATIO_TOL, DEGENERATE_LEN_TOL, PLANAR_TOL_MM,
 };
 
 const TRI_AREA_TOL: f64 = 1e-12;
@@ -679,15 +679,20 @@ fn emit_revolution_tessellation(
     };
     let mut positions: Vec<[f64; 3]> = Vec::new();
     let mut rings: Vec<Vec<u32>> = Vec::with_capacity(slice_count);
+    let Some(axis) = UnitVector3::new(vec3(axis_dir)) else {
+        return Ok(None);
+    };
     for s in 0..slice_count {
         let angle = if full_sweep {
             (usize_to_f64(s) / usize_to_f64(segs)) * TAU
         } else {
             (usize_to_f64(s) / usize_to_f64(segs)) * sweep_rad
         };
+        let turn = Turn::new(axis, angle);
         let mut ring = Vec::with_capacity(profile.len());
         for &p in profile {
-            let rotated = rotate_around_axis(p, axis_origin, axis_dir, angle);
+            let arm = turn.vector(vec3(sub(p, axis_origin)));
+            let rotated = add(axis_origin, [arm.x, arm.y, arm.z]);
             let Ok(idx) = u32::try_from(positions.len()) else {
                 return Ok(None);
             };
