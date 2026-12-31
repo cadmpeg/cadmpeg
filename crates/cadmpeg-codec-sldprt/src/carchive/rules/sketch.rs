@@ -153,17 +153,12 @@ fn block_map_follows(reader: &Reader<'_>) -> Res<bool> {
     let id_at = at_off(reader.p, block_map::IDENTIFIER, "block map identifier")?;
     let identifier = reader.pu32(id_at)?;
     let at = at_off(reader.p, block_map::LEN, "block map len")?;
-    if identifier <= block_map::COUNT_VALUE
-        || !reader.eq(at, &[0xff, 0xff])
-        || !isclass(reader, at, &["sgBlock"])?
-    {
+    let body = declaration_at(reader.b, at)
+        .filter(|declared| declared.name == "sgBlock")
+        .and_then(|declared| declared.body());
+    let Some(body) = body.filter(|_| identifier > block_map::COUNT_VALUE) else {
         return Ok(false);
-    }
-    let name_len_at = at_off(at, class_head::NAME_LENGTH, "block map name length")?;
-    let body = at
-        .checked_add(class_head::LEN)
-        .and_then(|p| p.checked_add(usize::from(reader.pu16(name_len_at).ok()?)))
-        .ok_or_else(|| bad("block map body"))?;
+    };
     let zero_at = at_off(body, block_head::ZERO, "block map zero")?;
     let body_id_at = at_off(body, block_head::IDENTIFIER, "block map body id")?;
     Ok(reader.pu32(zero_at)? == block_head::ZERO_VALUE && reader.pu32(body_id_at)? == identifier)
@@ -377,6 +372,7 @@ use super::feature::{
 };
 use super::frame::{frame, frame_end, plane_trailer, PLANE_TRAILER_LEADS, SECOND_FRAME_LEAD};
 use super::refs::{handle_run, handle_run_end, refblock, version_tail};
+use crate::declaration::declaration_at;
 use crate::layout::block_definition_identity as block_identity;
 use crate::layout::box_plane_value_tail as value_tail;
 use crate::layout::compact_mirror_plane_tail as compact_plane;
@@ -385,7 +381,6 @@ use crate::layout::context_vertex_name_tail as name_tail;
 use crate::layout::edge_context_lead_narrow as edge_lead_narrow;
 use crate::layout::face_support_two_sentinel as wide_support;
 use crate::layout::face_support_two_sentinel_narrow as narrow_support;
-use crate::layout::mfc_new_class_header as class_head;
 use crate::layout::named_two_sentinel_sketch_handle as named_handle;
 use crate::layout::named_two_sentinel_sketch_handle_before_9000 as named_handle_9000;
 use crate::layout::named_two_word_sketch_handle as two_word;
@@ -1358,57 +1353,62 @@ fn record(r: &mut Reader<'_>) -> Res<V> {
             ("body", V::Bytes(body)),
         ]));
     }
-    let saved = r.st.sk.three_d().then(|| r.snapshot());
+    if r.st.sk.three_d() {
+        if let Some(found) = r.form(|r| {
+            let a = r.u16()?;
+            let n = r.u16()?;
+            let mut handles = Vec::new();
+            for _ in 0..3 {
+                handles.push(r.ptr(None)?);
+            }
+            let extended = off(r.p, THREE_D_RECORD_TAIL)
+                .is_some_and(|p| r.zeros(p, THREE_D_EXTENSION_ZEROS))
+                && off(r.p, THREE_D_RECORD_TAIL + THREE_D_EXTENSION_ZEROS).is_some_and(|p| {
+                    r.pu32(p)
+                        .is_ok_and(|w| (1..=THREE_D_EXTENSION_WORD_MAX).contains(&w))
+                })
+                && off(r.p, THREE_D_RECORD_TAIL + THREE_D_EXTENSION + 4)
+                    .is_some_and(|p| isattr(r, p));
+            if off(r.p, THREE_D_RECORD_TAIL).is_some_and(|p| isattr(r, p)) || extended {
+                // A 3D sketch record whose handles are objects: the fixed tail
+                // follows them.
+                let body = r.slice(r.p, THREE_D_RECORD_TAIL - 4).to_vec();
+                r.skip(THREE_D_RECORD_TAIL - 4);
+                let id = r.u32()?;
+                let extension = if extended {
+                    // Fourteen zero bytes, a small u32, a u16 and a u32.
+                    r.skip(THREE_D_EXTENSION_ZEROS);
+                    V::List(vec![
+                        V::from(r.u32()?),
+                        V::from(r.u16()?),
+                        V::from(r.u32()?),
+                    ])
+                } else {
+                    V::None
+                };
+                return Ok(Some(V::map([
+                    ("extension", extension),
+                    ("kind", V::from(kind)),
+                    ("tag", V::from(tag)),
+                    ("a", V::from(a)),
+                    ("n", V::from(n)),
+                    (
+                        "handles",
+                        V::List(handles.into_iter().map(V::from).collect()),
+                    ),
+                    ("id", V::from(id)),
+                    ("body", V::Bytes(body)),
+                ])));
+            }
+            Ok(None)
+        })? {
+            return Ok(found);
+        }
+    }
     let a = r.u16()?;
     let n = r.u16()?;
-    let mut handles = Vec::new();
     for _ in 0..3 {
-        handles.push(r.ptr(None)?);
-    }
-    if let Some(saved) = saved {
-        let extended = off(r.p, THREE_D_RECORD_TAIL)
-            .is_some_and(|p| r.zeros(p, THREE_D_EXTENSION_ZEROS))
-            && off(r.p, THREE_D_RECORD_TAIL + THREE_D_EXTENSION_ZEROS).is_some_and(|p| {
-                r.pu32(p)
-                    .is_ok_and(|w| (1..=THREE_D_EXTENSION_WORD_MAX).contains(&w))
-            })
-            && off(r.p, THREE_D_RECORD_TAIL + THREE_D_EXTENSION + 4).is_some_and(|p| isattr(r, p));
-        if off(r.p, THREE_D_RECORD_TAIL).is_some_and(|p| isattr(r, p)) || extended {
-            // A 3D sketch record whose handles are objects: the fixed tail
-            // follows them.
-            let body = r.slice(r.p, THREE_D_RECORD_TAIL - 4).to_vec();
-            r.skip(THREE_D_RECORD_TAIL - 4);
-            let id = r.u32()?;
-            let extension = if extended {
-                // Fourteen zero bytes, a small u32, a u16 and a u32.
-                r.skip(THREE_D_EXTENSION_ZEROS);
-                V::List(vec![
-                    V::from(r.u32()?),
-                    V::from(r.u16()?),
-                    V::from(r.u32()?),
-                ])
-            } else {
-                V::None
-            };
-            return Ok(V::map([
-                ("extension", extension),
-                ("kind", V::from(kind)),
-                ("tag", V::from(tag)),
-                ("a", V::from(a)),
-                ("n", V::from(n)),
-                (
-                    "handles",
-                    V::List(handles.into_iter().map(V::from).collect()),
-                ),
-                ("id", V::from(id)),
-                ("body", V::Bytes(body)),
-            ]));
-        }
-        r.restore(saved);
-        r.skip(4);
-        for _ in 0..3 {
-            r.ptr(None)?;
-        }
+        r.ptr(None)?;
     }
     let m2 = r.u32()?;
     if m2 != 0xffff_fffe && m2 > 0xffff {
@@ -4921,6 +4921,9 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     let handle = r.ptr(None)?;
     let slot = handle.value().and_then(V::as_int);
     let slot = slot.and_then(|slot| u16::try_from(slot).ok());
+    if let (Some(slot), Some(&(_, at))) = (slot, r.open.last()) {
+        r.sketch_slots.push((at, id, slot));
+    }
     match (handle.class(), slot) {
         (Some("sgPointHandle"), slot) => r.note_sketch_point(id, slot),
         (Some(class), Some(slot)) => {
@@ -6387,14 +6390,10 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
     if !nok {
         reader.u32()?;
     }
-    let count = reader.u16()?;
-    for _ in 0..count {
-        reader.ptr(None)?;
-    }
-    let mask = reader.u16()?;
-    for _ in 0..mask {
-        reader.ptr(None)?;
-    }
+    let count =
+        super::feature::skip_counted_ptrs(reader, u16::MAX, "plane trailer first ref count")?;
+    let mask =
+        super::feature::skip_counted_ptrs(reader, u16::MAX, "plane trailer second ref count")?;
     if !nok && count == 0 && mask == 0 {
         for zeros_ in [0_usize, 2, 6, 8] {
             if zeros0(reader, reader.p, zeros_)
@@ -6492,10 +6491,7 @@ pub(crate) fn chain(r: &mut Reader<'_>) -> Res<V> {
         r.u32()?;
     }
     r.cstring()?;
-    let h = r.u16()?;
-    for _ in 0..h {
-        r.ptr(None)?;
-    }
+    super::feature::skip_counted_ptrs(r, u16::MAX, "profile handle count")?;
     let contour = r.u32()?;
     let pairs = r.u32()?;
     if pairs > CHAIN_PAIRS {
@@ -6553,10 +6549,7 @@ const OFFSET_PROFILE_ZEROS: usize = 64;
 const OFFSET_LOOPS: u32 = 1000;
 
 pub(crate) fn pgmprofile(reader: &mut Reader<'_>) -> Res<V> {
-    let nl = reader.u16()?;
-    for _ in 0..nl {
-        reader.ptr(None)?;
-    }
+    let nl = super::feature::skip_counted_ptrs(reader, u16::MAX, "offset profile loop count")?;
     reader.u16()?;
     let distance = reader.f64()?;
     let run = reader.zero_run(reader.p, OFFSET_PROFILE_ZEROS);
@@ -6642,10 +6635,7 @@ pub(crate) fn pgmprofile(reader: &mut Reader<'_>) -> Res<V> {
 pub(crate) fn pgmloop(r: &mut Reader<'_>) -> Res<V> {
     r.u32()?;
     r.u32()?;
-    let n = r.u16()?;
-    for _ in 0..n {
-        r.ptr(None)?;
-    }
+    let n = super::feature::skip_counted_ptrs(r, u16::MAX, "offset loop edge count")?;
     Ok(V::map([("edges", V::from(n))]))
 }
 
@@ -8428,12 +8418,7 @@ pub(crate) fn sgblock(r: &mut Reader<'_>) -> Res<V> {
     }
     let class = Arc::<str>::from("sgEntHandleData_c");
     if r.eq(r.p, &[0xff, 0xff]) {
-        r.skip(2);
-        r.u16()?;
-        let len = usize::from(r.u16()?);
-        let name = r.slice(r.p, len).to_vec();
-        r.skip(len);
-        if name.as_slice() != b"sgEntHandleData_c" {
+        if r.declared_class(r.p)? != class {
             return Err(bad("sgBlock handle data class"));
         }
         r.known.insert(r.counter, class.clone());
@@ -8546,35 +8531,38 @@ pub(crate) fn comprefaxis(r: &mut Reader<'_>) -> Res<V> {
         // The in-context form: u16 `0`, u16 `0` or `1` and a context component (with the
         // version), twelve zero bytes and i32 `-1`; then u16 `0` before the backed-up object of a
         // sketch's reference, or eight zero bytes, the line (seven f64) and a zero byte.
-        let snapshot = r.snapshot();
-        r.skip(4);
-        let context = r.ptr(None)?;
-        let minus_one = at_off(r.p, IN_CONTEXT_AXIS_LEAD, "in-context axis lead")?;
-        let after = at_off(minus_one, 4, "in-context axis after")?;
-        if r.zeros(r.p, IN_CONTEXT_AXIS_LEAD) && r.ffs(minus_one, 4) {
-            if r.zeros(after, 2) && off(after, 2).is_some_and(|p| objat(r, p)) {
-                r.p = at_off(after, 2, "in-context axis obj")?;
-                return Ok(V::map([
-                    ("component", V::from(component)),
-                    ("fid", V::from(fid)),
-                    ("context", V::from(context)),
-                ]));
+        if let Some(found) = r.form(|r| {
+            r.skip(4);
+            let context = r.ptr(None)?;
+            let minus_one = at_off(r.p, IN_CONTEXT_AXIS_LEAD, "in-context axis lead")?;
+            let after = at_off(minus_one, 4, "in-context axis after")?;
+            if r.zeros(r.p, IN_CONTEXT_AXIS_LEAD) && r.ffs(minus_one, 4) {
+                if r.zeros(after, 2) && off(after, 2).is_some_and(|p| objat(r, p)) {
+                    r.p = at_off(after, 2, "in-context axis obj")?;
+                    return Ok(Some(V::map([
+                        ("component", V::from(component)),
+                        ("fid", V::from(fid)),
+                        ("context", V::from(context)),
+                    ])));
+                }
+                let line_at = at_off(after, IN_CONTEXT_AXIS_GAP, "in-context axis gap")?;
+                let end = at_off(line_at, 8 * IN_CONTEXT_AXIS_VALUES, "in-context axis end")?;
+                if r.zeros(after, IN_CONTEXT_AXIS_GAP) && r.zeros(end, 1) {
+                    r.p = line_at;
+                    let line = f64s(r, IN_CONTEXT_AXIS_VALUES)?;
+                    r.skip(1);
+                    return Ok(Some(V::map([
+                        ("component", V::from(component)),
+                        ("fid", V::from(fid)),
+                        ("context", V::from(context)),
+                        ("line", line),
+                    ])));
+                }
             }
-            let line_at = at_off(after, IN_CONTEXT_AXIS_GAP, "in-context axis gap")?;
-            let end = at_off(line_at, 8 * IN_CONTEXT_AXIS_VALUES, "in-context axis end")?;
-            if r.zeros(after, IN_CONTEXT_AXIS_GAP) && r.zeros(end, 1) {
-                r.p = line_at;
-                let line = f64s(r, IN_CONTEXT_AXIS_VALUES)?;
-                r.skip(1);
-                return Ok(V::map([
-                    ("component", V::from(component)),
-                    ("fid", V::from(fid)),
-                    ("context", V::from(context)),
-                    ("line", line),
-                ]));
-            }
+            Ok(None)
+        })? {
+            return Ok(found);
         }
-        r.restore(snapshot);
     }
     let start_12 = at_off(r.p, 12, "reference axis handle start")?;
     let reach_40 = at_off(r.p, 40, "reference axis handle reach")?;

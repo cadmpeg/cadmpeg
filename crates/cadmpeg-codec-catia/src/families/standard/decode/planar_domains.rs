@@ -218,12 +218,9 @@ fn settle_orientation(
     let mut pairs = Vec::new();
     let mut crowded = Vec::new();
     for uses in edge_uses.values() {
-        match uses.as_slice() {
-            [] | [_] => {}
-            [(left, left_reversed), (right, right_reversed)] => {
-                pairs.push((*left, *right, left_reversed == right_reversed));
-            }
-            uses => crowded.extend(uses.iter().map(|(user, _)| *user)),
+        pairs.extend(disjoint_set::opposed_pair(uses.iter().copied()));
+        if uses.len() > 2 {
+            crowded.extend(uses.iter().map(|(user, _)| *user));
         }
     }
     let flips = disjoint_set::flips(seeds, pairs.iter().copied());

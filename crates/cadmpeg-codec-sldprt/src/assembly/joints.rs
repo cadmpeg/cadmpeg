@@ -48,10 +48,9 @@ use crate::stored::NATIVE_TO_IR;
 
 use super::mates::sides::MateSide;
 use super::mates::{MateAlignment, MateRecord};
+use super::{same_placement, EPS_SAME_TRANSLATION_MM};
 
 const EPS_DIRECTION_LENGTH: f64 = 1e-12;
-const EPS_FRAME_TRANSLATION: f64 = 1e-6;
-const EPS_FRAME_ROTATION: f64 = 1e-9;
 
 #[derive(Debug, Default)]
 pub(super) struct Joints {
@@ -172,16 +171,15 @@ impl Tree {
         ])?;
         let first = self
             .by_x
-            .partition_point(|(x, _)| x - tx < -EPS_FRAME_TRANSLATION);
+            .partition_point(|(x, _)| x - tx < -EPS_SAME_TRANSLATION_MM);
         sole(
             self.by_x[first..]
                 .iter()
-                .take_while(|(x, _)| x - tx <= EPS_FRAME_TRANSLATION)
+                .take_while(|(x, _)| x - tx <= EPS_SAME_TRANSLATION_MM)
                 .map(|&(_, index)| &self.paths[index])
                 .filter(|path| {
-                    path.world.is_some_and(|world| {
-                        world.agrees_with(stated, EPS_FRAME_TRANSLATION, EPS_FRAME_ROTATION)
-                    })
+                    path.world
+                        .is_some_and(|world| same_placement(world, stated))
                 }),
         )
     }

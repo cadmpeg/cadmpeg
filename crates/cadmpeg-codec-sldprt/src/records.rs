@@ -2075,6 +2075,14 @@ pub(crate) fn principal_plane_with_siblings(
     feature: &Feature,
     siblings: &[Feature],
 ) -> Option<PrincipalPlane> {
+    const SHIFTED: [u32; 3] = {
+        let [front, top, right] = PrincipalPlane::ORDINALS;
+        [front + 1, top + 1, right + 1]
+    };
+    const FROM_ONE: [u32; 3] = {
+        let [front, top, right] = PrincipalPlane::ORDINALS;
+        [front - 1, top - 1, right - 1]
+    };
     let is_builtin_plane = |candidate: &Feature| {
         classify(candidate) == Some(FeatureClass::ReferencePlane)
             && candidate.parameters.is_empty()
@@ -2087,19 +2095,19 @@ pub(crate) fn principal_plane_with_siblings(
             })
         })
     };
-    if !complete_triplet(PrincipalPlane::ORDINALS) {
-        const SHIFTED: [u32; 3] = {
-            let [front, top, right] = PrincipalPlane::ORDINALS;
-            [front + 1, top + 1, right + 1]
-        };
-        return (!complete_triplet(SHIFTED))
-            .then(|| principal_plane(feature))
-            .flatten();
-    }
+    let source = if complete_triplet(PrincipalPlane::ORDINALS) {
+        feature.source_value()?
+    } else if complete_triplet(SHIFTED) {
+        return None;
+    } else if complete_triplet(FROM_ONE) {
+        feature.source_value()?.checked_add(1)?
+    } else {
+        return principal_plane(feature);
+    };
     if !is_builtin_plane(feature) {
         return None;
     }
-    PrincipalPlane::from_ordinal(feature.source_value()?)
+    PrincipalPlane::from_ordinal(source)
 }
 
 pub(crate) fn makes_curve(record: &Feature) -> bool {
