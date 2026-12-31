@@ -1298,6 +1298,39 @@ mod tests {
         let one = [ONE_DIRECTION, "u32:3 u32:0 00*4", &first, NEXT];
         let (left, targets) = read_end(17_000, &one).expect("the end");
         assert_eq!((left, targets.len()), (10, 1));
+        // The offset's tail can follow that vertex.
+        for (tail, rest) in [(TAIL, 0), ("01 00 00 f64:0.25 00*48 u32:2 00*8", 71)] {
+            let one = [ONE_DIRECTION, "u32:3 u32:0 00*4", &first, tail, NEXT];
+            let (left, targets) = read_end(17_000, &one).expect("the end");
+            assert_eq!((left, targets.len(), vertices(&targets)), (10 + rest, 1, 1));
+        }
+    }
+
+    /// The line of the direction, then at most eight zero bytes and u16 `3` before the header.
+    #[test]
+    fn an_end_takes_the_direction_of_the_line_before_its_header() {
+        let read = |zeros: usize| {
+            let line = format!(
+                "04 80 00*4 00*2 i32:-12345 i32:-12345 i32:-12345 00*4 u32:17000 00*12 ff*4 \
+                 f64:0.5 f64:1 f64:2 f64:3 f64:0.25 f64:0 f64:1 f64:0 00*{zeros} 03 00"
+            );
+            let mut bytes = Vec::new();
+            for text in [&line, ONE_DIRECTION, "u32:0 u32:0", NEXT] {
+                push_fields(&mut bytes, text);
+            }
+            let classes = HashMap::from([
+                (2, "moFromEndSpec_c".into()),
+                (4, "moDirectionSpec_c".into()),
+            ]);
+            read_with_classes(&bytes, classes, 9, Some(17_000), |reader| {
+                endspec(reader)?;
+                let direction = reader.end_specs.last().and_then(|end| end.direction);
+                Ok::<_, Stop>((bytes.len() - reader.p, direction))
+            })
+        };
+        assert_eq!(read(0), Ok((10, Some([0.0, 1.0, 0.0]))));
+        assert_eq!(read(6), Ok((10, Some([0.0, 1.0, 0.0]))));
+        assert!(matches!(read(9), Err(Stop::Bad(_))));
     }
 
     #[test]
