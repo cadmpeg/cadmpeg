@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use super::super::body::tests::{noted_with, picks, scope_at, Document, STREAM};
 use super::super::place::tests::mirror_step;
 use super::super::timeline::{item_feature_id, project, ItemRecords, Projected};
-use super::Items;
+use super::{Item, Items};
 use crate::design::features::Feature as Stored;
 use crate::loss::F3dLossCode;
 use crate::record_ids::neutral_feature_id;
@@ -297,6 +297,26 @@ fn an_item_with_a_step_that_is_not_part_of_it_is_no_operation() {
     suppressed[0].tail_flags = Some(tail(false, false));
     suppressed[1].tail_flags = Some(tail(true, false));
     assert!(!grouped(&document(suppressed, &[ITEM, 50, 51])));
+}
+
+#[test]
+fn an_item_has_the_suppression_and_the_rolled_back_flag_of_its_steps() {
+    let mut steps = pair(8.0);
+    for step in &mut steps {
+        step.tail_flags = Some(tail(true, false));
+    }
+    for (suppressed, rolled_back, expected) in [
+        (true, false, true),
+        (false, false, false),
+        (true, true, false),
+    ] {
+        let item = Item::of(
+            (STREAM, ITEM),
+            Some(&tail(suppressed, rolled_back)),
+            steps.iter().collect(),
+        );
+        assert_eq!(item.is_some(), expected, "{suppressed} {rolled_back}");
+    }
 }
 
 /// A configuration cell can suppress one step alone, so its steps stay
