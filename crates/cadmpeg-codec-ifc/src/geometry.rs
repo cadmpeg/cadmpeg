@@ -37,8 +37,8 @@ use crate::facet_mesh::{
 pub(crate) use crate::geom_math::RawMesh;
 use crate::geom_math::{
     axis2_placement_any, cartesian_point_3d, cross, direction_3d, dot, fallback_x_for_z, normalize,
-    orthonormal_xy_from_z, scale, sub, to_finite_point, Vec3, CIRCLE_SEGMENTS, MAX_MESH_TRIANGLES,
-    MAX_MESH_VERTICES,
+    orthonormal_xy_from_z, revolve_turn, scale, sub, to_finite_point, Vec3, CIRCLE_SEGMENTS,
+    MAX_MESH_TRIANGLES, MAX_MESH_VERTICES,
 };
 use crate::loss::IfcLossCode;
 use crate::parse::{EntityGraph, EntityRecord, IfcValue};
@@ -55,7 +55,6 @@ const MAX_MAP_DEPTH: usize = 16;
 const MIN_AFFINE_DETERMINANT: f64 = 1e-18;
 const MIN_SCALE_FACTOR: f64 = 1e-15;
 const MIN_REVOLVE_ANGLE_RAD: f64 = 1e-9;
-const FULL_REVOLVE_TOL_RAD: f64 = 1e-6;
 const MIN_INNER_RADIUS_MM: f64 = 1e-9;
 const COINCIDENT_POINT_SQ_3D: f64 = 1e-18;
 
@@ -1170,21 +1169,7 @@ fn decode_revolved_area_solid(
     if !signed_angle.is_finite() || signed_angle.abs() < MIN_REVOLVE_ANGLE_RAD {
         return Err("revolution Angle must be finite and non-zero");
     }
-    let is_full = signed_angle.abs() >= TAU - FULL_REVOLVE_TOL_RAD;
-    let total_angle = if is_full {
-        if signed_angle >= 0.0 {
-            TAU
-        } else {
-            -TAU
-        }
-    } else {
-        signed_angle
-    };
-    let steps_f = (total_angle.abs() / TAU * f64::from(CIRCLE_SEGMENTS)).ceil();
-    let max_steps = usize::try_from(CIRCLE_SEGMENTS).unwrap_or(32);
-    let steps = cadmpeg_core::convert::truncate_f64_to_usize(steps_f)
-        .unwrap_or(max_steps)
-        .clamp(3, max_steps);
+    let (is_full, total_angle, steps) = revolve_turn(signed_angle);
     let ring_count = if is_full {
         steps
     } else {
