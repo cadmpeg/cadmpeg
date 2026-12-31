@@ -352,3 +352,33 @@ mod face_recipe_lengths;
 mod past_subentity_tags;
 mod two_clause_edge_recipe;
 mod work_plane;
+
+#[test]
+fn two_headers_of_one_record_name_no_header() {
+    let header = |offset| cadmpeg_f3d_native::records::decal::DesignRecordHeader {
+        id: cadmpeg_f3d_native::ids::native_design_record_header_id(
+            "f3d:Design/BulkStream.dat",
+            offset,
+        ),
+        record_index: 46,
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "256".to_owned(),
+        )
+        .unwrap(),
+        byte_offset: offset,
+    };
+    let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let native = cadmpeg_f3d_native::native::F3dNative {
+        design_record_headers: vec![header(0), header(32)],
+        ..Default::default()
+    };
+    crate::test_support::with_decode_context(|decode| {
+        let ctx = super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
+        assert!(ctx.records_by_index.is_empty());
+    });
+}

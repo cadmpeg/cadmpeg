@@ -249,11 +249,10 @@ impl<'a, 'd> Ctx<'a, 'd> {
         token: NativeToken,
         compacted_only: bool,
     ) -> Self {
-        let records_by_index = native
-            .design_record_headers
-            .iter()
-            .map(|record| ((design_stream(&record.id), record.record_index), record))
-            .collect::<FastMap<_, _>>();
+        let records_by_index =
+            crate::design::index_by_stream_record(&native.design_record_headers, |record| {
+                (&record.id, record.record_index)
+            });
         let recipes_by_id = if compacted_only {
             FastMap::default()
         } else {
