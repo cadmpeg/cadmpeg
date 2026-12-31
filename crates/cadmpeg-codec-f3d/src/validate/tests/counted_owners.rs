@@ -62,7 +62,7 @@ fn fits(frame_length: u64, value: f64, stored: f64) -> bool {
         native.design_record_headers.push(DesignRecordHeader {
             id: format!("{STREAM}:design-record-header#{record_index}"),
             record_index,
-            class_tag: "305".to_owned(),
+            class_tag: "305".to_owned().try_into().unwrap(),
             byte_offset: 0,
         });
     }
