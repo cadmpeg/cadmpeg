@@ -1571,9 +1571,7 @@ fn triangulate_polygon_vertex_indices(
                     vertices.get(usize::try_from(idx).ok()?).map(|p| p.get())
                 }));
                 local.clear();
-                if pts.len() != ring.len() {
-                    bump_inventory(&mut invalid_polys, 1, &mut capped);
-                } else {
+                if pts.len() == ring.len() {
                     if !cadmpeg_tessellate::polygon(
                         &pts,
                         cadmpeg_tessellate::POLYGON_EAR_LIMIT,
@@ -1592,6 +1590,8 @@ fn triangulate_polygon_vertex_indices(
                             polygon: poly_idx,
                         });
                     }
+                } else {
+                    bump_inventory(&mut invalid_polys, 1, &mut capped);
                 }
             }
             ring.clear();

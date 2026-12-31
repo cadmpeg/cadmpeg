@@ -8,16 +8,18 @@ use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PlacedPcurve,
 };
 use cadmpeg_ir::geometry::{
-    PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    Curve, CurveGeometry, PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+    SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, EdgeId, FaceId, LoopId, PcurveId, RegionId, ShellId, SurfaceId,
+    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
+    SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Region,
-    Sense, Shell,
+    Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
+    LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::CadIr;
@@ -61,7 +63,14 @@ fn scaled_patch() -> CadIr {
         ("d", Point3::new(2.0, 0.0, 2.0)),
     ];
     for (key, position) in corners {
-        cadmpeg_test_support::model::push_vertex(&mut ir, key, position);
+        ir.geometry.points.push(Point::new(
+            id(PointId::mint, key),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).unwrap(),
+            None,
+        ));
+        ir.geometry
+            .vertices
+            .push(Vertex::new(id(VertexId::mint, key), id(PointId::mint, key)));
     }
     let circle = |height: f64| {
         SolvedCurveGeometry::Circle(
@@ -118,7 +127,20 @@ fn scaled_patch() -> CadIr {
         ),
     ];
     for (side, curve, range, [start, end], sense, origin, direction) in sides {
-        cadmpeg_test_support::model::push_edge(&mut ir, side, curve, range, [start, end]);
+        ir.geometry.curves.push(Curve::new(
+            id(CurveId::mint, side),
+            CurveGeometry::Solved(curve),
+        ));
+        ir.geometry.edges.push(Edge {
+            ends: Some(EdgeEnds::new(
+                id(VertexId::mint, start),
+                id(VertexId::mint, end),
+            )),
+            ..Edge::new(
+                id(EdgeId::mint, side),
+                EdgeCarrier::new(Some(id(CurveId::mint, side)), Some(range)).unwrap(),
+            )
+        });
         ir.geometry.pcurves.push(Pcurve {
             id: id(PcurveId::mint, side),
             geometry: PcurveGeometry::Transformed(
