@@ -528,13 +528,7 @@ fn bar(container: &Container, member: usize) -> Option<&'static str> {
         Some("the order of its container is not stated")
     } else if container.built().is_some_and(|built| member >= built.len()) {
         Some("it lies after the rollback bar")
-    } else if matches!(
-        container,
-        Container::Ordered {
-            placement: Some(_),
-            ..
-        }
-    ) {
+    } else if container.is_placed() {
         Some("its container is placed")
     } else {
         None

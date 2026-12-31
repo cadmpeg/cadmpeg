@@ -547,15 +547,9 @@ fn placed_features<'a>(
             Ok(Placed {
                 feature,
                 rolled_back: placed.rolled_back,
-                in_placed_container: timeline.around(placed).any(|(container, _)| {
-                    matches!(
-                        container,
-                        Container::Ordered {
-                            placement: Some(_),
-                            ..
-                        }
-                    )
-                }),
+                in_placed_container: timeline
+                    .around(placed)
+                    .any(|(container, _)| container.is_placed()),
             })
         })
         .collect::<Result<Vec<_>, CodecError>>()?;

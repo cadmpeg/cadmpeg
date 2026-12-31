@@ -119,6 +119,19 @@ impl Container {
         }
     }
 
+    /// Whether the container states a placement, so that the coordinates of
+    /// its members are not those of the containers around it.
+    #[must_use]
+    pub const fn is_placed(&self) -> bool {
+        matches!(
+            self,
+            Self::Ordered {
+                placement: Some(_),
+                ..
+            }
+        )
+    }
+
     /// The members that the stated rollback of an ordered container builds.
     /// `None` for a container with no order, for an unstated rollback, and for
     /// a rollback that names no member.
