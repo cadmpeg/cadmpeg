@@ -3,7 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::reader::{bad, Reader, Res, V};
-use super::feature::{before_named_string, f64s, isclass, objat};
+use super::feature::{before_named_string, f64s, isclass, objat, ver_or};
 use super::frame::{frame, frame_end};
 use super::with_flag;
 
@@ -38,14 +38,23 @@ const REF_DIM_NO_ENTITY: usize = 6;
 
 const PLANE_ENTITY: &[&str] = &["moDimPlaneEntTag_c"];
 
-/// `moDimPlaneEntTag_c`: u16 `1`, the face of a dimension of one entity, and u32 `0` from
-/// `swVersion` 10000. The face reference takes in those four bytes below 10000.
+/// The first `swVersion` whose face reference takes in none of the zero bytes behind its trailer.
+const FACE_TRAILER_VERSION: u32 = 14000;
+
+/// `moDimPlaneEntTag_c`: u16 `1`, the face of a dimension of one entity, and eight zero bytes behind
+/// the trailer of the face reference. That reference takes in all eight below `swVersion` 10000, and
+/// four of them below [`FACE_TRAILER_VERSION`].
 pub(crate) fn plane_entity(r: &mut Reader<'_>) -> Res<V> {
     r.expect_bytes(&1_u16.to_le_bytes(), "plane entity u16 1")?;
     let face = r.ptr(Some(&["moCompFace_c"]))?;
-    if !before_named_string(r) {
-        r.expect_zeros(4, "plane entity u32 0")?;
-    }
+    let zeros = if before_named_string(r) {
+        0
+    } else if ver_or(r, u32::MAX) < FACE_TRAILER_VERSION {
+        4
+    } else {
+        8
+    };
+    r.expect_zeros(zeros, "plane entity zero bytes")?;
     Ok(V::from(face))
 }
 

@@ -194,11 +194,13 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
     }
     r.skip(132);
     let first = r.ptr(None)?;
-    let shown = r.handle_value.take().filter(|_| distance);
+    let reference = first.class() == Some("moRefDimHandle_c");
+    // A reference dimension drives no feature, so its value is no displayed length of one.
+    let shown = r.handle_value.take().filter(|_| distance && !reference);
     r.displayed.push((at, shown));
     // The handle of a reference dimension with its own parameter holds the entity handles itself.
     let whole = matches!(first.value(), Some(V::List(_)));
-    if first.class() == Some("moRefDimHandle_c") && !whole {
+    if reference && !whole {
         r.ptr(None)?;
     }
     r.ptr(None)?;

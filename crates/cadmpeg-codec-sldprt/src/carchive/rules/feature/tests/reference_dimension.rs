@@ -167,6 +167,72 @@ fn an_edge_in_an_entity_list_ends_with_its_empty_handle_block() {
     }
 }
 
+/// A display dimension of a length whose handle is that of an own-parameter dimension.
+#[test]
+fn the_value_of_a_reference_dimension_is_no_displayed_length() {
+    let mut held = handle(0);
+    held.truncate(held.len() - 28);
+    push_fields(
+        &mut held,
+        &format!("u32:8 u32:16 u32:1 u32:1 f64:{VALUE} ff fe ff 00"),
+    );
+    read_with_classes(&held, classes(), 5, Some(9_000), |reader| {
+        refdimhandle(reader).expect("the handle");
+        assert_eq!(reader.handle_value, Some(VALUE));
+    });
+
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "06 80 00*151 u32:0 00*105 ff fe ff 00 00*132 07 80");
+    bytes.extend(held);
+    push_fields(&mut bytes, "00 00");
+    let mut known = classes();
+    known.insert(6, "moDisplayDistanceDim_c".into());
+    known.insert(7, "moRefDimHandle_c".into());
+    read_with_classes(&bytes, known, 8, Some(9_000), |reader| {
+        let read = reader.ptr(None).expect("the display dimension");
+        assert_eq!(read.class(), Some("moDisplayDistanceDim_c"));
+        assert_eq!(reader.p, bytes.len());
+        assert_eq!(reader.displayed, [(2, None)]);
+    });
+}
+
+/// A plane entity whose face component names an earlier face, up to and with `zeros` zero bytes.
+fn plane(version: u32, zeros: usize) -> Vec<u8> {
+    let component = match version {
+        ..11_000 => "",
+        11_000..12_000 => "ff*16 00*8",
+        _ => "ff*16 00*20",
+    };
+    let mut bytes = Vec::new();
+    push_fields(
+        &mut bytes,
+        &format!("01 00 06 80 07 80 02 00 67 00 00*39 {component} 00 05 00 00*{zeros}"),
+    );
+    bytes
+}
+
+#[test]
+fn a_plane_entity_ends_with_the_zero_bytes_that_its_face_reference_leaves() {
+    let read = |version, bytes: &[u8]| {
+        let mut known = classes();
+        known.insert(6, "moCompFace_c".into());
+        known.insert(7, "moUnitComponent_c".into());
+        read_with_classes(bytes, known, 8, Some(version), |reader| {
+            plane_entity(reader).map(|_| reader.p)
+        })
+    };
+    for (version, zeros) in [(9_000, 0), (11_000, 4), (14_000, 8)] {
+        let bytes = plane(version, zeros);
+        assert_eq!(read(version, &bytes), Ok(bytes.len()), "{version}");
+        if let Some(fewer) = zeros.checked_sub(1) {
+            let mut short = plane(version, fewer);
+            push_fields(&mut short, "u32:1");
+            let end = read(version, &short);
+            assert!(matches!(end, Err(Stop::Bad(_))), "{version}: {end:?}");
+        }
+    }
+}
+
 #[test]
 fn a_plane_entity_opens_with_the_word_1() {
     let end = read_with(&[2, 0, 0, 0], Some(9_000), |reader| {
