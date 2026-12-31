@@ -12,7 +12,6 @@ use std::collections::HashSet;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::body_index::inserted_bodies_kind;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::topology::BodyKind;
 
 use super::new_body::states_whole_pieces;
 use super::{cap_profile_selection, CapPlane, Step};
@@ -72,6 +71,8 @@ fn adds_solid(resolution: ScopedExtrudeProfileResolution<'_>, state_ids: (i64, i
     let Some(step) = Step::of(resolution.histories, state_ids) else {
         return false;
     };
-    step.before()
-        .is_some_and(|before| inserted_bodies_kind(&before, &step.after) == Some(BodyKind::Solid))
+    step.before().is_some_and(|before| {
+        inserted_bodies_kind(&before, &step.after)
+            == Some(cadmpeg_ir::design::options::BodyForm::Solid)
+    })
 }

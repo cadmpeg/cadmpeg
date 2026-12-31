@@ -369,8 +369,7 @@ pub(in crate::design_v11) fn suffixes(operation: &FeatureOperation) -> Option<Ve
         .iter()
         .map(|value| match value {
             NativeOption::Integer(Dimension::Literal(value)) => u64::try_from(*value).ok(),
-            NativeOption::Text(Dimension::Literal(value)) => value.as_str().parse().ok(),
-            _ => None,
+            other => other.literal_text()?.parse().ok(),
         })
         .collect()
 }
