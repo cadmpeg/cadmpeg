@@ -1253,11 +1253,10 @@ fn a_nested_override_moves_the_part_in_one_use_of_a_subassembly() {
         ),
         Occurrence {
             overrides: vec![NestedOverride {
-                path: OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence("cube")))]),
                 transform: Some(translation(-30.0, 0.0, 0.0)),
-                suppressed: None,
-                visible: None,
-                representation: None,
+                ..NestedOverride::new(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+                    occurrence("cube"),
+                ))]))
             }],
             ..Occurrence::new(
                 occurrence("high"),

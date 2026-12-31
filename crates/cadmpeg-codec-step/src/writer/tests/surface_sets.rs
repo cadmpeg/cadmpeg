@@ -368,27 +368,24 @@ fn profile_on(target: cadmpeg_ir::pmi::PmiTarget) -> cadmpeg_ir::pmi::PmiAnnotat
         GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiMagnitude, PmiQuantity, PmiValue,
     };
     PmiAnnotation {
-        unstated: None,
-        id: PmiId::mint("test:surface-set:pmi#profile").unwrap(),
         name: Some("profile".into()),
-        visible: None,
-        targets: vec![target.into()],
-        definition: PmiDefinition::GeometricTolerance {
-            tolerance: GeometricToleranceKind::SurfaceProfile,
-            magnitude: PmiMagnitude::new(PmiValue::new(0.5, PmiQuantity::Length).unwrap()),
-            defined_unit: None,
-            defined_area_unit: None,
-            defined_area_second_unit: None,
-            datum_system: None,
-            modifiers: Vec::new(),
-            displacement: None,
-            maximum_upper: None,
-            composite_of: None,
-            zones: Vec::new(),
-        },
-        native_ref: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..PmiAnnotation::new(
+            PmiId::mint("test:surface-set:pmi#profile").unwrap(),
+            vec![target.into()],
+            PmiDefinition::GeometricTolerance {
+                tolerance: GeometricToleranceKind::SurfaceProfile,
+                magnitude: PmiMagnitude::new(PmiValue::new(0.5, PmiQuantity::Length).unwrap()),
+                defined_unit: None,
+                defined_area_unit: None,
+                defined_area_second_unit: None,
+                datum_system: None,
+                modifiers: Vec::new(),
+                displacement: None,
+                maximum_upper: None,
+                composite_of: None,
+                zones: Vec::new(),
+            },
+        )
     }
 }
 

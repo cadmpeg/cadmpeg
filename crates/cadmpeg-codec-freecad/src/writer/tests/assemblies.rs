@@ -305,13 +305,10 @@ fn a_nested_override_moves_the_part_in_one_use_of_a_subassembly() {
     place(&mut ir, "box", "unit", "box", translation(1.0, 2.0, 3.0));
     let high = place(&mut ir, "high", "top", "unit", translation(0.0, 0.0, 200.0));
     high.overrides.push(NestedOverride {
-        path: OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
-            OccurrenceId::mint("test:model:occurrence#box").unwrap(),
-        ))]),
         transform: Some(translation(-30.0, 0.0, 0.0)),
-        suppressed: None,
-        visible: None,
-        representation: None,
+        ..NestedOverride::new(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            OccurrenceId::mint("test:model:occurrence#box").unwrap(),
+        ))]))
     });
 
     let (bytes, _) = write(&ir);

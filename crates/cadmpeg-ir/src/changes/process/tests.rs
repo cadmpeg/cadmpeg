@@ -383,17 +383,11 @@ fn a_bound_pmi_dimension_loses_its_cached_fit_deviations() {
         let mut dimension = PmiDimension::new(PmiDimensionKind::Diameter);
         dimension.nominal = Some(nominal);
         dimension.tolerance = Some(tolerance);
-        PmiAnnotation {
-            id: id("pmi", key),
-            name: None,
-            visible: None,
-            targets: Vec::new(),
-            definition: PmiDefinition::Dimension(dimension),
-            native_ref: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            unstated: None,
-        }
+        PmiAnnotation::new(
+            id("pmi", key),
+            Vec::new(),
+            PmiDefinition::Dimension(dimension),
+        )
     };
     document.model.pmi = vec![
         annotation(

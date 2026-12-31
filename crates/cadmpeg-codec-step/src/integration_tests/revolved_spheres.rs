@@ -252,24 +252,21 @@ fn revolved_sphere_keeps_what_names_its_surface() {
     let mut ir = decode_inline(&records).into_parts().0;
     spin_spheres(&mut ir, Some([-FRAC_PI_2, FRAC_PI_2]));
     ir.model.pmi = vec![PmiAnnotation {
-        unstated: None,
-        id: PmiId::mint("test:sphere:pmi#size").unwrap(),
         name: Some("size".into()),
-        visible: None,
-        targets: vec![PmiTarget::Surface {
-            surface: ir.geometry.faces[0].surface.clone(),
-        }
-        .into()],
-        definition: PmiDefinition::Dimension({
-            let mut dimension = PmiDimension::new(PmiDimensionKind::Size);
-            dimension.nominal = Some(Dimension::Literal(
-                PmiValue::new(10.0, PmiQuantity::Length).unwrap(),
-            ));
-            dimension
-        }),
-        native_ref: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..PmiAnnotation::new(
+            PmiId::mint("test:sphere:pmi#size").unwrap(),
+            vec![PmiTarget::Surface {
+                surface: ir.geometry.faces[0].surface.clone(),
+            }
+            .into()],
+            PmiDefinition::Dimension({
+                let mut dimension = PmiDimension::new(PmiDimensionKind::Size);
+                dimension.nominal = Some(Dimension::Literal(
+                    PmiValue::new(10.0, PmiQuantity::Length).unwrap(),
+                ));
+                dimension
+            }),
+        )
     }];
     let (text, _) = written_with_losses(&ir, StepSchema::Ap242Edition3);
     let instances: Vec<(&str, &str)> = text

@@ -925,7 +925,10 @@ fn emit_frame(
             .ok_or_else(|| CodecError::malformed("datum precedence exceeds its lane"))?
             .push((id, modifiers.get(at).cloned().unwrap_or_default()));
     }
-    cells.truncate(cell.saturating_add(1));
+    let filled = cell
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("datum precedence exceeds its lane"))?;
+    cells.truncate(filled);
     let references = DatumReference::compartments(cells.into_iter().map(Some))
         .ok_or_else(|| CodecError::malformed("datum precedence exceeds its lane"))?;
     // The reference frame states no modifiers. Tolerances that share it can

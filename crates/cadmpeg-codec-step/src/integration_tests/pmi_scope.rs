@@ -16,29 +16,26 @@ use crate::StepSchema;
 
 fn profile(id: &str, targets: Vec<PmiTarget>, modifiers: Vec<ToleranceModifier>) -> PmiAnnotation {
     PmiAnnotation {
-        unstated: None,
-        id: PmiId::mint(format!("test:scope:pmi#{id}")).expect("fixture identity"),
         name: Some(id.into()),
-        visible: None,
-        targets: targets.into_iter().map(Into::into).collect(),
-        definition: PmiDefinition::GeometricTolerance {
-            tolerance: GeometricToleranceKind::SurfaceProfile,
-            magnitude: PmiMagnitude::new(
-                PmiValue::new(0.5, PmiQuantity::Length).expect("finite fixture length"),
-            ),
-            defined_unit: None,
-            defined_area_unit: None,
-            defined_area_second_unit: None,
-            datum_system: None,
-            modifiers,
-            displacement: None,
-            maximum_upper: None,
-            composite_of: None,
-            zones: Vec::new(),
-        },
-        native_ref: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..PmiAnnotation::new(
+            PmiId::mint(format!("test:scope:pmi#{id}")).expect("fixture identity"),
+            targets.into_iter().map(Into::into).collect(),
+            PmiDefinition::GeometricTolerance {
+                tolerance: GeometricToleranceKind::SurfaceProfile,
+                magnitude: PmiMagnitude::new(
+                    PmiValue::new(0.5, PmiQuantity::Length).expect("finite fixture length"),
+                ),
+                defined_unit: None,
+                defined_area_unit: None,
+                defined_area_second_unit: None,
+                datum_system: None,
+                modifiers,
+                displacement: None,
+                maximum_upper: None,
+                composite_of: None,
+                zones: Vec::new(),
+            },
+        )
     }
 }
 
@@ -163,24 +160,21 @@ fn independent_size_dimensions_keep_disjoint_geometric_targets() {
         .into_iter()
         .enumerate()
         .map(|(index, name)| PmiAnnotation {
-            unstated: None,
-            id: PmiId::mint(format!("test:dimension:pmi#{name}")).unwrap(),
             name: Some(name.into()),
-            visible: None,
-            targets: vec![PmiTarget::Face {
-                face: ir.geometry.faces[index].id.clone(),
-            }
-            .into()],
-            definition: PmiDefinition::Dimension({
-                let mut dimension = PmiDimension::new(PmiDimensionKind::Size);
-                dimension.nominal = Some(Dimension::Literal(
-                    PmiValue::new(1.0, PmiQuantity::Length).unwrap(),
-                ));
-                dimension
-            }),
-            native_ref: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..PmiAnnotation::new(
+                PmiId::mint(format!("test:dimension:pmi#{name}")).unwrap(),
+                vec![PmiTarget::Face {
+                    face: ir.geometry.faces[index].id.clone(),
+                }
+                .into()],
+                PmiDefinition::Dimension({
+                    let mut dimension = PmiDimension::new(PmiDimensionKind::Size);
+                    dimension.nominal = Some(Dimension::Literal(
+                        PmiValue::new(1.0, PmiQuantity::Length).unwrap(),
+                    ));
+                    dimension
+                }),
+            )
         })
         .collect();
     let (output, report) = written_step(&ir, StepSchema::Ap242Edition3);
