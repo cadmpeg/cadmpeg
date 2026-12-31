@@ -28,7 +28,7 @@ use cadmpeg_f3d_native::records::feature::{
     assembly::DesignAssemblyOperandQualifier,
     assembly_features::{
         DesignComponentInsertConstruction, DesignComponentInsertPlacement,
-        DesignComponentOccurrence,
+        DesignComponentOccurrence, DesignComponentOccurrencePlacement,
     },
     scope::DesignParameterScope,
 };
@@ -222,6 +222,28 @@ pub(crate) fn project_local_components_with_types(
 }
 
 const STORED_FRAME_OCCURRENCE_SUFFIX: &str = "/stored-frame-occurrence";
+
+/// Whether `occurrence` is the seed of a pattern of the component
+/// `component_guid`: its Base occurrence.
+pub(crate) fn is_pattern_seed(
+    occurrence: &DesignComponentOccurrence,
+    component_guid: &str,
+) -> bool {
+    occurrence
+        .component_guid
+        .as_str()
+        .eq_ignore_ascii_case(component_guid)
+        && matches!(
+            occurrence.placement(),
+            DesignComponentOccurrencePlacement::Base
+        )
+}
+
+/// The occurrence ordinal of the copy that pattern instance `instance` makes.
+/// The seed is instance 0.
+pub(crate) fn pattern_copy_ordinal(instance: usize) -> Option<u32> {
+    u32::try_from(instance).ok()?.checked_add(1)
+}
 
 pub(crate) fn is_stored_frame_occurrence(occurrence: &Occurrence) -> bool {
     occurrence
