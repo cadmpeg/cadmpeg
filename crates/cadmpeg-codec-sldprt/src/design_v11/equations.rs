@@ -645,7 +645,7 @@ fn evaluated_globals(lines: &[LineResult]) -> NameMap<f64> {
             let Some(value) = value.filter(|_| !name.contains('@')) else {
                 continue;
             };
-            globals.insert_where(name, value, |left, right| same_number(*left, *right));
+            globals.insert_where(name, &value, |left, right| same_number(*left, *right));
         }
     }
     globals

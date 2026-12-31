@@ -422,17 +422,17 @@ impl<T> Default for NameMap<T> {
 
 impl<T: Clone + PartialEq> NameMap<T> {
     pub(crate) fn insert(&mut self, name: &str, value: T) {
-        self.insert_where(name, value, T::eq);
+        self.insert_where(name, &value, T::eq);
     }
 
     /// As [`Self::insert`], where `same` says whether two values agree.
-    pub(crate) fn insert_where(&mut self, name: &str, value: T, same: impl Fn(&T, &T) -> bool) {
+    pub(crate) fn insert_where(&mut self, name: &str, value: &T, same: impl Fn(&T, &T) -> bool) {
         for (held, key) in [
             (&mut self.folded, name.to_lowercase()),
             (&mut self.exact, name.to_owned()),
         ] {
             held.entry(key)
-                .and_modify(|held| *held = held.take().filter(|held| same(held, &value)))
+                .and_modify(|held| *held = held.take().filter(|held| same(held, value)))
                 .or_insert_with(|| Some(value.clone()));
         }
     }

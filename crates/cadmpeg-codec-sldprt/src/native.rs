@@ -590,6 +590,15 @@ impl SldprtNative {
             check_parents!("feature", owner, history.features)?;
         }
         self.validate(ctx, linear)?;
+        self.emit(ctx, namespace)
+    }
+
+    /// Writes the records as they are.
+    pub(crate) fn emit(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        namespace: &mut cadmpeg_ir::NativeNamespace,
+    ) -> Result<(), cadmpeg_ir::NativeConvertError> {
         SLDPRT_CATALOGUE.emit_all(ctx, self, namespace)?;
         Ok(())
     }
@@ -606,8 +615,8 @@ impl SldprtNative {
             let features = history.features.iter().map(|record| record.ordinal);
             check_ordinals(&history.id, "feature", features)?;
         }
-        lanes::admit(self, ctx, linear)?;
-        check_lanes(&self.feature_histories, &self.feature_input_lanes)
+        check_lanes(&self.feature_histories, &self.feature_input_lanes)?;
+        lanes::admit(self, ctx, linear)
     }
 }
 

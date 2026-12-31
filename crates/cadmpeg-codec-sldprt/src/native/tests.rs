@@ -909,10 +909,9 @@ fn native_load_refuses_a_forged_object_name_length_byte_after_a_store() {
 
     let mut forged = cadmpeg_ir::NativeNamespace::default();
     typed
-        .store(
+        .emit(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &mut forged,
-            cadmpeg_ir::units::Tolerances::default().linear,
         )
         .unwrap();
     let error = crate::test_support::native::load_under(
