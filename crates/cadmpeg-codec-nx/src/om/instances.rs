@@ -34,14 +34,9 @@ impl<O> MultiInstanceOutputs<O> {
         if !(1..=254).contains(&references.len()) {
             return Err("trailing_object_indices: must contain 1 through 254 references");
         }
-        for (position, ((_, ordinal), computed)) in rows
-            .iter()
-            .zip(Self::selector_ordinals(
-                rows.iter().map(|(s, _)| s.atom.value()),
-            ))
-            .enumerate()
-        {
-            let _ = position;
+        for ((_, ordinal), computed) in rows.iter().zip(Self::selector_ordinals(
+            rows.iter().map(|(s, _)| s.atom.value()),
+        )) {
             if computed != Some(*ordinal) {
                 return Err("ordinals: each selector must enumerate instances from two");
             }
@@ -76,16 +71,8 @@ impl<O> MultiInstanceOutputs<O> {
         &self.references
     }
 
-    pub(crate) fn ordinals(&self) -> impl ExactSizeIterator<Item = u8> + '_ {
-        self.selectors
-            .iter()
-            .enumerate()
-            .map(move |(position, selector)| {
-                let preceding = self.selectors[..position]
-                    .iter()
-                    .filter(|prior| prior.atom.value() == selector.atom.value())
-                    .count();
-                u8::try_from(preceding + 2).expect("validated selector count fits u8")
-            })
+    pub(crate) fn ordinals(&self) -> impl Iterator<Item = u8> + '_ {
+        Self::selector_ordinals(self.selectors.iter().map(|selector| selector.atom.value()))
+            .flatten()
     }
 }
