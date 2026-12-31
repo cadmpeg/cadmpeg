@@ -115,8 +115,8 @@ pub(super) fn sweep(
             .into_iter()
             .filter(|group| !group.members().is_empty()),
     );
-    let profile =
-        sole(sections).and_then(|group| source.read.profile(source.scope, group, carrier));
+    let profile = sole(sections.into_iter())
+        .and_then(|group| source.read.profile(source.scope, group, carrier));
     let orientation = match guide {
         Some(guide) => Some(SweepOrientation::Surface(
             source.members(Some(guide), "the guide surface"),
