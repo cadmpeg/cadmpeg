@@ -939,21 +939,25 @@ edge, in the older version. Compare the five tag bytes and the embedded curves.
 **Question.** Which field encodes the angular sector of a sketch `CLSID_JDim`
 dimension of kind `3`, what do linear
 orientation bits `0x05` equal to `0x05` in byte 11 mean, does byte 15 state
-the driving state of a diameter in kind `5` and without a trailing value, and how should hole
-diameters and concentric radial differences be represented in the neutral IR?
+the driving state of a diameter in kind `5` and without a trailing value, and how should
+concentric radial differences, and hole diameters that no hole step states, be
+represented in the neutral IR?
 
 **Known.** Section 5.5 defines the operand list, axis flags and value offsets
 for kinds `1`, `2`, `3`, `4` and `5`. Kind `3` stores the displayed angle in
 radians, which can equal the minor, supplementary or reflex angle between the
 two lines; byte 11 varies across those cases without a settled bit assignment.
-Kind `4` on `CLSID_JHole2d` (99 bytes) stores the hole radius at offset 66 of
-the hole object and twice that radius in the trailing value block, but the
-neutral IR `SketchRelation::Radial` refuses a `Point` entity, so it stays
-unread. Concentric radial-difference dimensions (offset 12 equal to `1` or bit
+Kinds `4` and `5` on `CLSID_JHole2d` (99 bytes) store the hole radius at offset
+66 of the hole object as the header value, and twice that radius in the trailing
+value block. The bore diameter of the hole step states this size, and the
+dimension then adds no constraint and no loss (section 5.5). The dimension stays
+unread when no hole step uses the hole position, when the step states no bore
+diameter, or when the values do not agree. The neutral IR
+`SketchRelation::Radial` refuses a `Point` entity, so the sketch cannot state
+such a diameter. Concentric radial-difference dimensions (offset 12 equal to `1` or bit
 `0x80` of offset 11 set) measure `|r1 - r2|`, which has no unambiguous neutral
 IR representation and stays unread. DR-6415 holds kind `9`. Bit `0x01` of byte
-15 tells whether the header
-value of a diameter is the radius. This agrees with the trailing value of kind
+15 tells whether the header value of a diameter is the radius. This agrees with the trailing value of kind
 `4`, where few records have the bit clear. It is inferred for kind `5` and for
 records without a trailing value (`parameters.diameter-assumed`). A
 named `Name Manager object` entry links to a profile `CLSID_JDim` by its object
