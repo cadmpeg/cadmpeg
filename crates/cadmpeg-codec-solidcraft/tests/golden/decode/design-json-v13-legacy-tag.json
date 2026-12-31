@@ -167,7 +167,7 @@
       "surfaces": [],
       "vertices": []
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -316,7 +316,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "34821c19bcb8bdea723d43c74d7c2ef392b8e0cbe776f541e22758ff27a0c65d",
+    "content_digest": "12cf3ba3609a93a6815da0e7488c4b21e0a5348c9cb45c404e4292d626e8bd31",
     "decode_digest": "50eea0c7e5904d9d92ece3f54ee6bb46f5f4e20d28e253f81b023ec28325c7b4",
     "file_digests": {},
     "retained_records": {
