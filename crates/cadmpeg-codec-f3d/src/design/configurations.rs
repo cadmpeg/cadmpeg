@@ -129,6 +129,25 @@ pub(crate) fn root_document(documents: &[DesignConfiguration], table_id: &str) -
     candidates.is_empty().then_some(index)
 }
 
+pub(crate) fn apply_cell_updates<'a>(
+    parameters: &mut BTreeMap<ParameterId, OwnParameter>,
+    updates: impl IntoIterator<Item = (&'a ParameterId, Option<&'a str>, Option<&'a CellValue>)>,
+    clear_missing: bool,
+) {
+    for (id, expression, value) in updates {
+        let Some(parameter) = parameters.get_mut(id) else {
+            continue;
+        };
+        if let Some(text) = expression {
+            parameter.cell.expression.clear();
+            parameter.cell.expression.push_str(text);
+        }
+        if clear_missing || value.is_some() {
+            parameter.cell.value = value.cloned();
+        }
+    }
+}
+
 pub(crate) struct ConfigurationTargets<'a> {
     pub(crate) parameters: &'a [cadmpeg_f3d_native::records::parameters::DesignParameter],
     pub(crate) owners: &'a [cadmpeg_f3d_native::records::parameters::DesignParameterOwner],

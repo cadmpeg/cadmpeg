@@ -288,6 +288,36 @@ fn unique_feature_surface_row(
         .is_some_and(|row| row.feature_id == feature_id && row.kind.same_family(expected_kind))
 }
 
+pub(in crate::decode) fn repeated_saved_spline_entity_ids(
+    definition: &crate::feature::definitions::FeatureDefinition,
+) -> BTreeSet<u32> {
+    cadmpeg_core::decode::repeated_keys(saved_section_entities(definition).filter_map(|entity| {
+        match entity {
+            crate::feature::definitions::FeatureSavedEntity::Spline(spline) => spline.entity_id,
+            _ => None,
+        }
+    }))
+}
+
+pub(in crate::decode) fn saved_spline_curve_id(
+    counts: &std::collections::BTreeMap<u32, usize>,
+    definition: &crate::feature::definitions::FeatureDefinition,
+    spline: &crate::feature::definitions::FeatureSavedSpline,
+    repeated_entity_ids: &BTreeSet<u32>,
+) -> Result<(CurveId, String), cadmpeg_core::CodecError> {
+    let suffix = match spline.entity_id {
+        Some(entity_id) if !repeated_entity_ids.contains(&entity_id) => format!("{entity_id}"),
+        _ => format!("offset{}", spline.offset),
+    };
+    let def_scope = crate::decode::sketch_ids::definition_scoped_id(counts, definition, "");
+    let def_scope = def_scope.strip_prefix('#').unwrap_or(&def_scope);
+    let curve_id = crate::identity::compose_checked::<CurveId>(
+        &crate::identity::FEATDEFS_SAVED_SPLINE_CURVE,
+        format_args!("{def_scope}:{suffix}"),
+    )?;
+    Ok((curve_id, suffix))
+}
+
 pub(in super::super) fn transfer_saved_spline_curves(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -296,6 +326,7 @@ pub(in super::super) fn transfer_saved_spline_curves(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
+    let counts = crate::decode::sketch_ids::definition_id_counts(scan);
     let mut transferred = 0_usize;
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(definition) =
@@ -303,6 +334,7 @@ pub(in super::super) fn transfer_saved_spline_curves(
         else {
             continue;
         };
+        let repeated = repeated_saved_spline_entity_ids(definition);
         for spline in saved_section_entities(definition).filter_map(|entity| match entity {
             crate::feature::definitions::FeatureSavedEntity::Spline(spline) => Some(spline),
             _ => None,
@@ -310,15 +342,7 @@ pub(in super::super) fn transfer_saved_spline_curves(
             let Some(nurbs) = saved_spline_curve(ctx, spline, losses)? else {
                 continue;
             };
-            let suffix = if let Some(entity_id) = spline.entity_id {
-                format!("{entity_id}")
-            } else {
-                format!("offset{}", spline.offset)
-            };
-            let curve_id = crate::identity::compose_checked::<CurveId>(
-                &crate::identity::FEATDEFS_SAVED_SPLINE_CURVE,
-                format_args!("{}:{suffix}", definition.identity.id()),
-            )?;
+            let (curve_id, suffix) = saved_spline_curve_id(&counts, definition, spline, &repeated)?;
             let Some(placed) = placed_section_nurbs(transform, &nurbs) else {
                 push_saved_spline_loss(
                     losses,
@@ -1672,13 +1696,14 @@ pub(in crate::decode) fn sampled_hole_circle_range(
         };
         let sid = revolved_surface.id.as_str();
         let bounded_owner = if sid.starts_with("creo:visibgeom:surface#") {
-            let mut owners = scan.surfaces.rows.iter().filter(|s| s.id == revolved_face);
+            let owners = scan.surfaces.rows.iter().filter(|s| s.id == revolved_face);
             let expected = if is_cone {
                 crate::surface::SurfaceKind::Cone
             } else {
                 crate::surface::SurfaceKind::Cylinder
             };
-            matches!((owners.next(), owners.next()), (Some(o), None) if o.feature_id == row.feature_id && o.kind == expected)
+            cadmpeg_core::decode::exactly_one(owners)
+                .is_some_and(|o| o.feature_id == row.feature_id && o.kind == expected)
                 && (is_cone
                     || crate::surface::unique_surface_parameter(
                         &scan.surfaces.parameters,
@@ -1688,12 +1713,13 @@ pub(in crate::decode) fn sampled_hole_circle_range(
                     .and_then(|frame| frame.length())
                     .is_some())
         } else if !is_cone && sid.starts_with("creo:actdatums:surface#") {
-            let mut owners = scan
+            let owners = scan
                 .planes
                 .datum_cylinders
                 .iter()
                 .filter(|s| s.id == revolved_face);
-            matches!((owners.next(), owners.next()), (Some(o), None) if o.feature_id == row.feature_id && o.frame.length().is_some())
+            cadmpeg_core::decode::exactly_one(owners)
+                .is_some_and(|o| o.feature_id == row.feature_id && o.frame.length().is_some())
         } else {
             false
         };
@@ -1762,7 +1788,7 @@ fn hole_generator_patch<'a>(
         )?;
         (frame, bounds)
     } else if surface.id.as_str().starts_with("creo:actdatums:surface#") {
-        let datum = crate::uniqueness::exactly_one(
+        let datum = cadmpeg_core::decode::exactly_one(
             scan.planes
                 .datum_cylinders
                 .iter()
@@ -1770,7 +1796,7 @@ fn hole_generator_patch<'a>(
         )?;
         (datum.feature_id == owner).then_some(())?;
         let section =
-            crate::uniqueness::exactly_one(scan.framing.sections.iter().filter(|section| {
+            cadmpeg_core::decode::exactly_one(scan.framing.sections.iter().filter(|section| {
                 section.name() == "ActDatums" && section.contains(datum.offset_in_payload)
             }))?;
         let (payload, rows, cache) = actdatums
