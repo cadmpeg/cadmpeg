@@ -1046,7 +1046,7 @@ fn report_assumed_source_kinds(report: &mut DecodeBody, parameters: &[DesignPara
             parameter.kind() == DesignParameterKind::Feature
                 && parameter.owner_record_index().is_none()
                 && !parameter.flags().detached
-                && !is_feature_input_source_kind(parameter.source_kind())
+                && !is_feature_input_source_kind(parameter.source_kind().as_str())
         })
         .map(|parameter| parameter.id.as_str())
         .collect();
