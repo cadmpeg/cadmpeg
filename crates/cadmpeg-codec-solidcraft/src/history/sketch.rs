@@ -50,11 +50,6 @@ pub(super) struct AxisLine {
 
 const AXIS_EPSILON: f64 = 1.0e-12;
 
-fn unit3(v: V3) -> Option<V3> {
-    let norm = dot(v, v).sqrt();
-    (norm.is_finite() && norm > AXIS_EPSILON).then(|| scaled(v, 1.0 / norm))
-}
-
 pub(super) fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
