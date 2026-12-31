@@ -230,7 +230,11 @@ fn an_owner_in_either_reference_form_is_found() {
 
     let mut marked = Vec::new();
     radial_frame(&mut marked, FIRST_FRAME, (A, FIRST, 1.0), None);
-    assert_eq!(super::super::frame_owner(&marked, 0, marked.len()), Some(A));
+    let marked_offsets = crate::metastream::IndexedRecordOffsets::build(&marked);
+    assert_eq!(
+        super::super::frame_owner(&marked, &marked_offsets, 0, marked.len()),
+        Some(A)
+    );
 
     let mut typed = vec![0; 24];
     typed[7..11].copy_from_slice(&FIRST_FRAME.to_le_bytes());
@@ -240,5 +244,9 @@ fn an_owner_in_either_reference_form_is_found() {
     typed.push(0);
     crate::test_support::indexed_header(&mut typed, *b"287", FIRST_FRAME);
     typed.resize(typed.len() + 32, 0);
-    assert_eq!(super::super::frame_owner(&typed, 0, typed.len()), Some(A));
+    let typed_offsets = crate::metastream::IndexedRecordOffsets::build(&typed);
+    assert_eq!(
+        super::super::frame_owner(&typed, &typed_offsets, 0, typed.len()),
+        Some(A)
+    );
 }
