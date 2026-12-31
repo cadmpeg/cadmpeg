@@ -6,8 +6,11 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::feature_project::scope_order::ScopeOrder;
 use crate::design::made::MadeBodies;
 use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
+use crate::design::stored_results::Producer;
+use crate::history::feature_outputs::SourceOutputs;
 use crate::history::BindingBudget;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{AtomicWorkPool, DecodeContext, ForkOptions, WorkBudget};
@@ -36,6 +39,7 @@ use crate::history::binding::MAX_HISTORY_BINDING_WORK;
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::{
     bodies::DesignBodyBounds,
@@ -295,9 +299,7 @@ pub(super) fn decode_non_history_design_intent(
         scopes,
         timelines,
         &crate::design::features::ordinals(scopes, timelines),
-        &cadmpeg_f3d_native::records::bodies::by_entity::BodyRows::new(
-            &prereqs.design_body_bindings,
-        ),
+        &BodyRows::new(&prereqs.design_body_bindings),
     ));
     let parameters = crate::design::parameters::read(
         &crate::design::parameters::Inputs {
@@ -994,6 +996,49 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn inject_failure(failure: fn() -> CodecError) {
     INJECTED_FAILURE.with(|slot| slot.set(Some(failure)));
+}
+/// The features of the timelines, with the histories that they read and the
+/// bodies that they make.
+pub(super) struct SettledFeatures<'a> {
+    pub(super) ordinals: ScopeOrder<'a>,
+    pub(super) producers: Vec<Producer<'a>>,
+    pub(super) scope_histories: ScopeHistories,
+    pub(super) outputs: SourceOutputs,
+}
+
+pub(super) fn settle_features<'a>(
+    scopes: &'a [DesignParameterScope],
+    timelines: &[DesignFeatureTimeline],
+    body_bindings: &'a [DesignBodyBinding],
+    history_draft: HistoryDraft,
+    histories: &mut [AsmHistory],
+    geometry: &DesignGeometry<'_>,
+) -> Result<SettledFeatures<'a>, CodecError> {
+    let mut ordinals = crate::design::features::ordinals(scopes, timelines);
+    crate::design::feature_project::linked_items::release_parts(&mut ordinals, scopes, |scope| {
+        history_draft.of(scope)
+    });
+    let producers = crate::design::stored_results::read(
+        scopes,
+        timelines,
+        &ordinals,
+        &BodyRows::new(body_bindings),
+    );
+    let scope_histories = history_draft.settle(&producers);
+    let outputs = crate::history::feature_outputs::bind_source_outputs(
+        &producers,
+        histories,
+        geometry.bodies,
+        &scope_histories,
+        geometry.primary_brep,
+        geometry.body_keys,
+    )?;
+    Ok(SettledFeatures {
+        ordinals,
+        producers,
+        scope_histories,
+        outputs,
+    })
 }
 
 pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecError> {
@@ -1724,26 +1769,18 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 &mut pre_group_losses,
             );
             let edge_groups = edge_groups.into_groups();
-            let mut ordinals = crate::design::features::ordinals(scopes_ref, timelines);
-            crate::design::feature_project::linked_items::release_parts(
-                &mut ordinals,
-                scopes_ref,
-                |scope| history_draft.of(scope),
-            );
-            let producers = crate::design::stored_results::read(
+            let SettledFeatures {
+                ordinals,
+                producers,
+                scope_histories,
+                outputs: bound_outputs,
+            } = settle_features(
                 scopes_ref,
                 timelines,
-                &ordinals,
-                &cadmpeg_f3d_native::records::bodies::by_entity::BodyRows::new(body_bindings_ref),
-            );
-            let scope_histories = history_draft.settle(&producers);
-            let bound_outputs = crate::history::feature_outputs::bind_source_outputs(
-                &producers,
+                body_bindings_ref,
+                history_draft,
                 asm_histories_mut,
-                geometry.bodies,
-                &scope_histories,
-                geometry.primary_brep,
-                geometry.body_keys,
+                geometry,
             )?;
             let changes = producers
                 .iter()
