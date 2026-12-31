@@ -1964,7 +1964,6 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
         const MODEL_SAMPLES: u32 = 256;
         const EXTRA_KNOT_SAMPLES: usize = 512;
         const PCURVE_SPAN_SAMPLES: usize = 128;
-        const INV_PHI: f64 = 0.618_033_988_749_894_9;
         const REFINE_STEPS: u32 = 24;
 
         let index = self.shared_ctx.carrier_index;

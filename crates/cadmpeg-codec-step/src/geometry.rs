@@ -15,7 +15,7 @@ use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::geometry::{
     analytic::{unsigned::UnsignedChart, ConeSurface},
     nurbs::{arc::RationalArc, NurbsCurve, NurbsPoleGrid, NurbsSurface},
-    pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles},
+    pcurve::{PcurveGeometry, PcurveNurbs},
     placement,
     revolved::RevolvedForm,
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
