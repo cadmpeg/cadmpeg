@@ -1228,7 +1228,6 @@ fn loose_lanes(
     (pending, raises): (&[PendingExt11SupportUv], &CompletionLedger),
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Vec<StatedLane>, cadmpeg_core::CodecError> {
-    let workers = geometry_budget.workers();
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let lanes = spine_lanes(&index, pending, |_| true);
     let checks = evaluate_in_order(
@@ -1285,7 +1284,6 @@ fn restore_lanes_without_a_better_one(
     mut stored: Vec<StatedLane>,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let workers = geometry_budget.workers();
     if stored.is_empty() {
         return Ok(());
     }

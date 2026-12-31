@@ -22,10 +22,10 @@ use std::collections::HashMap;
 pub(crate) type Samples<'a> = HashMap<&'a SurfaceId, Vec<Point3>, FastBuildHasher>;
 
 /// The coedges of the rings of `face`, in the order of its loops.
-pub(crate) fn face_coedges<'a>(
-    face: &'a Face,
-    loop_of: impl Fn(&LoopId) -> Option<&'a Loop> + 'a,
-) -> impl Iterator<Item = &'a CoedgeId> + 'a {
+pub(crate) fn face_coedges<'f, 'a: 'f>(
+    face: &'f Face,
+    loop_of: impl Fn(&LoopId) -> Option<&'a Loop> + 'f,
+) -> impl Iterator<Item = &'a CoedgeId> + 'f {
     face.loops
         .stated()
         .filter_map(move |id| match &loop_of(id)?.boundary {

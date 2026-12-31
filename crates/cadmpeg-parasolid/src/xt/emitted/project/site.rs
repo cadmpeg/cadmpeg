@@ -2341,7 +2341,7 @@ impl<'a> BlendStaticContext<'a> {
 
     fn face_edges(
         &self,
-        face: &'a cadmpeg_ir::topology::Face,
+        face: &cadmpeg_ir::topology::Face,
     ) -> HashSet<&'a cadmpeg_ir::ids::EdgeId> {
         face_coedges(face, |id| self.loops.get(id).copied())
             .filter_map(|coedge| Some(&self.coedges.get(coedge)?.edge))
