@@ -169,6 +169,7 @@ pub(super) fn transfer_closed_face_topology(
         }
         // Constructions whose curve cannot be turned onto its coedge.
         let mut withdrawn = Vec::new();
+        let mut unreversed = 0_usize;
         let mut constructions = HashMap::new();
         for (index, construction) in ir.geometry.procedural_curves.iter().enumerate() {
             constructions
@@ -338,6 +339,7 @@ pub(super) fn transfer_closed_face_topology(
                         refusal,
                     );
                     if reversed_range.is_none() {
+                        unreversed = unreversed.checked_add(1)?;
                         if let Some(index) = construction {
                             withdrawn.push(ir.geometry.procedural_curves[index].id.clone());
                         }
@@ -958,6 +960,7 @@ pub(super) fn transfer_closed_face_topology(
         ir.geometry
             .procedural_curves
             .retain(|curve| !withdrawn.contains(&curve.id));
+        refusal.push_edge_curves_unreversed(unreversed);
 
         Some(Ok(ZeroEntityTopologyCounts {
             bodies: 1,
@@ -1519,6 +1522,15 @@ mod tests {
         runs: &[ZeroEntitySupportRun],
         allocation: &super::AllocationTopology,
     ) -> Option<super::ZeroEntityTopologyCounts> {
+        transfer_reporting(ir, runs, allocation, &mut crate::nurbs::LaneRefusals::new())
+    }
+
+    fn transfer_reporting(
+        ir: &mut CadIr,
+        runs: &[ZeroEntitySupportRun],
+        allocation: &super::AllocationTopology,
+        refusal: &mut crate::nurbs::LaneRefusals,
+    ) -> Option<super::ZeroEntityTopologyCounts> {
         let curve_ids = runs
             .iter()
             .flat_map(|run| &run.supports)
@@ -1547,7 +1559,7 @@ mod tests {
                             support_curve_ids: &curve_ids,
                             ownership_root: None,
                         },
-                        &mut crate::nurbs::LaneRefusals::new(),
+                        refusal,
                     )
                 },
             )
@@ -1737,7 +1749,16 @@ mod tests {
                 Some(crate::test_support::test_b5::finite_pair([0.0, 2.0]));
             let ordinal = runs[run].supports[support].record_ordinal;
             let mut ir = with_support_curves(&runs);
-            transfer(&mut ir, &runs, &allocation(&runs)).expect("topology remains transferable");
+            let mut refusal = crate::nurbs::LaneRefusals::new();
+            transfer_reporting(&mut ir, &runs, &allocation(&runs), &mut refusal)
+                .expect("topology remains transferable");
+            let reported: Vec<_> = refusal
+                .take_notes()
+                .into_iter()
+                .filter(|note| note.code.local_code() == "geometry.edge-curve-not-transferred")
+                .map(|note| note.count)
+                .collect();
+            assert_eq!(reported, [Some(1)]);
 
             let curve = ir
                 .geometry

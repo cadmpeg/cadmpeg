@@ -817,6 +817,20 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_edge_curves_unreversed(&mut self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        self.push_counted(
+            crate::loss::CatiaLossCode::GeometryEdgeCurveNotTransferred,
+            cadmpeg_core::decode::u64_from_index(count),
+            format!(
+                "{count} stored edge curve(s) cannot be turned onto their coedges; each is \
+                 transferred as an unknown curve without its procedural construction."
+            ),
+        );
+    }
+
     pub(crate) fn push_edge_runs_unread(&mut self, unread: usize) {
         if unread == 0 {
             return;
