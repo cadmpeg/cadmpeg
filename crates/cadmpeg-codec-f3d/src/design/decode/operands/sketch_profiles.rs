@@ -27,6 +27,7 @@ use crate::layout::{
     typed_reference_profile_identity_record as typed_identity,
     typed_reference_profile_selection_prefix as typed_selection,
 };
+use crate::metastream::exact_indexed_header_at;
 use crate::metastream::{
     indexed_record_header_at, next_indexed_record_offset, IndexedRecordOffsets,
 };
@@ -131,40 +132,41 @@ pub(crate) fn bind_sketch_profiles(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
-        else {
-            continue;
-        };
-        let bytes = scan.entry_bytes(&entry.name)?;
         let mut profiles = Vec::new();
         let mut unread = false;
-        for (ordinal, record_index) in scope.reference_members().values().copied().enumerate() {
-            if scope.emboss_operand_construction().is_some() && ordinal != 1 {
-                continue;
-            }
-            let (Ok(ordinal), Some(header)) =
-                (u32::try_from(ordinal), headers.get(&(stream, record_index)))
-            else {
-                continue;
-            };
-            let profile = parse_indexed_frame(
-                bytes,
-                stream,
-                ordinal,
-                header,
-                entities,
-                &entity_index,
-                record_offsets.entry(entry.name.as_str()).or_default(),
-            );
-            let Some(profile) = profile else {
-                continue;
-            };
-            if lacks_selection(bytes, &profile) {
-                unread = true;
-                break;
-            }
-            profiles.push(profile);
-        }
+        let emboss = scope.emboss_operand_construction().is_some();
+        for_each_member_header(
+            scan,
+            headers,
+            [(
+                scope.id.as_str(),
+                (),
+                scope.reference_members().values().copied(),
+            )],
+            |entry_name, bytes, (), ordinal, header| {
+                if unread || emboss && ordinal != 1 {
+                    return Ok(());
+                }
+                let profile = parse_indexed_frame(
+                    bytes,
+                    stream,
+                    ordinal,
+                    header,
+                    entities,
+                    &entity_index,
+                    record_offsets.entry(entry_name).or_default(),
+                );
+                let Some(profile) = profile else {
+                    return Ok(());
+                };
+                if lacks_selection(bytes, &profile) {
+                    unread = true;
+                    return Ok(());
+                }
+                profiles.push(profile);
+                Ok(())
+            },
+        )?;
         if unread {
             continue;
         }
@@ -353,12 +355,9 @@ fn parse_indexed_frame<'a>(
     let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, asset_start, 1..=256)?;
     let (entity_suffix, after_entity_suffix) = utf16_decimal_u64(bytes, after_asset_id)?;
     let paired_at = next_indexed_record_offset(bytes, header_end)?;
-    let (paired_class_tag, after_paired_tag) =
-        lp_ascii_filtered_view(bytes, paired_at, 0..=2000, u8::is_ascii_graphic)?;
+    let paired_class_tag = exact_indexed_header_at(bytes, paired_at, header.record_index)?;
     let tail_length = paired_at.checked_sub(after_entity_suffix)?;
-    if View::u32_le_at(bytes, after_paired_tag)? != header.record_index
-        || !matches!(tail_length, 82 | 83 | 89 | 93 | 94)
-    {
+    if !matches!(tail_length, 82 | 83 | 89 | 93 | 94) {
         return None;
     }
     if tail_length == 83 {
@@ -534,13 +533,11 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
         predecessor.checked_add(indexed_header::LEN)?,
         selection_record_index,
     )?;
-    let (class_tag, after_class_tag) =
-        lp_ascii_filtered_view(bytes, selection_at, 0..=2000, u8::is_ascii_graphic)?;
-    if View::u32_le_at(bytes, after_class_tag)? != selection_record_index
-        || bytes.get(
-            selection_at.checked_add(region_selection::ZERO_RUN_10)?
-                ..selection_at.checked_add(region_selection::PROFILE_REFERENCE_MARKER)?,
-        )? != [0; 10]
+    let class_tag = exact_indexed_header_at(bytes, selection_at, selection_record_index)?;
+    if bytes.get(
+        selection_at.checked_add(region_selection::ZERO_RUN_10)?
+            ..selection_at.checked_add(region_selection::PROFILE_REFERENCE_MARKER)?,
+    )? != [0; 10]
         || marked_record_reference(
             bytes,
             selection_at.checked_add(region_selection::PROFILE_REFERENCE_MARKER)?,
@@ -598,11 +595,7 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
     else {
         return None;
     };
-    let (companion_class_tag, after_companion_class_tag) =
-        lp_ascii_filtered_view(bytes, companion_at, 0..=2000, u8::is_ascii_graphic)?;
-    if View::u32_le_at(bytes, after_companion_class_tag)? != selection_record_index {
-        return None;
-    }
+    let companion_class_tag = exact_indexed_header_at(bytes, companion_at, selection_record_index)?;
     Some(DesignSketchProfileRegionSelection {
         record_index: selection_record_index,
         byte_offset: u64::try_from(selection_at).ok()?,
@@ -778,19 +771,6 @@ pub(crate) fn decode_profile_curve_selections(
             )
         }),
         |stream, bytes, &group, ordinal, header| {
-            let Ok(start) = usize::try_from(header.byte_offset) else {
-                return Ok(());
-            };
-            let Some(mut reference_end) = start.checked_add(typed_selection::IDENTITY_REFERENCE)
-            else {
-                return Ok(());
-            };
-            if take_reference(bytes, &mut reference_end)
-                .and_then(|reference| reference.local().map(|(target, _)| target))
-                != header.record_index.checked_add(3).map(u64::from)
-            {
-                return Ok(());
-            }
             let records = scan.design_record_offsets(stream)?;
             let Some(mut selection) =
                 parse_profile_curve_selection(ctx, bytes, &records, group, ordinal, header)?
@@ -839,18 +819,18 @@ struct ProfileSelectionHead {
     owner_text_at: usize,
 }
 
-/// The head of the selection that `header` opens: ten zero bytes, a reference
-/// to the third record after it, the word one, the asset GUID and the owner
-/// text.
-fn profile_selection_head(
+/// The head that starts at `start`: ten zero bytes, a reference to the third
+/// record after `record_index` and the word one. Returns whether the reference
+/// stores its type, and where the asset GUID starts.
+pub(super) fn selection_identity_head(
     bytes: &[u8],
-    header: &DesignRecordHeader,
-) -> Option<ProfileSelectionHead> {
+    start: usize,
+    record_index: u32,
+) -> Option<(bool, usize)> {
     const _: () = assert!(
         typed_selection::ZERO_RUN_10 == compact_profile_selection::ZERO_RUN_10
             && typed_selection::IDENTITY_REFERENCE == compact_profile_selection::IDENTITY_REFERENCE
     );
-    let start = usize::try_from(header.byte_offset).ok()?;
     let reference_at = start.checked_add(typed_selection::IDENTITY_REFERENCE)?;
     let mut after_reference = reference_at;
     let (target, inline_type) = take_reference(bytes, &mut after_reference)?.into_local()?;
@@ -866,13 +846,24 @@ fn profile_selection_head(
     let constant_one_at = start.checked_add(constant_one)?;
     if bytes.get(start.checked_add(typed_selection::ZERO_RUN_10)?..reference_at)
         != Some(&[0; 10][..])
-        || target != u64::from(header.record_index.checked_add(3)?)
+        || target != u64::from(record_index.checked_add(3)?)
         || after_reference != constant_one_at
         || View::u32_le_at(bytes, constant_one_at) != Some(1)
     {
         return None;
     }
-    let (asset_guid, after_asset) = lp_utf16_bounded(bytes, start.checked_add(asset_at)?, 36..=36)?;
+    Some((typed, start.checked_add(asset_at)?))
+}
+
+/// The head of the selection that `header` opens: the identity head, the asset
+/// GUID and the owner text.
+fn profile_selection_head(
+    bytes: &[u8],
+    header: &DesignRecordHeader,
+) -> Option<ProfileSelectionHead> {
+    let start = usize::try_from(header.byte_offset).ok()?;
+    let (typed, asset_at) = selection_identity_head(bytes, start, header.record_index)?;
+    let (asset_guid, after_asset) = lp_utf16_bounded(bytes, asset_at, 36..=36)?;
     let (owner_text, _) = lp_utf16_bounded(bytes, after_asset, 1..=36)?;
     Some(ProfileSelectionHead {
         typed,

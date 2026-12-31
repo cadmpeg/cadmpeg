@@ -23,19 +23,10 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
         let stream = design_stream(&scope.id);
         let rows = type_table(&ctx.native.design_types, stream);
         let typed_header = |record_index: u32, (guid, version): (&str, u32)| {
-            let mut headers = ctx
-                .native
-                .design_record_headers
-                .iter()
-                .filter_map(|header| {
-                    (design_stream(&header.id) == stream && header.record_index == record_index)
-                        .then(|| registered_row(&rows, &header.class_tag, u64::from(record_index)))
-                        .flatten()
-                        .filter(|row| row.is_type(guid))
-                        .map(|row| (header.byte_offset, row.version))
-                });
-            let (byte_offset, stored) = headers.next()?;
-            (headers.next().is_none() && stored == version).then_some(byte_offset)
+            let header = ctx.records_by_index.get(&(stream, record_index))?;
+            registered_row(&rows, &header.class_tag, u64::from(record_index))
+                .filter(|row| row.is_type(guid) && row.version == version)
+                .map(|_| header.byte_offset)
         };
         let at = |base: u64, offset: usize| base.checked_add(u64_from_index(offset));
         let settings_valid = match (

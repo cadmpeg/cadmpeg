@@ -4,6 +4,7 @@
 
 use super::edge_operands::is_surface_untrim_face_group;
 use super::face_operand_frames::{parse_face_operand_with_index, RecipeIndex};
+use super::face_sources::for_each_member_header;
 use super::face_sources::OperandHeaderIndex;
 use super::sketch_profiles::parse_profile_curve_selection_prefix;
 use super::tail_marker::{nested_record_delta, NESTED_AFTER_MARKER};
@@ -12,6 +13,7 @@ use crate::design::decode::meta::{scan_unambiguous_design_primary_frames, Design
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::native_stream;
@@ -328,6 +330,24 @@ pub(crate) fn decode_face_operands(
             }
         }
     }
+    // A registered frame states the header of its record.
+    let registered_headers = (!split_face_frames.is_empty()).then(|| {
+        let mut headers = header_index.clone();
+        headers.extend(
+            split_face_frames
+                .iter()
+                .map(|(key, frame)| (*key, &frame.header)),
+        );
+        headers
+    });
+    let registers_frames = |scope: &DesignParameterScope| {
+        matches!(
+            scope.kind(),
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
+                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
+                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkAxis
+        )
+    };
     let mut out = Vec::new();
     let mut losses = Vec::new();
     let mut seen = HashSet::new();
@@ -434,104 +454,103 @@ pub(crate) fn decode_face_operands(
         }) {
             continue;
         }
-        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
-        else {
-            continue;
+        let group_headers = match &registered_headers {
+            Some(headers) if is_split_face_operand => headers,
+            _ => header_index,
         };
-        let bytes = scan.entry_bytes(&entry.name)?;
-        let records = scan.design_record_offsets(&entry.name)?;
-        let stream_types = is_sweep_profile.then(|| stream_types_index.by_entity(&entry.name));
-        for (group_member_index, record_index) in group
-            .members()
-            .iter()
-            .map(|member| &member.value)
-            .enumerate()
-        {
-            if stream_types.as_ref().is_some_and(|types| {
-                !types
-                    .get(u64::from(*record_index))
-                    .is_some_and(|(guid, _)| {
-                        guid.eq_ignore_ascii_case(
+        for_each_member_header(
+            scan,
+            group_headers,
+            [(
+                group.id.as_str(),
+                (),
+                group.members().iter().map(|member| member.value),
+            )],
+            |entry_name, bytes, (), group_member_ordinal, header| {
+                let group_member_index = index_from_u32(group_member_ordinal);
+                let record_index = &header.record_index;
+                let records = scan.design_record_offsets(entry_name)?;
+
+                let stream_types =
+                    is_sweep_profile.then(|| stream_types_index.by_entity(entry_name));
+                if stream_types.as_ref().is_some_and(|types| {
+                    !types
+                        .get(u64::from(*record_index))
+                        .is_some_and(|(guid, _)| {
+                            guid.eq_ignore_ascii_case(
                             cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
                         )
-                    })
-            }) {
-                continue;
-            }
-            if sketch_profile == Some(*record_index) {
-                continue;
-            }
-            if !seen.insert((stream, scope.record_index, *record_index)) {
-                continue;
-            }
-            let Ok(group_member_ordinal) = u32::try_from(group_member_index) else {
-                continue;
-            };
-            let registered_frame = is_split_face_operand
-                .then(|| split_face_frames.get(&(stream, *record_index)))
-                .flatten();
-            let header = registered_frame
-                .map(|frame| &frame.header)
-                .or_else(|| header_index.get(&(stream, *record_index)).copied());
-            let Some(header) = header else {
-                continue;
-            };
-            if registered_frame.is_none()
-                && parse_profile_curve_selection_prefix(
-                    bytes,
-                    &records,
-                    group,
-                    group_member_ordinal,
-                    header,
-                )
-                .is_some()
-            {
-                continue;
-            }
-            let next_member_index = group_member_index.checked_add(1_usize);
-            let caller_next_byte_offset = next_member_index
-                .and_then(|next| group.members().get(next))
-                .and_then(|record| header_index.get(&(stream, record.value)))
-                .copied()
-                .map(|header| header.byte_offset)
-                .or_else(|| {
-                    if !is_offset_faces_operand
-                        && !is_shell_operand
-                        && !is_extrude_operand
-                        && next_member_index != Some(group.members().len())
-                    {
-                        return None;
-                    }
-                    scope
-                        .reference_members()
-                        .values()
-                        .position(|candidate| candidate == record_index)
-                        .and_then(|ordinal| ordinal.checked_add(1_usize))
-                        .and_then(|next| scope.reference_members().values().nth(next))
-                        .and_then(|record_index| header_index.get(&(stream, *record_index)))
-                        .map(|next| next.byte_offset)
-                        .filter(|next| {
-                            is_offset_faces_operand
-                                || is_shell_operand
-                                || *next > header.byte_offset
                         })
+                }) {
+                    return Ok(());
+                }
+                if sketch_profile == Some(*record_index) {
+                    return Ok(());
+                }
+                if !seen.insert((stream, scope.record_index, *record_index)) {
+                    return Ok(());
+                }
+                let registered_frame = is_split_face_operand
+                    .then(|| split_face_frames.get(&(stream, *record_index)))
+                    .flatten();
+                if registered_frame.is_none()
+                    && parse_profile_curve_selection_prefix(
+                        bytes,
+                        &records,
+                        group,
+                        group_member_ordinal,
+                        header,
+                    )
+                    .is_some()
+                {
+                    return Ok(());
+                }
+                let next_member_index = group_member_index.checked_add(1_usize);
+                let caller_next_byte_offset = next_member_index
+                    .and_then(|next| group.members().get(next))
+                    .and_then(|record| header_index.get(&(stream, record.value)))
+                    .copied()
+                    .map(|header| header.byte_offset)
+                    .or_else(|| {
+                        if !is_offset_faces_operand
+                            && !is_shell_operand
+                            && !is_extrude_operand
+                            && next_member_index != Some(group.members().len())
+                        {
+                            return None;
+                        }
+                        scope
+                            .reference_members()
+                            .values()
+                            .position(|candidate| candidate == record_index)
+                            .and_then(|ordinal| ordinal.checked_add(1_usize))
+                            .and_then(|next| scope.reference_members().values().nth(next))
+                            .and_then(|record_index| header_index.get(&(stream, *record_index)))
+                            .map(|next| next.byte_offset)
+                            .filter(|next| {
+                                is_offset_faces_operand
+                                    || is_shell_operand
+                                    || *next > header.byte_offset
+                            })
+                    });
+                tasks.push(FaceOperandTask {
+                    entry_name,
+                    bytes,
+                    records: std::sync::Arc::clone(&records),
+                    frame: crate::design::decode::operands::face_operand_frames::FaceOperandFrame {
+                        scope,
+                        scope_reference_ordinal: group.scope_reference_ordinal,
+                        group_ownership: Some((group.record_index, group_member_ordinal)),
+                        next_byte_offset: caller_next_byte_offset,
+                        registered_frame,
+                        header,
+                    },
+                    is_pattern_face_seed,
+                    is_surface_trim_tool,
                 });
-            tasks.push(FaceOperandTask {
-                entry_name: &entry.name,
-                bytes,
-                records: std::sync::Arc::clone(&records),
-                frame: crate::design::decode::operands::face_operand_frames::FaceOperandFrame {
-                    scope,
-                    scope_reference_ordinal: group.scope_reference_ordinal,
-                    group_ownership: Some((group.record_index, group_member_ordinal)),
-                    next_byte_offset: caller_next_byte_offset,
-                    registered_frame,
-                    header,
-                },
-                is_pattern_face_seed,
-                is_surface_trim_tool,
-            });
-        }
+                Ok(())
+            },
+        )?;
     }
     let group_results = parse_face_operand_tasks(ctx, &tasks, &recipe_index)?;
     for (task, result) in tasks.iter().zip(group_results) {
@@ -574,94 +593,94 @@ pub(crate) fn decode_face_operands(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
-        else {
-            continue;
-        };
-        let bytes = scan.entry_bytes(&entry.name)?;
-        let records = scan.design_record_offsets(&entry.name)?;
         let legacy_as_built =
             crate::design::assembly::LegacyAsBuilt421Generation::for_scope(scope).is_some();
-        let datum_types = matches!(
+        let datum_scope = matches!(
             scope.kind(),
             cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
                 | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkAxis
-        )
-        .then(|| stream_types_index.by_entity(&entry.name));
+        );
         let circular =
             design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::CircularPattern);
         let axis_selection = scope
             .circular_pattern_construction()
             .and_then(DesignCircularPatternConstruction::axis_selection);
-        for ordinal in (0..scope.reference_members().len())
-            .filter(|ordinal| !legacy_as_built || matches!(*ordinal, 1 | 3))
-        {
-            let Some(record_index) = scope.reference_members().values().nth(ordinal).copied()
-            else {
-                continue;
-            };
-            if datum_types.as_ref().is_some_and(|types| {
-                !types.get(u64::from(record_index)).is_some_and(|(guid, _)| {
-                    guid.eq_ignore_ascii_case(
+        let scope_headers = match &registered_headers {
+            Some(headers) if registers_frames(scope) => headers,
+            _ => header_index,
+        };
+        for_each_member_header(
+            scan,
+            scope_headers,
+            [(
+                scope.id.as_str(),
+                (),
+                scope.reference_members().values().copied(),
+            )],
+            |entry_name, bytes, (), scope_reference_ordinal, header| {
+                let ordinal = index_from_u32(scope_reference_ordinal);
+                if legacy_as_built && !matches!(ordinal, 1 | 3) {
+                    return Ok(());
+                }
+                let record_index = header.record_index;
+                let records = scan.design_record_offsets(entry_name)?;
+                if datum_scope
+                    .then(|| stream_types_index.by_entity(entry_name))
+                    .is_some_and(|types| {
+                        !types.get(u64::from(record_index)).is_some_and(|(guid, _)| {
+                            guid.eq_ignore_ascii_case(
                         cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
                     )
-                })
-            }) {
-                continue;
-            }
-            if circular && axis_selection != Some(record_index) {
-                continue;
-            }
-            if scope.kind()
-                == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ReplaceFace
-                && grouped_members.contains(&(stream, scope.record_index, record_index))
-            {
-                continue;
-            }
-            if !seen.insert((stream, scope.record_index, record_index)) {
-                continue;
-            }
-            let registered_frame = matches!(
-                scope.kind(),
-                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
-                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
-                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkAxis
-            )
-            .then(|| split_face_frames.get(&(stream, record_index)))
-            .flatten();
-            let header = registered_frame
-                .map(|frame| &frame.header)
-                .or_else(|| header_index.get(&(stream, record_index)).copied());
-            let (Ok(scope_reference_ordinal), Some(header)) = (u32::try_from(ordinal), header)
-            else {
-                continue;
-            };
-            let caller_next_byte_offset =
-                if crate::design::assembly::LegacyAsBuilt421Generation::for_scope(scope).is_some() {
-                    ordinal
-                        .checked_add(1_usize)
-                        .and_then(|next| scope.reference_members().values().nth(next))
-                        .and_then(|record_index| header_index.get(&(stream, *record_index)))
-                        .map(|header| header.byte_offset)
-                } else {
-                    None
-                };
-            tasks.push(FaceOperandTask {
-                entry_name: &entry.name,
-                bytes,
-                records: std::sync::Arc::clone(&records),
-                frame: crate::design::decode::operands::face_operand_frames::FaceOperandFrame {
-                    scope,
-                    scope_reference_ordinal,
-                    group_ownership: None,
-                    next_byte_offset: caller_next_byte_offset,
-                    registered_frame,
-                    header,
-                },
-                is_pattern_face_seed: false,
-                is_surface_trim_tool: false,
-            });
-        }
+                        })
+                    })
+                {
+                    return Ok(());
+                }
+                if circular && axis_selection != Some(record_index) {
+                    return Ok(());
+                }
+                if scope.kind()
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ReplaceFace
+                    && grouped_members.contains(&(stream, scope.record_index, record_index))
+                {
+                    return Ok(());
+                }
+                if !seen.insert((stream, scope.record_index, record_index)) {
+                    return Ok(());
+                }
+                let registered_frame = registers_frames(scope)
+                    .then(|| split_face_frames.get(&(stream, record_index)))
+                    .flatten();
+                let caller_next_byte_offset =
+                    if crate::design::assembly::LegacyAsBuilt421Generation::for_scope(scope)
+                        .is_some()
+                    {
+                        ordinal
+                            .checked_add(1_usize)
+                            .and_then(|next| scope.reference_members().values().nth(next))
+                            .and_then(|record_index| header_index.get(&(stream, *record_index)))
+                            .map(|header| header.byte_offset)
+                    } else {
+                        None
+                    };
+                tasks.push(FaceOperandTask {
+                    entry_name,
+                    bytes,
+                    records: std::sync::Arc::clone(&records),
+                    frame: crate::design::decode::operands::face_operand_frames::FaceOperandFrame {
+                        scope,
+                        scope_reference_ordinal,
+                        group_ownership: None,
+                        next_byte_offset: caller_next_byte_offset,
+                        registered_frame,
+                        header,
+                    },
+                    is_pattern_face_seed: false,
+                    is_surface_trim_tool: false,
+                });
+                Ok(())
+            },
+        )?;
     }
     let scope_results = parse_face_operand_tasks(ctx, &tasks, &recipe_index)?;
     for (task, result) in tasks.iter().zip(scope_results) {

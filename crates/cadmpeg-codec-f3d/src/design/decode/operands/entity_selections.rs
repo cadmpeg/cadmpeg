@@ -4,6 +4,7 @@
 
 use super::face_sources::for_each_member_header;
 use super::face_sources::OperandHeaderIndex;
+use super::sketch_profiles::selection_identity_head;
 use crate::container::ContainerScan;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::{design_record_id, unbraced_guid};
@@ -13,7 +14,6 @@ use crate::layout::{
     coil_modern_selection_prefix as coil_modern_sel,
     indexed_design_record_header as indexed_header, marked_sketch_curve_identity as marked_curve,
     sketch_item_placement_transform as plane_frame,
-    typed_persistent_selection_prefix as typed_persist_sel,
     work_point_sketch_point_compact_identity as compact_identity,
     work_point_sketch_point_identity as sketch_point_identity,
 };
@@ -254,26 +254,17 @@ pub(in crate::design::decode) fn parse_entity_selection_prefix(
         && bytes.get(start.checked_add(coil_face_sel::ASSET_PRESENCE)?) == Some(&1)
     {
         start.checked_add(coil_face_sel::ASSET_UUID_LENGTH)?
-    } else if bytes.get(
-        start.checked_add(typed_persist_sel::ZERO_RUN_10)?
-            ..start.checked_add(typed_persist_sel::NESTED_REFERENCE)?,
-    )? == [0; 10]
-        && cadmpeg_f3d_native::bytes::typed_local_reference_target(
-            bytes,
-            start.checked_add(typed_persist_sel::NESTED_REFERENCE)?,
-        ) == Some(record_index.checked_add(3)?)
-        && View::u32_le_at(bytes, start.checked_add(typed_persist_sel::ASSET_PRESENCE)?)? == 1
-    {
-        start.checked_add(typed_persist_sel::ASSET_UUID_LENGTH)?
     } else {
-        return None;
+        selection_identity_head(bytes, start, record_index)
+            .filter(|(typed, _)| *typed)?
+            .1
     };
     parse_selection_guid_prefix(bytes, asset_start)
 }
 
 /// The asset GUID, context GUID and serialization form that start at
 /// `asset_start`.
-pub(in crate::design::decode) fn parse_selection_guid_prefix(
+pub(crate) fn parse_selection_guid_prefix(
     bytes: &[u8],
     asset_start: usize,
 ) -> Option<EntitySelectionPrefix> {
@@ -656,15 +647,10 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
                 },
             ),
         )
-    } else if unmarked && identity_at.checked_add(29)? == next_at {
-        let primary_identity_offset = identity_at.checked_add(21)?;
-        (
-            primary_identity_offset,
-            View::u64_le_at(bytes, primary_identity_offset)?,
-            None,
-        )
     } else {
-        return None;
+        let value_at =
+            record_identity_value_at(bytes, identity_at, next_at).filter(|_| unmarked)?;
+        (value_at, View::u64_le_at(bytes, value_at)?, None)
     };
     Some(EntitySelectionFrame {
         record_index,
@@ -683,6 +669,18 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
         next_record_index,
         next_byte_offset: u64::try_from(next_at).ok()?,
     })
+}
+
+/// The position of the value of the 29-byte identity record that runs from
+/// `identity_at` to `next_at`: its indexed header, ten zero bytes and a `u64`.
+pub(in crate::design::decode) fn record_identity_value_at(
+    bytes: &[u8],
+    identity_at: usize,
+    next_at: usize,
+) -> Option<usize> {
+    let zeros = bytes.get(identity_at.checked_add(11)?..identity_at.checked_add(21)?)?;
+    let value_at = identity_at.checked_add(21)?;
+    (zeros == [0; 10] && value_at.checked_add(8)? == next_at).then_some(value_at)
 }
 
 /// Parse the compact three-record persistent-entity selection frame where the
@@ -706,14 +704,10 @@ pub(in crate::design::decode) fn parse_compact_three_record_entity_selection_fra
         next_at,
         next_record_index,
     } = nested_identity::<2>(bytes, prefix.after_context_id, record_index)?;
-    if next_record_index != next_expected
-        || bytes.get(identity_at.checked_add(11_usize)?..identity_at.checked_add(21_usize)?)?
-            != [0; 10]
-        || identity_at.checked_add(29)? != next_at
-    {
+    if next_record_index != next_expected {
         return None;
     }
-    let primary_identity_offset = identity_at.checked_add(21)?;
+    let primary_identity_offset = record_identity_value_at(bytes, identity_at, next_at)?;
     let primary_identity = View::u64_le_at(bytes, primary_identity_offset)?;
     Some(EntitySelectionFrame {
         record_index,

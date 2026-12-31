@@ -8,7 +8,10 @@ use crate::design::assembly::{
     path_keys_allow_wrapper_gap, typed_path_wrapper_gap, RigidGroupLocatorLayout,
 };
 use crate::design::decode::meta::StreamTypes;
-use crate::design::decode::occurrence_path::{identity_pair, parse_path_suffix};
+use crate::design::decode::occurrence_path::{
+    identity_pair, parse_path_record, parse_root_path, wrapper_head, PATH_ZEROS,
+};
+use crate::design::decode::scopes::shared_frames::zero_run_end;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::assembly_operand_path_locator as path_locator;
 use crate::layout::assembly_operand_path_locator_reference_run as path_locator_run;
@@ -19,6 +22,7 @@ use crate::layout::assembly_wide_operand_path_locator as wide_locator;
 use crate::layout::assembly_wide_operand_path_matrix_locator as wide_matrix;
 use crate::layout::captured_position_v4_identity_locator as v4_identity;
 use crate::layout::captured_position_v4_path_wrapper as v4_wrapper;
+use crate::layout::indexed_design_record_header as header;
 use crate::metastream::exact_indexed_header_at;
 use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
@@ -82,7 +86,7 @@ pub(super) fn exact_assembly_operand_paths(
 pub(super) fn envelope_search_start(scope: &DesignParameterScope) -> Option<usize> {
     usize::try_from(scope.paired_byte_offset())
         .ok()?
-        .checked_add(crate::layout::indexed_design_record_header::LEN)
+        .checked_add(header::LEN)
 }
 
 pub(super) fn unique_envelope(
@@ -663,13 +667,8 @@ fn exact_assembly_operand_path_envelope(
                 version == crate::design::decode::occurrence_path::PATH_WRAPPER_VERSION
                     && guid.eq_ignore_ascii_case(PATH_WRAPPER_TYPE_GUID)
             });
+    wrapper_head(bytes, wrapper_at)?;
     if variable_reference && wrapper_class_tag != "397"
-        || bytes.get(
-            wrapper_at.checked_add(path_wrapper::ZERO_RUN_10)?
-                ..wrapper_at.checked_add(path_wrapper::CONSTANT_ONE_BYTE)?,
-        )? != [0; 10]
-        || (bytes.get(wrapper_at.checked_add(path_wrapper::CONSTANT_ONE_BYTE)?) != Some(&1)
-            && !zero_marker_position_wrapper)
         || (!counted_wrapper && path_references.len() != 1)
         || wrapper_end != path_references_end
         || !path_references
@@ -792,16 +791,11 @@ fn exact_assembly_operand_path(
             }
         }
         tag if type_guid.is_some() || matches!(tag, "329" | "330" | "386" | "390") => {
-            if bytes.get(after_tag.checked_add(8)?..after_tag.checked_add(14)?)? != [0; 6] {
-                return None;
-            }
-            let count =
-                usize::try_from(View::u32_le_at(bytes, after_tag.checked_add(14)?)?).ok()?;
-            if count == 0 && type_guid.is_some() {
+            let record = bytes.get(..limit)?;
+            let count_at = zero_run_end(record, start.checked_add(header::LEN)?, PATH_ZEROS)?;
+            if View::u32_le_at(record, count_at)? == 0 && type_guid.is_some() {
                 use crate::layout::assembly_root_operand_path as root;
-                let (key, first, second) = crate::design::decode::occurrence_path::parse_root_path(
-                    bytes.get(start..limit)?,
-                )?;
+                let (key, first, second) = parse_root_path(bytes.get(start..limit)?)?;
                 occurrence_guids.push(Located {
                     value: key.into(),
                     offset: u64::try_from(start.checked_add(root::ROOT_KEY)?.checked_add(4)?)
@@ -818,19 +812,9 @@ fn exact_assembly_operand_path(
                     });
                 }
             } else {
-                let (keys, position) = crate::design::decode::occurrence_path::occurrence_keys(
-                    bytes.get(..limit)?,
-                    after_tag.checked_add(18)?,
-                    count,
-                )?;
+                let (keys, suffix) = parse_path_record(record, start, type_guid.is_some())?;
                 occurrence_guids.extend(keys);
-                if position == limit {
-                    if !matches!(class_tag, "329" | "330") {
-                        return None;
-                    }
-                } else {
-                    let suffix =
-                        parse_path_suffix(bytes.get(..limit)?, position, type_guid.is_some())?;
+                if let Some(suffix) = suffix {
                     identity_guids = suffix.identity_guids;
                     pair_words = suffix.pair_words;
                     occurrence_lists = suffix.occurrence_lists;

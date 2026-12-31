@@ -4,6 +4,7 @@
 
 use super::extrude_roles::{assign_extrude_face_roles, assign_slotted_extrude_face_targets};
 use super::extrude_selections::parse_extrude_identity_member;
+use super::face_sources::for_each_member_header;
 use super::face_sources::OperandHeaderIndex;
 use super::tail_marker::is_following_tail_marker;
 use crate::container::ContainerScan;
@@ -184,54 +185,61 @@ pub(crate) fn decode_construction_operand_groups(
             crate::design::decode::meta::stream_types_by_entity(types, &entry.name)
         });
         let mut unclosed = Vec::new();
-        for (ordinal, record_index) in scope.reference_members().values().copied().enumerate() {
-            if scope.kind()
+        for_each_member_header(
+            scan,
+            headers,
+            [(
+                scope.id.as_str(),
+                (),
+                scope.reference_members().values().copied(),
+            )],
+            |entry_name, _, (), ordinal, header| {
+                let record_index = header.record_index;
+
+                if scope.kind()
                 == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SilhouetteSplit
                 && ordinal != 2
             {
-                continue;
+                return Ok(());
             }
-            if scope.emboss_operand_construction().is_some() && !matches!(ordinal, 0 | 2) {
-                continue;
-            }
-            if scope.kind_name() == PLANE_CUT_KIND
-                && registered
-                    .get(u64::from(record_index))
-                    .is_none_or(|(type_guid, _)| {
-                        type_guid.eq_ignore_ascii_case(MESH_OPERATION_GROUP_TYPE_GUID)
-                    })
-            {
-                continue;
-            }
-            let (Ok(ordinal), Some(header)) =
-                (u32::try_from(ordinal), headers.get(&(stream, record_index)))
-            else {
-                continue;
-            };
-            match reference_group_parse(registered, record_index, || {
-                parse_construction_operand_group_in_stream(
-                    bytes,
-                    scope,
-                    ordinal,
-                    &RecordFrame::from(*header),
-                    offsets.get_or_init(|| IndexedRecordOffsets::build(bytes)),
-                    metadata,
-                )
-            }) {
-                ConstructionOperandGroupParse::Complete(group) => {
-                    push_construction_operand_group(
-                        &mut out,
-                        group,
-                        &entry.name,
-                        header.byte_offset,
-                    );
+                if scope.emboss_operand_construction().is_some() && !matches!(ordinal, 0 | 2) {
+                    return Ok(());
                 }
-                ConstructionOperandGroupParse::Unclosed => {
-                    unclosed.push(record_index);
+                if scope.kind_name() == PLANE_CUT_KIND
+                    && registered
+                        .get(u64::from(record_index))
+                        .is_none_or(|(type_guid, _)| {
+                            type_guid.eq_ignore_ascii_case(MESH_OPERATION_GROUP_TYPE_GUID)
+                        })
+                {
+                    return Ok(());
                 }
-                ConstructionOperandGroupParse::NotAGroup => {}
-            }
-        }
+                match reference_group_parse(registered, record_index, || {
+                    parse_construction_operand_group_in_stream(
+                        bytes,
+                        scope,
+                        ordinal,
+                        &RecordFrame::from(*header),
+                        offsets.get_or_init(|| IndexedRecordOffsets::build(bytes)),
+                        metadata,
+                    )
+                }) {
+                    ConstructionOperandGroupParse::Complete(group) => {
+                        push_construction_operand_group(
+                            &mut out,
+                            group,
+                            entry_name,
+                            header.byte_offset,
+                        );
+                    }
+                    ConstructionOperandGroupParse::Unclosed => {
+                        unclosed.push(record_index);
+                    }
+                    ConstructionOperandGroupParse::NotAGroup => {}
+                }
+                Ok(())
+            },
+        )?;
         scope.unclosed_construction_operand_groups = unclosed;
         if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude) {
             let slots = extrude_reference_slots(bytes, scope);

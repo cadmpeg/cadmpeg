@@ -16,6 +16,7 @@ use crate::design::decode::occurrence_path::{
 };
 use crate::design::decode::scopes::shared_frames::zero_run_end;
 use crate::layout::{occurrence_pin_locator_tail as locator_tail, occurrence_pin_prefix as prefix};
+use crate::loss::F3dLossCode;
 use crate::metastream::MetaStream;
 use cadmpeg_f3d_native::bytes::local_reference_target;
 use cadmpeg_f3d_native::records::entity_header::{
@@ -23,6 +24,7 @@ use cadmpeg_f3d_native::records::entity_header::{
 };
 use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
+use cadmpeg_ir::report::loss::LossNote;
 
 const PIN_TYPE_VERSION: u32 = 1;
 
@@ -31,6 +33,7 @@ impl ItemTails<'_> {
         &self,
         meta: &MetaStream,
         timeline: &DesignFeatureTimeline,
+        losses: &mut Vec<LossNote>,
     ) -> Vec<DesignTimelinePin> {
         let pins = meta
             .entities_matching(|registered| {
@@ -42,16 +45,30 @@ impl ItemTails<'_> {
             .items()
             .iter()
             .filter(|item| pins.contains(&item.value))
-            .filter_map(|item| {
-                Some(DesignTimelinePin {
+            .filter_map(|item| match self.pinned_path(item.value, &meta.types)? {
+                Ok(occurrence_keys) => Some(DesignTimelinePin {
                     record_index: item.value,
-                    occurrence_keys: self.pinned_path(item.value, &meta.types)?,
-                })
+                    occurrence_keys,
+                }),
+                Err(path) => {
+                    losses.push(F3dLossCode::FeatureOccurrencePathUnresolved.note(format!(
+                        "Timeline {}: path record {path} is not read; the occurrence that pin record {} fixes is not stated",
+                        timeline.id(),
+                        item.value
+                    )));
+                    None
+                }
             })
             .collect()
     }
 
-    fn pinned_path(&self, pin: u64, types: &[SegmentTypeData]) -> Option<Vec<DesignOccurrenceKey>> {
+    /// The occurrence keys that `pin` names, or the path record that is not
+    /// read.
+    fn pinned_path(
+        &self,
+        pin: u64,
+        types: &[SegmentTypeData],
+    ) -> Option<Result<Vec<DesignOccurrenceKey>, u32>> {
         const BASE_PROLOGUE_LEN: usize = prefix::EXTENSION + 1;
         const ZERO_TAIL_LEN: usize = locator_tail::LEN - locator_tail::ZERO_TAIL;
         let record = self.record(pin)?;
@@ -86,7 +103,11 @@ impl ItemTails<'_> {
             Some(TYPED_OCCURRENCE_PATH_VERSION),
             types,
         )?;
-        parse_path_keys(path).map(|(keys, _)| keys)
+        Some(
+            parse_path_keys(path)
+                .map(|(keys, _)| keys)
+                .ok_or(path_index),
+        )
     }
 
     fn record(&self, index: u64) -> Option<&[u8]> {

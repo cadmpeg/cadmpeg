@@ -3,6 +3,7 @@
 
 use crate::container::ContainerScan;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
+use crate::design::decode::operands::face_sources::{indexed_operand_headers, OperandHeaderIndex};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::{native_scope_matches, native_stream};
@@ -13,7 +14,6 @@ use cadmpeg_f3d_native::records::feature::coil::{
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::identity::MaybeRecordedValue;
 use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
@@ -50,7 +50,7 @@ fn inferred_axis_loss(
 fn resolved_placement<'a>(
     bytes: &[u8],
     scope: &DesignParameterScope,
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex<'_>,
     placements: &'a [DesignPlacementConstruction],
 ) -> Option<(Bound, &'a DesignPlacementConstruction)> {
     if scope.kind() != DesignFeatureKind::CoilPrimitive
@@ -101,9 +101,7 @@ fn resolved_placement<'a>(
     if !transform.value.is_right_handed() {
         return None;
     }
-    let header = sole(headers.iter().filter(|header| {
-        native_stream(&header.id) == Some(stream) && header.record_index == selection_index
-    }))?;
+    let header = *headers.get(&(stream, selection_index))?;
     let frame = matches!(version, 4 | 12 | 16).then_some((
         Bound::Frame(DesignCoilTransform {
             transform: transform.value,
@@ -215,9 +213,10 @@ fn place_stored_matrix<'a>(
 pub(crate) fn bind(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex<'_>,
     placements: &[DesignPlacementConstruction],
 ) -> Result<Vec<LossNote>, CodecError> {
+    let header_index = indexed_operand_headers(headers);
     let mut losses = Vec::new();
     for scope in scopes.iter_mut() {
         match place_stored_matrix(scope, placements) {
@@ -254,8 +253,12 @@ pub(crate) fn bind(
         else {
             continue;
         };
-        let placement =
-            resolved_placement(scan.entry_bytes(&entry.name)?, scope, headers, placements);
+        let placement = resolved_placement(
+            scan.entry_bytes(&entry.name)?,
+            scope,
+            &header_index,
+            placements,
+        );
         let Some((placement, support)) = placement else {
             continue;
         };

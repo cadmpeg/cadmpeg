@@ -8,6 +8,7 @@ use crate::layout::{
     external_derive_element as element, external_derive_prefix as prefix,
     external_derive_result as result,
 };
+use crate::metastream::exact_indexed_header_at;
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
@@ -116,13 +117,8 @@ pub(crate) fn decode_external_derives(
 /// The offset after the indexed header of the derive record `record_index` in
 /// `frame` and the zero bytes that follow it.
 pub(super) fn after_header(frame: &[u8], record_index: u32) -> Option<usize> {
-    let (tag, after_tag) = lp_ascii(frame, 0)?;
-    if tag.len() != 3
-        || !tag.bytes().all(|byte| byte.is_ascii_digit())
-        || after_tag.checked_add(4)? != HEADER_LEN
-        || View::u32_le_at(frame, after_tag)? != record_index
-        || !zeros_in(frame, HEADER_LEN..prefix::RESULT_MARKER)
-    {
+    exact_indexed_header_at(frame, 0, record_index)?;
+    if !zeros_in(frame, HEADER_LEN..prefix::RESULT_MARKER) {
         return None;
     }
     Some(prefix::RESULT_MARKER)

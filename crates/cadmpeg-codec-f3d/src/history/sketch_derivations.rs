@@ -6,11 +6,13 @@
 
 mod projection;
 
+use crate::design::decode::operands::entity_selections::parse_selection_guid_prefix;
 use crate::design::decode::record::{contain, DesignRecord};
 use crate::design::scope_histories::HistoryDraft;
 use crate::metastream::exact_indexed_header_at;
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -1305,24 +1307,14 @@ fn parse_direct_selection_targets(
     if View::u32_le_at(bytes, cursor) != Some(1) {
         return None;
     }
-    cursor = cursor.checked_add(4)?;
-    let (asset_id, after_asset) = lp_utf16_bounded(bytes, cursor, 1..=256)?;
-    let (context_text, after_context) = lp_utf16_bounded(bytes, after_asset, 1..=256)?;
-    let context_id = context_text
-        .strip_prefix('{')
-        .and_then(|rest| rest.strip_suffix('}'))
-        .unwrap_or(context_text.as_str());
-    if !is_guid_relaxed(&asset_id) || !is_guid_relaxed(context_id) {
+    let prefix = parse_selection_guid_prefix(bytes, cursor.checked_add(4)?)?;
+    let after_form = prefix.after_context_id.checked_add(8)?;
+    if prefix.serialization_form != SelectionSerializationForm::Zero
+        || View::u32_le_at(bytes, after_form) != Some(1)
+    {
         return None;
     }
-    cursor = after_context;
-    let tag_two = View::u32_le_at(bytes, cursor)?;
-    let form = View::u32_le_at(bytes, cursor.checked_add(4)?)?;
-    let one = View::u32_le_at(bytes, cursor.checked_add(8)?)?;
-    if tag_two != 2 || form != 0 || one != 1 {
-        return None;
-    }
-    cursor = cursor.checked_add(12)?;
+    cursor = after_form.checked_add(4)?;
     let carrier = take_reference(bytes, &mut cursor)?.into_local()?.0;
     Some(DirectSelectionTargets {
         identity: u32::try_from(nested).ok()?,

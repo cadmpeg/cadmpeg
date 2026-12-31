@@ -128,6 +128,7 @@ fn locator_at(index: u32, version: u32, z: Option<f64>, keys: &[&str]) -> Vec<u8
 
 fn reader(bytes: &[u8]) -> Reader<'_> {
     Reader {
+        refused: Default::default(),
         bytes,
         offsets: IndexedRecordOffsets::build(bytes),
         types: TYPES
@@ -259,7 +260,9 @@ fn a_path_without_the_marker_behind_its_identity_pair_names_no_place() {
         .position(|w| w == b"\x03\x00\x00\x00258")
         .unwrap();
     bytes.drain(pair_end..wrapper_at);
-    assert_eq!(reader(&bytes).place(SCOPE, 100), None);
+    let reader = reader(&bytes);
+    assert_eq!(reader.place(SCOPE, 100), None);
+    assert_eq!(reader.refused.take(), Some(101));
 }
 
 mod combine_tools;

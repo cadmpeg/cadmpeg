@@ -513,28 +513,15 @@ fn exact_hole_face_selection(
             continue;
         }
         for (start, _paired_at) in records.frames(*record_index) {
-            let Some((class_tag, after_tag)) =
-                lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)
-            else {
+            let Some(class_tag) = exact_indexed_header_at(bytes, start, *record_index) else {
                 continue;
             };
-            let Ok(class_tag) = crate::design::decode::text::class_tag_from_view(class_tag) else {
-                continue;
-            };
-            if Some(after_tag) != start.checked_add(7)
-                || View::u32_le_at(bytes, after_tag) != Some(*record_index)
-            {
-                continue;
-            }
             let Ok(start_offset) = u64::try_from(start) else {
                 return None;
             };
-            let Some(frame) = parse_entity_selection_frame(
-                bytes,
-                *record_index,
-                start_offset,
-                class_tag.as_str(),
-            ) else {
+            let Some(frame) =
+                parse_entity_selection_frame(bytes, *record_index, start_offset, class_tag)
+            else {
                 continue;
             };
             let Ok(asset_id) =

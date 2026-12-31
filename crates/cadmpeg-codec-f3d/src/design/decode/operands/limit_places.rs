@@ -4,6 +4,9 @@
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::loss::F3dLossCode;
+use cadmpeg_ir::report::loss::LossNote;
+use std::cell::Cell;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
@@ -96,6 +99,8 @@ pub(crate) struct GroupPlaces {
     /// The places of each profile group of an Extrude whose members all select
     /// in the component that its second locator names.
     pub(crate) recipe_profiles: HashMap<String, LimitPlaces>,
+    /// The path records that are not read.
+    pub(crate) losses: Vec<LossNote>,
 }
 
 /// The places of each start or termination group with one member whose two locators name
@@ -128,6 +133,12 @@ pub(crate) fn read(
         };
         if let Some(reader) = reader {
             reader.group(group, operand, &mut places);
+            if let Some(path) = reader.refused.take() {
+                places.losses.push(F3dLossCode::FeatureOccurrencePathUnresolved.note(format!(
+                    "Operand group {}: path record {path} is not read; the component that the group selects in is not stated",
+                    group.id
+                )));
+            }
         }
     }
     Ok(places)
@@ -214,6 +225,8 @@ pub(crate) struct Reader<'a> {
     bytes: &'a [u8],
     offsets: IndexedRecordOffsets,
     types: Vec<(String, u32)>,
+    /// The path record that a locator names and that is not read.
+    refused: Cell<Option<u32>>,
 }
 
 impl<'a> Reader<'a> {
@@ -230,6 +243,7 @@ impl<'a> Reader<'a> {
         };
         let bytes = scan.entry_bytes(&entry.name)?;
         Ok(Some(Self {
+            refused: Cell::new(None),
             bytes,
             offsets: IndexedRecordOffsets::build(bytes),
             types: meta
@@ -382,12 +396,17 @@ impl<'a> Reader<'a> {
             version == crate::design::decode::occurrence_path::TYPED_OCCURRENCE_PATH_VERSION
         })?;
         let frame = self.bytes.get(start..end)?;
-        if View::u32_le_at(frame, root_path::COUNT)? == 0 {
-            let (_, _, context) = crate::design::decode::occurrence_path::parse_root_path(frame)?;
-            return Some((context, Vec::new()));
+        let path = if View::u32_le_at(frame, root_path::COUNT) == Some(0) {
+            crate::design::decode::occurrence_path::parse_root_path(frame)
+                .map(|(_, _, context)| (context, Vec::new()))
+        } else {
+            crate::design::decode::occurrence_path::parse_path_keys(frame)
+                .and_then(|(keys, context)| Some((context?, keys)))
+        };
+        if path.is_none() {
+            self.refused.set(Some(index));
         }
-        let (keys, context) = crate::design::decode::occurrence_path::parse_path_keys(frame)?;
-        Some((context?, keys))
+        path
     }
 
     /// The context of the whole-body selection at `index`, without its braces.

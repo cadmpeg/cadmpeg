@@ -165,6 +165,14 @@ impl Mirror {
     }
 
     fn read(&self, pairs: usize) -> Option<DesignComponentMirrorStep> {
+        self.read_with_losses(pairs, &mut Vec::new())
+    }
+
+    fn read_with_losses(
+        &self,
+        pairs: usize,
+        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    ) -> Option<DesignComponentMirrorStep> {
         let bytes = self.bytes();
         let types = StreamTypes::from_iter([
             (ITEM, (self.item_type, 0)),
@@ -205,7 +213,16 @@ impl Mirror {
         let (ctx, _) =
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-        step(&ctx, &bytes, &records, &scope, &types, &construction).unwrap()
+        step(
+            &ctx,
+            &bytes,
+            &records,
+            &scope,
+            &types,
+            &construction,
+            losses,
+        )
+        .unwrap()
     }
 }
 
@@ -326,4 +343,25 @@ fn a_path_of_another_type_version_names_no_seed() {
     ] {
         assert!(mirror.read(1).unwrap().seed_path.is_empty());
     }
+}
+
+#[test]
+fn a_seed_path_that_is_not_read_is_reported_with_its_record() {
+    let mut losses = Vec::new();
+    let step = Mirror {
+        keys: &[],
+        ..MIRROR
+    }
+    .read_with_losses(1, &mut losses)
+    .unwrap();
+    assert!(step.seed_path.is_empty());
+    let [loss] = losses.as_slice() else {
+        panic!("one loss, not {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::FeatureOccurrencePathUnresolved.kind()
+    );
+    assert!(loss.message.contains(&format!("path record {PATH} ")));
+    assert!(loss.message.contains("design-parameter-scope#0"));
 }

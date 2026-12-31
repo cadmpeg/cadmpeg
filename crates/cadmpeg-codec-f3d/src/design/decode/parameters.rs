@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::operands::face_sources::indexed_operand_headers;
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -1403,18 +1404,12 @@ pub(crate) fn decode_parameter_owners(
     {
         return Ok(DecodedParameterOwners::default());
     }
-    let mut headers_by_stream = HashMap::<&str, HashMap<u32, Option<&DesignRecordHeader>>>::new();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        let stream_headers = headers_by_stream.entry(stream).or_default();
-        // Two headers of one record number name no record.
-        stream_headers
-            .entry(header.record_index)
-            .and_modify(|found| *found = None)
-            .or_insert(Some(header));
-    }
+    let header_index = indexed_operand_headers(headers);
+    // The index leaves out a record number that two headers claim.
+    let named: HashSet<(&str, u32)> = headers
+        .iter()
+        .filter_map(|header| Some((native_stream(&header.id)?, header.record_index)))
+        .collect();
     let mut streams = HashMap::new();
     for entry in scan
         .entries
@@ -1485,14 +1480,11 @@ pub(crate) fn decode_parameter_owners(
             continue;
         }
         // A record that the stream does not hold is an omitted owner frame.
-        let Some(header) = headers_by_stream
-            .get(scope)
-            .and_then(|headers| headers.get(&owner_index))
-            .copied()
-        else {
+        if !named.contains(&(scope, owner_index)) {
             continue;
-        };
-        let (Some(header), Some((entry, records, owner_typed))) = (header, streams.get(scope))
+        }
+        let (Some(header), Some((entry, records, owner_typed))) =
+            (header_index.get(&(scope, owner_index)), streams.get(scope))
         else {
             unparsed.push(parameter.id.clone());
             continue;

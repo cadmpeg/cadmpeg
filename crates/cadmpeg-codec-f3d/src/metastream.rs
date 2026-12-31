@@ -41,16 +41,17 @@ pub(crate) struct PrimaryRecordFrame {
     pub(crate) end: usize,
 }
 
-pub(crate) fn indexed_header_tag(
+/// The class tag of the header of record `record_index` that stands at `at`.
+pub(crate) fn exact_indexed_header_at(
     bytes: &[u8],
     at: usize,
-    end: usize,
-    entity_id: u64,
+    record_index: impl Into<u64>,
 ) -> Option<&str> {
+    let record_index = record_index.into();
     let (tag, after_tag) = lp_ascii_filtered_view(bytes, at, 3..=3, u8::is_ascii_digit)?;
-    let index = bytes.get(after_tag..end)?;
-    (View::u32_le_at(index, 0).map(u64::from) == Some(entity_id)
-        || View::u64_le_at(index, 0) == Some(entity_id))
+    let index = bytes.get(after_tag..)?;
+    (View::u32_le_at(index, 0).map(u64::from) == Some(record_index)
+        || View::u64_le_at(index, 0) == Some(record_index))
     .then_some(tag)
 }
 
@@ -225,8 +226,8 @@ impl MetaStream {
         frame: &PrimaryRecordFrame,
     ) -> Result<(&'b str, usize), CodecError> {
         let entity = frame.entity_id;
-        let tag =
-            indexed_header_tag(bytes, frame.start, frame.member_end, entity).ok_or_else(|| {
+        let tag = exact_indexed_header_at(&bytes[..frame.member_end], frame.start, entity)
+            .ok_or_else(|| {
                 CodecError::Malformed(
                     "F3D primary record index points to an invalid record header".into(),
                 )
@@ -399,7 +400,7 @@ impl<'a> RecordIndex<'a> {
 
     fn read(&self, frame: PrimaryRecordFrame, row: usize) -> Option<TypedRecord<'a>> {
         let members = self.bytes.get(frame.start..frame.member_end)?;
-        let tag = indexed_header_tag(members, 0, members.len(), frame.entity_id)?;
+        let tag = exact_indexed_header_at(members, 0, frame.entity_id)?;
         (tagged_row(tag) == Some(row)).then_some(TypedRecord {
             frame,
             members,
@@ -1071,22 +1072,6 @@ pub(crate) fn indexed_record_header_at(bytes: &[u8], at: usize) -> Option<Indexe
         offset: raw.offset,
         record_index: raw.record_index,
         class_tag: raw.design_class_tag()?,
-    })
-}
-
-/// The class tag of the header of record `record_index` that stands at `at`.
-pub(crate) fn exact_indexed_header_at(
-    bytes: &[u8],
-    at: usize,
-    record_index: u32,
-) -> Option<String> {
-    let header = raw_indexed_record_header_at(bytes, at)?;
-    (header.record_index == record_index).then(|| {
-        header
-            .class_tag
-            .iter()
-            .map(|&digit| char::from(digit))
-            .collect()
     })
 }
 

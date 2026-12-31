@@ -718,16 +718,6 @@ pub(crate) struct DesignPrimaryFrame<'a> {
     pub(crate) design_type: &'a SegmentTypeData,
 }
 
-pub(super) fn record_header_class_tag(
-    bytes: &[u8],
-    at: usize,
-    end: usize,
-    expected_entity_id: u64,
-) -> Option<cadmpeg_f3d_native::records::references::DesignClassTag> {
-    let class_tag = crate::metastream::indexed_header_tag(bytes, at, end, expected_entity_id)?;
-    crate::design::decode::text::class_tag_from_view(class_tag).ok()
-}
-
 #[derive(Clone)]
 pub(crate) struct CachedDesignPrimaryFrame {
     pub(crate) entity_id: u64,
@@ -902,14 +892,14 @@ fn design_primary_frame<'a>(
     let class_tag = crate::design::decode::text::class_tag_from_view(class_tag)
         .map_err(CodecError::malformed)?;
     if frame.member_end < frame.end {
-        let Some(nested_class_tag) =
-            record_header_class_tag(bytes, frame.member_end, frame.end, entity_id)
-        else {
+        let Some(nested_class_tag) = bytes.get(..frame.end).and_then(|bytes| {
+            crate::metastream::exact_indexed_header_at(bytes, frame.member_end, entity_id)
+        }) else {
             return Err(CodecError::Malformed(
                 "F3D secondary record index points to an invalid nested header".into(),
             ));
         };
-        if meta.tagged_type(nested_class_tag.as_str()).is_none() {
+        if meta.tagged_type(nested_class_tag).is_none() {
             return Err(CodecError::Malformed(
                 "F3D secondary record header is incompatible with its primary record".into(),
             ));
@@ -1994,7 +1984,7 @@ pub(crate) fn decode_feature_timelines(
                 }
 
                 let stated = tails.of(&timeline);
-                let pins = tails.pins(&meta, &timeline);
+                let pins = tails.pins(&meta, &timeline, &mut pending_losses);
                 let pastes = tails.pastes(&timeline);
                 out.push(
                     timeline

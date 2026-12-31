@@ -10,6 +10,7 @@ use super::tail_marker::{nested_record, NestedRecord, NESTED_AFTER_MARKER};
 use crate::design::decode::dimension_frames::operand_recipe_envelope;
 #[cfg(test)]
 use crate::design::decode::SliceCache;
+use crate::metastream::exact_indexed_header_at;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
@@ -334,11 +335,7 @@ fn parse_face_operand_impl(
             (recipe_at, recipe_record_index),
             (next_at, frame.next_record_index),
         ] {
-            let (_, after_tag) =
-                lp_ascii_filtered_view(bytes, offset, 0..=2000, u8::is_ascii_graphic)?;
-            if View::u32_le_at(bytes, after_tag)? != record_index {
-                return None;
-            }
+            exact_indexed_header_at(bytes, offset, record_index)?;
         }
         (
             NestedRecord {

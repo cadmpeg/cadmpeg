@@ -271,13 +271,17 @@ pub(crate) fn decode(
                         continue;
                     };
                     if !registration_valid
-                        || super::meta::record_header_class_tag(
-                            root.unread(),
-                            frame.member_end,
-                            frame.end,
-                            frame.entity_id,
-                        )
-                        .is_none()
+                        || root
+                            .unread()
+                            .get(..frame.end)
+                            .and_then(|bytes| {
+                                crate::metastream::exact_indexed_header_at(
+                                    bytes,
+                                    frame.member_end,
+                                    frame.entity_id,
+                                )
+                            })
+                            .is_none()
                     {
                         result.unparsed.push(&unparsed(entity));
                         continue;

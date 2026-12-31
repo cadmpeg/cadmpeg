@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::extrude_selections::parse_edge_identity_member;
+use super::face_sources::for_each_member_header;
 use super::face_sources::OperandHeaderIndex;
 use super::recipe_operands::{parse_edge_operand, parse_vertex_recipe};
 use crate::container::ContainerScan;
@@ -179,87 +180,98 @@ pub(crate) fn decode_edge_operands(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
-        else {
-            continue;
-        };
-        let bytes = scan.entry_bytes(&entry.name)?;
-        let records = scan.design_record_offsets(&entry.name)?;
-        let datum_types = datum_scope
-            .then(|| crate::design::decode::meta::stream_types_by_entity(types, &entry.name));
-        for (ordinal, record_index) in scope.reference_members().values().copied().enumerate() {
-            if datum_types.as_ref().is_some_and(|types| {
-                !types.get(u64::from(record_index)).is_some_and(|(guid, _)| {
-                    guid.eq_ignore_ascii_case(
+        let datum_types = std::cell::OnceCell::new();
+        for_each_member_header(
+            scan,
+            header_index,
+            [(
+                scope.id.as_str(),
+                (),
+                scope.reference_members().values().copied(),
+            )],
+            |entry_name, bytes, (), ordinal, header| {
+                let record_index = header.record_index;
+                if datum_scope
+                    .then(|| {
+                        datum_types.get_or_init(|| {
+                            crate::design::decode::meta::stream_types_by_entity(types, entry_name)
+                        })
+                    })
+                    .is_some_and(|types| {
+                        !types.get(u64::from(record_index)).is_some_and(|(guid, _)| {
+                            guid.eq_ignore_ascii_case(
                         cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
                     )
-                })
-            }) {
-                continue;
-            }
-            if !member_indices.contains(&record_index) {
-                continue;
-            }
-            let Ok(ordinal) = u32::try_from(ordinal) else {
-                continue;
-            };
-            let Some(header) = header_index.get(&(stream, record_index)) else {
-                continue;
-            };
-            let terminal_group_member =
-                terminal_group_members.contains(&(stream, scope.record_index, header.record_index));
-            let stream_end = u64::try_from(bytes.len()).map_err(|_| {
-                CodecError::malformed("Fusion Design BulkStream exceeds the addressable range")
-            })?;
-            let member_end = limits
-                .get(stream)
-                .and_then(|limits| RecordLimits::first_after(&limits.ends, header.byte_offset))
-                .unwrap_or(stream_end);
-            let parse = |limit| {
-                parse_edge_operand(
-                    ctx,
-                    bytes,
-                    &records,
-                    scope,
-                    (ordinal, header),
-                    recipes,
-                    (Some(limit), terminal_group_member),
-                )
-            };
-            let Some(operand) = parse(member_end) else {
-                continue;
-            };
-            let passed = limits
-                .get(stream)
-                .and_then(|limits| RecordLimits::first_after(&limits.passed, header.byte_offset))
-                .filter(|position| *position < member_end);
-            let Some(operand) = recover(
-                operand,
-                losses,
-                Cause::Unreadable,
+                        })
+                    })
                 {
-                    let record = DesignRecord::entity(&entry.name, header.record_index);
-                    usize::try_from(header.byte_offset)
-                        .ok()
-                        .map_or(record, |offset| record.at(offset))
-                },
-                format_args!(
-                    "Edge operand record {} in {}",
-                    header.record_index, entry.name
-                ),
-            )?
-            else {
-                continue;
-            };
-            if passed.is_some_and(|position| parse(position).is_none()) {
-                let count = past_a_position.entry(stream).or_default();
-                *count = count.checked_add(1_usize).ok_or_else(|| {
-                    CodecError::malformed("edge operand position count overflowed")
+                    return Ok(());
+                }
+                if !member_indices.contains(&record_index) {
+                    return Ok(());
+                }
+                let records = scan.design_record_offsets(entry_name)?;
+                let terminal_group_member = terminal_group_members.contains(&(
+                    stream,
+                    scope.record_index,
+                    header.record_index,
+                ));
+                let stream_end = u64::try_from(bytes.len()).map_err(|_| {
+                    CodecError::malformed("Fusion Design BulkStream exceeds the addressable range")
                 })?;
-            }
+                let member_end = limits
+                    .get(stream)
+                    .and_then(|limits| RecordLimits::first_after(&limits.ends, header.byte_offset))
+                    .unwrap_or(stream_end);
+                let parse = |limit| {
+                    parse_edge_operand(
+                        ctx,
+                        bytes,
+                        &records,
+                        scope,
+                        (ordinal, header),
+                        recipes,
+                        (Some(limit), terminal_group_member),
+                    )
+                };
+                let Some(operand) = parse(member_end) else {
+                    return Ok(());
+                };
+                let passed = limits
+                    .get(stream)
+                    .and_then(|limits| {
+                        RecordLimits::first_after(&limits.passed, header.byte_offset)
+                    })
+                    .filter(|position| *position < member_end);
+                let Some(operand) = recover(
+                    operand,
+                    losses,
+                    Cause::Unreadable,
+                    {
+                        let record = DesignRecord::entity(entry_name, header.record_index);
+                        usize::try_from(header.byte_offset)
+                            .ok()
+                            .map_or(record, |offset| record.at(offset))
+                    },
+                    format_args!(
+                        "Edge operand record {} in {}",
+                        header.record_index, entry_name
+                    ),
+                )?
+                else {
+                    return Ok(());
+                };
+                if passed.is_some_and(|position| parse(position).is_none()) {
+                    let count = past_a_position.entry(stream).or_default();
+                    *count = count.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::malformed("edge operand position count overflowed")
+                    })?;
+                }
 
-            out.push(operand);
-        }
+                out.push(operand);
+                Ok(())
+            },
+        )?;
     }
     for (stream, count) in past_a_position {
         losses.push(F3dLossCode::FeatureEdgeOperandIntervalAssumed.note(format!(
@@ -291,69 +303,69 @@ pub(crate) fn decode_edge_treatment_vertex_operands(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
-        else {
-            continue;
-        };
-        let bytes = scan.entry_bytes(&entry.name)?;
-        let records = scan.design_record_offsets(&entry.name)?;
-        for (scope_reference_ordinal, record_index) in
-            scope.reference_members().values().copied().enumerate()
-        {
-            let mut matches = groups.of_scope(scope).iter().filter_map(|group| {
-                let mut ordinals = group
-                    .members()
-                    .iter()
-                    .map(|member| &member.value)
-                    .enumerate()
-                    .filter(|(_, member)| **member == record_index);
-                let (ordinal, _) = ordinals.next()?;
-                ordinals.next().is_none().then_some((group, ordinal))
-            });
-            let Some((group, group_member_ordinal)) = matches.next() else {
-                continue;
-            };
-            if matches.next().is_some() {
-                continue;
-            }
-            let Some(header) = header_index.get(&(stream, record_index)) else {
-                continue;
-            };
-            let Some(recipe) = parse_vertex_recipe(bytes, &records, stream, header, recipes) else {
-                continue;
-            };
-            let record = DesignRecord::entity(&entry.name, header.record_index);
-            let Some(recipe) = recover(
-                recipe,
-                losses,
-                Cause::Unreadable,
-                usize::try_from(header.byte_offset)
-                    .ok()
-                    .map_or(record, |offset| record.at(offset)),
-                format_args!(
-                    "Edge treatment vertex record {} in {}",
-                    header.record_index, entry.name
-                ),
-            )?
-            else {
-                continue;
-            };
-            let (Ok(scope_reference_ordinal), Ok(group_member_ordinal)) = (
-                u32::try_from(scope_reference_ordinal),
-                u32::try_from(group_member_ordinal),
-            ) else {
-                continue;
-            };
+        for_each_member_header(
+            scan,
+            header_index,
+            [(
+                scope.id.as_str(),
+                (),
+                scope.reference_members().values().copied(),
+            )],
+            |entry_name, bytes, (), scope_reference_ordinal, header| {
+                let record_index = header.record_index;
+                let records = scan.design_record_offsets(entry_name)?;
 
-            out.push(DesignEdgeTreatmentVertexOperand {
-                id: treatment_vertex_operand_id(stream, header.byte_offset),
-                scope_record_index: scope.record_index,
-                scope_reference_ordinal,
-                group_record_index: group.record_index,
-                group_member_ordinal,
-                recipe,
-            });
-        }
+                let mut matches = groups.of_scope(scope).iter().filter_map(|group| {
+                    let mut ordinals = group
+                        .members()
+                        .iter()
+                        .map(|member| &member.value)
+                        .enumerate()
+                        .filter(|(_, member)| **member == record_index);
+                    let (ordinal, _) = ordinals.next()?;
+                    ordinals.next().is_none().then_some((group, ordinal))
+                });
+                let Some((group, group_member_ordinal)) = matches.next() else {
+                    return Ok(());
+                };
+                if matches.next().is_some() {
+                    return Ok(());
+                }
+                let Some(recipe) = parse_vertex_recipe(bytes, &records, stream, header, recipes)
+                else {
+                    return Ok(());
+                };
+                let record = DesignRecord::entity(entry_name, header.record_index);
+                let Some(recipe) = recover(
+                    recipe,
+                    losses,
+                    Cause::Unreadable,
+                    usize::try_from(header.byte_offset)
+                        .ok()
+                        .map_or(record, |offset| record.at(offset)),
+                    format_args!(
+                        "Edge treatment vertex record {} in {}",
+                        header.record_index, entry_name
+                    ),
+                )?
+                else {
+                    return Ok(());
+                };
+                let Ok(group_member_ordinal) = u32::try_from(group_member_ordinal) else {
+                    return Ok(());
+                };
+
+                out.push(DesignEdgeTreatmentVertexOperand {
+                    id: treatment_vertex_operand_id(stream, header.byte_offset),
+                    scope_record_index: scope.record_index,
+                    scope_reference_ordinal,
+                    group_record_index: group.record_index,
+                    group_member_ordinal,
+                    recipe,
+                });
+                Ok(())
+            },
+        )?;
     }
     out.sort_by(|left, right| left.id.cmp(&right.id));
     Ok(out)
@@ -485,45 +497,33 @@ pub(crate) fn decode_edge_identity_operands(
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<DesignEdgeIdentityOperand>, CodecError> {
     let mut out = Vec::new();
-    for group in groups {
-        let Some(stream) = native_stream(&group.id) else {
-            continue;
-        };
-        let Some(scope) = scopes.iter().find(|scope| {
+    let owners = groups.iter().filter_map(|group| {
+        let stream = native_stream(&group.id)?;
+        let scope = scopes.iter().find(|scope| {
             native_stream(&scope.id) == Some(stream)
                 && scope.record_index == group.scope_record_index
                 && matches!(
                     design_feature_family(&scope.kind()),
                     Some(DesignFeatureFamily::Fillet | DesignFeatureFamily::Chamfer)
                 )
-        }) else {
-            continue;
-        };
-        if scope.full_rounds().is_some() {
-            continue;
-        }
-        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
-        else {
-            continue;
-        };
-        let bytes = scan.entry_bytes(&entry.name)?;
-        for (ordinal, record_index) in group
-            .members()
-            .iter()
-            .map(|member| member.value)
-            .enumerate()
-        {
-            let Some(header) = header_index.get(&(stream, record_index)) else {
-                continue;
-            };
+        })?;
+        let members = group.members().iter().map(|member| member.value);
+        scope
+            .full_rounds()
+            .is_none()
+            .then_some((group.id.as_str(), (group, scope), members))
+    });
+    for_each_member_header(
+        scan,
+        header_index,
+        owners,
+        |entry_name, bytes, &(group, scope), ordinal, header| {
+            let record_index = header.record_index;
             let Ok(start) = usize::try_from(header.byte_offset) else {
-                continue;
+                return Ok(());
             };
             let Some(parsed) = parse_edge_identity_member(bytes, start) else {
-                continue;
-            };
-            let Ok(group_member_ordinal) = u32::try_from(ordinal) else {
-                continue;
+                return Ok(());
             };
             let (Ok(asset_id), Ok(context_id)) = (
                 cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(parsed.asset_id),
@@ -531,20 +531,20 @@ pub(crate) fn decode_edge_identity_operands(
                     parsed.context_id,
                 ),
             ) else {
-                continue;
+                return Ok(());
             };
 
             let Some(operand) = recover(
                 DesignEdgeIdentityOperand::try_new(
                     cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperandDraft {
                         id: design_record_id(
-                            &entry.name,
+                            entry_name,
                             ":design-edge-identity-operand#",
                             header.byte_offset,
                         ),
                         scope_record_index: scope.record_index,
                         group_record_index: group.record_index,
-                        group_member_ordinal,
+                        group_member_ordinal: ordinal,
                         record_index,
                         byte_offset: header.byte_offset,
                         class_tag: header.class_tag.clone(),
@@ -565,18 +565,19 @@ pub(crate) fn decode_edge_identity_operands(
                 .map_err(CodecError::Malformed),
                 losses,
                 Cause::Unreadable,
-                DesignRecord::entity(&entry.name, record_index).at(start),
+                DesignRecord::entity(entry_name, record_index).at(start),
                 format_args!(
                     "Edge identity operand record {record_index} in {}",
-                    entry.name
+                    entry_name
                 ),
             )?
             else {
-                continue;
+                return Ok(());
             };
             out.push(operand);
-        }
-    }
+            Ok(())
+        },
+    )?;
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
 }

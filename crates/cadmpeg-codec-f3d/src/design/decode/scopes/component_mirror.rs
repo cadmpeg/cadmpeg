@@ -3,8 +3,11 @@
 //! that the step copies, and the mirror plane.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::decode::operands::entity_selections::record_identity_value_at;
+use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 
 use super::assembly_operand_paths::WIDE_PATH_LOCATOR_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
@@ -48,6 +51,7 @@ pub(super) fn step(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
     construction: &DesignDerivedInstanceConstruction,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<DesignComponentMirrorStep>, CodecError> {
     let reader = Reader {
         bytes,
@@ -65,7 +69,17 @@ pub(super) fn step(
         .filter(|pair| pair.relation.target == primary)
         .map(|pair| pair.auxiliary.target);
     let seed_path = match (locators.next(), locators.next()) {
-        (Some(locator), None) => reader.path(locator, scope.record_index).unwrap_or_default(),
+        (Some(locator), None) => match reader.path(locator, scope.record_index) {
+            Some(Ok(keys)) => keys,
+            Some(Err(path)) => {
+                losses.push(F3dLossCode::FeatureOccurrencePathUnresolved.note(format!(
+                    "{}: path record {path} is not read; the seed of the component mirror is not stated",
+                    scope.id
+                )));
+                Vec::new()
+            }
+            None => Vec::new(),
+        },
         _ => Vec::new(),
     };
     let retained = seed_path.iter().try_fold(0_usize, |sum, key| {
@@ -121,17 +135,22 @@ impl<'a> Reader<'a> {
     }
 
     /// The occurrence keys of the path that the operand-path locator
-    /// `locator` of the scope `scope` names, outermost first.
-    fn path(&self, locator: u64, scope: u32) -> Option<Vec<DesignOccurrenceKey>> {
+    /// `locator` of the scope `scope` names, outermost first, or the path
+    /// record that is not read.
+    fn path(&self, locator: u64, scope: u32) -> Option<Result<Vec<DesignOccurrenceKey>, u32>> {
         let wrapper = self.read(locator, WIDE_PATH_LOCATOR_TYPE_GUID, |frame| {
             locator_wrapper(frame, scope)
         })?;
         (self.types.get(wrapper)?.1 == PATH_WRAPPER_VERSION).then_some(())?;
         let path = self.read(wrapper, PATH_WRAPPER_TYPE_GUID, parse_wrapper_path)?;
         (self.types.get(u64::from(path))?.1 == TYPED_OCCURRENCE_PATH_VERSION).then_some(())?;
-        self.read(u64::from(path), TYPED_OCCURRENCE_PATH_TYPE_GUID, |frame| {
-            parse_path_keys(frame).map(|(keys, _)| keys)
-        })
+        self.registered(u64::from(path), TYPED_OCCURRENCE_PATH_TYPE_GUID)
+            .then(|| {
+                self.read(u64::from(path), TYPED_OCCURRENCE_PATH_TYPE_GUID, |frame| {
+                    parse_path_keys(frame).map(|(keys, _)| keys)
+                })
+                .ok_or(path)
+            })
     }
 
     fn plane(&self, mirror: u64) -> Option<DesignComponentMirrorPlane> {
@@ -206,9 +225,7 @@ fn plane_placement(
 /// The identity of the 29-byte tracked entity identity, which stores no
 /// secondary identity.
 fn tracked_identity(frame: &[u8]) -> Option<u64> {
-    zero_run(frame)?;
-    let identity = View::u64_le_at(frame, item::PLACEMENT)?;
-    (item::PLACEMENT.checked_add(8)? == frame.len()).then_some(identity)
+    View::u64_le_at(frame, record_identity_value_at(frame, 0, frame.len())?)
 }
 
 #[cfg(test)]

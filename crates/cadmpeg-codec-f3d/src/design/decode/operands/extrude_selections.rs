@@ -12,6 +12,7 @@ use crate::layout::{
     extrude_selection_member_fixed_frame as extrude_member,
     typed_reference_extrude_selection_group_prefix as typed_group,
 };
+use crate::metastream::exact_indexed_header_at;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::local_reference_len;
@@ -123,11 +124,7 @@ pub(super) fn parse_extrude_selection_group(
             _ => return None,
         };
         let paired_at = close.paired_at;
-        let (paired_class_tag, after_paired_tag) =
-            lp_ascii_filtered_view(bytes, paired_at, 0..=2000, u8::is_ascii_graphic)?;
-        if View::u32_le_at(bytes, after_paired_tag)? != header.record_index {
-            return None;
-        }
+        let paired_class_tag = exact_indexed_header_at(bytes, paired_at, header.record_index)?;
         let paired_class_tag =
             crate::design::decode::text::class_tag_from_view(paired_class_tag).ok()?;
         Some(Ok(
@@ -624,11 +621,7 @@ pub(super) fn parse_extrude_identity_member_exact(
         let mut cursor = tail_slot_offset.checked_add(4)?;
         let (next_record_index, _) = take_record_reference(bytes, &mut cursor)?;
         let next_at = cursor;
-        let (_, after_next_tag) =
-            lp_ascii_filtered_view(bytes, next_at, 1..=2000, u8::is_ascii_graphic)?;
-        if View::u32_le_at(bytes, after_next_tag)? != next_record_index {
-            return None;
-        }
+        exact_indexed_header_at(bytes, next_at, next_record_index)?;
         (next_record_index, u64::try_from(next_at).ok()?)
     } else {
         return None;

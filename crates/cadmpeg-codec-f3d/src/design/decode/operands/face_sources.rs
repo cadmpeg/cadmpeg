@@ -482,11 +482,11 @@ pub(crate) fn indexed_operand_headers(headers: &[DesignRecordHeader]) -> Operand
 
 /// Visits each member record of each owner that has a header, with the name and
 /// bytes of the stream of the owner and the ordinal of the member.
-pub(super) fn for_each_member_header<'a, O, M: Iterator<Item = u32>>(
-    scan: &ContainerScan,
-    headers: &OperandHeaderIndex,
-    owners: impl IntoIterator<Item = (&'a str, O, M)>,
-    mut visit: impl FnMut(&str, &[u8], &O, u32, &DesignRecordHeader) -> Result<(), CodecError>,
+pub(super) fn for_each_member_header<'s, 'h, O, M: Iterator<Item = u32>>(
+    scan: &'s ContainerScan<'_>,
+    headers: &OperandHeaderIndex<'h>,
+    owners: impl IntoIterator<Item = (&'h str, O, M)>,
+    mut visit: impl FnMut(&'s str, &'s [u8], &O, u32, &'h DesignRecordHeader) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
     for (id, owner, members) in owners {
         let Some(stream) = native_stream(id) else {

@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::decode::operands::entity_selections::record_identity_value_at;
 use crate::design::decode::operands::face_operands::recover_face_operand;
 use crate::design::scope_members::ScopeGroups;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
@@ -20,7 +21,7 @@ use crate::design::decode::operands::face_operand_frames::{
 };
 use crate::design::decode::operands::face_sources::OperandHeaderIndex;
 use crate::design::decode::scopes::shared_frames::{located_flag, marked_record_reference};
-use crate::metastream::IndexedRecordOffsets;
+use crate::metastream::{exact_indexed_header_at, IndexedRecordOffsets};
 
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -40,6 +41,7 @@ use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
+use cadmpeg_f3d_native::records::parameters::ParameterFrameOrder;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 use cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
@@ -67,12 +69,7 @@ fn exact_legacy_mirror_scope_count(
     if paired.checked_sub(*start)? != mirror_441_count::LEN {
         return None;
     }
-    let (paired_class_tag, paired_after_tag) =
-        lp_ascii_filtered_view(bytes, *paired, 0..=2000, u8::is_ascii_graphic)?;
-    if paired_class_tag != "267"
-        || paired_after_tag != paired.checked_add(7)?
-        || View::u32_le_at(bytes, paired_after_tag) != Some(count_record_index)
-    {
+    if exact_indexed_header_at(bytes, *paired, count_record_index)? != "267" {
         return None;
     }
     let frame = bytes.get(*start..*paired)?;
@@ -84,8 +81,14 @@ fn exact_legacy_mirror_scope_count(
         || owner.owned_ordinal != mirror_441_count::OWNED_ORDINAL_VALUE
         || owner.evaluated_value.get() != f64::from(mirror_441_count::COUNT_VALUE)
         || owner.frame_length != u64::try_from(mirror_441_count::LEN).ok()?
-        || owner.parameter_record_index != count_record_index.checked_add(2)?
-        || owner.companion_record_index != count_record_index.checked_add(1)?
+        || ParameterFrameOrder::of(
+            owner.record_index,
+            owner.parameter_record_index,
+            owner.companion_record_index,
+        ) != Some((
+            count_record_index,
+            ParameterFrameOrder::OwnerCompanionParameter,
+        ))
         || owner.evaluated_value_offset
             != crate::design::decode::parameters::FrameRelative(
                 i128::try_from(mirror_441_count::COUNT).ok()?,
@@ -410,18 +413,14 @@ fn compact_feature_reference(bytes: &[u8], header: &DesignRecordHeader) -> Optio
         next_at,
         next_record_index,
     } = nested_identity::<3>(bytes, prefix.after_context_id, header.record_index)?;
-    let id_at = |delta: usize| identity_at.checked_add(delta);
     if prefix.serialization_form != SelectionSerializationForm::Zero
         || next_record_index != header.record_index.checked_add(4)?
-        || identity_at.checked_add(29)? != next_at
-        || bytes.get(id_at(11)?..id_at(21)?)? != [0; 10]
-        || bytes.get(id_at(25)?..id_at(29)?)? != [0; 4]
     {
         return None;
     }
-    let value_at = id_at(21)?;
+    let value_at = record_identity_value_at(bytes, identity_at, next_at)?;
     Some((
-        View::u32_le_at(bytes, value_at)?,
+        u32::try_from(View::u64_le_at(bytes, value_at)?).ok()?,
         u64::try_from(value_at).ok()?,
     ))
 }

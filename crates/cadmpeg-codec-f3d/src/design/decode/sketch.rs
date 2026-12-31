@@ -1128,15 +1128,10 @@ fn parse_sketch_placement_candidates(
         else {
             continue;
         };
-        let Some((paired_class_tag, paired_after_tag)) =
-            lp_ascii_filtered_view(bytes, paired_at, 0..=2000, u8::is_ascii_graphic)
-        else {
+        let Some(paired_class_tag) = exact_indexed_header_at(bytes, paired_at, record_index) else {
             continue;
         };
-        if start.checked_add(7) != Some(after_tag)
-            || paired_at.checked_add(7) != Some(paired_after_tag)
-            || View::u32_le_at(bytes, paired_after_tag) != Some(record_index)
-        {
+        if start.checked_add(7) != Some(after_tag) {
             continue;
         }
         let Ok(class_tag) = crate::design::decode::text::class_tag_from_view(class_tag) else {
@@ -3474,8 +3469,8 @@ fn decode_derived_sketch_point_record(
         return None;
     }
     let nested_class_tag =
-        super::meta::record_header_class_tag(bytes, nested_at, frame.end, frame.entity_id)?;
-    let (_, base_type) = meta.tagged_type(nested_class_tag.as_str())?;
+        exact_indexed_header_at(bytes.get(..frame.end)?, nested_at, frame.entity_id)?;
+    let (_, base_type) = meta.tagged_type(nested_class_tag)?;
     if !base_type.is_registered_as(CURRENT_SKETCH_POINT_TYPE) {
         return None;
     }
@@ -4992,8 +4987,8 @@ fn conic_curve_members(
         return None;
     }
     let class_tag =
-        super::meta::record_header_class_tag(bytes, frame.member_end, frame.end, frame.entity_id)?;
-    let (_, base_type) = meta.tagged_type(class_tag.as_str())?;
+        exact_indexed_header_at(bytes.get(..frame.end)?, frame.member_end, frame.entity_id)?;
+    let (_, base_type) = meta.tagged_type(class_tag)?;
     let members = bytes.get(frame.member_end..frame.end)?;
     let (guid, module) = SKETCH_CURVE_BASE_TYPE;
     if !base_type.is_registered_as((guid, version, module))
@@ -5313,13 +5308,9 @@ fn decode_text_frame_line(
             let (_, end) = marked_u32(payload, cursor)?;
             cursor = zero_run_end(payload, end, zero_count)?;
         }
-        let (class_tag, after_tag) =
-            lp_ascii_filtered_view(payload, cursor, 0..=2000, u8::is_ascii_graphic)?;
-        if class_tag.len() != 3
-            || !class_tag.bytes().all(|byte| byte.is_ascii_digit())
-            || View::u32_le_at(payload, after_tag) != Some(record_index)
-            || payload.get(after_tag.checked_add(4)?..after_tag.checked_add(12)?) != Some(&[0; 8])
-        {
+        exact_indexed_header_at(payload, cursor, record_index)?;
+        let after_tag = cursor.checked_add(7)?;
+        if payload.get(after_tag.checked_add(4)?..after_tag.checked_add(12)?) != Some(&[0; 8]) {
             return None;
         }
         after_tag.checked_add(12)

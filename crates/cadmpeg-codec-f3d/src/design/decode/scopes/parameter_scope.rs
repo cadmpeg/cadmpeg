@@ -11,6 +11,7 @@ pub(crate) fn scan_kind(
     family::from_type_guid(guid)
 }
 
+use crate::design::decode::operands::work_constructions::{stream_registrations, Registrations};
 use crate::metastream::exact_indexed_header_at;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::parallelism::Schedule;
@@ -277,6 +278,7 @@ struct StreamScopeContext<'a> {
     stream: &'a str,
     records: &'a IndexedRecordOffsets,
     stream_types: &'a crate::design::decode::meta::StreamTypes<'a>,
+    registrations: &'a Registrations<'a>,
     class_types: &'a HashMap<u32, &'a cadmpeg_f3d_native::records::entity_header::SegmentType>,
     operation_base: Option<u32>,
     axis_classes: &'a HashMap<u32, (&'a str, u32)>,
@@ -347,6 +349,7 @@ fn read_streams(
         };
         let records = IndexedRecordOffsets::build(bytes);
         let stream_types = crate::design::decode::meta::stream_types_by_entity(types, &entry.name);
+        let registrations = stream_registrations(types, &entry.name);
         let class_types =
             crate::design::decode::meta::stream_types_by_class_tag(types, &entry.name);
         let axis_classes = class_types
@@ -470,6 +473,7 @@ fn read_streams(
             stream: &stream,
             records: &records,
             stream_types: &stream_types,
+            registrations: &registrations,
             class_types: &class_types,
             operation_base: super::position::operation_base_version(
                 class_types.values().map(|row| &***row),
@@ -1510,7 +1514,7 @@ fn decode_header_chunk(
                     records,
                     &scope,
                     parameter_owners,
-                    stream_types,
+                    (stream_types, stream_ctx.registrations),
                 ),
                 &scope.id,
                 losses,
@@ -1527,7 +1531,7 @@ fn decode_header_chunk(
                     records,
                     &scope,
                     construction,
-                    stream_types,
+                    stream_ctx.registrations,
                 ));
             }
             if let scope::DesignScopePayloadMut::RPattern(slot)
@@ -1687,6 +1691,7 @@ fn decode_header_chunk(
                     &scope,
                     stream_types,
                     construction,
+                    losses,
                 )?;
             }
             if let scope::DesignScopePayloadMut::DerivedInstance(slot) = scope.payload_mut() {

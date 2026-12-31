@@ -84,6 +84,7 @@ fn selection(bytes: &mut Vec<u8>, index: u32, version: u32, context: &str) {
 
 fn reader(bytes: &[u8]) -> Reader<'_> {
     Reader {
+        refused: Default::default(),
         bytes,
         offsets: IndexedRecordOffsets::build(bytes),
         types: TYPES

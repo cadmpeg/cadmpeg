@@ -236,14 +236,6 @@ pub(super) fn exact_point_data<'a>(
     let mut candidate = None;
     for record_index in point_record_indices {
         for (start, paired) in records.frames(*record_index) {
-            let Some((_, after_tag)) =
-                lp_ascii_filtered_view(bytes, start, 0..=2000, u8::is_ascii_graphic)
-            else {
-                continue;
-            };
-            if View::u32_le_at(bytes, after_tag) != Some(*record_index) {
-                continue;
-            }
             // A class tag is `256` plus an index into the segment's own type
             // table, so it names a different class in every segment and cannot
             // select the point-data class. The type GUID can.

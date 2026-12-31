@@ -568,21 +568,16 @@ pub(crate) fn registered_input_selection(registrations: &Registrations<'_>, reco
 
 /// The entity-selection frame of the record that `header` opens, when
 /// `registered_selection` holds for it.
-fn registered_entity_selection_frame(
+pub(crate) fn registered_entity_selection_frame(
     bytes: &[u8],
     registrations: &Registrations<'_>,
-    header: &DesignRecordHeader,
+    (record_index, byte_offset, class_tag): (u32, u64, &str),
     identity_type: &str,
 ) -> Option<EntitySelectionFrame> {
-    if !registered_selection(registrations, header.record_index, identity_type) {
+    if !registered_selection(registrations, record_index, identity_type) {
         return None;
     }
-    parse_entity_selection_frame(
-        bytes,
-        header.record_index,
-        header.byte_offset,
-        header.class_tag.as_str(),
-    )
+    parse_entity_selection_frame(bytes, record_index, byte_offset, class_tag)
 }
 
 pub(in crate::design::decode) fn work_plane_input_selection(
@@ -594,7 +589,7 @@ pub(in crate::design::decode) fn work_plane_input_selection(
     let frame = registered_entity_selection_frame(
         bytes,
         registrations,
-        header,
+        (record_index, header.byte_offset, header.class_tag.as_str()),
         TRACKED_ENTITY_IDENTITY_TYPE_GUID,
     )
     .filter(|frame| {
@@ -649,7 +644,7 @@ fn work_plane_path_curve_selection(
     let frame = registered_entity_selection_frame(
         bytes,
         registrations,
-        header,
+        (record_index, header.byte_offset, header.class_tag.as_str()),
         PATH_CURVE_IDENTITY_TYPE_GUID,
     )?;
     let secondary = frame.secondary.as_ref()?;

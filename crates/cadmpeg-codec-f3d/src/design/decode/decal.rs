@@ -9,6 +9,7 @@ use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::zero_run_end;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::loss::named_records::NamedRecords;
+use crate::metastream::exact_indexed_header_at;
 use crate::metastream::next_indexed_record_offset;
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
@@ -284,13 +285,11 @@ fn decal_placement_prefix(
     asset_record_index: u32,
     typed: bool,
 ) -> Option<&str> {
-    let (class_tag, after_tag) = lp_ascii_filtered_view(bytes, at, 0..=2000, u8::is_ascii_graphic)?;
-    if after_tag.checked_add(4)? != at.checked_add(decal_placement::ZERO_RUN_10)?
-        || View::u32_le_at(bytes, after_tag)? != asset_record_index
-        || bytes.get(
-            at.checked_add(decal_placement::ZERO_RUN_10)?
-                ..at.checked_add(decal_placement::LEADING_REFERENCE)?,
-        )? != [0; 10]
+    let class_tag = exact_indexed_header_at(bytes, at, asset_record_index)?;
+    if bytes.get(
+        at.checked_add(decal_placement::ZERO_RUN_10)?
+            ..at.checked_add(decal_placement::LEADING_REFERENCE)?,
+    )? != [0; 10]
     {
         return None;
     }
@@ -457,13 +456,11 @@ fn parse_decal_asset_record(
     layout: DesignDecalScopeLayout,
 ) -> Result<Option<DesignDecalAsset>, CodecError> {
     let parsed = (|| {
-        let (asset_class_tag, after_asset_tag) =
-            lp_ascii_filtered_view(bytes, asset_at, 0..=2000, u8::is_ascii_graphic)?;
-        if View::u32_le_at(bytes, after_asset_tag)? != asset_record_index
-            || bytes.get(
-                asset_at.checked_add(decal_asset::ZERO_RUN_8)?
-                    ..asset_at.checked_add(decal_asset::DESIGN_ENTITY_SUFFIX_REFERENCE)?,
-            )? != [0; 8]
+        let asset_class_tag = exact_indexed_header_at(bytes, asset_at, asset_record_index)?;
+        if bytes.get(
+            asset_at.checked_add(decal_asset::ZERO_RUN_8)?
+                ..asset_at.checked_add(decal_asset::DESIGN_ENTITY_SUFFIX_REFERENCE)?,
+        )? != [0; 8]
         {
             return None;
         }

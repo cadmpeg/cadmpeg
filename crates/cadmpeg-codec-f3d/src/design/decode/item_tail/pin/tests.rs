@@ -18,6 +18,10 @@ fn active(keys: &'static [&'static str]) -> Pin {
 }
 
 fn read(records: &[PinRecord]) -> Option<Vec<String>> {
+    pinned(records)?.ok()
+}
+
+fn pinned(records: &[PinRecord]) -> Option<Result<Vec<String>, u32>> {
     let mut bytes = Vec::new();
     let mut frames = HashMap::new();
     let mut types = crate::metastream::RegisteredTypes::default();
@@ -40,8 +44,11 @@ fn read(records: &[PinRecord]) -> Option<Vec<String>> {
         types: &types,
         frames,
     };
-    let keys = tails.pinned_path(PIN, &type_rows)?;
-    Some(keys.iter().map(|key| key.as_str().to_owned()).collect())
+    Some(
+        tails
+            .pinned_path(PIN, &type_rows)?
+            .map(|keys| keys.iter().map(|key| key.as_str().to_owned()).collect()),
+    )
 }
 
 #[test]
@@ -77,4 +84,13 @@ fn a_pin_accepts_a_typed_wrapper_reference_and_checks_type_versions() {
     let mut wrong_path = records;
     wrong_path[2].1 = 3;
     assert_eq!(read(&wrong_path), None);
+}
+
+#[test]
+fn a_pin_reports_the_path_record_that_is_not_read() {
+    let mut records = records(active(&[INNER]), Extension::Null, 3);
+    let path = &mut records[2];
+    let index = u32::try_from(path.2).unwrap();
+    path.3.truncate(path.3.len() - 12);
+    assert_eq!(pinned(&records), Some(Err(index)));
 }

@@ -3,6 +3,10 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::decode::operands::entity_selections::record_identity_value_at;
+use crate::design::decode::operands::work_constructions::{
+    registered_entity_selection_frame, Registrations,
+};
 use crate::metastream::exact_indexed_header_at;
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_u32};
 use cadmpeg_core::decode::u64_from_index;
@@ -43,14 +47,15 @@ const EPS_SCOPES_EXACT_RECTANGULAR_PATTERN_INSTANCES_E8: f64 = 1.0e-8;
 
 const EPS_SCOPES_SAME_TRANSFORM_BASIS_E10: f64 = 1.0e-10;
 
-const DIRECTION_SELECTION_TYPE_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
-
 pub(super) fn exact_rectangular_pattern_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameter_owners: &[DesignParameterOwner],
-    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
+    (stream_types, registrations): (
+        &crate::design::decode::meta::StreamTypes<'_>,
+        &Registrations<'_>,
+    ),
 ) -> Result<Option<DesignRectangularPatternConstruction>, CodecError> {
     let parsed = (|| {
         if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::RectangularPattern) {
@@ -97,7 +102,7 @@ pub(super) fn exact_rectangular_pattern_construction(
         return Ok(None);
     };
     let stored_directions =
-        exact_rectangular_pattern_directions(bytes, records, scope, stream_types);
+        exact_rectangular_pattern_directions(bytes, records, scope, registrations);
     let directions = active_direction_records(&construction, stored_directions.clone());
     let secondary = exact_rectangular_pattern_secondary_direction(
         bytes,
@@ -253,7 +258,7 @@ pub(super) fn lone_direction_two_record_loss(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     construction: &DesignRectangularPatternConstruction,
-    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
+    registrations: &Registrations<'_>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let [record] = construction.directions() else {
         return None;
@@ -262,7 +267,7 @@ pub(super) fn lone_direction_two_record_loss(
         || (construction.u_count() == 1 && construction.distribution().is_some());
     if construction.active_directions() != [false, true]
         || assigned
-        || exact_rectangular_pattern_directions(bytes, records, scope, stream_types).len() != 1
+        || exact_rectangular_pattern_directions(bytes, records, scope, registrations).len() != 1
     {
         return None;
     }
@@ -292,7 +297,7 @@ fn exact_rectangular_pattern_directions(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
+    registrations: &Registrations<'_>,
 ) -> Vec<patterns::DesignRectangularPatternDirection> {
     let mut directions = Vec::new();
     for (record_index, selection_record_index) in scope
@@ -313,7 +318,7 @@ fn exact_rectangular_pattern_directions(
                     selection_entity: selection_entity(
                         bytes,
                         records,
-                        stream_types,
+                        registrations,
                         *selection_record_index,
                     ),
                     ..direction
@@ -327,34 +332,25 @@ fn exact_rectangular_pattern_directions(
 fn selection_entity(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
+    registrations: &Registrations<'_>,
     record: u32,
 ) -> Option<patterns::DesignPatternAxisEntity> {
-    if stream_types.get(u64::from(record)) != Some((DIRECTION_SELECTION_TYPE_GUID, 1)) {
-        return None;
-    }
-    let names_curve = match stream_types.get(u64::from(record.checked_add(3)?))? {
-        (TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0) => false,
-        (PATH_CURVE_IDENTITY_TYPE_GUID, 0) => true,
-        _ => return None,
-    };
     let start = sole_start(bytes, records, record)?;
-    let (class_tag, _) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
-    let frame = parse_entity_selection_frame(bytes, record, u64::try_from(start).ok()?, class_tag)?;
-    (frame.secondary.is_some() == names_curve).then(|| pattern_axis_entity(&frame))
-}
-
-fn pattern_axis_entity(frame: &EntitySelectionFrame) -> patterns::DesignPatternAxisEntity {
-    patterns::DesignPatternAxisEntity {
-        identity: Located {
-            value: frame.primary_identity,
-            offset: frame.primary_identity_offset,
-        },
-        curve: frame.secondary.map(|secondary| secondary.identity),
-        curve_secondary: frame
-            .secondary
-            .and_then(|secondary| secondary.curve_identity),
-    }
+    let class_tag = exact_indexed_header_at(bytes, start, record)?;
+    [
+        (TRACKED_ENTITY_IDENTITY_TYPE_GUID, false),
+        (PATH_CURVE_IDENTITY_TYPE_GUID, true),
+    ]
+    .into_iter()
+    .find_map(|(identity_type, names_curve)| {
+        let frame = registered_entity_selection_frame(
+            bytes,
+            registrations,
+            (record, u64::try_from(start).ok()?, class_tag),
+            identity_type,
+        )?;
+        (frame.secondary.is_some() == names_curve).then(|| pattern_axis_entity(&frame))
+    })
 }
 
 fn exact_rectangular_pattern_direction(
@@ -536,16 +532,10 @@ fn exact_pattern_direction_frame(
         widened(plain)
     };
     let header = start.checked_add(frame::INDEXED_HEADER)?;
-    let (class_tag, after_tag) =
-        lp_ascii_filtered_view(bytes, header, 0..=2000, u8::is_ascii_graphic)?;
+    exact_indexed_header_at(bytes, header, record_index)?;
     let selection_kind = View::u32_le_at(bytes, start.checked_add(frame::SELECTION_KIND)?)?;
-    if class_tag.len() != 3
-        || !class_tag.bytes().all(|byte| byte.is_ascii_digit())
-        || after_tag != header.checked_add(7_usize)?
-        || View::u32_le_at(bytes, after_tag) != Some(record_index)
-        || bytes
-            .get(start.checked_add(frame::ZERO_RUN_10)?..start.checked_add(frame::SELECTION_KIND)?)
-            != Some(&[0; 10])
+    if bytes.get(start.checked_add(frame::ZERO_RUN_10)?..start.checked_add(frame::SELECTION_KIND)?)
+        != Some(&[0; 10])
         || !matches!(selection_kind, 8 | 16)
         || bytes.get(start.checked_add(frame::ZERO_RUN_16)?..start.checked_add(frame::ENTITY_KIND)?)
             != Some(&[0; 16])
@@ -605,15 +595,7 @@ fn exact_pattern_direction_frame(
     if close.separator != expected_separator {
         return None;
     }
-    let (paired_class_tag, paired_after_tag) =
-        lp_ascii_filtered_view(bytes, paired_at, 0..=2000, u8::is_ascii_graphic)?;
-    if paired_class_tag.len() != 3
-        || !paired_class_tag.bytes().all(|byte| byte.is_ascii_digit())
-        || paired_after_tag != paired_at.checked_add(7_usize)?
-        || View::u32_le_at(bytes, paired_after_tag) != Some(record_index)
-    {
-        return None;
-    }
+    exact_indexed_header_at(bytes, paired_at, record_index)?;
     let origin_at = start.checked_add(frame::ORIGIN)?;
     let displacement_at = start.checked_add(frame::DISPLACEMENT)?;
     Some(patterns::DesignRectangularPatternDirection {
@@ -1671,14 +1653,8 @@ fn exact_legacy_circular_pattern_axis(
         let slice = |base: usize, from: usize, to: usize| {
             bytes.get(base.checked_add(from)?..base.checked_add(to)?)
         };
-        let (class_tag, after_tag) =
-            lp_ascii_filtered_view(bytes, start, 0..=2000, u8::is_ascii_graphic)?;
-        if class_tag.len() != 3
-            || !class_tag.bytes().all(|byte| byte.is_ascii_digit())
-            || after_tag != start.checked_add(7_usize)?
-            || View::u32_le_at(bytes, after_tag) != Some(record_index)
-            || slice(start, 11, 21) != Some(&[0; 10])
-        {
+        exact_indexed_header_at(bytes, start, record_index)?;
+        if slice(start, 11, 21) != Some(&[0; 10]) {
             return None;
         }
         let mut view = View::over_retained(bytes);
@@ -1740,15 +1716,7 @@ fn exact_legacy_circular_pattern_axis(
         if close.separator != expected_separator {
             return None;
         }
-        let (paired_class_tag, paired_after_tag) =
-            lp_ascii_filtered_view(bytes, paired_at, 0..=2000, u8::is_ascii_graphic)?;
-        if paired_class_tag.len() != 3
-            || !paired_class_tag.bytes().all(|byte| byte.is_ascii_digit())
-            || paired_after_tag != paired_at.checked_add(7_usize)?
-            || View::u32_le_at(bytes, paired_after_tag) != Some(record_index)
-        {
-            return None;
-        }
+        exact_indexed_header_at(bytes, paired_at, record_index)?;
         let mut persistent_identity = None;
         let mut retained_wrappers = Vec::new();
         for wrapper in wrappers {
@@ -1815,13 +1783,9 @@ fn exact_pattern_identity_wrapper(
     }
     let identity_at = next_indexed_record_offset(bytes, nested_one_at.checked_add(32_usize)?)?;
     exact_indexed_header_at(bytes, identity_at, record_index.checked_add(2)?)?;
-    let identity_value_at = identity_at.checked_add(21_usize)?;
-    let identity_end = identity_at.checked_add(29_usize)?;
-    let next_at = next_indexed_record_offset(bytes, identity_end)?;
+    let next_at = next_indexed_record_offset(bytes, identity_at.checked_add(29_usize)?)?;
     exact_indexed_header_at(bytes, next_at, record_index.checked_add(3)?)?;
-    if slice(identity_at, 11, 21) != Some(&[0; 10]) || identity_end != next_at {
-        return None;
-    }
+    let identity_value_at = record_identity_value_at(bytes, identity_at, next_at)?;
     Some((
         View::u64_le_at(bytes, identity_value_at)?,
         u64::try_from(identity_value_at).ok()?,
@@ -1956,13 +1920,8 @@ fn exact_fixed_pattern_count(
             let slice = |from: usize, to: usize| {
                 bytes.get(start.checked_add(from)?..start.checked_add(to)?)
             };
-            let (class_tag, after_tag) =
-                lp_ascii_filtered_view(bytes, start, 0..=2000, u8::is_ascii_graphic)?;
-            if class_tag.len() != 3
-                || !class_tag.bytes().all(|byte| byte.is_ascii_digit())
-                || after_tag != start.checked_add(7_usize)?
-                || View::u32_le_at(bytes, after_tag) != Some(record_index)
-                || paired_at.checked_sub(start) != Some(99)
+            exact_indexed_header_at(bytes, start, record_index)?;
+            if paired_at.checked_sub(start) != Some(99)
                 || slice(11, 19) != Some(&[0; 8])
                 || bytes.get(start.checked_add(19_usize)?) != Some(&1)
                 || View::u32_le_at(bytes, start.checked_add(20_usize)?) != Some(1)

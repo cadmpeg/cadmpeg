@@ -28,14 +28,8 @@ const ROOT_KEY_TEXT: &str = "00000000-0000-0000-0000-000000000000";
 /// Validate a single-path `FF415D89` wrapper frame and return its referenced
 /// `96CBEA21` path record index (accepting plain or inline-typed local references).
 pub(super) fn parse_wrapper_path(frame: &[u8]) -> Option<u32> {
-    zero_run_end(
-        frame,
-        wrapper::ZERO_RUN_10,
-        wrapper::CONSTANT_ONE_BYTE.checked_sub(wrapper::ZERO_RUN_10)?,
-    )?;
-    if !matches!(frame.get(wrapper::CONSTANT_ONE_BYTE), Some(0 | 1))
-        || View::u32_le_at(frame, wrapper::CONSTANT_ONE_WORD)? != 1
-    {
+    wrapper_head(frame, 0)?;
+    if View::u32_le_at(frame, wrapper::CONSTANT_ONE_WORD)? != 1 {
         return None;
     }
     let mut at = wrapper::PATH_REFERENCE;
@@ -48,6 +42,21 @@ pub(super) fn parse_wrapper_path(frame: &[u8]) -> Option<u32> {
         .checked_sub(LOCAL_REFERENCE_LEN)?;
     (at == frame.len() && frame.len() == wrapper::LEN.checked_add(extra)?)
         .then(|| u32::try_from(path).ok())?
+}
+
+/// The head of the path wrapper record at `at`: ten zero bytes, then a byte 0
+/// or 1. The counted path references follow it.
+pub(super) fn wrapper_head(bytes: &[u8], at: usize) -> Option<()> {
+    zero_run_end(
+        bytes,
+        at.checked_add(wrapper::ZERO_RUN_10)?,
+        wrapper::CONSTANT_ONE_BYTE.checked_sub(wrapper::ZERO_RUN_10)?,
+    )?;
+    matches!(
+        bytes.get(at.checked_add(wrapper::CONSTANT_ONE_BYTE)?),
+        Some(0 | 1)
+    )
+    .then_some(())
 }
 
 /// Validate a zero-count `96CBEA21` root occurrence-path frame and return its
@@ -94,15 +103,6 @@ pub(super) fn occurrence_keys(
         at = after;
     }
     Some((keys, at))
-}
-
-/// The counted occurrence keys of a `96CBEA21` path frame, outermost first,
-/// and the offset after the last key.
-fn parse_key_run(path: &[u8]) -> Option<(Vec<DesignOccurrenceKey>, usize)> {
-    let count_at = zero_run_end(path, header::LEN, PATH_ZEROS)?;
-    let count = usize::try_from(View::u32_le_at(path, count_at)?).ok()?;
-    let (keys, at) = occurrence_keys(path, count_at.checked_add(4)?, count)?;
-    Some((keys.into_iter().map(|key| key.value).collect(), at))
 }
 
 /// What follows the occurrence keys of a path record that states identities.
@@ -188,21 +188,37 @@ pub(super) fn identity_pair(
     Some(())
 }
 
+/// The counted occurrence keys of the path record that starts at `start` and
+/// ends at the end of `bytes`, outermost first, and what follows them. A record
+/// of class 329 or 330 can end after its keys. A `typed` suffix is read as
+/// [`parse_path_suffix`] states.
+pub(super) fn parse_path_record(
+    bytes: &[u8],
+    start: usize,
+    typed: bool,
+) -> Option<(Vec<Located<DesignOccurrenceKey>>, Option<PathSuffix>)> {
+    let count_at = zero_run_end(bytes, start.checked_add(header::LEN)?, PATH_ZEROS)?;
+    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
+    let (keys, at) = occurrence_keys(bytes, count_at.checked_add(4)?, count)?;
+    if at == bytes.len() {
+        let class_tag = raw_indexed_record_header_at(bytes, start)?.class_tag;
+        return matches!(&class_tag, b"329" | b"330").then_some((keys, None));
+    }
+    let suffix = parse_path_suffix(bytes, at, typed)?;
+    Some((keys, Some(suffix)))
+}
+
 /// The keys of a typed path record, and the second identity GUID of its first
-/// pair. A path of class 329 or 330 can end after its keys, without identities.
+/// pair when the record states identities.
 pub(super) fn parse_path_keys(
     path: &[u8],
 ) -> Option<(Vec<DesignOccurrenceKey>, Option<DesignRelaxedGuidText>)> {
-    let (keys, at) = parse_key_run(path)?;
-    if at == path.len() {
-        let class_tag = raw_indexed_record_header_at(path, 0)?.class_tag;
-        return matches!(&class_tag, b"329" | b"330").then_some((keys, None));
-    }
-    let context = parse_path_suffix(path, at, true)?
-        .identity_guids
-        .into_iter()
-        .nth(1)?;
-    Some((keys, Some(context.value)))
+    let (keys, suffix) = parse_path_record(path, 0, true)?;
+    let context = match suffix {
+        Some(suffix) => Some(suffix.identity_guids.into_iter().nth(1)?.value),
+        None => None,
+    };
+    Some((keys.into_iter().map(|key| key.value).collect(), context))
 }
 
 #[cfg(test)]

@@ -1935,11 +1935,12 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             parameters: &prereqs.design_parameters,
         },
     )?;
-    let group_places = crate::design::decode::operands::limit_places::read(
+    let mut group_places = crate::design::decode::operands::limit_places::read(
         scan,
         &design.design_parameter_scopes,
         &design.design_construction_operand_groups,
     )?;
+    losses.append(&mut group_places.losses);
     let mut revolutions = crate::design::revolutions::read(
         &design.design_parameter_scopes,
         &crate::design::revolutions::Sources {

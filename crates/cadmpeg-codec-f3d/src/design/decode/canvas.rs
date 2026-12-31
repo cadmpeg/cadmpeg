@@ -5,6 +5,7 @@
 use crate::container::ContainerScan;
 use crate::design::decode::image::embedded_image_asset;
 use crate::design::decode::scopes::shared_frames::marked_reference;
+use crate::metastream::exact_indexed_header_at;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
@@ -142,25 +143,19 @@ fn parse_canvas_layout(
     let geometry_reference_at = empty_prologue_end(bytes, scope_at)?;
     let geometry_record_index = marked_reference(bytes, geometry_reference_at)?;
     let geometry_at = record_offsets.first_at_or_after(0, geometry_record_index)?;
-    let (geometry_class_tag, after_geometry_tag) =
-        lp_ascii_filtered_view(bytes, geometry_at, 0..=2000, u8::is_ascii_graphic)?;
+    let geometry_class_tag = exact_indexed_header_at(bytes, geometry_at, geometry_record_index)?;
     let geometry_prologue = DesignCanvasPrologue::from_layout(
         layout,
         bytes
             .get(geometry_at.checked_add(11)?..geometry_at.checked_add(offsets.first_boundary)?)?,
     )
     .ok()?;
-    if View::u32_le_at(bytes, after_geometry_tag)? != geometry_record_index {
-        return None;
-    }
-
     let paired_at =
         record_offsets.first_at_or_after(geometry_at.checked_add(11)?, geometry_record_index)?;
-    let (paired_geometry_class_tag, after_paired_tag) =
-        lp_ascii_filtered_view(bytes, paired_at, 0..=2000, u8::is_ascii_graphic)?;
+    let paired_geometry_class_tag =
+        exact_indexed_header_at(bytes, paired_at, geometry_record_index)?;
     let paired_component_at = paired_at.checked_add(19)?;
-    if View::u32_le_at(bytes, after_paired_tag)? != geometry_record_index
-        || paired_at <= geometry_at
+    if paired_at <= geometry_at
         || bytes.get(paired_at.checked_add(11)?..paired_component_at)? != [0; 8]
     {
         return None;
@@ -265,12 +260,9 @@ fn parse_canvas_layout(
         return None;
     }
     let asset_record_at = paired_at.checked_add(usize::try_from(layout.paired_len()).ok()?)?;
-    let (asset_class_tag, after_asset_tag) =
-        lp_ascii_filtered_view(bytes, asset_record_at, 0..=2000, u8::is_ascii_graphic)?;
+    let asset_class_tag = exact_indexed_header_at(bytes, asset_record_at, asset_record_index)?;
     let asset_name_at = asset_record_at.checked_add(21)?;
-    if View::u32_le_at(bytes, after_asset_tag)? != asset_record_index
-        || bytes.get(asset_record_at.checked_add(11)?..asset_name_at)? != [0; 10]
-    {
+    if bytes.get(asset_record_at.checked_add(11)?..asset_name_at)? != [0; 10] {
         return None;
     }
     let (asset_name, after_asset_name) = lp_utf16_bounded(bytes, asset_name_at, 1..=1024)?;

@@ -71,6 +71,7 @@ fn read(stored: &Stored) -> Option<DesignCombineToolEntity> {
     bytes.extend(ENTITY.to_le_bytes());
     bytes.extend(std::iter::repeat_n(0, stored.tail));
     let reader = Reader {
+        refused: Default::default(),
         bytes: &bytes,
         offsets: IndexedRecordOffsets::build(&bytes),
         types: TYPES
