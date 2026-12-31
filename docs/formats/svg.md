@@ -66,9 +66,14 @@ closed loops when orientation reverses.
 Elements with `id` or `xml:id` are indexed before traversal. `<defs>` and
 unreferenced `<symbol>` subtrees emit no direct geometry. `<use href="#id">`
 and `<use xlink:href="#id">` expand the referenced element under the composed
-transform plus `translate(x, y)` (and `<symbol viewBox>` scaling when
-applicable), guarded by an active-ancestor cycle stack (`svg/use.cycle-detected`),
-maximum nesting depth, and total expansion budget (`svg/use.expansion-capped`).
+transform plus `translate(x, y)`, applying `<symbol viewBox>` /
+`preserveAspectRatio` scaling (`xMin/xMid/xMax` x `YMin/YMid/YMax` with
+`meet`, `slice`, or `none`) and `<use width height>` overrides when targeting
+`<symbol>` or nested `<svg>` elements. Nested `<svg>` elements compute their
+own viewport transform and percentage unit context (defaulting omitted
+`width`/`height` to the parent viewport). Expansion is guarded by an
+active-ancestor cycle stack (`svg/use.cycle-detected`), maximum nesting depth,
+and total expansion budget (`svg/use.expansion-capped`).
 
 ## 4. Geometry primitives and path grammar
 
@@ -90,21 +95,26 @@ Supported geometry elements:
 
 ## 5. Styling, layers, text, and loop classification
 
-- Bounded CSS `<style>` sheets support element type (`path`, `rect`, `circle`,
-  `line`, `g`, `text`), class (`.cls`), ID (`#id`), compound (`path.cls`), and
-  comma-separated selectors, plus `/* ... */` comments. Unsupported `@` at-rules
-  and complex combinators are skipped under explicit resource caps and reported
-  via `svg/style.not-transferred`.
+- Bounded CSS `<style>` sheets support universal (`*`), element type (`path`,
+  `rect`, `circle`, `line`, `g`, `text`), class (`.cls`), ID (`#id`),
+  attribute (`[attr]`, `[attr="val"]`, `[attr~="val"]`), compound
+  (`path.cls[attr]`), descendant (`A B`), direct-child (`A > B`), and
+  comma-separated selectors (quote- and bracket-aware), plus `/* ... */`
+  comments. Unsupported `@` at-rules, pseudo-classes, and sibling combinators
+  are skipped under explicit resource caps and reported via
+  `svg/style.not-transferred`.
 - Cascade precedence resolves from lowest to highest: inherited ancestor
   properties, presentation attributes, `<style>` rules sorted by specificity
-  `(id, class, tag)` and source order, and inline `style="..."` declarations
-  (respecting `!important`).
+  `(ids, classes + attrs, tags)` and source order, and inline `style="..."`
+  declarations (respecting `!important`).
 - Numeric CSS colors (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(...)`,
-  `rgba(...)`), `none`, `transparent`, `currentColor`, and the compact core set
-  of basic color names lower into deduplicated CADIR `Appearance` /
-  `AppearanceBinding` records combined with opacity. Unrecognized color keywords
-  emit `svg/style.not-transferred` and `url(#...)` paint servers emit
-  `svg/paint-server.not-transferred`.
+  `rgba(...)`, `hsl(...)`, `hsla(...)`, including CSS Color 4 space-separated
+  `/ alpha` syntax and angle units `deg`/`rad`/`grad`/`turn`), `none`,
+  `transparent`, `currentColor` (resolved against inherited `color`), and the
+  compact core set of basic color names lower into deduplicated CADIR
+  `Appearance` / `AppearanceBinding` records combined with opacity.
+  Unrecognized color keywords emit `svg/style.not-transferred` and `url(#...)`
+  paint servers emit `svg/paint-server.not-transferred`.
 - `<g>` elements carrying `inkscape:groupmode="layer"`, `inkscape:label`, or
   `id` lower into CADIR `PresentationLayer` records with nested `parent` links.
   `display="none"` suppresses child geometry while recording `visible = false`
@@ -114,13 +124,21 @@ Supported geometry elements:
   `EntityForm::Text` (`SketchText`) records paired with a construction
   `DefiningRole::Anchor` point, carrying concatenated content, primary
   `font-family`, transformed millimeter `font-size`, rotation angle, and
-  `text-anchor` alignment. `<textPath>` continues to emit
+  `text-anchor` alignment.
+- `<textPath href="#id">` / `xlink:href="#id"` (including `startOffset` in `%`
+  or length units, `side="left"|"right"`, and nested `<tspan>` children)
+  resolves the target `<path>` element, reuses its sketch curve entity when
+  already emitted in the same sketch or emits a construction guide curve in
+  that sketch, and lowers into `EntityForm::Text` with `TextLayout::Path`.
+  Missing, external, non-`<path>`, or degenerate references continue to emit
   `svg/text.not-transferred`.
 - Closed compound `<path>` subpaths (and single closed primitives) are
   classified under the active `fill-rule` (`nonzero` winding vs `evenodd`
   parity) into outer contours and inner holes and oriented canonically (outer
-  CCW, holes CW via `BoundaryUse.reversed`). Unapplied `<clipPath>` and `<mask>`
-  trimming continues to emit `svg/filter.not-transferred`.
+  CCW, holes CW via `BoundaryUse.reversed`). Unapplied `<clipPath>`, `<mask>`,
+  and `<filter>` constructs continue to emit `svg/filter.not-transferred`
+  because CADIR `DrawingDefinition::Clip` models rectangular sheet windows for
+  drawing views rather than arbitrary vector clip boundaries on sketches.
 
 ## 6. CADIR lowering and losses
 

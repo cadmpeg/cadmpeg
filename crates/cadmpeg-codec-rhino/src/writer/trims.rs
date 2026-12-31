@@ -456,7 +456,7 @@ pub(super) fn recompute_nurbs_trim(
         need_uv,
     } = *target;
     let domain = FiniteReal::raw_array(edge.domain);
-    if !(domain[1] > domain[0] && domain[0].is_finite() && domain[1].is_finite()) {
+    if !crate::wire::is_increasing_interval(domain) {
         return Ok(None);
     }
     let knots = match edge.curve {

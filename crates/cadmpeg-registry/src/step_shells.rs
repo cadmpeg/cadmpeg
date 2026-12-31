@@ -59,7 +59,7 @@ impl EncoderBackend for StepWriter {
     ) -> Result<ExportBody, CodecError> {
         StepCodec {
             options: StepWriteOptions {
-                region_shells: region_shells(input.ir),
+                region_shells: region_shells(input.ir()),
                 ..StepWriteOptions::default()
             },
         }

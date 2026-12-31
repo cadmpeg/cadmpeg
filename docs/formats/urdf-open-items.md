@@ -2,10 +2,10 @@
 
 # URDF open items
 
-### URDF-01. Reading links, joints, and geometry
+### URDF-01. External meshes, textures, and xacro macros
 
-**Question.** Which CADIR records state a URDF model?
+**Question.** Which remaining URDF features require external assets or preprocessing?
 
-**Known.** The XML specification defines each element and its defaults. Links with joints map to occurrences with motion joints, `inertial` to mass properties, `visual` and `collision` to tessellations and colliders, `mimic` to a linear coupling, and `dynamics` to a damping drive. The meshes are STL, COLLADA, or OBJ files, and a path that starts with `package://` names a ROS package.
+**Known.** Single-file decoding now lowers top-level and inline `<material>` colors, `<link>` kinematic trees, `<inertial>` mass properties (with full inertia tensor eigendecomposition), `<visual>` and `<collision>` primitive geometry (`box`, `cylinder`, `sphere`), `<joint>` types (`revolute`, `continuous`, `prismatic`, `fixed`, `floating`, `planar`) with `<origin>`, `<axis>`, `<limit>`, `<dynamics>`, and `<mimic>` linear couplings into neutral CADIR.
 
-**Need.** A decoder that finds the mesh files through the assets of the caller, checked against the poses that urdfdom gives.
+**Need.** Resolving external `<mesh filename="..."/>` (STL, COLLADA, OBJ, including `package://` ROS package paths) and `<texture filename="..."/>` through caller-provided assets, xacro macro expansion, `<transmission>`/`<gazebo>` metadata mapping, and verification against the poses that urdfdom gives.

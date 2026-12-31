@@ -217,6 +217,44 @@ pub(crate) fn parse_browser_node_payload(record: &[u8]) -> Option<BrowserNodePay
     parse_browser_node_from_guid(record, node_prefix::GUID_CODE_UNIT_COUNT)
 }
 
+/// Browser-node GUID -> body entity suffix for MetaStream-registered
+/// `BROWSER_NODE_TYPE_GUID` primary frames in `bytes`. Ambiguous GUIDs that map
+/// to different entity suffixes are omitted.
+pub(crate) fn typed_browser_node_entities(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+) -> Result<cadmpeg_f3d_native::history_records::fast_map::FastMap<String, u64>, CodecError> {
+    let frames = crate::metastream::primary_record_frames(meta, bytes.len())?;
+    let registered = meta.typed_versions(BROWSER_NODE_TYPE_GUID);
+    let mut entities = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+    let mut ambiguous = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
+    for frame in frames {
+        let Some(&version) = registered.get(&frame.entity_id) else {
+            continue;
+        };
+        if version != Some(BROWSER_NODE_TYPE_VERSION) {
+            continue;
+        }
+        let record = &bytes[frame.start..frame.end];
+        if View::u32_le_at(record, 7).map(u64::from) != Some(frame.entity_id) {
+            continue;
+        }
+        let Some(payload) = parse_browser_node_payload(record) else {
+            continue;
+        };
+        let key = payload.guid.to_ascii_lowercase();
+        if let Some(previous) = entities.get(&key) {
+            if *previous != payload.entity_suffix {
+                ambiguous.insert(key);
+            }
+        } else {
+            entities.insert(key, payload.entity_suffix);
+        }
+    }
+    entities.retain(|guid, _| !ambiguous.contains(guid));
+    Ok(entities)
+}
+
 fn browser_node(
     bytes: &[u8],
     frame: &TypedPrimaryFrame<'_>,
@@ -1670,6 +1708,25 @@ mod tests {
         assert_eq!(nodes.len(), 1);
         assert!(nodes[0].hidden);
         assert_eq!(nodes[0].entity_suffix, 42);
+    }
+
+    #[test]
+    fn typed_browser_node_entities_ignores_unregistered_records() {
+        const GUID: &str = "11111111-2222-8333-a444-555555555555";
+        let mut bytes = Vec::new();
+        push_browser_node(&mut bytes, "256", 43, GUID, [0, 1, 1], 42);
+        let meta = meta_of(
+            vec![design_type(
+                "00000000-0000-4000-8000-000000000099",
+                None,
+                1,
+                "",
+                vec![43],
+            )],
+            vec![primary_record(43, 0)],
+        );
+        let entities = super::typed_browser_node_entities(&bytes, &meta).unwrap();
+        assert!(entities.is_empty());
     }
 
     #[test]

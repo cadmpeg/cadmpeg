@@ -5,9 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Operand, Planar, PlanarCurve, SketchRelation};
+use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve, SketchRelation};
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -19,6 +18,25 @@ use super::model_objects::{
     read_om_scalar, ModelObjectTable, ModelRef, PLANARITY_FLOOR,
 };
 
+mod dim;
+mod mirror;
+mod offset;
+mod pattern;
+
+use self::dim::decode_dim_constraint;
+#[cfg(test)]
+use self::dim::{DIM_ALT_PREFIX_03, DIM_ALT_PREFIX_65, DIM_OBJ_VALUE_MARKER};
+use self::mirror::{
+    decode_mirror_constraint, parse_mirror_constraint_record, verify_and_make_symmetric,
+};
+#[cfg(test)]
+use self::mirror::{MIRROR_AXIS_FORM_A, MIRROR_AXIS_FORM_B, MIRROR_PREFIX_65, MIRROR_PREFIX_80D8};
+use self::offset::{decode_offset_constraint, parse_offset_constraint_record};
+use self::pattern::{
+    decode_pattern_constraint, parse_aux_pattern_pitch, parse_pattern_constraint_record,
+    PatternConstraintRecord,
+};
+
 const SKETCH_CONSTRAINTS_MARKER: [u8; 6] = [0xe0, 0x18, 0x01, 0x10, 0x81, 0x01];
 const ENT_LIST_MARKER: [u8; 5] = [0xc4, 0x01, 0x0a, 0x81, 0x01];
 const ENT_ONE_MARKER: [u8; 4] = [0xc4, 0x01, 0x0a, 0x81];
@@ -27,11 +45,6 @@ const ENTITY_VERTEX_MARKER: [u8; 4] = [0xcc, 0x01, 0x17, 0x21];
 const VERTEX_OWNER_MARKER: [u8; 5] = [0xe0, 0x2c, 0x01, 0x17, 0x21];
 const DIM_REF_MARKER: [u8; 4] = [0xc4, 0x01, 0x0a, 0x61];
 const CLASS_VERSION_PREFIX: [u8; 3] = [0x04, 0x01, 0xc0];
-const DIM_VALUE_PREFIX: [u8; 5] = [0x00, 0x00, 0x80, 0xd8, 0x01];
-const DIM_ALT_PREFIX_03: [u8; 4] = [0x00, 0x00, 0x03, 0x01];
-const DIM_ALT_PREFIX_65: [u8; 4] = [0x00, 0x00, 0x65, 0x01];
-const DIM_ALT_PREFIX_04_65: [u8; 3] = [0x04, 0x00, 0x65];
-const DIM_OBJ_VALUE_MARKER: [u8; 10] = [0x01, 0x01, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00];
 
 const AXIS_ALIGN_TOLERANCE: f64 = 1.0e-4;
 const MIN_REF_LINE_LENGTH: f64 = 1.0e-9;
@@ -77,12 +90,35 @@ pub(crate) enum DistanceDirection {
 }
 
 /// Operand of a decoded `model` sketch constraint.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ResolvedConstraintOperand {
     Entity(u32),
     Vertex(u32),
+    FrameOrigin,
     FrameXAxis,
     FrameYAxis,
+}
+
+/// Layout of a decoded 1D `(0x27, 0x2a)` sketch pattern constraint.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ResolvedPatternLayout {
+    Linear {
+        angle: Angle,
+        pitch: PositiveLength,
+        count: u32,
+    },
+    Circular {
+        center: ResolvedConstraintOperand,
+        pitch: Angle,
+        count: u32,
+    },
+}
+
+/// One instance of a decoded `(0x27, 0x2a)` sketch pattern constraint.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ResolvedPatternInstance {
+    pub(crate) index: i32,
+    pub(crate) entities: Vec<ResolvedConstraintOperand>,
 }
 
 /// Semantic relation decoded from a `UGS::CS2_constraint` or
@@ -102,6 +138,11 @@ pub(crate) enum ResolvedConstraintKind {
         first: [ResolvedConstraintOperand; 2],
         second: [ResolvedConstraintOperand; 2],
     },
+    Symmetric {
+        a: ResolvedConstraintOperand,
+        b: ResolvedConstraintOperand,
+        about: ResolvedConstraintOperand,
+    },
     Fixed(ResolvedConstraintOperand),
     Distance {
         a: ResolvedConstraintOperand,
@@ -119,12 +160,22 @@ pub(crate) enum ResolvedConstraintKind {
         b: ResolvedConstraintOperand,
         value: Angle,
     },
+    Offset {
+        pairs: Vec<[u32; 2]>,
+        distance: Length,
+    },
+    Pattern {
+        seeds: Vec<ResolvedConstraintOperand>,
+        layout: ResolvedPatternLayout,
+        instances: Vec<ResolvedPatternInstance>,
+    },
 }
 
 /// One decoded constraint owned by a `UGS::SKETCH_new_sketch` object.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ResolvedSketchConstraint {
     pub(crate) object_id: u32,
+    pub(crate) sub_index: Option<u32>,
     pub(crate) source_offset: u64,
     pub(crate) kind: ResolvedConstraintKind,
 }
@@ -150,13 +201,31 @@ enum RefAxis {
     Y,
 }
 
+enum RawRecordKind<'a> {
+    Standard {
+        refs: Vec<usize>,
+        is_dim: bool,
+        dim_ref_idx: Option<usize>,
+        after: &'a [u8],
+    },
+    Mirror {
+        first: Vec<usize>,
+        second: Vec<usize>,
+        axis: usize,
+    },
+    Offset {
+        distance: f64,
+        pairs: Vec<(usize, usize)>,
+    },
+    Pattern(PatternConstraintRecord),
+    AuxPatternPitch,
+    EmptyFixed,
+}
+
 struct RawConstraintRecord<'a> {
     object_id: u32,
     source_offset: u64,
-    refs: Vec<usize>,
-    is_dim: bool,
-    dim_ref_idx: Option<usize>,
-    after: &'a [u8],
+    body: RawRecordKind<'a>,
 }
 
 #[derive(Clone, Copy)]
@@ -733,6 +802,7 @@ fn resolve_point_vertices(
 
 struct DecodeEnv<'a, 'b> {
     table: &'a ModelObjectTable<'b>,
+    origin: Point3,
     basis: [Vector3; 3],
     ref_entities: &'a BTreeSet<usize>,
     geom_entities: &'a BTreeMap<usize, GeomEntityEntry<'a>>,
@@ -780,6 +850,23 @@ impl<'a> DecodeEnv<'a, '_> {
         self.vertex_owners
             .get(&idx)
             .is_none_or(|owners| owners.iter().all(|o| self.ref_entities.contains(o)))
+    }
+
+    fn frame_origin_operand(&self, idx: usize) -> Option<(ResolvedConstraintOperand, Shape)> {
+        if !self.is_ref_entity_vertex(idx) {
+            return None;
+        }
+        let (v_bytes, _) = self.table.object(idx)?;
+        let pt3 = parse_vertex_pos_3d(v_bytes, self.length_scale)?;
+        let plane_tol = self.tolerances.linear.get().max(PLANARITY_FLOOR);
+        let pt2 = project_point(pt3, self.origin, self.basis, plane_tol)?;
+        if point_dist_2d(pt2.get(), Point2 { u: 0.0, v: 0.0 }) > self.tolerances.linear.get() {
+            return None;
+        }
+        Some((
+            ResolvedConstraintOperand::FrameOrigin,
+            Shape::of_frame(PrincipalEntity::Origin)?,
+        ))
     }
 
     fn entity_shape(&self, idx: usize) -> Option<(ResolvedConstraintOperand, Shape)> {
@@ -855,6 +942,7 @@ impl<'a> DecodeEnv<'a, '_> {
 
 enum ConstraintOutcome {
     Decoded(ResolvedConstraintKind),
+    DecodedMany(Vec<ResolvedConstraintKind>),
     /// Internal vertex-to-curve topology binding or fixed sketch reference axis.
     Internal,
     Unread,
@@ -906,6 +994,17 @@ fn decode_geo_constraint(
                 return ConstraintOutcome::Unread;
             };
             verify_and_make_equal_distance([pa, pb], [pc, pd], env.tolerances)
+        }
+        ((0x0c, 0x1d), [a, b, axis]) if a != b && a != axis && b != axis => {
+            let (Some(pa), Some(pb), Some(ax)) = (
+                env.point_operand(*a),
+                env.point_operand(*b),
+                env.line_operand(*axis),
+            ) else {
+                return ConstraintOutcome::Unread;
+            };
+            verify_and_make_symmetric(pa, pb, ax, env.tolerances)
+                .map_or(ConstraintOutcome::Unread, ConstraintOutcome::Decoded)
         }
         ((0x0a, 0x0c), [a, b]) if a != b => {
             let (Some((op_a, sa)), Some((op_b, sb))) =
@@ -1066,64 +1165,6 @@ fn decode_geo_constraint(
     }
 }
 
-fn verify_and_make_distance(
-    a: (ResolvedConstraintOperand, Shape),
-    b: (ResolvedConstraintOperand, Shape),
-    along: DistanceDirection,
-    value: f64,
-    allow_signed: bool,
-    tolerances: &Tolerances,
-) -> ConstraintOutcome {
-    let (op_a, sa) = a;
-    let (op_b, sb) = b;
-    if !value.is_finite() {
-        return ConstraintOutcome::Unread;
-    }
-    let unsigned = if allow_signed { value.abs() } else { value };
-    let Some(length) = NonNegativeLength::new(unsigned) else {
-        return ConstraintOutcome::Unread;
-    };
-    let axis = match along {
-        DistanceDirection::Aligned => None,
-        DistanceDirection::Horizontal => Some(DistanceAxis::<Planar>::Horizontal),
-        DistanceDirection::Vertical => Some(DistanceAxis::<Planar>::Vertical),
-    };
-    let (Ok(id_a), Ok(id_b)) = (
-        SketchEntityId::mint("nx:feature-history:sketch-entity#a"),
-        SketchEntityId::mint("nx:feature-history:sketch-entity#b"),
-    ) else {
-        return ConstraintOutcome::Unread;
-    };
-    let relation = SketchRelation::<Planar>::Distance {
-        a: Operand::Entity(id_a.clone()),
-        b: Operand::Entity(id_b),
-        along: axis,
-        doubled: None,
-        value: Dimension::Literal(Length::from(length)),
-    };
-    let holds = relation
-        .residual(
-            |operand| match operand {
-                Operand::Entity(id) if id == &id_a => Some(sa),
-                Operand::Entity(_) => Some(sb),
-                _ => None,
-            },
-            Some(length.get()),
-            tolerances,
-        )
-        .is_some_and(Residual::holds);
-    if holds {
-        ConstraintOutcome::Decoded(ResolvedConstraintKind::Distance {
-            a: op_a,
-            b: op_b,
-            along,
-            value: length,
-        })
-    } else {
-        ConstraintOutcome::Unread
-    }
-}
-
 fn verify_and_make_equal_distance(
     first: [(ResolvedConstraintOperand, Shape); 2],
     second: [(ResolvedConstraintOperand, Shape); 2],
@@ -1164,258 +1205,6 @@ fn verify_and_make_equal_distance(
     }
 }
 
-fn parse_dim_obj_value(bytes: &[u8]) -> Option<f64> {
-    let first = find_bytes(bytes, &DIM_OBJ_VALUE_MARKER)?;
-    let after_first = first.checked_add(DIM_OBJ_VALUE_MARKER.len())?;
-    // Require the active-value marker to appear exactly once.
-    if find_bytes(bytes.get(after_first..)?, &DIM_OBJ_VALUE_MARKER).is_some() {
-        return None;
-    }
-    let mut at = after_first;
-    read_om_scalar(bytes, &mut at).filter(|v| v.is_finite())
-}
-
-struct DimPayload {
-    raw_value: f64,
-    code: (u8, u8),
-    tag0: Option<u8>,
-    verify_all: bool,
-}
-
-fn parse_dim_payload(
-    after: &[u8],
-    table: &ModelObjectTable<'_>,
-    dim_ref_idx: Option<usize>,
-) -> Option<DimPayload> {
-    let (rest, use_dim_obj) = if let Some(rest) = after.strip_prefix(&DIM_VALUE_PREFIX) {
-        (rest, false)
-    } else if let Some(rest) = after
-        .strip_prefix(&DIM_ALT_PREFIX_03)
-        .or_else(|| after.strip_prefix(&DIM_ALT_PREFIX_65))
-    {
-        (rest, true)
-    } else {
-        let tail = after.strip_prefix(&DIM_ALT_PREFIX_04_65)?;
-        let mut at = 0_usize;
-        read_compact_u15(tail, &mut at)?;
-        (tail.get(at..)?, true)
-    };
-    let mut at = 0_usize;
-    let inline_value = read_om_scalar(rest, &mut at)?;
-    let tail_end = at.checked_add(4)?;
-    let tail = rest.get(at..tail_end)?;
-    let code = (tail[2], tail[3]);
-    let tag0 = rest.get(tail_end).copied();
-    let raw_value = if use_dim_obj {
-        let (dim_bytes, _) = table.object(dim_ref_idx?)?;
-        parse_dim_obj_value(dim_bytes)?
-    } else {
-        inline_value
-    };
-    Some(DimPayload {
-        raw_value,
-        code,
-        tag0,
-        verify_all: use_dim_obj,
-    })
-}
-
-fn verify_radial(
-    curve: &PlanarCurve,
-    diameter: bool,
-    value: PositiveLength,
-    tolerances: &Tolerances,
-) -> bool {
-    let Some(shape) = Shape::of_planar(curve) else {
-        return false;
-    };
-    let measure = if diameter {
-        cadmpeg_ir::design::ops::sketch::RadialMeasure::Diameter
-    } else {
-        cadmpeg_ir::design::ops::sketch::RadialMeasure::Radius
-    };
-    let Ok(id) = SketchEntityId::mint("nx:feature-history:sketch-entity#r") else {
-        return false;
-    };
-    let relation = SketchRelation::<Planar>::Radial {
-        of: id,
-        measure,
-        value: Dimension::Literal(Length::from(value)),
-    };
-    relation
-        .residual(|_| Some(shape), Some(value.get()), tolerances)
-        .is_some_and(Residual::holds)
-}
-
-fn verify_angle(sa: Shape, sb: Shape, value: Angle, tolerances: &Tolerances) -> bool {
-    let (Ok(id_a), Ok(id_b)) = (
-        SketchEntityId::mint("nx:feature-history:sketch-entity#a"),
-        SketchEntityId::mint("nx:feature-history:sketch-entity#b"),
-    ) else {
-        return false;
-    };
-    let relation = SketchRelation::<Planar>::Angle {
-        between: cadmpeg_ir::design::ops::sketch::AngleOperands::Between([
-            Operand::Entity(id_a.clone()),
-            Operand::Entity(id_b),
-        ]),
-        sector: None,
-        value: Dimension::Literal(value),
-    };
-    relation
-        .residual(
-            |operand| match operand {
-                Operand::Entity(id) if id == &id_a => Some(sa),
-                Operand::Entity(_) => Some(sb),
-                _ => None,
-            },
-            Some(value.get()),
-            tolerances,
-        )
-        .is_some_and(Residual::holds)
-}
-
-fn decode_dim_constraint(
-    env: &DecodeEnv<'_, '_>,
-    refs: &[usize],
-    dim_ref_idx: Option<usize>,
-    after: &[u8],
-) -> ConstraintOutcome {
-    let Some(DimPayload {
-        raw_value,
-        code,
-        tag0,
-        verify_all,
-    }) = parse_dim_payload(after, env.table, dim_ref_idx)
-    else {
-        return ConstraintOutcome::Unread;
-    };
-    let scaled = raw_value * env.length_scale;
-    let allow_signed = !verify_all;
-    match (code, refs) {
-        ((0x01, 0x08) | (0x08, 0x12), [r]) => {
-            let Some(ent) = env
-                .geom_entities
-                .get(r)
-                .filter(|e| e.kind == GeomEntityKind::Circular)
-            else {
-                return ConstraintOutcome::Unread;
-            };
-            let Some(value) = PositiveLength::new(scaled) else {
-                return ConstraintOutcome::Unread;
-            };
-            if verify_all && !verify_radial(ent.curve, false, value, env.tolerances) {
-                return ConstraintOutcome::Unread;
-            }
-            ConstraintOutcome::Decoded(ResolvedConstraintKind::Radial {
-                object_id: ent.object_id,
-                diameter: false,
-                value,
-            })
-        }
-        ((0x01, 0x09) | (0x09, 0x13), [r]) => {
-            let Some(ent) = env
-                .geom_entities
-                .get(r)
-                .filter(|e| e.kind == GeomEntityKind::Circular)
-            else {
-                return ConstraintOutcome::Unread;
-            };
-            let Some(value) = PositiveLength::new(scaled) else {
-                return ConstraintOutcome::Unread;
-            };
-            if verify_all && !verify_radial(ent.curve, true, value, env.tolerances) {
-                return ConstraintOutcome::Unread;
-            }
-            ConstraintOutcome::Decoded(ResolvedConstraintKind::Radial {
-                object_id: ent.object_id,
-                diameter: true,
-                value,
-            })
-        }
-        ((0x01, 0x04) | (0x04, 0x18), [a, b]) if a != b => {
-            let Some((op_a, sa)) = env.line_operand(*a) else {
-                return ConstraintOutcome::Unread;
-            };
-            let Some((op_b, sb)) = env.line_operand(*b) else {
-                return ConstraintOutcome::Unread;
-            };
-            if matches!(
-                (op_a, op_b),
-                (
-                    ResolvedConstraintOperand::FrameXAxis | ResolvedConstraintOperand::FrameYAxis,
-                    ResolvedConstraintOperand::FrameXAxis | ResolvedConstraintOperand::FrameYAxis
-                )
-            ) {
-                return ConstraintOutcome::Unread;
-            }
-            let Some(value) = Angle::new(raw_value.to_radians()) else {
-                return ConstraintOutcome::Unread;
-            };
-            if verify_all && !verify_angle(sa, sb, value, env.tolerances) {
-                return ConstraintOutcome::Unread;
-            }
-            ConstraintOutcome::Decoded(ResolvedConstraintKind::Angle {
-                a: op_a,
-                b: op_b,
-                value,
-            })
-        }
-        ((0x01, 0x16 | 0x01), [a, b]) if a != b && (code.1 == 0x16 || tag0 == Some(0x16)) => {
-            let (Some(pa), Some(pb)) = (env.point_operand(*a), env.point_operand(*b)) else {
-                return ConstraintOutcome::Unread;
-            };
-            verify_and_make_distance(
-                pa,
-                pb,
-                DistanceDirection::Aligned,
-                scaled,
-                allow_signed,
-                env.tolerances,
-            )
-        }
-        ((0x01, 0x17 | 0x01), [a, b]) if a != b && (code.1 == 0x17 || tag0 == Some(0x17)) => {
-            let Some(pa) = env.line_operand(*a) else {
-                return ConstraintOutcome::Unread;
-            };
-            let Some(pb) = env.entity_shape(*b) else {
-                return ConstraintOutcome::Unread;
-            };
-            verify_and_make_distance(
-                pa,
-                pb,
-                DistanceDirection::Aligned,
-                scaled,
-                allow_signed,
-                env.tolerances,
-            )
-        }
-        ((0x03, 0x14 | 0x15) | (0x01, 0x03), [a, b, r]) if a != b => {
-            let along = match (code, tag0) {
-                ((0x03, 0x14), _) | ((0x01, 0x03), Some(0x14)) => DistanceDirection::Horizontal,
-                ((0x03, 0x15), _) | ((0x01, 0x03), Some(0x15)) => DistanceDirection::Vertical,
-                _ => return ConstraintOutcome::Unread,
-            };
-            if !env.ref_entities.contains(r) {
-                return ConstraintOutcome::Unread;
-            }
-            match (
-                along,
-                ref_line_axis(env.table, *r, env.basis, env.length_scale),
-            ) {
-                (DistanceDirection::Horizontal, Some(RefAxis::X))
-                | (DistanceDirection::Vertical, Some(RefAxis::Y)) => {}
-                _ => return ConstraintOutcome::Unread,
-            }
-            let (Some(pa), Some(pb)) = (env.point_operand(*a), env.point_operand(*b)) else {
-                return ConstraintOutcome::Unread;
-            };
-            verify_and_make_distance(pa, pb, along, scaled, allow_signed, env.tolerances)
-        }
-        _ => ConstraintOutcome::Unread,
-    }
-}
-
 fn note_used_vertices(kind: &ResolvedConstraintKind, used: &mut BTreeSet<u32>) {
     let note_op = |op: &ResolvedConstraintOperand, used: &mut BTreeSet<u32>| {
         if let ResolvedConstraintOperand::Vertex(oid) = op {
@@ -1429,14 +1218,55 @@ fn note_used_vertices(kind: &ResolvedConstraintKind, used: &mut BTreeSet<u32>) {
             note_op(a, used);
             note_op(b, used);
         }
+        ResolvedConstraintKind::Symmetric { a, b, about } => {
+            note_op(a, used);
+            note_op(b, used);
+            note_op(about, used);
+        }
         ResolvedConstraintKind::EqualDistance { first, second } => {
             for op in first.iter().chain(second.iter()) {
                 note_op(op, used);
             }
         }
         ResolvedConstraintKind::Fixed(op) => note_op(op, used),
+        ResolvedConstraintKind::Pattern {
+            seeds,
+            layout,
+            instances,
+        } => {
+            for op in seeds {
+                note_op(op, used);
+            }
+            if let ResolvedPatternLayout::Circular { center, .. } = layout {
+                note_op(center, used);
+            }
+            for inst in instances {
+                for op in &inst.entities {
+                    note_op(op, used);
+                }
+            }
+        }
         _ => {}
     }
+}
+
+fn is_empty_fixed_record(bytes: &[u8], self_idx: usize) -> bool {
+    let Some(ep) = find_bytes(bytes, &ENT_LIST_MARKER) else {
+        return false;
+    };
+    let Some(after_marker) = ep.checked_add(ENT_LIST_MARKER.len()) else {
+        return false;
+    };
+    if !bytes
+        .get(after_marker..)
+        .is_some_and(|rest| rest.starts_with(&OWNER_MARKER))
+    {
+        return false;
+    }
+    let Some((false, None, after)) = parse_version_tail(bytes, self_idx) else {
+        return false;
+    };
+    parse_geo_code(after) == Some((0x13, 0x01))
 }
 
 /// Inputs for parsing the constraint list of one `UGS::SKETCH_new_sketch`.
@@ -1505,34 +1335,82 @@ pub(super) fn parse_sketch_constraints(
             inc(&mut parsed.unread_count);
             continue;
         };
-        let (Some(refs), Some((is_dim, dim_ref_idx, after))) = (
+        if let (Some(refs), Some((is_dim, dim_ref_idx, after))) = (
             parse_entity_refs(bytes, target),
             parse_version_tail(bytes, target),
-        ) else {
-            inc(&mut parsed.unread_count);
-            continue;
-        };
-        if !is_dim {
-            if let Some(code @ (0x0a | 0x07, 0x01)) = parse_geo_code(after) {
-                if let [curve_idx, vertex_idx] = refs.as_slice() {
-                    raw_bindings.push(RawVertexBinding {
-                        curve_idx: *curve_idx,
-                        vertex_idx: *vertex_idx,
-                        is_center: code.0 == 0x07,
-                    });
+        ) {
+            if !is_dim {
+                if let Some(code @ (0x0a | 0x07, 0x01)) = parse_geo_code(after) {
+                    if let [curve_idx, vertex_idx] = refs.as_slice() {
+                        raw_bindings.push(RawVertexBinding {
+                            curve_idx: *curve_idx,
+                            vertex_idx: *vertex_idx,
+                            is_center: code.0 == 0x07,
+                        });
+                    }
                 }
             }
+            raw_records.push(RawConstraintRecord {
+                object_id,
+                source_offset,
+                body: RawRecordKind::Standard {
+                    refs,
+                    is_dim,
+                    dim_ref_idx,
+                    after,
+                },
+            });
+        } else if let Some(mirror) =
+            parse_mirror_constraint_record(bytes, target, object_id, source_offset)
+        {
+            raw_records.push(RawConstraintRecord {
+                object_id: mirror.object_id,
+                source_offset: mirror.source_offset,
+                body: RawRecordKind::Mirror {
+                    first: mirror.first,
+                    second: mirror.second,
+                    axis: mirror.axis,
+                },
+            });
+        } else if let Some(offset) =
+            parse_offset_constraint_record(bytes, target, object_id, source_offset)
+        {
+            raw_records.push(RawConstraintRecord {
+                object_id: offset.object_id,
+                source_offset: offset.source_offset,
+                body: RawRecordKind::Offset {
+                    distance: offset.distance,
+                    pairs: offset.pairs,
+                },
+            });
+        } else if let Some(pat) =
+            parse_pattern_constraint_record(bytes, target, object_id, source_offset)
+        {
+            raw_records.push(RawConstraintRecord {
+                object_id: pat.object_id,
+                source_offset: pat.source_offset,
+                body: RawRecordKind::Pattern(pat),
+            });
+        } else if parse_aux_pattern_pitch(bytes, target).is_some() {
+            raw_records.push(RawConstraintRecord {
+                object_id,
+                source_offset,
+                body: RawRecordKind::AuxPatternPitch,
+            });
+        } else if is_empty_fixed_record(bytes, target) {
+            raw_records.push(RawConstraintRecord {
+                object_id,
+                source_offset,
+                body: RawRecordKind::EmptyFixed,
+            });
+        } else {
+            inc(&mut parsed.unread_count);
         }
-        raw_records.push(RawConstraintRecord {
-            object_id,
-            source_offset,
-            refs,
-            is_dim,
-            dim_ref_idx,
-            after,
-        });
     }
 
+    let has_pattern_record = raw_records
+        .iter()
+        .any(|r| matches!(r.body, RawRecordKind::Pattern(_)));
     let mut vertex_owners = BTreeMap::<usize, BTreeSet<usize>>::new();
     for b in &raw_bindings {
         vertex_owners
@@ -1555,6 +1433,7 @@ pub(super) fn parse_sketch_constraints(
     let point_vertices = resolve_point_vertices(table, ref_entities, geom_entities, &vertices);
     let env = DecodeEnv {
         table,
+        origin,
         basis,
         ref_entities,
         geom_entities,
@@ -1566,21 +1445,63 @@ pub(super) fn parse_sketch_constraints(
     };
     let mut used_vertex_oids = BTreeSet::new();
     for rec in raw_records {
-        let outcome = if rec.is_dim {
-            decode_dim_constraint(&env, &rec.refs, rec.dim_ref_idx, rec.after)
-        } else if let Some(code) = parse_geo_code(rec.after) {
-            decode_geo_constraint(&env, &rec.refs, code)
-        } else {
-            ConstraintOutcome::Unread
+        let outcome = match rec.body {
+            RawRecordKind::Standard {
+                refs,
+                is_dim,
+                dim_ref_idx,
+                after,
+            } => {
+                if is_dim {
+                    decode_dim_constraint(&env, &refs, dim_ref_idx, after)
+                } else if let Some(code) = parse_geo_code(after) {
+                    decode_geo_constraint(&env, &refs, code)
+                } else {
+                    ConstraintOutcome::Unread
+                }
+            }
+            RawRecordKind::Mirror {
+                first,
+                second,
+                axis,
+            } => decode_mirror_constraint(&env, &first, &second, axis),
+            RawRecordKind::Offset { distance, pairs } => {
+                decode_offset_constraint(&env, distance, &pairs)
+            }
+            RawRecordKind::Pattern(pat) => decode_pattern_constraint(&env, &pat),
+            RawRecordKind::AuxPatternPitch => {
+                if has_pattern_record {
+                    ConstraintOutcome::Internal
+                } else {
+                    ConstraintOutcome::Unread
+                }
+            }
+            RawRecordKind::EmptyFixed => ConstraintOutcome::Internal,
         };
         match outcome {
             ConstraintOutcome::Decoded(kind) => {
                 note_used_vertices(&kind, &mut used_vertex_oids);
                 parsed.constraints.push(ResolvedSketchConstraint {
                     object_id: rec.object_id,
+                    sub_index: None,
                     source_offset: rec.source_offset,
                     kind,
                 });
+            }
+            ConstraintOutcome::DecodedMany(kinds) => {
+                for (idx, kind) in kinds.into_iter().enumerate() {
+                    let Ok(sub_index) = u32::try_from(idx) else {
+                        inc(&mut parsed.unread_count);
+                        break;
+                    };
+                    note_used_vertices(&kind, &mut used_vertex_oids);
+                    parsed.constraints.push(ResolvedSketchConstraint {
+                        object_id: rec.object_id,
+                        sub_index: Some(sub_index),
+                        source_offset: rec.source_offset,
+                        kind,
+                    });
+                }
             }
             ConstraintOutcome::Internal => {}
             ConstraintOutcome::Unread => inc(&mut parsed.unread_count),

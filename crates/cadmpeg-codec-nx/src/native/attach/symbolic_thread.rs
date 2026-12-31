@@ -6,7 +6,6 @@ use crate::native::operation::{FaceOperand, SymbolicThread};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::dressup::StandardSize;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -307,10 +306,10 @@ pub(super) fn threads<'a>(
 }
 
 fn standard(profile: Option<&str>, designation: &str) -> Option<StandardSize> {
-    Some(StandardSize {
-        size: Some(Dimension::Literal(NonBlankString::new(designation)?)),
-        ..StandardSize::new(NonBlankString::new(profile?)?)
-    })
+    Some(StandardSize::sized(
+        NonBlankString::new(profile?)?,
+        Some(NonBlankString::new(designation)?),
+    ))
 }
 
 fn cylinder_face(
