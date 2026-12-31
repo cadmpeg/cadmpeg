@@ -405,7 +405,7 @@
               "header_token": 5,
               "width": 1
             },
-            "id": "catia:consolidated:cylinder#0",
+            "id": "catia:consolidated:cylinder#0000000016",
             "surface": {
               "axis": {
                 "x": 1.0,
@@ -449,7 +449,7 @@
             },
             "flag": 3,
             "header_token": 5,
-            "id": "catia:consolidated:edge-node#0",
+            "id": "catia:consolidated:edge-node#0000000536",
             "parameter_selectors": [
               2,
               1
@@ -504,15 +504,15 @@
                 3.958851077208406
               ]
             ],
-            "id": "catia:consolidated:edge-run#0",
-            "node": "catia:consolidated:edge-node#0",
+            "id": "catia:consolidated:edge-run#0000000141",
+            "node": "catia:consolidated:edge-node#0000000536",
             "parameter_range": [
               0.0,
               1.0
             ],
             "pcurves": [
-              "catia:consolidated:pcurve#0",
-              "catia:consolidated:pcurve#1"
+              "catia:consolidated:pcurve#0000000141",
+              "catia:consolidated:pcurve#0000000288"
             ],
             "shared_loci": [
               [
@@ -559,7 +559,7 @@
                 0.0
               ]
             ],
-            "id": "catia:consolidated:pcurve#0",
+            "id": "catia:consolidated:pcurve#0000000141",
             "knots": [
               0.0,
               1.0
@@ -606,7 +606,7 @@
                 0.0
               ]
             ],
-            "id": "catia:consolidated:pcurve#1",
+            "id": "catia:consolidated:pcurve#0000000288",
             "knots": [
               0.0,
               1.0
@@ -651,7 +651,7 @@
             "id": "catia:consolidated:vertex-identity#0",
             "identity": 139,
             "incident_edge_nodes": [
-              "catia:consolidated:edge-node#0"
+              "catia:consolidated:edge-node#0000000536"
             ],
             "reference_values": [
               139
@@ -662,7 +662,7 @@
             "id": "catia:consolidated:vertex-identity#1",
             "identity": 142,
             "incident_edge_nodes": [
-              "catia:consolidated:edge-node#0"
+              "catia:consolidated:edge-node#0000000536"
             ],
             "reference_values": [
               142
