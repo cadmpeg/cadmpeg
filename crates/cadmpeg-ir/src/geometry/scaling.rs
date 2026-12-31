@@ -76,6 +76,25 @@ impl ParameterUnit {
         }
     }
 
+    /// The units of `u` and `v` on a solved surface carrier. `None` for a
+    /// placed or unknown carrier.
+    #[must_use]
+    pub const fn of_solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<[Self; 2]> {
+        match geometry {
+            SolvedSurfaceGeometry::Plane(_) => Some([Self::Length, Self::Length]),
+            SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => {
+                Some([Self::Angle, Self::Length])
+            }
+            SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_) => {
+                Some([Self::Angle, Self::Angle])
+            }
+            SolvedSurfaceGeometry::Nurbs(_) | SolvedSurfaceGeometry::Polygonal(_) => {
+                Some([Self::Unitless, Self::Unitless])
+            }
+            SolvedSurfaceGeometry::Transformed(_) | SolvedSurfaceGeometry::Unknown { .. } => None,
+        }
+    }
+
     /// Parameter unit of a pcurve carrier, or `None` for a wrapper whose unit
     /// comes from its basis curve.
     #[must_use]

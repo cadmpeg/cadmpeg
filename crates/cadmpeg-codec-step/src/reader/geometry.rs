@@ -26,6 +26,7 @@ use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
+use cadmpeg_ir::geometry::scaling::ParameterUnit;
 use cadmpeg_ir::geometry::{
     CompositeCurveSegment, CompositeCurveTransition, Curve, CurveGeometry, ProceduralCurve,
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -473,10 +474,7 @@ impl UnitScales {
     }
 }
 
-fn curve_record_parameter_unit(
-    record: &RawRecord,
-) -> Option<cadmpeg_ir::geometry::scaling::ParameterUnit> {
-    use cadmpeg_ir::geometry::scaling::ParameterUnit;
+fn curve_record_parameter_unit(record: &RawRecord) -> Option<ParameterUnit> {
     if record.has_any_partial(&ANGLE_CURVES) {
         Some(ParameterUnit::Angle)
     } else if record.has_any_partial(&UNITLESS_CURVES) {
@@ -5476,14 +5474,6 @@ fn surface_geometry_parameter_scales<'a>(
     let _depth = ctx.enter_nested("step_surface_geometry_scale_walk")?;
     let geometry = geometry.map(SolvedSurfaceGeometry::unplaced);
     let scales = match geometry {
-        Some(SolvedSurfaceGeometry::Plane(_)) => Some([length_scale, length_scale]),
-        Some(SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_)) => {
-            Some([angle_scale, length_scale])
-        }
-        Some(SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_)) => {
-            Some([angle_scale, angle_scale])
-        }
-        Some(SolvedSurfaceGeometry::Nurbs(_)) => Some([1.0, 1.0]),
         None | Some(SolvedSurfaceGeometry::Unknown { .. }) => {
             lookup.index.extend(lookup.ir);
             let Some(procedural) = lookup
@@ -5507,7 +5497,9 @@ fn surface_geometry_parameter_scales<'a>(
             )
             .map(SurfaceScaleStep::Value);
         }
-        Some(SolvedSurfaceGeometry::Transformed(_) | SolvedSurfaceGeometry::Polygonal(_)) => None,
+        Some(SolvedSurfaceGeometry::Polygonal(_)) => None,
+        Some(solved) => ParameterUnit::of_solved_surface(solved)
+            .map(|units| units.map(|unit| unit.scale(length_scale, angle_scale))),
     };
     Ok(SurfaceScaleStep::Value(scales))
 }

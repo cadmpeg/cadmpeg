@@ -16,6 +16,7 @@ use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, Intcurve
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::scaling::ParameterUnit;
 use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -294,32 +295,14 @@ fn is_line_curve_geometry(geometry: &CurveGeometry) -> bool {
     matches!(solved.unplaced(), SolvedCurveGeometry::Line(_))
 }
 
-/// Parameter scales `[u_scale, v_scale]` for each analytic or freeform surface.
-///
-/// - `Plane`: both `u` and `v` are lengths -> `[s, s]`.
-/// - `Cylinder` and `Cone`: `u` is angle, `v` is axial length -> `[1, s]`.
-/// - `Sphere` and `Torus`: both `u` and `v` are angles -> `[1, 1]`.
-/// - `Nurbs` and `Polygonal`: dimensionless parameters -> `[1, 1]`.
-/// - `Transformed`: inherits its basis surface's parameter scales.
-/// - `Unknown`: `None` (cannot scale pcurves on an unknown parameterization).
+/// The scales of `u` and `v` on a solved surface under a uniform length
+/// `factor`. A placement keeps the parameters of its basis.
 fn solved_surface_parameter_scales(
-    ctx: &DecodeContext<'_>,
     solved: &SolvedSurfaceGeometry,
     factor: f64,
-) -> Result<Option<[f64; 2]>, CodecError> {
-    Ok(match solved {
-        SolvedSurfaceGeometry::Plane(_) => Some([factor, factor]),
-        SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => Some([1.0, factor]),
-        SolvedSurfaceGeometry::Sphere(_)
-        | SolvedSurfaceGeometry::Torus(_)
-        | SolvedSurfaceGeometry::Nurbs(_)
-        | SolvedSurfaceGeometry::Polygonal(_) => Some([1.0, 1.0]),
-        SolvedSurfaceGeometry::Transformed(placed) => {
-            let _depth = ctx.enter_nested("asm surface parameter scale nesting")?;
-            solved_surface_parameter_scales(ctx, placed.basis(), factor)?
-        }
-        SolvedSurfaceGeometry::Unknown { .. } => None,
-    })
+) -> Option<[f64; 2]> {
+    ParameterUnit::of_solved_surface(solved.unplaced())
+        .map(|units| units.map(|unit| unit.scale(factor, 1.0)))
 }
 
 fn collect_surface_parameter_scales(
@@ -362,13 +345,13 @@ fn resolve_surface_scales(
     factor: f64,
 ) -> Result<Option<[f64; 2]>, CodecError> {
     match geometry {
-        SurfaceGeometry::Solved(solved) => solved_surface_parameter_scales(ctx, solved, factor),
+        SurfaceGeometry::Solved(solved) => Ok(solved_surface_parameter_scales(solved, factor)),
         SurfaceGeometry::Procedural {
             construction,
             cache,
         } => {
             if let Some(solved) = cache {
-                return solved_surface_parameter_scales(ctx, solved, factor);
+                return Ok(solved_surface_parameter_scales(solved, factor));
             }
             let Some(def) = proc_defs.get(construction) else {
                 return Ok(None);

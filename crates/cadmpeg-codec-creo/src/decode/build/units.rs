@@ -8,6 +8,7 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::scaling::ParameterUnit;
 use cadmpeg_ir::geometry::scaling::ScaleRefusal;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -306,7 +307,6 @@ pub(in crate::decode) fn curve_parameter_scale(
     geometry: &SolvedCurveGeometry,
     length_scale_mm: PositiveReal,
 ) -> Result<Option<PositiveReal>, CodecError> {
-    use cadmpeg_ir::geometry::scaling::ParameterUnit;
     if let SolvedCurveGeometry::Transformed(placed) = geometry {
         let _depth = ctx.enter_nested("creo curve parameter scale nesting")?;
         return curve_parameter_scale(ctx, placed.basis(), length_scale_mm);
@@ -321,20 +321,15 @@ pub(in crate::decode) fn surface_parameter_scales(
     geometry: &SolvedSurfaceGeometry,
     length_scale_mm: f64,
 ) -> Result<[f64; 2], CodecError> {
-    Ok(match geometry {
-        SolvedSurfaceGeometry::Plane(_) => [length_scale_mm, length_scale_mm],
-        SolvedSurfaceGeometry::Cylinder(_) => [1.0, length_scale_mm],
-        SolvedSurfaceGeometry::Cone(_) => [1.0, length_scale_mm],
-        SolvedSurfaceGeometry::Sphere(_) => [1.0, 1.0],
-        SolvedSurfaceGeometry::Torus(_) => [1.0, 1.0],
-        SolvedSurfaceGeometry::Transformed(placed) => {
-            let _depth = ctx.enter_nested("creo surface parameter scale nesting")?;
-            surface_parameter_scales(ctx, placed.basis(), length_scale_mm)?
-        }
-        SolvedSurfaceGeometry::Nurbs { .. }
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => [1.0, 1.0],
-    })
+    if let SolvedSurfaceGeometry::Transformed(placed) = geometry {
+        let _depth = ctx.enter_nested("creo surface parameter scale nesting")?;
+        return surface_parameter_scales(ctx, placed.basis(), length_scale_mm);
+    }
+    Ok(
+        ParameterUnit::of_solved_surface(geometry).map_or([1.0, 1.0], |units| {
+            units.map(|unit| unit.scale(length_scale_mm, 1.0))
+        }),
+    )
 }
 
 fn directrix_parameter_scale(
