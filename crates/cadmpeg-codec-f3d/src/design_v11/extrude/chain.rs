@@ -57,8 +57,8 @@ fn piece(curve: &PlanarCurve, about: Point2) -> Option<Piece> {
 }
 
 /// The side that Side1 and Side2 take on `curves`, listed in pick order: one
-/// open chain, joined where their ends lie within `tolerance` millimetres, run
-/// along the first curve.
+/// open chain, joined where their ends lie within `tolerance` millimetres, that
+/// the first curve begins and runs along. No other chain states a side.
 pub(in crate::design_v11) fn wall_sides(
     curves: &[&PlanarCurve],
     tolerance: f64,
@@ -70,8 +70,8 @@ pub(in crate::design_v11) fn wall_sides(
     if links.iter().any(|link| link.curve == 0 && link.reversed) {
         turn(&mut links);
     }
-    let first = links.first()?;
-    let about = curves[first.curve].ends()?[usize::from(first.reversed)].get();
+    links.first().filter(|link| link.curve == 0)?;
+    let about = curves.first()?.ends()?[0].get();
     let (mut swept, mut length) = (0.0, 0.0);
     for link in links {
         let piece = piece(curves[link.curve], about)?;

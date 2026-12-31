@@ -342,8 +342,8 @@ impl<'ir> CanalChart<'ir> {
         ]
     }
 
-    pub(crate) fn parameter_resolution(&self) -> Measure<[f64; 2]> {
-        Ok(Self::resolution(&self.spine()))
+    pub(crate) fn parameter_resolution(&self) -> [f64; 2] {
+        Self::resolution(&self.spine())
     }
 
     pub(crate) fn parameter_uncertainty(

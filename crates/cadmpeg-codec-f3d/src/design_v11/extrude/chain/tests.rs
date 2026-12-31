@@ -252,16 +252,16 @@ fn a_chain_picked_out_of_order_runs_along_the_first_curve() {
         line([0.0, 0.0], [20.0, 0.0]),
         line([20.0, 0.0], [20.0, 10.0]),
     ];
-    for curves in [
-        [down.clone(), up.clone(), right.clone()],
-        [right.clone(), up.clone(), down.clone()],
-        [up.clone(), down.clone(), right.clone()],
-    ] {
-        assert_eq!(side(&curves), Some(WallSide::Left), "{curves:?}");
+    let listed = [down.clone(), up.clone(), right.clone()];
+    assert_eq!(side(&listed), Some(WallSide::Left));
+    // The same chain run from its other end.
+    let back = line([20.0, 10.0], [20.0, 0.0]);
+    let listed = [back, down.clone(), right.clone()];
+    assert_eq!(side(&listed), Some(WallSide::Right));
+    // A first curve that does not begin the chain states no side.
+    for curves in [[right.clone(), up.clone(), down.clone()], [up, down, right]] {
+        assert_eq!(side(&curves), None, "{curves:?}");
     }
-    // A first curve drawn the other way turns the chain.
-    let back = line([20.0, 0.0], [0.0, 0.0]);
-    assert_eq!(side(&[back, down, up]), Some(WallSide::Right));
 }
 
 #[test]

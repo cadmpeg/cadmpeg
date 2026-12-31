@@ -147,7 +147,7 @@ fn piece_ranges(
 
 fn parameter_precision(chart: &Chart<'_>) -> Measure<[f64; 2]> {
     if let Chart::Canal(canal) = chart {
-        return canal.parameter_resolution();
+        return Ok(canal.parameter_resolution());
     }
     Ok(chart.domain().map_or([0.0; 2], |domain| {
         domain.map(|[low, high]| INVERSION_PARAMETER_RESOLUTION * (high - low))

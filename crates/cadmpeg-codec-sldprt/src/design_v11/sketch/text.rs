@@ -66,7 +66,7 @@ pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
         ..SketchEntity::new(id, stored.sketch.clone(), definition)
     };
     let anchor = stored.anchor.and_then(FinitePoint2::new);
-    let anchor_id = SketchEntity::text_anchor_id(&id);
+    let anchor_id = SketchEntity::text_anchor_id(id);
     let (Some(content), Some(anchor), Some(anchor_id)) = (content.clone(), anchor, anchor_id)
     else {
         native_options.insert(
