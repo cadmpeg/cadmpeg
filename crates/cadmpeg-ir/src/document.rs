@@ -763,6 +763,18 @@ macro_rules! assert_arena_records {
     };
 }
 
+/// Whether the canonical form omits an arena with these registry attributes
+/// while it is empty (§3.6). The one attribute that the registry states omits it.
+macro_rules! omitted_while_empty {
+    () => {
+        false
+    };
+    ($attribute:meta) => {
+        true
+    };
+}
+pub(crate) use omitted_while_empty;
+
 macro_rules! declare_arena_name {
     ($($field:ident: $ty:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
         /// Name of a registered neutral arena.
@@ -817,7 +829,7 @@ macro_rules! declare_arena_name {
             #[must_use]
             pub fn omitted_while_empty(self) -> bool {
                 $(if self.key == stringify!($field) && self.home.as_str() == stringify!($home) {
-                    return crate::read::absent!($($attribute),*) == crate::read::Absent::Empty;
+                    return omitted_while_empty!($($attribute),*);
                 })*
                 false
             }
