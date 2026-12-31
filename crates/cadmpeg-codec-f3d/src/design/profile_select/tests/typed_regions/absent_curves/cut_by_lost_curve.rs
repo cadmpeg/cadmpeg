@@ -3,18 +3,17 @@
 
 use super::*;
 
-/// The Sketch lost `SECOND`, which ran along the lower side below the left part
-/// from x 2 to x 6. It cut that side at both ends, and `DIVIDER` cuts it at
-/// x 10. `lower` has the ordinals that the ring of the left part lists.
-fn bind_left_part(form: Form, lower: &[u32], divider: bool) -> Bound {
+/// The left part of the outline, whose Sketch lost `SECOND`. `DIVIDER` cuts the
+/// lower side at x 10. `lower` has the pieces of this side that the ring lists.
+fn bind_left_part(form: Form, lower: &[[u32; 2]], lost: [u32; 2], divider: bool) -> Bound {
     let segments = RECTANGLE
         .into_iter()
         .chain(divider.then_some((DIVIDER, (10.0, 0.0), (10.0, 10.0))))
         .collect::<Vec<_>>();
     let ring = lower
         .iter()
-        .map(|ordinal| (BOTTOM, false, [*ordinal, 4]))
-        .chain([(SECOND, false, [1, 1])])
+        .map(|piece| (BOTTOM, false, *piece))
+        .chain([(SECOND, false, lost)])
         .chain(LEFT_PART.into_iter().skip(1))
         .filter(|(id, ..)| divider || *id != DIVIDER)
         .collect::<Vec<_>>();
@@ -28,27 +27,30 @@ fn bind_left_part(form: Form, lower: &[u32], divider: bool) -> Bound {
     })
 }
 
+const LEFT_OUTLINE: [(u64, bool); 4] = [
+    (BOTTOM, false),
+    (DIVIDER, false),
+    (TOP, false),
+    (LEFT, false),
+];
+
+/// The lost curve ran along the lower side. It ended beside both ends of the
+/// left part, or at one of them.
 #[test]
-fn pieces_that_a_lost_curve_cut_bound_the_ring_with_the_piece_of_today() {
+fn pieces_that_a_lost_curve_cut_are_one_piece_without_it() {
     for form in [Form::Nested, Form::CurveSelection] {
-        for lower in [&[1, 2, 3][..], &[1, 3]] {
-            let bound = bind_left_part(form, lower, true);
-            let expected = [
-                (BOTTOM, false),
-                (DIVIDER, false),
-                (TOP, false),
-                (LEFT, false),
-            ];
-            assert_eq!(bound.outline(), bound.curves(&expected));
-            bound.assert_assumed("with pieces of today", "without the curves {118}");
+        for lower in [&[[1, 4], [2, 4], [3, 4]][..], &[[1, 3], [2, 3]]] {
+            let bound = bind_left_part(form, lower, [1, 1], true);
+            assert_eq!(bound.outline(), bound.curves(&LEFT_OUTLINE));
+            bound.assert_assumed("to have run along them", "without the curves {118}");
         }
     }
 }
 
 /// The outline of the picked part has half of the lower side.
 #[test]
-fn the_piece_of_today_ends_at_the_curve_that_still_cuts() {
-    let bound = bind_left_part(Form::Nested, &[1, 2, 3], true);
+fn the_joined_piece_ends_at_the_curve_that_still_cuts() {
+    let bound = bind_left_part(Form::Nested, &[[1, 3], [2, 3]], [1, 1], true);
     let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile else {
         panic!("no regions: {:?}", bound.losses);
     };
@@ -66,9 +68,70 @@ fn the_piece_of_today_ends_at_the_curve_that_still_cuts() {
     }
 }
 
+/// The entries end at a cut that is gone, leave out a piece, count more cuts
+/// than one curve makes, or name a lost curve that was cut itself.
 #[test]
-fn a_ring_that_needs_an_unlisted_side_keeps_the_native_profile() {
+fn pieces_that_are_no_whole_piece_of_today_keep_the_native_profile() {
+    let whole = [1, 1];
     for form in [Form::Nested, Form::CurveSelection] {
-        bind_left_part(form, &[1, 2, 3], false).assert_native();
+        for (lower, lost) in [
+            (&[[2, 4], [3, 4]][..], whole),
+            (&[[1, 4], [3, 4]], whole),
+            (&[[1, 5], [2, 5], [3, 5], [4, 5]], whole),
+            (&[[1, 3], [2, 3]], [1, 2]),
+        ] {
+            bind_left_part(form, lower, lost, true).assert_native();
+        }
+        bind_left_part(form, &[[1, 3], [2, 3]], whole, false).assert_native();
+    }
+}
+
+/// The lost curve cut the upper right corner off the outline. It ran along no
+/// other curve, and each side of the corner has a piece beside it.
+#[test]
+fn a_lost_side_that_cut_two_curves_keeps_the_native_profile() {
+    let ring = [
+        (BOTTOM, false, [1, 1]),
+        (RIGHT, false, [1, 2]),
+        (SECOND, false, [1, 1]),
+        (TOP, false, [2, 2]),
+        (LEFT, false, [1, 1]),
+    ];
+    for form in [Form::Nested, Form::CurveSelection] {
+        bind(Case {
+            form,
+            loops: &[(true, &ring)],
+            tracked: Vec::new(),
+            profile: &[],
+            ..Case::default()
+        })
+        .assert_native();
+    }
+}
+
+/// Two lost curves cut the lower side one after the other, or one of them cut
+/// the upper side.
+#[test]
+fn each_lost_curve_has_its_own_cuts() {
+    let segments = [&RECTANGLE[..], &[(DIVIDER, (10.0, 0.0), (10.0, 10.0))]].concat();
+    let lower = |pieces: u32| (1..pieces).map(move |piece| (BOTTOM, false, [piece, pieces]));
+    let lost = [(SECOND, false, [1, 1]), (CUT, false, [1, 1])];
+    let sides = [(DIVIDER, false, [1, 1]), (LEFT, false, [1, 1])];
+    let upper = |pieces: u32| (2..=pieces).map(move |piece| (TOP, false, [piece, pieces]));
+    for (below, above) in [(6, 2), (4, 4)] {
+        let ring = lower(below)
+            .chain(upper(above))
+            .chain(lost)
+            .chain(sides)
+            .collect::<Vec<Stored>>();
+        let bound = bind(Case {
+            segments: &segments,
+            loops: &[(true, &ring)],
+            tracked: Vec::new(),
+            profile: &[],
+            ..Case::default()
+        });
+        assert_eq!(bound.outline(), bound.curves(&LEFT_OUTLINE));
+        bound.assert_assumed("to have run along them", "without the curves {118, 121}");
     }
 }
