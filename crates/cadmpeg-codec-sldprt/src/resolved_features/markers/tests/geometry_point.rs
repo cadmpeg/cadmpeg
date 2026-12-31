@@ -173,29 +173,3 @@ fn marker_local_id_reads_nonzero_trailer_on_legacy_extended_profile_point() {
     assert!(super::super::marker_coordinates(&payload, 0).is_some());
     assert_eq!(super::super::marker_local_id(&payload, 0), Some(7));
 }
-
-#[test]
-fn marker_local_id_offset_uses_146_for_additional_linked_profile_point() {
-    let mut payload = vec![0_u8; 159];
-    payload[0..5].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].copy_from_slice(&[0xff; 8]);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[17..21].copy_from_slice(&0_u32.to_le_bytes()); // native code 0
-    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]); // Locus::Profile
-    payload[27..29].copy_from_slice(&1_u16.to_le_bytes()); // role 1
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0_f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&[0x1e, 0x00]);
-    payload[58..66].copy_from_slice(&1.0_f64.to_le_bytes());
-    payload[66..74].copy_from_slice(&2.0_f64.to_le_bytes());
-    payload[74..78].copy_from_slice(&[0x01, 0x00, 0x03, 0x00]); // additional profile state
-    payload[78..86].copy_from_slice(&[0x10, 0x00, 0x01, 0x00, 0xff, 0xff, 0xff, 0xff]);
-    payload[90..98].copy_from_slice(&[0x10, 0x00, 0x02, 0x00, 0xff, 0xff, 0xff, 0xff]);
-    payload[102..108].copy_from_slice(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff]);
-    // 108..150 is zero; +146 is the record's identity offset (sldprt.md:604) while +150 is the next marker's object index.
-    payload[150..154].copy_from_slice(&99_u32.to_le_bytes());
-    payload[154..159].copy_from_slice(SKETCH_MARKER);
-
-    assert!(super::super::marker_coordinates(&payload, 0).is_some());
-    assert_eq!(super::super::marker_local_id_offset(&payload, 0), Some(146));
-}

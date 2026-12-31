@@ -1644,8 +1644,6 @@ pub(crate) fn marker_local_id_offset(payload: &[u8], offset: usize) -> Option<us
         || marker_local_links(payload, offset).is_some()
     {
         88
-    } else if additional_linked_profile_point_coordinates(payload, offset).is_some() {
-        146
     } else if marker_coordinates(payload, offset).is_some()
         || marker_locus(payload, offset) == Some(Locus::Geometry)
     {
