@@ -561,7 +561,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             &mut read.sketch_entities,
             &crate::resolved_features::profiles::SketchBlockSources {
                 outside_profile: &held_handles.outside_profile,
-                histories: histories,
+                histories,
                 lanes: scoped_lanes,
             },
             &mut losses,
