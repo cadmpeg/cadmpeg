@@ -2,7 +2,7 @@
 //! An `Apply` with `Join` needs a body to join in its stored input state.
 
 use crate::validate::design::fixture::{assert_finding, set_base};
-use cadmpeg_ir::design::evaluation::StateBase;
+use cadmpeg_ir::design::evaluation::{StateBase, StateDelta};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::Extrude;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
@@ -191,7 +191,21 @@ fn reverse_chain_body_presence_matches_bottom_up_replay() {
     ];
 
     for (label, layers) in cases {
-        let got = super::chain_body_presence(&layers, None, &arena);
+        let deltas: Vec<StateDelta> = layers
+            .iter()
+            .map(|&(records, removed)| StateDelta {
+                records: records.clone(),
+                removed: removed
+                    .keys()
+                    .map(|&id| RecordRef::Body(BodyId::mint(id).expect("body id")))
+                    .collect(),
+                ..StateDelta::default()
+            })
+            .collect();
+        let stated: Vec<_> = (deltas.iter())
+            .zip(layers.iter().map(|&(_, removed)| removed))
+            .collect();
+        let got = super::chain_body_presence(&stated, None, &arena);
         let want = naive_bottom_up(&layers, &arena, &[]);
         assert_eq!(got, want, "{label}");
     }

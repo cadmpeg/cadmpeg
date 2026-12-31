@@ -2,6 +2,7 @@
 //! Synthetic `.f3d` ZIP archive builders.
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 use std::io::{Cursor, Write};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -455,7 +456,7 @@ pub(crate) fn f3d_with_form_body_resource(tsm: &[u8]) -> Vec<u8> {
         ),
         (
             "FA1F0081-C9A1-4E14-8F25-D12DD868ED90",
-            "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
+            DATA_MODEL_BASE_TYPE_GUID,
             10,
             "Fusion",
             &[1701u64][..],
@@ -546,7 +547,7 @@ pub(crate) fn f3d_with_partial_form_body_resource_aliases(tsm: &[u8], literal: &
         ),
         (
             "FA1F0081-C9A1-4E14-8F25-D12DD868ED90",
-            "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
+            DATA_MODEL_BASE_TYPE_GUID,
             10,
             "Fusion",
             &[1701u64, 1711][..],

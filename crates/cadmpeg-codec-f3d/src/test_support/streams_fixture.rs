@@ -274,7 +274,7 @@ pub(crate) fn generated_design_types(
         ),
         (
             cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
-            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+            cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID,
             cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
             cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[900],

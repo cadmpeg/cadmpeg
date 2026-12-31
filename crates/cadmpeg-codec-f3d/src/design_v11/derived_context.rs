@@ -590,8 +590,7 @@ pub(crate) fn unite(
                         others
                             .iter()
                             .map(|other| shown(other))
-                            .collect::<Vec<_>>()
-                            .join(", ")
+                            .collect::<crate::loss::named_records::NamedRecords>()
                     ),
                 };
                 format!(

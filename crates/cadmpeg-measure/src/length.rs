@@ -283,7 +283,7 @@ mod tests {
             (cubic, [0.1, 0.9], None),
         ] {
             let curve = make_curve(nurbs);
-            let chart = CurveChart::new(&curve, placed).unwrap();
+            let chart = CurveChart::new(&index, &curve, placed).unwrap();
             let got = curve_length(&eval, &chart, interval, 10.0).unwrap();
             assert_eq!(got.method, Method::BoundaryQuadrature);
             let want = if let Some(exact) = expected_opt {

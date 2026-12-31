@@ -477,12 +477,12 @@ fn a_curve_of_state_zero_is_construction() {
         vec![PickTarget::Sketch(read.sketches[0].id.clone())]
     );
     let note = crate::design_v11::typed::state_construction(&typed.state_construction)
+        .find(|note| note.entity.as_deref() == Some(entity("diagonal").as_str()))
         .expect("the construction reading is reported");
     assert_eq!(
         note.code,
         SldprtLossCode::DesignSketchConstructionAssumed.kind()
     );
-    assert!(note.message.contains(entity("diagonal").as_str()));
     assert!(noted(
         &typed.operation_notes(),
         SldprtLossCode::DesignExtrudeProfileDiffers

@@ -95,33 +95,33 @@ fn browser_body_appearance_joins_through_browser_node_guid() {
         let _ = start;
         frames.push((entity_id, node_start, end));
     }
-    let meta =
-        crate::metastream::MetaStream {
-            types: vec![cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
-            byte_offset: 0,
-            type_guid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
-                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID.to_owned(),
-            )
-            .unwrap(),
-            type_guid_offset: 0,
-            base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
-                value: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
-                    cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID
-                        .to_owned(),
+    let meta = crate::metastream::MetaStream {
+        types: vec![
+            cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
+                byte_offset: 0,
+                type_guid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                    cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID.to_owned(),
                 )
                 .unwrap(),
-                offset: 0,
+                type_guid_offset: 0,
+                base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
+                    value: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                        cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID.to_owned(),
+                    )
+                    .unwrap(),
+                    offset: 0,
+                },
+                module: "Fusion".to_owned(),
+                version: cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
+                version_offset: 0,
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                    frames.iter().map(|(id, _, _)| *id).collect(),
+                ),
             },
-            module: "Fusion".to_owned(),
-            version: cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
-            version_offset: 0,
-            entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
-                frames.iter().map(|(id, _, _)| *id).collect(),
-            ),
-        }],
-            records: Vec::new(),
-            secondary_records: Vec::new(),
-        };
+        ],
+        records: Vec::new(),
+        secondary_records: Vec::new(),
+    };
     let primary_frames: Vec<_> = frames
         .iter()
         .map(

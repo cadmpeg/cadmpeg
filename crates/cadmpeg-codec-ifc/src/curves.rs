@@ -6,10 +6,10 @@
 use std::f64::consts::TAU;
 
 use crate::geom_math::{
-    axis2_placement_2d, axis2_placement_3d, bridge_holes_2d, cartesian_point_2d,
-    cartesian_point_3d, cross, cross_2d, direction_3d, dot, ear_clip_2d, normalize,
-    one_based_usize, points_close_2d, read_point_list_2d, read_point_list_3d, scale,
-    signed_area_2d, strip_closing_duplicate_2d, sub, Vec2, Vec3, CIRCLE_SEGMENTS,
+    axis2_placement_2d, axis2_placement_3d, cartesian_point_2d, cartesian_point_3d, cross,
+    cross_2d, direction_3d, dot, ear_clip_holed, normalize, one_based_usize, points_close_2d,
+    read_point_list_2d, read_point_list_3d, scale, signed_area_2d, strip_closing_duplicate_2d, sub,
+    Vec2, Vec3, CIRCLE_SEGMENTS,
 };
 use crate::parse::{EntityGraph, EntityRecord, IfcValue};
 
@@ -41,6 +41,7 @@ pub(crate) struct PreparedProfile {
 /// Normalizes a `Profile2D` so outer loop is CCW and all voids are CW.
 pub(crate) fn prepare_profile_mesh_data(
     mut profile: Profile2D,
+    off_outline: &std::cell::Cell<usize>,
 ) -> Result<PreparedProfile, &'static str> {
     if profile.outer.len() < 3 {
         return Err("profile has fewer than 3 vertices");
@@ -61,30 +62,17 @@ pub(crate) fn prepare_profile_mesh_data(
 
     let mut all_pts: Vec<Vec2> = profile.outer.clone();
     let outer_ids: Vec<usize> = (0..profile.outer.len()).collect();
-    let mut holes_for_bridge: Vec<(Vec<Vec2>, Vec<usize>)> = Vec::with_capacity(voids.len());
+    let mut hole_ids = Vec::with_capacity(voids.len());
     for v in &voids {
         let base = all_pts.len();
-        let mut h_ids = Vec::with_capacity(v.len());
-        for (i, &p) in v.iter().enumerate() {
-            all_pts.push(p);
-            h_ids.push(base.checked_add(i).ok_or("vertex index overflow")?);
-        }
-        holes_for_bridge.push((v.clone(), h_ids));
+        all_pts.extend_from_slice(v);
+        hole_ids.push((base..all_pts.len()).collect());
     }
 
-    let (merged_2d, merged_ids) = if holes_for_bridge.is_empty() {
-        (profile.outer.clone(), outer_ids)
-    } else {
-        bridge_holes_2d(profile.outer.clone(), outer_ids, holes_for_bridge)
-    };
-    let raw_cap = ear_clip_2d(&merged_2d);
-    if raw_cap.is_empty() {
+    let cap_tris = ear_clip_holed(&all_pts, outer_ids, hole_ids, off_outline);
+    if cap_tris.is_empty() {
         return Err("profile triangulation produced no triangles");
     }
-    let cap_tris = raw_cap
-        .into_iter()
-        .map(|[a, b, c]| [merged_ids[a], merged_ids[b], merged_ids[c]])
-        .collect();
     Ok(PreparedProfile {
         all_pts,
         outer: profile.outer,

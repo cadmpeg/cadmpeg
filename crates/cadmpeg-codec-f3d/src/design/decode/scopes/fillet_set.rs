@@ -783,7 +783,7 @@ pub(crate) fn fillet_set_conflict_loss(
     conflicts: &[String],
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     crate::loss::F3dLossCode::FeatureFilletSetConflict.note_named_list(
-        conflicts,
+        &conflicts.iter().collect(),
         "Fillet scope(s) store set records whose owners differ from the radius groups paired by owner order; the sets are kept, and each radius group takes the parameters of its set, unless a constant set of the scope, other than a short one, names no tangency weight",
     )
 }

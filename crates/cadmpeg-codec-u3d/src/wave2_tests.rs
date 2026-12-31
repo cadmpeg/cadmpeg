@@ -721,7 +721,7 @@ fn multi_node_3d_pdf_applies_default_view_overrides_and_reports_invalid_nodes() 
         pdf_dict_obj(
             40,
             0,
-            "<< /Type /3DView /XN (DefaultPersp) /C2W [1 0 0 0 1 0 0 0 1 0 0 100] /CO 100 /P << /Subtype /P /FOV 0.7853981633974483 >> /NA [20 0 R 21 0 R 22 0 R] >>",
+            "<< /Type /3DView /XN (DefaultPersp) /C2W [1 0 0 0 1 0 0 0 1 0 0 100] /CO 100 /P << /Subtype /P /FOV 45 >> /NA [20 0 R 21 0 R 22 0 R] >>",
         ),
         pdf_dict_obj(
             41,

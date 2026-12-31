@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::full_round::paired_frame;
+use crate::design::scope_members::ScopeGroups;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -142,6 +143,7 @@ pub(crate) fn bind_mirror_constructions(
     let mut types_by_stream = HashMap::new();
     let stream_types_index = std::cell::OnceCell::new();
     let recipe_index = std::cell::OnceCell::new();
+    let scope_index = ScopeGroups::of(groups);
     for index in 0..scopes.len() {
         if design_feature_family(&scopes[index].kind()) != Some(DesignFeatureFamily::Mirror) {
             continue;
@@ -156,19 +158,14 @@ pub(crate) fn bind_mirror_constructions(
         };
         let bytes = scan.entry_bytes(&entry.name)?;
         let scope_record_index = scopes[index].record_index;
-        let scope_groups = || {
-            groups.iter().filter(|group| {
-                native_stream(&group.id) == Some(stream.as_str())
-                    && group.scope_record_index == scope_record_index
-            })
-        };
-        let seed_groups =
-            mirror_seed_group(&scopes[index].kind(), &scope_groups().collect::<Vec<_>>());
-        let plane_groups = unique_match(groups.iter().filter(|group| {
-            native_stream(&group.id) == Some(stream.as_str())
-                && group.scope_record_index == scope_record_index
-                && group.role() == DesignOperandRole::ROLE_0X5
-        }));
+        let scope_groups = scope_index.at(Some(stream.as_str()), scope_record_index);
+        let seed_groups = mirror_seed_group(&scopes[index].kind(), scope_groups);
+        let plane_groups = unique_match(
+            scope_groups
+                .iter()
+                .copied()
+                .filter(|group| group.role() == DesignOperandRole::ROLE_0X5),
+        );
         let (UniqueMatch::One(seed_group), UniqueMatch::One(plane_group)) =
             (seed_groups, plane_groups)
         else {

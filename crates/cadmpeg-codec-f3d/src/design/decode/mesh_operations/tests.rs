@@ -154,7 +154,7 @@ fn source_stream(
     };
     let mut body_row = row(
         "EA90DA22-556C-4C61-89BB-20C2681B7A9D",
-        "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
+        cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID,
         members.iter().map(|(_, body)| u64::from(*body)).collect(),
     );
     body_row.module = "ParaMesh".into();

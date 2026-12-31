@@ -240,7 +240,7 @@ pub(super) fn linked_axis_loss(
     Some(
         crate::loss::F3dLossCode::FeatureCircularPatternAxisLinksNative.note(format!(
             "scope {scope} retains the auxiliary selection links of axis record {axis_record} in its native bytes; they name records [{}].",
-            targets.join(", ")
+            targets.iter().collect::<crate::loss::named_records::NamedRecords>()
         )),
     )
 }

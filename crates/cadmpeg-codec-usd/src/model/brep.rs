@@ -84,14 +84,6 @@ fn orthonormal(frame: &Frame, scale: f64) -> Result<(Point3, Vector3, Vector3), 
     Ok((Point3::new(x, y, z), *axis.as_raw(), *reference.as_raw()))
 }
 
-fn unit_factor(brep: &Brep, scale: f64, unit: brep_scale::ParamUnit) -> f64 {
-    match unit {
-        brep_scale::ParamUnit::Length => scale,
-        brep_scale::ParamUnit::Angle => brep.angle_scale,
-        brep_scale::ParamUnit::One => 1.0,
-    }
-}
-
 fn is_periodic_conic(brep: &Brep, curve: Reference) -> bool {
     matches!(curve, (Catalog::Analytic, index)
     if matches!(
@@ -101,7 +93,7 @@ fn is_periodic_conic(brep: &Brep, curve: Reference) -> bool {
 }
 
 fn chart(brep: &Brep, surface: Reference, scale: f64) -> [f64; 2] {
-    brep_scale::chart_units(brep, surface).map(|unit| unit_factor(brep, scale, unit))
+    brep_scale::chart_units(brep, surface).map(|unit| unit.scale(scale, brep.angle_scale))
 }
 
 fn curve_geometry(
@@ -353,13 +345,7 @@ fn degenerate(brep: &Brep, edge: usize) -> bool {
     match record.curve {
         None => true,
         Some((Catalog::Nurbs, curve)) => brep.nurbs_curves.get(curve).is_some_and(|curve| {
-            curve.points.iter().all(|point| {
-                (0..3)
-                    .map(|axis| (point[axis] - position[axis]).powi(2))
-                    .sum::<f64>()
-                    .sqrt()
-                    <= brep.tolerance
-            })
+            crate::brep::stays_near(curve.points.iter().copied(), *position, brep.tolerance)
         }),
         Some((Catalog::Analytic, _)) => false,
     }
@@ -561,7 +547,8 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         };
         let carrier = match record.curve {
             Some(curve) => {
-                let factor = unit_factor(brep, scale, brep_scale::curve_param_unit(brep, curve));
+                let factor =
+                    brep_scale::curve_param_unit(brep, curve).scale(scale, brep.angle_scale);
                 let mut range = record.range.map(|value| value * factor);
                 if is_periodic_conic(brep, curve) {
                     range = crate::brep::convert::first_turn(range);

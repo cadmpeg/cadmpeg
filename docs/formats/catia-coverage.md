@@ -289,11 +289,11 @@ current levels require those matrices and representative fixtures.
   reading has no report. The descriptive texts, the user properties, and the show
   states of the definitions and the instances transfer, and so do the positions,
   the show states, and the activation states of nested instances.
-  `assembly.nested-placement-assumed` counts these positions, and
-  `assembly.nested-state-not-transferred` counts the nested instances with a
+  `assembly.nested-placement-assumed` names the occurrence of each such
+  position, and `assembly.nested-state-not-transferred` counts the nested instances with a
   state that no override holds, also a flexible component.
-  `assembly.activation-assumed` counts the instances that a stored state leaves
-  out. The constraints between components transfer as joints, also for a
+  `assembly.activation-assumed` names the occurrence of each instance that a
+  stored state leaves out. The constraints between components transfer as joints, also for a
   picked element without readable geometry and for the copies of a flexible
   sub-assembly. The connections of assembly features do not
   transfer, and `assembly.application-data-not-transferred` counts the

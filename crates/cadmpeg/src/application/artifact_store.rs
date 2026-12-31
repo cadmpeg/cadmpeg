@@ -30,7 +30,7 @@ use cadmpeg_ir::source_fidelity::sidecar_stale_kind;
 use cadmpeg_ir::{decode_sidecar_path, DecodeSidecar};
 use sha2::{Digest, Sha256};
 
-use super::document::LoadOrigin;
+use super::document::Content;
 use super::refusal::ApplicationError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -873,7 +873,7 @@ pub(crate) fn write_plan_atomic(
 pub(crate) fn persist_decode_sidecar(
     cadir_path: &Path,
     cadir_sha256: &Sha256Digest,
-    origin: &LoadOrigin,
+    content: &Content,
     annotations: Option<&cadmpeg_ir::Annotations>,
 ) -> Result<SidecarPersistOutcome> {
     let Some(path) = decode_sidecar_path(cadir_path) else {
@@ -882,11 +882,20 @@ pub(crate) fn persist_decode_sidecar(
             cadir_path.display()
         ));
     };
-    match origin {
-        LoadOrigin::Decoded {
+    match content {
+        Content::Decoded { result, .. } => {
+            write_decode_sidecar(
+                cadir_path,
+                &path,
+                cadir_sha256,
+                result.report(),
+                result.source_fidelity(),
+                annotations,
+            )?;
+        }
+        Content::Read {
             report, fidelity, ..
-        }
-        | LoadOrigin::Read { report, fidelity } => {
+        } => {
             write_decode_sidecar(
                 cadir_path,
                 &path,
@@ -896,7 +905,9 @@ pub(crate) fn persist_decode_sidecar(
                 annotations,
             )?;
         }
-        LoadOrigin::Restored { report, fidelity } => {
+        Content::Restored {
+            report, fidelity, ..
+        } => {
             write_decode_sidecar(
                 cadir_path,
                 &path,
@@ -906,12 +917,12 @@ pub(crate) fn persist_decode_sidecar(
                 annotations,
             )?;
         }
-        LoadOrigin::Neutral if path.exists() => {
+        Content::Neutral(_) if path.exists() => {
             std::fs::remove_file(&path)
                 .with_context(|| format!("removing stale decode sidecar {}", path.display()))?;
             return Ok(SidecarPersistOutcome::RemovedStale(path));
         }
-        LoadOrigin::Neutral => return Ok(SidecarPersistOutcome::Absent),
+        Content::Neutral(_) => return Ok(SidecarPersistOutcome::Absent),
     }
     Ok(SidecarPersistOutcome::Wrote(path))
 }

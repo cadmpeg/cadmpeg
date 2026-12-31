@@ -64656,6 +64656,53 @@ anchor = "the scope backlink is at the carrier length minus 11"
 note = "The one-input carrier length 249 + 11 minus 11."
 
 [[record]]
+name = "joint_origin_direct_carrier_v16_without_values"
+kind = "byte"
+section = "3.1"
+anchor = "A version-16 `JointOrigin` carrier can store no scalar owner"
+size = 344
+note = "The one-input form with the matrix. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes. The prefix through the matrix is that of `joint_origin_direct_carrier_v16`."
+
+[[record.gap]]
+offset = 0
+size = 237
+note = "The prefix of the form with scalar owners, and carrier fields after the matrix."
+
+[[record.field]]
+name = "value_count"
+offset = 237
+type = "u32"
+source = "spec"
+anchor = "A version-16 `JointOrigin` carrier can store no scalar owner"
+
+[[record.field]]
+name = "input_count"
+offset = 241
+type = "u32"
+source = "spec"
+anchor = "A version-16 `JointOrigin` carrier can store no scalar owner"
+
+[[record.field]]
+name = "first_input_reference"
+offset = 245
+type = "bytes[11]"
+source = "spec"
+anchor = "A version-16 `JointOrigin` carrier can store no scalar owner"
+
+[[record.gap]]
+offset = 256
+size = 77
+note = "Carrier fields between the input run and the backlink."
+
+[[record.field]]
+name = "scope_backlink"
+offset = 333
+type = "bytes[11]"
+source = "derived"
+anchor = "A version-16 `JointOrigin` carrier can store no scalar owner"
+note = "The one-input carrier length 333 + 11 minus 11."
+
+[[record]]
 name = "coordinate_system_direct_carrier_v16"
 kind = "byte"
 section = "3.1"
