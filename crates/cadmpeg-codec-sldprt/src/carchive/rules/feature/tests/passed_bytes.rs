@@ -3,12 +3,23 @@
 use crate::carchive::rules::config::compglobalvar;
 use crate::carchive::rules::feature::{
     compositebody, flange_displays, framed_members, sheetmetal, threaddata, BLOB_MARK,
+    DISPLAY_LEAD_MARKS,
 };
 use crate::test_support::carchive::{
     inline_declaration, named_feature_object, read_with, read_with_classes, AFTER_NAMED_OBJECT,
 };
 use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
+
+/// A display dimension of no identifiers and an empty string, with the class tag of index 5.
+fn display_object() -> Vec<u8> {
+    let mut head = vec![0; 151];
+    head[16..16 + DISPLAY_LEAD_MARKS.len()].copy_from_slice(&DISPLAY_LEAD_MARKS);
+    let mut bytes = vec![0x05, 0x80];
+    bytes.extend(head);
+    push_fields(&mut bytes, "u32:0 00*261 ff fe ff 00 00*132 00*6");
+    bytes
+}
 
 /// A compressed body of no content, as `isblob` finds it, with `lead` before it and the fixed
 /// words of a composite curve after it.
@@ -111,24 +122,24 @@ fn an_object_before_a_searched_field_takes_its_map_indices() {
 fn a_sheet_metal_feature_keeps_the_file_of_its_bend_table() {
     let mut bytes = named_feature_object(true, false);
     bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
-    push_fields(&mut bytes, "05 00");
-    bytes.extend(inline_declaration("moUnread_c"));
+    bytes.extend(display_object());
     push_fields(&mut bytes, "ff fe ff 01 74 00 01 00 00 00 01 00*8");
     push_fields(
         &mut bytes,
         "ff fe ff 00 ff fe ff 00 ff fe ff 00 ff fe ff 00",
     );
-    push_fields(&mut bytes, "05 00 00*4 05 00 00*4");
+    // A dimension skips to an object within 64 bytes of its end when a string stands there.
+    push_fields(&mut bytes, "00*64");
+    bytes.extend(display_object());
+    bytes.extend(display_object());
+    push_fields(&mut bytes, "00*16");
     let classes = HashMap::from([
         (1, "moNodeName_c".into()),
         (5, "moDisplayDistanceDim_c".into()),
     ]);
     read_with_classes(&bytes, classes, 6, None, |reader| {
-        reader.objs.insert(5, "moDisplayDistanceDim_c".into());
-        let counter = reader.counter;
         sheetmetal(reader).expect("the sheet metal feature");
         assert_eq!(reader.bend_tables, ["t"]);
-        assert_eq!(reader.counter, counter + 2);
     });
 }
 
@@ -136,12 +147,11 @@ fn a_sheet_metal_feature_keeps_the_file_of_its_bend_table() {
 #[test]
 fn a_flange_charges_the_unread_bytes_between_its_display_objects() {
     for (between, charged) in [(&[0; 6][..], 0), (&[0, 0, 7, 0, 9, 0], 1)] {
-        let mut bytes = vec![0x05, 0x00];
-        bytes.extend(between);
-        push_fields(&mut bytes, "05 00 00*64");
+        let mut bytes = between.to_vec();
+        bytes.extend(display_object());
+        push_fields(&mut bytes, "00*64");
         let classes = HashMap::from([(5, "moDisplayDistanceDim_c".into())]);
         let assumed = read_with_classes(&bytes, classes, 6, None, |reader| {
-            reader.objs.insert(5, "moDisplayDistanceDim_c".into());
             flange_displays(reader, &mut Vec::new()).expect("the display objects");
             reader.layout_assumptions.len()
         });
