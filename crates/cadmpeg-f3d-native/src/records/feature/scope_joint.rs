@@ -207,7 +207,11 @@ pub fn first_by_scope(joints: &[ScopeJoint]) -> BTreeMap<&str, &ScopeJoint> {
     first
 }
 
-cadmpeg_ir::rewrite_fields!(ScopeJoint; id, scope, form, connectors, sense, refused);
+cadmpeg_ir::impl_rewrite_fields!(
+    ScopeJoint,
+    ["record fields", "record fields"];
+    id, scope, form, connectors, sense, refused
+);
 rewrite_enum!(JointForm; {
     Motion(motion),
     Gears {ratio, joints},
@@ -215,8 +219,16 @@ rewrite_enum!(JointForm; {
 });
 cadmpeg_ir::rewrite_scalar!(ScopeMotion);
 cadmpeg_ir::rewrite_scalar!(DesignJointFrameSense);
-cadmpeg_ir::rewrite_fields!(Connector; operand, frame, member_root, origin, joint_origin);
-cadmpeg_ir::rewrite_fields!(Operand; container, object, subelements);
+cadmpeg_ir::impl_rewrite_fields!(
+    Connector,
+    ["record fields", "record fields"];
+    operand, frame, member_root, origin, joint_origin
+);
+cadmpeg_ir::impl_rewrite_fields!(
+    Operand,
+    ["record fields", "record fields"];
+    container, object, subelements
+);
 rewrite_enum!(OperandContainer; {
     Root,
     Occurrence {occurrence, occurrence_path},

@@ -572,8 +572,9 @@ pub(crate) fn qualify_tags(
     Qualifier::new(ID_FORMAT, namespace).qualify(ctx, tags)
 }
 
-cadmpeg_ir::rewrite_fields!(
-    Brep;
+cadmpeg_ir::impl_rewrite_fields!(
+    Brep,
+    ["walk F3D BREP typed references", "rewrite F3D BREP typed fields"];
     asm,
     sketch_curve_links,
     persistent_design_links,

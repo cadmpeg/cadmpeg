@@ -51,32 +51,6 @@ macro_rules! rewrite_scalar {
     };
 }
 
-/// Walks and rewrites the listed fields of a record in place; the other fields
-/// hold no identity. `flat` charges no level of nesting depth.
-#[macro_export]
-macro_rules! rewrite_fields {
-    (flat $owner:ty; $($field:ident),* $(,)?) => {
-        $crate::rewrite_fields!(@impl $owner; []; $($field),*);
-    };
-    ($owner:ty; $($field:ident),* $(,)?) => {
-        $crate::rewrite_fields!(@impl $owner; ["record fields"]; $($field),*);
-    };
-    (@impl $owner:ty; [$($depth:literal)?]; $($field:ident),*) => {
-        impl $crate::schema::rewrite::typed::RewriteIdentities for $owner {
-            fn visit_typed_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str, $crate::schema::rewrite::typed::ReferenceKind) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                $(let _depth = ctx.enter_nested(concat!("walk ", $depth))?;)?
-                $($crate::schema::rewrite::typed::RewriteIdentities::visit_typed_references(&self.$field, ctx, visitor)?;)*
-                Ok(())
-            }
-            fn rewrite_identities(mut self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut $crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
-                $(let _depth = ctx.enter_nested(concat!("rewrite ", $depth))?;)?
-                $(self.$field = $crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.$field, ctx, map)?;)*
-                Ok(self)
-            }
-        }
-    };
-}
-
 macro_rules! reference_kind {
     (Any) => {
         crate::schema::rewrite::typed::ReferenceKind::Any

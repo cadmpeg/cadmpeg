@@ -12,8 +12,8 @@ use super::{
 use crate::ids::IdFormat;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::rewrite_scalar;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
-use cadmpeg_ir::{rewrite_fields, rewrite_scalar};
 
 /// Gives each id of the graph of one body stream the id it takes in the scope
 /// `brep/<namespace>/` of its format, so that the graphs of two streams stay
@@ -82,11 +82,11 @@ impl Qualifier {
     }
 }
 
-rewrite_fields!(AsmBrep; bodies, regions, shells, faces, loops, coedges, edges, vertices, points, surfaces, curves, pcurves, procedural_surfaces, procedural_curves, edge_continuities, edge_ownerships, vertex_ownerships, face_sidedness, face_native_keys, tolerant_coedge_parameters, tolerant_edge_tails, tolerant_vertex_tails, mesh_surface_sentinels, transform_hints, body_native_keys, wire_topologies, attributes, unknowns, retained_kinds, stats, annotation_records, unbounded_faces, withheld, undecoded_procedural_curve_edges, approximated_procedural_curve_edges);
+cadmpeg_ir::impl_rewrite_fields!(AsmBrep, ["walk ASM graph references", "rewrite ASM graph fields"]; bodies, regions, shells, faces, loops, coedges, edges, vertices, points, surfaces, curves, pcurves, procedural_surfaces, procedural_curves, edge_continuities, edge_ownerships, vertex_ownerships, face_sidedness, face_native_keys, tolerant_coedge_parameters, tolerant_edge_tails, tolerant_vertex_tails, mesh_surface_sentinels, transform_hints, body_native_keys, wire_topologies, attributes, unknowns, retained_kinds, stats, annotation_records, unbounded_faces, withheld, undecoded_procedural_curve_edges, approximated_procedural_curve_edges);
 rewrite_scalar!(super::loss::RetainedKind);
-rewrite_fields!(Stats; missing_face_surface_kinds, unknown_surface_kinds, mesh_surface_faces, nurbs_surfaces, nurbs_curves, procedural_curve_kinds, undecoded_pcurve_kinds, partial_procedural_supports, helix_axes_assumed, other_record_kinds, unread_record_kinds, duplicate_record_indices, pcurve_tail_flags_dropped, pcurve_interval_fallbacks);
-rewrite_fields!(flat UnboundedFace; face);
-rewrite_fields!(flat AnnotationRecord; id);
-rewrite_fields!(flat WithheldRecord; dropped, marked);
-rewrite_fields!(flat UndecodedProceduralCurveEdge; edge);
-rewrite_fields!(flat ApproximatedProceduralCurveEdge; edge);
+cadmpeg_ir::impl_rewrite_fields!(Stats, ["walk ASM graph references", "rewrite ASM graph fields"]; missing_face_surface_kinds, unknown_surface_kinds, mesh_surface_faces, nurbs_surfaces, nurbs_curves, procedural_curve_kinds, undecoded_pcurve_kinds, partial_procedural_supports, helix_axes_assumed, other_record_kinds, unread_record_kinds, duplicate_record_indices, pcurve_tail_flags_dropped, pcurve_interval_fallbacks);
+cadmpeg_ir::impl_rewrite_fields!(UnboundedFace, []; face);
+cadmpeg_ir::impl_rewrite_fields!(AnnotationRecord, []; id);
+cadmpeg_ir::impl_rewrite_fields!(WithheldRecord, []; dropped, marked);
+cadmpeg_ir::impl_rewrite_fields!(UndecodedProceduralCurveEdge, []; edge);
+cadmpeg_ir::impl_rewrite_fields!(ApproximatedProceduralCurveEdge, []; edge);

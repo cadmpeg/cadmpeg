@@ -108,7 +108,7 @@ pub(super) enum RevolveExtent {
 
 pub(super) fn is_full_turn(angle_rad: f64) -> bool {
     const FULL_TURN_TOLERANCE_RAD: f64 = 1e-12;
-    (angle_rad.abs() - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE_RAD
+    cadmpeg_ir::scalar::is_full_turn(angle_rad, FULL_TURN_TOLERANCE_RAD)
 }
 
 pub(super) fn revolve_extent(feature: &Value) -> Reading<RevolveExtent> {

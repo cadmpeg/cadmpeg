@@ -145,7 +145,7 @@ pub(crate) fn reconcile(
         losses.push(CreoLossCode::SectionOwnerInferred.note(format!(
             "assumption: section at {} uses datum {plane} of feature {owner}; its enclosing feat_id names {stated}{consequence}",
             definition.offset
-        )));
+        )).with_entity(crate::identity::text(&crate::identity::MODEL_FEATURE, owner)));
     }
     definitions
 }
