@@ -2305,6 +2305,10 @@ fn ordered_sampled_chart_face_loops<'a>(
         let Some(polygon) = polygon else {
             return Ok(None);
         };
+        // The polygon traces the curves, so a crossing is in the file.
+        if regions::crosses_itself(&polygon) {
+            return Ok(None);
+        }
         polygons.push(polygon);
     }
     place_on_containing_turn(&mut polygons, surface_periods(boundary.surface));

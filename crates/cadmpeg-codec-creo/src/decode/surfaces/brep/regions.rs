@@ -8,6 +8,9 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::rings::{
+    loop_crosses_itself, loop_lies_inside, loops_cross, polygon_sides,
+};
 use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
 use cadmpeg_ir::numeric::planar::{
     circle_intersections, circle_touch, line_circle_contacts, LineCircleContacts,
@@ -219,6 +222,41 @@ pub(super) fn simple_polygon(polygon: &[[f64; 2]]) -> bool {
         .map(|&point| Point2::from(point))
         .collect::<Vec<_>>();
     cadmpeg_ir::numeric::planar::polygon_is_simple(&corners, EPS_REGION * scale)
+}
+
+/// Whether two sides of the polygon pass through each other.
+pub(super) fn crosses_itself(polygon: &[[f64; 2]]) -> bool {
+    let scale = polygon
+        .iter()
+        .flatten()
+        .map(|value| value.abs())
+        .fold(1.0, f64::max);
+    loop_crosses_itself(&sides(polygon), EPS_REGION * scale)
+}
+
+fn sides(polygon: &[[f64; 2]]) -> Vec<PlanarSegment> {
+    polygon_sides(
+        &polygon
+            .iter()
+            .map(|&point| Point2::from(point))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// Whether each corner and side middle of `polygon` lies on `other`.
+fn runs_along(polygon: &[[f64; 2]], other: &[PlanarSegment], tolerance: f64) -> bool {
+    polygon
+        .iter()
+        .zip(polygon.iter().cycle().skip(1))
+        .flat_map(|(start, end)| {
+            let middle = [0.5 * (start[0] + end[0]), 0.5 * (start[1] + end[1])];
+            [*start, middle]
+        })
+        .all(|point| {
+            other
+                .iter()
+                .any(|side| side.distance(point.into()) <= tolerance)
+        })
 }
 
 fn outer_region(
@@ -500,91 +538,6 @@ enum PointSide {
     Boundary,
 }
 
-fn polygon_point_side(polygon: &[[f64; 2]], point: [f64; 2]) -> PointSide {
-    let scale = polygon
-        .iter()
-        .chain(std::iter::once(&point))
-        .flatten()
-        .map(|value| value.abs())
-        .fold(1.0_f64, f64::max);
-    let tolerance = EPS_REGION * scale;
-    for (start, end) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
-        let dx = end[0] - start[0];
-        let dy = end[1] - start[1];
-        let length = dx.hypot(dy);
-        if !length.is_finite() || length <= 0.0 {
-            continue;
-        }
-        let cross = ((point[0] - start[0]) * dy - (point[1] - start[1]) * dx).abs();
-        let along = (point[0] - start[0]) * dx + (point[1] - start[1]) * dy;
-        if cross <= tolerance * length
-            && along >= -tolerance * length
-            && along <= length * length + tolerance * length
-        {
-            return PointSide::Boundary;
-        }
-    }
-    if polygon_strictly_contains(polygon, point) {
-        PointSide::Inside
-    } else {
-        PointSide::Outside
-    }
-}
-
-fn shares_exact_edge(first: [f64; 2], second: [f64; 2], other: &[[f64; 2]]) -> bool {
-    other
-        .iter()
-        .zip(other.iter().cycle().skip(1))
-        .any(|(start, end)| {
-            (parameter_points_agree(first, *start) && parameter_points_agree(second, *end))
-                || (parameter_points_agree(first, *end) && parameter_points_agree(second, *start))
-        })
-}
-
-fn unshared_points_and_midpoints(polygon: &[[f64; 2]], other: &[[f64; 2]]) -> Vec<[f64; 2]> {
-    let mut points = Vec::new();
-    for (point, &next) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
-        if !other
-            .iter()
-            .any(|other| parameter_points_agree(*point, *other))
-        {
-            points.push(*point);
-        }
-        if !shares_exact_edge(*point, next, other) {
-            points.push([0.5 * (point[0] + next[0]), 0.5 * (point[1] + next[1])]);
-        }
-    }
-    points
-}
-
-fn uniform_side(points: &[[f64; 2]], polygon: &[[f64; 2]]) -> Option<PointSide> {
-    crate::uniqueness::all_equal(
-        points
-            .iter()
-            .map(|point| polygon_point_side(polygon, *point)),
-    )
-    .filter(|side| *side != PointSide::Boundary)
-}
-
-enum TouchingRelation {
-    Disjoint,
-    FirstContainsSecond,
-    SecondContainsFirst,
-}
-
-fn touching_relation(first: &[[f64; 2]], second: &[[f64; 2]]) -> Option<TouchingRelation> {
-    let first_points = unshared_points_and_midpoints(first, second);
-    let second_points = unshared_points_and_midpoints(second, first);
-    let first_side = uniform_side(&first_points, second)?;
-    let second_side = uniform_side(&second_points, first)?;
-    match (first_side, second_side) {
-        (PointSide::Inside, PointSide::Outside) => Some(TouchingRelation::SecondContainsFirst),
-        (PointSide::Outside, PointSide::Inside) => Some(TouchingRelation::FirstContainsSecond),
-        (PointSide::Outside, PointSide::Outside) => Some(TouchingRelation::Disjoint),
-        _ => None,
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PolygonGroupMode {
     /// A nested loop with the winding of the outer loop starts a region.
@@ -658,37 +611,6 @@ pub(super) fn group_polygons(
                     continue;
                 }
             }
-            let shared_vertex = first.iter().any(|point| {
-                second
-                    .iter()
-                    .any(|candidate| parameter_points_agree(*point, *candidate))
-            });
-            if shared_vertex {
-                match touching_relation(first, second)? {
-                    TouchingRelation::Disjoint => {}
-                    TouchingRelation::FirstContainsSecond => {
-                        has_containment = true;
-                        contains[index][other] = true;
-                    }
-                    TouchingRelation::SecondContainsFirst => {
-                        has_containment = true;
-                        contains[other][index] = true;
-                    }
-                }
-            } else {
-                let first_contains = polygon_strictly_contains_polygon(first, second);
-                let second_contains = polygon_strictly_contains_polygon(second, first);
-                if first_contains || second_contains {
-                    has_containment = true;
-                    if first_contains {
-                        contains[index][other] = true;
-                    }
-                    if second_contains {
-                        contains[other][index] = true;
-                    }
-                    continue;
-                }
-            }
             let scale = first
                 .iter()
                 .chain(second)
@@ -696,21 +618,20 @@ pub(super) fn group_polygons(
                 .map(|value| value.abs())
                 .fold(1.0_f64, f64::max);
             let tolerance = EPS_REGION * scale;
-            for (&a, &b) in first.iter().zip(first.iter().cycle().skip(1)) {
-                for (&c, &d) in second.iter().zip(second.iter().cycle().skip(1)) {
-                    let shared_endpoint = [a, b].iter().any(|first| {
-                        parameter_points_agree(*first, c) || parameter_points_agree(*first, d)
-                    }) || [c, d].iter().any(|second| {
-                        parameter_points_agree(*second, a) || parameter_points_agree(*second, b)
-                    });
-                    if shared_endpoint {
-                        continue;
-                    }
-                    let [a, b, c, d] = [a, b, c, d].map(|point| Point2::new(point[0], point[1]));
-                    if cadmpeg_ir::numeric::planar::segments_intersect(a, b, c, d, tolerance) {
-                        return None;
-                    }
-                }
+            let (first_sides, second_sides) = (sides(first), sides(second));
+            if loops_cross(&first_sides, &second_sides, tolerance)
+                || (runs_along(first, &second_sides, tolerance)
+                    && runs_along(second, &first_sides, tolerance))
+            {
+                return None;
+            }
+            if loop_lies_inside(&second_sides, &first_sides, tolerance) {
+                has_containment = true;
+                contains[index][other] = true;
+            }
+            if loop_lies_inside(&first_sides, &second_sides, tolerance) {
+                has_containment = true;
+                contains[other][index] = true;
             }
         }
     }

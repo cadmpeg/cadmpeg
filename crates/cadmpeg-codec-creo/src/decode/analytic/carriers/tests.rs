@@ -405,32 +405,6 @@ fn the_loop_around_all_others_comes_first() {
 }
 
 #[test]
-fn a_face_with_a_self_crossing_loop_is_not_ordered() {
-    let loops: Vec<_> = (0..2)
-        .map(|loop_index| {
-            crate::test_support::closed_loop(
-                std::num::NonZeroU32::new(5),
-                (0..4)
-                    .map(|index| crate::topology::HalfEdgeId {
-                        curve_id: 10 * loop_index + index,
-                        side: crate::topology::Side::Zero,
-                    })
-                    .collect(),
-            )
-        })
-        .collect();
-    let ordered = |polygons: &[Vec<[f64; 2]>]| {
-        super::ordered_parameter_face_loops(loops.iter().collect(), polygons).is_some()
-    };
-    let bow = vec![[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 8.0]];
-    let square = vec![[7.0, 4.0], [9.0, 4.0], [9.0, 6.0], [7.0, 6.0]];
-    assert!(!ordered(&[bow, square.clone()]));
-    let outer = vec![[0.0, 0.0], [12.0, 0.0], [12.0, 12.0], [0.0, 12.0]];
-    let crossed_hole = vec![[2.0, 2.0], [6.0, 6.0], [6.0, 2.0], [2.0, 5.0]];
-    assert!(!ordered(&[outer, crossed_hole]));
-}
-
-#[test]
 fn topology_bound_cylinder_winding_marks_a_positive_loop_reversed() {
     let face = 7u32;
     let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
@@ -842,80 +816,41 @@ fn uv_agrees_does_not_scale_angle_tolerance_by_axial_height() {
 }
 
 #[test]
-fn a_polygon_inside_another_one_is_found_from_the_near_edges() {
-    // The answer with every pair of edges.
-    let from_all_edges = |outer: &[[f64; 2]], inner: &[[f64; 2]]| {
-        let edge =
-            |points: &[[f64; 2]], index: usize| [points[index], points[(index + 1) % points.len()]];
-        inner
-            .first()
-            .is_none_or(|corner| super::encloses(outer.iter().copied(), *corner))
-            && inner
-                .iter()
-                .all(|point| super::polygon_strictly_contains(outer, *point))
-            && (0..inner.len()).all(|index| {
-                (0..outer.len())
-                    .all(|other| !super::segments_intersect(edge(inner, index), edge(outer, other)))
-            })
-    };
+fn a_polygon_is_inside_another_one_where_it_neither_leaves_nor_touches_it() {
     let square =
         |left: f64, right: f64| vec![[left, left], [right, left], [right, right], [left, right]];
     let outer = square(0.0, 10.0);
-    // The boxes are 10 and 3 long on both axes.
-    let margin = 2.0 * super::EPS_AGREE * (10.0 + 3.0 + 10.0 + 3.0);
-    for (left, near, inside) in [
-        (3.0, 0, true),
-        (1.01 * margin, 0, true),
-        (0.99 * margin, 2, true),
-        (0.0, 2, false),
-        (-0.99 * margin, 2, false),
-        (-1.0, 2, false),
-        (-3.0 - 0.99 * margin, 2, false),
-        (-3.0 - 1.01 * margin, 0, false),
+    let contact = super::EPS_AGREE * 10.0;
+    for (left, inside) in [
+        (3.0, true),
+        (2.0 * contact, true),
+        (0.0, false),
+        (-2.0 * contact, false),
+        (-1.0, false),
+        (-4.0, false),
     ] {
         let inner: Vec<_> = square(0.0, 3.0)
             .iter()
             .map(|point| point.map(|value| value + left))
             .collect();
         assert_eq!(
-            super::outer_edges_near(&outer, &inner).len(),
-            near,
-            "{left}"
-        );
-        assert_eq!(
             super::polygon_strictly_contains_polygon(&outer, &inner),
             inside,
             "{left}"
         );
-        assert_eq!(from_all_edges(&outer, &inner), inside, "{left}");
     }
 
-    // Every edge is near when a coordinate is not finite.
-    let with = |mut points: Vec<[f64; 2]>, value: f64| {
-        points[2][0] = value;
-        points
-    };
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        for (outer, inner) in [
-            (outer.clone(), with(square(2.0, 3.0), value)),
-            (with(outer.clone(), value), square(2.0, 3.0)),
-        ] {
-            assert_eq!(super::outer_edges_near(&outer, &inner).len(), outer.len());
-            assert_eq!(
-                super::polygon_strictly_contains_polygon(&outer, &inner),
-                from_all_edges(&outer, &inner),
-                "{value}"
-            );
-        }
-    }
-    for (outer, inner) in [
-        (outer.clone(), Vec::new()),
-        (Vec::new(), square(2.0, 3.0)),
-        (Vec::new(), Vec::new()),
-    ] {
-        assert_eq!(
-            super::polygon_strictly_contains_polygon(&outer, &inner),
-            from_all_edges(&outer, &inner)
+        let mut spoiled = square(2.0, 3.0);
+        spoiled[2][0] = value;
+        assert!(
+            !super::polygon_strictly_contains_polygon(&outer, &spoiled),
+            "{value}"
         );
     }
+    assert!(super::polygon_strictly_contains_polygon(&outer, &[]));
+    assert!(!super::polygon_strictly_contains_polygon(
+        &[],
+        &square(2.0, 3.0)
+    ));
 }

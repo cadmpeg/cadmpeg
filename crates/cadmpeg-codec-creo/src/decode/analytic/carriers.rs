@@ -1125,114 +1125,35 @@ fn projected_loop_polygon(
     valid_parameter_polygon(&polygon).then_some(polygon)
 }
 
-pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: [f64; 2]) -> bool {
-    use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses};
-    use cadmpeg_ir::scalar::FinitePoint2;
-    if polygon.len() < 3 {
-        return false;
-    }
-    let point = Point2::new(point[0], point[1]);
-    let finite_point = FinitePoint2::new(point);
-    let mut inside = false;
-    for (&first, &second) in polygon
-        .iter()
-        .zip(polygon.iter().skip(1).chain(polygon.first()))
-    {
-        let first = Point2::new(first[0], first[1]);
-        let second = Point2::new(second[0], second[1]);
-        let length = (second.u - first.u).hypot(second.v - first.v);
-        let on_edge = match [
-            finite_point,
-            FinitePoint2::new(first),
-            FinitePoint2::new(second),
-        ] {
-            [Some(point), Some(first), Some(second)] => {
-                point_segment_distance(point, first, second) <= EPS_AGREE * length
-            }
-            _ => false,
-        };
-        if on_edge {
-            return false;
-        }
-        inside ^= ray_crosses(point, first, second);
-    }
-    inside
+/// The distance within which points of these polygons meet.
+fn contact(polygons: [&[[f64; 2]]; 2]) -> f64 {
+    let [lower, upper] = cadmpeg_ir::numeric::planar::bounds(&polygons.concat());
+    EPS_AGREE * (upper[0] - lower[0]).max(upper[1] - lower[1])
 }
 
-fn segments_intersect(first: [[f64; 2]; 2], second: [[f64; 2]; 2]) -> bool {
-    use cadmpeg_ir::math::Point2;
-    let points = [first[0], first[1], second[0], second[1]];
-    let mut scale = 0.0_f64;
-    let mut rest = points.as_slice();
-    while let Some((first, tail)) = rest.split_first() {
-        for second in tail {
-            scale = scale.max((first[0] - second[0]).hypot(first[1] - second[1]));
-        }
-        rest = tail;
-    }
-    let [a, b, c, d] = points.map(|point| Point2::new(point[0], point[1]));
-    cadmpeg_ir::numeric::planar::segments_intersect(a, b, c, d, EPS_AGREE * scale)
+fn corners(polygon: &[[f64; 2]]) -> Vec<cadmpeg_ir::math::Point2> {
+    polygon.iter().copied().map(Into::into).collect()
+}
+
+pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: [f64; 2]) -> bool {
+    cadmpeg_ir::numeric::planar::strictly_inside_polygon(
+        point.into(),
+        &corners(polygon),
+        contact([polygon, &[point]]),
+    )
 }
 
 pub(in crate::decode) fn polygon_strictly_contains_polygon(
     outer: &[[f64; 2]],
     inner: &[[f64; 2]],
 ) -> bool {
-    let near = outer_edges_near(outer, inner);
-    inner
-        .first()
-        .is_none_or(|corner| encloses(outer.iter().copied(), *corner))
-        && inner
-            .iter()
-            .copied()
-            // No outer edge near the inner polygon leaves all its points on one side.
-            .take(if near.is_empty() { 1 } else { usize::MAX })
-            .all(|point| polygon_strictly_contains(outer, point))
-        && inner
-            .iter()
-            .copied()
-            .zip(inner.iter().copied().skip(1).chain(inner.first().copied()))
-            .all(|(inner_start, inner_end)| {
-                let inner_edge = [inner_start, inner_end];
-                near.iter()
-                    .all(|outer_edge| !segments_intersect(inner_edge, *outer_edge))
-            })
-}
-
-/// The edges of `outer` whose box comes within the contact tolerances of the
-/// box of `inner`. Every edge is near when a coordinate is not finite.
-fn outer_edges_near(outer: &[[f64; 2]], inner: &[[f64; 2]]) -> Vec<[[f64; 2]; 2]> {
-    let span = |points: &[[f64; 2]], axis: usize| {
-        points.iter().map(|point| point[axis]).fold(
-            [f64::INFINITY, f64::NEG_INFINITY],
-            |[lower, upper], value| [lower.min(value), upper.max(value)],
-        )
-    };
-    let finite = outer
-        .iter()
-        .chain(inner)
-        .flatten()
-        .all(|value| value.is_finite());
-    let bounds = [span(inner, 0), span(inner, 1)];
-    let reach: f64 = (0..2)
-        .flat_map(|axis| [span(outer, axis), bounds[axis]])
-        .map(|[lower, upper]| upper - lower)
-        .sum();
-    let margin = 2.0 * EPS_AGREE * reach;
-    outer
-        .iter()
-        .copied()
-        .zip(outer.iter().copied().skip(1).chain(outer.first().copied()))
-        .map(|(start, end)| [start, end])
-        .filter(|edge| {
-            !finite
-                || (0..2).all(|axis| {
-                    let [lower, upper] = span(edge, axis);
-                    lower <= bounds[axis][1] + margin && upper >= bounds[axis][0] - margin
-                })
-        })
-        .collect()
+    let contact = contact([outer, inner]);
+    let outer = corners(outer);
+    let inner = corners(inner);
+    // Boundaries that do not meet leave every inner point on one side.
+    inner.first().is_none_or(|&corner| {
+        cadmpeg_ir::numeric::planar::strictly_inside_polygon(corner, &outer, contact)
+    }) && !cadmpeg_ir::numeric::planar::polygon_boundaries_intersect(&outer, &inner, contact, false)
 }
 
 pub(in crate::decode) fn valid_parameter_polygon(polygon: &[[f64; 2]]) -> bool {
@@ -1319,21 +1240,6 @@ pub(in crate::decode) fn place_on_containing_turn(
     }
 }
 
-/// Whether a loop polygon is simple within the contact tolerance of its size.
-fn simple_loop(polygon: &[[f64; 2]]) -> bool {
-    use cadmpeg_ir::math::Point2;
-    let scale = polygon
-        .iter()
-        .flatten()
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    let corners = polygon
-        .iter()
-        .map(|&point| Point2::from(point))
-        .collect::<Vec<_>>();
-    cadmpeg_ir::numeric::planar::polygon_is_simple(&corners, EPS_AGREE * scale)
-}
-
 fn ordered_contained_face_loops<'a>(
     mut loops: Vec<&'a crate::topology::Loop>,
     polygons: &[Vec<[f64; 2]>],
@@ -1342,7 +1248,7 @@ fn ordered_contained_face_loops<'a>(
         return None;
     }
     for polygon in polygons {
-        if !valid_parameter_polygon(polygon) || !simple_loop(polygon) {
+        if !valid_parameter_polygon(polygon) {
             return None;
         }
     }

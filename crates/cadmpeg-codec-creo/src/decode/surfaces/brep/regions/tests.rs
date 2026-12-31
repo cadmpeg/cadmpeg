@@ -14,8 +14,8 @@ use crate::topology::HalfEdgeId;
 
 use super::super::NativeCurveEvidence;
 use super::{
-    arcs_cross, group_polygons, outer_region, partition, segment_arc_crosses, simple_polygon,
-    CircularArc, PolygonExtent, PolygonGroupMode, EPS_REGION,
+    arcs_cross, crosses_itself, group_polygons, outer_region, partition, segment_arc_crosses,
+    simple_polygon, CircularArc, PolygonExtent, PolygonGroupMode, EPS_REGION,
 };
 
 #[test]
@@ -278,6 +278,8 @@ fn disjoint_regions_require_simple_boundaries() {
     assert!(!simple_polygon(&crossed));
     assert!(!simple_polygon(&touching));
     assert!(!simple_polygon(&reversed_edge));
+    assert!(crosses_itself(&crossed));
+    assert!(!crosses_itself(&touching));
 }
 
 #[test]
