@@ -62,15 +62,25 @@ pub(super) fn paths<'a>(
         .collect()
 }
 
-/// The hand of the helical paths that fit `construction`. Where paths turn
-/// about an axis of `faces`, those alone are the thread's.
+/// What the helical faces say about the hand of one thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HelixHand {
+    Read(Hand),
+    /// No fitting path turns about the axis of a face of the thread; the
+    /// fitting paths elsewhere turn this way.
+    Elsewhere(Hand),
+    Unread,
+}
+
+/// The hand of the helical paths that fit `construction`. Where the axis of a
+/// face resolved, the paths about an axis of `faces` alone are the thread's.
 pub(super) fn hand(
     paths: &[HelicalPath],
     faces: &[(FinitePoint3, UnitVector3)],
     construction: &DesignThreadConstruction,
-) -> Option<Hand> {
+) -> HelixHand {
     if !construction.modeled {
-        return None;
+        return HelixHand::Unread;
     }
     let pitch = construction.pitch.get() * MILLIMETRES_PER_CENTIMETRE;
     let minor = construction.diameters.minor() * MILLIMETRES_PER_CENTIMETRE / 2.0;
@@ -92,10 +102,14 @@ pub(super) fn hand(
             })
         })
     };
-    if matching.iter().any(on_face) {
-        unanimous(matching.into_iter().filter(on_face).map(|path| path.hand))
+    if faces.is_empty() || matching.iter().any(on_face) {
+        let own = matching
+            .into_iter()
+            .filter(|path| faces.is_empty() || on_face(path));
+        unanimous(own.map(|path| path.hand)).map_or(HelixHand::Unread, HelixHand::Read)
     } else {
         unanimous(matching.into_iter().map(|path| path.hand))
+            .map_or(HelixHand::Unread, HelixHand::Elsewhere)
     }
 }
 

@@ -22,7 +22,7 @@ use super::{si_prefix, unique_scale};
 const UNRESOLVED_MESSAGE: &str =
     "the document length unit did not resolve; coordinates are unscaled and reported as millimetres";
 const PARTLY_UNRESOLVED_MESSAGE: &str =
-    "a representation context has a length unit that did not resolve; each valid context scales its own scoped geometry and only unscoped or unresolved coordinates remain unscaled as millimetres";
+    "a representation context has a length unit that did not resolve; each context with one resolved factor scales its own scoped geometry and only other coordinates remain unscaled as millimetres";
 const CONFLICTING_CONTEXTS_MESSAGE: &str =
     "representation contexts declare conflicting length units; each valid context scales its own scoped geometry and only unscoped or ambiguous coordinates remain unscaled as millimetres";
 const ASSUMED_MESSAGE: &str =
@@ -139,6 +139,8 @@ pub(super) fn resolve_document_length_unit(
     let mut context_scales = Vec::new();
     let mut first_unresolved: Option<(u64, String, &'static str)> = None;
     let mut first_conflicting_context: Option<u64> = None;
+    // A context scales its geometry also when one of its units does not resolve.
+    let mut a_context_scales = false;
 
     for (&context_id, record) in exchange.records() {
         if presentation_only.contains(&context_id) {
@@ -167,6 +169,7 @@ pub(super) fn resolve_document_length_unit(
             }
             decls.push(decl);
         }
+        a_context_scales |= unique_scale(&scales).is_some();
         let (status, factor_to_mm) = if has_unresolved {
             (StepLengthUnitStatus::Unresolved, None)
         } else if let Some(scale) = unique_scale(&scales) {
@@ -193,10 +196,10 @@ pub(super) fn resolve_document_length_unit(
 
     if !contexts.is_empty() {
         if let Some((unit_id, reason, tag)) = first_unresolved {
-            let message = if context_scales.is_empty() {
-                UNRESOLVED_MESSAGE
-            } else {
+            let message = if a_context_scales {
                 PARTLY_UNRESOLVED_MESSAGE
+            } else {
+                UNRESOLVED_MESSAGE
             };
             let note = with_record_provenance(
                 StepLossCode::DocumentLengthUnitUnresolved.note(message),

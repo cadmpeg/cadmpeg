@@ -134,7 +134,7 @@ fn an_overfull_loop_table_reports_the_rows_that_it_holds() {
 /// row are not a counted row.
 #[test]
 fn an_overfull_loop_table_without_a_further_row_states_no_row_count() {
-    let rows = [row(1, &[0xe2, 0x10]).as_slice(), &[8, 2, 3, 4, 5, 6, 7]].concat();
+    let rows = [row(1, &[0x10]).as_slice(), &[8, 2, 3, 4, 5, 6, 7]].concat();
     let data = build_prt("c", &[("VisibGeom", loop_array_frame(1, &rows))]);
     let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let loss = result

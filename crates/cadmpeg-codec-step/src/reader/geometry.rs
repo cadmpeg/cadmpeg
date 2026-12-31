@@ -641,7 +641,8 @@ pub(super) fn decode(
     if let Some(loss) = length_unit_loss {
         losses.push(loss);
     }
-    let angle_scale = match plane_angle_scale(exchange, ctx)? {
+    let stated_angle_scale = plane_angle_scale(exchange, ctx)?;
+    let angle_scale = match stated_angle_scale {
         AngleUnitScale::Resolved(scale) => scale,
         AngleUnitScale::Absent => {
             if !exchange.records().is_empty() {
@@ -651,17 +652,18 @@ pub(super) fn decode(
             }
             PositiveReal::ONE
         }
-        AngleUnitScale::Unresolved => {
-            if !exchange.records().is_empty() {
-                losses.push(StepLossCode::DocumentAngleUnitUnresolved.note(
-                    "the document plane-angle unit did not resolve; angles are unscaled and reported as radians",
-                ));
-            }
-            PositiveReal::ONE
-        }
+        AngleUnitScale::Unresolved => PositiveReal::ONE,
     };
     degree_factor_corrections(exchange, &mut losses, ctx)?;
     let unit_scales = resolve_unit_scales(exchange, scale, angle_scale, &mut losses, ctx)?;
+    if matches!(stated_angle_scale, AngleUnitScale::Unresolved) && !exchange.records().is_empty() {
+        let message = if unit_scales.angle.is_empty() {
+            "the document plane-angle unit did not resolve; angles are unscaled and reported as radians"
+        } else {
+            "representation contexts state no one plane-angle unit; each context with one resolved factor scales its own scoped angles and only other angles are reported unscaled as radians"
+        };
+        losses.push(StepLossCode::DocumentAngleUnitUnresolved.note(message));
+    }
     let angle_scale = angle_scale.get();
     let source_curve_parameter_scales = CurveParameterScales::resolve(exchange, &unit_scales);
     let mut typed = Claims::default();

@@ -28,6 +28,8 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 mod helix_hand;
 
+use helix_hand::HelixHand;
+
 /// Whether the state after `thread` follows the state after `hole` on the same
 /// result bodies. A result without a current body has the ids of its slots,
 /// where the history of neither scope is inferred.
@@ -139,7 +141,7 @@ fn detail(
         .as_ref()
         .and_then(|extended| extended.right_handed)
         .map(|right| if right { Hand::Right } else { Hand::Left });
-    let hand = stated.or_else(|| {
+    let helices = stated.is_none().then(|| {
         helix_hand::hand(
             &helix_hand::paths(source.read.procedural_surfaces(scope)),
             &source
@@ -147,6 +149,10 @@ fn detail(
                 .face_axes(scope, &stored.face_group_record_indices),
             stored,
         )
+    });
+    let hand = stated.or(match helices {
+        Some(HelixHand::Read(hand)) => Some(hand),
+        _ => None,
     });
     let mut unread = Vec::new();
     if stored.external().is_none() {
@@ -169,11 +175,20 @@ fn detail(
     if unread.is_empty() {
         return hand;
     }
-    let text = format!(
+    let mut text = format!(
         "its thread {} does not state {}; the thread specification leaves it unread",
         scope.id,
         unread.join(" or "),
     );
+    if let Some(HelixHand::Elsewhere(other)) = helices {
+        let turns = match other {
+            Hand::Right => "right",
+            Hand::Left => "left",
+        };
+        text.push_str(&format!(
+            "; no helical face turns about the axis of its faces, and the fitting ones elsewhere are {turns}-handed"
+        ));
+    }
     source.assume(F3dLossCode::ThreadDetailNative, text);
     hand
 }

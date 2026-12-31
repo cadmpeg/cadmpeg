@@ -81,9 +81,14 @@ pub(crate) fn decode_part<'a>(
         });
     }
     let stream = cadmpeg_ir::stream_name!("alibre:").with_suffix(SAB_STREAM);
-    let (brep, withheld) = match &kernel {
-        Some(kernel) => {
-            let (mut brep, removed, unread_tail) = decode_kernel_stream(ctx, bytes, kernel)?;
+    let framed = match &kernel {
+        Some(kernel) => ctx.run_part(|| decode_kernel_stream(ctx, bytes, kernel))?,
+        None => Err(CodecError::malformed(
+            "the SAB_DATA header does not give the start of the record stream",
+        )),
+    };
+    let (brep, withheld) = match framed {
+        Ok((mut brep, removed, unread_tail)) => {
             let withheld = std::mem::take(&mut brep.withheld)
                 .iter()
                 .map(|record| {
@@ -99,13 +104,10 @@ pub(crate) fn decode_part<'a>(
             losses.extend(unread_tail.map(|text| AlibreLossCode::SourceRecordsUnread.note(text)));
             (brep, withheld)
         }
-        None => {
+        Err(error) => {
             let part =
                 Part::new(FORMAT, "kernel stream", sab, [ArenaClass::Model]).in_stream(stream);
-            let error = CodecError::malformed(
-                "the SAB_DATA header does not give the start of the record stream",
-            );
-            let given_up = ctx.give_up_part(part, Cause::Unreadable, error)?;
+            let given_up = ctx.give_up_part(part, Cause::Unreadable.of(&error), error)?;
             (AsmBrep::default(), vec![given_up])
         }
     };

@@ -26,12 +26,15 @@ fn matching_helices_that_agree_state_the_hand() {
         path(4.2, 2.0, Hand::Right),
         path(9.0, 1.5, Hand::Right),
     ];
-    assert_eq!(hand(&paths, &[], &construction), Some(Hand::Left));
+    assert_eq!(
+        hand(&paths, &[], &construction),
+        HelixHand::Read(Hand::Left)
+    );
 }
 
 #[test]
 fn matching_helices_that_disagree_state_no_hand() {
     let construction = modeled_internal();
     let paths = [path(4.2, 1.5, Hand::Left), path(5.4, 1.5, Hand::Right)];
-    assert_eq!(hand(&paths, &[], &construction), None);
+    assert_eq!(hand(&paths, &[], &construction), HelixHand::Unread);
 }

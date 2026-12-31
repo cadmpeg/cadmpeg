@@ -1860,13 +1860,13 @@ fn unwritten_records(
 fn written_timeline<'a>(target: &'a CadIr, root: &DesignScope) -> Option<&'a Container> {
     let mut timeline = None;
     for id in &root.roots {
-        match target
-            .design
-            .containers
-            .iter()
-            .find(|root| root.id() == id)?
-        {
-            container @ Container::Ordered { .. } if timeline.is_none() => {
+        let Some(container) = target.design.containers.iter().find(|root| root.id() == id) else {
+            continue;
+        };
+        match container {
+            Container::Ordered { .. }
+                if timeline.is_none_or(|found| std::ptr::eq(found, container)) =>
+            {
                 timeline = Some(container);
             }
             Container::Unordered {
