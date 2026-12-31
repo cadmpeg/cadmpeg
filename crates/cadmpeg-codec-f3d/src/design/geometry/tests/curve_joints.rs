@@ -351,7 +351,7 @@ fn a_face_far_from_the_origin_takes_its_side_from_the_curves_and_not_their_chord
             &local_profile_work(),
             ctx,
             PointGrid::new(TOLERANCE),
-            ArrangementMode::AllCurves,
+            (ArrangementMode::AllCurves, EllipticalArcs::Edges),
         )
     })
     .unwrap()
