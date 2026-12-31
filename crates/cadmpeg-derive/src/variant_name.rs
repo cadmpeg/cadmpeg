@@ -41,7 +41,7 @@ pub(crate) fn derive(input: TokenStream) -> Result<String, String> {
             Some(written) => written,
             None => renamed(&variant, rule.as_deref())?,
         };
-        arms.push_str(&format!("Self::{variant} => {written:?},"));
+        arms.extend(["Self::", &variant, " => ", &format!("{written:?}"), ","]);
     }
     Ok(format!(
         "#[automatically_derived]

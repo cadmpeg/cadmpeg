@@ -25,7 +25,6 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
 use roxmltree::Node;
 
 use super::{xml, Package, XmlIndex};
