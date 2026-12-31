@@ -10,9 +10,7 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, EllipseCurve, OrderedMajorRadius, PrincipalAxes,
-};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, PrincipalAxes};
 use cadmpeg_ir::geometry::{
     CompositeCurveSegment, CompositeCurveSegments, CompositeCurveTransition, Curve, CurveGeometry,
     SolvedCurveGeometry,

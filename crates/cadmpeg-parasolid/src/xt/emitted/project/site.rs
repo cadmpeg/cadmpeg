@@ -4631,9 +4631,7 @@ fn continued_columns(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     length: f64,
 ) -> Option<cadmpeg_ir::geometry::nurbs::NurbsSurface> {
-    use cadmpeg_ir::geometry::nurbs::{
-        NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
-    };
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::math::Point3;
 
     let degree = usize::try_from(surface.v_degree()).ok()?;

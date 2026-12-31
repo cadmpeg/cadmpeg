@@ -37,7 +37,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
-use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::Point3;

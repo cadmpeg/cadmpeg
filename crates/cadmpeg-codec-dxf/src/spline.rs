@@ -116,7 +116,6 @@ pub(crate) fn interpolate_fit_points(fit_points: &[[f64; 3]]) -> Option<NurbsCur
 
     // Natural clamped cubic B-spline interpolation with `n + 2` poles and
     // interior knots `params[1..n - 1]`. Every row is strictly tridiagonal.
-    let degree = 3_usize;
     let last_pt = n.checked_sub(1)?;
     let t0 = params[0];
     let t_end = params[last_pt];

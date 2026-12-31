@@ -1529,34 +1529,6 @@ fn normalize_angle(angle: f64) -> f64 {
     a
 }
 
-fn rounded_f64_to_i64(value: f64) -> Option<i64> {
-    let rounded = value.round();
-    if !rounded.is_finite() || rounded.abs() > 1.0e15 {
-        return None;
-    }
-    if rounded == 0.0 {
-        return Some(0);
-    }
-    let bits = rounded.to_bits();
-    let negative = (bits >> 63) != 0;
-    let exp_bits = i32::try_from((bits >> 52) & 0x7ff).ok()?;
-    let exp = exp_bits.checked_sub(1023)?;
-    if exp < 0 {
-        return Some(0);
-    }
-    if exp >= 52 {
-        return None;
-    }
-    let mantissa = (bits & 0x000f_ffff_ffff_ffff) | 0x0010_0000_0000_0000;
-    let shift = u32::try_from(52_i32.checked_sub(exp)?).ok()?;
-    let magnitude = i64::try_from(mantissa >> shift).ok()?;
-    if negative {
-        magnitude.checked_neg()
-    } else {
-        Some(magnitude)
-    }
-}
-
 fn ordered_vid_pair(a: &VertexId, b: &VertexId) -> (String, String) {
     let sa = a.as_str();
     let sb = b.as_str();

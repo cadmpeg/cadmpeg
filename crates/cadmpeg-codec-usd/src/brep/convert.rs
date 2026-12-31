@@ -1771,7 +1771,7 @@ fn on_edge(
         let fraction = (cadmpeg_core::convert::f64_from_index(index).unwrap_or(0.0)
             + ON_EDGE_OFFSET)
             / cadmpeg_core::convert::f64_from_index(spans).unwrap_or(1.0);
-        let Some(point) = along([low, high], fraction)
+        let Some(point) = along([*low, *high], fraction)
             .and_then(|t| evaluate(pcurve, t))
             .and_then(|uv| surface_point(surface, uv))
         else {
