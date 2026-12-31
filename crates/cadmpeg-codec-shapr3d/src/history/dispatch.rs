@@ -359,7 +359,7 @@ pub(crate) fn emit_native_step(
 ) -> StepOutcome {
     let kind = native_op_kind(&step.op_name);
     let mut native_options = NativeOptions::new();
-    collect_native_params(ctx.tree, &step.params, &mut native_options);
+    let partial = collect_native_params(ctx.tree, &step.params, &mut native_options);
     let mut source_settings = NativeOptions::new();
     if let Some(version) = step.version {
         insert_native_option(
@@ -379,14 +379,21 @@ pub(crate) fn emit_native_step(
         "Shapr3D history step `{}` (op `{}`) retained as native feature: {reason}",
         step.id, step.op_name
     ));
-    StepOutcome::new(FeatureOperation::Native {
+    let outcome = StepOutcome::new(FeatureOperation::Native {
         kind,
         marker: None,
         geometry: None,
         native_options,
         source_settings,
     })
-    .with_loss(loss)
+    .with_loss(loss);
+    if partial.is_empty() {
+        return outcome;
+    }
+    outcome.with_loss(step.note(
+        Shapr3dLossCode::HistoryOptionPartial,
+        format!("does not state parameter(s) {} in full", partial.join(", ")),
+    ))
 }
 
 /// Build `shapr3d:<op>` safely even when an operation name is blank or odd.
@@ -402,20 +409,29 @@ pub(crate) fn native_op_kind(op_name: &str) -> CodecName {
 }
 
 /// Retain decoded parameters of a step into `native_options` under
-/// `shapr3d:p0`, `shapr3d:p1`, ...
+/// `shapr3d:p0`, `shapr3d:p1`, ... Returns the parameters whose values the
+/// options leave out in part or in whole.
 pub(crate) fn collect_native_params(
     tree: &HistoryTree,
     params: &[i64],
     native_options: &mut NativeOptions,
-) {
+) -> Vec<String> {
+    let mut partial = Vec::new();
     for (idx, &param_id) in params.iter().enumerate() {
         let key = format!("p{idx}");
         let mut remaining = MAX_NATIVE_PARAM_VISITS;
         let mut seen = BTreeSet::new();
-        if let Some(value) = native_option_for_node(tree, param_id, 0, &mut remaining, &mut seen) {
+        let mut whole = true;
+        let value =
+            native_option_for_node(tree, param_id, 0, &mut remaining, &mut seen, &mut whole);
+        if let Some(value) = value {
             insert_native_option(native_options, &key, value);
         }
+        if !whole {
+            partial.push(key);
+        }
     }
+    partial
 }
 
 fn native_option_for_node(
@@ -424,8 +440,10 @@ fn native_option_for_node(
     depth: usize,
     remaining: &mut usize,
     seen: &mut BTreeSet<i64>,
+    whole: &mut bool,
 ) -> Option<NativeOption> {
     if depth > MAX_NATIVE_PARAM_DEPTH || *remaining == 0 || !seen.insert(node_id) {
+        *whole = false;
         return None;
     }
     *remaining = remaining.checked_sub(1)?;
@@ -440,9 +458,11 @@ fn native_option_for_node(
             let mut out = Vec::with_capacity(children.len());
             for &child in children {
                 if *remaining == 0 {
+                    *whole = false;
                     break;
                 }
-                if let Some(opt) = native_option_for_node(tree, child, next_depth, remaining, seen)
+                if let Some(opt) =
+                    native_option_for_node(tree, child, next_depth, remaining, seen, whole)
                 {
                     out.push(opt);
                 }
@@ -453,12 +473,13 @@ fn native_option_for_node(
             Some(NativeOption::text(format!("damaged:{reason}")))
         }
         Some(HistoryNode::ExprWrap { target_node, .. }) => {
-            native_option_for_node(tree, *target_node, next_depth, remaining, seen)
+            native_option_for_node(tree, *target_node, next_depth, remaining, seen, whole)
                 .or_else(|| Some(NativeOption::text(format!("expr_wrap:{target_node}"))))
         }
         Some(HistoryNode::Root { .. } | HistoryNode::Group { .. } | HistoryNode::VarDef { .. })
         | None => None,
     };
+    *whole &= value.is_some();
     seen.remove(&node_id);
     value
 }

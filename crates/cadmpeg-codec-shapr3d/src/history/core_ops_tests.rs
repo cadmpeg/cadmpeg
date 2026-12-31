@@ -28,10 +28,11 @@ use crate::sqlite::SqliteDb;
 use crate::test_support::{sqlite_db_with_tables, zip_archive, Field, TableData};
 use crate::Shapr3dCodec;
 
-use super::dispatch::collect_native_params;
+use super::dispatch::{collect_native_params, emit_native_step, HistoryContext, OutputCtx};
+use super::expr::VariableScope;
 use super::ids::step_feature_id;
 use super::refs::{PartitionTopology, ResolvedRef, TargetKind, TopologyResolver};
-use super::tree::{HistoryEncoding, HistoryNode, HistoryTree};
+use super::tree::{HistoryEncoding, HistoryNode, HistoryTree, StepNode};
 use super::value::TypedValue;
 
 const MISSING_TOL_BYTES: [u8; 8] = (-31_415_800_000_000.0_f64).to_be_bytes();
@@ -1077,6 +1078,56 @@ fn collect_native_params_decodes_list_children_instead_of_node_ids() {
         items[1],
         NativeOption::Text(Dimension::Literal(ref t)) if t.as_str() == "var:w"
     ));
+}
+
+#[test]
+fn a_native_step_reports_a_list_that_it_states_in_part() {
+    let elements = (2..=300).collect::<Vec<i64>>();
+    let mut nodes = elements
+        .iter()
+        .map(|&id| (id, HistoryNode::Literal(TypedValue::Int(id))))
+        .collect::<BTreeMap<_, _>>();
+    nodes.insert(1, HistoryNode::List { children: elements });
+    let tree = HistoryTree {
+        encoding: Some(HistoryEncoding::MessagePack),
+        root_id: None,
+        nodes,
+        steps: Vec::new(),
+        var_defs: Vec::new(),
+        suppressed_ids: BTreeSet::new(),
+        damaged_nodes: Vec::new(),
+        scan_capped: false,
+    };
+    let names = load_names(&[]);
+    let (parts, imported) = (BTreeMap::new(), BTreeMap::new());
+    let refs = TopologyResolver::from_history(&names, None, &parts, &imported, &BTreeSet::new());
+    let vars = VariableScope::default();
+    let bodies = BTreeMap::new();
+    let mut losses = Vec::new();
+    let context = HistoryContext::new(
+        &tree,
+        &names,
+        &refs,
+        crate::ids::root_definition_id(),
+        &vars,
+        &OutputCtx {
+            outputs: None,
+            bodies_by_instance: &bodies,
+        },
+        &mut losses,
+    );
+    let step = StepNode {
+        id: 7,
+        version: None,
+        secondary_version: None,
+        step_name: String::new(),
+        op_name: "Unread".to_owned(),
+        params: vec![1],
+        suppressed: false,
+    };
+    let outcome = emit_native_step(&context, &step, "operation has no typed history reader");
+    let partial = Shapr3dLossCode::HistoryOptionPartial.note("").code;
+    assert!(outcome.extra_losses.iter().any(|loss| loss.code == partial));
 }
 
 #[test]
