@@ -1,56 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::tests::{
-    history_id, naming_space, operand, other_component, own_component, place, source_scope,
-    AUTHORED, EXTRUDE_RECORD, GROUP, OWN, SOURCE_RECORD, STREAM, TARGET,
+    history, history_id, naming_space, operand, other_component, own_component, place,
+    source_scope, AUTHORED, EXTRUDE_RECORD, GROUP, OWN, SOURCE_RECORD, STREAM, TARGET,
 };
 use super::super::{Inputs, LimitFaces, Withdrawn};
 use super::bind;
 use crate::design::decode::operands::limit_places::LimitPlaces;
-use crate::design::decode::operands::lost_references::LostReferences;
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
+use crate::design::profile_select::face_profile_sets::disputed;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::history::deleted_named_face::search_exhausted;
 use crate::history::extrude_target::cached_profile::withdraw;
+use crate::history::extrude_target::tests::state;
+use crate::history::face_operand_history::bind_face_operand_history_candidates;
+use crate::history::face_recipe::boundary_search_exhausted;
+use crate::history::limit_face::bound_face_loss;
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::{extrusion, travel};
-use crate::test_support::history::{authored_timeline, bounded_face_member, operand_group_wire};
+use crate::test_support::history::{
+    authored_timeline, bounded_face_member, copied_body, drafted_histories, linked_state,
+    operand_group_wire,
+};
 use crate::test_support::lost_reference_records::lost_selection;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
+use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 
 /// The role of a profile group.
 const PROFILE: u64 = 0x41 << 32;
 
-/// The faces of the profile group of `operands`, and whether the losses about
-/// the group and its first member are gone.
-fn run(operands: &[DesignFaceOperand], order: [u32; 2]) -> (LimitFaces, bool) {
-    let native = PlanarProfileRef::Native(GROUP.into());
-    let (faces, settled, _, _) =
-        run_from(native, operands, order, false, &LostReferences::default());
-    (faces, settled)
-}
-
-/// As [`run`], for an Extrude that holds `profile`, with the profile and the
-/// operands that it leaves. With `second_group` the Extrude has a further profile
-/// group, which has no places. The faces of the selections in `lost` go first.
-fn run_from(
-    profile: PlanarProfileRef,
-    operands: &[DesignFaceOperand],
-    order: [u32; 2],
-    second_group: bool,
-    lost: &LostReferences,
-) -> (LimitFaces, bool, ProfileRef, Vec<DesignFaceOperand>) {
-    let mut operands = operands.to_vec();
-    let extrude = source_scope(EXTRUDE_RECORD, 2);
-    let source = source_scope(SOURCE_RECORD, 3);
-    let scope_histories = crate::test_support::history::settled_histories([
-        (extrude.id.clone(), history_id("b")),
-        (source.id.clone(), history_id("a")),
-    ]);
-    let scopes = [extrude, source];
+fn profile_group(operands: &[DesignFaceOperand]) -> DesignConstructionOperandGroup {
     let members = operands
         .iter()
         .map(DesignFaceOperand::record_index)
@@ -59,7 +43,73 @@ fn run_from(
     wire["role"] = PROFILE.into();
     let mut group: DesignConstructionOperandGroup = json::from_value(wire).unwrap();
     group.record_index = 100;
-    let mut groups = vec![group];
+    group
+}
+
+/// The losses that the history of the Extrude leaves about `group` and
+/// `operand`.
+fn own_history_losses(group: &str, operand: &str) -> Vec<LossNote> {
+    vec![
+        disputed(group, "two selections that can be the profile differ"),
+        bound_face_loss(operand, 500, 501),
+        search_exhausted(operand, "comparing the faces that its names give"),
+        boundary_search_exhausted(operand),
+    ]
+}
+
+/// The faces of the profile group of `operands`, and whether the losses about
+/// the group and its first member are gone.
+fn run(operands: &[DesignFaceOperand], order: [u32; 2]) -> (LimitFaces, bool) {
+    let native = PlanarProfileRef::Native(GROUP.into());
+    let (faces, settled, _, _) = run_from(native, operands, order, false);
+    (faces, settled)
+}
+
+/// As [`run`], for an Extrude that holds `profile`, with the profile and the
+/// operands that it leaves. With `second_group` the Extrude has a further profile
+/// group, which has no places.
+fn run_from(
+    profile: PlanarProfileRef,
+    operands: &[DesignFaceOperand],
+    order: [u32; 2],
+    second_group: bool,
+) -> (LimitFaces, bool, ProfileRef, Vec<DesignFaceOperand>) {
+    let mut operands = operands.to_vec();
+    let member = operands[0].id.clone();
+    let others = own_history_losses(&format!("{GROUP}1"), &format!("{member}1"));
+    let mut losses = own_history_losses(GROUP, &member);
+    losses.extend(others.clone());
+    let all = losses.clone();
+    let histories = [other_component(), own_component(5.0)];
+    let (faces, profile) = run_in(
+        &histories,
+        (profile, second_group),
+        &mut operands,
+        order,
+        &mut losses,
+    );
+    let settled = losses == others;
+    assert!(settled || losses == all, "{losses:?}");
+    (faces, settled, profile, operands)
+}
+
+/// The faces and the profile of an Extrude between the states of `histories`,
+/// the other component and the own one.
+fn run_in(
+    histories: &[AsmHistory],
+    (profile, second_group): (PlanarProfileRef, bool),
+    operands: &mut [DesignFaceOperand],
+    order: [u32; 2],
+    losses: &mut Vec<LossNote>,
+) -> (LimitFaces, ProfileRef) {
+    let extrude = source_scope(EXTRUDE_RECORD, 2);
+    let source = source_scope(SOURCE_RECORD, 3);
+    let scope_histories = crate::test_support::history::settled_histories([
+        (extrude.id.clone(), history_id("b")),
+        (source.id.clone(), history_id("a")),
+    ]);
+    let scopes = [extrude, source];
+    let mut groups = vec![profile_group(operands)];
     if second_group {
         let mut other = groups[0].clone();
         other.id = format!("{GROUP}2");
@@ -75,25 +125,9 @@ fn run_from(
         ProfileRef::Planar(profile),
         travel(DesignExtrudeOperation::NewBody, TravelSides::One(end)),
     );
-    let code = F3dLossCode::FeatureExtrudeProfileGroupNative;
-    let member = operands[0].id.clone();
-    let note = |subject: &str| {
-        code.note(format!("{GROUP} and {member} are not read."))
-            .about(subject)
-    };
-    let others = [note(&format!("{GROUP}1")), note(&format!("{member}1"))];
-    let mut losses = vec![note(GROUP), note(&member)];
-    losses.extend(others.clone());
-    withdraw(
-        std::slice::from_mut(&mut extrusion),
-        &mut operands,
-        &groups,
-        lost,
-        &mut losses,
-    );
     let faces = bind(
         std::slice::from_mut(&mut extrusion),
-        &mut operands,
+        operands,
         &HashMap::from([(
             GROUP.to_owned(),
             LimitPlaces {
@@ -110,18 +144,92 @@ fn run_from(
             naming_spaces: &[naming_space(20, TARGET, "a"), naming_space(30, OWN, "b")],
             scopes: &scopes,
             timelines: &[authored_timeline(STREAM, &order.map(u64::from))],
-            histories: &[other_component(), own_component(5.0)],
+            histories,
             scope_histories: &scope_histories,
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
         },
-        &mut losses,
+        losses,
     )
     .unwrap();
-    let settled = losses == others;
-    assert!(settled || losses.len() == 4, "{losses:?}");
-    let profile = extrusion.profile.clone();
-    (faces, settled, profile, operands)
+    (faces, extrusion.profile)
+}
+
+/// The own history holds the named body and a copy of it with some of the
+/// names. The other component holds the named body alone.
+#[test]
+fn the_face_of_the_other_component_settles_the_loss_that_the_own_history_leaves() {
+    let (recipe, topology) = copied_body();
+    let mut operand = bounded_face_member(100, 110, 0);
+    operand.scope_reference_ordinal = 0;
+    operand.recipe_prefix_bytes = recipe.recipe_prefix_bytes;
+    operand.recipe_references = recipe.recipe_references;
+    operand.recipe_program = recipe.recipe_program;
+    operand.recipe_nodes = recipe.recipe_nodes;
+
+    let named = topology
+        .persistent_subentity_tags
+        .iter()
+        .filter(|tag| tag.entity_ref < 104)
+        .cloned()
+        .collect();
+    let source = other_component();
+    let mut planes = AsmHistoricalTopology::clone(&source.topology(&source.states()[0]).unwrap());
+    planes.persistent_subentity_tags = named;
+    let bound_to = |state_id, link| {
+        let mut state = linked_state(state_id, link);
+        state.1 = Some(topology.clone());
+        state
+    };
+    let histories = [
+        history(
+            "a",
+            vec![state(3, planes), state(2, AsmHistoricalTopology::default())],
+        ),
+        history("b", vec![bound_to(2, Some(1)), bound_to(1, None)]),
+    ];
+
+    let extrude = source_scope(EXTRUDE_RECORD, 2);
+    let mut operands = [operand];
+    let group = profile_group(&operands);
+    let mut losses = crate::test_support::with_decode_context(|ctx| {
+        bind_face_operand_history_candidates(
+            ctx,
+            &mut operands,
+            std::slice::from_ref(&extrude),
+            &[group],
+            &[],
+            &histories,
+            &drafted_histories([(extrude.id.clone(), history_id("b"))]),
+        )
+    })
+    .unwrap();
+    assert_eq!(operands[0].resolved_face_slots, [104]);
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert_eq!(
+        loss.code,
+        F3dLossCode::FeatureExtrudeFaceRecipeBoundFaceAssumed.kind()
+    );
+
+    let own = PlanarProfileRef::historical_faces(1, vec![104], vec![GROUP.into()]).unwrap();
+    let (faces, profile) = run_in(
+        &histories,
+        (own, false),
+        &mut operands,
+        AUTHORED,
+        &mut losses,
+    );
+    let [(_, face)] = faces.as_slice() else {
+        panic!("one profile face: {faces:?}");
+    };
+    assert_eq!((face.brep_source.as_str(), face.face.slot), ("a.smbh", 100));
+    assert_eq!(
+        profile,
+        ProfileRef::Planar(PlanarProfileRef::Native(GROUP.into()))
+    );
+    assert!(losses.is_empty(), "{losses:?}");
 }
 
 #[test]
@@ -151,13 +259,7 @@ fn a_face_of_the_other_component_replaces_one_of_the_history_of_the_extrude() {
         operand.resolved_face_slots = vec![500];
         operand.resolved_active_face = None;
         let own = PlanarProfileRef::historical_faces(1, vec![500], vec![GROUP.into()]).unwrap();
-        let (faces, settled, profile, operands) = run_from(
-            own.clone(),
-            &[operand],
-            order,
-            false,
-            &LostReferences::default(),
-        );
+        let (faces, settled, profile, operands) = run_from(own.clone(), &[operand], order, false);
         assert_eq!((faces.len(), settled), (usize::from(replaced), replaced));
         assert_eq!(operands[0].resolved_face_slots.is_empty(), replaced);
         let native = PlanarProfileRef::Native(GROUP.into());
@@ -169,35 +271,52 @@ fn a_face_of_the_other_component_replaces_one_of_the_history_of_the_extrude() {
 #[test]
 fn a_member_that_uses_cached_geometry_keeps_its_face_of_the_other_component() {
     for (order, named) in [(AUTHORED, 1), ([EXTRUDE_RECORD, SOURCE_RECORD], 0)] {
-        let mut operand = operand();
-        operand.resolved_face_slots = vec![500];
-        operand.resolved_active_face = None;
-        let stream = native_stream(&operand.id).unwrap();
+        let mut operands = [operand()];
+        operands[0].resolved_face_slots = vec![500];
+        operands[0].resolved_active_face = None;
+        let member = operands[0].id.clone();
         let lost = lost_selection(
-            stream,
-            operand.record_index(),
+            native_stream(&member).unwrap(),
+            operands[0].record_index(),
             "ENTITY_REFERENCE_LOST_USE_CACHE",
         );
         let own = PlanarProfileRef::historical_faces(1, vec![500], vec![GROUP.into()]).unwrap();
-        let (faces, settled, profile, operands) = run_from(own, &[operand], order, false, &lost);
+        let native = PlanarProfileRef::Native(GROUP.into());
+        let scope = source_scope(EXTRUDE_RECORD, 2);
+        let end = TravelEnd::Distance {
+            length: 5.0,
+            drafted: false,
+        };
+        let mut extrusion = extrusion(
+            &scope,
+            ProfileRef::Planar(own),
+            travel(DesignExtrudeOperation::NewBody, TravelSides::One(end)),
+        );
+        let mut losses = own_history_losses(GROUP, &member);
+        withdraw(
+            std::slice::from_mut(&mut extrusion),
+            &mut operands,
+            &[profile_group(&[operand()])],
+            &lost,
+            &mut losses,
+        );
+        assert_eq!(extrusion.profile, ProfileRef::Planar(native.clone()));
+        assert!(losses.is_empty() && operands[0].resolved_face_slots.is_empty());
+
+        let histories = [other_component(), own_component(5.0)];
+        let profile = (native.clone(), false);
+        let (faces, profile) = run_in(&histories, profile, &mut operands, order, &mut losses);
         let slots = faces.iter().map(|(_, face)| face.face.slot);
         assert_eq!(slots.collect::<Vec<_>>(), vec![100; named]);
-        assert!(settled && operands[0].resolved_face_slots.is_empty());
-        let native = PlanarProfileRef::Native(GROUP.into());
         assert_eq!(profile, ProfileRef::Planar(native));
+        assert!(losses.is_empty());
     }
 }
 
 #[test]
 fn a_profile_group_beside_another_one_stays_as_it_is() {
     let native = PlanarProfileRef::Native(GROUP.into());
-    let (faces, settled, _, operands) = run_from(
-        native,
-        &[operand()],
-        AUTHORED,
-        true,
-        &LostReferences::default(),
-    );
+    let (faces, settled, _, operands) = run_from(native, &[operand()], AUTHORED, true);
     assert!(faces.is_empty() && !settled, "{faces:?}");
     assert_eq!(operands, [operand()]);
 }

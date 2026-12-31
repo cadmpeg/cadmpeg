@@ -528,15 +528,23 @@ fn restricting_entries_select_children_with_an_order_assumption() {
 
     let occurrences = component_occurrences(&result);
     assert_eq!(occurrences.len(), 2);
-    for occurrence in occurrences {
+    for occurrence in &occurrences {
         let x = occurrence.transform.unwrap().affine_rows()[0][3];
         let expected = if x < 1.0 { "a.prt" } else { "b.prt" };
         assert_eq!(child_path(&result, occurrence), Some(expected));
     }
-    assert!(has_loss(
-        &result,
-        NxLossCode::AssemblyPlacementPrototypeOrderAssumed
-    ));
+    let assumed = NxLossCode::AssemblyPlacementPrototypeOrderAssumed.kind();
+    let named = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == assumed)
+        .map(|loss| loss.entity.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(named.len(), occurrences.len());
+    for occurrence in occurrences {
+        assert!(named.contains(&Some(occurrence.id.as_str())));
+    }
 }
 
 #[test]
