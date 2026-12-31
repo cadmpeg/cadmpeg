@@ -5,12 +5,12 @@
 
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{IncreasingParameterInterval, OrthonormalFrame3};
+use cadmpeg_ir::scalar::{FiniteReal, OrthonormalFrame3};
 
-use crate::checked::{is_unit_pair, ExactDeviation};
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
 use crate::native::properties::{value_after_name, Item, PropertyValue};
 use crate::native::CatiaCatalog;
+use crate::sketch::geometry::line_of;
 use crate::wire::tokens::{ordinal_entry, tag_entry};
 
 pub(super) fn chart(
@@ -39,14 +39,12 @@ pub(super) fn line(
     data_bloc_index: u32,
 ) -> Option<(Point2, Point2, [f64; 2])> {
     let values = selected_values::<7>(entity, catalog, data_bloc_index, [0xe4, 0x07])?;
-    is_unit_pair::<ExactDeviation>([values[2], values[3]]).then_some(())?;
+    let scalars = values
+        .iter()
+        .map(|value| FiniteReal::new(*value))
+        .collect::<Option<Vec<_>>>()?;
+    line_of(scalars.try_into().ok()?)?;
     let bounds = [values[4], values[5]];
-    let ascending = match values[6] {
-        1.0 => bounds,
-        -1.0 => [bounds[1], bounds[0]],
-        _ => return None,
-    };
-    IncreasingParameterInterval::new(ascending)?;
     Some((
         Point2::new(values[0], values[1]),
         Point2::new(values[2], values[3]),

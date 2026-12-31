@@ -415,6 +415,48 @@ fn an_unread_connector_proxy_keeps_the_proxies_before_it() {
 }
 
 #[test]
+fn an_unread_first_connector_proxy_is_counted() {
+    let mut point = [0xa1, 0x0b, 0, 0, 0].to_vec();
+    point.extend(1_i32.to_le_bytes());
+    for coord in [1.0_f64, 2.0, 3.0] {
+        point.extend(coord.to_le_bytes());
+    }
+    point.push(0xfe);
+
+    let mut run = Run::new(&[]);
+    run.identity(1);
+    for (entity_id, element) in [(7_u32, &[0x81, 0x77][..]), (8, &[0xfe])] {
+        run.raw(b"\x08\x0fCATAsmCstProxy\x0cAsmCstProxy");
+        run.raw(&[0x81, 0x81, 0xea]);
+        run.raw(&entity_id.to_le_bytes());
+        run.raw(element);
+        run.raw(&point);
+    }
+    run.bytes.extend(crate::legacy_entity::CATALOG_OPEN);
+    let streams = RunStreams::of(&run.bytes);
+    let runs = streams.runs();
+
+    with_service_context(|ctx| {
+        let source = super::DesignSource::new(ctx, &run.bytes, &runs, None).expect("design source");
+        assert_eq!(source.unread_count(), 1);
+    });
+}
+
+#[test]
+fn records_of_a_run_without_a_schema_program_are_counted_as_unread() {
+    let mut run = Run::in_form(19, false, &[]);
+    run.typed_identity(1, &[0x81]).head("Pad", 10);
+    run.typed_identity(2, &[0x81]).integer("Memo", 1);
+    run.typed_identity(3, &[0x81]).integer("Memo", 1);
+    run.bytes.extend(crate::legacy_entity::CATALOG_OPEN);
+    let streams = RunStreams::of(&run.bytes);
+    let runs = streams.runs();
+    let (_, unread) = super::restate_with_unread(runs[0].records().expect("the design records"))
+        .expect("an object graph");
+    assert_eq!(unread, 2);
+}
+
+#[test]
 fn stamped_legacy_proxy_records_are_read_and_restated() {
     let mut point = [0xa1, 0x0b, 0, 0, 0].to_vec();
     point.extend(1_i32.to_le_bytes());

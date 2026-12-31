@@ -262,7 +262,7 @@ impl<'a> StoredRun<'a> {
                     });
                     at = at.checked_add(raw.end)?;
                 }
-                (!proxies.is_empty()).then_some(ProxyRun {
+                Some(ProxyRun {
                     records: proxies,
                     stopped: at != end,
                 })

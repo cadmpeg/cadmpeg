@@ -287,14 +287,7 @@ fn invalid_chart_basis_and_line_invariants_have_no_geometry() {
         assert!(chart(&entity(frame(&values, false)), &catalog(), DATA_BLOC_INDEX).is_none());
     }
     let valid = [3.25, -7.5, 0.6, 0.8, -4.25, 12.125, 1.0];
-    for (slot, value) in [
-        (2, 0.0),
-        (3, 2.0),
-        (4, 13.0),
-        (5, -5.0),
-        (6, 0.0),
-        (4, f64::NAN),
-    ] {
+    for (slot, value) in [(2, 0.0), (3, 2.0), (5, -4.25), (6, 0.0), (4, f64::NAN)] {
         let mut values = valid;
         values[slot] = value;
         assert!(line(
@@ -303,6 +296,23 @@ fn invalid_chart_basis_and_line_invariants_have_no_geometry() {
             DATA_BLOC_INDEX
         )
         .is_none());
+    }
+}
+
+/// The line rule of the record reader: the order of the bounds does not depend on
+/// the sense, and the direction is a unit pair within the relaxed tolerance.
+#[test]
+fn raw_line_reads_what_the_record_reader_reads() {
+    let valid = [3.25, -7.5, 0.6, 0.8, -4.25, 12.125, 1.0];
+    for (slot, value) in [(4, 13.0), (5, -5.0), (2, 0.6 + 1e-11)] {
+        let mut values = valid;
+        values[slot] = value;
+        assert!(line(
+            &entity(program(&values, 0x07e4, 8, false)),
+            &catalog(),
+            DATA_BLOC_INDEX
+        )
+        .is_some());
     }
 }
 

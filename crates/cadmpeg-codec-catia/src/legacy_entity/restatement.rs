@@ -96,10 +96,20 @@ impl<'a> DesignSource<'a> {
             unread_count: 0,
         };
         for run in designs(ctx, data, runs, outer)? {
-            let restated = if let Some(proxies) = run.proxy_records() {
-                restate_proxies(&proxies.records).map(|stream| (stream, u64::from(proxies.stopped)))
-            } else {
-                run.records().and_then(restate_with_unread)
+            let proxies = run.proxy_records();
+            // A run whose first proxy record is unread has no proxy to restate. It
+            // keeps the general reading, and the unread record is still counted.
+            let restated = match proxies.filter(|proxies| !proxies.records.is_empty()) {
+                Some(proxies) => restate_proxies(&proxies.records)
+                    .map(|stream| (stream, u64::from(proxies.stopped))),
+                None => {
+                    let unread = u64::from(proxies.is_some_and(|proxies| proxies.stopped));
+                    source.unread_count =
+                        source.unread_count.checked_add(unread).ok_or_else(|| {
+                            CodecError::Malformed("CATIA legacy unread count overflow".to_owned())
+                        })?;
+                    run.records().and_then(restate_with_unread)
+                }
             }
             .zip(run.catalog_offset());
             let Some(((stream, unread), run)) = restated else {
