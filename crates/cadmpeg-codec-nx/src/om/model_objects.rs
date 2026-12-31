@@ -193,6 +193,10 @@ impl<'a> ModelObjectTable<'a> {
         self.0.len()
     }
 
+    pub(crate) fn section_file_offset(&self) -> u64 {
+        self.0.section_file_offset()
+    }
+
     /// Returns the object byte slice and its absolute file offset.
     pub(crate) fn object(&self, index: usize) -> Option<(&'a [u8], u64)> {
         self.0.object(index)

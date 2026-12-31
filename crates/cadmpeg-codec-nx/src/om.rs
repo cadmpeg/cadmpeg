@@ -40,8 +40,11 @@ pub(crate) mod direct_reference;
 pub(crate) mod edge_picks;
 mod extrude_labels;
 pub(crate) mod feature_constructions;
+mod field_forms;
+use field_forms::{read_string, LISTED_STRING, NO_OBJECT};
 pub(crate) mod linked_face;
 pub(crate) mod model_objects;
+pub(crate) mod model_views;
 pub(crate) mod move_face;
 pub(crate) mod operation_chain;
 pub(crate) mod operation_core;
@@ -113,7 +116,6 @@ use roll_forward::{
     operation_state_group_at, operation_state_group_end_at, OperationStateGroupTable,
 };
 pub(crate) mod state_group;
-use number_token::read_index;
 use state_index::{NumberToken, ShortToken};
 mod state_message_text;
 use cadmpeg_core::nonempty::NonEmpty;
@@ -2949,12 +2951,12 @@ fn audit_trail_row_at(
     let mut cursor = at;
     let mut frame_selector = None;
     if let Some(end) = held_text_end(bytes, at, ENTRY_CLASS) {
-        if bytes.get(end) != Some(&NO_HELD_OBJECT) {
+        if bytes.get(end) != Some(&NO_OBJECT) {
             return None;
         }
         cursor = end.checked_add(1)?;
         match bytes.get(at..cursor)? {
-            [_, SHARED_TEXT, selector, _] => frame_selector = Some(*selector),
+            [_, LISTED_STRING, selector, _] => frame_selector = Some(*selector),
             _ => at = cursor,
         }
     }
@@ -2988,11 +2990,6 @@ fn audit_trail_row_at(
 /// hold the next object of their class (`siemens_nx.md` §3.4).
 const TRAIL_CLASS: u8 = 3;
 const ENTRY_CLASS: u8 = 4;
-const NO_HELD_OBJECT: u8 = 0;
-/// The forms of a string.
-const NO_TEXT: u8 = 0;
-const OWN_TEXT: u8 = 3;
-const SHARED_TEXT: u8 = 5;
 
 /// The place after the class ordinal and the string of a held object: the
 /// message of a trail, or the user of an entry.
@@ -3000,24 +2997,8 @@ fn held_text_end(bytes: &[u8], at: usize, class: u8) -> Option<usize> {
     if bytes.get(at) != Some(&class) {
         return None;
     }
-    let form = at.checked_add(1)?;
-    let mut end = form.checked_add(1)?;
-    match *bytes.get(form)? {
-        NO_TEXT => {}
-        SHARED_TEXT => {
-            read_index(bytes, &mut end)?;
-        }
-        OWN_TEXT => {
-            // The text and the zero that ends it.
-            let len = read_index(bytes, &mut end)?;
-            let text = bytes.get(end..end.checked_add(len)?)?;
-            if text.last() != Some(&0) {
-                return None;
-            }
-            end = end.checked_add(len)?;
-        }
-        _ => return None,
-    }
+    let mut end = at.checked_add(1)?;
+    read_string(bytes, &mut end)?;
     Some(end)
 }
 
@@ -3085,7 +3066,7 @@ fn operation_state_journal_start(bytes: &[u8], product_end: usize) -> Option<usi
     if at == trails {
         return None;
     }
-    if bytes.get(at) == Some(&NO_HELD_OBJECT) {
+    if bytes.get(at) == Some(&NO_OBJECT) {
         at = at.checked_add(1)?;
     }
     Some(last_user(bytes, at))

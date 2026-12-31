@@ -28,6 +28,7 @@ use crate::om::model_objects::{
     point_feature_reference_index, resolve_unique_model, scan_om_sections, ExpressionObjectTable,
     ExtLinkTable, ModelObjectTable, OmSectionSpan, ResolvedSketch,
 };
+use crate::om::model_views::{model_views, ModelViews};
 
 use super::feature_projection::DatumProjection;
 
@@ -57,6 +58,8 @@ pub(super) struct ModelProjection {
     pub(super) thickens: BTreeMap<u64, ResolvedThicken>,
     pub(super) holes: BTreeMap<u64, ResolvedHole>,
     pub(super) patterns: BTreeMap<u64, ResolvedPattern>,
+    /// The views of each `model` section.
+    pub(super) views: Vec<ModelViews>,
 }
 
 impl ModelProjection {
@@ -112,6 +115,10 @@ impl ModelProjection {
             let Some(tables) = model_tables_by_entry.get(&entry_offset) else {
                 continue;
             };
+            let table = tables
+                .iter()
+                .find(|table| table.section_file_offset() == section_file_offset);
+            projection.views.extend(model_views(table, &section.types));
             let exp_tables = exp_tables_by_entry
                 .get(&entry_offset)
                 .map_or([].as_slice(), Vec::as_slice);

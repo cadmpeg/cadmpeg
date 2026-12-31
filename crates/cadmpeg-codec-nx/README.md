@@ -56,6 +56,7 @@ Transferred content:
 - **Shared XT decode:** the `cadmpeg-parasolid` XT layer decodes each Parasolid stream, including swept and spun surfaces, rolling-ball blends, `MESH` records with `MESH FILE` facets, and `POLYLINE` records. Assumed carrier or intersection readings record named losses (`carrier.*-assumed`, `intersection.*-assumed`).
 - **Tessellation and assets:** embedded JT shape-LOD segments transfer as display meshes; validated JPEG previews and TIFF textures transfer as document assets.
 - **Object model and metadata:** ordered feature-operation records, body dependencies, Boolean operations, sketch record lanes, named arrangements and configurations, part attributes, external dependency inspection, and numeric expressions.
+- **Saved views:** the named model views of the part with a parallel camera each. The view that the display showed at the last save is the home view. Cutting planes of section views and views of drawing sheets stay behind and record `view.*` losses.
 - **Assembly placements:** complete placement frames transfer to `native.nx.assembly_placements` with exact bytes, row-major matrices, labels, UUIDs, and offsets (translation units and external child-occurrence binding remain unresolved). Assembly files that reference external child parts only produce no inline geometry.
 
 ## Documentation

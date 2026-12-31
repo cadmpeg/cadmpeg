@@ -381,6 +381,10 @@ impl<'a> FixedObjectTable<'a> {
         self.object_ids.len()
     }
 
+    pub(super) fn section_file_offset(&self) -> u64 {
+        self.section_file_offset
+    }
+
     pub(super) fn object(&self, index: usize) -> Option<(&'a [u8], u64)> {
         if index >= self.object_ids.len() {
             return None;

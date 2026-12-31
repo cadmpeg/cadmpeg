@@ -763,6 +763,14 @@ these records by one.
 
 **Conflict.** The terminal-lineage statuses can mark plain-stream bodies as terminal, also in parts whose NX-written STEP exports omit those bodies. §7.2 states that historical and tool bodies can own partition streams, so a partition stream does not by itself mark a body as current.
 
+### OM-6547. Cutting plane and perspective of a view
+
+**Question.** Which fields state the cutting plane of a view, and which field states a perspective projection?
+
+**Known.** `siemens_nx.md` §7.1 "After its head, a view holds a number with the line font and width" gives the fields up to the scale. An optional layer mask and an embedded object of the kind of the view follow: `UGS::VIEW_canned`, `UGS::VIEW_modeling`, or, for subtype 17, `UGS::PMI::LightweightSectionView`. The embedded object starts with a `UGS::VIEW_parametric`, which holds six reals and a `UGS::VIEW_perspective_relative`. That object holds a distance, one byte, and two reals. The distance is zero, or that from the target to the eye of the camera object to which the view refers, and the byte is zero. A view of subtype 7 can be cut too.
+
+**Need.** Save a part with one section view. Move the plane, turn it, and set the view to perspective, with one change for each save. Compare the view object and the objects to which it refers.
+
 ### OM-67. `TEXT` placement and size
 
 **Question.** Which serialized relation states the size of a `TEXT` operation, and whether its text lies on a plane, along a curve, or on faces?
