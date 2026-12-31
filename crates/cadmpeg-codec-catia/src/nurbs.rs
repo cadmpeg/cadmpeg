@@ -838,8 +838,8 @@ impl LaneRefusals {
         self.push_note(
             crate::loss::CatiaLossCode::TopologyConsolidatedEdgeRunUnread,
             format!(
-                "{unread} consolidated edge run(s) lack typed side uses or pcurve records and \
-                 are absent from the edge-run table.",
+                "{unread} consolidated edge run(s) lack typed side uses, or readable and agreeing \
+                 pcurves and parameters, and are absent from the edge-run table.",
             ),
         );
     }

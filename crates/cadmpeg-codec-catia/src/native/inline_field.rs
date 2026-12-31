@@ -170,12 +170,18 @@ pub(crate) fn derive(
         if candidates.peek().is_none() {
             continue;
         }
-        let entity_by_identity = cadmpeg_core::decode::unique_index(
-            entities
-                .iter()
-                .filter(|e| e.object_graph == graph.id)
-                .map(|e| (e.entity_id, e)),
-        );
+        // A record names its own entity record. Two records can state one
+        // entity id, so the id names no entity here.
+        let entity_records = entities
+            .iter()
+            .filter(|entity| entity.object_graph == graph.id)
+            .map(|entity| (entity.id.as_str(), entity))
+            .collect::<HashMap<_, _>>();
+        let entity_of = |record: &CatiaObjectRecord| {
+            record
+                .entity_record()
+                .and_then(|id| entity_records.get(id).copied())
+        };
         let records = cadmpeg_core::decode::unique_index(
             graph
                 .records
@@ -184,14 +190,10 @@ pub(crate) fn derive(
         );
         let catalog = catalogs_by_graph.get(graph.id.as_str()).copied();
         for (record, parsed) in candidates {
-            let Some(entity) = record
-                .entity_id()
-                .and_then(|id| entity_by_identity.get(&id).copied().flatten())
-            else {
+            let Some(entity) = entity_of(record) else {
                 continue;
             };
-            if entity.inline_body().is_none() || record.entity_record() != Some(entity.id.as_str())
-            {
+            if entity.inline_body().is_none() {
                 continue;
             }
             if let Some(anchor) = records
@@ -210,10 +212,7 @@ pub(crate) fn derive(
                 .value_field
                 .and_then(|v| records.get(&v.identity).copied().flatten())
             {
-                let Some(value_entity) = value
-                    .entity_id()
-                    .and_then(|id| entity_by_identity.get(&id).copied().flatten())
-                else {
+                let Some(value_entity) = entity_of(value) else {
                     continue;
                 };
                 if value

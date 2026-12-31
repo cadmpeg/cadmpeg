@@ -87,24 +87,21 @@ pub(super) fn object_chamfers(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Vec<CatiaObjectChamfer>, CodecError> {
-    let mut output = Vec::new();
-    for (index, construction) in b5::chamfer::records(bytes).into_iter().enumerate() {
+    let built = b5::chamfer::records(bytes).into_iter().map(|construction| {
         let byte_len = construction
             .end
             .checked_sub(construction.pos)
             .ok_or_else(|| CodecError::malformed("object chamfer ends before it starts"))?;
-        let value = CatiaObjectChamfer {
-            id: format!("catia:object:chamfer#{index}"),
+        Ok(CatiaObjectChamfer {
+            id: super::offset_id("object:chamfer", u64_from_index(construction.pos)),
             byte_offset: u64_from_index(construction.pos),
             byte_len: u64_from_index(byte_len),
             object_id: construction.object_id,
             references: construction.references,
             parameters: construction.parameters,
-        };
-        ctx.charge_entities(1, "admit CATIA consolidated record")?;
-        output.push(value);
-    }
-    Ok(output)
+        })
+    });
+    super::admit_records(ctx, built, "admit CATIA consolidated record")
 }
 
 #[cfg(test)]

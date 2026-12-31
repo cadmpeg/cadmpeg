@@ -255,12 +255,10 @@ pub(crate) fn consolidated_edge_runs(
         let id = pcurve.id.clone();
         pcurve_ids.insert(pcurve.byte_offset, id);
     }
-    let crate::families::consolidated::records::ConsolidatedTopologyEdgeRuns {
-        runs,
-        untyped: mut unread,
-    } = crate::families::consolidated::records::consolidated_topology_edge_runs_from_records(
-        bytes, records,
-    )?;
+    let crate::families::consolidated::records::ConsolidatedTopologyEdgeRuns { runs, mut unread } =
+        crate::families::consolidated::records::consolidated_topology_edge_runs_from_records(
+            bytes, records,
+        )?;
     let nodes_by_offset = nodes
         .iter()
         .map(|node| (node.byte_offset, node))
@@ -631,7 +629,7 @@ pub(crate) fn external_reference_views(
             else {
                 continue;
             };
-            let id = format!("catia:outer:external-reference#{}", views.len());
+            let id = super::offset_id("outer:external-reference", byte_offset);
             let segment_id = segment.id.clone();
             ctx.charge_entities(1, "admit CATIA outer record")?;
             views.push(CatiaExternalReference {

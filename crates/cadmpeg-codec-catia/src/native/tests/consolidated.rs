@@ -1034,3 +1034,35 @@ fn an_edge_run_without_typed_side_uses_is_reported() {
     assert!(!reports(&typed));
     assert!(reports(&untyped));
 }
+
+#[test]
+fn an_edge_run_whose_pcurve_ranges_differ_is_reported() {
+    let agreeing = a5_native_edge_run_stream(6, 139, 142);
+    let mut differing = agreeing.clone();
+    let range: Vec<u8> = [0.0_f64, 1.0]
+        .into_iter()
+        .flat_map(f64::to_le_bytes)
+        .collect();
+    let second = differing
+        .windows(range.len())
+        .enumerate()
+        .filter(|(_, window)| *window == range)
+        .map(|(at, _)| at)
+        .nth(1)
+        .expect("the knots of the second pcurve");
+    differing[second + 8..second + 16].copy_from_slice(&2.0_f64.to_le_bytes());
+    let native = crate::native::CatiaNative::decode(&differing);
+    assert_eq!(native.consolidated_pcurves.len(), 2);
+    assert!(native.consolidated_edge_runs.is_empty());
+    let reports = |stream: &[u8]| {
+        crate::test_support::decode_catpart(
+            crate::test_support::test_container::standard_catpart_from_streams(stream, &[]),
+        )
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "topology.consolidated-edge-run-unread")
+    };
+    assert!(!reports(&agreeing));
+    assert!(reports(&differing));
+}

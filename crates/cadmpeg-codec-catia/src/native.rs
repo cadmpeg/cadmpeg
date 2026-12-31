@@ -222,7 +222,16 @@ mod wire_views;
 /// The id of a consolidated record: its table and the byte of the file at which
 /// the record starts.
 pub(super) fn consolidated_id(kind: &str, byte_offset: u64) -> String {
-    format!("catia:consolidated:{kind}#{byte_offset:010}")
+    offset_id(&format!("consolidated:{kind}"), byte_offset)
+}
+
+/// The identity of a record that the file stores at `byte_offset`.
+pub(super) fn offset_id(table: &str, byte_offset: u64) -> String {
+    format!("catia:{table}#{byte_offset:010}")
+}
+
+pub(super) fn finjpl_segment_id(start: usize) -> String {
+    offset_id("outer:finjpl", u64_from_index(start))
 }
 
 /// Builds a table, charging one entity for each record before it is stored.
@@ -248,6 +257,7 @@ fn admit_records<T>(
 }
 
 pub(super) fn collect_consolidated_raw_records<P, T>(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
     (family, class, flag, id_kind): (ConsolidatedFamily, u8, Option<ConsolidatedFrameFlag>, &str),
@@ -260,29 +270,30 @@ pub(super) fn collect_consolidated_raw_records<P, T>(
         P,
     ) -> Result<T, CodecError>,
 ) -> Result<Vec<T>, CodecError> {
-    let mut output = Vec::new();
-    for record in records.iter().filter(|record| {
-        record.family() == family
-            && record.class() == class
-            && flag.is_none_or(|expected| record.flag() == expected)
-    }) {
-        let Some(payload) = record.payload().and_then(|range| bytes.get(range)) else {
-            continue;
-        };
-        let Some(parsed) = parse(payload) else {
-            continue;
-        };
-        let frame =
-            crate::wire::records::ConsolidatedRawFrame::from_record(record, payload.to_vec())?;
-        output.push(build(
-            consolidated_id(id_kind, u64_from_index(record.byte_offset())),
-            u64_from_index(record.source_index()),
-            u64_from_index(record.source_range().start),
-            frame.into(),
-            parsed,
-        )?);
-    }
-    Ok(output)
+    let built = records
+        .iter()
+        .filter(|record| {
+            record.family() == family
+                && record.class() == class
+                && flag.is_none_or(|expected| record.flag() == expected)
+        })
+        .filter_map(|record| {
+            let payload = bytes.get(record.payload()?)?;
+            let parsed = parse(payload)?;
+            Some(
+                crate::wire::records::ConsolidatedRawFrame::from_record(record, payload.to_vec())
+                    .and_then(|frame| {
+                        build(
+                            consolidated_id(id_kind, u64_from_index(record.byte_offset())),
+                            u64_from_index(record.source_index()),
+                            u64_from_index(record.source_range().start),
+                            frame.into(),
+                            parsed,
+                        )
+                    }),
+            )
+        });
+    admit_records(ctx, built, "admit CATIA consolidated record")
 }
 
 pub(super) struct E5RecordHeader {
@@ -4995,9 +5006,8 @@ fn consolidated_circles(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedCircle>, CodecError> {
-    let mut circles = Vec::new();
-    for circle in crate::families::b2::records::b2_circles_from_records(bytes, records) {
-        let value = CatiaConsolidatedCircle {
+    let built = crate::families::b2::records::b2_circles_from_records(bytes, records)
+        .map(|circle| CatiaConsolidatedCircle {
             id: consolidated_id("circle", u64_from_index(circle.pos)),
             byte_offset: u64_from_index(circle.pos),
             layout: circle.layout,
@@ -5007,11 +5017,9 @@ fn consolidated_circles(
             radius: circle.radius,
             range: circle.range,
             chart_shift: circle.chart_shift,
-        };
-        ctx.charge_entities(1, "admit CATIA consolidated record")?;
-        circles.push(value);
-    }
-    Ok(circles)
+        })
+        .map(Ok);
+    admit_records(ctx, built, "admit CATIA consolidated record")
 }
 
 fn legacy_value(value: Scalar<'_>) -> Option<CatiaLegacyValue> {
@@ -5178,7 +5186,7 @@ fn legacy_entity_runs(
             .ok_or_else(|| CodecError::malformed("legacy entity run ends before it starts"))?;
         ctx.charge_entities(1, "admit CATIA native record")?;
         converted.push(CatiaLegacyEntityRun {
-            id: format!("catia:legacy:entity-run#{index:08}"),
+            id: offset_id("legacy:entity-run", u64_from_index(byte_offset)),
             byte_offset: u64_from_index(byte_offset),
             byte_len: u64_from_index(byte_len),
             catalog_offset: u64_from_index(run.catalog_offset),
@@ -5203,19 +5211,17 @@ fn consolidated_class5b5c_records(
     control_records.sort_by(|left, right| {
         (left.source_index, left.source_offset).cmp(&(right.source_index, right.source_offset))
     });
-    let mut output = Vec::new();
-    for record in control_records {
-        let value = CatiaConsolidatedClass5b5cRecord {
+    let built = control_records
+        .into_iter()
+        .map(|record| CatiaConsolidatedClass5b5cRecord {
             id: consolidated_id("class5b5c-record", u64_from_index(record.frame.pos)),
             frame: record.frame.into(),
             source_index: u64_from_index(record.source_index),
             source_offset: u64_from_index(record.source_offset),
             class: record.class,
-        };
-        ctx.charge_entities(1, "admit CATIA consolidated record")?;
-        output.push(value);
-    }
-    Ok(output)
+        })
+        .map(Ok);
+    admit_records(ctx, built, "admit CATIA consolidated record")
 }
 
 fn consolidated_cones(
@@ -5223,9 +5229,8 @@ fn consolidated_cones(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedCone>, CodecError> {
-    let mut cones = Vec::new();
-    for cone in crate::families::b2::records::b2_cones_from_records(bytes, records) {
-        let value = CatiaConsolidatedCone {
+    let built = crate::families::b2::records::b2_cones_from_records(bytes, records)
+        .map(|cone| CatiaConsolidatedCone {
             id: consolidated_id("cone", u64_from_index(cone.pos)),
             byte_offset: u64_from_index(cone.pos),
             origin: cone.origin.coordinates().into(),
@@ -5238,11 +5243,9 @@ fn consolidated_cones(
             slant_range: cone.slant_range,
             angular_scale: cone.angular_scale,
             angular_domain: cone.angular_domain,
-        };
-        ctx.charge_entities(1, "admit CATIA consolidated record")?;
-        cones.push(value);
-    }
-    Ok(cones)
+        })
+        .map(Ok);
+    admit_records(ctx, built, "admit CATIA consolidated record")
 }
 
 fn consolidated_cylinders(
@@ -5338,17 +5341,15 @@ fn consolidated_reference_lists(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedReferenceList>, CodecError> {
-    let mut lists = Vec::new();
-    for list in crate::families::b2::records::b2_reference_lists_from_records(bytes, records) {
-        let value = CatiaConsolidatedReferenceList {
+    let built = crate::families::b2::records::b2_reference_lists_from_records(bytes, records)
+        .into_iter()
+        .map(|list| CatiaConsolidatedReferenceList {
             id: consolidated_id("reference-list", u64_from_index(list.pos)),
             byte_offset: u64_from_index(list.pos),
             references: list.references,
-        };
-        ctx.charge_entities(1, "admit CATIA consolidated record")?;
-        lists.push(value);
-    }
-    Ok(lists)
+        })
+        .map(Ok);
+    admit_records(ctx, built, "admit CATIA consolidated record")
 }
 
 fn consolidated_pcurves(
@@ -5375,27 +5376,28 @@ fn consolidated_pcurves(
         )
         .collect::<Vec<_>>();
     pcurves.sort_by_key(|(left, _)| left.pos);
-    let mut native = Vec::new();
-    for (pcurve, family) in pcurves {
-        let (knots, points, first_derivatives, second_derivatives) = pcurve.native_lanes();
-        let value = CatiaConsolidatedPcurve {
-            id: consolidated_id("pcurve", u64_from_index(pcurve.pos)),
-            byte_offset: u64_from_index(pcurve.pos),
-            family,
-            support_id: pcurve.support_id,
-            degree: crate::wire::records::ConsolidatedPcurve::DEGREE,
-            extrapolation_sites: pcurve.extrapolation_sites,
-            knots,
-            points,
-            first_derivatives,
-            second_derivatives,
-            range: pcurve.range,
-            tail: (pcurve.tail).into(),
-        };
-        ctx.charge_entities(1, "admit CATIA consolidated record")?;
-        native.push(value);
-    }
-    Ok(native)
+    let built = pcurves
+        .into_iter()
+        .map(|(pcurve, family)| {
+            let (knots, points, first_derivatives, second_derivatives) = pcurve.native_lanes();
+
+            CatiaConsolidatedPcurve {
+                id: consolidated_id("pcurve", u64_from_index(pcurve.pos)),
+                byte_offset: u64_from_index(pcurve.pos),
+                family,
+                support_id: pcurve.support_id,
+                degree: crate::wire::records::ConsolidatedPcurve::DEGREE,
+                extrapolation_sites: pcurve.extrapolation_sites,
+                knots,
+                points,
+                first_derivatives,
+                second_derivatives,
+                range: pcurve.range,
+                tail: (pcurve.tail).into(),
+            }
+        })
+        .map(Ok);
+    admit_records(ctx, built, "admit CATIA consolidated record")
 }
 
 fn consolidated_rolling_ball_constructions(
@@ -5446,30 +5448,30 @@ fn consolidated_revolutions(
         let id = circle.id.clone();
         circle_ids.insert(circle.byte_offset, id);
     }
-    let mut revolutions = Vec::new();
-    for revolution in crate::families::b2::records::b2_revolutions_from_records(bytes, records) {
-        let profile_circle = resolved_profiles
-            .get(&(u64_from_index(revolution.pos)))
-            .and_then(|offset| circle_ids.get(offset))
-            .cloned();
-        let value = CatiaConsolidatedRevolution {
-            id: consolidated_id("revolution", u64_from_index(revolution.pos)),
-            byte_offset: u64_from_index(revolution.pos),
-            reference_token: revolution.reference_token,
-            profile_reference: revolution.profile_reference,
-            origin: revolution.origin.coordinates().into(),
-            direction_x: revolution.profile_frame.axis(),
-            direction_y: revolution.profile_frame.reference(),
-            axis: revolution.axis,
-            angular_range: revolution.angular_range,
-            profile_range: revolution.profile_range,
-            profile_circle,
-            angular_scale: revolution.angular_scale,
-        };
-        ctx.charge_entities(1, "admit CATIA consolidated record")?;
-        revolutions.push(value);
-    }
-    Ok(revolutions)
+    let built = crate::families::b2::records::b2_revolutions_from_records(bytes, records)
+        .map(|revolution| {
+            let profile_circle = resolved_profiles
+                .get(&(u64_from_index(revolution.pos)))
+                .and_then(|offset| circle_ids.get(offset))
+                .cloned();
+
+            CatiaConsolidatedRevolution {
+                id: consolidated_id("revolution", u64_from_index(revolution.pos)),
+                byte_offset: u64_from_index(revolution.pos),
+                reference_token: revolution.reference_token,
+                profile_reference: revolution.profile_reference,
+                origin: revolution.origin.coordinates().into(),
+                direction_x: revolution.profile_frame.axis(),
+                direction_y: revolution.profile_frame.reference(),
+                axis: revolution.axis,
+                angular_range: revolution.angular_range,
+                profile_range: revolution.profile_range,
+                profile_circle,
+                angular_scale: revolution.angular_scale,
+            }
+        })
+        .map(Ok);
+    admit_records(ctx, built, "admit CATIA consolidated record")
 }
 
 fn consolidated_line_profiles(
@@ -5477,19 +5479,16 @@ fn consolidated_line_profiles(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedLineProfile>, CodecError> {
-    let mut profiles = Vec::new();
-    for line in crate::families::b2::records::b2_line_profiles_from_records(bytes, records) {
-        let value = CatiaConsolidatedLineProfile {
+    let built = crate::families::b2::records::b2_line_profiles_from_records(bytes, records)
+        .map(|line| CatiaConsolidatedLineProfile {
             id: consolidated_id("line-profile", u64_from_index(line.pos)),
             byte_offset: u64_from_index(line.pos),
             origin: line.origin.coordinates().into(),
             direction: line.direction,
             range: line.range,
-        };
-        ctx.charge_entities(1, "admit CATIA consolidated record")?;
-        profiles.push(value);
-    }
-    Ok(profiles)
+        })
+        .map(Ok);
+    admit_records(ctx, built, "admit CATIA consolidated record")
 }
 
 fn consolidated_spheres(
@@ -5497,9 +5496,8 @@ fn consolidated_spheres(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedSphere>, CodecError> {
-    let mut spheres = Vec::new();
-    for sphere in crate::families::b2::records::b2_spheres_from_records(bytes, records) {
-        let value = CatiaConsolidatedSphere {
+    let built = crate::families::b2::records::b2_spheres_from_records(bytes, records)
+        .map(|sphere| CatiaConsolidatedSphere {
             id: consolidated_id("sphere", u64_from_index(sphere.pos)),
             byte_offset: u64_from_index(sphere.pos),
             center: sphere.center.coordinates().into(),
@@ -5509,11 +5507,9 @@ fn consolidated_spheres(
             radius: sphere.radius,
             azimuth_range: sphere.azimuth_range,
             latitude_range: sphere.latitude_range,
-        };
-        ctx.charge_entities(1, "admit CATIA consolidated record")?;
-        spheres.push(value);
-    }
-    Ok(spheres)
+        })
+        .map(Ok);
+    admit_records(ctx, built, "admit CATIA consolidated record")
 }
 
 fn consolidated_tori(
@@ -5521,9 +5517,8 @@ fn consolidated_tori(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedTorus>, CodecError> {
-    let mut tori = Vec::new();
-    for torus in crate::families::b2::records::b2_tori_from_records(bytes, records) {
-        let value = CatiaConsolidatedTorus {
+    let built = crate::families::b2::records::b2_tori_from_records(bytes, records)
+        .map(|torus| CatiaConsolidatedTorus {
             id: consolidated_id("torus", u64_from_index(torus.pos)),
             byte_offset: u64_from_index(torus.pos),
             center: torus.center.coordinates().into(),
@@ -5538,11 +5533,9 @@ fn consolidated_tori(
             minor_angular_domain: torus.minor_angular_domain,
             major_scale: torus.major_scale,
             minor_scale: torus.minor_scale,
-        };
-        ctx.charge_entities(1, "admit CATIA consolidated record")?;
-        tori.push(value);
-    }
-    Ok(tori)
+        })
+        .map(Ok);
+    admit_records(ctx, built, "admit CATIA consolidated record")
 }
 
 fn zero_entity_support_runs(
@@ -5550,93 +5543,95 @@ fn zero_entity_support_runs(
     runs: Vec<crate::families::zero_entity::records::ZeroEntitySupportRun>,
     records: &[CatiaZeroEntityRecord],
 ) -> Result<Vec<CatiaZeroEntitySupportRun>, CodecError> {
-    let mut output = Vec::new();
-
-    for (index, run) in runs.into_iter().enumerate() {
-        let face = if let Some(face) = run.face {
-            let mut loop_terminals = Vec::new();
-            if let Some(&first) = face.allocations.first() {
-                for allocation in &face.allocations[1..] {
-                    if let Some(terminal) = first.checked_sub(*allocation) {
-                        loop_terminals.push(terminal);
+    let built = runs
+        .into_iter()
+        .into_iter()
+        .map(|run| {
+            let face = if let Some(face) = run.face {
+                let mut loop_terminals = Vec::new();
+                if let Some(&first) = face.allocations.first() {
+                    for allocation in &face.allocations[1..] {
+                        if let Some(terminal) = first.checked_sub(*allocation) {
+                            loop_terminals.push(terminal);
+                        }
                     }
                 }
-            }
-            let terminal_control = face.terminal_control.as_byte();
-            let loops = face.loops.unwrap_or_default();
-            let mut native_loops = Vec::new();
+                let terminal_control = face.terminal_control.as_byte();
+                let loops = face.loops.unwrap_or_default();
+                let mut native_loops = Vec::new();
 
-            for loop_record in loops {
-                let mut edge_stride_records = Vec::new();
-                for distance in &loop_record.edge_stride_distances {
-                    let Some(record) = loop_record
-                        .record_ordinal
-                        .checked_sub(*distance)
-                        .and_then(|ordinal| zero_entity_record(records, ordinal))
-                        .filter(|record| record.tag == [0x5e, 0x1a])
-                    else {
-                        edge_stride_records.clear();
-                        break;
-                    };
-                    edge_stride_records.push(record.id.clone());
+                for loop_record in loops {
+                    let mut edge_stride_records = Vec::new();
+                    for distance in &loop_record.edge_stride_distances {
+                        let Some(record) = loop_record
+                            .record_ordinal
+                            .checked_sub(*distance)
+                            .and_then(|ordinal| zero_entity_record(records, ordinal))
+                            .filter(|record| record.tag == [0x5e, 0x1a])
+                        else {
+                            edge_stride_records.clear();
+                            break;
+                        };
+                        edge_stride_records.push(record.id.clone());
+                    }
+                    let mut member_ids = Vec::new();
+
+                    member_ids.extend(loop_record.members.member_ids());
+                    native_loops.push(CatiaZeroEntityLoop {
+                        byte_offset: u64_from_index(loop_record.pos),
+                        record_ordinal: loop_record.record_ordinal,
+                        tag: (loop_record.tag).into(),
+                        member_ids,
+                        edge_stride_distances: loop_record.edge_stride_distances,
+                        edge_stride_records,
+                        support_record_ordinals: loop_record.support_record_ordinals,
+                        terminal_id: loop_record.members.terminal_id(),
+                        gap: loop_record.members.gap(),
+                        loop_class: loop_record.loop_class.as_byte(),
+                        forward_senses: loop_record.forward_senses,
+                        oriented_model_endpoints: loop_record.oriented_model_endpoints,
+                    });
                 }
-                let mut member_ids = Vec::new();
+                Some(CatiaZeroEntityFace {
+                    byte_offset: u64_from_index(face.pos),
+                    record_ordinal: face.record_ordinal,
+                    tag: (face.tag).into(),
+                    allocations: face.allocations,
+                    loop_terminals,
+                    loops: native_loops,
+                    terminal_control,
+                })
+            } else {
+                None
+            };
+            let mut supports = Vec::new();
 
-                member_ids.extend(loop_record.members.member_ids());
-                native_loops.push(CatiaZeroEntityLoop {
-                    byte_offset: u64_from_index(loop_record.pos),
-                    record_ordinal: loop_record.record_ordinal,
-                    tag: (loop_record.tag).into(),
-                    member_ids,
-                    edge_stride_distances: loop_record.edge_stride_distances,
-                    edge_stride_records,
-                    support_record_ordinals: loop_record.support_record_ordinals,
-                    terminal_id: loop_record.members.terminal_id(),
-                    gap: loop_record.members.gap(),
-                    loop_class: loop_record.loop_class.as_byte(),
-                    forward_senses: loop_record.forward_senses,
-                    oriented_model_endpoints: loop_record.oriented_model_endpoints,
+            for support in run.supports {
+                supports.push(CatiaZeroEntitySupportOccurrence {
+                    byte_offset: u64_from_index(support.pos),
+                    record_ordinal: support.record_ordinal,
+                    tag: (support.tag).into(),
+                    face_local_slot: support.face_local_slot,
+                    uv_endpoints: support.uv_endpoints,
+                    pcurve: support.pcurve,
+                    model_curve: support.model_curve,
+                    model_curve_construction: support.model_curve_construction,
+                    model_parameters: support.model_parameters,
+                    model_midpoint: support.model_midpoint,
+                    model_endpoints: support.model_endpoints,
                 });
             }
-            Some(CatiaZeroEntityFace {
-                byte_offset: u64_from_index(face.pos),
-                record_ordinal: face.record_ordinal,
-                tag: (face.tag).into(),
-                allocations: face.allocations,
-                loop_terminals,
-                loops: native_loops,
-                terminal_control,
-            })
-        } else {
-            None
-        };
-        let mut supports = Vec::new();
 
-        for support in run.supports {
-            supports.push(CatiaZeroEntitySupportOccurrence {
-                byte_offset: u64_from_index(support.pos),
-                record_ordinal: support.record_ordinal,
-                tag: (support.tag).into(),
-                face_local_slot: support.face_local_slot,
-                uv_endpoints: support.uv_endpoints,
-                pcurve: support.pcurve,
-                model_curve: support.model_curve,
-                model_curve_construction: support.model_curve_construction,
-                model_parameters: support.model_parameters,
-                model_midpoint: support.model_midpoint,
-                model_endpoints: support.model_endpoints,
-            });
-        }
-        ctx.charge_entities(1, "admit CATIA outer record")?;
-        output.push(CatiaZeroEntitySupportRun {
-            id: format!("catia:zero-entity:support-run#{index}"),
-            carrier_byte_offset: u64_from_index(run.carrier_pos),
-            carrier_record_ordinal: run.carrier_record_ordinal,
-            face,
-            supports,
-        });
-    }
-    Ok(output)
+            CatiaZeroEntitySupportRun {
+                id: offset_id("zero-entity:support-run", u64_from_index(run.carrier_pos)),
+                carrier_byte_offset: u64_from_index(run.carrier_pos),
+                carrier_record_ordinal: run.carrier_record_ordinal,
+                face,
+                supports,
+            }
+        })
+        .map(Ok);
+    admit_records(ctx, built, "admit CATIA outer record")
 }
 
 fn zero_entity_edge_strides(
@@ -5646,18 +5641,17 @@ fn zero_entity_edge_strides(
 ) -> Result<Vec<CatiaZeroEntityEdgeStride>, CodecError> {
     let records =
         crate::families::zero_entity::records::zero_entity_edge_strides_from_records(bytes, framed);
-    let mut output = Vec::new();
-
-    for (index, record) in records.into_iter().enumerate() {
-        ctx.charge_entities(1, "admit CATIA outer record")?;
-        output.push(CatiaZeroEntityEdgeStride {
-            id: format!("catia:zero-entity:edge-stride#{index}"),
+    let built = records
+        .into_iter()
+        .into_iter()
+        .map(|record| CatiaZeroEntityEdgeStride {
+            id: offset_id("zero-entity:edge-stride", u64_from_index(record.pos)),
             byte_offset: u64_from_index(record.pos),
             record_ordinal: record.record_ordinal,
             allocations: record.allocations,
-        });
-    }
-    Ok(output)
+        })
+        .map(Ok);
+    admit_records(ctx, built, "admit CATIA outer record")
 }
 
 fn zero_entity_oriented_use_pairs(
@@ -5670,12 +5664,14 @@ fn zero_entity_oriented_use_pairs(
     let pairs = crate::families::zero_entity::records::zero_entity_oriented_use_pairs_from_records(
         bytes, framed,
     );
-    let mut output = Vec::new();
-
-    for (index, pair) in pairs.into_iter().enumerate() {
-        ctx.charge_entities(1, "admit CATIA outer record")?;
-        output.push(CatiaZeroEntityOrientedUsePair {
-            id: format!("catia:zero-entity:oriented-use-pair#{index}"),
+    let built = pairs
+        .into_iter()
+        .into_iter()
+        .map(|pair| CatiaZeroEntityOrientedUsePair {
+            id: offset_id(
+                "zero-entity:oriented-use-pair",
+                u64_from_index(pair.header_pos),
+            ),
             header_byte_offset: u64_from_index(pair.header_pos),
             header_record_ordinal: pair.header_record_ordinal,
             base_columns: pair.base_columns(),
@@ -5689,9 +5685,9 @@ fn zero_entity_oriented_use_pairs(
                 side: slot.side(),
                 allocations: pair.allocations(slot),
             }),
-        });
-    }
-    Ok(output)
+        })
+        .map(Ok);
+    admit_records(ctx, built, "admit CATIA outer record")
 }
 
 fn zero_entity_ownership_roots(
@@ -5702,14 +5698,15 @@ fn zero_entity_ownership_roots(
     let roots = crate::families::zero_entity::records::zero_entity_ownership_roots_from_records(
         bytes, framed,
     );
-    let mut output = Vec::new();
-
-    for (index, root) in roots.into_iter().enumerate() {
+    let built = roots.into_iter().into_iter().map(|root| {
         let shell_record_ordinal = root.shell_record_ordinal()?;
         let body_record_ordinal = root.body_record_ordinal()?;
-        ctx.charge_entities(1, "admit CATIA outer record")?;
-        output.push(CatiaZeroEntityOwnershipRoot {
-            id: format!("catia:zero-entity:ownership-root#{index}"),
+
+        Ok(CatiaZeroEntityOwnershipRoot {
+            id: offset_id(
+                "zero-entity:ownership-root",
+                u64_from_index(root.face_roster_pos),
+            ),
             face_roster_byte_offset: u64_from_index(root.face_roster_pos),
             face_roster_record_ordinal: root.face_roster_record_ordinal,
             face_slots: root.face_slots,
@@ -5717,9 +5714,9 @@ fn zero_entity_ownership_roots(
             shell_record_ordinal,
             body_byte_offset: u64_from_index(root.body_pos),
             body_record_ordinal,
-        });
-    }
-    Ok(output)
+        })
+    });
+    admit_records(ctx, built, "admit CATIA outer record")
 }
 
 fn zero_entity_vertex_incidences(
@@ -5732,22 +5729,24 @@ fn zero_entity_vertex_incidences(
         crate::families::zero_entity::records::zero_entity_vertex_incidences_from_records(
             bytes, framed,
         );
-    let mut output = Vec::new();
+    let built = incidences
+        .into_iter()
+        .into_iter()
+        .map(|record| {
+            let vertex_record = zero_entity_vertex_owner(records, record.record_ordinal)
+                .map(|owner| owner.id.clone());
 
-    for (index, record) in incidences.into_iter().enumerate() {
-        let vertex_record =
-            zero_entity_vertex_owner(records, record.record_ordinal).map(|owner| owner.id.clone());
-        ctx.charge_entities(1, "admit CATIA outer record")?;
-        output.push(CatiaZeroEntityVertexIncidence {
-            id: format!("catia:zero-entity:vertex-incidence#{index}"),
-            byte_offset: u64_from_index(record.pos),
-            record_ordinal: record.record_ordinal,
-            tag: (record.tag()).into(),
-            allocations: record.allocations.as_slice().to_vec(),
-            vertex_record,
-        });
-    }
-    Ok(output)
+            CatiaZeroEntityVertexIncidence {
+                id: offset_id("zero-entity:vertex-incidence", u64_from_index(record.pos)),
+                byte_offset: u64_from_index(record.pos),
+                record_ordinal: record.record_ordinal,
+                tag: (record.tag()).into(),
+                allocations: record.allocations.as_slice().to_vec(),
+                vertex_record,
+            }
+        })
+        .map(Ok);
+    admit_records(ctx, built, "admit CATIA outer record")
 }
 
 fn zero_entity_records(
@@ -5756,19 +5755,17 @@ fn zero_entity_records(
 ) -> Result<Vec<CatiaZeroEntityRecord>, CodecError> {
     let records =
         crate::families::zero_entity::records::zero_entity_record_inventory_from_records(framed);
-    let mut output = Vec::new();
-
-    for record in records {
-        ctx.charge_entities(1, "admit CATIA outer record")?;
-        output.push(CatiaZeroEntityRecord {
+    let built = records
+        .into_iter()
+        .map(|record| CatiaZeroEntityRecord {
             id: format!("catia:zero-entity:record#{}", record.record_ordinal),
             byte_offset: u64_from_index(record.pos),
             logical_end: u64_from_index(record.end),
             tag: (record.tag).into(),
             record_ordinal: record.record_ordinal,
-        });
-    }
-    Ok(output)
+        })
+        .map(Ok);
+    admit_records(ctx, built, "admit CATIA outer record")
 }
 
 impl CatiaNative {
@@ -5866,8 +5863,8 @@ impl CatiaNative {
         let storage_property_members = storage_property::parse(ctx, bytes, &parsed_finjpl)?;
         let parsed_alias_rows = object_graph::surface_aliases(bytes, &parsed_finjpl);
         let mut finjpl_segments = Vec::new();
-        for (index, segment) in parsed_finjpl.into_iter().enumerate() {
-            let id = format!("catia:outer:finjpl#{index}");
+        for segment in parsed_finjpl {
+            let id = finjpl_segment_id(segment.range.start);
             let family = finjpl_family(segment.kind()).to_owned();
             ctx.retain_bytes(
                 u64_from_index(segment.range.len()),
@@ -6117,7 +6114,7 @@ impl CatiaNative {
         let external_references = external_reference_views(ctx, &finjpl_segments)?;
         let consolidated_circles = consolidated_circles(ctx, bytes, consolidated_records)?;
         let consolidated_a5_charts = a5_chart::derive(ctx, bytes, consolidated_records)?;
-        let consolidated_class61_records = class61::records(bytes, consolidated_records)?;
+        let consolidated_class61_records = class61::records(ctx, bytes, consolidated_records)?;
         let consolidated_class5b5c_records =
             consolidated_class5b5c_records(ctx, bytes, consolidated_records)?;
         let consolidated_parameter_points =
@@ -6131,7 +6128,7 @@ impl CatiaNative {
         let object_chamfers = object_chamfers(ctx, bytes)?;
         let consolidated_cones = consolidated_cones(ctx, bytes, consolidated_records)?;
         let consolidated_cylinders = consolidated_cylinders(ctx, bytes, consolidated_records)?;
-        let consolidated_class60_records = class60::records(bytes, consolidated_records)?;
+        let consolidated_class60_records = class60::records(ctx, bytes, consolidated_records)?;
         let consolidated_line_profiles =
             consolidated_line_profiles(ctx, bytes, consolidated_records)?;
         let compact_endpoints =

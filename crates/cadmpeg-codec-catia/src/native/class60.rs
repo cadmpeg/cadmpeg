@@ -81,10 +81,12 @@ fn valid_payload(payload: &[u8], references: &[Class60Reference]) -> bool {
 }
 
 pub(super) fn records(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedClass60Record>, CodecError> {
     super::collect_consolidated_raw_records(
+        ctx,
         bytes,
         records,
         (ConsolidatedFamily::B, 0x60, None, "class60-record"),

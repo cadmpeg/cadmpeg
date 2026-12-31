@@ -126,7 +126,10 @@ pub(super) fn derive(
                                     CodecError::malformed("A8 parameter-map byte offset overflows")
                                 })?;
                             let record = CatiaSampledParameterMap {
-                                id: format!("catia:a8:sampled-parameter-map#{:00}", output.len()),
+                                id: super::offset_id(
+                                    "a8:sampled-parameter-map",
+                                    u64_from_index(byte_offset),
+                                ),
                                 source_index: u64_from_index(source_index),
                                 source_offset: u64_from_index(source_offset),
                                 byte_offset: u64_from_index(byte_offset),

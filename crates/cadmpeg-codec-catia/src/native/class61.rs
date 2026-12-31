@@ -92,10 +92,12 @@ impl TryFrom<Class61Wire> for CatiaConsolidatedClass61Record {
 }
 
 pub(super) fn records(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedClass61Record>, CodecError> {
     super::collect_consolidated_raw_records(
+        ctx,
         bytes,
         records,
         (

@@ -90,9 +90,9 @@ pub(super) fn validate_consolidated_chamfers(
 pub(super) fn validate_object_chamfers(
     rows: &[CatiaObjectChamfer],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_ordered_records_named(
         rows,
-        "object:chamfer",
+        |_, row| crate::native::offset_id("object:chamfer", row.byte_offset),
         |row| (&row.id, row.byte_offset),
         |row| {
             let payload_len = 23

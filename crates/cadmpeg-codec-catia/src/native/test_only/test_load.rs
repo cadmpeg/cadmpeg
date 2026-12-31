@@ -696,7 +696,7 @@ impl CatiaNative {
         > = namespace.arena_as("sampled_parameter_maps")?;
         sampled_parameter_maps.sort_by_key(|map| (map.source_index, map.source_offset));
         for (index, map) in sampled_parameter_maps.iter().enumerate() {
-            if map.id != format!("catia:a8:sampled-parameter-map#{index:00}") {
+            if map.id != crate::native::offset_id("a8:sampled-parameter-map", map.byte_offset) {
                 return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
                     "invalid sampled parameter map identity".to_owned(),
                 ));

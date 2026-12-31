@@ -325,7 +325,7 @@ pub(super) fn validate_native_links(
     }
     for (index, segment) in segments.iter().enumerate() {
         let parsed = container::finjpl_segments(&container::BodyExtent::whole(&segment.data));
-        let expected_id = format!("catia:outer:finjpl#{index}");
+        let expected_id = crate::native::offset_id("outer:finjpl", segment.byte_offset);
         if segment.id != expected_id
             || u64::try_from(segment.data.len()).ok() != Some(segment.byte_len)
             || segment.byte_offset.checked_add(segment.byte_len).is_none()

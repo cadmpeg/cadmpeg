@@ -213,7 +213,7 @@ pub(crate) fn parse(
                 })
                 .transpose()?;
             let id = format!("catia:outer:storage-member#{marker:010}");
-            let segment_id = format!("catia:outer:finjpl#{index}");
+            let segment_id = crate::native::finjpl_segment_id(segment.range.start);
             ctx.charge_entities(1, "admit CATIA native record")?;
             members.push(CatiaStoragePropertyMember {
                 id,
