@@ -521,6 +521,8 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeDraftSenseUnread => ("design.extrude-draft-sense-unread", Warning, DecodeDiagnostic),
     /// Extrude face offsets whose sense is not established (open item DI-130).
     DesignExtrudeOffsetSenseUnread => ("design.extrude-offset-sense-unread", Warning, DecodeDiagnostic),
+    /// Extrude face offsets whose side is that of the points of an earlier value.
+    DesignExtrudeOffsetSenseAssumed => ("design.extrude-offset-sense-assumed", Warning, DecodeDiagnostic),
     DesignBodySelectionAssumed => ("design.body-selection-assumed", Warning, DecodeDiagnostic),
     /// Unread targets taken to be the one solid before the feature.
     DesignBodyTargetAssumed => ("design.body-target-assumed", Warning, DecodeDiagnostic),
@@ -554,6 +556,8 @@ pub(crate) enum SldprtLossCode {
     DesignMoldOperandNative => ("design.mold-operand-native", Warning, DecodeDiagnostic),
     /// A gusset keeps the dimensions of its shape as native options.
     DesignGussetShapeNative => ("design.gusset-shape-native", Warning, DecodeDiagnostic),
+    /// A macro feature keeps its references, settings and dimensions as native options.
+    DesignMacroOperandNative => ("design.macro-operand-native", Warning, DecodeDiagnostic),
 
     DesignExtrudeProfileUnresolved => ("design.extrude-profile-unresolved", Warning, DecodeDiagnostic),
     DesignOperandNative => ("design.operand-native", Warning, DecodeDiagnostic),
@@ -1139,6 +1143,7 @@ mod tests {
                 "design.extrude-profile-differs",
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
+                "design.extrude-offset-sense-assumed",
                 "design.body-selection-assumed",
                 "design.body-target-assumed",
                 "design.hole-body-identifiers-native",
@@ -1163,6 +1168,7 @@ mod tests {
                 "design.weld-bead-native",
                 "design.mold-operand-native",
                 "design.gusset-shape-native",
+                "design.macro-operand-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.in-context-copy-unread",

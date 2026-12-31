@@ -1,10 +1,55 @@
-//! The thread feature (`moSweepThread_c`) and the bytes that can end it after its last object.
+//! The thread feature (`moSweepThread_c`), its method block and the bytes that can end it after its
+//! last object.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{add_or, at_eq, at_obj, bodyhead, f64s, feature, objat, refgeo, units_after_head};
-use crate::carchive::reader::{bad, Reader, Res, WalkedThread, WalkedThreadEnd, V};
+use crate::carchive::reader::{
+    bad, Reader, Res, WalkedThread, WalkedThreadEnd, WalkedThreadMethod, V,
+};
 use crate::carchive::rules::refs::handle_run;
+use crate::layout::modeled_thread_method_block as block;
+
+/// The bytes before u32 `1`, u32 `1` and 26 zero bytes in the older form of the method block.
+const OLDER_LEAD: usize = 40;
+
+/// Reads the 74 bytes before the closing objects of a thread that ends at `end`. Only the form of
+/// [`method_at`] states a method.
+pub(super) fn method_block(
+    r: &mut Reader<'_>,
+    end: &WalkedThreadEnd,
+) -> Res<Option<WalkedThreadMethod>> {
+    let mut older = vec![1, 0, 0, 0, 1, 0, 0, 0];
+    older.extend_from_slice(&[0; 26]);
+    if at_eq(r, r.p, OLDER_LEAD, &older) || !at_obj(r, r.p, block::LEN) {
+        r.skip(OLDER_LEAD);
+        r.expect_bytes(&older, "thread 1 1 26 zero")?;
+        return Ok(None);
+    }
+    let method = match end {
+        WalkedThreadEnd::Stated => method_at(r, r.p),
+        WalkedThreadEnd::Face(_) | WalkedThreadEnd::Edge(_) => None,
+    };
+    r.skip(block::LEN);
+    Ok(method)
+}
+
+/// The method in the block at `at`: a u32 `0` or `1` between zero bytes.
+fn method_at(r: &Reader<'_>, at: usize) -> Option<WalkedThreadMethod> {
+    let zeros = |from: usize, to: usize| {
+        at.checked_add(from)
+            .zip(to.checked_sub(from))
+            .is_some_and(|(from, len)| r.zeros(from, len))
+    };
+    if !zeros(block::ZERO_LEAD, block::METHOD) || !zeros(block::ZERO_TAIL, block::LEN) {
+        return None;
+    }
+    match r.pu32(at.checked_add(block::METHOD)?).ok()? {
+        0 => Some(WalkedThreadMethod::Cut),
+        1 => Some(WalkedThreadMethod::Add),
+        _ => None,
+    }
+}
 
 const END_POINT_LEAD: usize = 10;
 
@@ -108,14 +153,7 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
     } else if !face.is_null() {
         return Err(bad("thread face form"));
     }
-    let mut one_one = vec![1, 0, 0, 0, 1, 0, 0, 0];
-    one_one.extend_from_slice(&[0; 26]);
-    if !at_eq(r, r.p, 40, &one_one) && at_obj(r, r.p, 74) {
-        r.skip(74);
-    } else {
-        r.skip(40);
-        r.expect_bytes(&one_one, "thread 1 1 26 zero")?;
-    }
+    let method = method_block(r, &end)?;
     let mut cylinder = None;
     while objat(r, r.p) {
         let at = r.p;
@@ -139,6 +177,7 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
             axis,
             start,
             end,
+            method,
             face: cylinder,
         });
     }
@@ -194,5 +233,62 @@ mod value_tests {
         assert_eq!(read(1, f64::NAN, 14.0), None);
         assert_eq!(read(1, 0.5, 0.0), None);
         assert_eq!(read_with(&[0; 20], None, |reader| per_mm(reader, 20)), None);
+    }
+}
+
+#[cfg(test)]
+mod method_tests {
+    use super::{block, method_block};
+    use crate::carchive::reader::{WalkedThreadEnd, WalkedThreadMethod};
+    use crate::test_support::carchive::{declaration, read_with};
+    use cadmpeg_test_support::bytes::push_fields;
+
+    /// The method that the 74 bytes `fields` before an object state for a thread that ends at `end`.
+    fn method(fields: &str, end: &WalkedThreadEnd) -> Option<WalkedThreadMethod> {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, fields);
+        assert_eq!(bytes.len(), block::LEN, "{fields}");
+        bytes.extend(declaration("moCylinderRef_w"));
+        read_with(&bytes, None, |reader| {
+            let method = method_block(reader, end).expect("a method block");
+            assert_eq!(reader.p, block::LEN, "{fields}");
+            method
+        })
+    }
+
+    #[test]
+    fn a_block_of_zero_bytes_around_its_word_states_the_method() {
+        let stated = |fields| method(fields, &WalkedThreadEnd::Stated);
+        assert_eq!(stated("00*28 u32:0 00*42"), Some(WalkedThreadMethod::Cut));
+        assert_eq!(stated("00*28 u32:1 00*42"), Some(WalkedThreadMethod::Add));
+    }
+
+    #[test]
+    fn a_block_of_another_content_states_no_method() {
+        for fields in [
+            "00*28 u32:2 00*42",
+            "01 00*27 u32:1 00*42",
+            "00*27 01 u32:0 00*42",
+            "00*28 u32:1 01 00*41",
+            "00*28 u32:0 00*41 01",
+            "00*8 u32:1 u32:0 u32:1 00*54",
+            "00*40 u32:1 u32:1 00*26",
+            "00*28 u32:1 00*8 u32:1 u32:1 00*26",
+        ] {
+            assert_eq!(method(fields, &WalkedThreadEnd::Stated), None, "{fields}");
+        }
+    }
+
+    #[test]
+    fn a_block_after_an_end_face_or_an_end_edge_states_no_method() {
+        for end in [
+            WalkedThreadEnd::Face(None),
+            WalkedThreadEnd::Face(Some(vec![81, 7, 3])),
+            WalkedThreadEnd::Edge(None),
+        ] {
+            for fields in ["00*28 u32:0 00*42", "00*28 u32:1 00*42"] {
+                assert_eq!(method(fields, &end), None, "{end:?} {fields}");
+            }
+        }
     }
 }

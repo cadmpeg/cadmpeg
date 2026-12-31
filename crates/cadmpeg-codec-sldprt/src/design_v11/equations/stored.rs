@@ -15,6 +15,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::declaration::declaration_at;
 use cadmpeg_core::decode::View;
 
 use super::line::{Line, Segment};
@@ -153,9 +154,7 @@ fn repeat_token(payload: &[u8], at: usize) -> Option<u16> {
 
 fn class_end(payload: &[u8], at: usize) -> Option<usize> {
     if payload.get(at..)?.starts_with(NEW_CLASS) {
-        let len_at = at.checked_add(NEW_CLASS.len())?;
-        let length = View::u16_le_at(payload, len_at)?;
-        return len_at.checked_add(2)?.checked_add(usize::from(length));
+        return declaration_at(payload, at)?.body();
     }
     repeat_token(payload, at).and_then(|_| at.checked_add(2))
 }

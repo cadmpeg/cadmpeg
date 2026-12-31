@@ -36,33 +36,20 @@ fn a_refusal_the_backend_drops_refuses_the_encode() {
 
 macro_rules! support_writer {
     ($name:ident, $support:expr) => {
-        struct $name;
-
-        impl EncoderBackend for $name {
-            const FORMAT: FormatId = crate::format_id!("test");
-            const NAME: &'static str = "test";
-            const DEMAND: cadmpeg_core::decode::DecodeDemand =
-                cadmpeg_core::decode::DecodeDemand::at(DecodeDepth::Geometry);
-            const REUSES_SOURCE: bool = false;
-            const EDIT_SUPPORT: EditSupport = $support;
-            type Target = DialectFree;
-            const TARGET: DialectFree = DialectFree;
-
-            fn plan_resolved(
-                &self,
-                _: &DecodeContext<'_>,
-                _token: crate::native::NativeToken,
-                input: EncodeInput<'_>,
-                (): (),
-            ) -> Result<ExportBody, CodecError> {
-                Ok(ExportBody::synthesized(
-                    Vec::new(),
-                    input.ir,
-                    ArenaCoverage::Complete,
-                    NativeDispositions::written(),
-                ))
-            }
-        }
+        super::synthesized_backend!(
+            $name;
+            format = "test",
+            name = "test",
+            demand = cadmpeg_core::decode::DecodeDemand::at(DecodeDepth::Geometry),
+            edit = $support,
+            per_file = false,
+            body = |self, input| Ok(ExportBody::synthesized(
+                Vec::new(),
+                input.ir,
+                ArenaCoverage::Complete,
+                NativeDispositions::written(),
+            ))
+        );
     };
 }
 

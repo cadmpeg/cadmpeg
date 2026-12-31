@@ -2608,7 +2608,7 @@ Spec §Extrusion feature objects · layout: byte offsets · size: 36 B
 Offsets from the end of the scale's `moPMarkRecord_c`. The scaled bodies follow the body count.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+- `crates/cadmpeg-codec-sldprt/src/stored.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -3265,7 +3265,7 @@ Spec §11.3 · layout: byte offsets · size: 13 B
 Offsets are from the end of the name tail.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/assembly/mates.rs`
+- `crates/cadmpeg-codec-sldprt/src/stored.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -4469,7 +4469,7 @@ Parsed by:
 | 10 | 4 | `selector` | `u32` | little | spec | Its selector is the principal-plane selector |
 | 14 | 1 | `matrix_present` | `u8` | little | spec | Its f64 matrix is row-major |
 | 15 | 72 | `basis` | `f64[9]` | little | spec | Row-major; the columns are the frame's u-axis, v-axis and normal. |
-| 87 | 24 | `translation` | `f64[3]` | little | spec | Its translation is zero |
+| 87 | 24 | `translation` | `f64[3]` | little | spec | Its translation `t`, in metres, has a zero normal component |
 | 111 | 8 | `scale` | `f64` | little | spec | its homogeneous scale is `1` |
 | 119 | 3 | `trailer_reserved` | `bytes[3]` | little | spec | A principal-plane component record has the 138-byte extent |
 | 122 | 4 | `trailer_kind` | `u32` | little | spec | A principal-plane component record has the 138-byte extent |
@@ -4497,7 +4497,7 @@ Parsed by:
 | 14 | 4 | `selector` | `u32` | little | spec | Its selector is the principal-plane selector |
 | 18 | 1 | `matrix_present` | `u8` | little | spec | Its f64 matrix is row-major |
 | 19 | 72 | `basis` | `f64[9]` | little | spec | Its f64 matrix is row-major |
-| 91 | 24 | `translation` | `f64[3]` | little | spec | Its translation is zero |
+| 91 | 24 | `translation` | `f64[3]` | little | spec | Its translation `t`, in metres, has a zero normal component |
 | 115 | 8 | `scale` | `f64` | little | spec | its homogeneous scale is `1` |
 | 123 | 3 | `trailer_reserved` | `bytes[3]` | little | spec | From the reserved field on, the two forms are the same |
 | 126 | 4 | `trailer_kind` | `u32` | little | spec | From the reserved field on, the two forms are the same |
@@ -4606,12 +4606,12 @@ Parsed by:
 | 10 | 4 | `selector` | `u32` | little | spec | `2` Top, `1` Right. |
 | 14 | 1 | `matrix_present` | `u8` | little | spec | Its f64 matrix is row-major, with the sketch's u-axis, v-axis, and normal as columns · value `1` |
 | 15 | 72 | `basis` | `f64[9]` | little | spec | Row-major; the columns are the sketch's u-axis, v-axis and normal. |
-| 87 | 24 | `translation` | `f64[3]` | little | spec | Zero. |
+| 87 | 24 | `translation` | `f64[3]` | little | spec | In metres; the normal component is zero. |
 | 111 | 8 | `scale` | `f64` | little | spec | its homogeneous scale is `1` |
 | 119 | 3 | `second_marker` | `bytes[3]` | little | spec | The record can have a second frame after the scale: `00 01 00` |
-| 122 | 1 | `second_flag` | `u8` | little | spec | in `compact_principal_plane_component_second_translation`, the flag byte `0`, a zero translation and f64 `1` · value `0` |
-| 123 | 24 | `second_translation` | `f64[3]` | little | spec | Zero. |
-| 147 | 8 | `second_scale` | `f64` | little | spec | in `compact_principal_plane_component_second_translation`, the flag byte `0`, a zero translation and f64 `1` |
+| 122 | 1 | `second_flag` | `u8` | little | spec | in `compact_principal_plane_component_second_translation`, the flag byte `0`, the translation of the first frame and f64 `1` · value `0` |
+| 123 | 24 | `second_translation` | `f64[3]` | little | spec | The translation of the first frame. |
+| 147 | 8 | `second_scale` | `f64` | little | spec | in `compact_principal_plane_component_second_translation`, the flag byte `0`, the translation of the first frame and f64 `1` |
 | 155 | 1 | `trailer_reserved` | `u8` | little | spec | then one zero byte, the trailer-kind word `2`, `3` or `4`, and the trailer-sentinel word |
 | 156 | 4 | `trailer_kind` | `u32` | little | spec | then one zero byte, the trailer-kind word `2`, `3` or `4`, and the trailer-sentinel word |
 | 160 | 4 | `trailer_sentinel` | `u32` | little | spec | then one zero byte, the trailer-kind word `2`, `3` or `4`, and the trailer-sentinel word |
@@ -4633,13 +4633,13 @@ Parsed by:
 | 10 | 4 | `selector` | `u32` | little | spec | `2` Top, `1` Right. |
 | 14 | 1 | `matrix_present` | `u8` | little | spec | Its f64 matrix is row-major, with the sketch's u-axis, v-axis, and normal as columns · value `1` |
 | 15 | 72 | `basis` | `f64[9]` | little | spec | Row-major; the columns are the sketch's u-axis, v-axis and normal. |
-| 87 | 24 | `translation` | `f64[3]` | little | spec | Zero. |
+| 87 | 24 | `translation` | `f64[3]` | little | spec | In metres; the normal component is zero. |
 | 111 | 8 | `scale` | `f64` | little | spec | its homogeneous scale is `1` |
 | 119 | 3 | `second_marker` | `bytes[3]` | little | spec | The record can have a second frame after the scale: `00 01 00` |
-| 122 | 1 | `second_flag` | `u8` | little | spec | in `compact_principal_plane_component_second_rotation`, the flag byte `1`, a row-major rotation, a zero translation and f64 `1` · value `1` |
+| 122 | 1 | `second_flag` | `u8` | little | spec | in `compact_principal_plane_component_second_rotation`, the flag byte `1`, a row-major rotation, the translation of the first frame and f64 `1` · value `1` |
 | 123 | 72 | `second_basis` | `f64[9]` | little | spec | The identity, a half turn about one axis of the first frame, or a turn about its normal. |
-| 195 | 24 | `second_translation` | `f64[3]` | little | spec | Zero. |
-| 219 | 8 | `second_scale` | `f64` | little | spec | in `compact_principal_plane_component_second_rotation`, the flag byte `1`, a row-major rotation, a zero translation and f64 `1` |
+| 195 | 24 | `second_translation` | `f64[3]` | little | spec | The translation of the first frame. |
+| 219 | 8 | `second_scale` | `f64` | little | spec | in `compact_principal_plane_component_second_rotation`, the flag byte `1`, a row-major rotation, the translation of the first frame and f64 `1` |
 | 227 | 1 | `trailer_reserved` | `u8` | little | spec | then one zero byte, the trailer-kind word `2`, `3` or `4`, and the trailer-sentinel word |
 | 228 | 4 | `trailer_kind` | `u32` | little | spec | then one zero byte, the trailer-kind word `2`, `3` or `4`, and the trailer-sentinel word |
 | 232 | 4 | `trailer_sentinel` | `u32` | little | spec | then one zero byte, the trailer-kind word `2`, `3` or `4`, and the trailer-sentinel word |
@@ -4744,6 +4744,58 @@ Parsed by:
 | 79 | 24 | `zero_after_points` | `bytes[24]` | little | spec | twenty-four zero bytes at +79 |
 | 103 | 2 | `direction_marker` | `u16` | little | spec | the u16 `1` at +103 · value `1` |
 | 105 | 24 | `direction` | `f64[3]` | little | spec | the unit direction at +105 |
+
+## `extrusion_displayed_dimension_points`
+
+Spec §2 · layout: byte offsets · size: 188 B
+
+Offsets from the f64 value of the dimension. The points are in model coordinates, in metres.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/setbacks.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `value` | `f64` | little | spec | from the f64 value |
+| 8 | 1 | `zero_after_value` | `u8` | little | spec | a zero byte at +8 |
+| 9 | 2 | `handle` | `u16` | little | spec | an object handle at +9 |
+| 11 | 4 | `object_id` | `u32` | little | spec | the parameter object identifier at +11 |
+| 35 | 1 | `display_flag` | `u8` | little | spec | the byte `1` at +35 |
+| 36 | 16 | `display_scale` | `f64[2]` | little | spec | two f64 `1` at +36 |
+| 60 | 8 | `names` | `bytes[8]` | little | spec | two empty strings at +60 |
+| 73 | 1 | `repeated_flag` | `u8` | little | spec | the byte `1` at +73 |
+| 74 | 16 | `repeated_scale` | `f64[2]` | little | spec | two f64 `1` at +74 |
+| 104 | 12 | `more_names` | `bytes[12]` | little | spec | three empty strings at +104 |
+| 122 | 18 | `zero_before_points` | `bytes[18]` | little | spec | eighteen zero bytes at +122 |
+| 140 | 24 | `start_point` | `f64[3]` | little | spec | the start point at +140 |
+| 164 | 24 | `end_point` | `f64[3]` | little | spec | the end point at +164 |
+
+Unstated regions:
+
+- `15..35` (20 B): The bytes between the fields that identify the display and its points; their meaning is not established.
+- `52..60` (8 B): The bytes between the fields that identify the display and its points; their meaning is not established.
+- `68..73` (5 B): The bytes between the fields that identify the display and its points; their meaning is not established.
+- `90..104` (14 B): The bytes between the fields that identify the display and its points; their meaning is not established.
+- `116..122` (6 B): The bytes between the fields that identify the display and its points; their meaning is not established.
+
+## `extrusion_draft_dimension_points`
+
+Spec §2 · layout: byte offsets · size: 103 B
+
+Offsets from the f64 value of the draft dimension. The points are in model coordinates, in metres.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/setbacks.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `value` | `f64` | little | spec | Offsets count from the f64 angle |
+| 8 | 3 | `trailer_zero_prefix` | `bytes[3]` | little | spec | three zero bytes at +8 |
+| 11 | 4 | `object_id` | `u32` | little | spec | the parameter object identifier at +11 |
+| 15 | 16 | `zero_before_points` | `bytes[16]` | little | spec | sixteen zero bytes at +15 |
+| 31 | 24 | `travel_point` | `f64[3]` | little | spec | the point along the travel at +31 |
+| 55 | 24 | `wall_point` | `f64[3]` | little | spec | the point along the wall at +55 |
+| 79 | 24 | `profile_point` | `f64[3]` | little | spec | the point of the profile at +79 |
 
 ## `extrusion_vertex_point_tail`
 
@@ -4936,20 +4988,27 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 1 | `twist_lead` | `u8` | little | spec | the byte at +4 is `08` |
 | 8 | 8 | `scale` | `f64` | little | spec | The options hold f64 `1` at +8 · value `1.0` |
+| 34 | 1 | `twist_mark` | `u8` | little | spec | the byte at +34 is `02` |
 | 35 | 1 | `thin` | `u8` | little | spec | a thin byte (`0` or `1`) at +35 |
 | 36 | 8 | `thickness` | `f64` | little | spec | the wall thickness as an f64 in metres at +36 |
 | 44 | 8 | `second_thickness` | `f64` | little | spec | a second f64 thickness at +44 |
 | 52 | 4 | `wall_type` | `u32` | little | spec | the u32 wall type at +52 |
+| 56 | 4 | `twist_first_word` | `u32` | little | spec | the u32 at +56 is `1` |
+| 60 | 4 | `twist_second_word` | `u32` | little | spec | the u32 at +60 is `1` |
+| 64 | 8 | `twist` | `f64` | little | spec | the twist as an f64 in radians at +64 |
+| 72 | 8 | `turns` | `f64` | little | spec | the number of turns as an f64 at +72 |
 | 86 | 2 | `circular_section` | `u16` | little | spec | Their circular-section selector u16 |
 | 88 | 2 | `section_word` | `u16` | little | spec | A zero section word follows the selector · value `0` |
 | 90 | 8 | `diameter` | `f64` | little | spec | The section diameter f64 is in metres |
 
 Unstated regions:
 
-- `0..8` (8 B): Sweep options before the f64 1.
-- `16..35` (19 B): Sweep options between the f64 1 and the thin byte.
-- `56..86` (30 B): Sweep options between the wall type and the section fields.
+- `0..4` (4 B): Sweep options before the byte at +4 that a twist sets.
+- `5..8` (3 B): Sweep options between the byte at +4 and the f64 1.
+- `16..34` (18 B): Sweep options between the f64 1 and the byte at +34 that a twist sets.
+- `80..86` (6 B): Sweep options between the number of turns and the section fields.
 - `98..105` (7 B): Sweep options after the section diameter.
 
 ## `sweep_reference_blob_trailer`
@@ -7270,7 +7329,7 @@ Unstated regions:
 Spec §11.9 · layout: byte offsets · size: 33 B
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/frame.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -7283,7 +7342,7 @@ Parsed by:
 Spec §11.9 · layout: byte offsets · size: 105 B
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/frame.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -7546,6 +7605,19 @@ Parsed by:
 | 12 | 4 | `version` | `u32` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
 | 16 | 8 | `zeros` | `bytes[8]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
 | 24 | 24 | `point` | `f64[3]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
+
+## `modeled_thread_method_block`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 74 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/thread.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 28 | `zero_lead` | `bytes[28]` | little | spec | 28 zero bytes, the thread method |
+| 28 | 4 | `method` | `u32` | little | spec | Method `0` cuts the profile out of the body, and method `1` adds the profile to the body |
+| 32 | 42 | `zero_tail` | `bytes[42]` | little | spec | and 42 zero bytes |
 
 ## `loft_group_member_tail`
 

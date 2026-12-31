@@ -431,11 +431,10 @@ pub(crate) fn name_released(
         join_sorted(tail.marked.get_or_insert_with(Vec::new), marked);
     }
     tail.stated.extend(stated);
-    let head_len = loss
-        .message
-        .strip_suffix(&old)
-        .map_or(loss.message.len(), str::len);
-    loss.message.truncate(head_len);
+    // message-text: the text gets a new tail for the old one
+    if let Some(head) = loss.message.strip_suffix(&old).map(str::len) {
+        loss.message.truncate(head);
+    }
     loss.message.push_str(&tail_text(tail));
 }
 

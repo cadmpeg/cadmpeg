@@ -132,3 +132,37 @@ fn the_owner_position_of_a_typed_owners_thread_survives_the_wire() {
         assert_eq!(json::to_value(construction).unwrap(), wire);
     }
 }
+
+#[test]
+fn the_groups_of_a_counted_thread_lead_the_first_reference_pairs() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use crate::records::feature::thread::DesignThreadForm;
+    use crate::records::identity::ReferenceRun;
+
+    let mut scope = DesignParameterScope::try_empty(
+        "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
+        DesignFeatureKind::Thread,
+        40,
+    )
+    .unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.reference_count_offset += 200;
+            draft.reference_members = ReferenceRun::unlocated(vec![11, 12, 13, 14]);
+            draft.layout_fixture_frame();
+        })
+        .unwrap();
+    for form in [
+        DesignThreadForm::StandardLegacy,
+        DesignThreadForm::StandardCompact,
+    ] {
+        for groups in [&[11][..], &[11, 13]] {
+            assert!(form.face_groups_hold(groups, &scope, &[]));
+        }
+        for groups in [&[][..], &[13], &[11, 12], &[11, 13, 15]] {
+            assert!(!form.face_groups_hold(groups, &scope, &[]));
+        }
+    }
+    assert!(DesignThreadForm::Standard.face_groups_hold(&[11], &scope, &[]));
+    assert!(!DesignThreadForm::Standard.face_groups_hold(&[11, 13], &scope, &[]));
+}

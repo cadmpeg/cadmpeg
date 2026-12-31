@@ -64,6 +64,7 @@ const CLASSES: &[&str] = &[
     "Assoc subsystem Standard Relation implementation",
     "LinkCns",
     "CLSID_JLinkCns2d",
+    "TopologyProxyObject",
 ];
 
 fn form(name: &str) -> u16 {
@@ -1095,6 +1096,7 @@ fn ref_plane_proxy_projects_collinear_point_on_tangent_and_linear_dim() {
 mod point_fix;
 mod projected;
 mod projected_links;
+mod shorter_projected;
 mod shorter_records;
 mod sketch_dimensions;
 

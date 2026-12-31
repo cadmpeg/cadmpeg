@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use super::error;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
+use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::pmi::{PmiDimension, PmiQuantity};
@@ -27,12 +27,9 @@ pub(super) struct BoundParameters<'a> {
 impl<'a> BoundParameters<'a> {
     pub(super) fn new(ir: &'a CadIr) -> Self {
         Self {
-            design: ir
-                .design
-                .parameters
-                .iter()
-                .map(|parameter| (parameter.id.as_str(), parameter))
-                .collect(),
+            design: cadmpeg_ir::queries::design::by_id(&ir.design.parameters, |parameter| {
+                parameter.id.as_str()
+            }),
         }
     }
 
@@ -41,22 +38,24 @@ impl<'a> BoundParameters<'a> {
     }
 
     pub(super) fn nominal(&self, dimension: &PmiDimension) -> ResolvedNominal {
-        match dimension.nominal.as_ref() {
-            Some(Dimension::Literal(value)) => ResolvedNominal {
-                quantity: Some(value.quantity),
-                number: Some(value.value.get()),
-            },
-            Some(Dimension::Parameter(id) | Dimension::Negated(id)) => {
-                let parameter = self.design(id.as_str());
-                ResolvedNominal {
-                    quantity: parameter.and_then(|p| bound_quantity(p.kind.as_ref()?)),
-                    number: parameter.and_then(|p| match p.value.as_ref() {
-                        Some(ParameterValue::Number(size)) => Some(size.get()),
-                        _ => None,
-                    }),
-                }
-            }
-            None => ResolvedNominal::default(),
+        let Some(nominal) = dimension.nominal.as_ref() else {
+            return ResolvedNominal::default();
+        };
+        let Some((id, negated)) = nominal.binding() else {
+            return match nominal.literal() {
+                Some(value) => ResolvedNominal {
+                    quantity: Some(value.quantity),
+                    number: Some(value.value.get()),
+                },
+                None => ResolvedNominal::default(),
+            };
+        };
+        let parameter = self.design(id.as_str());
+        ResolvedNominal {
+            quantity: parameter.and_then(|p| bound_quantity(p.kind.as_ref()?)),
+            number: parameter
+                .and_then(|p| p.value.as_ref())
+                .and_then(|value| Dimension::<f64>::from_cache(value, negated).ok()),
         }
     }
 }
@@ -123,5 +122,31 @@ pub(super) fn check_bound_nominal(
                 "dimension nominal binds {id}, whose kind disagrees with the dimension's kind"
             ),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::pmi::PmiDimensionKind;
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    #[test]
+    fn negated_bound_nominal_uses_negated_cached_value() {
+        let mut ir = CadIr::empty();
+        let mut param = cadmpeg_ir::test_support::design::parameter(
+            "len",
+            ValueKind::Quantity(Quantity::LENGTH),
+        );
+        let pid = param.id.clone();
+        param.value = Some(ParameterValue::Number(FiniteReal::new(12.5).unwrap()));
+        ir.design.parameters.push(param);
+        let bounds = BoundParameters::new(&ir);
+        let mut dim = PmiDimension::new(PmiDimensionKind::Linear);
+        dim.nominal = Some(Dimension::Negated(pid));
+        let resolved = bounds.nominal(&dim);
+        assert_eq!(resolved.quantity, Some(PmiQuantity::Length));
+        assert_eq!(resolved.number, Some(-12.5));
     }
 }
