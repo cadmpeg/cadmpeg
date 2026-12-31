@@ -19,12 +19,12 @@ use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure, SketchRelation,
 };
-use cadmpeg_ir::design::parameter::{dimension_binding, DimensionBinding, ValueKind};
+use cadmpeg_ir::design::parameter::{dimension_binding, DimensionBinding};
 use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
 use cadmpeg_ir::design::stated_relation::{
     CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
 };
-use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};

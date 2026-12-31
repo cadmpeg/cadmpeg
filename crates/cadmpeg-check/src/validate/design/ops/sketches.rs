@@ -1199,7 +1199,7 @@ fn check_relation<S: Space>(
                 ops.operand(member, findings);
             }
             let shapes: Vec<Shape> = members.iter().filter_map(|m| ops.shape(m)).collect();
-            let kind = equal_takes(shapes.iter().copied(), line, |shape| shape.circular());
+            let kind = equal_takes(shapes.iter().copied(), line, Shape::circular);
             if members.len() < 2 || !kind {
                 ops.refuse(findings, cadmpeg_ir::rule!("design.equal-takes-least-two-members-one", "Equal takes at least two members of one kind class, lines or circular entities"));
             }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::construction::Construction;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureDefinition;
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::ops::assembly::{MirrorComponents, MirrorResult, PlaceSet};

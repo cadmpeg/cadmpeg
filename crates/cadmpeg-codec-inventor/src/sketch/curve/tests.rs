@@ -206,6 +206,7 @@ fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
             &constraint,
             &by_record,
             &std::collections::HashMap::new(),
+            &std::collections::BTreeMap::new(),
             &std::collections::HashSet::new(),
         )
         .unwrap()

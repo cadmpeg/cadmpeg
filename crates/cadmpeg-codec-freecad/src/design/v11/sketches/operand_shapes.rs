@@ -43,7 +43,7 @@ pub(super) fn fit(view: &View<'_>, relation: &SketchRelation<Planar>) -> bool {
         } => all(&[a, b], &[Shape::Line]),
         SketchRelation::Radial { of, .. } => view.curve(of).is_none_or(is_circular),
         SketchRelation::Equal { members } => equal_takes(
-            members.iter().filter_map(|operand| shape(operand)),
+            members.iter().filter_map(shape),
             |shape| shape == Shape::Line,
             |shape| shape == Shape::Circular,
         ),

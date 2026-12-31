@@ -231,6 +231,7 @@ fn spline_point_on_the_resolved_curve_is_coincident() {
             &raw,
             &on_entities,
             &HashMap::new(),
+            &std::collections::BTreeMap::new(),
             &std::collections::HashSet::new(),
         )
         .expect("resolved operands")
@@ -256,6 +257,7 @@ fn spline_point_on_the_resolved_curve_is_coincident() {
             &raw,
             &off_entities,
             &HashMap::new(),
+            &std::collections::BTreeMap::new(),
             &std::collections::HashSet::new(),
         )
         .expect("resolved operands")

@@ -898,7 +898,7 @@ pub(crate) fn put_stations(
         .zip(radii)
         .map(|(station, radius)| {
             let station = ValueStation::at_fraction(
-                Along::Chain,
+                Along::Chain {},
                 Dimension::Literal(Fraction::new(*station)?),
                 Some(Dimension::Literal(NonNegativeLength::new(*radius)?)),
             );

@@ -121,7 +121,7 @@ pub(super) fn project<'a, P>(
                 &format!("{}_slot_{slot}", kind.word),
             )
             .ok_or_else(|| CodecError::malformed("Inventor feature slot key is blank"))?;
-            let value = parameter(ordinal).and_then(parameter_option).or_else(|| {
+            let value = parameter(ordinal).map(parameter_option).or_else(|| {
                 property(ordinal).and_then(|record| match record.kind {
                     PmDcFeaturePropertyKind::Boolean { value, .. } => {
                         Some(NativeOption::Bool(Dimension::Literal(value)))

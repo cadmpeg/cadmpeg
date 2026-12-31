@@ -62,6 +62,7 @@ const OFFSET_ENTRY_LEN: usize = offset_cns_2d_entry::LEN;
 
 const EPS_DIST_MM: f64 = 1e-4;
 pub(super) const EPS_TAN_MM: f64 = 1e-2;
+const OFFSET_OPERATION: &str = "project Solid Edge sketch offset constraint";
 const EPS_OFFSET_MM: f64 = 1e-3;
 const EPS_PARALLEL: f64 = 1e-5;
 const EPS_ANGLE: f64 = 1e-9;
@@ -1061,15 +1062,18 @@ fn project_offset(
     else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    const OPERATION: &str = "project Solid Edge sketch offset constraint";
     let id = |index| constraint_id_indexed(rctx.source_profile, object.id, index);
     let (along_id, against) = match against {
         Some(against) => (id(0), Some((id(1), against))),
         None => (constraint_id(rctx.source_profile, object.id), None),
     };
-    rctx.emit(along_id, OPERATION, SketchRelation::Offset(along))?;
+    rctx.emit(along_id, OFFSET_OPERATION, SketchRelation::Offset(along))?;
     if let Some((against_id, against)) = against {
-        rctx.emit(against_id, OPERATION, SketchRelation::Offset(against))?;
+        rctx.emit(
+            against_id,
+            OFFSET_OPERATION,
+            SketchRelation::Offset(against),
+        )?;
     }
     Ok(MemberOutcome::Emitted)
 }
