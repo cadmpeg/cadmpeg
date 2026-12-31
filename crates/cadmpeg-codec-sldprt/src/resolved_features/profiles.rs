@@ -375,6 +375,18 @@ impl ExactProfiles {
         sole::sole_in(&self.walks.get(lane)?.chamfers, |held| held.name == name)
     }
 
+    /// The lists of the two faces that bound `edge`, which has a reference without a list, where
+    /// every component of the lane `lane` that names it gives the same two.
+    pub(crate) fn unlisted_edge_faces(
+        &self,
+        lane: &str,
+        edge: &crate::carchive::reader::WalkedEntity,
+    ) -> Option<&[Vec<u32>]> {
+        let edges = self.walks.get(lane)?.unlisted_edges.iter();
+        let named = edges.filter(|(held, _)| held == edge);
+        sole::unanimous(named.map(|(_, faces)| faces.as_slice()))
+    }
+
     /// The lengths, in metres, of the parameters named `name` that stand
     /// outside a feature object.
     pub(crate) fn loose_lengths(&self, name: &str) -> Vec<f64> {
