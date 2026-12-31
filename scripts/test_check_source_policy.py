@@ -7,6 +7,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -825,9 +826,95 @@ class MessageDecisions(unittest.TestCase):
             "while names(&loss.message, id) { step(); }",
             "match loss.message.find(':') { Some(_) => keep(), None => drop() }",
             "if loss.message.starts_with(HEAD) { keep = false; }\nloss.message = text;",
+            "if names(loss.message.as_str(), id) { keep = false; }",
+            "if names(loss.message.clone(), id) { keep = false; }",
+            "if names(&*loss.message, id) { keep = false; }",
+            "match loss.message.as_str() { HEAD => keep(), _ => drop() }",
+            "let listed = matches!(loss.message.as_str(), HEAD | TAIL);",
+            "let listed = losses.last()?.message.contains(HEAD);",
+            "let listed = first(&losses, at(0)).message.contains(HEAD);",
+            "let listed = text == losses.last()?.message;",
+            "let listed = loss.message[4..].starts_with(HEAD);",
+            "if loss.message.get(..4) == Some(HEAD) { keep = false; }",
+            "losses.retain(|loss| loss.code != code || texts.insert(loss.message.clone()));",
+            "losses.retain(|loss| texts.insert((loss.code.clone(), loss.message.clone())));",
+            "if let Some(id) = id && names(&loss.message, id) { keep = false; }",
+            "match loss { _ if names(&loss.message, id) => keep(), _ => drop() }",
         ]:
             with self.subTest(body=body):
                 self.assertEqual(self.lines(body), [2])
+
+    def test_each_documented_test_and_predicate_is_reported(self) -> None:
+        section = (policy.ROOT / "docs/source-policy.md").read_text().split("## Message text")[1].split("\n## ")[0]
+        predicates, tests = [line for line in section.splitlines() if line.startswith(("- In the", "- Anywhere"))]
+        predicates = re.findall(r"`(\w+)`", predicates.split("arguments of")[1].split(": each")[0])
+        tests, views = tests.split("a call on the text of")[1].split("The text can go through")
+        self.assertIn("retain", predicates)
+        for name in predicates:
+            with self.subTest(predicate=name):
+                self.assertEqual(self.lines(f"losses.{name}(|loss| names(&loss.message));"), [2])
+        for name in re.findall(r"`(\w+)`", tests):
+            with self.subTest(test=name):
+                self.assertEqual(self.lines(f"let part = loss.message.{name}(HEAD);"), [2])
+        for name in re.findall(r"`(\w+)`", views):
+            with self.subTest(view=name):
+                self.assertEqual(self.lines(f"let same = loss.message.{name}() == text;"), [2])
+
+    def test_a_write_that_carries_another_effect_is_rejected(self) -> None:
+        for body in [
+            "if loss.message.contains(HEAD) { loss.code = OTHER; loss.message = text; }",
+            "if loss.message.contains(HEAD) { keep = false; other.message = text; }",
+            "if loss.message.contains(HEAD) { other.message = text; }",
+            "if loss.message.contains(HEAD) { loss.message = text; } else { keep = false; }",
+            "loss.message = match loss.message.strip_prefix(HEAD) { Some(_) => { keep = false; text } None => text };",
+            "losses.retain_mut(|loss| !loss.message.contains(HEAD) || { loss.message.clear(); true });",
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.lines(body), [2])
+
+    def test_a_reason_admits_the_read_of_the_next_statement(self) -> None:
+        for body in [
+            "for part in loss.message.split('\\n') { print(part); }",
+            "let shown = loss.message.split_once('\\n').map_or(loss.message.as_str(), |cut| cut.0);",
+            "let wrapped = loss.message.split_whitespace().collect::<Vec<_>>().join(\" \");",
+            "if !loss.message.ends_with('.') { out.push('.'); }",
+            "if width(&loss.message) > 80 { wrap(); }",
+            "if emit(&loss.message).is_err() { return; }",
+            "let Some(rest) = loss.message.strip_prefix(HEAD) else { return; };\nloss.message = rest.to_owned();",
+            "let shown = loss\n    .message\n    .split_once(TAIL);",
+            "kept\n    || stated.insert((loss.code.clone(), wrap(loss.message.split_once(TAIL))));",
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(len(self.lines(body)), 1)
+                self.assertEqual(self.lines("// message-text: the layout for a terminal\n" + body), [])
+        self.assertEqual(self.lines("let shown = loss\n// message-text: the layout\n.message\n.split_once(TAIL);"), [])
+
+    def test_a_reason_admits_one_statement_and_a_stale_or_empty_one_fails(self) -> None:
+        read = "let shown = loss.message.split_once(TAIL);"
+        self.assertEqual(self.lines(f"// message-text: the layout\n{read}\n{read}"), [4])
+        self.assertEqual(self.lines("// message-text: the layout\nprint(&loss.message);"), [2])
+        self.assertEqual(self.lines("// message-text: the layout\nprint(text);"), [2])
+        self.assertEqual(self.lines(f"// message-text:\n{read}"), [3])
+        self.assertEqual(self.lines(f"let text = r#\"\n// message-text: no\n\"#; {read}"), [4])
+
+    def test_the_documented_gaps_pass(self) -> None:
+        for body in [
+            "let text = &loss.message;\nif text.contains(HEAD) { keep = false; }",
+            "let hit = losses.iter().map(|loss| &loss.message).any(|text| text.contains(HEAD));",
+            "let hit = names(&loss.message);",
+            "if let Some(id) = id_in(&loss.message) { drop(id); }",
+            "let ids = losses.iter().filter_map(|loss| id_in(&loss.message));",
+            "if let HEAD = loss.message.as_str() { keep = false; }",
+            "if loss.reason.contains(HEAD) || error.to_string().contains(HEAD) { keep = false; }",
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.lines(body), [])
+
+    def test_the_test_support_crate_is_skipped(self) -> None:
+        source = "fn helper() { assert!(loss.message.contains(id)); }\n"
+        for crate, count in [("cadmpeg-test-support", 0), ("cadmpeg-ir", 1)]:
+            findings = policy.scan_patterns(policy.ROOT / f"crates/{crate}/src/losses.rs", source)
+            self.assertEqual(len([item for item in findings if item.rule == "message_decision"]), count)
 
     def test_one_statement_is_reported_once(self) -> None:
         self.assertEqual(self.lines("let id = loss\n    .message\n    .split_once(a)?.1.split_once(b)?.0;"), [3])
@@ -842,6 +929,8 @@ class MessageDecisions(unittest.TestCase):
             "    loss.message.truncate(head);\n}",
             "loss.message = moved(&loss.message, prefix);",
             "if let Some(text) = moved(&loss.message, prefix) { loss.message = text; }",
+            "if loss.message.starts_with(HEAD) { loss.message = text; } else { loss.message.push_str(TAIL); }",
+            "losses[at].message = match losses[at].message.strip_prefix(HEAD) { Some(rest) => rest, None => text };",
         ]:
             with self.subTest(body=body):
                 self.assertEqual(self.lines(body), [])
@@ -855,6 +944,8 @@ class MessageDecisions(unittest.TestCase):
             "notes.sort_by(|a, b| a.code.cmp(&b.code).then(a.message.cmp(&b.message)));",
             "let text = losses.iter().map(|loss| loss.message.as_str()).collect();",
             "let refused = Refusal { message: loss.message };",
+            "if loss.message.len() > 80 || loss.message.trim().is_empty() { wrap(); }",
+            "match loss { _ if verbose => print(&loss.message), _ => skip() }",
             "let part = outer.message().parse();",
             "let same = left.message_id == right.message_id;",
             "// losses.retain(|loss| loss.message.contains(id));",

@@ -177,6 +177,7 @@ impl Inputs<'_> {
             if let Some(next) = position.checked_add(1) {
                 position = next;
             }
+            // message-text: a note that repeats word for word tells the reader nothing new
             position <= earlier_notes
                 || stated.insert((note.code.to_string(), note.message.clone()))
         });
