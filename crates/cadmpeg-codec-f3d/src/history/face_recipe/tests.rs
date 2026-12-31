@@ -404,30 +404,35 @@ fn every_name_selects_the_one_complete_boundary_whose_faces_carry_all_references
     assert_eq!(index.resolve_every_name(&unique), None);
 }
 
+/// Persistent tags that bind each reference of `operand` to its candidate faces.
+fn tag_named_faces(topology: &mut AsmHistoricalTopology, operand: &DesignFaceOperand) {
+    use cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag;
+    for reference in &operand.recipe_references {
+        for face in &reference.candidate_faces {
+            topology
+                .persistent_subentity_tags
+                .push(AsmHistoricalPersistentSubentityTag {
+                    entity_kind:
+                        cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
+                    entity_ref: crate::history::body_closures::stable_ref(face.as_str())
+                        .unwrap(),
+                    selector: reference.selector,
+                    token: reference.token.clone().into(),
+                    token_integer: reference.token_integer,
+                    discriminator: reference.discriminator,
+                    design_references: vec![reference.design_reference].into(),
+                    ordinal: 0,
+                });
+        }
+    }
+}
+
 #[test]
 fn a_sketch_source_that_every_name_selects_is_marked() {
     use crate::history::sketch_derivations::{resolve_face_source, SketchDerivationCaches};
-    use cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag;
     let source = |operand: &mut DesignFaceOperand| {
         let mut topology = twin_tetrahedra();
-        for reference in &operand.recipe_references {
-            for face in &reference.candidate_faces {
-                topology
-                    .persistent_subentity_tags
-                    .push(AsmHistoricalPersistentSubentityTag {
-                        entity_kind:
-                            cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
-                        entity_ref: crate::history::body_closures::stable_ref(face.as_str())
-                            .unwrap(),
-                        selector: reference.selector,
-                        token: reference.token.clone().into(),
-                        token_integer: reference.token_integer,
-                        discriminator: reference.discriminator,
-                        design_references: vec![reference.design_reference].into(),
-                        ordinal: 0,
-                    });
-            }
-        }
+        tag_named_faces(&mut topology, operand);
         resolve_face_source(
             operand,
             1,
@@ -447,18 +452,19 @@ fn a_sketch_source_that_every_name_selects_is_marked() {
 fn a_sketch_source_whose_search_reaches_the_work_limit_is_counted() {
     use crate::history::sketch_derivations::{resolve_face_source, SketchDerivationCaches};
     let mut topology = twin_tetrahedra();
-    // Faces around every corner until one edge match passes the work limit.
-    for ordinal in 0..6000 {
+    // Faces around vertex 1 until one edge match there passes the work limit.
+    for ordinal in 0..3000 {
         let far = 100 + ordinal;
         let edges = [1000 + 2 * ordinal, 1001 + 2 * ordinal];
         topology.vertices.push(far);
         for edge in edges {
-            add_edge(&mut topology, edge, [1 + ordinal % 4, far]);
+            add_edge(&mut topology, edge, [1, far]);
         }
         add_two_edge_face(&mut topology, 10_000 + ordinal, edges);
     }
     let mut operand = four_face_bounded_operand();
     name_twins(&mut operand, |ordinal| vec![100 + ordinal]);
+    tag_named_faces(&mut topology, &operand);
 
     let source = resolve_face_source(
         &mut operand,
