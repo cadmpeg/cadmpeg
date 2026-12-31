@@ -866,7 +866,18 @@ fn a_marked_annotation_with_a_dangling_target_keeps_the_finding() {
         face: cadmpeg_ir::ids::FaceId::mint("test:model:face#missing").expect("valid identity"),
     })];
     ir.model.pmi[0].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-    assert_errors(&mut ir, "pmi.unresolved-pmi-target", 1);
+    assert_no_pmi_errors(&mut ir);
+    let findings: Vec<_> = crate::validate::validate_neutral(&ir)
+        .expect("validate")
+        .findings
+        .into_iter()
+        .filter(|finding| {
+            finding.check == Check::ReferentialIntegrity
+                && finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                && finding.missing.as_deref() == Some("test:model:face#missing")
+        })
+        .collect();
+    assert_eq!(findings.len(), 1, "{findings:#?}");
 }
 
 #[test]
@@ -890,7 +901,17 @@ fn a_presentation_curve_and_asset_name_records() {
         Vec::new(),
         PmiDefinition::Presentation(missing),
     ));
-    assert_errors(&mut ir, "pmi.unresolved-curve", 1);
+    assert_no_pmi_errors(&mut ir);
+    let curve_missing: Vec<_> = crate::validate::validate_neutral(&ir)
+        .expect("validate")
+        .findings
+        .into_iter()
+        .filter(|finding| {
+            finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                && finding.missing.as_deref() == Some("test:geometry:curve#missing")
+        })
+        .collect();
+    assert_eq!(curve_missing.len(), 1, "{curve_missing:#?}");
 
     let mut ir = CadIr::empty();
     let mut missing = Presentation::new(None, None, Vec::new());
@@ -902,7 +923,17 @@ fn a_presentation_curve_and_asset_name_records() {
         Vec::new(),
         PmiDefinition::Presentation(missing),
     ));
-    assert_errors(&mut ir, "pmi.unresolved-asset", 1);
+    assert_no_pmi_errors(&mut ir);
+    let asset_missing: Vec<_> = crate::validate::validate_neutral(&ir)
+        .expect("validate")
+        .findings
+        .into_iter()
+        .filter(|finding| {
+            finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                && finding.missing.as_deref() == Some("test:model:asset#missing")
+        })
+        .collect();
+    assert_eq!(asset_missing.len(), 1, "{asset_missing:#?}");
 }
 
 #[test]
@@ -1130,7 +1161,7 @@ fn an_annotation_target_is_a_dimension_that_a_geometric_tolerance_tolerances() {
         (tolerance("on", vec![on("size")], Vec::new()), misplaced, 0),
         (
             tolerance("on", vec![on("absent")], Vec::new()),
-            "pmi.unresolved-pmi-target",
+            "referential_integrity.unresolved-typed-reference",
             1,
         ),
         (
@@ -1155,7 +1186,22 @@ fn an_annotation_target_is_a_dimension_that_a_geometric_tolerance_tolerances() {
         let mut ir = CadIr::empty();
         let size = dimension("size", PmiDimensionKind::Size, Vec::new());
         ir.model.pmi = vec![size, annotation];
-        assert_errors(&mut ir, rule, count);
+        if rule == "referential_integrity.unresolved-typed-reference" {
+            assert_no_pmi_errors(&mut ir);
+            let findings: Vec<_> = crate::validate::validate_neutral(&ir)
+                .expect("validate")
+                .findings
+                .into_iter()
+                .filter(|finding| {
+                    finding.check == Check::ReferentialIntegrity
+                        && finding.rule.as_str() == rule
+                        && finding.missing.as_deref() == Some("test:model:pmi#absent")
+                })
+                .collect();
+            assert_eq!(findings.len(), count, "{findings:#?}");
+        } else {
+            assert_errors(&mut ir, rule, count);
+        }
     }
 }
 
