@@ -71,9 +71,10 @@ pub fn curve_direction(
         pole: |row: usize, _: usize| {
             let poles = n.pole_rows();
             (
-                poles
-                    .point_at(row)
-                    .map_or(Point3::new(0.0, 0.0, 0.0), |p| p.get()),
+                poles.point_at(row).map_or(
+                    Point3::new(0.0, 0.0, 0.0),
+                    cadmpeg_ir::scalar::FinitePoint3::get,
+                ),
                 poles.weight_at(row).unwrap_or(1.0),
             )
         },
