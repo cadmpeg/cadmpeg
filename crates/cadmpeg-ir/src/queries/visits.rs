@@ -609,3 +609,6 @@ pub(crate) fn names_deleted<T: Nodes + Clone>(
     record.clone().nodes(&mut visit);
     visit.found
 }
+
+#[cfg(test)]
+mod tests;
