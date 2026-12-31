@@ -71,15 +71,15 @@ pub(crate) fn decode_triangulated_face_set(
     if triangles.is_empty() {
         return Err("triangulated face set contains no triangles");
     }
-    over_used_points(vertices, triangles, normals)
+    over_used_points(&vertices, triangles, normals.as_deref())
 }
 
 /// The mesh of a face set over the points of its list that `triangles` name, in
 /// list order. `normals` states one normal for each listed point.
 fn over_used_points(
-    vertices: Vec<FinitePoint3>,
+    vertices: &[FinitePoint3],
     mut triangles: Vec<[u32; 3]>,
-    normals: Option<Vec<FiniteVector3>>,
+    normals: Option<&[FiniteVector3]>,
 ) -> Result<RawMesh, &'static str> {
     const OUTSIDE: &str = "face set index is outside its point list";
     let mut used = UsedVertices::in_table_order(
@@ -201,7 +201,7 @@ pub(crate) fn decode_polygonal_face_set(
     if triangles.is_empty() {
         return Err("polygonal face set produced no triangles");
     }
-    over_used_points(vertices, triangles, None)
+    over_used_points(&vertices, triangles, None)
 }
 
 /// Decodes `IFCFACETEDBREP` and `IFCFACETEDBREPWITHVOIDS` (outer + inward-facing void shells).

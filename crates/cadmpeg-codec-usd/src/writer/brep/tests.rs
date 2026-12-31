@@ -104,7 +104,8 @@ fn placed_cone_mesh_options_include_the_radius_at_the_face() {
     .unwrap();
     let placed =
         PlacedSurface::try_new(Box::new(SolvedSurfaceGeometry::Cone(cone)), placement).unwrap();
-    assert_radius_reaches_the_chord(SolvedSurfaceGeometry::Transformed(placed));
+    // The apex and the face points alone give a chord of less than 3.
+    assert_chord_exceeds(SolvedSurfaceGeometry::Transformed(placed), 5.0);
 }
 
 /// A cylinder of radius 1000.
@@ -121,6 +122,10 @@ fn wide_cylinder() -> cadmpeg_ir::geometry::SolvedSurfaceGeometry {
 }
 
 fn assert_radius_reaches_the_chord(surface: cadmpeg_ir::geometry::SolvedSurfaceGeometry) {
+    assert_chord_exceeds(surface, 1.0);
+}
+
+fn assert_chord_exceeds(surface: cadmpeg_ir::geometry::SolvedSurfaceGeometry, chord: f64) {
     use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::index::ModelIndex;
     use cadmpeg_ir::math::Point3;
@@ -170,8 +175,8 @@ fn assert_radius_reaches_the_chord(surface: cadmpeg_ir::geometry::SolvedSurfaceG
     let index = ModelIndex::build(&ir);
     let options = cadmpeg_tessellate::display_options(&index, &body.id);
     assert!(
-        options.chord > 1.0,
-        "expected chord reflecting cylinder radius 1000, got {}",
+        options.chord > chord,
+        "expected chord reflecting radius 1000, got {}",
         options.chord
     );
 }

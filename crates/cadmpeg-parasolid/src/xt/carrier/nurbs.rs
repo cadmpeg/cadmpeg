@@ -538,7 +538,7 @@ fn scanned_lanes<'a>(nurbs: &NurbsLayout, bytes: &'a [u8], graph: &Graph) -> Lan
 
 fn merge_payloads<'a>(base: &mut RecordIndex<Payload<'a>>, extra: RecordIndex<Payload<'a>>) {
     for (key, payload) in extra {
-        insert_agreeing_option(&mut base, key, payload, |current, incoming| {
+        insert_agreeing_option(base, key, payload, |current, incoming| {
             current.raw == incoming.raw
         });
     }
