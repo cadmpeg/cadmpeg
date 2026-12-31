@@ -315,6 +315,7 @@ mod seam_turns;
 mod solvers;
 mod sphere_caps;
 mod subsets;
+mod sum_surfaces;
 mod textures;
 mod torus_bands;
 mod unread_values;
