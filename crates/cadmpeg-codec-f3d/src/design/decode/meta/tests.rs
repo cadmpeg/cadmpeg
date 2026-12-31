@@ -1114,7 +1114,7 @@ fn a_cached_type_table_follows_a_row_whose_entity_is_listed_twice() {
                 crate::design::test_support::segment_type(
                     format!("f3d:Design/MetaStream.dat:design-type#{i}"),
                     i,
-                    super::ORIGIN_AXIS_TYPE_GUID,
+                    "11111111-1111-1111-1111-111111111111",
                     1,
                     entities,
                 )
@@ -1124,7 +1124,7 @@ fn a_cached_type_table_follows_a_row_whose_entity_is_listed_twice() {
     let mut rows = make(101);
     let stream = "f3d:Design/BulkStream.dat";
     let bulk = "Design/BulkStream.dat";
-    assert_ne!(
+    assert_eq!(
         super::classify_origin_entity(&rows, stream, 101),
         super::OriginClassification::NotOrigin
     );
@@ -1134,7 +1134,7 @@ fn a_cached_type_table_follows_a_row_whose_entity_is_listed_twice() {
     rows[1] = make(102)[1].clone();
     assert_eq!(
         super::classify_origin_entity(&rows, stream, 101),
-        super::OriginClassification::NotOrigin
+        super::OriginClassification::Unknown
     );
     assert!(super::stream_types_by_entity(&rows, bulk)
         .get(101)

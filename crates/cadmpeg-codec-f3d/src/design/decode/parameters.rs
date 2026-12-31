@@ -1482,16 +1482,22 @@ pub(crate) fn decode_parameter_owners(
             }
             continue;
         }
-        let header = headers_by_stream
+        // A record that the stream does not hold is an omitted owner frame.
+        let Some(header) = headers_by_stream
             .get(scope)
             .and_then(|headers| headers.get(&owner_index))
             .copied()
-            .flatten();
+        else {
+            continue;
+        };
         let (Some(header), Some((entry, records, owner_typed))) = (header, streams.get(scope))
         else {
             unparsed.push(parameter.id.clone());
             continue;
         };
+        if records.frames(owner_index).next().is_none() {
+            continue;
+        }
         let bytes = scan.entry_bytes(&entry.name)?;
         let frame = usize::try_from(header.byte_offset).ok().and_then(|at| {
             let end = records

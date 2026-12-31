@@ -242,7 +242,7 @@ fn a_long_coil_matrix_lies_in_the_frame_of_its_placement_construction() {
         let mut unplaced = long;
         assert!(matches!(
             place_stored_matrix(&mut unplaced, &[]),
-            LongSupport::Absent
+            LongSupport::Refused
         ));
     }
 }
@@ -571,6 +571,6 @@ fn a_long_coil_in_a_reflected_support_frame_has_no_placement() {
     let reflected = crate::test_support::placement_construction::reflected(placement);
     assert!(matches!(
         place_stored_matrix(&mut long, std::slice::from_ref(&reflected)),
-        LongSupport::Absent
+        LongSupport::Refused
     ));
 }

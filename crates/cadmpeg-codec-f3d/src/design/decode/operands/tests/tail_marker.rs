@@ -144,7 +144,7 @@ fn a_recipe_program_over_the_limit_is_refused_and_not_passed_over() {
         SCOPE,
     )
     .unwrap();
-    let program = vec![0; 70_000];
+    let program = vec![0; 300_000];
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"311", MEMBER);
     close_member(&mut bytes, MEMBER, MARKER);
