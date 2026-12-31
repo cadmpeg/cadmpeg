@@ -120,7 +120,9 @@ fn js<T: Any>(record: &T) -> Option<serde_json::Value> {
         crate::process::tool::Machine,
         crate::process::setup::Program,
         crate::process::groups::ProcessParameter,
-        Measure
+        Measure,
+        expr::Expression,
+        Vec<selection::Selection<selection::Ordered>>
     );
     None
 }

@@ -11,7 +11,7 @@ use crate::design::expr::Expression;
 use crate::design::ids::ProcessParameterId;
 use crate::design::ops::body::{TransformStep, Transformation};
 use crate::design::refs::{EntityRef, Evaluated};
-use crate::design::selection::Unordered;
+use crate::design::selection::Ordered;
 use crate::design::selection::{Members, Picks, Selection, UnresolvedPick, UnresolvedPickReason};
 use crate::ids::BodyId;
 use crate::process::Choice;
@@ -57,7 +57,7 @@ fn reads_hold_positions_anchors_and_model_measures() {
 
     let mut model = measure(after(1), 1.0);
     model.of = MeasureTarget::Model;
-    let expression: Expression = neutral("volume(model)", &[], &[model]);
+    let expression: Expression = neutral("@0", &[], &[model]);
     assert_eq!(record_reads(&expression).states, [StateRead::Current]);
 }
 
@@ -74,12 +74,9 @@ fn positions_move_and_selections_re_anchor() {
     assert!(re_anchor(&mut anchored, &from).unwrap());
     assert_eq!(anchored.at, Anchor::Current);
 
-    let mut keys = BTreeMap::from([(after(2), BTreeSet::from([after(2), after(3)]))]);
-    assert!(retarget(&mut keys, &from, &after(1)).unwrap());
-    assert_eq!(
-        keys,
-        BTreeMap::from([(after(1), BTreeSet::from([after(1), after(3)]))])
-    );
+    let mut positions = BTreeSet::from([after(2), after(3)]);
+    assert!(retarget(&mut positions, &from, &after(1)).unwrap());
+    assert_eq!(positions, BTreeSet::from([after(1), after(3)]));
 }
 
 #[test]
@@ -97,7 +94,7 @@ fn a_deleted_record_clears_resolutions_and_candidates() {
         })),
         ..Picked::new(PickTarget::Feature(feature(2)))
     };
-    let mut selection = Selection::<Unordered> {
+    let mut selection = Selection::<Ordered> {
         at: Anchor::Current,
         picks: Picks::Named(Members::new(vec![resolved, unresolved]).unwrap()),
         native: None,
@@ -154,13 +151,15 @@ fn only_a_cached_construction_value_moves_with_the_configuration() {
 
 #[test]
 fn a_stale_measure_loses_its_cache() {
-    let mut measures = vec![measure(after(1), 1.0), measure(after(2), 2.0)];
-    assert!(clear_measures(&mut measures, &mut |reads| {
+    let held = |second: Measure| neutral("@0 + @1", &[], &[measure(after(1), 1.0), second]);
+    let mut expression = held(measure(after(2), 2.0));
+    assert!(clear_measures(&mut expression, &mut |reads| {
         reads.states == [StateRead::At(after(2))]
     })
     .unwrap());
-    assert!(measures[0].cached.is_some());
-    assert_eq!(measures[1].cached, None);
+    let mut cleared = measure(after(2), 2.0);
+    cleared.cached = None;
+    assert_eq!(expression, held(cleared));
 }
 
 #[test]
