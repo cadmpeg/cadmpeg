@@ -178,15 +178,13 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
     let mut dims = Vec::new();
     displays(r, &mut dims)?;
     if isclass(r, r.p, EF)? {
-        let snapshot = r.snapshot();
-        r.ptr(None)?;
-        let Some(sub_at) = r.p.checked_add(2) else {
-            r.restore(snapshot);
-            return Err(bad("chamfer sublist offset"));
-        };
-        if !(r.eq(r.p, &[0, 0]) && isclass(r, sub_at, SUOBLIST)?) {
-            r.restore(snapshot);
-        }
+        r.form(|r| {
+            r.ptr(None)?;
+            let sub_at =
+                r.p.checked_add(2)
+                    .ok_or_else(|| bad("chamfer sublist offset"))?;
+            Ok((r.eq(r.p, &[0, 0]) && isclass(r, sub_at, SUOBLIST)?).then_some(()))
+        })?;
     }
     if r.eq(r.p, &[0, 0])
         && r.p

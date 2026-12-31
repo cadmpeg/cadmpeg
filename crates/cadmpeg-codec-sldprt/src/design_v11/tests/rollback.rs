@@ -317,7 +317,13 @@ enum SphereTip {
     Alternate,
     AlternateSplit,
     LocalBody,
+    UnchangedCopyFace,
+    /// The sphere of another configuration, whose face list wraps another face's.
+    AlternateCopyFace,
 }
+
+/// The `FACE_ID_2001` list of a face of a copy, which wraps the list of the face it copies.
+const COPY_FACE: [u32; 11] = [57, 30, 200, 0, 1, 0, 74, 8, 100, 0, 1];
 
 fn part_with_earlier_sphere(tip_kind: SphereTip) -> cadmpeg_ir::codec::DecodeResult {
     SldprtCodec
@@ -333,10 +339,15 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
 
     use crate::test_support::carchive::config_object_stream_declaring;
     use crate::test_support::container::outer_header;
+    use crate::test_support::parasolid::int_list_attribute;
     use crate::test_support::parasolid::sequence::loopless_nodes;
     use cadmpeg_parasolid::test_support::sequence::{sequence_of, status_node, F};
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
-    let alternate = matches!(tip_kind, SphereTip::Alternate | SphereTip::AlternateSplit);
+    let alternate = matches!(
+        tip_kind,
+        SphereTip::Alternate | SphereTip::AlternateSplit | SphereTip::AlternateCopyFace
+    );
     let delete_body = matches!(tip_kind, SphereTip::Deleted | SphereTip::LocalBody);
     let tip = Mark {
         xmt: 100,
@@ -367,6 +378,25 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
         deltas = DeltasStream::embedded(tip);
         sequence_of(&nodes)
     };
+    if matches!(
+        tip_kind,
+        SphereTip::UnchangedCopyFace | SphereTip::AlternateCopyFace
+    ) {
+        // The list of the sphere face, before the terminator of the partition.
+        let mut list = XtNodes::new();
+        int_list_attribute(
+            &mut list,
+            "FACE_ID_2001",
+            &[9, 9, 1, 1],
+            1100,
+            5,
+            &COPY_FACE,
+        );
+        let body = list.stream_body();
+        let terminator = partition.split_off(partition.len() - 4);
+        partition.extend(&body[6..body.len() - 4]);
+        partition.extend(terminator);
+    }
     let mut tail = if delete_body {
         deltas.terminator().map(&[]).terminator()
     } else {
@@ -614,6 +644,27 @@ fn geometry_depth_leaves_saved_states_outside_the_decode_budget() {
         .all(|loss| loss.code.to_string() != "decode/depth.not-delivered"));
 }
 
+#[test]
+fn a_stored_state_keeps_the_name_of_an_unchanged_copy_face() {
+    let result = part_with_earlier_sphere(SphereTip::UnchangedCopyFace);
+    let ir = result.ir();
+    let [face] = ir.geometry.faces.as_slice() else {
+        panic!("one face: {:#?}", result.report().losses);
+    };
+    let copy = crate::design_v11::names::native(&COPY_FACE);
+    let current = &ir.design.names.entries()[&EntityRef::Face(face.id.clone())];
+    assert_eq!(current.native.as_ref(), Some(&copy));
+    let [earlier] = ir.design.evaluations.as_slice() else {
+        panic!("one evaluation: {:#?}", result.report().losses);
+    };
+    let delta = &earlier.content.as_ref().unwrap().delta;
+    assert!(
+        delta.names.iter().all(|(_, entry)| entry.is_some()),
+        "{:#?}",
+        delta.names
+    );
+}
+
 fn assert_alternate_states_unread(tip: SphereTip, reason: &str) {
     let result = part_with_earlier_sphere(tip);
     let [evaluation] = result.ir().design.evaluations.as_slice() else {
@@ -634,6 +685,31 @@ fn assert_alternate_states_unread(tip: SphereTip, reason: &str) {
     };
     assert!(loss.message.contains("Alternate"), "{loss:?}");
     assert!(loss.message.contains(reason), "{loss:?}");
+}
+
+#[test]
+fn another_configuration_names_its_copy_face() {
+    use cadmpeg_ir::design::evaluation::StateBase;
+
+    let result = part_with_earlier_sphere(SphereTip::AlternateCopyFace);
+    // The state of the other configuration, before the states replayed from it.
+    let whole = result
+        .ir()
+        .design
+        .evaluations
+        .iter()
+        .filter_map(|evaluation| evaluation.content.as_ref())
+        .find(|content| content.base == StateBase::Empty)
+        .unwrap_or_else(|| panic!("no configuration state: {:#?}", result.report().losses));
+    let copy = crate::design_v11::names::native(&COPY_FACE);
+    let names = &whole.delta.names;
+    assert!(
+        names
+            .values()
+            .flatten()
+            .any(|entry| entry.native.as_ref() == Some(&copy)),
+        "{names:#?}"
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{molds, WalkedMold, DIRECTION, EDGE, WIDE_INDEX};
+use super::{molds, WalkedMold, DIRECTION, EDGE};
 use crate::carchive::reader::{Trace, WalkedEntity};
 use crate::test_support::carchive::read_with;
 
@@ -100,7 +100,9 @@ fn a_shut_off_surface_holds_the_edges_and_the_word_of_each_loop() {
         let mut layout = Layout::default();
         layout.object("moMoldShutOffSrfData_c");
         // An index that does not fit in fifteen bits.
-        layout.bytes.extend(WIDE_INDEX.to_le_bytes());
+        layout
+            .bytes
+            .extend(crate::word::LONG_TAG_WORD.to_le_bytes());
         layout.bytes.extend(40_000_u32.to_le_bytes());
         layout.bytes.extend(2_u16.to_le_bytes());
         for (edges, word) in [(&[1, 2][..], 2_u32), (&[3], 1)] {
