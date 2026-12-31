@@ -24,7 +24,7 @@ use super::operands::{self, Form};
 use super::origin_proxy;
 use super::{
     constraint_id, constraint_id_indexed, point_number_selector, point_position, MemberOutcome,
-    PointKind, RelationCtx, SEL_CENTER, SEL_END, SEL_START, UNDECIDED,
+    PointKind, RelationCtx, SEL_CENTER, SEL_END, SEL_POINT, SEL_START, UNDECIDED,
 };
 use crate::layout::{fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, symmetric_2d};
 use crate::proxy::PROXY_CLASS;
@@ -426,7 +426,9 @@ fn project_fix(
                     rctx.missing_operand_reason(&[entity]),
                 ));
             };
-            if fixed_point_selector(curve, number) != Some(selector) {
+            let point_itself =
+                rctx.sketch.points.contains(&entity) && (number, selector) == (0, SEL_POINT);
+            if !point_itself && fixed_point_selector(curve, number) != Some(selector) {
                 return Ok(MemberOutcome::Unread("unsupported fix selector"));
             }
             let assumed = !matches!(

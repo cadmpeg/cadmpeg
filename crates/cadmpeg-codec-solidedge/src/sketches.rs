@@ -2010,8 +2010,14 @@ pub(crate) fn project(
                 .filter(|(_, (id, _))| construction_ids.contains(id))
                 .map(|(member, _)| *member)
                 .collect();
+            let points = curves
+                .keys()
+                .copied()
+                .filter(|&id| cluster.object_of_class(types, id, POINT_2D_CLASS).is_some())
+                .collect();
             relations::SketchContext {
                 construction,
+                points,
                 profile: pending.primary_profile,
                 user_object: pending.user_object,
                 sketch: pending.sketch,

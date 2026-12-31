@@ -49,6 +49,8 @@ pub(super) const SEL_START: u32 = 0x1;
 pub(super) const SEL_END: u32 = 0x2;
 pub(super) const SEL_CENTER: u32 = 0x4;
 pub(super) const SEL_MIDPOINT: u32 = 0x20;
+/// The selector of a sketch point itself.
+pub(super) const SEL_POINT: u32 = 0x40;
 
 /// The reason for a shorter record whose relation the saved geometry does not
 /// decide.
@@ -140,6 +142,8 @@ pub(super) struct SketchContext {
     pub(super) curves: BTreeMap<u32, (SketchEntityId, PlanarCurve)>,
     pub(super) construction: BTreeSet<u32>,
     pub(super) cw_arcs: BTreeSet<u32>,
+    /// The members that are sketch points and not hole positions.
+    pub(super) points: BTreeSet<u32>,
     pub(super) members: Vec<(u32, u32)>,
     pub(super) extra_unread: Vec<u32>,
 }
@@ -220,7 +224,9 @@ impl Keypoints {
         let (curve_id, curve) = sketch.curves.get(&member)?;
         if let PlanarCurve::Point(point) = curve {
             let p = point.get();
-            return (selector == SEL_CENTER).then(|| PointPlan::Existing {
+            let named = selector == SEL_CENTER
+                || (selector == SEL_POINT && sketch.points.contains(&member));
+            return named.then(|| PointPlan::Existing {
                 id: curve_id.clone(),
                 coords: Some((p.u, p.v)),
             });
