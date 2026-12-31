@@ -19,9 +19,8 @@ use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve, Sketch,
-    SketchEntity, SketchLoop, SketchOrigin, SketchPlane, SketchSolve, SketchText, TextAlign,
-    TextContent, TextHorizontalBox,
+    EntityDefinition, EntityForm, Planar, PlanarCurve, Sketch, SketchEntity, SketchLoop,
+    SketchOrigin, SketchPlane, SketchSolve, SketchText, TextAlign, TextContent, TextHorizontalBox,
 };
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
@@ -1294,18 +1293,15 @@ impl PlanarLowerState<'_> {
                     solved: None,
                 },
             ));
-            self.ir.design.sketch_entities.push(SketchEntity {
-                construction: Some(true),
-                roles: vec![EntityRole {
-                    of: text_id,
-                    role: DefiningRole::Anchor,
-                }],
-                ..SketchEntity::new(
+            self.ir
+                .design
+                .sketch_entities
+                .push(SketchEntity::text_anchor(
                     anchor_id,
+                    text_id,
                     sketch_id.clone(),
-                    EntityDefinition::Free(PlanarCurve::Point(anchor)),
-                )
-            });
+                    anchor,
+                ));
         }
 
         let mut sketch_loops = Vec::new();
