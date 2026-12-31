@@ -942,14 +942,14 @@ fn flange_displays(reader: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
             let Some(far) = next_display_object(reader, reader.p, BEND_TAIL_WINDOW)? else {
                 return Ok(());
             };
-            reader.jump(far)?;
+            pass_unlaid_bytes(reader, far, "flange display objects")?;
             continue;
         };
         if named_object_within(reader, reader.p, BEND_DISPLAY_GAP, true).is_some_and(|at| at < next)
         {
             return Ok(());
         }
-        reader.jump(next)?;
+        pass_unlaid_bytes(reader, next, "flange display objects")?;
     }
 }
 
@@ -7191,7 +7191,7 @@ pub(crate) fn compositebody(reader: &mut Reader<'_>) -> Res<()> {
     if let (Some(at), Some(blob_at)) = (hops_at, blob_at) {
         if at < blob_at {
             // The curve's edge hops before its compressed body.
-            pass_curve_bytes(reader, at)?;
+            pass_unlaid_bytes(reader, at, "composite curve")?;
             skip_counted_ptrs(reader, u16::MAX, "composite curve edge hop count")?;
         }
     }
@@ -7201,7 +7201,7 @@ pub(crate) fn compositebody(reader: &mut Reader<'_>) -> Res<()> {
     }) else {
         return Err(bad("composite curve body"));
     };
-    pass_curve_bytes(reader, body_at)?;
+    pass_unlaid_bytes(reader, body_at, "composite curve")?;
     sketch::blob(reader)?;
     if reader.eq(reader.p, &[6, 0, 0, 0, 0, 0])
         && at_pu32_ok(reader, reader.p, 6, |w| w <= COMPOSITE_CURVE_WORD_MAX)
@@ -7226,14 +7226,15 @@ pub(crate) fn compositebody(reader: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-/// Moves to `to` past the bytes of a composite curve that have no layout.
-fn pass_curve_bytes(reader: &mut Reader<'_>, to: usize) -> Res<()> {
+/// Moves to `to` past bytes of `what` that have no layout, and states the assumption where one of
+/// them is not zero.
+fn pass_unlaid_bytes(reader: &mut Reader<'_>, to: usize, what: &str) -> Res<()> {
     if to
         .checked_sub(reader.p)
         .is_none_or(|len| !reader.zeros(reader.p, len))
     {
         reader.layout_assumptions.push(format!(
-            "composite curve: assume the bytes at {} up to {to} state nothing that the curve needs",
+            "{what}: assume the bytes at {} up to {to} state nothing that the reading needs",
             reader.p
         ));
     }
