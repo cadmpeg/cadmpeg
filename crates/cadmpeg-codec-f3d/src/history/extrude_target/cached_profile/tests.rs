@@ -31,8 +31,8 @@ struct Withdrawn {
 
 /// The state that [`withdraw`] leaves of `profile`, whose group has `members`,
 /// each with its record and its faces. A member of a second profile group holds
-/// `beside`. The first loss names `root`, the second the first member, and the
-/// third another record.
+/// `beside`. The first two losses name `root`, the third the first member, and
+/// the last another record.
 fn withdrawn(marker: &str, members: &[(u32, &[i64])], profile: PlanarProfileRef) -> Withdrawn {
     withdrawn_under(GROUP, marker, members, &[], profile)
 }
@@ -97,6 +97,7 @@ fn losses(root: &str, member: &str) -> Vec<LossNote> {
     };
     vec![
         note(order, root),
+        note(own_name, root),
         note(own_name, member),
         note(own_name, &format!("{member}1")),
     ]
@@ -127,7 +128,7 @@ fn a_profile_member_that_uses_cached_geometry_selects_no_face() {
         assert_eq!(left.profile, planar(native(GROUP)));
         assert!(!left.inferred);
         assert_eq!(left.slots, [Vec::<i64>::new()]);
-        assert_eq!(left.losses, losses(GROUP, &member(CACHED))[2..]);
+        assert_eq!(left.losses, losses(GROUP, &member(CACHED))[3..]);
     }
 }
 
@@ -137,7 +138,7 @@ fn the_other_members_of_the_group_keep_their_faces_and_the_loss_of_their_order()
     let left = withdrawn(USE_CACHE, &members, faces(&[7, 8], &[GROUP]));
     assert_eq!(left.profile, planar(native(GROUP)));
     assert_eq!(left.slots, [vec![], vec![8]]);
-    let [order, _, other] = losses(GROUP, &member(CACHED)).try_into().unwrap();
+    let [order, _, _, other] = losses(GROUP, &member(CACHED)).try_into().unwrap();
     assert_eq!(left.losses, [order, other]);
 }
 
@@ -155,8 +156,8 @@ fn a_native_profile_keeps_the_loss_that_gives_its_reason() {
     let left = withdrawn(USE_CACHE, &[(CACHED, &[7])], native(GROUP));
     assert_eq!(left.profile, planar(native(GROUP)));
     assert_eq!(left.slots, [Vec::<i64>::new()]);
-    let [reason, _, other] = losses(GROUP, &member(CACHED)).try_into().unwrap();
-    assert_eq!(left.losses, [reason, other]);
+    let [reason, also, _, other] = losses(GROUP, &member(CACHED)).try_into().unwrap();
+    assert_eq!(left.losses, [reason, also, other]);
 }
 
 #[test]
@@ -165,7 +166,7 @@ fn the_losses_of_the_root_group_go_with_the_faces_of_a_nested_group() {
     let members: [(u32, &[i64]); 1] = [(CACHED, &[7])];
     let left = withdrawn_under(root, USE_CACHE, &members, &[], faces(&[7], &[root]));
     assert_eq!(left.profile, planar(native(root)));
-    assert_eq!(left.losses, losses(root, &member(CACHED))[2..]);
+    assert_eq!(left.losses, losses(root, &member(CACHED))[3..]);
 }
 
 #[test]
@@ -180,7 +181,7 @@ fn a_profile_of_several_groups_becomes_the_profile_of_the_feature() {
         );
         assert_eq!(left.profile, planar(native(SCOPE)));
         let mut expected = losses(GROUP, &member(CACHED));
-        expected.remove(1);
+        expected.drain(1..3);
         assert_eq!(left.losses, expected[first..], "{beside:?}");
     }
 }
