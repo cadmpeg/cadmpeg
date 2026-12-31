@@ -270,6 +270,16 @@ fn transfer_schema_one(
         xml.descendants()
             .filter(|node| node.has_tag_name("ViewProvider")),
     );
+    if providers.iter().any(|provider| {
+        provider
+            .ancestors()
+            .skip(1)
+            .any(|ancestor| ancestor.has_tag_name("ViewProvider"))
+    }) {
+        return Err(CodecError::Malformed(
+            "GuiDocument.xml has a ViewProvider inside a ViewProvider".into(),
+        ));
+    }
     if let Some(container) = first_view_provider_data {
         let declared = container
             .attribute("Count")
@@ -494,7 +504,7 @@ fn transfer_schema_one(
         if let Some(style) = values
             .get("DrawStyle")
             .and_then(|value| value.attribute("value"))
-            .filter(|style| *style != "0")
+            .filter(|style| crate::enumeration::stored_index(style) != Some(0))
         {
             push_gui_appearance_loss(
                 &mut losses,

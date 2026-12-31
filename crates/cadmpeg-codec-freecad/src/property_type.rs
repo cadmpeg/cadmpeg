@@ -171,23 +171,22 @@ pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
             (Family::Unknown, "PropertyMaterial")
         }
         "App::PropertyMaterialList" => (Family::Unknown, "MaterialList"),
+        "Part::PropertyGeometryList" => (Family::Geometry, "GeometryList"),
+        "Mesh::PropertyMeshKernel" => (Family::Geometry, "Mesh"),
+        "Points::PropertyPointKernel" => (Family::Geometry, "Points"),
+        "Part::PropertyTopoShapeList" => (Family::List, "ShapeList"),
+        "Sketcher::PropertyConstraintList" => (Family::List, "ConstraintList"),
+        "Part::PropertyFilletEdges" => (Family::Unknown, "FilletEdges"),
         _ => {
             let family = match type_name {
                 "App::PropertyExpression" | "App::PropertyExpressionEngine" => Family::Expression,
-                "Part::PropertyPartShape"
-                | "Part::PropertyGeometryList"
-                | "Mesh::PropertyMeshKernel"
-                | "Points::PropertyPointKernel" => Family::Geometry,
-                "Part::PropertyTopoShapeList"
-                | "Sketcher::PropertyConstraintList"
-                | "TechDraw::PropertyCenterLineList"
+                "Part::PropertyPartShape" => Family::Geometry,
+                "TechDraw::PropertyCenterLineList"
                 | "TechDraw::PropertyCosmeticEdgeList"
                 | "TechDraw::PropertyCosmeticVertexList"
                 | "TechDraw::PropertyGeomFormatList" => Family::List,
                 "Path::PropertyPath" => Family::String,
-                "Part::PropertyShapeHistory"
-                | "Part::PropertyFilletEdges"
-                | "Part::PropertyShapeCache" => Family::Unknown,
+                "Part::PropertyShapeHistory" | "Part::PropertyShapeCache" => Family::Unknown,
                 _ => return None,
             };
             return Some(PropertyType {

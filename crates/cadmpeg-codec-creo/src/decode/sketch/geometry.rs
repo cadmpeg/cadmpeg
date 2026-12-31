@@ -66,9 +66,7 @@ pub(in crate::decode) fn section_arc_geometry(
     let center = points.get(&segment.center_id?)?;
     let first = points.get(&segment.point_ids()[0])?;
     let second = points.get(&segment.point_ids()[1])?;
-    let radius = (first[0] - center[0]).hypot(first[1] - center[1]);
-    (radius > EPS_POINT_NONZERO).then_some(())?;
-    SectionArcCarrier::new(*center, radius)?.arc(*first, *second)
+    SectionArcCarrier::from_endpoints(*center, *first, *second, None)?.arc(*first, *second)
 }
 
 pub(in crate::decode) fn section_circle_geometry(
@@ -671,6 +669,19 @@ pub(in crate::decode) fn is_full_circle_geometry(geometry: &SectionGeometry) -> 
         )
 }
 
+/// Saved and stored curves end at the same points, in stored order; two curves
+/// without ends agree.
+fn saved_ends_agree(stored: &SectionGeometry, saved: &SectionGeometry) -> bool {
+    match [stored, saved].map(saved_geometry_endpoints) {
+        [Some(stored), Some(saved)] => stored
+            .into_iter()
+            .zip(saved)
+            .all(|(stored, saved)| saved_points_coincide(stored, saved)),
+        [None, None] => true,
+        _ => false,
+    }
+}
+
 fn saved_geometry_endpoints(geometry: &SectionGeometry) -> Option<[[f64; 2]; 2]> {
     if is_full_circle_geometry(geometry) {
         return None;
@@ -881,23 +892,8 @@ pub(in crate::decode) fn resolved_section_segment_geometry_with_missing_line(
     match (stored, saved) {
         (Some(stored), Some(saved)) => {
             let agree = match (&stored, &saved) {
-                (
-                    SectionGeometry::Line {
-                        start: stored_start,
-                        end: stored_end,
-                    },
-                    SectionGeometry::Line {
-                        start: saved_start,
-                        end: saved_end,
-                    },
-                ) => {
-                    saved_points_coincide(
-                        [stored_start.u, stored_start.v],
-                        [saved_start.u, saved_start.v],
-                    ) && saved_points_coincide(
-                        [stored_end.u, stored_end.v],
-                        [saved_end.u, saved_end.v],
-                    )
+                (SectionGeometry::Line { .. }, SectionGeometry::Line { .. }) => {
+                    saved_ends_agree(&stored, &saved)
                 }
                 (
                     SectionGeometry::Arc {
@@ -917,14 +913,7 @@ pub(in crate::decode) fn resolved_section_segment_geometry_with_missing_line(
                         [saved_center.u, saved_center.v],
                     ) && (stored_radius.get() - saved_radius.get()).abs()
                         <= EPS_RADIUS_AGREEMENT * radius_scale
-                        && match [&stored, &saved].map(saved_geometry_endpoints) {
-                            [Some(stored), Some(saved)] => stored
-                                .into_iter()
-                                .zip(saved)
-                                .all(|(stored, saved)| saved_points_coincide(stored, saved)),
-                            [None, None] => true,
-                            _ => false,
-                        }
+                        && saved_ends_agree(&stored, &saved)
                 }
                 _ => false,
             };

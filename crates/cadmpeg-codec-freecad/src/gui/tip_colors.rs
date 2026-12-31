@@ -145,7 +145,7 @@ pub(super) fn bind(
             continue;
         }
         let mode = provider.value("DisplayModeBody", "App::PropertyEnumeration");
-        if mode != Some("0") {
+        if mode.and_then(crate::enumeration::stored_index) != Some(0) {
             push_gui_appearance_loss(
                 losses,
                 FreecadLossCode::AppearanceStateNotTransferred,

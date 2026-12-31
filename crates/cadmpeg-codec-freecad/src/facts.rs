@@ -29,6 +29,68 @@ use crate::native::{
 };
 use crate::property_type::link_form;
 
+#[derive(Clone)]
+pub(crate) enum StoredValue {
+    Length(Length),
+    Angle(Angle),
+    Real(FiniteReal),
+    Quantity {
+        quantity: Quantity,
+        value: FiniteReal,
+    },
+    Integer(i64),
+    Boolean(bool),
+    String(String),
+}
+
+/// The value of a scalar property by its runtime type, with the text that states it.
+pub(crate) fn dynamic_scalar(source: &PropertyRecord) -> Option<(StoredValue, String)> {
+    let tag = crate::property_type::property_type(&source.type_name)?.root?;
+    match source.type_name.as_str() {
+        "App::PropertyLength" | "App::PropertyDistance" => {
+            let text = attribute(source, tag)?;
+            let value = Length::new(crate::native::parse_finite(text)?)?;
+            Some((StoredValue::Length(value), text.to_owned()))
+        }
+        "App::PropertyAngle" => {
+            let text = attribute(source, tag)?;
+            let degrees = crate::native::parse_finite(text)?;
+            let value = Angle::new(degrees.to_radians())?;
+            Some((StoredValue::Angle(value), text.to_owned()))
+        }
+        "App::PropertyFloat" | "App::PropertyFloatConstraint" | "App::PropertyPrecision" => {
+            let text = attribute(source, tag)?;
+            let value = FiniteReal::new(crate::native::parse_finite(text)?)?;
+            Some((StoredValue::Real(value), text.to_owned()))
+        }
+        "App::PropertyArea" | "App::PropertyVolume" => {
+            let text = attribute(source, tag)?;
+            let value = FiniteReal::new(crate::native::parse_finite(text)?)?;
+            let quantity = if source.type_name == "App::PropertyArea" {
+                Quantity::of(2, 0, 0, 0)
+            } else {
+                Quantity::of(3, 0, 0, 0)
+            };
+            Some((StoredValue::Quantity { quantity, value }, text.to_owned()))
+        }
+        "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent" => {
+            let text = attribute(source, tag)?;
+            let value = text.parse::<i64>().ok()?;
+            Some((StoredValue::Integer(value), text.to_owned()))
+        }
+        "App::PropertyBool" => {
+            let flag = source.sole_flag()?;
+            let text = if flag { "True" } else { "False" };
+            Some((StoredValue::Boolean(flag), text.to_owned()))
+        }
+        "App::PropertyString" => {
+            let text = attribute(source, tag)?;
+            Some((StoredValue::String(text.to_owned()), text.to_owned()))
+        }
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Consumed<'a> {
     names: BTreeSet<&'a str>,
@@ -324,15 +386,9 @@ pub(crate) fn axis_text<'a>(
     value.attributes.get(attrs[index]).map(String::as_str)
 }
 
-/// The value element `tag`, where no second element has that tag.
-pub(crate) fn unrepeated<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&'a ValueRecord> {
-    let mut matches = property.values().iter().filter(|value| value.tag == tag);
-    let value = matches.next()?;
-    matches.next().is_none().then_some(value)
-}
-
 pub(crate) fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&'a str> {
-    unrepeated(property, tag)?
+    property
+        .unrepeated(tag)?
         .attributes
         .get("value")
         .map(String::as_str)
@@ -377,6 +433,18 @@ pub(crate) fn link_targets(link: &LinkTarget) -> Option<Vec<PmiTarget>> {
     }
 }
 
+fn scalar_option(value: StoredValue) -> Option<NativeOption> {
+    Some(match value {
+        StoredValue::Length(value) => NativeOption::Length(Dimension::Literal(value)),
+        StoredValue::Angle(value) => NativeOption::Angle(Dimension::Literal(value)),
+        StoredValue::Real(value) => NativeOption::Real(Dimension::Literal(value)),
+        StoredValue::Integer(value) => NativeOption::Integer(Dimension::Literal(value)),
+        StoredValue::Boolean(value) => NativeOption::Bool(Dimension::Literal(value)),
+        StoredValue::String(value) => NativeOption::text(value),
+        StoredValue::Quantity { .. } => return None,
+    })
+}
+
 pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
     let kind = property.type_name.as_str();
     if link_form(kind).is_some() {
@@ -399,11 +467,6 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
             text.parse().ok()?,
         )))
     };
-    let real = |text: &str| {
-        Some(NativeOption::Real(Dimension::Literal(FiniteReal::new(
-            crate::native::parse_finite(text)?,
-        )?)))
-    };
     let items = |tag: &str, attribute: &str, of: &dyn Fn(&str) -> Option<NativeOption>| {
         let (root, values) = property.values().split_first()?;
         let count: usize = root.attributes.get("count")?.parse().ok()?;
@@ -416,28 +479,21 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
     };
     let root = crate::property_type::property_type(kind).and_then(|spec| spec.root);
     match kind {
-        "App::PropertyBool" => Some(NativeOption::Bool(Dimension::Literal(
-            crate::native::property_bool_word(attribute(property, root?)?)?,
-        ))),
+        "App::PropertyBool"
+        | "App::PropertyInteger"
+        | "App::PropertyIntegerConstraint"
+        | "App::PropertyPercent"
+        | "App::PropertyLength"
+        | "App::PropertyDistance"
+        | "App::PropertyAngle"
+        | "App::PropertyFloat"
+        | "App::PropertyFloatConstraint"
+        | "App::PropertyPrecision" => scalar_option(dynamic_scalar(property)?.0),
         "App::PropertyEnumeration" => {
             let selected = crate::enumeration::Enumeration::of(property)?;
             Some(NativeOption::Integer(Dimension::Literal(
                 selected.signed_index()?,
             )))
-        }
-        "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent" => {
-            integer(attribute(property, root?)?)
-        }
-        "App::PropertyLength" | "App::PropertyDistance" => {
-            Some(NativeOption::Length(Dimension::Literal(Length::new(
-                crate::native::parse_finite(attribute(property, root?)?)?,
-            )?)))
-        }
-        "App::PropertyAngle" => Some(NativeOption::Angle(Dimension::Literal(Angle::new(
-            crate::native::parse_finite(attribute(property, root?)?)?.to_radians(),
-        )?))),
-        "App::PropertyFloat" | "App::PropertyFloatConstraint" | "App::PropertyPrecision" => {
-            real(attribute(property, root?)?)
         }
         "App::PropertyString"
         | "App::PropertyFont"

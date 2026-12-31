@@ -62,8 +62,8 @@ pub(super) fn read(
             .iter()
             .any(|link| super::nonempty_link(link.as_ref()))
     });
-    let (axis_origin, axis_direction, pick) = match super::vector_property(ctx, properties, "Base")?
-        .zip(super::vector_property(ctx, properties, "Axis")?)
+    let (axis_origin, axis_direction, pick) = match super::vector_property(properties, "Base")
+        .zip(super::vector_property(properties, "Axis"))
     {
         Some((origin, direction)) => {
             let origin = origin.as_point();

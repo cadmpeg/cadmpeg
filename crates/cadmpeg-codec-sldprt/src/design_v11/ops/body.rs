@@ -1030,12 +1030,10 @@ mod tests {
         };
         let target = |fid| {
             let mut target = Picked::new(PickTarget::Native { within: None });
-            target.native = Some(NativeName {
-                codec: cadmpeg_ir::codec_id!("sldprt"),
-                value: NativeNameValue::Text(
-                    NonBlankString::new(super::super::picks::identity_text(&hop(fid))).unwrap(),
-                ),
-            });
+            target.native = Some(NativeName::text(
+                cadmpeg_ir::codec_id!("sldprt"),
+                NonBlankString::new(super::super::picks::identity_text(&hop(fid))).unwrap(),
+            ));
             target
         };
         let mut listed = Picked::new(PickTarget::Native { within: None });

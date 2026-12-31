@@ -243,10 +243,12 @@ pub(super) fn read_projection(
     if sources.links().is_empty() {
         return Ok(None);
     }
-    let support = required!(crate::native::property(properties, "SupportFace"));
-    if support.links().len() != 1 {
-        return Ok(None);
-    }
+    let support = required!(super::combine::read_selection(
+        properties,
+        links,
+        "SupportFace",
+        1..=1
+    ));
     let mode = match required!(super::enumeration_selector(properties, "Mode", 0)) {
         _ if crate::native::property(properties, "Mode").is_none() => None,
         0 => Some(ReadProjectionMode::All),
@@ -265,11 +267,11 @@ pub(super) fn read_projection(
         )))),
         None => None,
     };
-    let direction = required!(super::vector_property(ctx, properties, "Direction")?
+    let direction = required!(super::vector_property(properties, "Direction")
         .and_then(|value| UnitVector3::normalized(value.get())));
     Ok(Some(ReadProjection {
         sources: links.selection(sources),
-        support: links.selection(support),
+        support,
         direction,
         mode,
         height,

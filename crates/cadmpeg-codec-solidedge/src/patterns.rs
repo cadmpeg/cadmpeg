@@ -1032,17 +1032,14 @@ fn sketch_layout_with_arc(
                     "second",
                 )?)
             };
-            let layout = PatternLayout::Linear(LinearLayout {
-                seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
-                second,
-                ..LinearLayout::new(linear_run(
-                    frame,
-                    first,
-                    count(first_count, "first")?,
-                    first_step,
-                    "first",
-                )?)
-            });
+            let first = linear_run(
+                frame,
+                first,
+                count(first_count, "first")?,
+                first_step,
+                "first",
+            )?;
+            let layout = PatternLayout::Linear(LinearLayout::repeating(first, second));
             Ok(SketchLayout {
                 layout,
                 arc_direction: None,

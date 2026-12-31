@@ -4,7 +4,7 @@ use crate::test_support::decode_valid;
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 
-use crate::design::stored::StoredValue;
+use crate::facts::StoredValue;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterOwner};

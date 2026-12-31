@@ -26,6 +26,7 @@ use crate::design::v11::parameters::{property_kind, property_python, property_qu
 use crate::enumeration::Enumeration;
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, ObjectRecord, PropertyRecord};
+use crate::property_type::{link_form, LinkForm};
 
 const COMPUTED: [&str; 10] = [
     "OpStartDepth",
@@ -168,20 +169,24 @@ impl Stored {
             ("Integer" | "IntegerConstraint" | "Percent", []) => {
                 Self::integer(source::integer(property)?)
             }
-            (
-                "Link" | "LinkGlobal" | "LinkChild" | "LinkHidden" | "LinkList" | "LinkListGlobal",
-                [],
-            ) => Self::text(
-                property
-                    .links()
-                    .iter()
-                    .flatten()
-                    .filter_map(|target| {
-                        Some(graph.names.object(target.object()?)?.name().as_str())
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
+            (_, [])
+                if matches!(
+                    link_form(&property.type_name),
+                    Some(LinkForm::Link | LinkForm::LinkList)
+                ) =>
+            {
+                Self::text(
+                    property
+                        .links()
+                        .iter()
+                        .flatten()
+                        .filter_map(|target| {
+                            Some(graph.names.object(target.object()?)?.name().as_str())
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+            }
             (name, []) => {
                 let unit =
                     named_unit(property).or_else(|| property_quantity(name).map(stored_unit))?;
@@ -277,14 +282,11 @@ impl<'a> Parameters<'a> {
             .names
             .property(object, "ExpressionEngine")
             .into_iter()
-            .flat_map(PropertyRecord::values)
+            .flat_map(PropertyRecord::bindings)
         {
-            let path = value.attributes.get("path");
-            let text = value.attributes.get("expression");
-            if let (Some(path), Some(text)) = (path, text) {
-                let path = path.trim_start_matches('.');
-                if !path.is_empty() && !text.trim().is_empty() {
-                    expressions.insert(path.to_owned(), text.as_str());
+            if let Some(text) = value.expression {
+                if !value.path.is_empty() && !text.trim().is_empty() {
+                    expressions.insert(value.path.to_owned(), text);
                 }
             }
         }
@@ -735,8 +737,12 @@ impl<'p, 'a> Fields<'p, 'a> {
         read: impl Fn(&str) -> Option<T>,
     ) -> Option<Choice<T>> {
         let property = self.property(name)?;
-        let Some(option) = Enumeration::of(property).and_then(|selected| selected.label()) else {
-            if source::integer(property).is_some() {
+        let selected = Enumeration::of(property);
+        let Some(option) = selected.and_then(Enumeration::label) else {
+            if selected
+                .and_then(|selected| selected.signed_index())
+                .is_some()
+            {
                 self.charge(&format!("{name} stores an index with no list item"));
             }
             return None;

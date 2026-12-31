@@ -75,7 +75,7 @@ fn read_copy(
         return Ok(Err(NO_SOURCE));
     };
     if property(owned, "Scale").is_some() {
-        let scale = vector_property(ctx, owned, "Scale")?;
+        let scale = vector_property(owned, "Scale");
         if scale.map(|scale| *scale.as_raw()) != Some(Vector3::new(1.0, 1.0, 1.0)) {
             return Ok(Err(SCALED));
         }

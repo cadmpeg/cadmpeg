@@ -423,3 +423,9 @@ checked_quantity!(
 cadmpeg_core::named_optional_field!(deserialize_angle, UnitSymbol, "angle");
 cadmpeg_core::named_optional_field!(deserialize_mass, UnitSymbol, "mass");
 cadmpeg_core::named_optional_field!(deserialize_time, UnitSymbol, "time");
+/// Millimetres per CSS reference pixel, 1/96 inch.
+pub const MM_PER_CSS_PX: f64 = UnitSymbol::In.canonical().0 / 96.0;
+/// Millimetres per typographic point, 1/72 inch.
+pub const MM_PER_POINT: f64 = UnitSymbol::In.canonical().0 / 72.0;
+/// Millimetres per typographic pica, 1/6 inch.
+pub const MM_PER_PICA: f64 = UnitSymbol::In.canonical().0 / 6.0;

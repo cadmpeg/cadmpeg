@@ -511,11 +511,8 @@ fn exact_reference(
                 return Ok(None);
             }
             let cross = first.x * second.y - first.y * second.x;
-            let dot = first.x * second.x + first.y * second.y;
-            let dot_tolerance = crate::native::PERPENDICULAR_TOLERANCE
-                * first.x.hypot(first.y)
-                * second.x.hypot(second.y);
-            if dot.abs() > dot_tolerance || !cross.is_finite() || cross <= 0.0 {
+            let square = first.is_perpendicular_to(second, crate::native::PERPENDICULAR_TOLERANCE);
+            if !square || !cross.is_finite() || cross <= 0.0 {
                 return Ok(None);
             }
             Some(Measurement {

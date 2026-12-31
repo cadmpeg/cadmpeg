@@ -46,7 +46,8 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
 
 use crate::design::sketch_curve::ReadEntity;
-use crate::design::stored::{StoredParameter, StoredValue};
+use crate::design::stored::StoredParameter;
+use crate::facts::StoredValue;
 
 use super::attached_geometry::{self, AttachedGeometry};
 use super::text_outlines::{Outline, TextOutlines};

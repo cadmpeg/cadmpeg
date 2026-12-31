@@ -12,7 +12,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::names::{
-    CodecName, GenerationRole, Generator, NameKind, NativeName, NativeNameValue, TopoName,
+    CodecName, GenerationRole, Generator, NameKind, NativeName, TopoName,
 };
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::refs::ConfigurationRef;
@@ -157,10 +157,7 @@ impl<'a> Reader<'a> {
             WalkedEntity::Identity(hop) => {
                 let mut picked = Picked::new(PickTarget::Entity(self.identity_name(hop)?));
                 let stored = NonBlankString::new(identity_text(hop))?;
-                picked.native = Some(NativeName {
-                    codec: cadmpeg_ir::codec_id!("sldprt"),
-                    value: NativeNameValue::Text(stored),
-                });
+                picked.native = Some(NativeName::text(cadmpeg_ir::codec_id!("sldprt"), stored));
                 return Some(picked);
             }
             WalkedEntity::Corner(hops) => {
@@ -287,10 +284,10 @@ impl<'a> Reader<'a> {
     /// [`Self::made_by`] for a body whose face has the identity `hop` and no list.
     fn made_with(&self, kind: NameKind, hop: &WalkedFaceHop) -> Option<Picked> {
         let mut picked = self.made_by(kind, &[0, hop.fid])?;
-        picked.native = Some(NativeName {
-            codec: cadmpeg_ir::codec_id!("sldprt"),
-            value: NativeNameValue::Text(NonBlankString::new(identity_text(hop))?),
-        });
+        picked.native = Some(NativeName::text(
+            cadmpeg_ir::codec_id!("sldprt"),
+            NonBlankString::new(identity_text(hop))?,
+        ));
         Some(picked)
     }
 
@@ -584,10 +581,10 @@ impl<'a> Reader<'a> {
             words.collect::<Vec<_>>().join(",")
         });
         let lists = lists.collect::<Vec<_>>().join(";");
-        let name = NativeName {
-            codec: cadmpeg_ir::codec_id!("sldprt"),
-            value: NativeNameValue::Text(NonBlankString::new(format!("{}:{lists}", vertex.class))?),
-        };
+        let name = NativeName::text(
+            cadmpeg_ir::codec_id!("sldprt"),
+            NonBlankString::new(format!("{}:{lists}", vertex.class))?,
+        );
         self.in_context(name, &vertex.place)
     }
 
@@ -596,10 +593,10 @@ impl<'a> Reader<'a> {
         let assembly = crate::assembly::native::external_definition(&target.assembly, None);
         let path = |place: &ComponentPath| {
             let steps = place.instances.iter().map(|instance| {
-                Some(PathStep::new(StepRef::Native(NativeName {
-                    codec: cadmpeg_ir::codec_id!("sldprt"),
-                    value: NativeNameValue::Text(NonBlankString::new(instance.as_str())?),
-                })))
+                Some(PathStep::new(StepRef::Native(NativeName::text(
+                    cadmpeg_ir::codec_id!("sldprt"),
+                    NonBlankString::new(instance.as_str())?,
+                ))))
             });
             steps.collect::<Option<Vec<_>>>().map(OccurrencePath)
         };
@@ -770,10 +767,10 @@ fn vertex_of(feature: &FeatureId, class: &str, edge: TopoName, native: NativeNam
 
 pub(super) fn text(name: &str, within: Option<NativeOwner>) -> Option<Picked> {
     let mut picked = Picked::new(PickTarget::Native { within });
-    picked.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("sldprt"),
-        value: NativeNameValue::Text(NonBlankString::new(name)?),
-    });
+    picked.native = Some(NativeName::text(
+        cadmpeg_ir::codec_id!("sldprt"),
+        NonBlankString::new(name)?,
+    ));
     Some(picked)
 }
 
@@ -796,10 +793,10 @@ const END_CLASS: &str = "moEndPointRef_w";
 /// The native name of the identities `hops`, in stream order.
 fn identity_texts(hops: &[WalkedFaceHop]) -> Option<NativeName> {
     let texts = hops.iter().map(identity_text).collect::<Vec<_>>();
-    Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("sldprt"),
-        value: NativeNameValue::Text(NonBlankString::new(texts.join(";"))?),
-    })
+    Some(NativeName::text(
+        cadmpeg_ir::codec_id!("sldprt"),
+        NonBlankString::new(texts.join(";"))?,
+    ))
 }
 
 pub(super) fn identity_text(hop: &WalkedFaceHop) -> String {

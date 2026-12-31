@@ -906,6 +906,24 @@ fn a_profile_on_edges_charges_the_side_it_does_not_state() {
 }
 
 #[test]
+fn a_profile_on_a_face_of_an_object_named_edge_states_its_side() {
+    for (version, bytes) in CAM {
+        let renamed =
+            crate::test_support::test_archive::rewrite_entry(bytes, "Document.xml", |xml| {
+                let text = std::str::from_utf8(xml).unwrap();
+                assert!(text.contains(r#"sub="Face3""#));
+                text.replace(r#"sub="Face3""#, r#"sub="MyEdge.Face3""#)
+                    .into_bytes()
+            });
+        let read = Read::new(version, &renamed);
+        assert_eq!(
+            read.operation("Profile", "/technology/compensation/value/kind"),
+            "right"
+        );
+    }
+}
+
+#[test]
 fn a_custom_is_an_unclassified_operation() {
     for read in cam() {
         let custom = |pointer: &str| read.operation("Custom", pointer);

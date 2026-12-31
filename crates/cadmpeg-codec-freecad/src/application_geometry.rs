@@ -49,7 +49,7 @@ pub(crate) fn transfer(
                 property.id
             )));
         }
-        let root_entry = validate_value_root(ctx, property, geometry_kind.value_tag())?;
+        let root_entry = validate_value_root(ctx, property)?;
         if property.side_entries().is_empty() {
             if let Some(entry_name) = &root_entry {
                 if !by_name.contains_key(entry_name.as_str()) {
@@ -103,7 +103,7 @@ pub(crate) fn payload_entry(
         "Points::PropertyPointKernel" => GeometryKind::Points,
         _ => return Ok(None),
     };
-    validate_value_root(ctx, property, geometry_kind.value_tag())
+    validate_value_root(ctx, property)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -112,20 +112,13 @@ enum GeometryKind {
     Points,
 }
 
-impl GeometryKind {
-    fn value_tag(self) -> &'static str {
-        match self {
-            Self::Mesh => "Mesh",
-            Self::Points => "Points",
-        }
-    }
-}
-
 fn validate_value_root(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
-    expected_tag: &str,
 ) -> Result<Option<String>, CodecError> {
+    let expected_tag = crate::property_type::property_type(&property.type_name)
+        .and_then(|spec| spec.root)
+        .unwrap_or_default();
     let document = ctx
         .parse_xml(property.xml.text(), "FreeCAD XML tree")
         .map_err(|error| {

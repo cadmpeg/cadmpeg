@@ -13,8 +13,9 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use super::cell_content::formula::{self, Reference};
 use super::cell_content::{self, CellContent};
 use super::names::Names;
-use super::stored::{StoredParameter, StoredValue};
+use super::stored::StoredParameter;
 use super::{feature_id, is_feature_object, parameter_id, ParameterPlace};
+use crate::facts::{dynamic_scalar, StoredValue};
 use crate::native::property;
 use crate::native::{ObjectRecord, PropertyBody, PropertyRecord};
 
@@ -50,7 +51,7 @@ pub(super) fn component<'a>(
                     "App::PropertyInteger" | "App::PropertyAngle"
                 )) =>
         {
-            dynamic_component(source)?
+            dynamic_scalar(source)?
         }
         [_, axis @ ("x" | "y" | "z")]
             if matches!(
@@ -96,53 +97,6 @@ pub(super) fn component<'a>(
         value,
         text,
     })
-}
-
-pub(super) fn dynamic_component(source: &PropertyRecord) -> Option<(StoredValue, String)> {
-    let tag = crate::property_type::property_type(&source.type_name)?.root?;
-    match source.type_name.as_str() {
-        "App::PropertyLength" | "App::PropertyDistance" => {
-            let text = crate::facts::attribute(source, tag)?;
-            let value = Length::new(crate::native::parse_finite(text)?)?;
-            Some((StoredValue::Length(value), text.to_owned()))
-        }
-        "App::PropertyAngle" => {
-            let text = crate::facts::attribute(source, tag)?;
-            let degrees = crate::native::parse_finite(text)?;
-            let value = Angle::new(degrees.to_radians())?;
-            Some((StoredValue::Angle(value), text.to_owned()))
-        }
-        "App::PropertyFloat" | "App::PropertyFloatConstraint" | "App::PropertyPrecision" => {
-            let text = crate::facts::attribute(source, tag)?;
-            let value = FiniteReal::new(crate::native::parse_finite(text)?)?;
-            Some((StoredValue::Real(value), text.to_owned()))
-        }
-        "App::PropertyArea" | "App::PropertyVolume" => {
-            let text = crate::facts::attribute(source, tag)?;
-            let value = FiniteReal::new(crate::native::parse_finite(text)?)?;
-            let quantity = if source.type_name == "App::PropertyArea" {
-                Quantity::of(2, 0, 0, 0)
-            } else {
-                Quantity::of(3, 0, 0, 0)
-            };
-            Some((StoredValue::Quantity { quantity, value }, text.to_owned()))
-        }
-        "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent" => {
-            let text = crate::facts::attribute(source, tag)?;
-            let value = text.parse::<i64>().ok()?;
-            Some((StoredValue::Integer(value), text.to_owned()))
-        }
-        "App::PropertyBool" => {
-            let flag = source.sole_flag()?;
-            let text = if flag { "True" } else { "False" };
-            Some((StoredValue::Boolean(flag), text.to_owned()))
-        }
-        "App::PropertyString" => {
-            let text = crate::facts::attribute(source, tag)?;
-            Some((StoredValue::String(text.to_owned()), text.to_owned()))
-        }
-        _ => None,
-    }
 }
 
 struct Need<'a> {

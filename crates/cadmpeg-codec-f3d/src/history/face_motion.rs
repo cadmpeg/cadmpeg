@@ -109,3 +109,6 @@ fn move_face_component_preserved(source: f64, rebuilt: f64) -> bool {
         rebuilt != 0.0 && (source - rebuilt).abs() <= EPS_MOVE_FACE_MOTION_ROUNDING * source.abs()
     }
 }
+
+#[cfg(test)]
+mod tests;

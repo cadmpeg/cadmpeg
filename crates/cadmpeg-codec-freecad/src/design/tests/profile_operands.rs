@@ -76,13 +76,7 @@ fn profile_features_require_emitted_wire_outputs_and_preceding_dependencies() {
         .into_iter()
         .map(crate::brep::ShapePayloadRecord::into_meta)
         .collect::<Vec<_>>();
-    let mut properties_by_owner = HashMap::new();
-    for property in &properties {
-        properties_by_owner
-            .entry(property.owner.as_str())
-            .or_insert_with(Vec::new)
-            .push(property);
-    }
+    let properties_by_owner = crate::native::properties_by_owner(&properties);
     let feature_ids = objects
         .iter()
         .filter(|object| super::super::is_design_object(&object.type_name))

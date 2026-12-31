@@ -350,13 +350,7 @@ pub(super) fn element_numbers<'a>(
     let numbers = link
         .subelements
         .iter()
-        .map(|name| {
-            name.rsplit('.')
-                .next()?
-                .strip_prefix(kind)?
-                .parse::<usize>()
-                .ok()
-        })
+        .map(|name| crate::native::element_index(name, kind))
         .collect::<Option<Vec<_>>>()?;
     let distinct = numbers.iter().collect::<HashSet<_>>().len() == numbers.len();
     (distinct && !numbers.is_empty()).then_some((link.object.as_str(), numbers))

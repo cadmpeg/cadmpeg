@@ -785,6 +785,23 @@ fn primitive_placement_prefers_attachment_support_over_legacy_support() {
 }
 
 #[test]
+fn primitive_placement_ignores_a_support_that_names_no_object() {
+    let unattached = box_document("0", PLACEMENT)
+        .replace(
+            r#"<Property name="MapMode" type="App::PropertyEnumeration"><Integer value="0"/></Property>"#,
+            "",
+        );
+    for support in [
+        r#"<Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="" sub="Face1"/></LinkSubList></Property>"#,
+        r#"<Property name="Support" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Body" sub="Face1"/></LinkSubList></Property>"#,
+    ] {
+        let document = unattached.replace(PLACEMENT, &format!("{PLACEMENT}{support}"));
+        let decoded = decode_document(&document).unwrap();
+        assert!(design_primitive(&decoded, "Box").placement.is_some());
+    }
+}
+
+#[test]
 fn primitive_placement_with_multiple_part_parents_keeps_the_first_container() {
     let document = box_document("0", PLACEMENT).replace("PartDesign::Body", "App::Part")
         .replace("<Objects Count=\"2\">", "<Objects Count=\"3\"><Object type=\"App::Part\" name=\"OtherBody\"/>")

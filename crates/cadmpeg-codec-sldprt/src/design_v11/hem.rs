@@ -16,7 +16,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::ops::sheet_metal::{
     Hem as HemOperation, HemForm, HemLengthBasis, HemSide, SheetMetalKind,
 };
@@ -179,10 +179,10 @@ fn edge_pick(
     let mut picked = Picked::new(PickTarget::Native {
         within: Some(NativeOwner::Feature(before[maker].id.clone())),
     });
-    picked.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("sldprt"),
-        value: NativeNameValue::Text(NonBlankString::new(edge.path.clone())?),
-    });
+    picked.native = Some(NativeName::text(
+        cadmpeg_ir::codec_id!("sldprt"),
+        NonBlankString::new(edge.path.clone())?,
+    ));
     selection(vec![picked]).ok()
 }
 

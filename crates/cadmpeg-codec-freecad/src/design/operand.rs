@@ -38,6 +38,22 @@ pub(super) fn is_sketch_carrier(name: &str) -> bool {
     SKETCH_CARRIERS.contains(&name)
 }
 
+/// Where one side of a sweep ends, with the amount `A` that it states.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum ReadTermination<A> {
+    Blind(A),
+    ThroughAll,
+    ToFirst,
+    ToLast,
+    ToFace {
+        selection: ReadSelection,
+        offset: Option<cadmpeg_ir::scalar::Length>,
+    },
+    ToShape {
+        selection: ReadSelection,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadExtent<S> {
     OneSided(S),

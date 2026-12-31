@@ -138,11 +138,11 @@ pub(crate) fn property<'a>(
         .find(|property| property.name == name)
 }
 
-pub(crate) fn sole_named_property<'a>(
+pub(crate) fn sole_named_property<P: std::ops::Deref<Target = PropertyRecord>>(
     owner: &str,
-    properties: impl IntoIterator<Item = &'a PropertyRecord>,
+    properties: impl IntoIterator<Item = P>,
     name: &str,
-) -> Result<Option<&'a PropertyRecord>, CodecError> {
+) -> Result<Option<P>, CodecError> {
     let mut matching = properties
         .into_iter()
         .filter(|property| property.name == name);
@@ -153,6 +153,16 @@ pub(crate) fn sole_named_property<'a>(
         )));
     }
     Ok(first)
+}
+
+/// The number of the element of `kind` that a subelement path ends in:
+/// `Pad.Face3` ends in face 3.
+pub(crate) fn element_index(path: &str, kind: &str) -> Option<usize> {
+    let digits = path.rsplit('.').next()?.strip_prefix(kind)?;
+    digits
+        .bytes()
+        .all(|byte| byte.is_ascii_digit())
+        .then(|| digits.parse().ok())?
 }
 
 pub(crate) const SUPPORT_NAMES: [&str; 2] = ["AttachmentSupport", "Support"];
@@ -1791,8 +1801,8 @@ impl ObjectRecord {
     pub(crate) fn is_touched(&self) -> bool {
         self.attributes
             .get("Touched")
-            .and_then(|value| value.parse::<i64>().ok())
-            .is_some_and(|value| value != 0)
+            .and_then(|value| parse_int_flag(value))
+            == Some(true)
     }
 }
 
@@ -2270,9 +2280,7 @@ impl PropertyRecord {
         if self.name != "Label" || self.type_name != "App::PropertyString" {
             return None;
         }
-        self.values()
-            .iter()
-            .find(|value| value.tag == "String")?
+        self.unrepeated("String")?
             .attributes
             .get("value")
             .map(String::as_str)
@@ -2283,6 +2291,13 @@ impl PropertyRecord {
             PropertyBody::Persisted { values, .. } => values,
             PropertyBody::Transient | PropertyBody::Unreadable(_) => &[],
         }
+    }
+
+    /// The value element `tag`, where no second element has that tag.
+    pub(crate) fn unrepeated(&self, tag: &str) -> Option<&ValueRecord> {
+        let mut matches = self.values().iter().filter(|value| value.tag == tag);
+        let value = matches.next()?;
+        matches.next().is_none().then_some(value)
     }
 
     pub(crate) fn sole_value(&self, tag: &str) -> Option<&ValueRecord> {

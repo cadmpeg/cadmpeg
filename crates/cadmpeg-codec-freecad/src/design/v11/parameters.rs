@@ -31,9 +31,11 @@ use crate::design::cell_content::formula::{
 use crate::design::cell_content::{self, CellContent, CellKind};
 use crate::design::names::{refused, Names};
 use crate::design::neutral::{self, stored_unit, Assigned, Operand, Operands};
-use crate::design::stored::{StoredParameter, StoredValue};
+use crate::design::stored::StoredParameter;
+use crate::facts::StoredValue;
 use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
+use crate::property_type::{link_form, LinkForm};
 
 const CONSTRAINT_LIST: &str = "Sketcher::PropertyConstraintList";
 
@@ -455,11 +457,12 @@ pub(crate) fn property_kind(type_name: &str, sub: &[String]) -> Kind {
         ) => Quantity::REAL,
         (Some("Bool"), []) => return Kind::Boolean,
         (Some("String" | "Enumeration" | "File" | "FileIncluded" | "Font"), [])
-        | (Some("Enumeration"), ["String"])
-        | (
-            Some("Link" | "LinkChild" | "LinkGlobal" | "LinkHidden" | "XLink"),
-            ["Label" | "Label2"],
-        ) => return Kind::Text,
+        | (Some("Enumeration"), ["String"]) => return Kind::Text,
+        (_, ["Label" | "Label2"])
+            if matches!(link_form(type_name), Some(LinkForm::Link | LinkForm::XLink)) =>
+        {
+            return Kind::Text
+        }
         (Some(name), []) => match property_quantity(name) {
             Some(quantity) => quantity,
             None => return Kind::Unknown,

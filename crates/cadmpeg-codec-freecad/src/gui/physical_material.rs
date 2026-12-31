@@ -17,9 +17,7 @@ pub(super) fn assign(plan: &mut AppearancePlan, graph: &Graph, properties: &[Pro
         })
         .filter_map(|property| {
             let uuid = property
-                .values()
-                .first()
-                .filter(|value| value.tag == "PropertyMaterial")?
+                .unrepeated("PropertyMaterial")?
                 .attributes
                 .get("uuid")
                 .filter(|uuid| !uuid.is_empty())?;

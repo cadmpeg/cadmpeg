@@ -33,7 +33,7 @@ use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use super::super::component_parameters;
 use super::super::feature_id;
 use super::super::stored::StoredParameter;
-use super::operations::{dimension, linear_layout, Parameters};
+use super::operations::{dimension, Parameters};
 use super::{joints, Source};
 use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
@@ -328,7 +328,7 @@ impl Stating<'_> {
             Some(second) => Some(self.linear_run(second)?),
             None => None,
         };
-        Some(linear_layout(first, second))
+        Some(LinearLayout::repeating(first, second))
     }
 
     fn linear_run(&mut self, read: &CopyRun) -> Option<LinearRun> {

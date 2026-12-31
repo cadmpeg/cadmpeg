@@ -180,7 +180,7 @@ impl<'a> Graph<'a> {
 }
 
 fn first_value(property: &PropertyRecord) -> Option<&ValueRecord> {
-    crate::facts::unrepeated(property, &property.values().first()?.tag)
+    property.unrepeated(&property.values().first()?.tag)
 }
 
 pub(super) fn value(property: &PropertyRecord) -> Option<&str> {

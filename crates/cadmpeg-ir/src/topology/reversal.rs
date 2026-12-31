@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use super::{AnchoredVertexUse, CoedgeId, LoopBoundary, LoopRing, PcurveUse, Sense};
 use crate::identity_hash::FastBuildHasher;
-use crate::scalar::DirectedParameterRange;
+use crate::scalar::{DirectedParameterRange, UnitVector3};
 
 impl Sense {
     /// The other sense.
@@ -14,6 +14,26 @@ impl Sense {
         match self {
             Self::Forward => Self::Reversed,
             Self::Reversed => Self::Forward,
+        }
+    }
+
+    /// 1 for forward and -1 for reversed: the factor that turns a normal or a
+    /// signed measure of the carrier into that of its use.
+    #[must_use]
+    pub const fn sign(self) -> f64 {
+        match self {
+            Self::Forward => 1.0,
+            Self::Reversed => -1.0,
+        }
+    }
+
+    /// The normal of a use of a carrier with `normal`: the outward normal of a
+    /// face on a plane.
+    #[must_use]
+    pub fn orient(self, normal: UnitVector3) -> UnitVector3 {
+        match self {
+            Self::Forward => normal,
+            Self::Reversed => normal.reversed(),
         }
     }
 

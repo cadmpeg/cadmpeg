@@ -26,12 +26,14 @@ pub(super) fn read_mirror(
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadMirror>, CodecError> {
-    let source = required!(crate::native::property(properties, "Source"));
-    if source.links().len() != 1 {
-        return Ok(None);
-    }
-    let origin = required!(super::vector_property(ctx, properties, "Base")?);
-    let normal = required!(super::vector_property(ctx, properties, "Normal")?
+    let source = required!(super::combine::read_selection(
+        properties,
+        links,
+        "Source",
+        1..=1
+    ));
+    let origin = required!(super::vector_property(properties, "Base"));
+    let normal = required!(super::vector_property(properties, "Normal")
         .and_then(|normal| UnitVector3::normalized(normal.get())));
     let plane = crate::native::property(properties, "MirrorPlane")
         .filter(|property| {
@@ -42,7 +44,7 @@ pub(super) fn read_mirror(
         })
         .map(|property| links.selection(property));
     Ok(Some(ReadMirror {
-        source: links.selection(source),
+        source,
         resolved: Vec::new(),
         origin: origin.as_point(),
         normal,

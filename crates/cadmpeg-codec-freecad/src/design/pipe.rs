@@ -164,8 +164,8 @@ pub(super) fn read(
                     }
                 }
                 4 => ReadOrientation::Binormal(required!(super::vector_property(
-                    ctx, properties, "Binormal"
-                )?
+                    properties, "Binormal"
+                )
                 .and_then(|value| UnitVector3::normalized(value.get())))),
                 _ => return Ok(None),
             },

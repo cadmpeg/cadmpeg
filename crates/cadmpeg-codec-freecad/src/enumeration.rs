@@ -43,7 +43,7 @@ impl<'a> Enumeration<'a> {
 
     /// The signed integer index of the selected entry.
     pub(crate) fn signed_index(&self) -> Option<i64> {
-        self.raw?.parse().ok()
+        stored_index(self.raw?)
     }
 
     /// Whether the file states the entries, so that a built-in list does not apply.
@@ -122,6 +122,11 @@ impl fmt::Display for EnumerationFault {
             }
         })
     }
+}
+
+/// The index of the selected entry that the value text `raw` stores.
+pub(crate) fn stored_index(raw: &str) -> Option<i64> {
+    raw.parse().ok()
 }
 
 /// The grammar of the value of an enumeration property, and its index in range.

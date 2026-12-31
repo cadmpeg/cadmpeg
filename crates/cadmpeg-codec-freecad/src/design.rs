@@ -114,8 +114,9 @@ mod surface;
 mod unfold;
 pub(crate) mod v11;
 
+use crate::facts::StoredValue;
 pub(crate) use stored::FileParameters;
-use stored::{StoredParameter, StoredSheet, StoredValue};
+use stored::{StoredParameter, StoredSheet};
 
 // resource-cap: MAX_SKETCH_RECORDS = 2
 const MAX_SKETCH_RECORDS: usize = 1_000_000;
@@ -393,7 +394,7 @@ pub(crate) fn transfer(
             ));
         }
         let cleanup = cleanup.unwrap_or_default();
-        append_operation_parameters(ctx, &mut reads, reads_start, object, &owned)?;
+        append_operation_parameters(&mut reads, reads_start, object, &owned)?;
         let mut shape_payloads = owned
             .iter()
             .filter(|property| property.name == "Shape")
@@ -1221,7 +1222,6 @@ fn cell_address(address: &str) -> Option<(u32, u32)> {
 }
 
 fn append_operation_parameters(
-    ctx: &DecodeContext<'_>,
     reads: &mut Vec<StoredParameter>,
     reads_start: usize,
     object: &ObjectRecord,
@@ -1371,10 +1371,10 @@ fn append_operation_parameters(
         if known.contains(&property.name) {
             continue;
         }
-        let Some(value) = scalar_value(property) else {
+        let Some((value, literal)) = scalar_literal(property) else {
             continue;
         };
-        let (engine, expression) = stored_expression(ctx, properties, property, value)?;
+        let (engine, expression) = bound_expression(properties, &property.name, literal.to_owned());
         let mut parameter = property_parameter(
             object,
             owner.clone(),
@@ -1387,9 +1387,7 @@ fn append_operation_parameters(
             property.type_name.as_str(),
             "App::PropertyInteger" | "App::PropertyIntegerConstraint"
         ) {
-            parameter.value = scalar_text(ctx, property, str::parse::<i64>)?
-                .and_then(Result::ok)
-                .map(StoredValue::Integer);
+            parameter.value = literal.parse().ok().map(StoredValue::Integer);
         } else if (property.name == "Factor" && is_pattern(&object.type_name))
             || (sheet_metal::is_neutral_factor(&property.name)
                 && class_names.contains(&property.name.as_str()))
@@ -1424,14 +1422,10 @@ fn append_operation_parameters(
             if known.contains(&property.name) {
                 continue;
             }
-            let Some((value, fallback_text)) = component_parameters::dynamic_component(property)
-            else {
+            let Some((value, fallback_text)) = crate::facts::dynamic_scalar(property) else {
                 continue;
             };
-            let (engine, expression) = match expression_binding(properties, &property.name) {
-                Some((engine, expression)) => (Some(engine), expression),
-                None => (None, fallback_text),
-            };
+            let (engine, expression) = bound_expression(properties, &property.name, fallback_text);
             known.insert(property.name.clone());
             reads.push(component_parameters::build_stored_parameter(
                 object,
@@ -1469,19 +1463,16 @@ fn helix_values(object: &ObjectRecord, properties: &[&PropertyRecord]) -> Vec<&'
         .collect()
 }
 
-fn stored_expression(
-    ctx: &DecodeContext<'_>,
+/// The bound expression of the property `name`, with its engine; else `literal`.
+fn bound_expression(
     properties: &[&PropertyRecord],
-    property: &PropertyRecord,
-    value: FiniteReal,
-) -> Result<(Option<String>, String), CodecError> {
-    Ok(match expression_binding(properties, &property.name) {
+    name: &str,
+    literal: String,
+) -> (Option<String>, String) {
+    match expression_binding(properties, name) {
         Some((engine, expression)) => (Some(engine), expression),
-        None => match scalar_text(ctx, property, str::to_owned)? {
-            Some(text) => (None, text),
-            None => (None, format!("{}", value.get())),
-        },
-    })
+        None => (None, literal),
+    }
 }
 
 fn is_property_bag(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
@@ -1561,14 +1552,10 @@ fn append_varset_parameters(
                 }
             )
         }) {
-            let Some((value, fallback_text)) = component_parameters::dynamic_component(property)
-            else {
+            let Some((value, fallback_text)) = crate::facts::dynamic_scalar(property) else {
                 continue;
             };
-            let (engine, expression) = match expression_binding(owned, &property.name) {
-                Some((engine, expression)) => (Some(engine), expression),
-                None => (None, fallback_text),
-            };
+            let (engine, expression) = bound_expression(owned, &property.name, fallback_text);
             reads.push(component_parameters::build_stored_parameter(
                 object,
                 None,
@@ -3628,23 +3615,15 @@ fn profile_target<'a>(properties: &'a [&PropertyRecord]) -> Option<(&'a Property
 }
 
 fn vector_property(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
-) -> Result<Option<cadmpeg_ir::scalar::FiniteVector3>, CodecError> {
-    let property = required!(property(properties, name));
+) -> Option<cadmpeg_ir::scalar::FiniteVector3> {
+    let property = property(properties, name)?;
     if !crate::property_type::is_vector_type(&property.type_name) {
-        return Ok(None);
+        return None;
     }
-    Ok(required!(direct_root(
-        ctx,
-        property,
-        "PropertyVector",
-        |root| {
-            let [x, y, z] = crate::facts::vector_components(|name| root.attribute(name))?.get();
-            cadmpeg_ir::scalar::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
-        }
-    )?))
+    let [x, y, z] = crate::facts::sole_vector(property)?.get();
+    cadmpeg_ir::scalar::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
 }
 
 fn vector_list_property(
@@ -3689,11 +3668,15 @@ fn value_tag(type_name: &str, tags: &[&str]) -> Option<&'static str> {
         .filter(|root| tags.contains(root))
 }
 
-fn scalar_value(property: &PropertyRecord) -> Option<FiniteReal> {
+/// The number of an `Integer` or `Float` value and the text that states it.
+fn scalar_literal(property: &PropertyRecord) -> Option<(FiniteReal, &str)> {
     let tag = value_tag(&property.type_name, &["Integer", "Float"])?;
-    crate::facts::attribute(property, tag)
-        .and_then(crate::native::parse_finite)
-        .and_then(FiniteReal::new)
+    let text = crate::facts::attribute(property, tag)?;
+    Some((FiniteReal::new(crate::native::parse_finite(text)?)?, text))
+}
+
+fn scalar_value(property: &PropertyRecord) -> Option<FiniteReal> {
+    scalar_literal(property).map(|(value, _)| value)
 }
 
 fn direct_parsed_value<T>(
@@ -3817,7 +3800,7 @@ fn frame_axis_reference(
     name: &str,
     references: DesignReferenceGraph<'_>,
 ) -> Result<Option<(Point3, cadmpeg_ir::scalar::UnitVector3)>, CodecError> {
-    if let Some(direction) = vector_property(ctx, properties, name)? {
+    if let Some(direction) = vector_property(properties, name) {
         return Ok(Some((
             Point3::new(0.0, 0.0, 0.0),
             required!(cadmpeg_ir::scalar::UnitVector3::normalized(direction.get())),
@@ -4561,18 +4544,9 @@ mod direct_value_tests {
             order: 1,
             xml: RetainedXml::from_text("<Property><broken".to_owned(), 0).expect("raw xml"),
         };
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
         let mut reads = Vec::new();
-        super::append_operation_parameters(
-            &ctx,
-            &mut reads,
-            0,
-            &object,
-            &[&proxy, &dynamic_length],
-        )
-        .expect("pre-parsed dynamic PropertyBag parameter must not re-parse raw XML");
+        super::append_operation_parameters(&mut reads, 0, &object, &[&proxy, &dynamic_length])
+            .expect("pre-parsed dynamic PropertyBag parameter must not re-parse raw XML");
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].name, "CustomLen");
         assert_eq!(reads[0].expression, "12.5");

@@ -191,6 +191,13 @@ impl Vector3 {
         self.x.portable_hypot(self.y).portable_hypot(self.z)
     }
 
+    /// Whether the dot product with `other` is zero to within `relative` of
+    /// the product of the two lengths.
+    pub fn is_perpendicular_to(self, other: Self, relative: f64) -> bool {
+        let bound = relative * self.norm() * other.norm();
+        bound.is_finite() && self.dot(other).abs() <= bound
+    }
+
     /// Vector scaled by a factor.
     #[inline]
     #[must_use]

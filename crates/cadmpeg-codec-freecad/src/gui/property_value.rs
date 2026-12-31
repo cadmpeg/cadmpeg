@@ -28,48 +28,37 @@ pub(super) fn validate_gui_property(
     if let Some(record_tag) = record_tag(type_name) {
         return validate_gui_techdraw_list(property, property_name, record_tag);
     }
+    let root_tag = known.and_then(|known| known.root);
+    let tag = root_tag.unwrap_or_default();
     match type_name {
-        "Mesh::PropertyMeshKernel" => {
-            return validate_gui_geometry_value(property, property_name, "Mesh");
-        }
-        "Points::PropertyPointKernel" => {
-            return validate_gui_geometry_value(property, property_name, "Points");
+        "Mesh::PropertyMeshKernel" | "Points::PropertyPointKernel" => {
+            return validate_gui_geometry_value(property, property_name, tag);
         }
         "App::PropertyExpressionEngine" => {
             return validate_gui_expression_engine(property, property_name);
         }
         "Materials::PropertyMaterial" => {
-            return validate_gui_attribute_value(
-                property,
-                property_name,
-                "PropertyMaterial",
-                "uuid",
-            );
+            return validate_gui_attribute_value(property, property_name, tag, "uuid");
         }
         "Part::PropertyPartShape" => {
             return validate_gui_part_shape(property, property_name);
         }
         "Part::PropertyGeometryList" => {
-            return validate_gui_tagged_list(property, property_name, "GeometryList", "Geometry");
+            return validate_gui_tagged_list(property, property_name, tag, "Geometry");
         }
         "Part::PropertyFilletEdges" => {
-            return validate_gui_attribute_value(property, property_name, "FilletEdges", "file");
+            return validate_gui_attribute_value(property, property_name, tag, "file");
         }
         "Part::PropertyTopoShapeList" => {
-            return validate_gui_shape_list(property, property_name);
+            return validate_gui_shape_list(property, property_name, tag);
         }
         "Sketcher::PropertyConstraintList" => {
-            return validate_gui_tagged_list(
-                property,
-                property_name,
-                "ConstraintList",
-                "Constrain",
-            );
+            return validate_gui_tagged_list(property, property_name, tag, "Constrain");
         }
         "Part::PropertyShapeHistory" | "Part::PropertyShapeCache" => return Ok(()),
         _ => {}
     }
-    let Some(expected_tag) = known.and_then(|known| known.root) else {
+    let Some(expected_tag) = root_tag else {
         return Ok(());
     };
     let mut roots = property.children().filter(roxmltree::Node::is_element);
@@ -116,7 +105,9 @@ pub(super) fn validate_gui_property(
             }
         }
         "Float" => {
-            if crate::native::parse_finite(scalar("value")?).is_none() {
+            // A size that is no number is reported by the appearance, not refused here.
+            let size = matches!(property_name, "LineWidth" | "PointSize");
+            if crate::native::parse_finite(scalar("value")?).is_none() && !size {
                 return Err(CodecError::malformed(format_args!(
                     "GUI property {property_name} has an invalid or non-finite float"
                 )));
@@ -676,13 +667,14 @@ fn validate_gui_part_shape(
 fn validate_gui_shape_list(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
+    tag: &str,
 ) -> Result<(), CodecError> {
     let root = crate::persistence::sole_tagged_element(
         property,
-        "ShapeList",
+        tag,
         format_args!("GUI property {property_name}"),
     )?;
-    validate_gui_records(root, property_name, "ShapeList", "record", |shape| {
+    validate_gui_records(root, property_name, tag, "record", |shape| {
         !shape.has_tag_name("TopoShape")
             || (shape.attribute("file").is_none()
                 && shape.attribute("binary").is_none()

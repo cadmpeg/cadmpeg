@@ -38,7 +38,9 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
-use crate::native::joint::{JointBody, JointConnectorRecord, JointParameter, JointParameters};
+use crate::native::joint::{
+    JointBody, JointConnectorRecord, JointParameter, JointParameters, ParameterKind,
+};
 use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
 
 mod distance;
@@ -358,11 +360,7 @@ fn joint(
         bound: BTreeSet::new(),
         derived: BTreeSet::new(),
         used: BTreeSet::from(["Suppressed", "Activated"]),
-        degrees: if old_angle {
-            &["Angle", "AngleMin", "AngleMax", "Distance"]
-        } else {
-            &["Angle", "AngleMin", "AngleMax"]
-        },
+        old_angle,
     };
     let motion = |motion, limits| JointKind::Motion {
         motion,
@@ -587,7 +585,8 @@ struct Read<'a> {
     bound: BTreeSet<String>,
     derived: BTreeSet<&'static str>,
     used: BTreeSet<&'static str>,
-    degrees: &'static [&'static str],
+    /// An old `Angle` joint states its angle as `Distance`.
+    old_angle: bool,
 }
 
 impl Read<'_> {
@@ -681,7 +680,10 @@ impl Read<'_> {
             .into_iter()
             .filter_map(|(name, parameter)| {
                 let option = match parameter {
-                    JointParameter::Scalar { value, .. } if self.degrees.contains(&name) => {
+                    JointParameter::Scalar { value, .. }
+                        if ParameterKind::of(name) == Some(ParameterKind::Angle)
+                            || (self.old_angle && name == "Distance") =>
+                    {
                         NativeOption::Angle(self.bind(name, Angle::new(value.get().to_radians())?))
                     }
                     JointParameter::Scalar { value, .. } => {
@@ -1124,15 +1126,11 @@ impl<'a> Products<'a> {
 
 pub(super) fn pick(path: Vec<OccurrenceId>, element: String) -> Picked {
     let context = (!path.is_empty()).then(|| PickContext::Occurrence(path.into_iter().collect()));
-    match crate::facts::native_name(element) {
+    match crate::facts::native_pick(None, &element) {
+        Some(pick) => Picked { context, ..pick },
         None => Picked {
             context,
             ..Picked::new(PickTarget::Component)
-        },
-        native => Picked {
-            context,
-            native,
-            ..Picked::new(PickTarget::Native { within: None })
         },
     }
 }

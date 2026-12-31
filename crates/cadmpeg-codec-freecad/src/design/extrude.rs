@@ -9,6 +9,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroLength, SlopeAngle};
 
 use super::operand::{
     face_maker_class, face_maker_mode, Links, ReadBoolean, ReadProfile, ReadSelection,
+    ReadTermination,
 };
 use super::PropertyRecord;
 
@@ -49,21 +50,6 @@ impl ReadDirection {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum ReadTermination {
-    Blind(NonZeroLength),
-    ThroughAll,
-    ToFirst,
-    ToLast,
-    ToFace {
-        selection: ReadSelection,
-        offset: Option<Length>,
-    },
-    ToShape {
-        selection: ReadSelection,
-    },
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SideNames {
     pub(super) length: &'static str,
@@ -95,7 +81,7 @@ const PART_REVERSE: SideNames = SideNames {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadSide {
     pub(super) names: SideNames,
-    pub(super) termination: ReadTermination,
+    pub(super) termination: ReadTermination<NonZeroLength>,
     pub(super) draft: Option<SlopeAngle>,
 }
 
@@ -185,7 +171,7 @@ fn part_extrusion(
         Some(property) => super::string_property_value(ctx, property)?,
         None => None,
     };
-    let raw_direction = super::vector_property(ctx, properties, "Dir")?;
+    let raw_direction = super::vector_property(properties, "Dir");
     let direction_magnitude = raw_direction.map(|direction| direction.get().norm());
     let direction_mode = required!(super::enumeration_selector(properties, "DirMode", 0));
     let (vector, source) = match direction_mode {
@@ -196,15 +182,17 @@ fn part_extrusion(
             ReadDirectionSource::Custom,
         ),
         1 => {
-            let reference = required!(crate::native::property(properties, "DirLink"));
-            if reference.links().len() != 1 {
-                return Ok(None);
-            }
+            let reference = required!(super::combine::read_selection(
+                properties,
+                links,
+                "DirLink",
+                1..=1
+            ));
             (
                 Some(required!(UnitVector3::normalized(
                     required!(raw_direction).get()
                 ))),
-                ReadDirectionSource::Edge(links.selection(reference)),
+                ReadDirectionSource::Edge(reference),
             )
         }
         2 => (
@@ -410,14 +398,14 @@ fn pad(
     let mut direction = if use_custom {
         ReadDirection::Explicit {
             vector: required!(UnitVector3::normalized(
-                required!(super::vector_property(ctx, properties, "Direction")?).get(),
+                required!(super::vector_property(properties, "Direction")).get(),
             )),
             source: ReadDirectionSource::Custom,
         }
     } else if let Some(reference_axis) = reference_axis {
         ReadDirection::Explicit {
             vector: required!(UnitVector3::normalized(
-                required!(super::vector_property(ctx, properties, "Direction")?).get(),
+                required!(super::vector_property(properties, "Direction")).get(),
             )),
             source: ReadDirectionSource::Edge(links.selection(reference_axis)),
         }
@@ -527,7 +515,7 @@ fn termination(
     links: &Links<'_>,
     side: u8,
     legacy_two_lengths: bool,
-) -> Option<ReadTermination> {
+) -> Option<ReadTermination<NonZeroLength>> {
     let suffix = if side == 1 { "" } else { "2" };
     let termination_type = if legacy_two_lengths {
         0

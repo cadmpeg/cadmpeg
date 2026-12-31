@@ -3,16 +3,12 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::units::{MM_PER_CSS_PX, MM_PER_PICA, MM_PER_POINT};
+
 /// Millimeters per international inch.
 pub(crate) const MM_PER_INCH: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 /// W3C CSS reference pixels per inch (96 DPI).
 pub(crate) const CSS_DPI: f64 = 96.0;
-/// Millimeters per CSS pixel (`25.4 / 96.0`).
-pub(crate) const MM_PER_PX: f64 = MM_PER_INCH / CSS_DPI;
-/// Millimeters per typographic point (`25.4 / 72.0`).
-pub(crate) const MM_PER_PT: f64 = MM_PER_INCH / 72.0;
-/// Millimeters per typographic pica (`25.4 / 6.0`).
-pub(crate) const MM_PER_PC: f64 = MM_PER_INCH / 6.0;
 /// Millimeters per centimeter.
 pub(crate) const MM_PER_CM: f64 = cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0;
 /// Millimeters per CSS quarter-millimeter (`Q`).
@@ -37,12 +33,12 @@ impl LengthUnit {
     /// Millimeters per unit for absolute physical units and user/pixel units.
     pub(crate) const fn mm_factor(self) -> Option<f64> {
         match self {
-            Self::User | Self::Px => Some(MM_PER_PX),
+            Self::User | Self::Px => Some(MM_PER_CSS_PX),
             Self::Mm => Some(1.0),
             Self::Cm => Some(MM_PER_CM),
             Self::In => Some(MM_PER_INCH),
-            Self::Pt => Some(MM_PER_PT),
-            Self::Pc => Some(MM_PER_PC),
+            Self::Pt => Some(MM_PER_POINT),
+            Self::Pc => Some(MM_PER_PICA),
             Self::Q => Some(MM_PER_Q),
             Self::Percent | Self::Unsupported => None,
         }
@@ -368,8 +364,10 @@ pub(crate) const fn is_svg_whitespace(ch: char) -> bool {
 mod tests {
     use super::{
         parse_length, parse_preserve_aspect_ratio, parse_view_box, Align, LengthUnit,
-        PreserveAspectRatio, MM_PER_INCH, MM_PER_PC, MM_PER_PT, MM_PER_PX,
+        PreserveAspectRatio, MM_PER_INCH,
     };
+
+    use cadmpeg_ir::design::units::{MM_PER_CSS_PX, MM_PER_PICA, MM_PER_POINT};
 
     const EPS: f64 = 1e-12;
 
@@ -379,10 +377,10 @@ mod tests {
             ("10mm", 10.0, LengthUnit::Mm),
             ("2.5cm", 25.0, LengthUnit::Cm),
             ("1in", MM_PER_INCH, LengthUnit::In),
-            ("72pt", 72.0 * MM_PER_PT, LengthUnit::Pt),
-            ("6pc", 6.0 * MM_PER_PC, LengthUnit::Pc),
-            ("96px", 96.0 * MM_PER_PX, LengthUnit::Px),
-            ("96", 96.0 * MM_PER_PX, LengthUnit::User),
+            ("72pt", 72.0 * MM_PER_POINT, LengthUnit::Pt),
+            ("6pc", 6.0 * MM_PER_PICA, LengthUnit::Pc),
+            ("96px", 96.0 * MM_PER_CSS_PX, LengthUnit::Px),
+            ("96", 96.0 * MM_PER_CSS_PX, LengthUnit::User),
             ("4Q", 1.0, LengthUnit::Q),
         ];
         for (raw, expected_mm, expected_unit) in cases {

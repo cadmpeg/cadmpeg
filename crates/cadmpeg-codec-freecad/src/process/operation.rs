@@ -443,7 +443,7 @@ fn profile(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
             .iter()
             .flatten()
             .flat_map(crate::native::LinkTarget::subelements)
-            .any(|sub| sub.contains("Edge"))
+            .any(|sub| crate::native::element_index(sub, "Edge").is_some())
     });
     let offset = fields.flag("UseComp");
     let side = match (

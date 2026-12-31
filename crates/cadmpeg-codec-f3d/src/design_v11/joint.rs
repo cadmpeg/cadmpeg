@@ -19,7 +19,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{CodecName, NativeName};
 use cadmpeg_ir::design::ops::assembly::RigidGroup;
 use cadmpeg_ir::design::ops::shared::{
     Alignment, AxisLimits, Bounds, Coupling, Joint, JointConnector, JointKind, JointMotion,
@@ -1915,12 +1915,10 @@ fn stored_parts(operand: &Operand) -> Vec<&str> {
 }
 
 pub(super) fn native_name<'s>(parts: impl IntoIterator<Item = &'s str>) -> Option<NativeName> {
-    Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("f3d"),
-        value: NativeNameValue::Text(NonBlankString::new(
-            parts.into_iter().collect::<Vec<_>>().join("/"),
-        )?),
-    })
+    Some(NativeName::text(
+        cadmpeg_ir::codec_id!("f3d"),
+        NonBlankString::new(parts.into_iter().collect::<Vec<_>>().join("/"))?,
+    ))
 }
 
 pub(super) fn codec_name(name: &str) -> Option<CodecName> {

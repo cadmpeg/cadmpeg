@@ -23,7 +23,7 @@ use cadmpeg_ir::design::construction::{AxisValue, Construction, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
@@ -1287,10 +1287,8 @@ fn connector(
     };
     let pick = Picked {
         context: Some(PickContext::Occurrence(steps.iter().cloned().collect())),
-        native: NonBlankString::new(signature).map(|text| NativeName {
-            codec: cadmpeg_ir::codec_id!("alibre"),
-            value: NativeNameValue::Text(text),
-        }),
+        native: NonBlankString::new(signature)
+            .map(|text| NativeName::text(cadmpeg_ir::codec_id!("alibre"), text)),
         ..Picked::new(target)
     };
     let selection = Selection::one(Anchor::Current, pick);

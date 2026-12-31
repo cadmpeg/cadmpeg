@@ -195,6 +195,11 @@ impl FcstdDocumentBuilder {
 
     /// Materialize the source-less graph as fully decoded CADIR.
     pub fn build(self) -> Result<CadIr, CodecError> {
+        if let Some((owner, property)) = self.shortened_texts().next() {
+            return Err(CodecError::malformed(format_args!(
+                "source-less FCStd {owner} {property} holds a character that XML has no form for"
+            )));
+        }
         let bytes = self.archive_bytes()?;
         FcstdCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -289,17 +294,18 @@ impl FcstdDocumentBuilder {
         if let Some(gui_xml) = &gui_xml {
             requests.push("GuiDocument.xml");
             for node in gui_xml.descendants().filter(roxmltree::Node::is_element) {
-                if node
+                let type_name = node
                     .ancestors()
                     .find(|ancestor| ancestor.has_tag_name("Property"))
-                    .and_then(|property| property.attribute("type"))
-                    .is_some_and(crate::property_type::is_xlink_type)
-                {
-                    continue;
-                }
+                    .and_then(|property| property.attribute("type"));
                 for attribute in node.attributes() {
-                    if matches!(attribute.name(), "file" | "File") && !attribute.value().is_empty()
-                    {
+                    let names_entry = match type_name {
+                        Some(type_name) => {
+                            crate::persistence::names_side_entry(type_name, attribute.name())
+                        }
+                        None => matches!(attribute.name(), "file" | "File"),
+                    };
+                    if names_entry && !attribute.value().is_empty() {
                         requests.push(attribute.value());
                     }
                 }
