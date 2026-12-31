@@ -669,7 +669,7 @@ fn read_operation(
         "Part::Offset" | "Part::Offset2D" => {
             shape_copy::read_offset(ctx, kind, owned, links)?.map(Read::Offset)
         }
-        "Part::Mirroring" => shape_copy::read_mirror(ctx, owned, links)?.map(Read::Mirror),
+        "Part::Mirroring" => shape_copy::read_mirror(owned, links)?.map(Read::Mirror),
         "Part::Compound" | "Part::Compound2"
             if property(owned, "Links").is_none_or(|links| links.links().is_empty()) =>
         {
@@ -684,9 +684,7 @@ fn read_operation(
         }
         "Part::RuledSurface" => surface::read_ruled(owned, links)?.map(Read::Ruled),
         "Part::Section" => curve::read_section(ctx, owned, links)?.map(Read::Section),
-        "Part::ProjectOnSurface" => {
-            curve::read_projection(ctx, owned, links)?.map(Read::Projection)
-        }
+        "Part::ProjectOnSurface" => curve::read_projection(owned, links)?.map(Read::Projection),
         _ if draft::is_legacy_array(object, owned) => {
             pattern::read_legacy_draft_array(ctx, owned, pattern)?.map(Read::Pattern)
         }
@@ -3783,7 +3781,7 @@ fn axis_reference(
     references: DesignReferenceGraph<'_>,
     edges: axis_line::Edges,
 ) -> Result<Option<axis_line::ReadAxis>, CodecError> {
-    if let Some((origin, direction)) = frame_axis_reference(ctx, properties, name, references)? {
+    if let Some((origin, direction)) = frame_axis_reference(properties, name, references)? {
         return Ok(Some(axis_line::ReadAxis {
             origin,
             direction,
@@ -3795,7 +3793,6 @@ fn axis_reference(
 }
 
 fn frame_axis_reference(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
     references: DesignReferenceGraph<'_>,

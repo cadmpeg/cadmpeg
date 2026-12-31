@@ -11,7 +11,7 @@ use crate::design::extrude::{
     ExtrudeClass, ReadDirection, ReadDirectionSource, ReadExtrude, ReadInnerTaper, ReadSide,
     SideNames,
 };
-use crate::design::operand::{ReadExtent, ReadProfile, ReadTermination};
+use crate::design::operand::{ReadExtent, ReadProfile};
 
 use super::{
     extent_span, face_maker_loops, kinds, stated_boolean, termination_limit, Angle, BodyForm,

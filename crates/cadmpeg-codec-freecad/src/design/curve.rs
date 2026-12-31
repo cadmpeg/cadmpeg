@@ -235,7 +235,6 @@ pub(crate) struct ReadProjection {
 }
 
 pub(super) fn read_projection(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadProjection>, CodecError> {

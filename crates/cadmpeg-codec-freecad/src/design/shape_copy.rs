@@ -22,7 +22,6 @@ pub(crate) struct ReadMirror {
 }
 
 pub(super) fn read_mirror(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadMirror>, CodecError> {

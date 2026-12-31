@@ -161,8 +161,13 @@ pub(super) fn read(
         kind => Some(required!(read_thread(ctx, properties, kind)?)),
     };
     let reversed = required!(bool_selector(ctx, properties, "Reversed", false)?);
-    let direction = frame_axis_reference(ctx, properties, "Profile", references)?
-        .map(|(_, normal)| if reversed { normal } else { normal.reversed() });
+    let direction = frame_axis_reference(properties, "Profile", references)?.map(|(_, normal)| {
+        if reversed {
+            normal
+        } else {
+            normal.reversed()
+        }
+    });
     let allow_multi = required!(allow_multi(ctx, "PartDesign::Hole", properties)?);
     if !cut.exceeds(diameter) {
         return Ok(None);

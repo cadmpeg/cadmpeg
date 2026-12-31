@@ -738,7 +738,7 @@ impl<'p, 'a> Fields<'p, 'a> {
     ) -> Option<Choice<T>> {
         let property = self.property(name)?;
         let selected = Enumeration::of(property);
-        let Some(option) = selected.and_then(Enumeration::label) else {
+        let Some(option) = selected.and_then(|selected| selected.label()) else {
             if selected
                 .and_then(|selected| selected.signed_index())
                 .is_some()
