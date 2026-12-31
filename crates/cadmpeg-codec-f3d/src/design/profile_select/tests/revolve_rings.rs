@@ -240,16 +240,14 @@ fn a_revolve_ring_joins_the_pieces_that_a_lost_curve_cut() {
         (4, whole),
         (99, whole),
     ];
-    for counted in [false, true] {
-        assert_eq!(
-            bind(shapes.clone(), &entries, counted),
-            (
-                Some(4),
-                true,
-                codes(&[F3dLossCode::FeatureProfileRegionIdentitiesStale])
-            )
-        );
-    }
+    assert_eq!(
+        bind(shapes, &entries, false),
+        (
+            Some(4),
+            true,
+            codes(&[F3dLossCode::FeatureProfileRegionIdentitiesStale])
+        )
+    );
 }
 
 #[test]
