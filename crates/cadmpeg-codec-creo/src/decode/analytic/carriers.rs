@@ -42,7 +42,8 @@ use super::stored_samples::EPS_STORED_SAMPLE;
 use super::vertices::{solve_topological_vertices, VisibleModelCurves};
 use crate::curve::ChartPaths;
 use crate::plane::PlaneEquation;
-use crate::uniqueness::{exactly_one, UniqueById};
+use crate::uniqueness::UniqueById;
+use cadmpeg_core::decode::exactly_one;
 
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
@@ -572,7 +573,7 @@ fn topology_bound_cylinder_frame(
             } else {
                 chart = Some(candidate);
             }
-            let transverse = <[f64; 3]>::from(Vector3::from(axis).cross(Vector3::from(reference)));
+            let transverse = crate::vecmath::cross(axis, reference);
             let predicted: [f64; 3] = std::array::from_fn(|index| {
                 reference[index] * first[0].cos() + transverse[index] * first[0].sin()
             });
@@ -1543,9 +1544,8 @@ pub(in crate::decode) fn periodic_twin_partners(scan: &ContainerScan) -> BTreeMa
     candidates
         .into_iter()
         .filter_map(|(twin, partners)| {
-            let mut partners = partners.into_iter();
-            let partner = partners.next()?;
-            partners.next().is_none().then_some((twin, partner))
+            let partners = partners.into_iter();
+            cadmpeg_core::decode::exactly_one(partners).map(|partner| (twin, partner))
         })
         .collect()
 }

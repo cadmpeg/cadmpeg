@@ -20,7 +20,7 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature};
 use cadmpeg_ir::design::ops::swept::{
-    Loft, LoftShape, Revolve, Section, SectionForm, SpineLimits, Sweep, SweepControls, SweepSection,
+    Loft, LoftShape, Revolve, Section, SpineLimits, Sweep, SweepControls, SweepSection,
 };
 use cadmpeg_ir::design::options::{BooleanOp, NativeOptions, SolidOutput};
 use cadmpeg_ir::scalar::UnitVector3;
@@ -202,7 +202,7 @@ pub(crate) fn read_loft(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepOu
             return emit_native_step(ctx, step, "unresolved reference count overflow");
         };
         unresolved = next;
-        sections.push(Section::new(SectionForm::Profile(sel)));
+        sections.push(Section::of(sel));
     }
     let mut native_options = NativeOptions::new();
     for (index, key) in [
@@ -381,10 +381,7 @@ pub(crate) fn read_split(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
         native_options,
         ..Split::new(SplitMode::ByTools {
             targets: (!target_ids.is_empty()).then_some(targets),
-            tools: SplitTool::Geometry {
-                tools,
-                extend: None,
-            },
+            tools: SplitTool::of(tools, None),
             method: None,
             kept: None,
         })

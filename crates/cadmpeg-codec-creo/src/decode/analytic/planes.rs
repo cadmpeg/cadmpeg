@@ -668,9 +668,7 @@ fn plane_chart_point(candidate: PlaneCandidate, uv: [f64; 2]) -> Option<FinitePo
     let normal = normalize(chart.normal)?;
     let u_axis = normalize(chart.u_axis)?;
     (dot(normal, u_axis).abs() <= EPS_ORTHO).then_some(())?;
-    let v_axis = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-    );
+    let v_axis = crate::vecmath::cross(normal, u_axis);
     finite_model_point(std::array::from_fn(|axis| {
         chart.origin[axis] + uv[0] * u_axis[axis] + uv[1] * v_axis[axis]
     }))
@@ -690,10 +688,7 @@ fn pcurve_candidate_endpoint_witness(
     let Some(candidate_normal) = normalize(candidate.equation.normal) else {
         return false;
     };
-    let cross_normals = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(candidate_normal)
-            .cross(cadmpeg_ir::math::Vector3::from(adjacent_normal)),
-    );
+    let cross_normals = crate::vecmath::cross(candidate_normal, adjacent_normal);
     if dot(cross_normals, cross_normals) <= EPS_ORTHO * EPS_ORTHO {
         return false;
     }
@@ -1179,14 +1174,14 @@ fn select_stored_frame_carrier_pcurve_branches(
             let Some(carrier) = carriers.get(&other_face).copied() else {
                 continue;
             };
-            let mut retained = options.iter().copied().filter(|candidate| {
+            let retained = options.iter().copied().filter(|candidate| {
                 plane_candidate_pcurve_lies_on_carrier(
                     *candidate,
                     endpoint_sets[face_index],
                     carrier,
                 )
             });
-            if let (Some(candidate), None) = (retained.next(), retained.next()) {
+            if let Some(candidate) = cadmpeg_core::decode::exactly_one(retained) {
                 let selected = vec![candidate];
                 domains.insert(plane_id, selected);
             }
@@ -1203,16 +1198,13 @@ fn unique_tangent_candidate(
     options: &[PlaneCandidate],
     witnesses: &[super::equations::CylinderEquation],
 ) -> Option<PlaneCandidate> {
-    let mut retained = options.iter().copied().filter(|candidate| {
+    let retained = options.iter().copied().filter(|candidate| {
         witnesses
             .iter()
             .copied()
             .any(|cylinder| plane_candidate_is_fc05_tangent(*candidate, cylinder))
     });
-    match (retained.next(), retained.next()) {
-        (Some(candidate), None) => Some(candidate),
-        _ => None,
-    }
+    cadmpeg_core::decode::exactly_one(retained)
 }
 
 fn retain_arc_consistent_side(
@@ -2062,10 +2054,7 @@ pub(super) fn analytic_boundary_line(geometry: &CurveGeometry) -> Option<Boundar
                         point.y - origin[1],
                         point.z - origin[2],
                     ];
-                    let residual = <[f64; 3]>::from(
-                        cadmpeg_ir::math::Vector3::from(relative)
-                            .cross(cadmpeg_ir::math::Vector3::from(direction)),
-                    );
+                    let residual = crate::vecmath::cross(relative, direction);
                     dot(residual, residual).sqrt()
                 })
                 .all(|residual| residual <= EPS_AGREE * scale)
@@ -2089,18 +2078,12 @@ fn topology_bound_line_plane(lines: &[BoundaryLine]) -> Option<PlaneEquation> {
             continue;
         };
         for second in second_start..lines.len() {
-            let direction_cross = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(lines[first].direction)
-                    .cross(cadmpeg_ir::math::Vector3::from(lines[second].direction)),
-            );
+            let direction_cross =
+                crate::vecmath::cross(lines[first].direction, lines[second].direction);
             let displacement =
                 std::array::from_fn(|axis| lines[second].origin[axis] - lines[first].origin[axis]);
-            let normal = normalize(direction_cross).or_else(|| {
-                normalize(<[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(lines[first].direction)
-                        .cross(cadmpeg_ir::math::Vector3::from(displacement)),
-                ))
-            });
+            let normal = normalize(direction_cross)
+                .or_else(|| normalize(crate::vecmath::cross(lines[first].direction, displacement)));
             if let Some(normal) = normal {
                 candidate = Some(PlaneEquation {
                     origin: lines[first].origin,

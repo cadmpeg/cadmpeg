@@ -8,7 +8,7 @@ use super::draft::{
     section_sweep_boolean_operation, thicken_operation,
 };
 use super::knit::{fill_operation, merge_operation};
-use super::outputs::{feature_reference_name, sweep_output_kind, sweep_solid};
+use super::outputs::{feature_reference_name, sweep_output_kind};
 use cadmpeg_core::CodecError;
 
 use crate::container::ContainerScan;
@@ -236,7 +236,7 @@ pub(super) fn extrude_operation(
         extent,
         measured_from_section,
         effect,
-        solid: sweep_solid(output_kind),
+        solid: output_kind,
     };
     Ok(Operation::Extrude(
         crate::decode::sweep::stated::with_stored_extent(scan, feature_id, extrude),
@@ -285,7 +285,7 @@ pub(super) fn revolve_operation(
         axis,
         angle,
         effect,
-        solid: sweep_solid(sweep_output_kind(scan, ir, "revolution", feature_id)),
+        solid: sweep_output_kind(scan, ir, "revolution", feature_id),
     }))
 }
 
@@ -295,7 +295,7 @@ fn surface_intersect_operation(
     kind: &str,
 ) -> Option<Operation> {
     numbered_feature_name_has_family(kind, "Intersect").then_some(())?;
-    let mut surface_tables = scan.features.entity_tables.iter().filter(|table| {
+    let surface_tables = scan.features.entity_tables.iter().filter(|table| {
         table.feature_id == feature_id
             && table.table_class_id == 29
             && table.surface_ids_iter().next().is_some()
@@ -305,8 +305,7 @@ fn surface_intersect_operation(
                     .is_some_and(|surface| surface.feature_id == feature_id)
             })
     });
-    surface_tables.next()?;
-    surface_tables.next().is_none().then_some(())?;
+    cadmpeg_core::decode::exactly_one(surface_tables)?;
     Some(Operation::Intersect)
 }
 

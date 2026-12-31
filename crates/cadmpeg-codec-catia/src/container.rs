@@ -403,10 +403,9 @@ pub(crate) const LENGTH_PREFIXED_ASCII_HEADER: Option<NonZeroU32> = NonZeroU32::
 fn length_prefixed_ascii<'a>(data: &'a [u8], at: &mut usize) -> Option<&'a str> {
     (data.get(*at) == Some(&0x34)).then_some(())?;
     let length = usize::from(*data.get(at.checked_add(1)?)?);
-    let start = at.checked_add(2)?;
-    let end = start.checked_add(length)?;
-    let value = data.get(start..end)?;
-    *at = end;
+    let mut start = at.checked_add(2)?;
+    let value = cadmpeg_core::bytes::take_at(data, &mut start, length)?;
+    *at = start;
     value
         .is_ascii()
         .then(|| std::str::from_utf8(value).ok())

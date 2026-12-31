@@ -6,7 +6,7 @@
 
 **Question.** What byte order, element width (`f32` versus `f64`, `u32` versus `u64`), and base64 or hex framing govern `<VerticesBinary>`, `<TrianglesBinary>`, and `<NormalsBinary>` inside `<SurfaceMesh>` and `<FaceMesh>`?
 
-**Known.** QIF 3.0 mesh elements accept binary array encodings alongside whitespace-delimited ASCII `<Vertices>` and `<Triangles>` lists, using `count` attributes and encoded binary payloads.
+**Known.** QIF 3.0 mesh elements accept binary array encodings alongside whitespace-delimited ASCII `<Vertices>` and `<Triangles>` lists, using `count` attributes and encoded binary payloads. `cadmpeg-codec-qif` decodes bounded base64 little-endian `<VerticesBinary>`/`<NormalsBinary>` (`f32`/`f64`) and `<TrianglesBinary>` (`u16`/`u32`/`u64`) inside `<SurfaceMesh>` and `<FaceMesh>` when `sizeBit`/`elementType` or an unambiguous `count` byte-length match is present, scaling vertices by `mm_per_unit`, normalizing non-zero normals, and validating finite values and index bounds. Ambiguous or missing-count payloads without width attributes emit `qif/mesh.binary-decode-pending`; invalid base64, mismatched counts, non-finite values, zero normals, or out-of-range indices emit `qif/mesh.invalid`.
 
 **Need.** Export a triangulated unit box with binary mesh encoding enabled in a QIF 3.0 authoring tool and compare the binary vertex, normal, and triangle payloads against the ASCII `<Vertices>` and `<Triangles>` export of the same box.
 
@@ -22,7 +22,7 @@
 
 **Question.** Across QIF 3.0 exporters, how are annotation presentation planes (`<ViewSet>`), composite feature-control frames, and projected tolerance zones encoded alongside `<DatumDefinitions>`, `<DatumReferenceFrames>`, `<Features>`, and `<Characteristics>`?
 
-**Known.** `cadmpeg-codec-qif` lowers `<DatumDefinitions>`, `<DatumReferenceFrames>` (with precedence and material modifiers), and supported geometric/dimensional `<Characteristics>` into neutral CADIR `PmiAnnotation` records bound via `<FeatureNominal>/<EntityInternalIds>` (and `<FeatureItem>`) to lowered B-rep `Face`, `Edge`, `Vertex`, and `Body` IDs while retaining all typed records in the `qif` native arenas. Unsupported or incomplete PMI records emit `qif/pmi.decode-pending`.
+**Known.** `cadmpeg-codec-qif` lowers `<DatumDefinitions>`, `<DatumReferenceFrames>` (with precedence and material modifiers), `<Product>/<ViewSet>` saved views (orthographic and perspective cameras), and supported geometric/dimensional `<Characteristics>` (including projected tolerance zones, inline and cross-referenced composite lower segments, and standard modifiers) into neutral CADIR `SavedView` and `PmiAnnotation` records bound via `<FeatureNominal>/<EntityInternalIds>` (and `<FeatureItem>`) to lowered B-rep `Face`, `Edge`, `Vertex`, and `Body` IDs while retaining all typed records in the `qif` native arenas. Unsupported or incomplete PMI records emit `qif/pmi.decode-pending`.
 
 **Need.** Compare real multi-exporter bracket files carrying datums, DRFs, composite frames, projected zones, and `<ViewSet>` presentation planes to verify remaining exporter-specific linkage patterns.
 

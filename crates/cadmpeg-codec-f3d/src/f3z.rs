@@ -17,6 +17,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
 use crate::container::ContainerScan;
+use crate::design::scope_histories::ScopeHistories;
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -24,7 +25,7 @@ mod archive;
 mod derives;
 mod member_keys;
 pub(crate) mod merge;
-pub(crate) mod native_ids;
+pub(crate) use crate::native_ids;
 mod session;
 
 pub use session::{F3zDecodedMember, F3zMember, F3zMemberKind, F3zSession};
@@ -404,7 +405,7 @@ struct FinalizeReads<'a, 's> {
 fn with_member_walk<R>(
     scan: &ContainerScan<'_>,
     (scope_histories, history_owners): (
-        &std::collections::HashMap<String, String>,
+        &ScopeHistories,
         &std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     ),
     source_fidelity: &cadmpeg_ir::SourceFidelity,
@@ -424,7 +425,7 @@ fn with_member_walk<R>(
         history_owners,
         fidelity: source_fidelity,
     };
-    let tails = tails_index.tails(|id| scope_histories.get(id).map(String::as_str));
+    let tails = tails_index.tails(|id| scope_histories.of(id));
     crate::archive_pool::with_active_pool(pool, path, || run(&walk, &tails))
 }
 
@@ -516,12 +517,7 @@ fn finalize_result(
             let stated = renamed.get(&scoped).unwrap_or(&scoped);
             members.map(stated).unwrap_or_else(|| stated.clone())
         })?;
-        member_scope_histories.extend(
-            member
-                .scope_histories
-                .iter()
-                .map(|(id, history)| (map(id), map(history))),
-        );
+        member_scope_histories = member_scope_histories.joined(member.scope_histories.mapped(map));
         history_facts.merge_mapped(std::mem::take(&mut member.facts), map);
         for tail in &mut member.body_tails {
             tail.tail_id = map(&tail.tail_id);
@@ -621,7 +617,7 @@ fn finalize_result(
         struct MemberHistoryJob {
             path: String,
             scope_index: usize,
-            scopes: std::collections::HashMap<String, String>,
+            scopes: ScopeHistories,
             owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
             body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
         }
@@ -659,11 +655,7 @@ fn finalize_result(
                 members.map(&scoped).unwrap_or(scoped)
             };
             let body_tails = member.body_tails;
-            let scopes: std::collections::HashMap<String, String> = member
-                .scope_histories
-                .iter()
-                .map(|(id, history)| (map(id), map(history)))
-                .collect();
+            let scopes = member.scope_histories.mapped(map);
             let owners = member
                 .history_owners
                 .iter()
@@ -1301,7 +1293,7 @@ fn finalize_result(
         projected.marks,
         &projected.chosen_names,
     )?;
-    crate::decode::release_projection_inputs(ctx, token, &mut ir);
+    crate::decode::release_projection_inputs(ctx, token, &mut ir, &mut source_fidelity.annotations);
     if compact {
         crate::decode::compact_source_backed_native(token, &mut ir, &mut source_fidelity);
     }

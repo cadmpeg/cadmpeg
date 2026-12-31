@@ -9,7 +9,9 @@ use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStrea
 use cadmpeg_container::property_set::frame::{
     Dictionary, NamePadding, PropertySetStream as OleStream, Section, SectionEntry,
 };
-use cadmpeg_container::property_set::value::{code_page, Form, Value, ValueHeader};
+use cadmpeg_container::property_set::value::{
+    code_page, Form, Value, ValueHeader, CODE_PAGE_WIN1252,
+};
 use cadmpeg_container::property_set::{
     Fault, DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY, SUMMARY_INFORMATION,
 };
@@ -26,8 +28,6 @@ use crate::streams::stream_part;
 const MAX_STREAM_SIZE: usize = 2_097_152;
 // resource-cap: MAX_PROPERTIES = 2
 const MAX_PROPERTIES: usize = 65_536;
-
-const DEFAULT_CODE_PAGE: u16 = 1252;
 
 #[derive(Debug)]
 pub(crate) struct PropertySetStream<'a> {
@@ -346,7 +346,7 @@ fn parse_section<'a>(
             (PropertyValue::Dictionary, None)
         } else {
             let (type_code, value) =
-                parse_typed_value(slot.view, stated_code_page.unwrap_or(DEFAULT_CODE_PAGE))?;
+                parse_typed_value(slot.view, stated_code_page.unwrap_or(CODE_PAGE_WIN1252))?;
             code_page_text |= uses_code_page(type_code, value);
             let scalar = scalar_text(value)?;
             (PropertyValue::Typed { type_code, value }, scalar)
@@ -411,7 +411,7 @@ fn parse_dictionary(
 ) -> Result<BTreeMap<u32, String>, CodecError> {
     let mut entries = Dictionary::read(
         view,
-        code_page.unwrap_or(DEFAULT_CODE_PAGE),
+        code_page.unwrap_or(CODE_PAGE_WIN1252),
         dictionary_padding(fmtid, code_page),
     )?;
     let count = entries.left();

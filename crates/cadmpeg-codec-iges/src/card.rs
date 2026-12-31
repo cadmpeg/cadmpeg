@@ -253,31 +253,21 @@ impl fmt::Display for TrimmedLossyField<'_> {
         let mut output = [0_u8; 24];
         let mut used = 0_usize;
         let mut remaining = self.0;
+        let mut append = |bytes: &[u8]| -> fmt::Result {
+            cadmpeg_core::bytes::overwrite(&mut output, used, bytes).map_err(|_| fmt::Error)?;
+            used = used.checked_add(bytes.len()).ok_or(fmt::Error)?;
+            Ok(())
+        };
         loop {
             match std::str::from_utf8(remaining) {
                 Ok(valid) => {
-                    let end = used.checked_add(valid.len()).ok_or(fmt::Error)?;
-                    output
-                        .get_mut(used..end)
-                        .ok_or(fmt::Error)?
-                        .copy_from_slice(valid.as_bytes());
-                    used = end;
+                    append(valid.as_bytes())?;
                     break;
                 }
                 Err(error) => {
                     let prefix = &remaining[..error.valid_up_to()];
-                    let after_prefix = used.checked_add(prefix.len()).ok_or(fmt::Error)?;
-                    output
-                        .get_mut(used..after_prefix)
-                        .ok_or(fmt::Error)?
-                        .copy_from_slice(prefix);
-                    used = after_prefix;
-                    let after_rep = used.checked_add(3).ok_or(fmt::Error)?;
-                    output
-                        .get_mut(used..after_rep)
-                        .ok_or(fmt::Error)?
-                        .copy_from_slice("�".as_bytes());
-                    used = after_rep;
+                    append(prefix)?;
+                    append("�".as_bytes())?;
                     let invalid = match error.error_len() {
                         Some(len) => len,
                         None => remaining

@@ -208,7 +208,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             SectionRelationKind::CoincidentLoci { loci }
                         } else {
                             let directed = [(first, second), (second, first)];
-                            let point_on_curve = crate::uniqueness::exactly_one(
+                            let point_on_curve = cadmpeg_core::decode::exactly_one(
                                 directed.into_iter().filter_map(|(curve, point)| {
                                     Some((
                                         section_skamp_curve_entity(definition, sketch, curve)
@@ -220,7 +220,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             if let Some((entity, point)) = point_on_curve {
                                 SectionRelationKind::PointOnObject { point, entity }
                             } else {
-                                let point_coincidence = crate::uniqueness::exactly_one(
+                                let point_coincidence = cadmpeg_core::decode::exactly_one(
                                     directed.into_iter().filter_map(|(point, locus)| {
                                         Some([
                                             SketchLocus::Entity(point_entity(point)?),

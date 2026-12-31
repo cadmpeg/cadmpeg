@@ -22,7 +22,7 @@ use crate::loss::StepLossCode;
 const RELATIVE_AGREEMENT_TOL: f64 = 1.0e-9;
 
 /// Millimetres per international inch.
-const MM_PER_INCH: f64 = 25.4;
+const MM_PER_INCH: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 
 /// A written semantic dimension recorded for checking linked presentations.
 #[derive(Debug, Clone)]
@@ -296,8 +296,10 @@ fn to_canonical(value: f64, unit: Unit, quantity: PmiQuantity) -> Option<f64> {
     match quantity {
         PmiQuantity::Length => match unit {
             Unit::None | Unit::Millimeter => Some(value),
-            Unit::Centimeter => Some(value * 10.0),
-            Unit::Meter => Some(value * 1000.0),
+            Unit::Centimeter => {
+                Some(value * cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0)
+            }
+            Unit::Meter => Some(value * cadmpeg_ir::design::units::UnitSymbol::M.canonical().0),
             Unit::Inch => Some(value * MM_PER_INCH),
             Unit::Degree | Unit::Radian => None,
         },

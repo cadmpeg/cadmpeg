@@ -18,6 +18,10 @@ pub struct BareStream {
     pub binary: Vec<u8>,
     /// Where reading stopped before the terminator.
     pub stop: Option<TransmitStop>,
+    /// Declared count of 4-byte user-field words skipped after each node.
+    pub user_field_words: u32,
+    /// Whether any skipped user-field byte was nonzero.
+    pub nonzero_user_fields: bool,
 }
 
 /// Reads the bare-binary transmit stream `stream` into its neutral-binary
@@ -27,8 +31,13 @@ pub struct BareStream {
 ///
 /// Returns an error when an embedded field name is outside printable ASCII.
 pub fn read(stream: &[u8]) -> Result<BareStream, CodecError> {
-    let (binary, stop) = little_endian::transcode_to_vec(stream, LittleEndianForm::Bare)?;
-    Ok(BareStream { binary, stop })
+    let (binary, transcoded) = little_endian::transcode_to_vec(stream, LittleEndianForm::Bare)?;
+    Ok(BareStream {
+        binary,
+        stop: transcoded.stop,
+        user_field_words: transcoded.user_field_words,
+        nonzero_user_fields: transcoded.nonzero_user_fields,
+    })
 }
 
 /// The neutral-binary transmit header that the bare-binary stream `stream`

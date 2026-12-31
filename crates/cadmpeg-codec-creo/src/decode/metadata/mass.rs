@@ -17,19 +17,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 fn unit(kind: i64, name: &[u8]) -> Option<(f64, Option<cadmpeg_ir::design::units::UnitSymbol>)> {
     use cadmpeg_ir::design::units::UnitSymbol::{Cm, In, Kg, Lb, Mm, G, H, M, S};
-    Some(match (kind, name) {
-        (0, b"MM") => (1.0, Some(Mm)),
-        (0, b"CM") => (10.0, Some(Cm)),
-        (0, b"M") => (1000.0, Some(M)),
-        (0, b"INCH") => (25.4, Some(In)),
-        (1, b"KILOGRAM") => (1.0, Some(Kg)),
-        (1, b"GRAM") => (0.001, Some(G)),
-        (1, b"LBM" | b"POUND") => (0.453_592_37, Some(Lb)),
-        (1, b"TONNE") => (1000.0, None),
-        (2, b"SECS") => (1.0, Some(S)),
-        (2, b"HOURS") => (3600.0, Some(H)),
+    let symbol = match (kind, name) {
+        (0, b"MM") => Mm,
+        (0, b"CM") => Cm,
+        (0, b"M") => M,
+        (0, b"INCH") => In,
+        (1, b"KILOGRAM") => Kg,
+        (1, b"GRAM") => G,
+        (1, b"LBM" | b"POUND") => Lb,
+        (1, b"TONNE") => return Some((1000.0, None)),
+        (2, b"SECS") => S,
+        (2, b"HOURS") => H,
         _ => return None,
-    })
+    };
+    Some((symbol.canonical().0, Some(symbol)))
 }
 fn material(
     ir: &mut CadIr,
@@ -66,7 +67,7 @@ fn bodies(scan: &ContainerScan<'_>, ir: &CadIr) -> BTreeMap<u32, cadmpeg_ir::ids
         };
         let surface =
             crate::identity::numbered_identity(face.surface.as_str(), "creo:visibgeom:surface#");
-        let owner = crate::uniqueness::exactly_one(
+        let owner = cadmpeg_core::decode::exactly_one(
             scan.surfaces
                 .row_owners
                 .iter()
@@ -153,7 +154,7 @@ fn read_legacy_basic_text<'a>(
     persistence: &'a crate::legacy::Persistence,
     notes: &mut Notes,
 ) -> Option<LegacyBasicText<'a>> {
-    let root = crate::uniqueness::exactly_one(
+    let root = cadmpeg_core::decode::exactly_one(
         persistence
             .objects
             .iter()
@@ -161,11 +162,11 @@ fn read_legacy_basic_text<'a>(
     )?;
     let tree = crate::legacy::ObjectTree::new(&persistence.objects);
     let mut material_name = None;
-    let mut mat_rows = persistence
+    let mat_rows = persistence
         .string_values
         .iter()
         .filter(|row| row.parent == Some(root.offset) && row.name == "mat_name_ptr");
-    if let (Some(row), None) = (mat_rows.next(), mat_rows.next()) {
+    if let Some(row) = cadmpeg_core::decode::exactly_one(mat_rows) {
         if let Some(value) = row.payload.scalar() {
             match value {
                 crate::legacy::StringValue::Null => {}
@@ -202,16 +203,13 @@ fn read_legacy_basic_text<'a>(
             "gen_mass_prop_data" | "p_leg_dens_data"
         ) {
             let flag = |name: &str| {
-                let mut rows = persistence
+                let rows = persistence
                     .type_5_values
                     .rows
                     .iter()
                     .filter(|row| row.parent == Some(child.offset) && row.name == name);
-                let row = rows.next()?;
-                rows.next()
-                    .is_none()
-                    .then(|| row.payload.scalar().copied().map(i64::from))
-                    .flatten()
+                cadmpeg_core::decode::exactly_one(rows)
+                    .and_then(|row| row.payload.scalar().copied().map(i64::from))
             };
             density = persistence.unique_real_scalar(child.offset, "density");
             relative_density = persistence.unique_real_scalar(child.offset, "rel_density");

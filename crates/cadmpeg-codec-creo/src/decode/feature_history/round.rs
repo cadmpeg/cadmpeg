@@ -13,9 +13,9 @@ use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
 use crate::feature::dimensions::RoundDimensionRadius;
 use crate::plane::PlaneEquation;
 use crate::surface::{SurfaceParameterRecord, Type24RoundEnvelope};
-use crate::uniqueness::exactly_one;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
@@ -157,14 +157,8 @@ pub(in super::super) fn slot_fillet_cylinder(
                         && (dot(candidate.axis, first.axis).abs() - 1.0).abs()
                             <= EPS_NORMAL_ALIGNMENT
                         && dot(
-                            <[f64; 3]>::from(
-                                cadmpeg_ir::math::Vector3::from(origin_delta)
-                                    .cross(cadmpeg_ir::math::Vector3::from(first.axis)),
-                            ),
-                            <[f64; 3]>::from(
-                                cadmpeg_ir::math::Vector3::from(origin_delta)
-                                    .cross(cadmpeg_ir::math::Vector3::from(first.axis)),
-                            ),
+                            crate::vecmath::cross(origin_delta, first.axis),
+                            crate::vecmath::cross(origin_delta, first.axis),
                         )
                         .sqrt()
                             <= EPS_CYLINDER_FIT * scale)
