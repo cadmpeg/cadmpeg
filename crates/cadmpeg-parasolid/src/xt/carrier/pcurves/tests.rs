@@ -1813,7 +1813,7 @@ fn a_corner_of_the_source_between_the_transfer_samples_is_in_the_transferred_pcu
     use cadmpeg_ir::math::Vector3;
 
     let surface = |name: &str| {
-        let id = SurfaceId::mint(&format!("test:transfer-corner:surface#{name}"))
+        let id = SurfaceId::mint(format!("test:transfer-corner:surface#{name}"))
             .expect("identity grammar");
         let plane = PlaneSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
