@@ -795,7 +795,7 @@ impl<'a> Index<'a> {
             history,
             records,
             scope_histories: scope_histories.clone(),
-            mirrors: super::component_mirror::Items::new(records),
+            mirrors: super::component_mirror::Items::default(),
             body_rows: BodyRows::new(&records.design_body_bindings),
             meshes,
             partial_meshes,

@@ -10,7 +10,8 @@
 //! operation of an item in another component is a member of its own before the
 //! item that follows it, with the name, the suppression and the rolled-back
 //! flag of the item that links it. A component-mirror item is one feature with
-//! the steps that it owns. An item with no such
+//! the steps that it owns; where another scope takes its position, the first
+//! step that mirrors a component is that feature. An item with no such
 //! scope is a feature of the family its record type establishes, or a native
 //! feature named by that type. A timeline group item is no feature: each
 //! group is a folder over the run of its member items.
@@ -191,6 +192,8 @@ pub(super) fn project(
             let mut members = Vec::with_capacity(items.len());
             let mut rolled_back = Vec::with_capacity(items.len());
             let mut positions = HashMap::<u64, (usize, usize)>::new();
+            // The place of the steps of each component-mirror item.
+            let mut steps_at = HashMap::<u64, (usize, usize)>::new();
             let mut states = HashMap::<u64, (Option<Dimension<bool>>, Option<bool>)>::new();
             let mut before = None;
             let entries = order.entries(&items.iter().map(|item| item.value).collect::<Vec<_>>());
@@ -202,15 +205,24 @@ pub(super) fn project(
                 }
                 let owner = item_records
                     .mirrors
-                    .and_then(|mirrors| mirrors.record_of_step(stream, record));
+                    .and_then(|mirrors| mirrors.of_record(stream, record));
                 if let Some(owner) = owner {
-                    if let Some(at) = positions.get(&owner).copied() {
-                        positions.insert(record, at);
+                    let states_mirror = order.feature(owner.record()).is_some()
+                        && owner
+                            .scope()
+                            .is_some_and(|scope| u64::from(scope.record_index) == record);
+                    if states_mirror {
+                        steps_at.insert(owner.record(), (members.len(), members.len()));
+                    } else {
+                        if let Some(at) = steps_at.get(&owner.record()).copied() {
+                            positions.insert(record, at);
+                        }
+                        continue;
                     }
-                    continue;
                 }
                 let mirror = item_records
                     .mirrors
+                    .filter(|_| order.feature(record).is_none())
                     .and_then(|mirrors| mirrors.item(stream, record)?.scope());
                 let scope = order.scope(record);
                 let stored = match entry {
@@ -260,6 +272,12 @@ pub(super) fn project(
                 match entry {
                     Entry::Item(record) => {
                         positions.insert(record, (members.len(), members.len()));
+                        if item_records
+                            .mirrors
+                            .is_some_and(|mirrors| mirrors.item(stream, record).is_some())
+                        {
+                            steps_at.insert(record, (members.len(), members.len()));
+                        }
                         states.insert(record, (feature.suppressed.clone(), after_marker));
                         before = Some(record);
                     }

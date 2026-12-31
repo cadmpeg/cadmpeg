@@ -427,7 +427,11 @@ pub(crate) fn project(
             losses,
         );
     }
-    let mirrors = component_mirror::Items::new(records);
+    let mirrors = component_mirror::Items::new(
+        records,
+        &ir.model.product_definitions,
+        &ir.model.occurrences,
+    );
     let removal_options = removed_occurrences::options(ir, &records.removed_occurrences);
     let mut documents = timeline::project(
         ctx,
@@ -724,6 +728,7 @@ pub(crate) fn project(
         Some(tails) => tails?,
         None => root_body_tails.to_vec(),
     };
+    index.mirrors = mirrors.clone();
     index.body_tails = [body_tails.as_slice(), member_body_tails].concat();
     let inserted = merged_document.then(|| combine_tools::Inserted {
         references: &records.xref_references,

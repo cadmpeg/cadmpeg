@@ -44,6 +44,13 @@ fn bodies(bytes: &[u8]) -> (usize, Vec<(usize, usize)>, Vec<String>) {
             Some((at, state.records().bodies.len()))
         })
         .collect::<Vec<_>>();
+    states.extend(ir.design.scopes[0].current.iter().filter_map(|state| {
+        let Position::After(member) = &state.at else {
+            return None;
+        };
+        let at = members.iter().position(|found| found == member)?;
+        Some((at, state.bodies.len()))
+    }));
     states.sort_unstable();
     let unread = result
         .report()
@@ -143,7 +150,9 @@ fn member_evaluations(archive: &[u8], entities: u64) -> Option<[usize; 2]> {
 fn the_states_of_mirrored_components_cost_no_other_state_at_a_larger_limit() {
     let document = include_bytes!("../../../../corpus/f3d/mirror_two_components.f3d");
     let (_, states, _) = bodies(document);
-    assert!(states.iter().any(|(at, _)| *at == MIRROR), "{states:?}");
+    // The state before the mirror comes from the states of the mirrored
+    // components.
+    assert!(states.contains(&(MIRROR - 1, 4)), "{states:?}");
     let alone = F3dCodec
         .decode(&mut Cursor::new(document), &DecodeOptions::default())
         .expect("decode the corpus file")

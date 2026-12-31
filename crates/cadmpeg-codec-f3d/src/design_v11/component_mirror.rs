@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The component-mirror items of a design (f3d.md §3.1, "Component mirror.").
 //! An item and the `DerivedInstance` steps that it owns are one operation at
-//! the timeline position of the item.
+//! the timeline position of the item. Where another scope takes that position,
+//! the operation is that of the first step that mirrors a component.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 
 use super::records::Records;
 use super::timeline::item_feature_id;
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::configuration::table::ConfiguredValue;
 use cadmpeg_f3d_native::records::feature::assembly_features::{
-    DesignComponentMirrorStep, DesignPlacedOccurrences,
+    DesignComponentMirrorStep, DesignDerivedInstanceConstruction, DesignPlacedOccurrences,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopeTailFlags};
 
@@ -66,6 +69,10 @@ impl<'a> Item<'a> {
         })
     }
 
+    pub(super) fn record(&self) -> u64 {
+        self.record
+    }
+
     pub(super) fn feature(&self) -> FeatureId {
         item_feature_id(self.stream, self.record)
     }
@@ -94,6 +101,54 @@ impl<'a> Item<'a> {
     }
 }
 
+/// The occurrences of a design, by the definitions that hold and place them.
+struct Tree<'m> {
+    prototypes: HashMap<&'m OccurrenceId, &'m ProductDefinitionId>,
+    held: HashMap<&'m ProductDefinitionId, &'m [OccurrenceId]>,
+}
+
+impl<'m> Tree<'m> {
+    fn new(definitions: &'m [ProductDefinition], occurrences: &'m [Occurrence]) -> Self {
+        Self {
+            prototypes: occurrences
+                .iter()
+                .map(|occurrence| (&occurrence.id, &occurrence.prototype))
+                .collect(),
+            held: definitions
+                .iter()
+                .map(|definition| (&definition.id, definition.occurrences.as_slice()))
+                .collect(),
+        }
+    }
+
+    /// Whether the definitions of the results of `item` hold each other
+    /// occurrence that its steps place, directly or through others.
+    fn holds(&self, item: &Item<'_>) -> bool {
+        let results = item
+            .mirrors
+            .iter()
+            .filter_map(|step| step.placed_occurrences.as_ref())
+            .flat_map(|placed| &placed.occurrences)
+            .collect::<Vec<_>>();
+        let mut inside = HashSet::new();
+        let mut pending = results.clone();
+        while let Some(occurrence) = pending.pop() {
+            let held = self
+                .prototypes
+                .get(occurrence)
+                .and_then(|prototype| self.held.get(prototype))
+                .copied()
+                .unwrap_or_default();
+            pending.extend(held.iter().filter(|held| inside.insert(*held)));
+        }
+        item.steps
+            .iter()
+            .filter_map(|step| step.placed_occurrences.as_ref())
+            .flat_map(|placed| &placed.occurrences)
+            .all(|placed| results.contains(&placed) || inside.contains(placed))
+    }
+}
+
 fn rolled_back(scope: &DesignParameterScope) -> Option<bool> {
     scope.tail_flags.map(|flags| flags.rolled_back)
 }
@@ -113,7 +168,7 @@ fn is_mirror(step: &DesignParameterScope) -> bool {
 
 fn is_unplaced(step: &DesignParameterScope) -> bool {
     step.derived_instance_construction()
-        .is_some_and(|stored| stored.places_no_source())
+        .is_some_and(DesignDerivedInstanceConstruction::places_no_source)
 }
 
 /// Whether `step` copies a component that the seed of one of `mirrors`
@@ -134,18 +189,22 @@ fn is_nested(step: &DesignParameterScope, mirrors: &[&DesignParameterScope]) -> 
 
 /// The component-mirror items of a design that are one operation each. An item
 /// is none of them where a step is not read, does not follow the item in the
-/// timeline, or has a state of its own, or where a configuration cell names a
-/// step.
+/// timeline, or has a state of its own, where a configuration cell names a
+/// step, or where the results do not hold each nested copy.
 #[derive(Clone, Default)]
 pub(super) struct Items<'a> {
-    items: Vec<Item<'a>>,
+    mirrored: Vec<Item<'a>>,
     by_record: HashMap<(&'a str, u64), usize>,
     /// The item of each step.
     by_step: HashMap<(&'a str, u64), usize>,
 }
 
 impl<'a> Items<'a> {
-    pub(super) fn new(records: &'a Records) -> Self {
+    pub(super) fn new(
+        records: &'a Records,
+        definitions: &[ProductDefinition],
+        occurrences: &[Occurrence],
+    ) -> Self {
         let mut held = HashMap::<(&str, u64), Vec<&DesignParameterScope>>::new();
         for scope in &records.design_parameter_scopes {
             if mirror_step(scope).is_none() {
@@ -165,6 +224,7 @@ impl<'a> Items<'a> {
             return out;
         }
         let configured = configured(records);
+        let tree = Tree::new(definitions, occurrences);
         for timeline in &records.design_feature_timelines {
             let Some(stream) = native_stream(timeline.id()) else {
                 continue;
@@ -193,43 +253,41 @@ impl<'a> Items<'a> {
                 {
                     continue;
                 }
-                let Some(item) = Item::of(key, timeline.item_tail(item.value), steps) else {
+                let Some(item) = Item::of(key, timeline.item_tail(item.value), steps)
+                    .filter(|item| tree.holds(item))
+                else {
                     continue;
                 };
-                let index = out.items.len();
+                let index = out.mirrored.len();
                 out.by_record.insert(key, index);
                 out.by_step.extend(
                     item.steps
                         .iter()
                         .map(|step| ((stream, u64::from(step.record_index)), index)),
                 );
-                out.items.push(item);
+                out.mirrored.push(item);
             }
         }
         out
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &Item<'a>> {
-        self.items.iter()
+        self.mirrored.iter()
     }
 
     /// The item at the record `record` of `stream`.
     pub(super) fn item(&self, stream: &str, record: u64) -> Option<&Item<'a>> {
-        self.items.get(*self.by_record.get(&(stream, record))?)
+        self.mirrored.get(*self.by_record.get(&(stream, record))?)
     }
 
-    /// The record of the item that owns the step at the record `record` of
-    /// `stream`.
-    pub(super) fn record_of_step(&self, stream: &str, record: u64) -> Option<u64> {
-        let item = self.items.get(*self.by_step.get(&(stream, record))?)?;
-        Some(item.record)
+    /// The item that owns the step at the record `record` of `stream`.
+    pub(super) fn of_record(&self, stream: &str, record: u64) -> Option<&Item<'a>> {
+        self.mirrored.get(*self.by_step.get(&(stream, record))?)
     }
 
     /// The item that owns the step `scope`.
     pub(super) fn of_step(&self, scope: &DesignParameterScope) -> Option<&Item<'a>> {
-        let stream = native_stream(&scope.id)?;
-        let index = self.by_step.get(&(stream, u64::from(scope.record_index)))?;
-        self.items.get(*index)
+        self.of_record(native_stream(&scope.id)?, u64::from(scope.record_index))
     }
 }
 

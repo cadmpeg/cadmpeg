@@ -2,14 +2,16 @@
 
 use std::collections::BTreeSet;
 
-use super::super::body::tests::{noted_with, picks, Document, STREAM};
+use super::super::body::tests::{noted_with, picks, scope_at, Document, STREAM};
 use super::super::place::tests::mirror_step;
 use super::super::timeline::{item_feature_id, project, ItemRecords, Projected};
 use super::Items;
+use crate::design::features::Feature as Stored;
 use crate::loss::F3dLossCode;
+use crate::record_ids::neutral_feature_id;
 use cadmpeg_f3d_native::records::configuration::{DesignConfiguration, DesignConfigurationKind};
 use cadmpeg_f3d_native::records::feature::scope::{
-    DesignParameterScope, DesignScopePayloadMut, DesignScopeTailFlags,
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut, DesignScopeTailFlags,
 };
 use cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup;
 use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
@@ -18,6 +20,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{PickContext, StepRef};
+use cadmpeg_ir::ids::ProductDefinitionId;
 
 const TURNED: [f64; 3] = [-1.0, 1.0, -1.0];
 /// The item that the steps of [`mirror_step`] name.
@@ -46,16 +49,28 @@ fn pair(at: f64) -> Vec<DesignParameterScope> {
     vec![step(50, Some("a"), "b", 8.0), step(51, Some("c"), "d", at)]
 }
 
-fn grouped(document: &Document) -> bool {
-    Items::new(&document.records).iter().next().is_some()
+fn items(document: &Document) -> Items<'_> {
+    Items::new(
+        &document.records,
+        &document.definitions,
+        &document.occurrences,
+    )
 }
 
-fn projected(document: &Document, groups: &[DesignTimelineGroup]) -> Projected {
-    let mirrors = Items::new(&document.records);
+fn grouped(document: &Document) -> bool {
+    items(document).iter().next().is_some()
+}
+
+fn projected(
+    document: &Document,
+    stored: &[Stored<'_>],
+    groups: &[DesignTimelineGroup],
+) -> Projected {
+    let mirrors = items(document);
     crate::test_support::with_decode_context(|ctx| {
         project(
             ctx,
-            &[],
+            stored,
             &document.records.design_parameter_scopes,
             &document.records.design_feature_timelines,
             ItemRecords {
@@ -69,6 +84,19 @@ fn projected(document: &Document, groups: &[DesignTimelineGroup]) -> Projected {
     .unwrap()
     .remove("")
     .expect("the document")
+}
+
+/// The group of the item 40 and its steps 50 and 51.
+fn group() -> DesignTimelineGroup {
+    DesignTimelineGroup::try_new(
+        format!("{STREAM}:design-timeline-group#5"),
+        5,
+        70,
+        1,
+        vec![40, 50, 51],
+        "Mirrored".to_owned(),
+    )
+    .expect("a group")
 }
 
 fn tail(suppressed: bool, rolled_back: bool) -> DesignScopeTailFlags {
@@ -146,16 +174,7 @@ fn an_item_and_its_steps_are_one_member_of_the_timeline() {
         step.tail_flags = Some(tail(true, false));
     }
     let document = document(steps, &[30, ITEM, 50, 51, 60]);
-    let group = DesignTimelineGroup::try_new(
-        format!("{STREAM}:design-timeline-group#5"),
-        5,
-        70,
-        1,
-        vec![40, 50, 51],
-        "Mirrored".to_owned(),
-    )
-    .expect("a group");
-    let projected = projected(&document, &[group]);
+    let projected = projected(&document, &[], &[group()]);
     let ids = [30, ITEM, 60].map(|record| item_feature_id(STREAM, record));
     let features = projected
         .features
@@ -211,6 +230,58 @@ fn steps_that_copy_nested_or_removed_components_belong_to_the_item() {
         let document = document(vec![outer(), inner], &[ITEM, 50, 51]);
         assert_eq!(grouped(&document), expected, "{path:?} {placed}");
     }
+}
+
+/// The occurrence `d` lies beside the copy `b` and not in it, so the mirror of
+/// `a` does not state it.
+#[test]
+fn a_nested_copy_outside_the_result_keeps_its_step() {
+    let mut document = document(
+        vec![step(50, Some("a"), "b", 8.0), step(51, None, "d", 8.0)],
+        &[ITEM, 50, 51],
+    );
+    if let DesignScopePayloadMut::DerivedInstance(Some(stored)) =
+        document.records.design_parameter_scopes[1].payload_mut()
+    {
+        stored.placements.clear();
+    }
+    assert!(grouped(&document));
+    let part = ProductDefinitionId::mint("f3d:model:component#part").unwrap();
+    for occurrence in &mut document.occurrences {
+        occurrence.prototype = part.clone();
+    }
+    assert!(!grouped(&document));
+}
+
+/// The scope 45 is no item and has the position of the item.
+#[test]
+fn a_scope_at_the_position_of_the_item_stands_before_the_mirror() {
+    let mut scopes = pair(8.0);
+    scopes.push(scope_at(DesignFeatureKind::BaseFeature, 45));
+    let document = document(scopes, &[ITEM, 50, 51]);
+    let [first, second, base] = document.records.design_parameter_scopes.as_slice() else {
+        panic!("three scopes")
+    };
+    let stored = [(base, 0), (first, 1), (second, 2)].map(|(scope, ordinal)| Stored {
+        scope,
+        id: neutral_feature_id(scope),
+        ordinal,
+        name: "Feature".to_owned(),
+        suppressed: false,
+        sketch: None,
+    });
+    let projected = projected(&document, &stored, &[group()]);
+    let [Container::Ordered {
+        members, folders, ..
+    }] = projected.containers.as_slice()
+    else {
+        panic!("one timeline")
+    };
+    let ids = [base, first].map(neutral_feature_id);
+    assert_eq!(*members, ids.clone().map(Member::Feature));
+    assert_eq!((folders[0].first, folders[0].last), (0, 1));
+    assert_eq!(projected.items[&ids[0]], (STREAM.to_owned(), 45));
+    assert_eq!(projected.items[&ids[1]], (STREAM.to_owned(), 50));
 }
 
 #[test]
