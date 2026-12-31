@@ -3,6 +3,7 @@
 //! `L<k>-T1` display-mesh streams (`docs/formats/solidedge.md` §16.3).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::tessellation::{strip_indices, StripSwap};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
@@ -442,18 +443,19 @@ fn compute_missing_normals(vertices: &mut [ShadedVertex<Point3, Vector3>]) -> Op
     let missing: Vec<usize> = (0..vertices.len())
         .filter(|&index| vertices[index].normal.unit().is_none())
         .collect();
+    if missing.is_empty() {
+        return Some(0);
+    }
+    let triangles: Vec<[Point3; 3]> = strip_indices(
+        vertices.iter().map(|vertex| vertex.position),
+        StripSwap::Trailing,
+    )
+    .collect();
     let mut first_of_strip = None;
     for &index in &missing {
         let normal = |first: usize| {
-            let [a, b, c] = vertices.get(first..first.checked_add(3)?)? else {
-                return None;
-            };
-            let side = if first.is_multiple_of(2) { 1.0 } else { -1.0 };
-            b.position
-                .vector_from(a.position)
-                .cross(c.position.vector_from(a.position))
-                .scale(side)
-                .unit()
+            let [a, b, c] = *triangles.get(first)?;
+            b.vector_from(a).cross(c.vector_from(a)).unit()
         };
         let own = (0..=2)
             .rev()

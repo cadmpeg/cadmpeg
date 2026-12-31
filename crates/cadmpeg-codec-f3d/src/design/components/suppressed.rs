@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::FeatureId;
@@ -155,14 +156,7 @@ impl<'a> Joins<'a> {
         for (stream, record, id, guid) in local.chain(external) {
             by_record.entry((stream, record)).or_default().push(id);
             if let Some(guid) = guid {
-                by_guid
-                    .entry((stream, guid.to_ascii_lowercase()))
-                    .and_modify(|held| {
-                        if *held != Some(record) {
-                            *held = None;
-                        }
-                    })
-                    .or_insert(Some(record));
+                insert_consistent(&mut by_guid, (stream, guid.to_ascii_lowercase()), record);
             }
         }
         Self {

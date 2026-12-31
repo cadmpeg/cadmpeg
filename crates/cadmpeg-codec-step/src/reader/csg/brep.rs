@@ -24,6 +24,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::is_full_turn;
 use cadmpeg_ir::scalar::reference::ReferenceRule;
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{
@@ -33,7 +34,7 @@ use cadmpeg_ir::topology::{
 
 use cadmpeg_ir::transform::Turn;
 
-use super::angles::near_turn;
+use super::angles::FULL_TURN_RELATIVE_TOLERANCE;
 use super::frame::{unit, Frame};
 use super::profile::{Profile, Segment, PROFILE_RELATIVE_RESOLUTION};
 use crate::ids::{self, kind};
@@ -174,7 +175,7 @@ impl SolidBuilder {
         let circle =
             CircleCurve::try_new(center, normal, reference, radius).map_err(str::to_owned)?;
         let curve = self.curve(SolvedCurveGeometry::Circle(circle))?;
-        let carrier = if near_turn(sweep, TAU) {
+        let carrier = if is_full_turn(sweep, FULL_TURN_RELATIVE_TOLERANCE * TAU) {
             EdgeCarrier::unbounded(Some(curve))
         } else {
             EdgeCarrier::new(Some(curve), Some([0.0, sweep])).map_err(str::to_owned)?
@@ -628,7 +629,7 @@ pub(super) fn revolve(
     }
     let cap_normal = sweep_direction.scale(-1.0);
     let (profile, groups) = meridian(profile, axis, away, tolerance).oriented_groups(cap_normal);
-    let full = near_turn(angle, TAU);
+    let full = is_full_turn(angle, FULL_TURN_RELATIVE_TOLERANCE * TAU);
     let turned = Turn::new(
         UnitVector3::normalized(axis.direction).ok_or("the revolution axis has no direction")?,
         angle,
