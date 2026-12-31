@@ -318,7 +318,7 @@ fn the_search_for_the_meshes_grows_with_the_section_and_not_with_its_square() {
             .collect::<Vec<_>>();
         let work = WorkBudget::new(limit);
         let parts = sections
-            .read_within(&ctx(), &instances, &work)
+            .read_within(&ctx(), &instances, &work, &WorkBudget::new(0))
             .expect("read");
         assert_eq!(parts.len(), count);
         let meshes = parts.iter().filter(|part| part.mesh.is_some()).count();
@@ -333,6 +333,59 @@ fn the_search_for_the_meshes_grows_with_the_section_and_not_with_its_square() {
     assert_eq!(read_parts(count, enough).0, count);
     // A part that is not reached has no mesh.
     assert_eq!(read_parts(count, length / 2).0, 0);
+}
+
+/// The scan for the geometry of the references has its own budget: it does not
+/// change how many parts the search reaches.
+#[test]
+fn the_scan_of_the_references_leaves_the_search_budget_alone() {
+    let count = 3;
+    let names = (1..=count)
+        .map(|number| format!("Pin-{number}"))
+        .collect::<Vec<_>>();
+    let edge = circle([0.25, -0.5, 0.125], 0.0625);
+    let manager = names
+        .iter()
+        .flat_map(|name| {
+            component(
+                name,
+                "Default-_flexible1",
+                1,
+                &[reference(DECLARED, "Rim", "Edge", &edge)],
+            )
+        })
+        .collect::<Vec<_>>();
+    let ids = (1..=count)
+        .map(|number| OccurrenceId::mint(format!("test:model:occurrence#{number}")).unwrap())
+        .collect::<Vec<_>>();
+    let instances = ids
+        .iter()
+        .zip(names.iter().map(String::as_str))
+        .collect::<Vec<_>>();
+    let mut sections = Sections::default();
+    sections.push_manager(&manager);
+    let found = |work: usize, scan: usize| {
+        let parts = sections
+            .read_within(
+                &ctx(),
+                &instances,
+                &WorkBudget::new(work),
+                &WorkBudget::new(scan),
+            )
+            .expect("read");
+        let shapes = parts.iter().filter(|part| part.shape.is_some()).count();
+        let references = parts.iter().filter(|part| part.references.is_some());
+        (shapes, references.count())
+    };
+    let mut reached = Vec::new();
+    for work in 0..200 {
+        let (shapes, references) = found(work, usize::MAX);
+        assert_eq!(references, shapes);
+        assert_eq!(found(work, 0), (shapes, 0));
+        reached.push(shapes);
+    }
+    reached.dedup();
+    assert_eq!(reached, [0, 1, 2, 3]);
 }
 
 /// The references of the one flexible part of `manager`.

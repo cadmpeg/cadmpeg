@@ -55,7 +55,8 @@ const LINE_MARK: [u8; 4] = [0xff; 4];
 const TABLE_LEAD: [u8; 12] = [4, 0, 0, 0, 8, 0, 0, 0, 2, 0, 0, 0];
 
 /// The most bytes and records that the search for the flexible parts of one
-/// document passes over.
+/// document passes over. The scan for the geometry of their references has a
+/// budget of its own, of the same size.
 // resource-cap: MAX_WORK = 4
 const MAX_WORK: usize = 1 << 28;
 
@@ -176,16 +177,23 @@ impl<'a> Sections<'a> {
         ctx: &DecodeContext<'_>,
         instances: &[(&OccurrenceId, &str)],
     ) -> Result<Vec<FlexiblePart>, CodecError> {
-        self.read_within(ctx, instances, &WorkBudget::new(MAX_WORK))
+        self.read_within(
+            ctx,
+            instances,
+            &WorkBudget::new(MAX_WORK),
+            &WorkBudget::new(MAX_WORK),
+        )
     }
 
     /// As [`Self::read`]. A part that `work` does not reach has no shape, no
-    /// references, and no mesh.
+    /// references, and no mesh. One whose record `scan` does not reach has no
+    /// references, and keeps its shape and its mesh.
     pub(super) fn read_within(
         &self,
         ctx: &DecodeContext<'_>,
         instances: &[(&OccurrenceId, &str)],
         work: &WorkBudget,
+        scan: &WorkBudget,
     ) -> Result<Vec<FlexiblePart>, CodecError> {
         if instances.is_empty() {
             return Ok(Vec::new());
@@ -208,7 +216,7 @@ impl<'a> Sections<'a> {
             ctx.charge_entities(1, "read SolidWorks flexible part")?;
             let reached = work.charge_by(entries);
             let record = match self.manager().filter(|_| reached) {
-                Some(payload) => component_record(ctx, payload, &strings, name, work)?,
+                Some(payload) => component_record(ctx, payload, &strings, name, scan)?,
                 None => None,
             };
             let entry = sole(
@@ -421,14 +429,14 @@ enum Follower {
 }
 
 /// The record of the flexible component `name`, or `None` where the section
-/// holds none, or more than one. A record that `work` does not reach has no
+/// holds none, or more than one. A record that `scan` does not reach has no
 /// references.
 fn component_record(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
     strings: &[Text],
     name: &str,
-    work: &WorkBudget,
+    scan: &WorkBudget,
 ) -> Result<Option<ComponentRecord>, CodecError> {
     let Some(record) = component_strings(payload, strings, name) else {
         return Ok(None);
@@ -436,7 +444,7 @@ fn component_record(
     let reached = record
         .end
         .checked_sub(record.shape.end)
-        .is_some_and(|length| work.charge_by(length));
+        .is_some_and(|length| scan.charge_by(length));
     let references = if reached {
         references(ctx, payload, &record)?
     } else {

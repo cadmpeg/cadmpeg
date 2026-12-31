@@ -14,16 +14,19 @@ use cadmpeg_ir::topology::BodyKind;
 use memchr::memmem;
 
 use crate::brep::xt_host::{decode_bodies_for_sketch, BodyStream};
+use crate::layout::stored_face_head as head;
 use crate::parasolid::{inflate_kernel_frame, stream_header, ZlibFrame, WRAPPED_PAYLOAD_MAGIC};
 
-/// The bytes before the compressed stream: an i32, four f64, a u32, a zero
-/// byte, a u32 length, a zero byte, and a u32 length.
-const HEAD_LEN: usize = 50;
 /// The four numbers after the i32 `-1` that ends the selection.
-const SIGNS: [f64; 4] = [-1.0, 1.0, 1.0, -1.0];
-/// The zero byte and the u32 between the two lengths, which the first length
-/// counts and the second does not.
-const INNER_HEAD_LEN: u32 = 5;
+const SIGNS: [(usize, f64); 4] = [
+    (head::FIRST_SIGN, head::FIRST_SIGN_VALUE),
+    (head::FIRST_UNIT, head::FIRST_UNIT_VALUE),
+    (head::SECOND_UNIT, head::SECOND_UNIT_VALUE),
+    (head::SECOND_SIGN, head::SECOND_SIGN_VALUE),
+];
+/// The zero byte and the length after the outer length, which the outer length
+/// counts and the inner one does not.
+const INNER_HEAD_LEN: usize = head::LEN - head::SECOND_ZERO;
 
 /// A stored face whose lengths agree. Its stream is not inflated yet.
 pub(crate) struct StoredFace<'a> {
@@ -41,28 +44,33 @@ pub(crate) fn stored_faces(record: &[u8]) -> impl Iterator<Item = StoredFace<'_>
 impl<'a> StoredFace<'a> {
     /// The stored face whose compressed stream starts at `magic_at`.
     fn before(record: &'a [u8], magic_at: usize) -> Option<Self> {
-        let mut head = View::over_retained(record);
-        head.seek(magic_at.checked_sub(HEAD_LEN)?)?;
-        if head.array::<4>()? != [0xff; 4] {
+        let view = View::over_retained(record);
+        let start = magic_at.checked_sub(head::LEN)?;
+        let field = |offset: usize| {
+            let mut field = view;
+            field.seek(start.checked_add(offset)?)?;
+            Some(field)
+        };
+        if field(head::MINUS_ONE)?.array()? != head::MINUS_ONE_VALUE {
             return None;
         }
-        for sign in SIGNS {
-            if head.f64_le()? != sign {
+        for (offset, sign) in SIGNS {
+            if field(offset)?.f64_le()? != sign {
                 return None;
             }
         }
-        if head.u32_le()? != 1 || head.u8()? != 0 {
+        if field(head::ONE)?.u32_le()? != head::ONE_VALUE
+            || field(head::FIRST_ZERO)?.u8()? != head::FIRST_ZERO_VALUE
+            || field(head::SECOND_ZERO)?.u8()? != head::SECOND_ZERO_VALUE
+        {
             return None;
         }
-        let outer = head.u32_le()?;
-        if head.u8()? != 0 {
-            return None;
-        }
-        let inner = head.u32_le()?;
+        let outer = index_from_u32(field(head::OUTER_LENGTH)?.u32_le()?);
+        let inner = index_from_u32(field(head::INNER_LENGTH)?.u32_le()?);
         if outer.checked_sub(INNER_HEAD_LEN)? != inner {
             return None;
         }
-        let stream = head.take(index_from_u32(inner))?;
+        let stream = field(head::LEN)?.take(inner)?;
         let frame = ZlibFrame::at(stream, WRAPPED_PAYLOAD_MAGIC.len())
             .filter(|frame| !frame.is_empty() && frame.end() <= stream.len())?;
         Some(Self { stream, frame })
