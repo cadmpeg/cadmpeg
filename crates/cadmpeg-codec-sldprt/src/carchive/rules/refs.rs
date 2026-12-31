@@ -9,7 +9,7 @@ use super::feature::{
 use crate::framed_string::text_range;
 use crate::layout::identity_reference_header as header;
 use crate::layout::three_sentinel_box_block as sentinel_box;
-use crate::resolved_features::selections::marker_header;
+use crate::resolved_features::selections::{marker_count, marker_header};
 use crate::word::LONG_TAG_WORD;
 
 /// The zero bytes that end the entries of a reference in a file whose `swVersion` is below 10000.
@@ -132,11 +132,8 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
     let [mut from, _] = r.hop_marks();
     let result = ref_inner(r, &mut from);
     if edge && result.is_ok() {
-        let cnt_at = h
-            .checked_add(8)
-            .ok_or_else(|| bad("edge ref count offset"))?;
         let marker = marker_at.ok_or_else(|| bad("edge ref marker offset"))?;
-        let entries = r.pu32(cnt_at)?;
+        let entries = marker_count(r.b, marker).ok_or_else(|| bad("edge ref count"))?;
         r.note_edge_ref(marker, entries, from);
     }
     if pushed {
@@ -161,14 +158,12 @@ fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
         .checked_add(VERTEX_HEADER)
         .ok_or_else(|| bad("ref vertex offset"))?;
     let marker = h.checked_add(20).ok_or_else(|| bad("ref marker offset"))?;
-    let cnt_at = h.checked_add(8).ok_or_else(|| bad("ref count offset"))?;
     let kind2 =
         r.eq(h, &[2, 0, 0, 0]) || super::feature::isclass(r, vertex_at, &["moVertexRef_c"])?;
     r.skip(if kind2 { VERTEX_HEADER } else { 38 });
-    if !r.eq(marker, &header::MARKER_VALUE) {
+    let Some(cnt) = marker_count(r.b, marker) else {
         return Err(bad("no marker"));
-    }
-    let cnt = r.pu32(cnt_at)?;
+    };
     if cnt > crate::word::REFERENCE_HOP_LIMIT {
         return Err(bad("count"));
     }

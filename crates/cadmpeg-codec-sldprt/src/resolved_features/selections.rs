@@ -1628,17 +1628,23 @@ pub(crate) fn component_vector_markers(
         .filter_map(move |relative| range.start.checked_add(relative))
 }
 
-/// The count word twelve bytes before the marker at `marker`, when the marker and the zero u16
-/// after it stand there. A component vector and an identity reference header hold it.
-pub(crate) fn marker_header(payload: &[u8], marker: usize) -> Option<u32> {
-    let start = marker.checked_sub(vector::COMPONENT_MARKER)?;
-    let header = payload.get(start..start.checked_add(vector::LEN)?)?;
-    if header[vector::COMPONENT_MARKER..vector::MARKER_TAIL] != MARKER_VALUE
-        || header[vector::MARKER_TAIL..] != [0, 0]
-    {
+/// The count word twelve bytes before the marker at `marker`, when the marker stands there.
+pub(crate) fn marker_count(payload: &[u8], marker: usize) -> Option<u32> {
+    let end = marker.checked_add(MARKER_VALUE.len())?;
+    if payload.get(marker..end)? != MARKER_VALUE {
         return None;
     }
-    View::u32_le_at(header, vector::CELL_COUNT)
+    View::u32_le_at(payload, marker.checked_sub(vector::COMPONENT_MARKER)?)
+}
+
+/// [`marker_count`] for a header whose marker has a zero u16 after it, as a component vector
+/// and an identity reference header write it.
+pub(crate) fn marker_header(payload: &[u8], marker: usize) -> Option<u32> {
+    let tail = marker.checked_add(MARKER_VALUE.len())?;
+    if View::u16_le_at(payload, tail)? != 0 {
+        return None;
+    }
+    marker_count(payload, marker)
 }
 
 /// The cell count and the selector of the component vector whose marker is at
