@@ -9,6 +9,7 @@ use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::topology::parallel;
 
 use crate::container::ContainerScan;
 use crate::decode::analytic::vertices::{finite_model_point, model_points_agree};
@@ -37,10 +38,12 @@ impl RuledBoundary {
         {
             let point = stated.origin().get();
             let scale = point.x.abs().max(point.y.abs()).max(point.z.abs()).max(1.0);
-            let delta = point.vector_from(other.origin().get());
-            let direction = *other.direction().as_raw();
-            return delta.cross(direction).norm() <= EPS_CARRIER_AGREEMENT * scale
-                && stated.direction().as_raw().cross(direction).norm() <= EPS_CARRIER_AGREEMENT;
+            return parallel::lines(
+                (other.origin().get(), *other.direction()),
+                (point, *stated.direction()),
+                EPS_CARRIER_AGREEMENT,
+            )
+            .is_some_and(|(_, apart)| apart <= EPS_CARRIER_AGREEMENT * scale);
         }
         let (
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(stated)),

@@ -654,11 +654,18 @@ mod tests {
         assert_eq!(plane["base"]["name"], "F1:+z");
 
         let mut point_only_pick = pick;
-        let witness = point_only_pick.witness.as_mut().unwrap();
-        witness.point = Some(
+        point_only_pick.witness.as_mut().unwrap().point = Some(
             cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.0, 3.0, 8.0))
                 .unwrap(),
         );
+        let mut tilted_pick = point_only_pick.clone();
+        tilted_pick.witness.as_mut().unwrap().direction = Some(tilted());
+        assert!(matches!(
+            resolve_face_inner(&lineage, &tilted_pick, Some(&frame(-1.0)), false),
+            Err(CodecError::NotImplemented(_))
+        ));
+
+        let witness = point_only_pick.witness.as_mut().unwrap();
         witness.direction = None;
         let face =
             resolve_face_inner(&lineage, &point_only_pick, Some(&frame(-1.0)), false).unwrap();
@@ -666,6 +673,26 @@ mod tests {
         let plane = face_plane_ref(&face, &frame(-1.0)).unwrap();
         assert_eq!(plane["type"], "flipped");
         assert_eq!(plane["base"]["name"], "F1:+z");
+    }
+
+    /// A direction 1e-3 rad from +Z, beyond the frame agreement.
+    fn tilted() -> cadmpeg_ir::scalar::UnitVector3 {
+        cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(1.0e-3, 0.0, 1.0)).unwrap()
+    }
+
+    #[test]
+    fn a_face_plane_tilted_from_its_frame_is_refused() {
+        let face = ResolvedFace {
+            body: "Body1".into(),
+            origin_feature: 2,
+            name: "F2:top".into(),
+            normal: (*tilted().as_raw()).into(),
+            point: [2.0, 3.0, 4.0],
+        };
+        assert!(matches!(
+            face_plane_ref(&face, &frame(1.0)),
+            Err(CodecError::NotImplemented(_))
+        ));
     }
 
     #[test]

@@ -716,6 +716,21 @@ mod tests {
             !lowered.lineage.losses.borrow().is_empty(),
             "baking a live start plane emitted zero losses"
         );
+
+        // An origin plane 1e-3 rad from the sketch plane is not parallel to it.
+        let Some(ExtrudeOrigin::Plane(plane)) = &mut ext.origin else {
+            panic!("plane origin");
+        };
+        let tilted = cadmpeg_ir::math::Vector3::new(1.0e-3, 0.0, 1.0);
+        plane.resolved = Some(PlaneValue {
+            origin: FinitePoint3::new(Point3::new(0.0, 0.0, 3.0)).unwrap(),
+            normal: UnitVector3::normalized(tilted).unwrap(),
+            x_axis: UnitVector3::Y_AXIS,
+        });
+        assert!(matches!(
+            record(&ir, &lowered.lineage, item, None, &ext, &limits),
+            Err(CodecError::NotImplemented(_))
+        ));
     }
 
     #[test]

@@ -22,7 +22,6 @@ use cadmpeg_core::decode::exactly_one;
 
 /// The sine of the angle whose cosine is `1 - 1e-9`.
 const PARALLEL_SINE: f64 = 4.472_135_953_881_545_5e-5;
-const HOLE_PARALLEL_SINE: f64 = 4.472_135_953_881_546e-5;
 const EPS_OFFSET_NONZERO: f64 = 1.0e-12;
 const EPS_EXTENT_AGREEMENT: f64 = 1.0e-9;
 
@@ -39,7 +38,7 @@ fn hole_travel(
             origin: end_origin,
             normal: end_normal,
         },
-        HOLE_PARALLEL_SINE,
+        PARALLEL_SINE,
     )
 }
 
