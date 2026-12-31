@@ -13,6 +13,7 @@ use crate::decode::sketch_transfer::recipe::{
 };
 use crate::feature::schema::SchemaClass;
 use cadmpeg_core::decode::exactly_one;
+use cadmpeg_core::decode::insert_unique;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -102,13 +103,9 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
     ) -> bool {
         let mut duplicate = false;
         for (at, feature) in features.iter().enumerate().skip(start) {
-            positions
-                .entry(feature.id.as_str().to_owned())
-                .and_modify(|slot| {
-                    *slot = None;
-                    duplicate = true;
-                })
-                .or_insert(Some(at));
+            let id = feature.id.as_str().to_owned();
+            duplicate |= positions.contains_key(&id);
+            insert_unique(positions, id, at);
         }
         duplicate
     }

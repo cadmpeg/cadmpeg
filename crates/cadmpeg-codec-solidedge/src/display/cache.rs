@@ -443,6 +443,9 @@ fn compute_missing_normals(vertices: &mut [ShadedVertex<Point3, Vector3>]) -> Op
     let missing: Vec<usize> = (0..vertices.len())
         .filter(|&index| vertices[index].normal.unit().is_none())
         .collect();
+    if missing.is_empty() {
+        return Some(0);
+    }
     let triangles: Vec<[Point3; 3]> = strip_indices(
         vertices.iter().map(|vertex| vertex.position),
         StripSwap::Trailing,

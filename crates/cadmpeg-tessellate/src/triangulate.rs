@@ -8,6 +8,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::tessellation::fan_indices;
 
 use crate::plane::{cross, cross2, signed_area, sub, Uv};
 use crate::refusal::Refusal;
@@ -249,12 +250,12 @@ pub(crate) fn triangulate(rings: Rings<'_>) -> Result<Vec<[usize; 3]>, Refusal> 
 /// The work of clipping grows with the square of the vertex count, so a ring of
 /// more than `limit` vertices that is no fan gives the fan too.
 pub fn polygon(ring: &[Point3], limit: usize, out: &mut Vec<[usize; 3]>) -> bool {
-    let (Some(first), Some(last)) = (ring.first(), ring.len().checked_sub(1)) else {
+    let Some(first) = ring.first() else {
         return true;
     };
-    let fan = (1..last).filter_map(|at| Some([0, at, at.checked_add(1)?]));
+    let fan = || fan_indices(0..ring.len());
     let mut normal = [0.0; 3];
-    for [_, b, c] in fan.clone() {
+    for [_, b, c] in fan() {
         let turn = cross(sub(ring[b], *first), sub(ring[c], *first));
         for (sum, part) in normal.iter_mut().zip([turn.x, turn.y, turn.z]) {
             *sum += part;
@@ -282,9 +283,9 @@ pub fn polygon(ring: &[Point3], limit: usize, out: &mut Vec<[usize; 3]>) -> bool
     };
     let origin = flat(first);
     let is_fan = |[_, b, c]: [usize; 3]| cross2(origin, flat(&ring[b]), flat(&ring[c])) >= 0.0;
-    let covered = normal[axis] == 0.0 || fan.clone().all(is_fan);
+    let covered = normal[axis] == 0.0 || fan().all(is_fan);
     if covered || ring.len() > limit {
-        out.extend(fan);
+        out.extend(fan());
         return covered;
     }
     let points: Vec<Uv> = ring.iter().map(flat).collect();

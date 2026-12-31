@@ -152,7 +152,7 @@ fn append_work_plane_frame(
 
 fn feature_names(
     scan: &crate::container::ContainerScan,
-) -> std::collections::BTreeMap<(String, u32), super::WorkPlaneFeatureName> {
+) -> std::collections::BTreeMap<(String, u32), Option<Option<String>>> {
     super::feature_names(
         &super::decode_constructed_plane_entities(scan, &[], &mut super::UnreadPlanes::default())
             .unwrap(),
@@ -325,18 +325,14 @@ fn work_plane_feature_name_isolated_by_stream() {
                 "FusionAssetName[Active]/Design1/BulkStream.dat".to_string(),
                 407
             )),
-            Some(&super::WorkPlaneFeatureName::Unique(Some(
-                "Stream1 Feature".to_string()
-            )))
+            Some(&Some(Some("Stream1 Feature".to_string())))
         );
         assert_eq!(
             names.get(&(
                 "FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat".to_string(),
                 407
             )),
-            Some(&super::WorkPlaneFeatureName::Unique(Some(
-                "Stream2 Feature".to_string()
-            )))
+            Some(&Some(Some("Stream2 Feature".to_string())))
         );
     });
 }

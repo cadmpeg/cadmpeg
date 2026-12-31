@@ -465,14 +465,7 @@ fn profile_selection(
             };
             let side = crate::history::curve_side(geometry, usage.reversed)
                 .ok_or_else(|| refuse("has an unsupported region curve"))?;
-            sides
-                .entry(curve)
-                .and_modify(|existing| {
-                    if *existing != side {
-                        *existing = "both";
-                    }
-                })
-                .or_insert(side);
+            crate::history::note_side(&mut sides, curve, side);
         }
         if sides.is_empty() {
             return Err(refuse("has an empty region"));
