@@ -87,11 +87,20 @@ fn a_configuration_pass_binds_the_dimensioned_stream_circle_to_its_feature() {
     let stream_circle = circle(&stream_id, "stream");
     let marker_circle = circle(&marker_id, "b");
     let duplicate = circle(&marker_id, "b-duplicate");
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("profile fixture fits service policy");
     let marker_profiles = marker_sketch_profiles(
+        &ctx,
         &[marker_circle.clone(), duplicate.clone()],
         |_| true,
         &HashSet::from([duplicate.id().clone()]),
-    );
+    )
+    .expect("profile fixture fits service policy");
     assert_eq!(marker_profiles.len(), 1);
     let mut sketches = vec![
         sketch(

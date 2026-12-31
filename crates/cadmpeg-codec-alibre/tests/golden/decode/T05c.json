@@ -2724,7 +2724,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [
         {
@@ -5725,9 +5725,27 @@
           },
           "kind": "fields"
         },
+        "alibre:brep:entity#104": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#114": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "alibre:brep:entity#117": {
           "fields": {
             "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#119": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -5743,9 +5761,21 @@
           },
           "kind": "fields"
         },
+        "alibre:brep:entity#129": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "alibre:brep:entity#133": {
           "fields": {
             "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#137": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -5787,22 +5817,10 @@
           },
           "kind": "fields"
         },
-        "alibre:brep:entity#25": {
-          "fields": {
-            "carrier.param_range": "derived"
-          },
-          "kind": "fields"
-        },
         "alibre:brep:entity#31": {
           "fields": {
             "geometry.value.normal": "derived",
             "geometry.value.u_axis": "derived"
-          },
-          "kind": "fields"
-        },
-        "alibre:brep:entity#34": {
-          "fields": {
-            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -5820,6 +5838,12 @@
           },
           "kind": "fields"
         },
+        "alibre:brep:entity#48": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "alibre:brep:entity#52": {
           "fields": {
             "geometry.value.axis": "derived",
@@ -5831,6 +5855,24 @@
           "fields": {
             "geometry.value.normal": "derived",
             "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#65": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#67": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#69": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -5854,6 +5896,12 @@
           },
           "kind": "fields"
         },
+        "alibre:brep:entity#89": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "alibre:brep:entity#9": {
           "fields": {
             "geometry.value.axis": "derived",
@@ -5861,9 +5909,21 @@
           },
           "kind": "fields"
         },
+        "alibre:brep:entity#91": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "alibre:brep:entity#94": {
           "fields": {
             "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#96": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -6673,7 +6733,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "a11ae024ceac40423e0255e142a94a21bf449b6ae8b9bdb282c5e72991d32cba",
+    "content_digest": "43dd60e2e9a4c2f0577cec932203b73b779f3ab2f064ef6e475761f517489453",
     "decode_digest": "5c186c13933701d9f6067afb89c8d253413dc7ddd03d771bb6e5753f1bef826a",
     "file_digests": {},
     "retained_records": {},

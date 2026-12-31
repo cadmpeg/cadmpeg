@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::container::declared_class;
 use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Cursor;
@@ -38,7 +39,7 @@ fn shared_member_with_partition(
     extra: &[(&str, &[u8])],
     partition: &str,
 ) -> (EditableDecodeResult, Vec<u8>) {
-    payload.extend(b"moBBoxCenterData_c");
+    payload.extend(declared_class("moBBoxCenterData_c"));
     payload.extend(1u32.to_le_bytes());
     for value in [0.01f64, 0.02, -0.03, 0.04] {
         payload.extend(value.to_le_bytes());
@@ -498,12 +499,12 @@ fn metadata_edits_preserve_unedited_f64_bits_and_complete_display_member() {
         raw_length.to_bits(),
         (raw_length * 1000.0 * 0.001).to_bits()
     );
-    let mut metadata = b"moBBoxCenterData_c".to_vec();
+    let mut metadata = declared_class("moBBoxCenterData_c");
     metadata.extend(1u32.to_le_bytes());
     for value in [raw_length, 0.0, -raw_length, raw_length] {
         metadata.extend(value.to_le_bytes());
     }
-    metadata.extend(b"moDefaultRefPlnData_c");
+    metadata.extend(declared_class("moDefaultRefPlnData_c"));
     for value in [raw_length, -raw_length, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
         metadata.extend(value.to_le_bytes());
     }
@@ -761,7 +762,7 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
 fn digest_only_owner_beside_a_patchable_owner_is_named_without_an_edit() {
     use cadmpeg_ir::codec::write::Encoder as _;
     const EXTRA: &str = "Contents/Extra";
-    let mut extra = b"moBBoxCenterData_c".to_vec();
+    let mut extra = declared_class("moBBoxCenterData_c");
     extra.extend(1u32.to_le_bytes());
     for value in [0.05f64, 0.06, -0.07, 0.08] {
         extra.extend(value.to_le_bytes());

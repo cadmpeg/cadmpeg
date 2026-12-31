@@ -11,20 +11,19 @@ use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{SpatialSketchConstraintId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    BoundedCurve, DefiningRole, EntityDefinition, EntityRole, Operand, SketchConstraint,
-    SketchEntity, SketchRelation, SketchSolve, Spatial, SpatialCurve, SpatialSketch,
+    BoundedCurve, DefiningRole, EntityDefinition, EntityRole, Operand, PlanarCurve,
+    SketchConstraint, SketchEntity, SketchRelation, SketchSolve, Spatial, SpatialCurve,
+    SpatialSketch,
 };
-use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::numeric::planar::ellipse;
-use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, FinitePoint3, PositiveLength, UnitVector2};
 use cadmpeg_ir::CadIr;
 
 use crate::feature::node::Nodes;
@@ -209,6 +208,25 @@ fn point_at(carrier: &CircleCurve, t: f64) -> Point3 {
     )
 }
 
+/// Whether the point at `relative` from the center of a conic of the plane of
+/// `axes` lies on `conic`, the curve in the coordinates of those axes.
+fn conic_passes_through(
+    conic: &PlanarCurve,
+    relative: Vector3,
+    axes: [Vector3; 2],
+    tolerance: f64,
+) -> bool {
+    let [first, second] = axes;
+    let normal = first.cross(second);
+    let norm = normal.norm();
+    norm != 0.0
+        && (relative.dot(normal) / norm).abs() <= tolerance
+        && conic.passes_through(
+            Point2::new(relative.dot(first), relative.dot(second)),
+            tolerance,
+        )
+}
+
 fn point_on_curve_agrees(
     ctx: &DecodeContext<'_>,
     point: &CurveShape,
@@ -242,21 +260,19 @@ fn point_on_curve_agrees(
                 ..
             },
         ) => {
-            if *radius <= 0.0 {
-                return Ok(false);
-            }
-            let rel = displacement(*point, *center);
-            let norm = normal.norm();
-            if norm == 0.0 || (rel.norm() - *radius).abs() > tolerance {
-                return Ok(false);
-            }
-            if (rel.dot(*normal) / norm).abs() > tolerance {
-                return Ok(false);
-            }
-            let side = normal.cross(*reference);
-            let angle = rel.dot(side).atan2(rel.dot(*reference));
-            let slack = tolerance / *radius;
-            angle_in_sweep(angle, *start, *end, slack)
+            let arc = PositiveLength::new(*radius)
+                .zip(FinitePoint2::new(Point2::new(0.0, 0.0)))
+                .zip(Angle::new(*start).zip(Angle::new(*end)))
+                .map(|((radius, center), (start, end))| PlanarCurve::Arc {
+                    center,
+                    radius,
+                    start,
+                    end,
+                });
+            let axes = [*reference, normal.cross(*reference)];
+            arc.is_some_and(|arc| {
+                conic_passes_through(&arc, displacement(*point, *center), axes, tolerance)
+            })
         }
         (
             CurveShape::Point(point),
@@ -271,31 +287,23 @@ fn point_on_curve_agrees(
                 ..
             },
         ) => {
-            if *major_radius <= 0.0 || *minor_radius <= 0.0 {
-                return Ok(false);
-            }
-            let rel = displacement(*point, *center);
-            let normal = major_direction.cross(*minor_direction);
-            let norm = normal.norm();
-            if norm == 0.0 {
-                return Ok(false);
-            }
-            if (rel.dot(normal) / norm).abs() > tolerance {
-                return Ok(false);
-            }
-            let radii = [*major_radius, *minor_radius];
-            let in_plane = Point2::new(rel.dot(*major_direction), rel.dot(*minor_direction));
-            let Some(angle) = ellipse::parameter(
-                in_plane,
-                Point2::new(0.0, 0.0),
-                [1.0, 0.0],
-                radii,
-                tolerance,
-            ) else {
-                return Ok(false);
-            };
-            let slack = tolerance / ellipse::speed(radii, angle);
-            angle_in_sweep(angle, *start, *end, slack)
+            let ellipse = PositiveLength::new(*major_radius)
+                .zip(PositiveLength::new(*minor_radius))
+                .zip(FinitePoint2::new(Point2::new(0.0, 0.0)))
+                .zip(UnitVector2::new([1.0, 0.0]))
+                .zip(Angle::new(*start).zip(Angle::new(*end)))
+                .map(
+                    |((((first, second), center), major), (start, end))| PlanarCurve::Ellipse {
+                        center,
+                        major,
+                        radii: [first, second],
+                        range: Some([start, end]),
+                    },
+                );
+            let axes = [*major_direction, *minor_direction];
+            ellipse.is_some_and(|ellipse| {
+                conic_passes_through(&ellipse, displacement(*point, *center), axes, tolerance)
+            })
         }
         (
             CurveShape::Point(point),
@@ -576,13 +584,8 @@ fn emit_bounded_line(
 ) -> Result<(), CodecError> {
     let (origin, span_mm) = segment;
     let length = span_mm.norm();
-    let direction = FiniteVector3::new(span_mm).and_then(UnitVector3::normalized_nonzero);
-    let (Some(origin), Some(direction), Some(range), Some(entity_id)) = (
-        FinitePoint3::new(origin),
-        direction,
-        IncreasingParameterInterval::new([0.0, length]),
-        mint_entity_id(transferred.token, key.1),
-    ) else {
+    let line = FinitePoint3::new(origin).and_then(|origin| BoundedCurve::along(origin, span_mm));
+    let (Some(line), Some(entity_id)) = (line, mint_entity_id(transferred.token, key.1)) else {
         counts.add_unemitted()?;
         return Ok(());
     };
@@ -592,14 +595,11 @@ fn emit_bounded_line(
         key,
         entity_id,
         CurveShape::Line {
-            origin: origin.get(),
-            direction: Vector3::from(direction),
+            origin,
+            direction: span_mm.scale(length.recip()),
             length,
         },
-        SpatialCurve::Bounded(BoundedCurve {
-            range: Some(range),
-            ..BoundedCurve::new(InlineCurve::Line(LineCurve::new(origin, direction)))
-        }),
+        SpatialCurve::Bounded(line),
         native_record_id(record_id),
     );
     Ok(())

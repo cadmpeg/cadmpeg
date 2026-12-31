@@ -3,7 +3,7 @@
 //! a compound stream as an MS-OLEPS property set stream.
 
 mod oleps;
-mod xml;
+pub(crate) mod xml;
 
 use std::mem::size_of;
 

@@ -3,6 +3,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::metadata::{
+    BOUNDING_ENVELOPE_CLASS, DEFAULT_REFERENCE_PLANE_CLASS, DOCUMENT_METADATA_SECTION,
+};
 use crate::parasolid::XT_PRODUCT_LABEL;
 use cadmpeg_core::error::readable;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -510,7 +513,7 @@ pub(crate) fn write_semantic_with_records(
         losses.extend(materials.omitted);
         losses.extend(materials.opaque);
         if !objects.is_empty() {
-            sections.push(("SWObjects/DocumentMetadata".into(), objects));
+            sections.push((DOCUMENT_METADATA_SECTION.into(), objects));
         }
     }
     if let Some(units) = units {
@@ -2345,14 +2348,18 @@ fn resolved_feature_payload(
             || entity.offset() != expected_entity.offset()
             || entity.object_index() != expected_entity.object_index()
             || entity.local_id() != expected_entity.local_id()
-            || entity.feature_ref != expected_entity.feature_ref
-            || entity.links != expected_entity.links
         {
             return Err(CodecError::malformed(format_args!(
                 "feature-input lane {} has inconsistent marker identity or ownership",
                 lane.id
             )));
         }
+    }
+    if lanes::marker_faults(lane, &expected_lane).next().is_some() {
+        return Err(CodecError::malformed(format_args!(
+            "feature-input lane {} has inconsistent marker identity or ownership",
+            lane.id
+        )));
     }
     let mut payload = lane.native_payload.clone();
     let mut scanned = None;
@@ -2526,8 +2533,8 @@ fn metadata_source_position(id: &str) -> Option<(u64, u64)> {
     Some((section.parse().ok()?, offset.parse().ok()?))
 }
 
-const BOUNDING_ENVELOPE_TOKEN: &[u8] = b"moBBoxCenterData_c";
-const DEFAULT_REFERENCE_PLANE_TOKEN: &[u8] = b"moDefaultRefPlnData_c";
+const BOUNDING_ENVELOPE_TOKEN: &[u8] = BOUNDING_ENVELOPE_CLASS.as_bytes();
+const DEFAULT_REFERENCE_PLANE_TOKEN: &[u8] = DEFAULT_REFERENCE_PLANE_CLASS.as_bytes();
 const TRANSFORMED_REFERENCE_PLANE_TOKEN: &[u8] = b"moTransRefPlaneData_c";
 const PART_RECORD_TOKEN: &[u8] = b"moPart_c";
 
@@ -2693,14 +2700,28 @@ fn metadata_payloads(
         }
         match MetadataRecord::project(attribute, |_| Ok(())) {
             Ok(MetadataRecord::BoundingEnvelope(values)) => {
-                objects.extend_from_slice(BOUNDING_ENVELOPE_TOKEN);
+                if crate::declaration::push_declaration(&mut objects, 1, BOUNDING_ENVELOPE_CLASS)
+                    .is_err()
+                {
+                    unwritten.record(id, Unwritten::NoSerializer, Held::Nothing);
+                    continue;
+                }
                 objects.extend_from_slice(&1u32.to_le_bytes());
                 for value in values {
                     objects.extend_from_slice(&value.to_le_bytes());
                 }
             }
             Ok(MetadataRecord::DefaultReferencePlane { origin, frame }) => {
-                objects.extend_from_slice(DEFAULT_REFERENCE_PLANE_TOKEN);
+                if crate::declaration::push_declaration(
+                    &mut objects,
+                    1,
+                    DEFAULT_REFERENCE_PLANE_CLASS,
+                )
+                .is_err()
+                {
+                    unwritten.record(id, Unwritten::NoSerializer, Held::Nothing);
+                    continue;
+                }
                 for value in origin.into_iter().chain(frame) {
                     objects.extend_from_slice(&value.to_le_bytes());
                 }

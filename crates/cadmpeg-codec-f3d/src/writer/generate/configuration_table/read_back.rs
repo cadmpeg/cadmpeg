@@ -269,7 +269,8 @@ impl<'a> Destination<'a> {
         ids.dedup();
         F3dLossCode::WriterConfigurationReadBackUnread.note(format!(
             "the F3D write cannot read the written configuration records ({error}): {}",
-            ids.join(", ")
+            ids.iter()
+                .collect::<crate::loss::named_records::NamedRecords>()
         ))
     }
 
@@ -655,7 +656,7 @@ impl<'a> Destination<'a> {
         }
         losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
-            "reads these configuration values differently in CADIR",
+            "reads these configuration values differently in CADIR v11",
             missing,
         ));
     }

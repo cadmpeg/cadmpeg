@@ -75,7 +75,7 @@
       "surfaces": [],
       "vertices": []
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -282,13 +282,7 @@
   },
   "source_fidelity": {
     "annotations": {
-      "exactness": {
-        "rhino:object:curve#record-000000-offset-177": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        }
-      },
+      "exactness": {},
       "provenance": {}
     },
     "codec_digests": {},

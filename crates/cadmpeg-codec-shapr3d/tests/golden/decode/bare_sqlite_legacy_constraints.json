@@ -2146,7 +2146,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -2346,78 +2346,6 @@
   "source_fidelity": {
     "annotations": {
       "exactness": {
-        "shapr3d:s01:crv#0": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:crv#1": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:crv#10": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:crv#11": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:crv#2": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:crv#3": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:crv#4": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:crv#5": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:crv#6": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:crv#7": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:crv#8": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:crv#9": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
         "shapr3d:s01:parasolid#0": {
           "entity": "derived",
           "fields": {
@@ -2545,93 +2473,9 @@
           "fields": {},
           "kind": "entity"
         },
-        "shapr3d:s01:pt#0": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:pt#1": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:pt#2": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:pt#3": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:pt#4": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:pt#5": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:pt#6": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:pt#7": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
         "shapr3d:s01:region#3": {
           "fields": {
             "body": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:surf#0": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:surf#1": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:surf#2": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:surf#3": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:surf#4": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:s01:surf#5": {
-          "fields": {
-            "geometry": "derived"
           },
           "kind": "fields"
         }

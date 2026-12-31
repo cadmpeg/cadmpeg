@@ -99,7 +99,7 @@
       ],
       "vertices": []
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -568,12 +568,6 @@
           "entity": "derived",
           "fields": {},
           "kind": "entity"
-        },
-        "sldprt:brep:surf#0": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
         }
       },
       "provenance": {

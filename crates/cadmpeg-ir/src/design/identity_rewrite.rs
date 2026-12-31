@@ -24,8 +24,18 @@ impl<T: Ord + RewriteIdentities> RewriteIdentities for std::collections::BTreeSe
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
+        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
+    }
+    fn visit_typed_references(
+        &self,
+        ctx: &DecodeContext<'_>,
+        visitor: &mut dyn FnMut(
+            &str,
+            crate::schema::rewrite::typed::ReferenceKind,
+        ) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
         for value in self {
-            value.visit_identity_references(ctx, visitor)?;
+            value.visit_typed_references(ctx, visitor)?;
         }
         Ok(())
     }
@@ -54,10 +64,20 @@ impl<T, P: RewriteIdentities> RewriteIdentities for Dimension<T, P> {
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
+        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
+    }
+    fn visit_typed_references(
+        &self,
+        ctx: &DecodeContext<'_>,
+        visitor: &mut dyn FnMut(
+            &str,
+            crate::schema::rewrite::typed::ReferenceKind,
+        ) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
         match self {
             Self::Literal(_) => Ok(()),
             Self::Parameter(parameter) | Self::Negated(parameter) => {
-                parameter.visit_identity_references(ctx, visitor)
+                parameter.visit_typed_references(ctx, visitor)
             }
         }
     }
@@ -81,8 +101,18 @@ impl<T: Keyed + RewriteIdentities, O: MemberOrder> RewriteIdentities for Members
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
+        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
+    }
+    fn visit_typed_references(
+        &self,
+        ctx: &DecodeContext<'_>,
+        visitor: &mut dyn FnMut(
+            &str,
+            crate::schema::rewrite::typed::ReferenceKind,
+        ) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
         for value in self.as_slice() {
-            value.visit_identity_references(ctx, visitor)?;
+            value.visit_typed_references(ctx, visitor)?;
         }
         Ok(())
     }
@@ -104,8 +134,18 @@ impl RewriteIdentities for ConfigurationRef {
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
+        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
+    }
+    fn visit_typed_references(
+        &self,
+        ctx: &DecodeContext<'_>,
+        visitor: &mut dyn FnMut(
+            &str,
+            crate::schema::rewrite::typed::ReferenceKind,
+        ) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
         match self {
-            Self::Local(id) => id.visit_identity_references(ctx, visitor),
+            Self::Local(id) => id.visit_typed_references(ctx, visitor),
             Self::Named(_) => Ok(()),
         }
     }
@@ -143,17 +183,27 @@ impl RewriteIdentities for Expression {
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
+        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
+    }
+    fn visit_typed_references(
+        &self,
+        ctx: &DecodeContext<'_>,
+        visitor: &mut dyn FnMut(
+            &str,
+            crate::schema::rewrite::typed::ReferenceKind,
+        ) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
         match self {
             Self::Neutral(Neutral(root)) => {
                 let mut pending = vec![root];
                 while let Some(node) = pending.pop() {
                     match node {
                         Node::Reference(reference) => {
-                            reference.visit_identity_references(ctx, visitor)?;
+                            reference.visit_typed_references(ctx, visitor)?;
                         }
                         Node::Measure(measure) => {
                             if let super::expr::MeasureTarget::Selection(selection) = &measure.of {
-                                selection.visit_identity_references(ctx, visitor)?;
+                                selection.visit_typed_references(ctx, visitor)?;
                             }
                         }
                         _ => {}
@@ -170,7 +220,7 @@ impl RewriteIdentities for Expression {
                 .iter()
                 .filter_map(ExpressionToken::reference)
                 .chain(unplaced)
-                .try_for_each(|reference| reference.visit_identity_references(ctx, visitor)),
+                .try_for_each(|reference| reference.visit_typed_references(ctx, visitor)),
         }
     }
     fn rewrite_identities(

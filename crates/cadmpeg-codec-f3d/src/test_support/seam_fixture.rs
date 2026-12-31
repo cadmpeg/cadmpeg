@@ -8,9 +8,10 @@ use super::sheet_metal_rule::Rule;
 use super::{lp_utf16, push_reference_u64};
 use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_f3d_native::records::presentation::{
-    BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION,
+    BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION,
 };
 use cadmpeg_f3d_native::records::sheet_metal_settings::CORNER_GUID;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 const RIP_GUID: &str = "DF92E94F-7F86-495F-814D-B3DD2D139C5E";
 const CORNER_CLOSURE_GUID: &str = "25C0150F-1326-46F3-8F4F-BAA52D09251E";
@@ -85,7 +86,7 @@ fn append_result(records: &mut RecordArchive) {
     node.extend_from_slice(&[0, 1]);
     push_reference_u64(&mut node, u64::from(RESULT_BODY));
     push_reference_u64(&mut node, u64::from(SCOPE));
-    records.derive(BROWSER_NODE_TYPE_GUID, BROWSER_NODE_BASE_TYPE_GUID);
+    records.derive(BROWSER_NODE_TYPE_GUID, DATA_MODEL_BASE_TYPE_GUID);
     let class = (BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION);
     records.append(class, RESULT, &node, &[]);
 }

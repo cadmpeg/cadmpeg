@@ -1245,7 +1245,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [
         {
@@ -2596,28 +2596,10 @@
           },
           "kind": "fields"
         },
-        "alibre:brep:entity#27": {
-          "fields": {
-            "carrier.param_range": "derived"
-          },
-          "kind": "fields"
-        },
         "alibre:brep:entity#32": {
           "fields": {
             "geometry.value.normal": "derived",
             "geometry.value.u_axis": "derived"
-          },
-          "kind": "fields"
-        },
-        "alibre:brep:entity#35": {
-          "fields": {
-            "carrier.param_range": "derived"
-          },
-          "kind": "fields"
-        },
-        "alibre:brep:entity#36": {
-          "fields": {
-            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -2929,7 +2911,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "2cbdabcecd98b425837530a5cbfdc45cf7bfc11f8c9de3c28449838debfc1863",
+    "content_digest": "5cbf4a1df010af26e86f2087ab78a181ba0bf3c2b8359aa0b5714ef5304889d4",
     "decode_digest": "a2d5b839460a8e33cd680fe58d5c48a436e6d3964538a51edb591f83bb6725ee",
     "file_digests": {},
     "retained_records": {},

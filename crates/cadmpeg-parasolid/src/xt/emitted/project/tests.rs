@@ -179,7 +179,7 @@ fn repeated_nurbs_endpoint_candidates_are_ambiguous() {
 #[test]
 fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
     use crate::xt::carrier::geometry_work::projections::Projections;
-    use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, SphereSurface};
+    use cadmpeg_ir::geometry::analytic::{CylinderSurface, SphereSurface};
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -316,15 +316,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
     ));
     brep.curves.push(Curve::new(
         sph_curve.clone(),
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .unwrap(),
-        )),
+        CurveGeometry::Solved(cadmpeg_test_support::model::xy_circle(1.0)),
     ));
     brep.points.push(Point::new(
         sph_p.clone(),

@@ -115,38 +115,10 @@ pub(in crate::validate) fn check_coedge_pairing(
                 .collect()
         }
     };
-    let (radial_next, same_edge): (Vec<u32>, Vec<bool>) = if n >= PARALLEL_THRESHOLD && workers > 1
-    {
-        let chunks = run_indexed_chunks(n, 4096, workers, |start, end| {
-            let cap = end.checked_sub(start).map_or(0_usize, |len| len);
-            let mut nexts = Vec::with_capacity(cap);
-            let mut same = Vec::with_capacity(cap);
-            for coedge in &coedges[start..end] {
-                match by_id.get(coedge.radial_next.as_str()).copied() {
-                    Some(next_idx) => {
-                        let next_coedge = &coedges[index_from_u32(next_idx)];
-                        nexts.push(next_idx);
-                        same.push(next_coedge.edge == coedge.edge);
-                    }
-                    None => {
-                        nexts.push(u32::MAX);
-                        same.push(false);
-                    }
-                }
-            }
-            (nexts, same)
-        });
-        let mut nexts = Vec::with_capacity(n);
-        let mut same = Vec::with_capacity(n);
-        for (mut c_nexts, mut c_same) in chunks {
-            nexts.append(&mut c_nexts);
-            same.append(&mut c_same);
-        }
-        (nexts, same)
-    } else {
-        let mut nexts = Vec::with_capacity(n);
-        let mut same = Vec::with_capacity(n);
-        for coedge in coedges {
+    let resolve_slice = |slice: &[cadmpeg_ir::topology::Coedge]| {
+        let mut nexts = Vec::with_capacity(slice.len());
+        let mut same = Vec::with_capacity(slice.len());
+        for coedge in slice {
             match by_id.get(coedge.radial_next.as_str()).copied() {
                 Some(next_idx) => {
                     let next_coedge = &coedges[index_from_u32(next_idx)];
@@ -160,6 +132,21 @@ pub(in crate::validate) fn check_coedge_pairing(
             }
         }
         (nexts, same)
+    };
+    let (radial_next, same_edge): (Vec<u32>, Vec<bool>) = if n >= PARALLEL_THRESHOLD && workers > 1
+    {
+        let chunks = run_indexed_chunks(n, 4096, workers, |start, end| {
+            resolve_slice(&coedges[start..end])
+        });
+        let mut nexts = Vec::with_capacity(n);
+        let mut same = Vec::with_capacity(n);
+        for (mut c_nexts, mut c_same) in chunks {
+            nexts.append(&mut c_nexts);
+            same.append(&mut c_same);
+        }
+        (nexts, same)
+    } else {
+        resolve_slice(coedges)
     };
     drop(by_id);
 
@@ -607,229 +594,188 @@ fn dup_check<'a>(
     }
 }
 
+fn check_reciprocity<'a, P, C, I>(
+    (parents, children): (&'a [P], &'a [C]),
+    (parent_id, parent_children): (impl Fn(&'a P) -> &'a str, impl Fn(&'a P) -> I),
+    (child_id, child_parent): (impl Fn(&'a C) -> &'a str, impl Fn(&'a C) -> &'a str),
+    (parent_kind, child_kind): (&str, &str),
+    mut on_parent: impl FnMut(&'a P, &mut Vec<Finding>),
+    mut on_child: impl FnMut(&'a C, &mut Vec<Finding>),
+) -> (Vec<Finding>, Vec<Finding>)
+where
+    I: Iterator<Item = &'a str>,
+{
+    let mut parent_out = Vec::new();
+    let mut child_out = Vec::new();
+    let mut child_idx: FastMap<&str, u32> =
+        HashMap::with_capacity_and_hasher(children.len(), FastBuildHasher::default());
+    let mut has_dup = false;
+    for (i, child) in children.iter().enumerate() {
+        if let Ok(i_u32) = u32::try_from(i) {
+            if child_idx.insert(child_id(child), i_u32).is_some() {
+                has_dup = true;
+            }
+        }
+    }
+    let mut listed: Vec<Option<&str>> = vec![None; children.len()];
+    for parent in parents {
+        let p_id = parent_id(parent);
+        on_parent(parent, &mut parent_out);
+        for c_id in parent_children(parent) {
+            if let Some(&idx) = child_idx.get(c_id) {
+                let slot = index_from_u32(idx);
+                listed[slot] = Some(p_id);
+                if child_parent(&children[slot]) != p_id {
+                    reciprocity_error(&mut parent_out, p_id, child_kind, c_id);
+                }
+            }
+        }
+    }
+    for (i, child) in children.iter().enumerate() {
+        let c_id = child_id(child);
+        let slot = if has_dup {
+            child_idx.get(c_id).copied().map_or(i, index_from_u32)
+        } else {
+            i
+        };
+        if listed[slot] != Some(child_parent(child)) {
+            unlisted_error(&mut child_out, c_id, parent_kind, child_parent(child));
+        }
+        on_child(child, &mut child_out);
+    }
+    (parent_out, child_out)
+}
+
 pub(in crate::validate) fn check_child_list_reciprocity(
     ir: &CadIr,
     findings: &mut Vec<Finding>,
     workers: Option<usize>,
 ) {
-    let run_regions_shells = || -> (Vec<Finding>, Vec<Finding>) {
-        let mut parent_out = Vec::new();
-        let mut child_out = Vec::new();
-        let shells = &ir.geometry.shells;
-        let mut shell_idx: FastMap<&str, u32> =
-            HashMap::with_capacity_and_hasher(shells.len(), FastBuildHasher::default());
-        let mut has_dup = false;
-        for (i, shell) in shells.iter().enumerate() {
-            if let Ok(i_u32) = u32::try_from(i) {
-                if shell_idx.insert(shell.id.as_str(), i_u32).is_some() {
-                    has_dup = true;
-                }
-            }
-        }
-        let mut listed: Vec<Option<&str>> = vec![None; shells.len()];
+    let run_regions_shells = || {
         let mut small = Vec::with_capacity(8);
         let mut large: FastSet<&str> = FastSet::default();
-        for region in &ir.geometry.regions {
-            let marked = matches!(
-                region.unstated,
-                Some(RegionUnstated::Exterior { .. } | RegionUnstated::Unclassified { .. })
-            );
-            let mut count = 0_usize;
-            if marked {
-                count = region.stated_shells().count();
-                if count > 8 {
-                    large.clear();
-                } else {
-                    small.clear();
-                }
-            }
-            let use_large = count > 8;
-            for shell in region.stated_shells() {
-                let s_id = shell.as_str();
-                if marked && dup_check(s_id, &mut small, &mut large, use_large) {
-                    record_finding(
-                        &mut parent_out,
-                        Check::ReferentialIntegrity,
-                        Severity::Error,
-                        Some(region.id.as_str()),
-                        cadmpeg_ir::rule!(
-                            "topology.region-mark-names-shell-twice-one",
-                            "region's mark names shell `{s_id}` twice, or one its `shells` names"
-                        ),
-                    );
-                }
-                if let Some(&idx) = shell_idx.get(s_id) {
-                    let slot = index_from_u32(idx);
-                    listed[slot] = Some(region.id.as_str());
-                    if shells[slot].region.as_str() != region.id.as_str() {
-                        reciprocity_error(&mut parent_out, region.id.as_str(), "shell", s_id);
-                    }
-                }
-            }
-        }
-        for (i, shell) in shells.iter().enumerate() {
-            let slot = if has_dup {
-                shell_idx
-                    .get(shell.id.as_str())
-                    .copied()
-                    .map_or(i, index_from_u32)
-            } else {
-                i
-            };
-            if listed[slot] != Some(shell.region.as_str()) {
-                unlisted_error(
-                    &mut child_out,
-                    shell.id.as_str(),
-                    "region",
-                    shell.region.as_str(),
+        let mut member_small = Vec::with_capacity(8);
+        let mut member_large: FastSet<&str> = FastSet::default();
+        check_reciprocity(
+            (&ir.geometry.regions, &ir.geometry.shells),
+            (
+                |r| r.id.as_str(),
+                |r| r.stated_shells().map(cadmpeg_ir::ids::ShellId::as_str),
+            ),
+            (|s| s.id.as_str(), |s| s.region.as_str()),
+            ("region", "shell"),
+            |region, parent_out| {
+                let marked = matches!(
+                    region.unstated,
+                    Some(RegionUnstated::Exterior { .. } | RegionUnstated::Unclassified { .. })
                 );
-            }
-            let m_len = shell.members.len();
-            if m_len > 1 {
-                let use_large = m_len > 8;
+                if !marked {
+                    return;
+                }
+                let use_large = region.stated_shells().nth(8).is_some();
                 if use_large {
                     large.clear();
                 } else {
                     small.clear();
                 }
-                for member in shell
-                    .members
-                    .iter()
-                    .map(cadmpeg_ir::topology::ShellMember::as_str)
-                {
-                    if dup_check(member, &mut small, &mut large, use_large) {
+                let r_id = region.id.as_str();
+                for s_id in region.stated_shells().map(cadmpeg_ir::ids::ShellId::as_str) {
+                    if dup_check(s_id, &mut small, &mut large, use_large) {
                         record_finding(
-                            &mut child_out,
-                            Check::WireTopology,
+                            parent_out,
+                            Check::ReferentialIntegrity,
                             Severity::Error,
-                            Some(shell.id.as_str()),
+                            Some(r_id),
                             cadmpeg_ir::rule!(
-                                "topology.shell-lists-member-more-once",
-                                "shell lists member `{member}` more than once"
+                                "topology.region-mark-names-shell-twice-one",
+                                "region's mark names shell `{s_id}` twice, or one its `shells` names"
                             ),
                         );
                     }
                 }
-            }
-        }
-        (parent_out, child_out)
+            },
+            |shell, child_out| {
+                let m_len = shell.members.len();
+                if m_len > 1 {
+                    let use_large = m_len > 8;
+                    if use_large {
+                        member_large.clear();
+                    } else {
+                        member_small.clear();
+                    }
+                    for member in shell
+                        .members
+                        .iter()
+                        .map(cadmpeg_ir::topology::ShellMember::as_str)
+                    {
+                        if dup_check(member, &mut member_small, &mut member_large, use_large) {
+                            record_finding(
+                                child_out,
+                                Check::WireTopology,
+                                Severity::Error,
+                                Some(shell.id.as_str()),
+                                cadmpeg_ir::rule!(
+                                    "topology.shell-lists-member-more-once",
+                                    "shell lists member `{member}` more than once"
+                                ),
+                            );
+                        }
+                    }
+                }
+            },
+        )
     };
 
-    let run_faces_loops = || -> (Vec<Finding>, Vec<Finding>) {
-        let mut parent_out = Vec::new();
-        let mut child_out = Vec::new();
-        let loops = &ir.geometry.loops;
-        let mut loop_idx: FastMap<&str, u32> =
-            HashMap::with_capacity_and_hasher(loops.len(), FastBuildHasher::default());
-        let mut has_dup = false;
-        for (i, loop_) in loops.iter().enumerate() {
-            if let Ok(i_u32) = u32::try_from(i) {
-                if loop_idx.insert(loop_.id.as_str(), i_u32).is_some() {
-                    has_dup = true;
-                }
-            }
-        }
-        let mut listed: Vec<Option<&str>> = vec![None; loops.len()];
+    let run_faces_loops = || {
         let mut small = Vec::with_capacity(8);
         let mut large: FastSet<&str> = FastSet::default();
-        for face in &ir.geometry.faces {
-            let stated = face.loops.stated();
-            let use_large = stated.clone().nth(8).is_some();
-            if use_large {
-                large.clear();
-            } else {
-                small.clear();
-            }
-            for loop_ in stated {
-                let l_id = loop_.as_str();
-                if dup_check(l_id, &mut small, &mut large, use_large) {
-                    record_finding(
-                        &mut parent_out,
-                        Check::ReferentialIntegrity,
-                        Severity::Error,
-                        Some(face.id.as_str()),
-                        cadmpeg_ir::rule!(
-                            "topology.face-lists-loop-more-once",
-                            "face lists loop `{l_id}` more than once"
-                        ),
-                    );
+        check_reciprocity(
+            (&ir.geometry.faces, &ir.geometry.loops),
+            (
+                |f| f.id.as_str(),
+                |f| f.loops.stated().map(cadmpeg_ir::ids::LoopId::as_str),
+            ),
+            (|l| l.id.as_str(), |l| l.face.as_str()),
+            ("face", "loop"),
+            |face, parent_out| {
+                let use_large = face.loops.stated().nth(8).is_some();
+                if use_large {
+                    large.clear();
+                } else {
+                    small.clear();
                 }
-                if let Some(&idx) = loop_idx.get(l_id) {
-                    let slot = index_from_u32(idx);
-                    listed[slot] = Some(face.id.as_str());
-                    if loops[slot].face.as_str() != face.id.as_str() {
-                        reciprocity_error(&mut parent_out, face.id.as_str(), "loop", l_id);
+                let f_id = face.id.as_str();
+                for l_id in face.loops.stated().map(cadmpeg_ir::ids::LoopId::as_str) {
+                    if dup_check(l_id, &mut small, &mut large, use_large) {
+                        record_finding(
+                            parent_out,
+                            Check::ReferentialIntegrity,
+                            Severity::Error,
+                            Some(f_id),
+                            cadmpeg_ir::rule!(
+                                "topology.face-lists-loop-more-once",
+                                "face lists loop `{l_id}` more than once"
+                            ),
+                        );
                     }
                 }
-            }
-        }
-        for (i, loop_) in loops.iter().enumerate() {
-            let slot = if has_dup {
-                loop_idx
-                    .get(loop_.id.as_str())
-                    .copied()
-                    .map_or(i, index_from_u32)
-            } else {
-                i
-            };
-            if listed[slot] != Some(loop_.face.as_str()) {
-                unlisted_error(
-                    &mut child_out,
-                    loop_.id.as_str(),
-                    "face",
-                    loop_.face.as_str(),
-                );
-            }
-        }
-        (parent_out, child_out)
+            },
+            |_, _| {},
+        )
     };
 
-    let run_loops_coedges = || -> (Vec<Finding>, Vec<Finding>) {
-        let mut parent_out = Vec::new();
-        let mut child_out = Vec::new();
-        let coedges = &ir.geometry.coedges;
-        let mut coedge_idx: FastMap<&str, u32> =
-            HashMap::with_capacity_and_hasher(coedges.len(), FastBuildHasher::default());
-        let mut has_dup = false;
-        for (i, coedge) in coedges.iter().enumerate() {
-            if let Ok(i_u32) = u32::try_from(i) {
-                if coedge_idx.insert(coedge.id.as_str(), i_u32).is_some() {
-                    has_dup = true;
-                }
-            }
-        }
-        let mut listed: Vec<Option<&str>> = vec![None; coedges.len()];
-        for loop_ in &ir.geometry.loops {
-            for coedge in loop_.coedges() {
-                let c_id = coedge.as_str();
-                if let Some(&idx) = coedge_idx.get(c_id) {
-                    let slot = index_from_u32(idx);
-                    listed[slot] = Some(loop_.id.as_str());
-                    if coedges[slot].owner_loop.as_str() != loop_.id.as_str() {
-                        reciprocity_error(&mut parent_out, loop_.id.as_str(), "coedge", c_id);
-                    }
-                }
-            }
-        }
-        for (i, coedge) in coedges.iter().enumerate() {
-            let slot = if has_dup {
-                coedge_idx
-                    .get(coedge.id.as_str())
-                    .copied()
-                    .map_or(i, index_from_u32)
-            } else {
-                i
-            };
-            if listed[slot] != Some(coedge.owner_loop.as_str()) {
-                unlisted_error(
-                    &mut child_out,
-                    coedge.id.as_str(),
-                    "loop",
-                    coedge.owner_loop.as_str(),
-                );
-            }
-        }
-        (parent_out, child_out)
+    let run_loops_coedges = || {
+        check_reciprocity(
+            (&ir.geometry.loops, &ir.geometry.coedges),
+            (
+                |l| l.id.as_str(),
+                |l| l.coedges().iter().map(cadmpeg_ir::ids::CoedgeId::as_str),
+            ),
+            (|c| c.id.as_str(), |c| c.owner_loop.as_str()),
+            ("loop", "coedge"),
+            |_, _| {},
+            |_, _| {},
+        )
     };
 
     let total = ir

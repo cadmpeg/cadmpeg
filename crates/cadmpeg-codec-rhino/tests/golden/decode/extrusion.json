@@ -709,7 +709,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -1123,11 +1123,6 @@
           "kind": "entity"
         },
         "rhino:object:surface#record-000000-offset-177.lateral-0": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:tessellation#record-000000-offset-177.cache-0": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"

@@ -4132,7 +4132,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [
         {
@@ -6888,7 +6888,7 @@
   "source_fidelity": {
     "annotations": {
       "exactness": {
-        "alibre:brep:entity#104": {
+        "alibre:brep:entity#100": {
           "fields": {
             "carrier.param_range": "derived"
           },
@@ -6900,6 +6900,12 @@
           },
           "kind": "fields"
         },
+        "alibre:brep:entity#109": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "alibre:brep:entity#113": {
           "fields": {
             "geometry.value.normal": "derived",
@@ -6907,9 +6913,27 @@
           },
           "kind": "fields"
         },
+        "alibre:brep:entity#116": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "alibre:brep:entity#120": {
           "fields": {
             "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#123": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#128": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -6936,12 +6960,6 @@
           "fields": {
             "geometry.value.axis": "derived",
             "geometry.value.ref_direction": "derived"
-          },
-          "kind": "fields"
-        },
-        "alibre:brep:entity#141": {
-          "fields": {
-            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -6991,13 +7009,7 @@
           },
           "kind": "fields"
         },
-        "alibre:brep:entity#56": {
-          "fields": {
-            "carrier.param_range": "derived"
-          },
-          "kind": "fields"
-        },
-        "alibre:brep:entity#58": {
+        "alibre:brep:entity#73": {
           "fields": {
             "carrier.param_range": "derived"
           },
@@ -7007,6 +7019,12 @@
           "fields": {
             "geometry.value.normal": "derived",
             "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#87": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -7881,7 +7899,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "5a7e0d4592f51e948c440b63bc79236a90356489060c66224abcd67a40132401",
+    "content_digest": "e8b68731c51be7db802b629d29e5792e10cd5e2fbf8b9d6548d38ec39aabe38c",
     "decode_digest": "3d546126b54b07fd2c03b5f3c9ba1f8a409d1dec335bffabd842ac08cdf42f57",
     "file_digests": {},
     "retained_records": {},

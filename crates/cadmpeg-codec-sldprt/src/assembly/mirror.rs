@@ -27,10 +27,10 @@ use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 
-use crate::framed_string::text_range;
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
 use crate::stored::millimetres;
+use cadmpeg_core::mfc_string::text_range;
 
 pub(super) const KEYWORD_TYPE: &str = "MirrorComponent";
 
@@ -219,7 +219,7 @@ fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
         return None;
     }
     let feature = View::u32_le_at(bytes, link_end)?;
-    let mut instance = crate::framed_string::encode_units(&name)?;
+    let mut instance = cadmpeg_core::mfc_string::encode_units(&name)?;
     let at = instance.len();
     instance.extend_from_slice(&feature.to_le_bytes());
     let window_len = instance.len().checked_add(2)?;

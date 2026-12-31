@@ -1022,7 +1022,7 @@ pub(crate) fn decode_extruded_area_solid(
         outer: outer_ring,
         voids: void_rings,
         cap_tris,
-    } = prepare_profile_mesh_data(profile)?;
+    } = prepare_profile_mesh_data(profile, &graph.off_outline)?;
 
     let position = item
         .ref_arg(1)
@@ -1144,7 +1144,7 @@ fn decode_revolved_area_solid(
         outer: outer_ring,
         voids: void_rings,
         cap_tris,
-    } = prepare_profile_mesh_data(profile)?;
+    } = prepare_profile_mesh_data(profile, &graph.off_outline)?;
 
     let position = item
         .ref_arg(1)
@@ -1692,7 +1692,7 @@ fn decode_fixed_reference_swept_area_solid(
         frames.push((x_ax, y_ax));
     }
 
-    sweep_profile_along_frames(profile, position, &path, &frames)
+    sweep_profile_along_frames(profile, position, &path, &frames, &graph.off_outline)
 }
 
 /// Decodes `IFCSURFACECURVESWEPTAREASOLID` (profile local Y oriented along
@@ -1782,7 +1782,7 @@ fn decode_surface_curve_swept_area_solid(
         frames.push((x_ax, y_ax));
     }
 
-    match sweep_profile_along_frames(profile, position, &path, &frames) {
+    match sweep_profile_along_frames(profile, position, &path, &frames, &graph.off_outline) {
         Ok(m) => SolidOutcome::Mesh(m),
         Err(e) => SolidOutcome::Invalid(e),
     }
@@ -1823,13 +1823,14 @@ fn sweep_profile_along_frames(
     position: Transform,
     path: &[Vec3],
     frames: &[(Vec3, Vec3)],
+    off_outline: &std::cell::Cell<usize>,
 ) -> Result<RawMesh, &'static str> {
     let PreparedProfile {
         all_pts: all_2d,
         outer: outer_ring,
         voids: void_rings,
         cap_tris,
-    } = prepare_profile_mesh_data(profile)?;
+    } = prepare_profile_mesh_data(profile, off_outline)?;
     let n = all_2d.len();
     let is_closed = path.len() >= 3
         && path

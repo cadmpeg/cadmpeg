@@ -411,7 +411,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -717,17 +717,7 @@
           "fields": {},
           "kind": "entity"
         },
-        "rhino:object:curve#record-000002-offset-659": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
         "rhino:object:curve#record-000003-offset-840": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:curve#record-000004-offset-1197": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
