@@ -3,6 +3,7 @@
 
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, View};
 
+use super::reference_aware::target_field_at;
 use crate::layout::current_extrude_face_target_payload as payload;
 use cadmpeg_f3d_native::bytes::{local_reference_len, local_reference_target};
 use cadmpeg_f3d_native::records::feature::extrude::{
@@ -13,10 +14,6 @@ const TO_TARGET: u32 = 2;
 const TWO_SIDED: u32 = 2;
 const FIRST_REFERENCE: usize = payload::FIRST_SIDE_OFFSET_REFERENCE;
 const SECOND_REFERENCE: usize = payload::SECOND_SIDE_OFFSET_REFERENCE - payload::SECOND_SIDE_EXTENT;
-/// The second side extent, from the first one, without the offset reference
-/// between them.
-const SECOND_EXTENT_BESIDE_REFERENCE: usize = payload::SECOND_SIDE_EXTENT
-    - (payload::FIRST_SIDE_TARGET_WORD - payload::FIRST_SIDE_OFFSET_REFERENCE);
 
 fn target_extents(prologue: DesignExtrudePrologue, typed: bool) -> [Option<u64>; 2] {
     let Some(common) = prologue.shifted() else {
@@ -32,9 +29,8 @@ fn target_extents(prologue: DesignExtrudePrologue, typed: bool) -> [Option<u64>;
         first
             .filter(|_| direction == TWO_SIDED && extents[1] == 0)
             .and_then(|first| {
-                first
-                    .checked_add(u64_from_index(SECOND_EXTENT_BESIDE_REFERENCE))?
-                    .checked_add(u64_from_index(local_reference_len(typed)))
+                target_field_at(index_from_u64(first)?, payload::SECOND_SIDE_EXTENT, typed)
+                    .map(u64_from_index)
             })
     };
     [first, second]

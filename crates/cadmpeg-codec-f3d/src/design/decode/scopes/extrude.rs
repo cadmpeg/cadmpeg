@@ -827,9 +827,12 @@ impl PrologueForm {
         let first_side_extent = View::u32_le_at(bytes, first_side_extent_offset)?;
         let first_target_option = (first_side_extent == 2)
             .then(|| {
-                first_side_extent_offset
-                    .checked_add(crate::layout::current_extrude_face_target_payload::TARGET_OPTION)
-                    .and_then(|offset| View::u32_le_at(bytes, offset))
+                reference_aware::target_field_at(
+                    first_side_extent_offset,
+                    crate::layout::current_extrude_face_target_payload::TARGET_OPTION,
+                    typed,
+                )
+                .and_then(|offset| View::u32_le_at(bytes, offset))
             })
             .flatten();
         if !typed
@@ -870,6 +873,7 @@ impl PrologueForm {
                     first_side_extent,
                     in_payload,
                     reference_count_at,
+                    typed,
                 )
             };
             let payload_second_value =
@@ -886,27 +890,26 @@ impl PrologueForm {
                 && matches!(payload_second_value, Some(1 | 2))
             {
                 use crate::layout::current_extrude_face_target_payload as target_payload;
-                let first_offset = first_side_extent_offset
-                    .checked_add(target_payload::FIRST_SIDE_OFFSET_REFERENCE)?;
-                if first_offset.checked_add(11)? > reference_count_at
-                    || marked_record_reference(bytes, first_offset)
-                        .is_none_or(|record_index| !reference_members.contains(&record_index))
-                {
+                let field = |field| {
+                    reference_aware::target_field_at(first_side_extent_offset, field, typed)
+                };
+                let names_member = |at: usize| {
+                    at.checked_add(cadmpeg_f3d_native::bytes::local_reference_len(typed))
+                        .is_some_and(|end| end <= reference_count_at)
+                        && cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, typed)
+                            .is_some_and(|record_index| reference_members.contains(&record_index))
+                };
+                if !names_member(field(target_payload::FIRST_SIDE_OFFSET_REFERENCE)?) {
                     return None;
                 }
                 if payload_second_value == Some(2) {
-                    for offset in [
-                        target_payload::SECOND_SIDE_OFFSET_REFERENCE,
-                        target_payload::SECOND_SIDE_TAPER_REFERENCE,
-                    ] {
-                        let at = first_side_extent_offset.checked_add(offset)?;
-                        if at.checked_add(11)? > reference_count_at
-                            || marked_record_reference(bytes, at).is_none_or(|record_index| {
-                                !reference_members.contains(&record_index)
-                            })
-                        {
-                            return None;
-                        }
+                    let taper = field(target_payload::SECOND_SIDE_TAPER_REFERENCE)?;
+                    let untapered =
+                        typed && taper < reference_count_at && bytes.get(taper) == Some(&0);
+                    if !names_member(field(target_payload::SECOND_SIDE_OFFSET_REFERENCE)?)
+                        || !(untapered || names_member(taper))
+                    {
+                        return None;
                     }
                 }
                 second_side_at(true)?
@@ -919,6 +922,7 @@ impl PrologueForm {
                 first_side_extent,
                 false,
                 reference_count_at,
+                typed,
             )?;
             let separator =
                 bytes.get(first_side_extent_offset.checked_add(extrude_extent_pair::SEPARATOR)?)?;
