@@ -2,13 +2,13 @@
 
 # Bentley MicroStation DGN open items
 
-### DG-5366. V7 graphic element geometry records
+### DG-5366. Remaining V7 graphic element geometry records and linkages
 
-**Question.** What exact payload layouts encode every V7 graphic element type (lines, arcs, ellipses, curves, B-splines, shapes, text, complex chains/shapes, cells, meshes, and solids) and their attribute linkages?
+**Question.** What exact payload layouts encode the remaining undecoded V7 graphic element types (3D surfaces and solids, B-spline surfaces, point strings, curves, cones, dimensions, tag sets, and extended elements) and attribute linkages?
 
-**Known.** V7 graphic elements follow the standard 4-byte `(w0, wtf)` header with element-type codes `2, 3, 4, 6, 7, 11, 12, 14–19, 21–28, 33–37, 87, 88, 94–97, 106, 107`. Coordinate values are stored in integer UORs offset by the TCB global origin and scaled by `sub_per_master * uor_per_sub`.
+**Known.** Standard V7 graphic elements use the 36-byte ISFF display header (`w0`, `wtf`, range box, graphic group, attribute index, properties, symbology). Types `2` (cell header), `3` (line), `4` (line string), `5` (color table), `6` (shape), `7` (text node), `12` (complex chain), `14` (complex shape), `15` (ellipse), `16` (arc), `17` (text), and `27`/`21`/`26`/`28` (B-spline curve header, poles, knots, weights) are documented in [dgn.md](dgn.md) and lowered into CADIR; unsupported types (such as `18`, `19`, `22`, `24`, `33–37`, `87`, `88`, `94–97`, `106`, `107`) emit `dgn/elements.decode-pending`.
 
-**Need.** Author controlled V7 2D and 3D design files containing one primitive per element type with known coordinates, line styles, levels, and text strings; compare the element payloads against the TCB working units and global origin.
+**Need.** Author controlled V7 2D and 3D design files containing each remaining element type (especially Types `18`/`19` surfaces and solids, `24` B-spline surfaces, and attribute linkages) and compare payloads against TCB working units and global origin.
 
 ### DG-5366A. V8 `Dgn~H` and `Dgn~Mf` decompressed header schemas
 

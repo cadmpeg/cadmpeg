@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::eval::approximation;
-use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses};
+use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::geometry::analytic::SphereSurface;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -262,8 +262,12 @@ impl<'a> ModelTables<'a> {
         let mut high = f64::NEG_INFINITY;
         let mut section = Vec::new();
         let mut arcs = Vec::new();
-        let section_angle =
-            |local: Vector3| (local.dot(transverse) / ratio).portable_atan2(local.dot(reference));
+        let section_angle = |local: Vector3| {
+            cadmpeg_ir::numeric::planar::planar_angle(
+                local.dot(reference),
+                local.dot(transverse) / ratio,
+            )
+        };
         // The points past `low` and `high` that an edge or an offset can reach.
         let (mut below, mut above) = (f64::INFINITY, f64::NEG_INFINITY);
         for use_ in self.faces_over(surface_id) {
@@ -511,14 +515,35 @@ impl<'a> ModelTables<'a> {
         let (Some(at_first), Some(at_second)) = (lift(first)?, lift(second)?) else {
             return Ok(None);
         };
-        let along_edge = match EndMisses::new([at_first, at_second], [start, end]).nearer() {
-            Some(sense) => Some(sense),
-            None => {
-                let inside = lift(first + (second - first) * CLOSED_EDGE_PROBE)?;
-                match (inside, self.edge_probes(context, edge)?) {
-                    (Some(inside), Some(probes)) => sense_from_inside(inside, probes),
-                    _ => None,
-                }
+        let misses = EndMisses::new([at_first, at_second], [start, end]);
+        let vertex_tolerance = |vertex: &cadmpeg_ir::ids::VertexId| {
+            self.vertices
+                .get(vertex.as_str())
+                .and_then(|vertex| vertex.tolerance)
+                .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get)
+        };
+        let allowance = edge
+            .tolerance
+            .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get)
+            .max(
+                edge.start()
+                    .map_or(0.0, vertex_tolerance)
+                    .max(edge.end().map_or(0.0, vertex_tolerance)),
+            )
+            .max(self.ir.tolerances.linear.get());
+        let probe_inside = || -> Result<Option<Sense>, ResourceLimit> {
+            let inside = lift(first + (second - first) * CLOSED_EDGE_PROBE)?;
+            Ok(match (inside, self.edge_probes(context, edge)?) {
+                (Some(inside), Some(probes)) => sense_from_inside(inside, probes),
+                _ => None,
+            })
+        };
+        let along_edge = if misses.within(allowance) == Some(EndOrder::Either) {
+            probe_inside()?.or_else(|| misses.nearer())
+        } else {
+            match misses.nearer() {
+                Some(sense) => Some(sense),
+                None => probe_inside()?,
             }
         };
         Ok(match along_edge {

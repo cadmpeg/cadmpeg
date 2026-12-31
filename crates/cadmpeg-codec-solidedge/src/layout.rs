@@ -523,8 +523,16 @@ pub(crate) mod fix_2d {
     pub(crate) const LEN: usize = 30;
     /// Offset of `entity` (`u32`, little-endian). Spec §5.5.
     pub(crate) const ENTITY: usize = 8;
-    /// Offset of `tail` (`bytes[18]`). Spec §5.5.
-    pub(crate) const TAIL: usize = 12;
+    /// Offset of `point` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const POINT: usize = 12;
+    /// Offset of `zero` (`bytes[6]`). Spec §5.5.
+    pub(crate) const ZERO: usize = 16;
+    /// Stated value of `zero` (`bytes[6]`). Spec §5.5.
+    pub(crate) const ZERO_VALUE: [u8; 6] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `point_repeat` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const POINT_REPEAT: usize = 22;
+    /// Offset of `selector` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SELECTOR: usize = 26;
 }
 
 /// Byte offsets for the `symmetric_2d` record.

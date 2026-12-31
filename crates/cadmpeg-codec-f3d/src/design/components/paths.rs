@@ -8,7 +8,7 @@ use cadmpeg_ir::products::Occurrence;
 
 use crate::design::decode::components::StreamComponents;
 use cadmpeg_f3d_native::records::component_path::{
-    DesignComponentPath, DesignComponentPathElementKind as Kind,
+    DesignComponentPath, DesignComponentPathClosingChain, DesignComponentPathElementKind as Kind,
 };
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -18,15 +18,21 @@ pub(crate) fn occurrence_chain(
     path: &DesignComponentPath,
     components: &StreamComponents,
 ) -> Option<Vec<u64>> {
-    let closing = crate::xref::component_path_closing_chain(&path.frame_bytes)?;
-    let mut chain = closing.local_records()?;
-    if chain.is_empty() {
-        chain = closing
-            .numbers
+    occurrence_chain_from_closing(path.closing_chain.as_ref()?, components)
+}
+
+fn occurrence_chain_from_closing(
+    closing: &DesignComponentPathClosingChain,
+    components: &StreamComponents,
+) -> Option<Vec<u64>> {
+    let mut chain = match closing {
+        DesignComponentPathClosingChain::Records { records } => records.clone(),
+        DesignComponentPathClosingChain::Numbers { numbers } => numbers
             .iter()
             .map(|number| components.occurrence_numbers.get(number).copied())
-            .collect::<Option<_>>()?;
-    }
+            .collect::<Option<_>>()?,
+        DesignComponentPathClosingChain::Unresolved => return None,
+    };
     let outermost = chain
         .iter()
         .position(|record| !components.root_instances.contains(record))?;
@@ -111,10 +117,10 @@ pub(crate) fn chain_findings<'a>(
             continue;
         };
         let key = (stream, path.carrier_record_index);
-        let closing = crate::xref::component_path_closing_chain(&path.frame_bytes);
+        let closing = path.closing_chain.as_ref();
         let sits = components
             .get(stream)
-            .and_then(|components| chain_sits(path, stream, components, &carriers));
+            .and_then(|components| chain_sits(path, closing?, stream, components, &carriers));
         match sits {
             Some(ChainSits {
                 containers: true,
@@ -125,7 +131,10 @@ pub(crate) fn chain_findings<'a>(
                 findings.kept.insert(key);
             }
             Some(ChainSits { containers, .. }) => {
-                let numbered = closing.is_some_and(|closing| !closing.numbers.is_empty());
+                let numbered = matches!(
+                    closing,
+                    Some(DesignComponentPathClosingChain::Numbers { .. })
+                );
                 let supersession = if numbered && containers {
                     Supersession::OccurrenceMoved
                 } else {
@@ -133,7 +142,7 @@ pub(crate) fn chain_findings<'a>(
                 };
                 findings.superseded.insert(key, supersession);
             }
-            None if closing.is_some_and(|closing| !closing.is_empty()) => {
+            None if closing.is_some() => {
                 findings.unresolved_chains.insert(key);
             }
             None => {}
@@ -164,11 +173,12 @@ struct ChainSits {
 /// records is no occurrence carrier or the last one is not the target.
 fn chain_sits(
     path: &DesignComponentPath,
+    closing: &DesignComponentPathClosingChain,
     stream: &str,
     components: &StreamComponents,
     carriers: &BTreeMap<(&str, u64), &DesignComponentOccurrence>,
 ) -> Option<ChainSits> {
-    let chain = occurrence_chain(path, components)?;
+    let chain = occurrence_chain_from_closing(closing, components)?;
     let (last, containing) = chain.split_last()?;
     let root = components
         .roots

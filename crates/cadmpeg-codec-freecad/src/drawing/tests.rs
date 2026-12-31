@@ -1339,3 +1339,36 @@ fn an_unreadable_file_included_template_svg_charges_sheet_not_transferred() {
         ""
     ));
 }
+
+#[test]
+fn custom_enum_measure_type_retains_parameter_xml() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="TechDraw::DrawPage" name="Page" id="1"/>
+ <Object type="TechDraw::DrawViewDimension" name="Dim" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Page"><Properties Count="1">
+  <Property name="Views" type="App::PropertyLinkList"><LinkList count="1"><Link value="Dim"/></LinkList></Property>
+ </Properties></Object>
+ <Object name="Dim"><Properties Count="1">
+  <Property name="MeasureType" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="True"/></CustomEnumList></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = decode_document(document).expect("custom enum drawing parameter");
+    let drawings = result
+        .ir()
+        .native
+        .namespace_any("fcstd")
+        .expect("native")
+        .arena_as::<crate::native::DrawingRecord>("drawings")
+        .expect("drawings");
+    let dim = drawings
+        .iter()
+        .find(|drawing| drawing.object.ends_with("#Dim"))
+        .expect("dim");
+    assert_eq!(
+        dim.parameters.get("MeasureType").map(String::as_str),
+        Some(r#"<Integer value="0" CustomEnum="true"/>"#)
+    );
+}

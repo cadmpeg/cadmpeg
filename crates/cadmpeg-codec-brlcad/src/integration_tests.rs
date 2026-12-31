@@ -366,7 +366,8 @@ fn decodes_v4_ident_metadata_granule_counts_and_truncation() {
         Some("3")
     );
 
-    assert_eq!(ir.model.product_definitions.len(), 1);
+    // Root document definition plus the empty `ID_COMB` granule in `sample_v4_database`.
+    assert_eq!(ir.model.product_definitions.len(), 2);
     assert_eq!(
         ir.model.product_definitions[0]
             .units
@@ -412,15 +413,9 @@ fn handles_v5_truncation_bad_magic_compression_cycles_and_missing_refs() {
         .iter()
         .any(|n| BrlcadLossCode::ContainerMalformed.matches(n)));
 
-    // Unsupported compression on body (code 1 = gzip).
+    // Unsupported compression on body (code 2 = bzip2).
     let mut compressed = v5_header_object();
-    compressed.extend_from_slice(&v5_compressed_record(
-        1,
-        30,
-        "gzip.bot",
-        &[0x1f, 0x8b, 0x08, 0x00],
-        1,
-    ));
+    compressed.extend_from_slice(&v5_compressed_record(1, 30, "bzip2.bot", b"BZh9", 2));
     let res_comp = decode_bytes(&compressed);
     assert_valid_neutral(res_comp.ir());
     assert!(res_comp

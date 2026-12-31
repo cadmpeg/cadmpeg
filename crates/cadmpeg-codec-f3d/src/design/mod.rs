@@ -31,6 +31,7 @@ pub(crate) mod profiles;
 pub(crate) mod registrations;
 mod relation_kinds;
 pub(crate) mod revolutions;
+pub(crate) mod scope_histories;
 pub(crate) mod scope_members;
 pub(crate) mod sketch_curves;
 pub(crate) mod sketch_names;
@@ -47,7 +48,22 @@ mod text;
 pub(crate) mod treatment_sets;
 pub(crate) mod trimmed_regions;
 
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+
+pub(crate) fn index_by_stream_record<'a, T>(
+    items: &'a [T],
+    key: impl Fn(&'a T) -> (&'a str, u32),
+) -> FastMap<(&'a str, u32), &'a T> {
+    let mut index = FastMap::default();
+    for item in items {
+        let (id, record_index) = key(item);
+        if let Some(stream) = cadmpeg_f3d_native::ids::native_stream(id) {
+            index.insert((stream, record_index), item);
+        }
+    }
+    index
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DesignFeatureFamily {

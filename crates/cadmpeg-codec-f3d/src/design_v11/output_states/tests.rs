@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_ir::design::ids::ConfigurationId;
 
@@ -14,20 +15,20 @@ use cadmpeg_f3d_native::records::identity::Located;
 fn slots(feature: &str, count: usize) -> LossNote {
     F3dLossCode::FeatureOutputBodyUnbound.note(format!(
         "{feature} has {count} affected body slot(s) without a unique active body in its BREP namespace."
-    ))
+    )).about(feature).with_tally(count)
 }
 
 /// [`slots`] once the state after the feature gives some of its slots.
 fn unstated(feature: &str, count: usize) -> LossNote {
     F3dLossCode::FeatureOutputBodyUnbound.note(format!(
         "{feature} has {count} affected body slot(s) without a unique active body in its BREP namespace and without a body in the stored state after the feature."
-    ))
+    )).about(feature).with_tally(count)
 }
 
 fn binding(feature: &str) -> LossNote {
     F3dLossCode::FeatureOutputBodyUnbound.note(format!(
         "{feature} has a Base Feature body binding without a unique active body in its BREP namespace."
-    ))
+    )).about(feature)
 }
 
 /// `losses` once the states of `ir` withdraw what they give of `unbound`, the
@@ -144,14 +145,9 @@ fn only_the_loss_of_the_feature_is_withdrawn() {
         slots(&format!("{feature}2"), 1),
         same_text,
     ];
-    let losses = [
-        &others[..],
-        &[
-            slots(feature.as_str(), 1),
-            slots(&format!("xref part: {feature}"), 1),
-        ],
-    ]
-    .concat();
+    let mut of_member = slots(feature.as_str(), 1);
+    of_member.message.insert_str(0, "xref part: ");
+    let losses = [&others[..], &[slots(feature.as_str(), 1), of_member]].concat();
     assert_eq!(
         noted(&held, Unbound::Slots(bodies(&["a"])), &[], &losses),
         others
@@ -181,8 +177,14 @@ fn read(
         .iter()
         .map(|(suffix, key)| ((stream.clone(), *suffix), Some(body(key))))
         .collect();
-    let mut found =
-        unbound(&records, &scope, &Tails::new(), &pairs, &HashMap::new()).remove(&id("base"))?;
+    let mut found = unbound(
+        &records,
+        &scope,
+        &Tails::new(),
+        &pairs,
+        &ScopeHistories::default(),
+    )
+    .remove(&id("base"))?;
     let Reported { id: of, unbound } = found.pop()?;
     assert!(found.is_empty() && of == id("base"));
     Some(unbound)
@@ -255,9 +257,11 @@ fn a_body_that_a_derived_base_revises_is_not_one_that_it_inserts() {
         body_slots: slots,
         ..Default::default()
     };
-    let bound = |history: &str| HashMap::from([(derived.id.clone(), history.to_owned())]);
+    let bound = |history: &str| {
+        crate::test_support::history::settled_histories([(derived.id.clone(), history.to_owned())])
+    };
     for (histories, expected) in [
-        (HashMap::new(), &["4"][..]),
+        (ScopeHistories::default(), &["4"][..]),
         (bound("f3d:BREP.part.smbh:asm-history#1"), &["4"][..]),
         (bound("f3d:BREP.other.smbh:asm-history#2"), &[][..]),
     ] {
@@ -320,7 +324,7 @@ fn left_of_tapped(
         &scope,
         &tails,
         &PairBodies::new(),
-        &HashMap::new(),
+        &ScopeHistories::default(),
     );
     StatedOutputs::read(&ctx, &ir, &scope, &unbound, &BTreeSet::new()).note(&mut losses);
     losses

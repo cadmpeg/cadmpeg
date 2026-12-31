@@ -59,7 +59,7 @@ mod geometric_relationship;
 
 pub(in crate::design_v11) use geometric_relationship::GeometricInputs;
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 const UNRESOLVED_MEMBER_OPTION: &str = "f3d:unresolved_member.";
 
 #[derive(Clone, Copy, Default)]
@@ -322,13 +322,14 @@ impl<'a> Places<'a> {
         if let Some(stated) = stated {
             if stated == owner {
                 placements.push(Transform::identity());
-            }
-            for occurrence in self
-                .occurrences
-                .iter()
-                .filter(|occurrence| &occurrence.prototype == stated)
-            {
-                placements.push(self.reached(&occurrence.id, owner)?.placement?);
+            } else {
+                for occurrence in self
+                    .occurrences
+                    .iter()
+                    .filter(|occurrence| &occurrence.prototype == stated)
+                {
+                    placements.push(self.reached(&occurrence.id, owner)?.placement?);
+                }
             }
         }
         (!placements.is_empty()).then_some(placements)

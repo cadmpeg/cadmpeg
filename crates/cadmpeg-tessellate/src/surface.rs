@@ -219,6 +219,14 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             _ => {}
         }
         if solved.is_none() {
+            if let Some((base, _)) = cadmpeg_ir::eval::swept::offset_base(index, id) {
+                if matches!(
+                    base.geometry.solved().map(basis),
+                    Some(SolvedSurfaceGeometry::Nurbs(nurbs)) if nurbs.normal_reversed()
+                ) {
+                    carrier.normal_sign = -1.0;
+                }
+            }
             match index
                 .procedural_surface_for_surface(id.as_str(), StandardIndex)
                 .map(cadmpeg_ir::geometry::ProceduralSurface::definition)

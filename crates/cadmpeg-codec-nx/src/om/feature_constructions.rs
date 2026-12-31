@@ -214,13 +214,15 @@ pub(super) fn resolve_unique_expression<'a, T>(
     ref_index: u32,
     ext_links: &ExtLinkTable,
     exp_tables: &[ExpressionObjectTable<'a>],
-    mut decode: impl FnMut(&ExpressionObjectTable<'a>, usize) -> Option<T>,
+    decode: impl FnMut(&ExpressionObjectTable<'a>, usize) -> Option<T>,
 ) -> Option<T> {
     let link = ext_links.get(ref_index)?;
-    super::unique_candidate(exp_tables.iter().filter_map(|table| {
-        let idx = table.index_by_oid(link.object_id)?;
-        decode(table, idx)
-    }))
+    super::model_objects::resolve_unique_oid(
+        exp_tables,
+        link.object_id,
+        ExpressionObjectTable::index_by_oid,
+        decode,
+    )
 }
 
 fn resolve_expression_name<'a>(
@@ -1106,12 +1108,7 @@ fn parse_inline_mirror_plane(
         half_dist * n.y,
         half_dist * n.z,
     ))?;
-    let reference = if n.x.abs() < 0.9 {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else {
-        Vector3::new(0.0, 1.0, 0.0)
-    };
-    let x_axis = normal.perpendicular_direction(reference)?;
+    let x_axis = cadmpeg_ir::scalar::reference::ReferenceRule::NX_DATUM.direction(normal);
     let plane = PlaneValue {
         origin,
         normal,

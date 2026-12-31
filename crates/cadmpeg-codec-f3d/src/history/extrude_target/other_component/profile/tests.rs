@@ -40,7 +40,7 @@ fn run_from(
     let mut operands = operands.to_vec();
     let extrude = source_scope(EXTRUDE_RECORD, 2);
     let source = source_scope(SOURCE_RECORD, 3);
-    let scope_histories = HashMap::from([
+    let scope_histories = crate::test_support::history::settled_histories([
         (extrude.id.clone(), history_id("b")),
         (source.id.clone(), history_id("a")),
     ]);
@@ -70,20 +70,13 @@ fn run_from(
         travel(DesignExtrudeOperation::NewBody, TravelSides::One(end)),
     );
     let code = F3dLossCode::FeatureExtrudeProfileGroupNative;
-    let note = |message: String| code.note(message);
     let member = operands[0].id.clone();
-    let others = [
-        note(format!(
-            "Extrude profile group {GROUP}1 stays native: a reason."
-        )),
-        note(format!("Face operand {member}1 selects a face.")),
-    ];
-    let mut losses = vec![
-        note(format!(
-            "Extrude profile group {GROUP} stays native: a reason."
-        )),
-        note(format!("Face operand {member} selects a face.")),
-    ];
+    let note = |subject: &str| {
+        code.note(format!("{GROUP} and {member} are not read."))
+            .about(subject)
+    };
+    let others = [note(&format!("{GROUP}1")), note(&format!("{member}1"))];
+    let mut losses = vec![note(GROUP), note(&member)];
     losses.extend(others.clone());
     let faces = bind(
         std::slice::from_mut(&mut extrusion),

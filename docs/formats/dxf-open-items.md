@@ -2,21 +2,21 @@
 
 # AutoCAD DXF open items
 
-### DX-5388. Remaining DXF entity types (`HATCH`, `DIMENSION`, `LEADER`, `VIEWPORT`)
+### DX-5388. Remaining DXF entity types and edge cases (`TOLERANCE`, `MULTILEADER`, `VIEWPORT`, `MTEXT`)
 
-**Question.** Which version-dependent group codes govern `HATCH`, `DIMENSION`, `LEADER`, `MULTILEADER`, `VIEWPORT`, and embedded `MTEXT` column/table formatting across `AC1009` through `AC1032`?
+**Question.** Which version-dependent group codes govern tolerance-content `MULTILEADER` objects, per-viewport frozen-layer overrides, and embedded `MTEXT` column/table formatting across `AC1009` through `AC1032`?
 
-**Known.** Core 2D/3D entities (`LINE`, `POINT`, `CIRCLE`, `ARC`, `ELLIPSE`, `LWPOLYLINE`, `POLYLINE`/`VERTEX`/`SEQEND`, `SPLINE`, `3DFACE`, `SOLID`, `TRACE`, `TEXT`, `MTEXT`), `LAYER`/`LTYPE` tables, ACI/true-color resolution, `$INSUNITS` scaling, Arbitrary Axis Algorithm OCS-to-WCS transforms, and `BLOCKS`/`INSERT` hierarchies (including grid arrays and cycle protection) are implemented.
+**Known.** Core 2D/3D entities (`LINE`, `POINT`, `RAY`, `XLINE`, `CIRCLE`, `ARC`, `ELLIPSE`, `LWPOLYLINE`, `POLYLINE`/`VERTEX`/`SEQEND`, `SPLINE`, `HATCH` boundary loops, `DIMENSION` semantic/presentation/`*D` block lowering with `TABLES`/`DIMSTYLE` and `ACAD`/`DSTYLE` XDATA overrides, `TOLERANCE` single-row and composite `{\Fgdt;...}` + `%%v` frames, `LEADER`, `MULTILEADER` `CONTEXT_DATA{`/`LEADER{`/`LEADER_LINE{` strokes plus `MTEXT` and block-handle content, `VIEWPORT` model-view `SavedView` cameras with paper-space overall `id == 1` skipped cleanly, `3DFACE`, `SOLID`, `TRACE`, `TEXT`, `MTEXT` with stacked tolerances/fractions and `\U+XXXX` escapes), `LAYER`/`LTYPE`/`DIMSTYLE`/`BLOCK_RECORD` tables, ACI/true-color resolution, `$INSUNITS` scaling, Arbitrary Axis Algorithm OCS-to-WCS transforms, and `BLOCKS`/`INSERT` hierarchies (including grid arrays and cycle protection) are implemented.
 
-**Need.** Author minimal `AC1009`, `AC1015`, and `AC1032` DXF drawings containing associative `HATCH` boundaries, linear/radial/angular `DIMENSION` entities, `LEADER` records, and paper-space `VIEWPORT` objects, then lower them into neutral geometry and PMI annotations.
+**Need.** Author minimal `AC1009`, `AC1015`, and `AC1032` DXF drawings exercising tolerance-content `MULTILEADER` objects, `MTEXT` multi-column/table layouts, rare GDT symbols, and per-viewport layer freeze visibility semantics.
 
-### DX-5388A. Embedded ACIS/ASM payload binding and `cadmpeg-asm` lowering
+### DX-5388A. Embedded ACIS/ASM payload binding edge cases (`AC1027`/`AC1032`)
 
-**Question.** How do `3DSOLID`, `BODY`, `REGION`, and `SURFACE` entities in `AC1027` and `AC1032` bind by handle (`350` or `AcDbDs::ID` code `320`) to their corresponding `ACDSDATA` `ACDSRECORD` `ASM_Data` streams, and which ACIS/ASM header variants require format-specific handling in `cadmpeg-asm`?
+**Question.** Which real-world `AC1027`/`AC1032` multi-solid DXF variants use non-standard `ACDSDATA` schema names, `350` history chains, or version-specific ACIS/ASM headers not yet exercised by `cadmpeg-asm`?
 
-**Known.** Inline SAT payloads in `AC1015` through `AC1024` use `0x9F - b` character mapping with `"^ "` for `'A'` under group codes `1` and `3`. `ACDSDATA` `ASM_Data` records concatenate group code `310` chunks into `ACIS BinaryFile` or `ASM BinaryFile` byte streams.
+**Known.** Inline obfuscated SAT (`AC1015`–`AC1024`) and `ACDSDATA` binary SAB (`AC1027`–`AC1032`, both ASCII hex and binary raw `310` chunks) are lowered through `cadmpeg-asm` with deterministic handle binding (`5` == `320`, then `350` match, with unambiguous single-payload fallback when handles do not conflict) and unit scaling avoiding double-scaling against `$INSUNITS`. Failures and partial remainders emit `dxf/acis.decode-failed` and `dxf/acis.decode-partial`.
 
-**Need.** Save minimal multi-solid `AC1015`, `AC1024`, `AC1027`, and `AC1032` DXF drawings containing two distinct solids, then verify handle-to-record binding and decoded solid bounds through `cadmpeg-asm`.
+**Need.** Verify multi-solid `AC1015`, `AC1024`, `AC1027`, and `AC1032` DXF drawings saved with solid history, non-`AcDb3DSolid_ASM_Data` schemas, or surface/wire-body ACIS payloads against `cadmpeg-asm`.
 
 ### DX-5388B. Multi-byte legacy codepage decoding (`AC1006` through `AC1018`)
 

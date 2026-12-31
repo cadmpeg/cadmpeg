@@ -377,6 +377,59 @@ and `Q` the flags of its space-map item. The class is declaration `f` when
 The legacy class names `PartObject` and `JMPartOwner` identify feature
 storage. `Feature Navigator View` identifies the legacy navigator view.
 
+### 3.4 Dynamic attribute clusters
+
+`PSMclustertable` (§3.1) can assign additional cluster streams alongside
+`PSMcluster0`. Each uses the same cluster header, object frame, and
+`PSMspacemap/0x%08x` framing:
+
+- `Dynamic Attributes Metadata` stores schema objects:
+  - `TypeLibLocater`: after the 8-byte object frame, a `u32` UTF-16LE
+    code-unit count `n` followed by `2n` bytes ending with one NUL code unit.
+  - `AttrSetTable`: a `u16` entry count `c` followed by `c` 20-byte entries,
+    each holding a 16-byte set GUID and a `u32` `AttrSetDef` object identifier.
+  - `AttrSetDef`: a `u32` set index, `u16` `0`, `u32` version `2`, a `u32`
+    field count `F`, and `F` 5-byte descriptors whose first byte is the field
+    tag (`0x03` and `0x13` are 4-byte scalars, `0x10` is NUL-terminated ASCII,
+    `0x12` is NUL-terminated UTF-16LE).
+- `Unclustered Dynamic Attributes`, `JAsmRefAttr`, and
+  `JAsmPhysicalPropertiesAttr` store value objects whose 18-byte prefix is the
+  8-byte frame, a `u32` owner object identifier, a `u16` set index, and a
+  `u32` payload byte length `L`:
+  - `AttrSetValues` payloads begin with `F` little-endian `u16` field
+    offsets into the `L`-byte payload (where `0` marks an absent field), in
+    non-decreasing order within `[2F, L]`.
+  - `CLSID_FreeFormAttrSet` uses set index `0xFFFF`. Its payload begins with
+    a `u16` entry count and the low 16 bits of `L`, followed by entries of
+    `(u16 type, u16 length, length - 4 bytes)` ending at offset `L`.
+
+Five canonical set GUIDs occur across part, sheet-metal, and assembly files:
+
+| GUID | Fields | Meaning |
+| --- | ---: | --- |
+| `42d31160-e2a9-11ce-951b-080036892c02` | 4 | ASCII object name (field 0) and metadata |
+| `79d23e30-2bc4-4fac-b8f1-86f194e53422` | 4 | UTF-16LE object name (field 0) and metadata |
+| `0452b1ef-80c5-4b77-a419-3bbb7a47716e` | 7 | Assembly reference label (`JAsmRefAttr`, field 4 UTF-16LE) |
+| `1df20990-c109-11ce-addf-08003601ec0e` | 14 | Assembly physical properties (`JAsmPhysicalPropertiesAttr`) |
+| `c7ccb2b0-9696-11ce-9946-0800368f1702` | 13 | Part mass properties (`CLSID_JMPhyProps`) |
+
+In the 13-field part mass-properties set (`c7ccb2b0-...`), fields 0..12 store
+volume (m³), center of volume (m), surface area (m²), origin inertia tensor
+(3×3 `f64`), principal moments about center of mass (3 `f64`), principal axes
+(3×3 `f64`), accuracy, radii of gyration (3 `f64`), computed flag (`u32`, `1`
+when valid), density (kg/m³), mass (kg), center of mass (m), and accuracy.
+When `computed == 1` and `volume * density` agrees with `mass` (and any
+existing variable-table density) within `1e-6`, the decoder fills missing
+`mass` and `center_of_mass` on the sole design body's `MassProperties`.
+Missing feature, sketch (including sole-member `CLSID_JProfileSet`), and
+occurrence names are filled from the corresponding name sets without
+overwriting existing names; where a sketch is owned by a sketch feature, the
+name goes on the owning feature instead of the sketch. An assembly
+physical-properties stream is
+accounted for only when all value fields are zero and fields 6..8 equal the
+identity frame. Any cluster whose schema or objects fail strict validation
+remains unaccounted for in `container.streams-undecoded`.
+
 ## 4. Feature order
 
 ### 4.1 Feature navigator object
@@ -1310,7 +1363,39 @@ A `CLSID_JFix2d` object has 30 bytes:
 | Offset | Field |
 | ---: | --- |
 | 8 | `u32` identifier of the fixed curve |
-| 12 | 18-byte whole-entity selector |
+| 12 | `u32` point number |
+| 16 | six zero bytes |
+| 22 | `u32` point number, repeated |
+| 26 | `u32` selector of the fixed part |
+
+A relation that fixes the whole curve stores `0xFFFFFFFF` in both point number
+fields and the selector `0x00004000`. A relation that fixes one point of the
+curve stores the number of the point in both fields. Its selector is the
+keypoint selector of the same point:
+
+| Curve | Point number | Selector | Point |
+| --- | ---: | ---: | --- |
+| line | `0` | `0x1` | start |
+| line | `1` | `0x2` | end |
+| line | `2` | `0x20` | midpoint |
+| circle or hole position | `0` | `0x4` | centre |
+| arc | `0` | `0x4` | centre |
+| arc | `1` | `0x1` | stored start |
+| arc | `2` | `0x2` | stored end |
+
+The stored start and end of a clockwise arc map to the canonical points as for
+the other keypoint selectors. The point number of a hole position is an
+assumption from the point indices of the dimension operands below. The decoder
+also assumes these point numbers:
+
+- `0` with `0x4` for a `CLSID_JPoint2d` member
+- the numbers of a circular arc for an elliptical arc
+- `0` with `0x1` for the start and `1` with `0x2` for the end of a spline
+
+Each assumed point number charges `sketch.fixed-point-assumed` (DR-4523). The
+decoder states the fixed point as a fixed keypoint of the curve. The relation
+stays unread when the two point numbers differ, when the selector does not agree
+with the point number, or when the curve is of another type.
 
 A `CLSID_JSymmetric2d` object has 26 bytes and states reflection symmetry of
 two operands about an axis line:
@@ -1474,11 +1559,11 @@ A member whose layout and operands parse but whose stored value or geometry
 disagrees with the saved sketch state is reported by class and reason in
 `sketch.relation-disagrees`.
 
-A fixed-curve selector is `u32` `0xFFFFFFFF` followed by the bytes
-`00 00 00 00 00 00 FF FF FF FF 00 40 00 00`. With the same suffix, selector
-`0` fixes the start of a line and selector `1` fixes its end. Other point-fix
-selectors stay unread. Each generated keypoint has the construction role of
-its curve.
+A `CLSID_JFix2d` object on a line can hold point number `0` or `1` at offset
+12 with the whole-curve values at offsets 22 and 26. The decoder assumes that
+such an object fixes the start (`0`) or the end (`1`) of the line, with
+`sketch.fixed-point-assumed` (DR-4523). Each
+generated keypoint has the construction role of its curve.
 
 A dimension has a design parameter when it has a name, is driven, has a
 readable formula or external formula link, or is an input of a stated formula.
@@ -1603,11 +1688,37 @@ the feature unresolved with `feature.extent-unread`. The decoder requires
 exactly one end operand. For two planes, it compares intersection heights along
 the profile normal over the sketch curves that read. A spline counts with its
 poles, because it lies in their convex hull. The lower plane starts the span. Planes that touch at the edge of the profile keep this order.
+This comparison is complete for a closed profile only: the difference of the
+two heights is linear, so its values in the region lie between its values on
+the boundary.
 The side does not order two planes: with side `2` the end plane can be the
 lower one, and the side can be empty. When the planes cross inside the
 profile or among the poles of a spline, or no curve establishes the order, the
 decoder assumes that the span runs from the stored start plane to the stored
 end plane and charges `feature.limit-order-assumed`.
+
+The region of an open profile reaches past the sketch curves. It is the stated
+side of the chain and of the extensions of its two ends, and the body limits
+it. The file states no bound of the body before the feature. Parallel planes
+keep one order in the whole region. Planes that are not parallel cross on one
+line of the profile plane, and their order is opposite in the half-plane past
+that line. The order of the curves is certain for the region when all these
+conditions are true for each open chain:
+
+- The two ends of the chain are lines. A line extends along itself. The
+  extension of an arc, an elliptical arc or a spline is not settled (DR-4247).
+- Neither extension meets the chain or the other extension.
+- Neither extension enters the half-plane.
+- The half-plane is not on the side of the chain that the feature uses. A side
+  that does not read, or that charges
+  `feature.open-profile-side-assumed`, counts as both sides.
+
+Each chain uses the line in its own profile plane. Planes whose height
+difference does not change in that plane do not cross in it.
+
+When a condition is false, the decoder keeps the order of the curves as an
+assumption and charges `feature.limit-order-assumed`.
+
 A plane perpendicular to the profile plane, or limits that coincide over the
 profile, leave the feature unresolved with `feature.extent-unread`.
 

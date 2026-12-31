@@ -2,6 +2,7 @@
 //! The body slots that the body browser nodes of whole-body reference tails
 //! name (§3.1).
 
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::FeatureId;
@@ -39,7 +40,7 @@ pub(super) struct TailBodies<'a> {
 impl<'a> TailBodies<'a> {
     pub(super) fn new(
         records: &'a Records,
-        scope_histories: &HashMap<String, String>,
+        scope_histories: &ScopeHistories,
         prefix: &str,
         tails: &[TailBodyNodes],
         head_consumed: &BTreeMap<(String, u64), BodyId>,
@@ -252,9 +253,9 @@ fn operand_tail_nodes(
 
 fn disambiguated_history_state_pair<'a>(
     body_slots: &'a BodySlotIndex,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
     scope: &DesignParameterScope,
-    creator_bound: Option<&String>,
+    creator_bound: Option<&str>,
     pair: Option<&DesignBodyBinding>,
     state: i64,
     previous: i64,
@@ -264,7 +265,7 @@ fn disambiguated_history_state_pair<'a>(
     {
         return Some((&body_slots.histories[index], state, previous));
     }
-    let consumer_bound = scope_histories.get(&scope.id);
+    let consumer_bound = scope_histories.of(&scope.id);
     let pair_blob = pair.and_then(|binding| {
         (binding.body.is_some() || binding.history_only).then(|| binding.blob_name())
     });
@@ -294,7 +295,7 @@ fn disambiguated_history_state_pair<'a>(
 fn node_slot(
     records: &Records,
     (body_rows, body_slots): (&BodyRows<'_>, &BodySlotIndex),
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
     prefix: &str,
     head_consumed: &BTreeMap<(String, u64), BodyId>,
     (scope, stream): (&DesignParameterScope, &str),
@@ -308,7 +309,7 @@ fn node_slot(
         return None;
     };
     let creator_state = creator.history_state_id()?;
-    let bound = scope_histories.get(&creator.id);
+    let bound = scope_histories.of(&creator.id);
     let suffix = u64::from(node.body_entity_suffix);
     if body_rows.is_ambiguous(stream, suffix) {
         return None;
@@ -324,7 +325,7 @@ fn node_slot(
         .history_state_id()
         .filter(|_| !new_component)
         .and_then(|state| {
-            let previous = body_slots.previous_state(scope, scope_histories.get(&scope.id))?;
+            let previous = body_slots.previous_state(scope, scope_histories.of(&scope.id))?;
             let (history, _, prev_idx) = disambiguated_history_state_pair(
                 body_slots,
                 scope_histories,
@@ -355,10 +356,7 @@ fn node_slot(
             }
         }
         let has_pair_body = |pair: &DesignBodyBinding| {
-            pair.body.is_some()
-                || (pair.history_only
-                    && head_consumed
-                        .contains_key(&(pair.blob_name().to_owned(), pair.asm_body_key)))
+            super::body_identity::pair_body(head_consumed, pair).is_some()
         };
         let mut histories = body_slots.of_document(&scope.id).filter(|(_, history)| {
             if let Some(bound) = bound {
@@ -382,8 +380,8 @@ fn node_slot(
     let source = historical_brep_source(&history.id);
     let pair_body = pair.and_then(|pair| {
         pair.body.as_ref().or_else(|| {
-            (pair.history_only && is_history_of_blob(&history.id, pair.blob_name()))
-                .then(|| head_consumed.get(&(pair.blob_name().to_owned(), pair.asm_body_key)))
+            is_history_of_blob(&history.id, pair.blob_name())
+                .then(|| super::body_identity::pair_body(head_consumed, pair))
                 .flatten()
         })
     });

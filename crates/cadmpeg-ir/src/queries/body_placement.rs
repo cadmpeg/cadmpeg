@@ -253,6 +253,16 @@ pub fn placed_records(
     placed
 }
 
+/// Multiplies `tolerance` by `factor`, clearing it and returning `false` if
+/// the scaled value leaves the finite positive range.
+pub fn stretch_tolerance(tolerance: &mut Option<PositiveLength>, factor: f64) -> bool {
+    let Some(value) = *tolerance else {
+        return true;
+    };
+    *tolerance = PositiveLength::new(value.get() * factor);
+    tolerance.is_some()
+}
+
 /// Multiplies the tolerance of each edge, vertex and face of `geometry` by the
 /// greatest factor by which the transform that `placement` gives for its
 /// identity stretches a length ([`Transform::largest_stretch`]).
@@ -267,7 +277,10 @@ pub fn stretch_tolerances(
     let mut lost = Vec::new();
     let mut last = None;
     let mut stretch = |id: &str, tolerance: &mut Option<PositiveLength>| {
-        let (Some(value), Some(transform)) = (*tolerance, placement(id)) else {
+        if tolerance.is_none() {
+            return;
+        }
+        let Some(transform) = placement(id) else {
             return;
         };
         let factor = match last {
@@ -275,8 +288,7 @@ pub fn stretch_tolerances(
             _ => transform.largest_stretch(),
         };
         last = Some((transform, factor));
-        *tolerance = PositiveLength::new(value.get() * factor);
-        if tolerance.is_none() {
+        if !stretch_tolerance(tolerance, factor) {
             lost.push(id.to_owned());
         }
     };

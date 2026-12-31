@@ -120,7 +120,7 @@ fn decode_brackets_conic_endpoint_agreement_at_the_global_resolution() {
             "{point_name}"
         );
         if decoded {
-            assert!(result.report().losses.is_empty(), "{point_name}");
+            crate::test_support::assert_lossless(&result);
         } else {
             assert_eq!(result.report().losses.len(), 1, "{point_name}");
             assert!(
@@ -198,7 +198,7 @@ fn decode_retains_declared_conic_endpoints_after_carrier_validation() {
         b"104,0.25,0,1,0,0,-1,0,2.0005,0,0,1.0005;",
     ));
 
-    assert!(result.report().losses.is_empty());
+    crate::test_support::assert_lossless(&result);
     assert_eq!(result.ir().geometry.points.len(), 2);
     let start = result
         .ir()
@@ -252,7 +252,7 @@ fn decode_applies_the_scale_relative_standard_position_gate() {
 
         assert_eq!(result.ir().geometry.curves.len(), usize::from(decoded));
         if decoded {
-            assert!(result.report().losses.is_empty());
+            crate::test_support::assert_lossless(&result);
         } else {
             assert_eq!(result.report().losses.len(), 1);
             assert!(crate::test_support::reports(

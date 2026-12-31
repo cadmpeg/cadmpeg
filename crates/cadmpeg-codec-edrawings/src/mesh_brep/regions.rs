@@ -10,7 +10,7 @@ use cadmpeg_ir::math::array::{dot, sub};
 
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;
-use super::{MeshBrepError, PLANE_DISTANCE_TOLERANCE_MM};
+use super::MeshBrepError;
 
 pub(super) struct Region {
     pub(super) origin: V3,
@@ -36,7 +36,7 @@ impl Grower<'_> {
         }
         for &vertex in self.mesh.tris.slot(t)? {
             let offset = dot(normal, sub(*self.mesh.pos.slot(to_usize(vertex)?)?, origin));
-            if offset.abs() > PLANE_DISTANCE_TOLERANCE_MM {
+            if offset.abs() > self.mesh.plane_tolerance() {
                 return Ok(false);
             }
         }

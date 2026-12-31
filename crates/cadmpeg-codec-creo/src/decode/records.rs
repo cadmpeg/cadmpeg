@@ -1607,14 +1607,16 @@ pub(super) fn feature_section_transform_records<'a>(
 pub(super) fn feature_placement_instruction_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFeaturePlacementInstructionRecord<'a>> {
+    let counts = super::sketch_ids::definition_id_counts(scan);
     let mut records = Vec::new();
     for definition in &scan.features.definitions {
+        let def_scope = super::sketch_ids::definition_scoped_id(
+            &counts,
+            definition,
+            "creo:featdefs:placement_instruction",
+        );
         for instruction in crate::feature::definitions::placement_instructions(definition) {
-            let id = format!(
-                "creo:featdefs:placement_instruction#{}:{}",
-                definition.identity.id(),
-                instruction.offset
-            );
+            let id = format!("{def_scope}:{}", instruction.offset);
             records.push(CreoFeaturePlacementInstructionRecord {
                 id,
                 definition_id: definition.identity.id(),
@@ -2748,6 +2750,46 @@ pub(super) fn sketch_records<'a>(
         }
         let id = definition_scoped_id(&counts, definition, "creo:featdefs:sketch");
         let source_section = source_section_ref(scan, definition.offset).to_owned();
+        let owned_coordinates;
+        let owned_points;
+        let (resolved_coordinates, resolved_points) = match source_carriers
+            .resolved_section(definition.offset, definition.identity.id())
+        {
+            Some(section) => (&section.coordinates, &section.points),
+            None => {
+                owned_coordinates = resolved_section_coordinates(ctx, definition)?;
+                owned_points = super::sketch::coordinates::resolved_section_points_from_coordinates(
+                    &owned_coordinates,
+                );
+                (&owned_coordinates, &owned_points)
+            }
+        };
+        let owned_radii;
+        let resolved_radii = match source_carriers
+            .resolved_section_radii(definition.offset, definition.identity.id())
+        {
+            Some(radii) => radii,
+            None => {
+                owned_radii = section_radii_with_coordinates(definition, resolved_coordinates);
+                &owned_radii
+            }
+        };
+        let resolved_scalars =
+            section_scalar_values_with_coordinates(definition, resolved_coordinates);
+        let owned_trim_vertices;
+        let trim_vertex_coordinates = match source_carriers
+            .resolved_trim_vertex_coordinates(definition.offset, definition.identity.id())
+        {
+            Some(coordinates) => coordinates,
+            None => {
+                owned_trim_vertices = super::sketch::intersect::resolved_trim_vertex_coordinates(
+                    definition,
+                    resolved_points,
+                    resolved_radii,
+                );
+                &owned_trim_vertices
+            }
+        };
         let record = CreoSketchRecord {
             id,
             definition_id: definition.identity.id(),
@@ -2778,63 +2820,36 @@ pub(super) fn sketch_records<'a>(
                 .iter()
                 .flat_map(|table| table.solved_external_ids.iter().copied())
                 .collect::<Vec<_>>(),
-            variables: {
-                let owned_coordinates;
-                let resolved_coordinates = match source_carriers
-                    .resolved_section(definition.offset, definition.identity.id())
-                {
-                    Some(section) => &section.coordinates,
-                    None => {
-                        owned_coordinates = resolved_section_coordinates(ctx, definition)?;
-                        &owned_coordinates
-                    }
-                };
-                let owned_radii;
-                let resolved_radii = match source_carriers
-                    .resolved_section_radii(definition.offset, definition.identity.id())
-                {
-                    Some(radii) => radii,
-                    None => {
-                        owned_radii =
-                            section_radii_with_coordinates(definition, resolved_coordinates);
-                        &owned_radii
-                    }
-                };
-                let resolved_scalars =
-                    section_scalar_values_with_coordinates(definition, resolved_coordinates);
-                (definition.variables.iter().flat_map(|table| &table.rows))
-                    .map(|row| {
-                        Ok::<_, CodecError>(CreoSketchVariable {
-                            variable_type: row.variable_type.code(),
-                            key: row.key,
-                            value: row.value.value(),
-                            value_body: row.value_body.clone().into(),
-                            guess: row.guess.value(),
-                            guess_body: row.guess_body.clone().into(),
-                            known: row.known,
-                            homogeneity: row.homogeneity,
-                            uvar_id: row.uvar_id,
-                            resolved_value: if row.value == ScalarLane::OpaqueFullWidth {
-                                None
-                            } else {
-                                match row.variable_type {
-                                    VariableType::U => resolved_coordinates
-                                        .get(&row.key)
-                                        .and_then(|point| point[0]),
-                                    VariableType::V => resolved_coordinates
-                                        .get(&row.key)
-                                        .and_then(|point| point[1]),
-                                    VariableType::Radius => resolved_radii.get(&row.key).copied(),
-                                    _ => {
-                                        resolved_scalars.get(&(row.variable_type, row.key)).copied()
-                                    }
-                                }
-                            },
-                            offset: row.offset,
-                        })
+            variables: (definition.variables.iter().flat_map(|table| &table.rows))
+                .map(|row| {
+                    Ok::<_, CodecError>(CreoSketchVariable {
+                        variable_type: row.variable_type.code(),
+                        key: row.key,
+                        value: row.value.value(),
+                        value_body: row.value_body.clone().into(),
+                        guess: row.guess.value(),
+                        guess_body: row.guess_body.clone().into(),
+                        known: row.known,
+                        homogeneity: row.homogeneity,
+                        uvar_id: row.uvar_id,
+                        resolved_value: if row.value == ScalarLane::OpaqueFullWidth {
+                            None
+                        } else {
+                            match row.variable_type {
+                                VariableType::U => resolved_coordinates
+                                    .get(&row.key)
+                                    .and_then(|point| point[0]),
+                                VariableType::V => resolved_coordinates
+                                    .get(&row.key)
+                                    .and_then(|point| point[1]),
+                                VariableType::Radius => resolved_radii.get(&row.key).copied(),
+                                _ => resolved_scalars.get(&(row.variable_type, row.key)).copied(),
+                            }
+                        },
+                        offset: row.offset,
                     })
-                    .collect::<Result<Vec<_>, _>>()?
-            },
+                })
+                .collect::<Result<Vec<_>, _>>()?,
             equations: (crate::feature::definitions::equation_table(
                 &definition.body,
                 0,
@@ -2994,10 +3009,7 @@ pub(super) fn sketch_records<'a>(
                 Ok::<_, CodecError>(CreoSketchTrimVertex {
                     vertex_id: vertex.vertex_id,
                     entities: vertex.entities.clone(),
-                    section_coordinates: vertex.section_coordinates.map(|point| {
-                        let point = point.get();
-                        [point.u, point.v]
-                    }),
+                    section_coordinates: trim_vertex_coordinates.get(&vertex.vertex_id).copied(),
                     offset: vertex.offset,
                 })
             })
@@ -3517,6 +3529,40 @@ mod tests {
         scan.curves.tabulated_cylinder_replays = vec![replay(10), replay(30)];
         let records = super::tabulated_cylinder_curve_replay_records(&scan);
         assert_eq!(records.len(), 2);
+        assert_ne!(records[0].id, records[1].id);
+    }
+
+    #[test]
+    fn feature_placement_instruction_records_disambiguate_repeated_definition_ids() {
+        let mut scan = crate::test_support::empty_container_scan();
+        let mut body = b"place_instruction_ptrs\0\xf8\x01\xf7\x42\xfb\xe2".to_vec();
+        body.extend_from_slice(&[
+            0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0x18, 0xf6, 0xf6, 0x05, 0xf6, 0x00,
+            0x00,
+        ]);
+        let make_def = |offset| {
+            let mut def = crate::test_support::blank_definition(7, None);
+            def.offset = offset;
+            def.body = body.clone();
+            def
+        };
+        scan.features.definitions = vec![make_def(10), make_def(40)];
+        let records = super::feature_placement_instruction_records(&scan);
+        assert_eq!(records.len(), 2);
+        assert!(
+            records[0]
+                .id
+                .starts_with("creo:featdefs:placement_instruction#offset:10:"),
+            "{}",
+            records[0].id
+        );
+        assert!(
+            records[1]
+                .id
+                .starts_with("creo:featdefs:placement_instruction#offset:40:"),
+            "{}",
+            records[1].id
+        );
         assert_ne!(records[0].id, records[1].id);
     }
 

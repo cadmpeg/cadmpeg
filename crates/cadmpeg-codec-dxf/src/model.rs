@@ -80,6 +80,7 @@ pub(crate) struct LtypeRecord {
 /// Parsed `BLOCKS` definition (`BLOCK` .. `ENDBLK`).
 #[derive(Debug, Clone)]
 pub(crate) struct BlockRecord {
+    pub(crate) handle: Option<String>,
     pub(crate) name: String,
     pub(crate) base_point: [f64; 3],
     pub(crate) flags: i64,
@@ -89,6 +90,7 @@ pub(crate) struct BlockRecord {
 impl BlockRecord {
     pub(crate) fn new() -> Self {
         Self {
+            handle: None,
             name: String::new(),
             base_point: [0.0, 0.0, 0.0],
             flags: 0,
@@ -126,6 +128,107 @@ impl Default for PolyVertex {
     }
 }
 
+/// Embedded ACIS/ASM payload kind carried by `3DSOLID`, `BODY`, `REGION`, and `SURFACE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AcisEntityKind {
+    Solid3d,
+    Body,
+    Region,
+    Surface,
+}
+
+impl AcisEntityKind {
+    pub(crate) fn from_marker(name: &str) -> Option<Self> {
+        match name {
+            "3DSOLID" => Some(Self::Solid3d),
+            "BODY" => Some(Self::Body),
+            "REGION" => Some(Self::Region),
+            "SURFACE" => Some(Self::Surface),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Solid3d => "3DSOLID",
+            Self::Body => "BODY",
+            Self::Region => "REGION",
+            Self::Surface => "SURFACE",
+        }
+    }
+
+    pub(crate) const fn is_region(self) -> bool {
+        matches!(self, Self::Region)
+    }
+}
+
+/// One `ACDSDATA` -> `ACDSRECORD` carrying an entity handle binding and optional
+/// `ASM_Data` binary SAB byte stream.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AcdsRecord {
+    pub(crate) schema_index: Option<i64>,
+    pub(crate) entity_handle: Option<String>,
+    pub(crate) asm_data: Vec<u8>,
+    pub(crate) capped: bool,
+}
+
+/// One vertex inside a `HATCH` polyline boundary loop.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct HatchPolylineVertex {
+    pub(crate) point: [f64; 2],
+    pub(crate) bulge: f64,
+}
+
+/// One edge segment inside a `HATCH` edge-loop boundary path.
+#[derive(Debug, Clone)]
+pub(crate) enum HatchEdge {
+    Line {
+        start: [f64; 2],
+        end: [f64; 2],
+    },
+    CircularArc {
+        center: [f64; 2],
+        radius: f64,
+        start_angle_deg: f64,
+        end_angle_deg: f64,
+        ccw: bool,
+    },
+    EllipticArc {
+        center: [f64; 2],
+        major_endpoint: [f64; 2],
+        ratio: f64,
+        start_angle_deg: f64,
+        end_angle_deg: f64,
+        ccw: bool,
+    },
+    Spline {
+        degree: i64,
+        rational: bool,
+        periodic: bool,
+        knots: Vec<f64>,
+        control_points: Vec<[f64; 2]>,
+        weights: Vec<f64>,
+        fit_points: Vec<[f64; 2]>,
+    },
+}
+
+/// Geometry representation of one `HATCH` boundary path loop.
+#[derive(Debug, Clone)]
+pub(crate) enum HatchPathKind {
+    Polyline {
+        closed: bool,
+        vertices: Vec<HatchPolylineVertex>,
+    },
+    Edges(Vec<HatchEdge>),
+}
+
+/// One boundary loop inside a `HATCH` entity.
+#[derive(Debug, Clone)]
+pub(crate) struct HatchPath {
+    pub(crate) flags: i64,
+    pub(crate) kind: HatchPathKind,
+}
+
 /// Structured DXF entity record parsed inside `ENTITIES` or `BLOCKS`.
 #[derive(Debug, Clone)]
 pub(crate) enum DxfEntity {
@@ -137,6 +240,16 @@ pub(crate) enum DxfEntity {
     Point {
         common: EntityCommon,
         pos: [f64; 3],
+    },
+    Ray {
+        common: EntityCommon,
+        origin: [f64; 3],
+        direction: [f64; 3],
+    },
+    Xline {
+        common: EntityCommon,
+        origin: [f64; 3],
+        direction: [f64; 3],
     },
     Circle {
         common: EntityCommon,
@@ -186,6 +299,57 @@ pub(crate) enum DxfEntity {
         weights: Vec<f64>,
         fit_points: Vec<[f64; 3]>,
     },
+    Hatch {
+        common: EntityCommon,
+        elevation: f64,
+        extrusion: [f64; 3],
+        pattern_name: Option<String>,
+        solid_fill: bool,
+        paths: Vec<HatchPath>,
+    },
+    Dimension {
+        common: EntityCommon,
+        block_name: Option<String>,
+        dim_style: Option<String>,
+        dim_overrides: Option<crate::dimstyle::DimStyleOverrides>,
+        dim_type: i64,
+        override_text: String,
+        measurement: Option<f64>,
+        def_pt: [f64; 3],
+        text_midpt: [f64; 3],
+        pt13: [f64; 3],
+        pt14: [f64; 3],
+        pt15: [f64; 3],
+        pt16: [f64; 3],
+        rotation_deg: f64,
+        text_rotation_deg: f64,
+        extrusion: [f64; 3],
+    },
+    Tolerance {
+        common: EntityCommon,
+        dim_style: Option<String>,
+        ins_pt: [f64; 3],
+        text: String,
+        x_axis_dir: Option<[f64; 3]>,
+        extrusion: [f64; 3],
+    },
+    MultiLeader {
+        common: EntityCommon,
+        data: crate::mleader::MleaderData,
+    },
+    Viewport {
+        common: EntityCommon,
+        data: crate::viewport::ViewportData,
+    },
+    Leader {
+        common: EntityCommon,
+        dim_style: Option<String>,
+        arrowhead_on: bool,
+        path_type: i64,
+        creation_flag: i64,
+        vertices: Vec<[f64; 3]>,
+        extrusion: [f64; 3],
+    },
     Face3d {
         common: EntityCommon,
         corners: [[f64; 3]; 4],
@@ -231,15 +395,18 @@ pub(crate) enum DxfEntity {
         col_spacing: f64,
         row_spacing: f64,
     },
-    /// ACIS/ASM solid-body entities reserved for `cadmpeg-asm` binding.
-    Acis,
-    /// Entity types not yet lowered in this decoder.
-    Unsupported,
+    /// ACIS/ASM solid-body entity decoded through `cadmpeg-asm`.
+    Acis {
+        common: EntityCommon,
+        kind: AcisEntityKind,
+        sat_bytes: Vec<u8>,
+        history_handle: Option<String>,
+    },
 }
 
 /// Returns `true` for DXF entity markers that carry ACIS/ASM payloads.
 pub(crate) fn is_acis_entity(name: &str) -> bool {
-    matches!(name, "3DSOLID" | "BODY" | "REGION" | "SURFACE")
+    AcisEntityKind::from_marker(name).is_some()
 }
 
 /// Returns `true` for DXF entity markers lowered by this decoder.
@@ -248,12 +415,20 @@ pub(crate) fn is_supported_entity(name: &str) -> bool {
         name,
         "LINE"
             | "POINT"
+            | "RAY"
+            | "XLINE"
             | "CIRCLE"
             | "ARC"
             | "ELLIPSE"
             | "LWPOLYLINE"
             | "POLYLINE"
             | "SPLINE"
+            | "HATCH"
+            | "DIMENSION"
+            | "TOLERANCE"
+            | "LEADER"
+            | "MULTILEADER"
+            | "VIEWPORT"
             | "3DFACE"
             | "SOLID"
             | "TRACE"

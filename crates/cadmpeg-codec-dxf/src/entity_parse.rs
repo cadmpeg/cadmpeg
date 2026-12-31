@@ -4,8 +4,13 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::model::{is_acis_entity, DxfEntity, EntityCommon, LwVertex, PolyVertex};
+use crate::acis;
+use crate::dimstyle::DstyleXdataParser;
+use crate::hatch_parse::HatchState;
+use crate::mleader::MleaderBuilder;
+use crate::model::{AcisEntityKind, DxfEntity, EntityCommon, LwVertex, PolyVertex};
 use crate::stream::GroupValue;
+use crate::viewport::ViewportData;
 
 /// Maximum vertices accumulated into a single `LWPOLYLINE` or `POLYLINE`.
 // resource-cap: MAX_POLYLINE_VERTICES = 2
@@ -13,6 +18,18 @@ const MAX_POLYLINE_VERTICES: usize = 262_144;
 /// Maximum control points, fit points, or knots accumulated into a single `SPLINE`.
 // resource-cap: MAX_SPLINE_ITEMS = 2
 const MAX_SPLINE_ITEMS: usize = 65_536;
+/// Maximum vertices accumulated into a single `LEADER`.
+// resource-cap: MAX_LEADER_VERTICES = 2
+const MAX_LEADER_VERTICES: usize = 65_536;
+/// Maximum frozen layer handles retained per `VIEWPORT`.
+// resource-cap: MAX_VIEWPORT_FROZEN_LAYERS = 1
+const MAX_VIEWPORT_FROZEN_LAYERS: usize = 1_024;
+/// Maximum decoded inline ACIS SAT bytes retained per entity.
+// resource-cap: MAX_ACIS_ENTITY_BYTES = 2
+const MAX_ACIS_ENTITY_BYTES: usize = 16 * 1024 * 1024;
+/// Upper bound on single ACIS SAT line bytes decoded into scratch buffers.
+// resource-cap: MAX_ACIS_LINE_BYTES = 2
+const MAX_ACIS_LINE_BYTES: usize = 64 * 1024;
 
 /// Accumulator for the entity currently being read from `ENTITIES` or `BLOCKS`.
 #[derive(Debug)]
@@ -23,9 +40,10 @@ pub(crate) struct EntityBuilder {
     p11: [f64; 3],
     p12: [f64; 3],
     p13: [f64; 3],
-    has_p11: bool,
-    has_p12: bool,
-    has_p13: bool,
+    p14: [f64; 3],
+    p15: [f64; 3],
+    p16: [f64; 3],
+    p17: [f64; 3],
     extrusion: [f64; 3],
     elevation: f64,
     r40: f64,
@@ -36,13 +54,17 @@ pub(crate) struct EntityBuilder {
     r45: f64,
     r50: f64,
     r51: f64,
+    r53: f64,
+    i69: i64,
     flags70: i64,
     i71: i64,
     i72: i64,
     i73: i64,
+    i90: i64,
     text_parts: Vec<String>,
     text_main: Option<String>,
     name2: Option<String>,
+    dim_style3: Option<String>,
     // LWPOLYLINE state
     lw_verts: Vec<LwVertex>,
     lw_cur: Option<LwVertex>,
@@ -53,6 +75,23 @@ pub(crate) struct EntityBuilder {
     weights: Vec<f64>,
     fit_pts: Vec<[f64; 3]>,
     fit_cur: Option<[f64; 3]>,
+    // LEADER state
+    leader_verts: Vec<[f64; 3]>,
+    leader_cur: Option<[f64; 3]>,
+    // HATCH state
+    hatch: Option<HatchState>,
+    // MULTILEADER state
+    mleader: Option<MleaderBuilder>,
+    // DIMENSION XDATA DSTYLE override state
+    dstyle: Option<DstyleXdataParser>,
+    // VIEWPORT frozen layer handles
+    frozen_layers: Vec<String>,
+    // ACIS inline SAT state
+    sat_bytes: Vec<u8>,
+    sat_scratch: Vec<u8>,
+    pub(crate) sat_header_version: Option<String>,
+    pub(crate) sat_bytes_read: u64,
+    history_handle: Option<String>,
     // POLYLINE child vertices (populated between POLYLINE and SEQEND)
     pub(crate) poly_verts: Vec<PolyVertex>,
     state_bits: u8,
@@ -62,9 +101,16 @@ pub(crate) struct EntityBuilder {
 
 const BIT_CAPPED: u8 = 1;
 const BIT_HAS_R50: u8 = 2;
+const BIT_ACIS_HEADER_SEEN: u8 = 4;
+const BIT_HAS_P11: u8 = 8;
+const BIT_HAS_P13: u8 = 16;
+const BIT_HAS_P16: u8 = 32;
 
 impl EntityBuilder {
     pub(crate) fn new(kind: String) -> Self {
+        let hatch = (kind == "HATCH").then(HatchState::default);
+        let mleader = (kind == "MULTILEADER").then(MleaderBuilder::default);
+        let dstyle = (kind == "DIMENSION").then(DstyleXdataParser::default);
         Self {
             kind,
             common: EntityCommon::default(),
@@ -72,9 +118,10 @@ impl EntityBuilder {
             p11: [0.0, 0.0, 0.0],
             p12: [0.0, 0.0, 0.0],
             p13: [0.0, 0.0, 0.0],
-            has_p11: false,
-            has_p12: false,
-            has_p13: false,
+            p14: [0.0, 0.0, 0.0],
+            p15: [0.0, 0.0, 0.0],
+            p16: [0.0, 0.0, 0.0],
+            p17: [0.0, 0.0, 0.0],
             extrusion: [0.0, 0.0, 1.0],
             elevation: 0.0,
             r40: 0.0,
@@ -85,13 +132,17 @@ impl EntityBuilder {
             r45: 0.0,
             r50: 0.0,
             r51: 0.0,
+            r53: 0.0,
+            i69: 0,
             flags70: 0,
             i71: 0,
             i72: 0,
             i73: 0,
+            i90: 0,
             text_parts: Vec::new(),
             text_main: None,
             name2: None,
+            dim_style3: None,
             lw_verts: Vec::new(),
             lw_cur: None,
             knots: Vec::new(),
@@ -100,6 +151,17 @@ impl EntityBuilder {
             weights: Vec::new(),
             fit_pts: Vec::new(),
             fit_cur: None,
+            leader_verts: Vec::new(),
+            leader_cur: None,
+            hatch,
+            mleader,
+            dstyle,
+            frozen_layers: Vec::new(),
+            sat_bytes: Vec::new(),
+            sat_scratch: Vec::new(),
+            sat_header_version: None,
+            sat_bytes_read: 0,
+            history_handle: None,
             poly_verts: Vec::new(),
             state_bits: 0,
             mtext_xdir: None,
@@ -124,10 +186,152 @@ impl EntityBuilder {
         if self.apply_common(code, value, decode_text) {
             return;
         }
+        if AcisEntityKind::from_marker(&self.kind).is_some() {
+            self.apply_acis(code, value);
+            return;
+        }
         match self.kind.as_str() {
             "LWPOLYLINE" => self.apply_lwpolyline(code, value),
             "SPLINE" => self.apply_spline(code, value),
+            "HATCH" => {
+                if let Some(hatch) = self.hatch.as_mut() {
+                    hatch.apply(code, value, decode_text);
+                }
+            }
+            "MULTILEADER" => {
+                if let Some(ml) = self.mleader.as_mut() {
+                    ml.apply(code, value, decode_text);
+                }
+            }
+            "LEADER" => self.apply_leader(code, value, decode_text),
+            "DIMENSION" => {
+                if (1000..=1071).contains(&code) {
+                    if let Some(ds) = self.dstyle.as_mut() {
+                        ds.apply(code, value, decode_text);
+                    }
+                } else {
+                    self.apply_general(code, value, decode_text);
+                }
+            }
             _ => self.apply_general(code, value, decode_text),
+        }
+    }
+
+    fn apply_acis(&mut self, code: i32, value: &GroupValue<'_>) {
+        match code {
+            1 | 3 => {
+                let Some(raw) = value.as_raw_str() else {
+                    return;
+                };
+                if raw.len() > MAX_ACIS_LINE_BYTES {
+                    self.sat_bytes_read = self
+                        .sat_bytes_read
+                        .checked_add(cadmpeg_core::decode::u64_from_index(raw.len()))
+                        .unwrap_or(self.sat_bytes_read);
+                    self.state_bits |= BIT_CAPPED;
+                    return;
+                }
+                self.sat_scratch.clear();
+                acis::decode_obfuscated_sat_line(raw, &mut self.sat_scratch);
+                let line_len = self.sat_scratch.len();
+                self.sat_bytes_read = self
+                    .sat_bytes_read
+                    .checked_add(cadmpeg_core::decode::u64_from_index(line_len))
+                    .unwrap_or(self.sat_bytes_read);
+                if code == 1
+                    && (self.state_bits & BIT_ACIS_HEADER_SEEN) == 0
+                    && self.sat_header_version.is_none()
+                {
+                    self.sat_header_version = acis::extract_sat_header_version(&self.sat_scratch);
+                }
+                if code == 1 {
+                    self.state_bits |= BIT_ACIS_HEADER_SEEN;
+                }
+                let sep_len = usize::from(
+                    !self.sat_bytes.is_empty() && (code == 1 || self.sat_bytes.ends_with(b"#")),
+                );
+                let next_len = self
+                    .sat_bytes
+                    .len()
+                    .checked_add(sep_len)
+                    .and_then(|v| v.checked_add(line_len));
+                if next_len.is_some_and(|n| n <= MAX_ACIS_ENTITY_BYTES) {
+                    if sep_len == 1 {
+                        self.sat_bytes.push(b'\n');
+                    }
+                    self.sat_bytes.extend_from_slice(&self.sat_scratch);
+                } else {
+                    self.state_bits |= BIT_CAPPED;
+                }
+            }
+            350 => {
+                if let Some(s) = value.as_trimmed_str() {
+                    if !s.is_empty() {
+                        self.history_handle = Some(s.to_owned());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn apply_leader(
+        &mut self,
+        code: i32,
+        value: &GroupValue<'_>,
+        decode_text: &mut impl FnMut(&[u8]) -> String,
+    ) {
+        match code {
+            3 => {
+                if let Some(raw) = value.as_raw_bytes() {
+                    let s = decode_text(raw).trim().to_owned();
+                    if !s.is_empty() {
+                        self.dim_style3 = Some(s);
+                    }
+                }
+            }
+            71 => {
+                if let Some(v) = value.parse_i64() {
+                    self.i71 = v;
+                }
+            }
+            72 => {
+                if let Some(v) = value.parse_i64() {
+                    self.i72 = v;
+                }
+            }
+            73 => {
+                if let Some(v) = value.parse_i64() {
+                    self.i73 = v;
+                }
+            }
+            10 => {
+                if let Some(x) = value.parse_f64() {
+                    if let Some(prev) = self.leader_cur.take() {
+                        if self.leader_verts.len() < MAX_LEADER_VERTICES {
+                            self.leader_verts.push(prev);
+                        } else {
+                            self.state_bits |= BIT_CAPPED;
+                        }
+                    }
+                    self.leader_cur = Some([x, 0.0, 0.0]);
+                }
+            }
+            20 => {
+                if let Some(y) = value.parse_f64() {
+                    if let Some(cur) = self.leader_cur.as_mut() {
+                        cur[1] = y;
+                    }
+                }
+            }
+            30 => {
+                if let Some(z) = value.parse_f64() {
+                    if let Some(cur) = self.leader_cur.as_mut() {
+                        cur[2] = z;
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -365,6 +569,11 @@ impl EntityBuilder {
                 if let Some(raw) = value.as_raw_bytes() {
                     if self.kind == "MTEXT" {
                         self.text_parts.push(decode_text(raw));
+                    } else if matches!(self.kind.as_str(), "DIMENSION" | "TOLERANCE") {
+                        let s = decode_text(raw).trim().to_owned();
+                        if !s.is_empty() {
+                            self.dim_style3 = Some(s);
+                        }
                     }
                 }
             }
@@ -378,7 +587,7 @@ impl EntityBuilder {
                 }
             }
             11 => {
-                self.has_p11 = true;
+                self.state_bits |= BIT_HAS_P11;
                 set_f(&mut self.p11[0], value);
                 if self.kind == "MTEXT" {
                     if let Some(v) = value.parse_f64() {
@@ -387,7 +596,7 @@ impl EntityBuilder {
                 }
             }
             21 => {
-                self.has_p11 = true;
+                self.state_bits |= BIT_HAS_P11;
                 set_f(&mut self.p11[1], value);
                 if self.kind == "MTEXT" {
                     if let Some(v) = value.parse_f64() {
@@ -396,7 +605,7 @@ impl EntityBuilder {
                 }
             }
             31 => {
-                self.has_p11 = true;
+                self.state_bits |= BIT_HAS_P11;
                 set_f(&mut self.p11[2], value);
                 if self.kind == "MTEXT" {
                     if let Some(v) = value.parse_f64() {
@@ -404,30 +613,42 @@ impl EntityBuilder {
                     }
                 }
             }
-            12 => {
-                self.has_p12 = true;
-                set_f(&mut self.p12[0], value);
-            }
-            22 => {
-                self.has_p12 = true;
-                set_f(&mut self.p12[1], value);
-            }
-            32 => {
-                self.has_p12 = true;
-                set_f(&mut self.p12[2], value);
-            }
+            12 => set_f(&mut self.p12[0], value),
+            22 => set_f(&mut self.p12[1], value),
+            32 => set_f(&mut self.p12[2], value),
             13 => {
-                self.has_p13 = true;
+                self.state_bits |= BIT_HAS_P13;
                 set_f(&mut self.p13[0], value);
             }
             23 => {
-                self.has_p13 = true;
+                self.state_bits |= BIT_HAS_P13;
                 set_f(&mut self.p13[1], value);
             }
             33 => {
-                self.has_p13 = true;
+                self.state_bits |= BIT_HAS_P13;
                 set_f(&mut self.p13[2], value);
             }
+            14 => set_f(&mut self.p14[0], value),
+            24 => set_f(&mut self.p14[1], value),
+            34 => set_f(&mut self.p14[2], value),
+            15 => set_f(&mut self.p15[0], value),
+            25 => set_f(&mut self.p15[1], value),
+            35 => set_f(&mut self.p15[2], value),
+            16 => {
+                self.state_bits |= BIT_HAS_P16;
+                set_f(&mut self.p16[0], value);
+            }
+            26 => {
+                self.state_bits |= BIT_HAS_P16;
+                set_f(&mut self.p16[1], value);
+            }
+            36 => {
+                self.state_bits |= BIT_HAS_P16;
+                set_f(&mut self.p16[2], value);
+            }
+            17 => set_f(&mut self.p17[0], value),
+            27 => set_f(&mut self.p17[1], value),
+            37 => set_f(&mut self.p17[2], value),
             38 => set_f(&mut self.elevation, value),
             40 => set_f(&mut self.r40, value),
             41 => {
@@ -452,6 +673,12 @@ impl EntityBuilder {
                 set_f(&mut self.r50, value);
             }
             51 => set_f(&mut self.r51, value),
+            53 => set_f(&mut self.r53, value),
+            69 => {
+                if let Some(v) = value.parse_i64() {
+                    self.i69 = v;
+                }
+            }
             70 => {
                 if let Some(v) = value.parse_i64() {
                     self.flags70 = v;
@@ -472,14 +699,29 @@ impl EntityBuilder {
                     self.i73 = v;
                 }
             }
+            90 => {
+                if let Some(v) = value.parse_i64() {
+                    self.i90 = v;
+                }
+            }
+            331 | 341 if self.kind == "VIEWPORT" => {
+                if let Some(h) = value.as_trimmed_str() {
+                    if !h.is_empty() && self.frozen_layers.len() < MAX_VIEWPORT_FROZEN_LAYERS {
+                        self.frozen_layers.push(h.to_owned());
+                    } else if !h.is_empty() {
+                        self.state_bits |= BIT_CAPPED;
+                    }
+                }
+            }
             _ => {}
         }
     }
 
-    /// Consumes this accumulator and produces a typed [`DxfEntity`].
-    pub(crate) fn finish(mut self) -> DxfEntity {
+    /// Consumes this accumulator and produces a typed [`DxfEntity`], or `None`
+    /// for unrecognized entity markers.
+    pub(crate) fn finish(mut self) -> Option<DxfEntity> {
         let common = self.common;
-        match self.kind.as_str() {
+        Some(match self.kind.as_str() {
             "LINE" => DxfEntity::Line {
                 common,
                 start: self.p10,
@@ -488,6 +730,16 @@ impl EntityBuilder {
             "POINT" => DxfEntity::Point {
                 common,
                 pos: self.p10,
+            },
+            "RAY" => DxfEntity::Ray {
+                common,
+                origin: self.p10,
+                direction: self.p11,
+            },
+            "XLINE" => DxfEntity::Xline {
+                common,
+                origin: self.p10,
+                direction: self.p11,
             },
             "CIRCLE" => DxfEntity::Circle {
                 common,
@@ -557,7 +809,11 @@ impl EntityBuilder {
                 }
             }
             "3DFACE" => {
-                let c3 = if self.has_p13 { self.p13 } else { self.p12 };
+                let c3 = if (self.state_bits & BIT_HAS_P13) != 0 {
+                    self.p13
+                } else {
+                    self.p12
+                };
                 DxfEntity::Face3d {
                     common,
                     corners: [self.p10, self.p11, self.p12, c3],
@@ -566,7 +822,7 @@ impl EntityBuilder {
             }
             "SOLID" | "TRACE" => {
                 let c2 = [self.p12[0], self.p12[1]];
-                let c3 = if self.has_p13 {
+                let c3 = if (self.state_bits & BIT_HAS_P13) != 0 {
                     [self.p13[0], self.p13[1]]
                 } else {
                     c2
@@ -587,7 +843,8 @@ impl EntityBuilder {
             "TEXT" => DxfEntity::Text {
                 common,
                 ins_pt: [self.p10[0], self.p10[1]],
-                align_pt: self.has_p11.then_some([self.p11[0], self.p11[1]]),
+                align_pt: ((self.state_bits & BIT_HAS_P11) != 0)
+                    .then_some([self.p11[0], self.p11[1]]),
                 elevation: self.p10[2],
                 height: self.r40,
                 rotation_deg: self.r50,
@@ -634,9 +891,120 @@ impl EntityBuilder {
                     row_spacing: self.r45,
                 }
             }
-            other if is_acis_entity(other) => DxfEntity::Acis,
-            _ => DxfEntity::Unsupported,
-        }
+            "HATCH" => {
+                let (elevation, pattern_name, solid_fill, paths, capped) = self
+                    .hatch
+                    .take()
+                    .map_or((0.0, None, false, Vec::new(), false), HatchState::finish);
+                if capped {
+                    self.state_bits |= BIT_CAPPED;
+                }
+                DxfEntity::Hatch {
+                    common,
+                    elevation,
+                    extrusion: self.extrusion,
+                    pattern_name,
+                    solid_fill,
+                    paths,
+                }
+            }
+            "DIMENSION" => {
+                let dim_overrides = self.dstyle.take().and_then(|ds| {
+                    if ds.was_capped() {
+                        self.state_bits |= BIT_CAPPED;
+                    }
+                    ds.finish()
+                });
+                DxfEntity::Dimension {
+                    common,
+                    block_name: self.name2,
+                    dim_style: self.dim_style3,
+                    dim_overrides,
+                    dim_type: self.flags70,
+                    override_text: self.text_main.unwrap_or_default(),
+                    measurement: self.r42,
+                    def_pt: self.p10,
+                    text_midpt: self.p11,
+                    pt13: self.p13,
+                    pt14: self.p14,
+                    pt15: self.p15,
+                    pt16: self.p16,
+                    rotation_deg: self.r50,
+                    text_rotation_deg: self.r53,
+                    extrusion: self.extrusion,
+                }
+            }
+            "TOLERANCE" => DxfEntity::Tolerance {
+                common,
+                dim_style: self.dim_style3,
+                ins_pt: self.p10,
+                text: self.text_main.unwrap_or_default(),
+                x_axis_dir: ((self.state_bits & BIT_HAS_P11) != 0).then_some(self.p11),
+                extrusion: self.extrusion,
+            },
+            "MULTILEADER" => {
+                let data = self.mleader.take().map_or_else(Default::default, |ml| {
+                    if ml.was_capped() {
+                        self.state_bits |= BIT_CAPPED;
+                    }
+                    ml.finish()
+                });
+                DxfEntity::MultiLeader { common, data }
+            }
+            "VIEWPORT" => {
+                let view_dir = if (self.state_bits & BIT_HAS_P16) != 0 {
+                    self.p16
+                } else {
+                    [0.0, 0.0, 1.0]
+                };
+                DxfEntity::Viewport {
+                    common,
+                    data: ViewportData {
+                        viewport_id: self.i69,
+                        center: self.p10,
+                        width: self.r40,
+                        height: self.r41.unwrap_or(0.0),
+                        view_center: [self.p12[0], self.p12[1]],
+                        view_dir,
+                        view_target: self.p17,
+                        lens_length: self.r42.unwrap_or(50.0),
+                        view_height: self.r45,
+                        view_twist_deg: self.r51,
+                        status_flags: self.i90,
+                        frozen_layers: self.frozen_layers,
+                    },
+                }
+            }
+            "LEADER" => {
+                if let Some(last) = self.leader_cur.take() {
+                    if self.leader_verts.len() < MAX_LEADER_VERTICES {
+                        self.leader_verts.push(last);
+                    }
+                }
+                DxfEntity::Leader {
+                    common,
+                    dim_style: self.dim_style3,
+                    arrowhead_on: self.i71 != 0,
+                    path_type: self.i72,
+                    creation_flag: self.i73,
+                    vertices: self.leader_verts,
+                    extrusion: self.extrusion,
+                }
+            }
+            other if AcisEntityKind::from_marker(other).is_some() => {
+                let kind = AcisEntityKind::from_marker(other).unwrap_or(AcisEntityKind::Solid3d);
+                if !self.sat_bytes.is_empty() && !self.sat_bytes.ends_with(b"\n") {
+                    self.sat_bytes.push(b'\n');
+                }
+                DxfEntity::Acis {
+                    common,
+                    kind,
+                    sat_bytes: self.sat_bytes,
+                    history_handle: self.history_handle,
+                }
+            }
+            _ => return None,
+        })
     }
 }
 

@@ -93,7 +93,7 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_core::decode::index_from_u64;
@@ -317,6 +317,18 @@ impl ExactProfiles {
         let [first, last] =
             [span.start, span.end].map(|at| parts.partition_point(|part| part.0 < at));
         parts.get(first..last).unwrap_or_default()
+    }
+
+    /// The weld beads in `span` of the lane `lane`, in stream order.
+    pub(crate) fn weld_beads(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[(usize, Option<crate::carchive::references::WalkedBead>)] {
+        let beads = self.slice(lane, |walk| &walk.weld_beads);
+        let [first, last] =
+            [span.start, span.end].map(|at| beads.partition_point(|bead| bead.0 < at));
+        beads.get(first..last).unwrap_or_default()
     }
 
     pub(crate) fn lines(
@@ -674,6 +686,13 @@ impl ExactProfiles {
         sole::sole_in(&self.walks.get(lane)?.fills, |fill| span.contains(&fill.at))
     }
 
+    /// Whether the lane `lane` holds the dome `feature` with closing option bytes of
+    /// zero.
+    pub(crate) fn plain_dome(&self, lane: &str, feature: u32) -> bool {
+        let walk = self.walks.get(lane);
+        walk.is_some_and(|walk| walk.plain_domes.contains(&feature))
+    }
+
     pub(crate) fn mirror(
         &self,
         lane: &str,
@@ -770,7 +789,7 @@ impl ExactProfiles {
         let body = |entity: &Option<WalkedEntity>| {
             matches!(
                 entity,
-                Some(WalkedEntity::Body(_) | WalkedEntity::BodyBy(_))
+                Some(WalkedEntity::Body(_) | WalkedEntity::BodyBy(_) | WalkedEntity::BodyIds(_))
             )
         };
         let run = entities
@@ -778,7 +797,9 @@ impl ExactProfiles {
             .map(|(_, entity)| entity)
             .skip_while(|entity| !body(entity))
             .take_while(|entity| body(entity));
-        for entity in run {
+        // A component with no face reference and no identifier names no body.
+        let absent = Some(WalkedEntity::BodyIds(Vec::new()));
+        for entity in run.filter(|entity| **entity != absent) {
             let entity = entity.as_ref().filter(|entity| entity.is_body())?;
             if !bodies.contains(&entity) {
                 bodies.push(entity);
@@ -863,9 +884,11 @@ impl ExactProfiles {
         .copied()
     }
 
+    /// The fixed face of the last object of the flat pattern `name`. A lane writes one object of it
+    /// for each step that changes the sheet.
     pub(crate) fn flat_face(&self, lane: &str, name: &str) -> Option<&Vec<u32>> {
-        let faces = self.walks.get(lane)?.flat_faces.iter();
-        sole::unanimous(faces.filter(|(flat, _)| flat == name).map(|(_, list)| list))
+        let mut faces = self.walks.get(lane)?.flat_faces.iter().rev();
+        faces.find(|(flat, _)| flat == name)?.1.as_ref()
     }
 
     pub(crate) fn thread(
@@ -1207,7 +1230,7 @@ impl<'a> SharedObject<'a> {
         &self,
         read: &SharedEntities,
         project: &impl Fn([f64; 2]) -> Option<Point2>,
-        owner: &str,
+        owner: (&SketchId, &str),
     ) -> Option<cadmpeg_ir::report::loss::LossNote> {
         let records = UnreadRecords {
             payload: &self.lane.native_payload,
@@ -1226,7 +1249,7 @@ fn unread_curve_records_loss(
     lane: &UnreadRecords<'_>,
     offsets: impl IntoIterator<Item = usize>,
     project: &impl Fn([f64; 2]) -> Option<Point2>,
-    owner: &str,
+    (sketch, feature): (&SketchId, &str),
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let records = offsets
         .into_iter()
@@ -1270,8 +1293,8 @@ fn unread_curve_records_loss(
     let records = NamedCount::of(records);
     (!records.is_empty()).then(|| {
         crate::loss::SldprtLossCode::SketchCurveRecordUnread.note(format!(
-            "{owner}: curve records that no marker stands on give no sketch curve, at {records}"
-        ))
+            "Sketch {sketch} (feature {feature}): curve records that no marker stands on give no sketch curve, at {records}"
+        )).about(sketch)
     })
 }
 
@@ -1872,15 +1895,21 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             let mut sketch = sketch;
             if entities.len() != segments.len() || shape == CompactLoop::Rejected {
                 losses.push(
-                    crate::loss::SldprtLossCode::SketchProfileRejected.note(format!(
-                        "Sketch {sketch_id} profile is not a simple closed line loop"
-                    )),
+                    crate::loss::SldprtLossCode::SketchProfileRejected
+                        .note(format!(
+                            "Sketch {sketch_id} profile is not a simple closed line loop"
+                        ))
+                        .about(&sketch_id),
                 );
             } else {
                 if shape == CompactLoop::Crossing {
-                    losses.push(crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(
-                        format!("Sketch {sketch_id} profile crosses itself and is kept"),
-                    ));
+                    losses.push(
+                        crate::loss::SldprtLossCode::SketchProfileCrossingKept
+                            .note(format!(
+                                "Sketch {sketch_id} profile crosses itself and is kept"
+                            ))
+                            .about(&sketch_id),
+                    );
                 }
                 sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
             }
@@ -2148,7 +2177,7 @@ pub(crate) fn finalize_unread_marker_entities(
                 entity.id(),
                 unresolved_reasons.get(marker).copied().unwrap_or("sketch-record-unavailable")
             ),
-        }).with_entity(entity.id().as_str()));
+        }).about(&entity.sketch).with_entity(entity.id().as_str()));
         entity.geometry =
             SketchGeometry::native(cadmpeg_core::nonblank_literal!("sldprt:{role}-handle"));
     }
@@ -2210,7 +2239,7 @@ pub(crate) fn finalize_unread_marker_entities(
             "sketch {} entity {}: the sgSketch curve record of marker {marker} {conflict}; the entity keeps the line its marker reading gives",
             entity.sketch,
             entity.id(),
-        )).with_entity(entity.id().as_str()));
+        )).about(&entity.sketch).with_entity(entity.id().as_str()));
     }
     for ((sketch, marker), conflict) in unread_admitted {
         let reason = match conflict {
@@ -2224,7 +2253,7 @@ pub(crate) fn finalize_unread_marker_entities(
         }
         losses.push(SldprtLossCode::SketchMarkerRecordUnread.note(format!(
             "sketch {sketch}: marker {marker}, which the marker layouts skip, gives no entity: {reason}"
-        )));
+        )).about(&sketch));
     }
     Finalized {
         unbound_readings,
@@ -2655,8 +2684,17 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             owned_markers_by_feature = markers_by_owner(&lane.sketch_entities);
             &owned_markers_by_feature
         };
+        let marked_lists = lane.sketch_entities.iter();
+        let marked_lists = marked_lists.filter(|marker| marker.feature_ref.is_some());
+        let marked_lists = marked_lists.filter_map(|marker| index_from_u64(marker.offset()));
+        let marked_lists = marked_lists.filter_map(|offset| record_lists.list_of(offset));
+        let marked_lists = marked_lists.collect::<BTreeSet<_>>();
         let marker_offsets =
             SortedOffsets::new(lane.sketch_entities.iter().map(SketchInputEntity::offset));
+        let feature_of_marker = lane.sketch_entities.iter();
+        let feature_of_marker = feature_of_marker
+            .map(|marker| (marker.offset(), marker.feature_ref.as_deref()))
+            .collect::<HashMap<_, _>>();
         let owned_terminal_carriers;
         let terminal_carriers = if let Some(cached) = cached {
             cached.terminal_carriers()
@@ -2731,7 +2769,18 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 .iter()
                 .map(|marker| (marker.offset(), marker.id()))
                 .collect::<HashMap<_, _>>();
-            let owns = |at: usize| object_marker_ids.contains_key(&u64_from_index(at));
+            let own_lists = object_markers.iter();
+            let own_lists = own_lists.filter_map(|marker| index_from_u64(marker.offset()));
+            let own_lists = own_lists.filter_map(|offset| record_lists.list_of(offset));
+            let own_lists = own_lists.collect::<BTreeSet<_>>();
+            let in_own_list = |at: usize| {
+                let list = record_lists.list_of(at);
+                list.is_some_and(|list| own_lists.contains(&list))
+            };
+            let owns = |at: usize| {
+                object_marker_ids.contains_key(&u64_from_index(at))
+                    || (in_own_list(at) && !marker_offsets.contains(u64_from_index(at)))
+            };
             let in_object = |at: usize| {
                 let offset = u64_from_index(at);
                 owns(at) || (start..end).contains(&offset) && !marker_offsets.contains(offset)
@@ -2898,7 +2947,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             .curves_in(start..end)
                             .filter(|&offset| !marker_offsets.contains(u64_from_index(offset))),
                         &|[u, v]: [f64; 2]| Some(Point2::new(u, v)),
-                        &format!("Sketch {sketch_id} (feature {})", native_feature.name),
+                        (&sketch_id, native_feature.name.as_str()),
                     ));
                 }
                 let has_unbound_marker =
@@ -2928,9 +2977,8 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             let place =
                                 |position: [f64; 2]| transform?.place(native_cell(position));
                             let read = shared.entities(&sketch_id, native_feature.ordinal, &place);
-                            let owner =
-                                format!("Sketch {sketch_id} (feature {})", native_feature.name);
-                            losses.extend(shared.unread(&read, &place, &owner));
+                            let owner = (&sketch_id, native_feature.name.as_str());
+                            losses.extend(shared.unread(&read, &place, owner));
                             let closed = marker_sketch_profiles(
                                 &read.entities,
                                 |_| true,
@@ -3485,7 +3533,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                         "Sketch {sketch_id} (feature {}) marker {} takes the arc of its `sgSketch` curve record at {offset}, which, placed in the sketch, ends off its endpoint point records",
                                         native_feature.name,
                                         marker.id()
-                                    )),
+                                    )).about(&sketch_id),
                                 );
                             }
                             let marker_ids = lane_marker_ids.get_or_init(|| {
@@ -3623,10 +3671,21 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 }
             }
             let mut unread_records = Vec::new();
-            for offset in record_lists.curves_in(start..end) {
-                if marker_offsets.contains(u64_from_index(offset)) {
-                    continue;
-                }
+            let own_curves = own_lists.iter();
+            let own_curves = own_curves.flat_map(|&list| record_lists.curves_of(list));
+            let own_curves = own_curves.filter(|&offset| {
+                let offset = u64_from_index(offset);
+                let owner = feature_of_marker.get(&offset);
+                !object_marker_ids.contains_key(&offset)
+                    && owner.is_none_or(|owner| *owner == Some(native_feature.id.as_str()))
+            });
+            let other_curves = record_lists.curves_in(start..end).filter(|&offset| {
+                let list = record_lists.list_of(offset);
+                !in_own_list(offset)
+                    && !marker_offsets.contains(u64_from_index(offset))
+                    && !list.is_some_and(|list| marked_lists.contains(&list))
+            });
+            for offset in own_curves.chain(other_curves) {
                 let listed = match listed_entity(
                     &lane.native_payload,
                     record_lists,
@@ -3704,7 +3763,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 },
                 unread_records,
                 &project_coordinates,
-                &format!("Sketch {sketch_id} (feature {})", native_feature.name),
+                (&sketch_id, native_feature.name.as_str()),
             ));
             let listed_curves = listed_entities.values().any(|(geometry, _, _)| {
                 !matches!(
@@ -3730,7 +3789,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     losses.push(crate::loss::SldprtLossCode::SketchMarkerRecordUnread.note(format!(
                         "Sketch {sketch_id} (feature {}): a corner of its rectangle lies outside the range of sketch coordinates, so the rectangle is not drawn",
                         native_feature.name,
-                    )));
+                    )).about(&sketch_id));
                 }
             }
             resolve_two_center_semicircle_profile(
@@ -3745,7 +3804,16 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 &mut projected,
                 QUANTUM,
             );
-            resolve_connected_marker_arcs(&mut projected, QUANTUM);
+            let assumed_three_point = resolve_connected_marker_arcs(&mut projected, QUANTUM);
+            if assumed_three_point > 0 {
+                losses.push(
+                    crate::loss::SldprtLossCode::SketchMarkerReadingUntested.note(format!(
+                        "sketch {sketch_id}: {assumed_three_point} connected marker-arc component(s) \
+                         fitted a circle from three endpoints, which admits any non-collinear triple \
+                         without an independent witness."
+                    )).about(&sketch_id),
+                );
+            }
             for entity in &mut projected {
                 if let Some((geometry, endpoint_refs, center_ref)) =
                     listed_entities.get(entity.id())
@@ -3811,7 +3879,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             sketch.placement = placement;
                             losses.push(crate::loss::SldprtLossCode::SketchMarkerReadingUntested.note(format!(
                                 "sketch {sketch_id}: feature {feature} takes this sketch from its marker records in place of profile-stream sketch {stream}; the edges of the solid are too many to compare the two with them"
-                            )));
+                            )).about(&sketch_id));
                             None
                         }
                         MarkerReading::Unbound(reason) => Some(reason),
@@ -4263,34 +4331,7 @@ fn final_definition<'a>(
 }
 
 fn forget_sketch_notes(losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>, sketch: &SketchId) {
-    losses.retain(|loss| !names_sketch(&loss.message, sketch.as_str()));
-}
-
-fn names_sketch(message: &str, sketch: &str) -> bool {
-    message.match_indices(sketch).any(|(at, _)| {
-        let before = message.get(..at).and_then(|head| head.chars().next_back());
-        let after = at
-            .checked_add(sketch.len())
-            .and_then(|end| message.get(end..));
-        !before.is_some_and(continues_identity) && !after.is_some_and(name_continues)
-    })
-}
-
-fn name_continues(text: &str) -> bool {
-    let mut characters = text.chars();
-    match characters.next() {
-        Some(':') => characters.next().is_some_and(continues_identity),
-        Some(character) => continues_identity(character),
-        None => false,
-    }
-}
-
-fn continues_identity(character: char) -> bool {
-    !character.is_whitespace()
-        && !matches!(
-            character,
-            '.' | ',' | ';' | '(' | ')' | '[' | ']' | '"' | '\'' | '`'
-        )
+    losses.retain(|loss| !loss.is_about(sketch));
 }
 
 fn forget_projection_notes(
@@ -4298,12 +4339,9 @@ fn forget_projection_notes(
     from: usize,
     sketch: &SketchId,
 ) {
-    let charged = losses.split_off(from.min(losses.len()));
-    losses.extend(
-        charged
-            .into_iter()
-            .filter(|loss| !names_sketch(&loss.message, sketch.as_str())),
-    );
+    let mut charged = losses.split_off(from.min(losses.len()));
+    forget_sketch_notes(&mut charged, sketch);
+    losses.append(&mut charged);
 }
 
 fn marker_sketch_profiles(
@@ -5285,7 +5323,7 @@ fn legacy_config_collinear_sketch(
             native_feature.name,
             origins.len(),
             origin.0.offset()
-        )));
+        )).about(&sketch.id));
     }
     let ordinal = chain.len();
     chain.push((origin.0, origin.1, ordinal));

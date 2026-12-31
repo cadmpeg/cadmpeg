@@ -28,24 +28,30 @@ impl Serialize for DataBlockCountedIndexLane {
         wire.serialize_entry("data_block", &self.data_block)?;
         wire.serialize_entry("ordinal", &self.ordinal)?;
         wire.serialize_entry("declared_count", &self.frame.declared_count())?;
-        wire.serialize_entry("anchor_index", &anchor.atom.value())?;
-        wire.serialize_entry("raw_anchor_index", &RawCompactIndex(anchor.atom))?;
+        crate::native::features::borrowed_wires::serialize_token_pair(
+            &mut wire,
+            "anchor_index",
+            "raw_anchor_index",
+            anchor.atom.value(),
+            anchor.atom.raw(),
+        )?;
         wire.serialize_entry("anchor_data_block", anchor.target)?;
-        wire.serialize_entry(
-            "member_indices",
-            &IterWire(self.frame.members().map(|index| index.atom.value())),
-        )?;
-        wire.serialize_entry(
-            "raw_member_indices",
-            &IterWire(
-                self.frame
-                    .members()
-                    .map(|index| RawCompactIndex(index.atom)),
+        crate::native::features::borrowed_wires::serialize_located_tokens(
+            &mut wire,
+            (
+                "member_indices",
+                "raw_member_indices",
+                Some("member_data_blocks"),
+                None,
             ),
-        )?;
-        wire.serialize_entry(
-            "member_data_blocks",
-            &IterWire(self.frame.members().map(|index| index.target.as_str())),
+            self.frame.members().map(|index| {
+                (
+                    index.atom.value(),
+                    RawCompactIndex(index.atom),
+                    Some(index.target.as_str()),
+                    index.offset,
+                )
+            }),
         )?;
         wire.serialize_entry("source_offset", &self.frame.offset())?;
         wire.serialize_entry("anchor_source_offset", &anchor.offset)?;

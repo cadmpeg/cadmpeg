@@ -25,7 +25,9 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::OccurrenceDesign;
-use cadmpeg_ir::design::selection::{Anchor, PickContext, PickTarget, Picked, Selection};
+use cadmpeg_ir::design::selection::{
+    Anchor, OccurrencePath, PickContext, PickTarget, Picked, Selection,
+};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
@@ -46,7 +48,7 @@ pub(super) struct Joints {
     pub(super) features: Vec<Feature>,
     pub(super) groups: Vec<Container>,
     pub(super) loose: BTreeSet<Member>,
-    pub(super) grounded: BTreeMap<OccurrenceId, OccurrenceDesign>,
+    pub(super) occurrences: BTreeMap<OccurrenceId, OccurrenceDesign>,
     pub(super) parameters: Vec<StoredParameter>,
 }
 
@@ -66,7 +68,7 @@ pub(super) fn project(
         features: Vec::new(),
         groups: Vec::new(),
         loose: BTreeSet::new(),
-        grounded: BTreeMap::new(),
+        occurrences: BTreeMap::new(),
         parameters: Vec::new(),
     };
     let by_id = objects
@@ -76,7 +78,8 @@ pub(super) fn project(
     let mut grouped = BTreeMap::<&str, BTreeSet<Member>>::new();
     let by_owner = crate::native::properties_by_owner(properties);
     for record in assembly.joints {
-        let definition = products.definition(record.object()).unwrap_or(root);
+        let assembly_of = products.definition(record.object());
+        let definition = assembly_of.unwrap_or(root);
         match &record.body {
             JointBody::Grounded { reference, .. } => {
                 let occurrence = reference
@@ -86,9 +89,7 @@ pub(super) fn project(
                     .and_then(|object| products.resolve(definition, object, "").0.pop());
                 match occurrence {
                     Some(occurrence) => {
-                        joints
-                            .grounded
-                            .insert(occurrence, OccurrenceDesign::grounded());
+                        joints.occurrences.entry(occurrence).or_default().grounded = Some(true);
                     }
                     None => losses.push(FreecadLossCode::FeatureJointUnresolved.note(format!(
                         "grounded joint {} fixes an object that the scope holds no \
@@ -287,6 +288,14 @@ pub(super) fn project(
                         ));
                     }
                     None => {}
+                }
+                for connector in &joint.connectors {
+                    // A path from the document starts at an assembly that the
+                    // solver does not move.
+                    let path = assembly_of.and_then(|_| connector.component_path());
+                    if let Some(whole) = path.and_then(|path| products.whole(path)) {
+                        joints.occurrences.entry(whole).or_default().flexible = Some(false);
+                    }
                 }
                 let member = Member::Feature(id.clone());
                 match products.group_of(record.object()) {
@@ -546,7 +555,7 @@ fn mint(
                 property,
                 value,
                 expression,
-                Some(engine),
+                Some(engine.as_str()),
             )
             .ok()
         })
@@ -704,6 +713,11 @@ struct Products<'a> {
     ids: HashMap<&'a str, &'a str>,
     owners: HashMap<&'a str, &'a str>,
     joint_groups: BTreeSet<&'a str>,
+    occurrences: HashMap<&'a OccurrenceId, &'a Occurrence>,
+    /// The objects whose members the solver moves apart.
+    groups: BTreeSet<&'a str>,
+    /// The link array of each element object, and the index of the element.
+    elements: HashMap<&'a str, (&'a str, usize)>,
 }
 
 impl<'a> Products<'a> {
@@ -713,7 +727,7 @@ impl<'a> Products<'a> {
             .filter(|object| {
                 matches!(
                     object.type_name.as_str(),
-                    "Assembly::AssemblyObject" | "Assembly::JointGroup"
+                    "Assembly::AssemblyObject" | "Assembly::AssemblyLink" | "Assembly::JointGroup"
                 )
             })
             .map(|object| (object.id().as_str(), object.type_name.as_str()))
@@ -733,6 +747,22 @@ impl<'a> Products<'a> {
                 owners.entry(object).or_insert(property.owner.as_str());
             }
         }
+        let arrays = properties
+            .iter()
+            .filter(|property| property.name == "ElementList");
+        let elements = arrays
+            .flat_map(|property| {
+                let listed = property.links().iter().flatten().enumerate();
+                listed.filter_map(|(index, element)| {
+                    Some((element.object()?, (property.owner.as_str(), index)))
+                })
+            })
+            .collect();
+        let flexible: BTreeSet<&str> = properties
+            .iter()
+            .filter(|property| property.name == "Rigid" && property.sole_flag() == Some(false))
+            .map(|property| property.owner.as_str())
+            .collect();
         let mut definitions = HashMap::new();
         let mut native = HashMap::new();
         let mut primary = HashMap::<_, Vec<_>>::new();
@@ -787,12 +817,42 @@ impl<'a> Products<'a> {
                 .map(|object| (object.name().as_str(), object.id().as_str()))
                 .collect(),
             owners,
+            occurrences,
+            elements,
+            groups: objects
+                .iter()
+                .map(|object| (object.id().as_str(), object.type_name.as_str()))
+                .filter(|(object, kind)| match *kind {
+                    "Assembly::AssemblyLink" => flexible.contains(object),
+                    kind => matches!(kind, "App::LinkGroup" | "App::DocumentObjectGroup"),
+                })
+                .map(|(object, _)| object)
+                .collect(),
             joint_groups: owners_kind
                 .into_iter()
                 .filter(|(_, kind)| *kind == "Assembly::JointGroup")
                 .map(|(object, _)| object)
                 .collect(),
         }
+    }
+
+    /// The occurrence on `path` that the solver moves with all that it holds:
+    /// the first one that is no group. `None` where the path ends at it.
+    fn whole(&self, path: &OccurrencePath) -> Option<OccurrenceId> {
+        let (_, holders) = path.0.split_last()?;
+        let mut holders = holders
+            .iter()
+            .filter_map(|step| step.occurrence.occurrence_id());
+        let moves = holders.find(|id| {
+            let occurrence = self.occurrences.get(id);
+            let shown = occurrence.and_then(|occurrence| {
+                let prototype = self.definitions.get(&occurrence.prototype)?;
+                Some([&occurrence.native_ref, &prototype.native_ref])
+            });
+            let mut objects = shown.into_iter().flatten().flatten();
+            !objects.any(|object| self.groups.contains(object.as_str()))
+        })?;
+        Some(moves.clone())
     }
 
     fn group_of(&self, object: &str) -> Option<&'a str> {
@@ -835,6 +895,37 @@ impl<'a> Products<'a> {
         placed.next().is_none().then_some(occurrence)
     }
 
+    /// The one occurrence that shows `object` among those that `showing` gives
+    /// for an object, and the rest of `sub`. An element of a link array is named
+    /// by itself, or by the array and by the name or the index of the element in
+    /// `sub`.
+    fn shown<'s>(
+        &'s self,
+        object: &'s str,
+        sub: &'s str,
+        showing: impl Fn(&'s str) -> &'s [&'a Occurrence],
+    ) -> Option<(&'a Occurrence, &'s str)> {
+        if let Some(only) = Self::sole(object, showing(object).iter().copied()) {
+            return Some((only, sub));
+        }
+        let (array, index, rest) = match self.elements.get(object) {
+            Some(&(array, index)) => (array, index, sub),
+            None => {
+                let (segment, rest) = sub.split_once('.').unwrap_or((sub, ""));
+                let element = self.ids.get(segment).and_then(|id| self.elements.get(id));
+                let index = match element {
+                    Some(&(array, index)) => (array == object).then_some(index)?,
+                    None => segment.parse().ok()?,
+                };
+                (object, index, rest)
+            }
+        };
+        let id = crate::native::model_id("occurrence", array, index.to_string());
+        let mut placed = showing(array).iter().copied();
+        let element = placed.find(|occurrence| occurrence.id.as_str() == id)?;
+        Some((element, rest))
+    }
+
     fn route<'s>(
         &'s self,
         root: &'s ProductDefinitionId,
@@ -846,23 +937,27 @@ impl<'a> Products<'a> {
             .get(root)
             .and_then(|d| d.native_ref.as_ref())
             .is_some_and(|id| id.as_str() == object);
+        let mut rest = sub;
         let mut path: Vec<&'s Occurrence> = if own {
             Vec::new()
         } else {
-            let occurrence = Self::sole(
-                object,
-                self.primary.get(object).into_iter().flatten().copied(),
-            )?;
+            let showing = |object: &'s str| self.primary.get(object).map_or(&[][..], Vec::as_slice);
+            let (occurrence, tail) = self.shown(object, sub, showing)?;
+            rest = tail;
             self.placements
                 .path_to(occurrence, |owner| owner.id == *root, sole)?
         };
-        let mut rest = sub;
         while let Some((segment, tail)) = rest.split_once('.') {
             let prototype = path.last().map_or(root, |last| &last.prototype);
-            let Some(next) = self.ids.get(segment).and_then(|segment| {
-                let children = self.children.get(&(prototype, *segment))?.iter().copied();
-                Self::sole(segment, children)
-            }) else {
+            let showing = |object: &'s str| {
+                let children = self.children.get(&(prototype, object));
+                children.map_or(&[][..], Vec::as_slice)
+            };
+            let Some((next, tail)) = self
+                .ids
+                .get(segment)
+                .and_then(|segment| self.shown(segment, tail, showing))
+            else {
                 break;
             };
             path.push(next);

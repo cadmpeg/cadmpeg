@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::codec::DecodeOptions;
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_test_support::EditableDecodeResult;
 use std::io::Cursor;
 
-use crate::test_support::assembly_fixture::{f3d_without_brep, XREF_ROLE};
+use crate::loss::F3dLossCode;
+use crate::test_support::assembly_fixture::{
+    f3d_without_brep, properties_payload, referencing_f3d_with_properties, XREF_ROLE,
+};
+use crate::F3dCodec;
 
 fn single_type_metadata(
     type_guid: &str,
@@ -244,4 +249,130 @@ fn empty_model_maps_with_outgoing_references_are_an_assembly_without_docstruct()
         .unwrap()
         .attributes
         .contains_key("docstruct_type"));
+}
+
+/// One document at each decode depth.
+fn decode_depths(archive: &[u8]) -> [EditableDecodeResult; 3] {
+    use cadmpeg_core::decode::DecodeDepth;
+    [
+        DecodeDepth::Container,
+        DecodeDepth::Geometry,
+        DecodeDepth::Design,
+    ]
+    .map(|depth| {
+        let options = DecodeOptions {
+            demand: depth.into(),
+            ..DecodeOptions::default()
+        };
+        EditableDecodeResult::from(
+            F3dCodec
+                .decode(&mut Cursor::new(archive), &options)
+                .expect("a document type does not refuse the document"),
+        )
+    })
+}
+
+fn count(decoded: &EditableDecodeResult, code: &cadmpeg_ir::report::loss::LossKind) -> usize {
+    decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == *code)
+        .count()
+}
+
+fn given_up_properties(decoded: &EditableDecodeResult) -> usize {
+    decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            cadmpeg_ir::unknown::part::gives_up(&loss.code)
+                && loss.message.contains("Properties.dat")
+        })
+        .count()
+}
+
+fn docstruct_attributes(
+    decoded: &EditableDecodeResult,
+) -> &std::collections::BTreeMap<cadmpeg_core::text::NonBlankString, String> {
+    &decoded.ir().source.as_ref().unwrap().attributes
+}
+
+/// Spec §1.2: a non-empty payload is a JSON object whose `docstruct` member
+/// states `type` as a string. An entry that breaks this states no kind of
+/// document, so the missing geometry stays an error.
+#[test]
+fn an_unreadable_document_type_keeps_the_geometry_errors() {
+    let mut short = properties_payload(br#"{"docstruct":{"type":"assembly-design"}}"#);
+    short.pop();
+    for properties in [
+        short,
+        Vec::new(),
+        vec![0, 0, 0],
+        properties_payload(br#"{"docstruct":{"type":"assembly-design""#),
+        properties_payload(b"{\"docstruct\":{\"type\":\"\xff\"}}"),
+        properties_payload(br#"["docstruct"]"#),
+        properties_payload(br#"{"docstruct":null}"#),
+        properties_payload(br#"{"docstruct":{"version":"1.0.0"}}"#),
+        properties_payload(br#"{"docstruct":{"type":1}}"#),
+    ] {
+        for decoded in decode_depths(&referencing_f3d_with_properties(Some(&properties))) {
+            for code in [
+                F3dLossCode::GeometryNotTransferred,
+                F3dLossCode::TopologyNotTransferred,
+                F3dLossCode::MissingGeometryStream,
+            ] {
+                assert_eq!(count(&decoded, &code.kind()), 1, "{code:?} {properties:?}");
+            }
+            assert_eq!(count(&decoded, &F3dLossCode::DocumentTypeAssumed.kind()), 1);
+            assert_eq!(
+                count(&decoded, &F3dLossCode::AssemblyComponentsExternal.kind()),
+                1
+            );
+            assert_eq!(given_up_properties(&decoded), 1, "{properties:?}");
+            assert!(!docstruct_attributes(&decoded).contains_key("docstruct_type"));
+        }
+    }
+}
+
+/// Spec §1.2: a document without a `docstruct` declaration, without a B-rep
+/// stream and with outgoing references is an assembly.
+#[test]
+fn an_unstated_document_type_is_an_assembly_without_a_geometry_error() {
+    let empty_slot = 0_u32.to_le_bytes().to_vec();
+    let undeclared = properties_payload(b"{}");
+    for properties in [None, Some(empty_slot), Some(undeclared)] {
+        for decoded in decode_depths(&referencing_f3d_with_properties(properties.as_deref())) {
+            assert!(decoded
+                .report()
+                .losses
+                .iter()
+                .all(|loss| loss.severity < cadmpeg_ir::report::Severity::Error));
+            assert_eq!(
+                count(&decoded, &F3dLossCode::AssemblyComponentsExternal.kind()),
+                1
+            );
+            assert_eq!(count(&decoded, &F3dLossCode::DocumentTypeAssumed.kind()), 0);
+            assert_eq!(given_up_properties(&decoded), 0);
+        }
+    }
+}
+
+#[test]
+fn an_unreadable_subtype_is_charged_and_keeps_the_document_type() {
+    let properties = properties_payload(br#"{"docstruct":{"type":"assembly-design","subtype":7}}"#);
+    for decoded in decode_depths(&referencing_f3d_with_properties(Some(&properties))) {
+        let attributes = docstruct_attributes(&decoded);
+        assert_eq!(
+            attributes.get("docstruct_type").map(String::as_str),
+            Some("assembly-design")
+        );
+        assert!(!attributes.contains_key("docstruct_subtype"));
+        assert_eq!(given_up_properties(&decoded), 1);
+        assert_eq!(
+            count(&decoded, &F3dLossCode::GeometryNotTransferred.kind()),
+            0
+        );
+    }
 }

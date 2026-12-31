@@ -74,11 +74,10 @@ pub(super) fn edge_ranges_omitted(
             continue;
         };
         let stated = match records.curves(curve.as_str()).map(|curve| &curve.geometry) {
-            Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_))) | None => false,
             Some(CurveGeometry::Solved(geometry)) => {
                 range_stated_by_vertices(ctx, edge, geometry, &vertices)?
             }
-            Some(_) => false,
+            Some(_) | None => false,
         };
         if !stated {
             omitted.push(edge.id.as_str());
@@ -256,6 +255,11 @@ pub(super) fn unwritable_content(
             ("physical_token", appearance.physical_token.take().is_some()),
             ("category", appearance.category.take().is_some()),
             (
+                "textures",
+                !std::mem::take(&mut appearance.textures).is_empty(),
+            ),
+            ("library_id", appearance.library_id.take().is_some()),
+            (
                 "properties",
                 !std::mem::take(&mut appearance.properties).is_empty(),
             ),
@@ -279,6 +283,17 @@ pub(super) fn unwritable_content(
          record has no field for; each is written with its name and base colour",
         &named,
     ));
+    losses.extend(
+        ListedExportLoss::ValueUnwritable.note(
+            "SLDPRT",
+            "does not represent appearance binding precedence",
+            ir.model
+                .appearance_bindings
+                .iter()
+                .filter(|binding| binding.precedence.is_some())
+                .map(|binding| binding.id.as_str()),
+        ),
+    );
     losses.extend(
         note(
             SldprtLossCode::WriterSubdOmitted,
@@ -819,5 +834,51 @@ mod tests {
         let mut limits = ResourceLimits::desktop();
         limits.max_recursion_depth = 0;
         assert!(quarter_arc_stated(limits).unwrap());
+    }
+
+    #[test]
+    fn textures_library_id_and_binding_precedence_charge_losses() {
+        use cadmpeg_ir::appearance::{
+            Appearance, AppearanceBinding, AppearanceTarget, TextureAssetId, TextureRef,
+        };
+        use cadmpeg_ir::design::configuration::AppearancePrecedence;
+        use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId};
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let body_id: BodyId = ir.geometry.bodies[0].id.clone();
+        let app_id: AppearanceId = mint("test:model:entity#appearance");
+        let tex = TextureRef::new(
+            TextureAssetId::Guid(cadmpeg_core::text::NonBlankString::new("tex-1").unwrap()),
+            "generic_diffuse".to_owned(),
+            "UnifiedBitmapSchema".to_owned(),
+            cadmpeg_ir::appearance::TextureMap2d::new(),
+        );
+        ir.model.appearances.push(Appearance {
+            textures: vec![tex],
+            library_id: Some("lib".to_owned()),
+            ..Appearance::new(app_id.clone())
+        });
+        let binding_id: AppearanceBindingId = mint("test:model:entity#binding");
+        ir.model.appearance_bindings.push(AppearanceBinding {
+            precedence: Some(AppearancePrecedence::Outer),
+            ..AppearanceBinding::new(binding_id, AppearanceTarget::Body(body_id), app_id)
+        });
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+        let digests = cadmpeg_ir::source_fidelity::CodecDigests::default();
+        let held = super::HeldPmi {
+            retained: false,
+            digests: &digests,
+            histories: &[],
+        };
+        let losses = super::unwritable_content(&mut ir, held, &ctx).unwrap();
+        assert!(losses.iter().any(|loss| {
+            loss.code == super::SldprtLossCode::WriterAppearanceFieldsOmitted.kind()
+                && loss.message.contains("textures")
+                && loss.message.contains("library_id")
+        }));
+        assert!(losses
+            .iter()
+            .any(|loss| { loss.message.contains("binding precedence") }));
     }
 }

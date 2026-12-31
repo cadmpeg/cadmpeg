@@ -8,7 +8,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-fn charges(result: &DecodeResult, code: SolidEdgeLossCode) -> bool {
+pub(super) fn charges(result: &DecodeResult, code: SolidEdgeLossCode) -> bool {
     result
         .report()
         .losses

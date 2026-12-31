@@ -16,7 +16,7 @@ use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::Targets;
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Members, PickTarget, Picked, Picks};
-use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -33,8 +33,7 @@ use crate::classification::FeatureClass;
 use crate::design_v11::sketch::{model_point, off_plane};
 use crate::frame::Frame;
 use crate::history::literals::{
-    parse_point3_mm, parse_positive_length_mm, parse_vector3, strip_diameter_modifier,
-    valid_direction, DimensionText, DisplayNumber,
+    dimension_display, parse_point3_mm, parse_vector3, valid_direction,
 };
 use crate::history::parameters::EndConditionToken as Token;
 use crate::records;
@@ -152,7 +151,10 @@ impl<'a> Reader<'a> {
         let children = read.children(hole);
         let drawn = |sketch: &records::Feature| {
             let mut texts = sketch.parameters.values();
-            texts.any(|text| strip_diameter_modifier(text).is_some())
+            texts.any(|text| {
+                dimension_display(text)
+                    == Some(crate::design_read::parameters::DimensionDisplay::Diameter)
+            })
         };
         let mut position = read.objects.hole_positions.get(&hole.id).copied();
         let mut profile = read.objects.hole_profiles.get(&hole.id).copied();
@@ -410,16 +412,8 @@ impl<'a> ProfileEvidence<'a> {
 /// The length that a dimension displays as `text`. A number without a unit is
 /// in the document's length unit, and in millimetres where that is unread.
 fn displayed_length(context: &Context<'_>, text: &str) -> Option<PositiveLength> {
-    parse_positive_length_mm(DimensionText::of(text).number).or_else(|| {
-        let (factor, quantity) = context
-            .entries
-            .length_unit
-            .map_or((1.0, Quantity::LENGTH), UnitSymbol::canonical);
-        let number = DisplayNumber::of(text)?.number;
-        (quantity == Quantity::LENGTH)
-            .then(|| PositiveLength::new(number * factor))
-            .flatten()
-    })
+    crate::history::literals::parse_dimension_display_length_in(text, context.entries.length_unit)
+        .and_then(|length| PositiveLength::try_from(length).ok())
 }
 
 pub(super) fn hole_profile<'a>(
@@ -1162,7 +1156,9 @@ fn thread_dimensions(record: &records::Feature) -> (Option<&str>, Option<&str>) 
         let Some(text) = record.parameters.get(name.as_str()) else {
             continue;
         };
-        if strip_diameter_modifier(text).is_some() {
+        if dimension_display(text)
+            == Some(crate::design_read::parameters::DimensionDisplay::Diameter)
+        {
             diameter = Some(name.as_str());
         } else {
             blind = Some(name.as_str());
@@ -1212,9 +1208,12 @@ fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
             }
         }
         let alike = |threads: &[String]| {
-            let sizes = |thread: &String| Some(&context.read.record_of_id(thread)?.parameters);
-            let first = threads.first().and_then(sizes);
-            threads.iter().all(|thread| sizes(thread) == first)
+            unanimous(
+                threads
+                    .iter()
+                    .map(|thread| Some(&context.read.record_of_id(thread)?.parameters)),
+            )
+            .is_some()
         };
         match (terminated.as_slice(), traversed.as_slice()) {
             ([thread, ..], _) if alike(&terminated) => Some(thread.clone()),
