@@ -165,6 +165,12 @@ pub fn ccw_range(center: Point2, from: Point2, to: Point2) -> Option<[Angle; 2]>
     Some([Angle::new(start)?, Angle::new(end)?])
 }
 
+/// The corners of the rectangle that two values of each coordinate span, in
+/// the order `(u0, v0)`, `(u1, v0)`, `(u1, v1)`, `(u0, v1)`.
+pub fn product_corners<T: Copy>(u: [T; 2], v: [T; 2]) -> [(T, T); 4] {
+    [(u[0], v[0]), (u[1], v[0]), (u[1], v[1]), (u[0], v[1])]
+}
+
 /// Twice the signed area of a finite polygon. Exact products preserve small
 /// areas under translation and cancel intermediate products outside f64 range.
 pub fn polygon_area_twice<P: Copy + Into<Point2>>(points: &[P]) -> Option<FiniteReal> {

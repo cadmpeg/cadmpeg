@@ -13,6 +13,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::product_corners;
 
 use crate::geometry;
 use crate::writer::{push_ref, push_refs, Ref, StepEmit};
@@ -89,10 +90,7 @@ impl PatchSides {
     ) -> Result<Result<NaturalBound, &'static str>, ResourceLimit> {
         let [[u0, u1], [v0, v1]] = self.domain;
         let mut corners = [Point3::new(0.0, 0.0, 0.0); 4];
-        for (corner, (u, v)) in corners
-            .iter_mut()
-            .zip([(u0, v0), (u1, v0), (u1, v1), (u0, v1)])
-        {
+        for (corner, (u, v)) in corners.iter_mut().zip(product_corners([u0, u1], [v0, v1])) {
             let Some(point) = finite_or_refusal(nurbs_surface_point(admission, nurbs, u, v))?
             else {
                 return Ok(Err("a parameter rectangle corner does not evaluate"));

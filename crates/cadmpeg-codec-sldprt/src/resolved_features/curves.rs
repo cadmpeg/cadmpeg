@@ -35,7 +35,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, loops, Chain, Link};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::numeric::planar::circle;
+use cadmpeg_ir::numeric::planar::{circle, product_corners};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::borrow::Borrow;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -1549,10 +1549,6 @@ pub(super) fn ordered_rectangle_corners(points: &[Point2]) -> Option<[Point2; 4]
     ordered_corners(points, |left, right| left == right)
 }
 
-fn product_corners<T: Copy>(u: [T; 2], v: [T; 2]) -> [(T, T); 4] {
-    [(u[0], v[0]), (u[1], v[0]), (u[1], v[1]), (u[0], v[1])]
-}
-
 fn ordered_corners(points: &[Point2], same: impl Fn(f64, f64) -> bool) -> Option<[Point2; 4]> {
     if !matches!(points.len(), 3 | 4) {
         return None;
@@ -1812,12 +1808,8 @@ pub(super) fn indexed_rectangle_from_line_cycle(
             {
                 return None;
             }
-            [
-                Point2::new(*first_u, *first_v),
-                Point2::new(*first_u, *second_v),
-                Point2::new(*second_u, *first_v),
-                Point2::new(*second_u, *second_v),
-            ]
+            product_corners([*first_u, *second_u], [*first_v, *second_v])
+                .map(|(u, v)| Point2::new(u, v))
         }
         [(_, a), (_, b), (_, c)] => ordered_corners(
             &[
