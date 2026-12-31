@@ -59,8 +59,7 @@ fn place_of(side: &PlanarSegment, point: Point2) -> Option<f64> {
         PlanarSegment::Line { start, end } => {
             let along = [end.u - start.u, end.v - start.v];
             let square = along[0] * along[0] + along[1] * along[1];
-            let place =
-                ((point.u - start.u) * along[0] + (point.v - start.v) * along[1]) / square;
+            let place = ((point.u - start.u) * along[0] + (point.v - start.v) * along[1]) / square;
             (0.0..=1.0).contains(&place).then_some(place)
         }
         PlanarSegment::Arc {
@@ -149,11 +148,7 @@ pub fn loops_cross(first: &[PlanarSegment], second: &[PlanarSegment], tolerance:
 /// Whether `inner` lies in `outer`: it has a part strictly inside and no part
 /// strictly outside.
 #[must_use]
-pub fn loop_lies_inside(
-    inner: &[PlanarSegment],
-    outer: &[PlanarSegment],
-    tolerance: f64,
-) -> bool {
+pub fn loop_lies_inside(inner: &[PlanarSegment], outer: &[PlanarSegment], tolerance: f64) -> bool {
     has_piece(inner, outer, tolerance, Side::Inside)
         && !has_piece(inner, outer, tolerance, Side::Outside)
 }
@@ -217,10 +212,7 @@ fn sides_pass_through(first: &PlanarSegment, second: &PlanarSegment, tolerance: 
             [a, b, c, d].iter().all(|&end| gap(point, end) > tolerance)
                 && place_of(first, point)
                     .and_then(|place| direction(first, place, true))
-                    .zip(
-                        place_of(second, point)
-                            .and_then(|place| direction(second, place, true)),
-                    )
+                    .zip(place_of(second, point).and_then(|place| direction(second, place, true)))
                     .is_some_and(|(x, y)| (x[0] * y[1] - x[1] * y[0]).abs() > EPS_PARALLEL)
         })
 }
@@ -285,8 +277,8 @@ pub fn loop_crosses_itself(sides: &[PlanarSegment], tolerance: f64) -> bool {
             if i == j || !boxes_overlap(bounds[i], bounds[j], tolerance) {
                 return false;
             }
-            let at_corner = (i + count - 1) % count != j
-                && passes_through_side(sides, i, &sides[j], tolerance);
+            let at_corner =
+                (i + count - 1) % count != j && passes_through_side(sides, i, &sides[j], tolerance);
             let twice = i < j
                 && (i + 1) % count != j
                 && (j + 1) % count != i

@@ -225,8 +225,13 @@ impl PlanarSpans {
 
     fn part(&self, [from, to]: [f64; 2]) -> impl Iterator<Item = Cow<'_, Piece>> {
         let range = [from.min(to), from.max(to)];
-        self.pieces
+        // The pieces ascend in the parameter, so a short range reads few.
+        let first = self
+            .pieces
+            .partition_point(|piece| piece.range[1] < range[0]);
+        self.pieces[first..]
             .iter()
+            .take_while(move |piece| piece.range[0] <= range[1])
             .filter_map(move |piece| piece.within(range))
     }
 

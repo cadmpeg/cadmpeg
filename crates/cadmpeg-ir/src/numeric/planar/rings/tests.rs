@@ -7,7 +7,12 @@ use crate::scalar::PositiveLength;
 const EPS_TEST: f64 = 1.0e-9;
 
 fn sides(corners: &[[f64; 2]]) -> Vec<PlanarSegment> {
-    polygon_sides(&corners.iter().map(|&at| Point2::from(at)).collect::<Vec<_>>())
+    polygon_sides(
+        &corners
+            .iter()
+            .map(|&at| Point2::from(at))
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn circle(center: [f64; 2], radius: f64) -> Vec<PlanarSegment> {
@@ -38,7 +43,11 @@ fn a_touch_between_two_loops_is_not_a_crossing() {
     let beside = sides(&[[4.0, 0.0], [6.0, 0.0], [6.0, 4.0], [4.0, 4.0]]);
     assert!(!loops_cross(&square, &beside, EPS_TEST));
     assert!(!loop_lies_inside(&beside, &square, EPS_TEST));
-    assert!(!loops_cross(&circle([0.0, 0.0], 2.0), &circle([1.0, 0.0], 1.0), EPS_TEST));
+    assert!(!loops_cross(
+        &circle([0.0, 0.0], 2.0),
+        &circle([1.0, 0.0], 1.0),
+        EPS_TEST
+    ));
     assert!(!loops_cross(&square, &square, EPS_TEST));
 }
 
@@ -60,7 +69,14 @@ fn a_pinched_loop_and_a_slit_do_not_cross_themselves() {
     for loop_ in [
         sides(&SQUARE),
         // Two lobes with one shared corner.
-        sides(&[[0.0, 0.0], [1.0, 1.0], [2.0, 0.0], [2.0, 2.0], [1.0, 1.0], [0.0, 2.0]]),
+        sides(&[
+            [0.0, 0.0],
+            [1.0, 1.0],
+            [2.0, 0.0],
+            [2.0, 2.0],
+            [1.0, 1.0],
+            [0.0, 2.0],
+        ]),
         // A corner on a side.
         sides(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [2.0, 0.0], [0.0, 4.0]]),
         // A keyhole slit to a hole.
@@ -88,7 +104,14 @@ fn sides_that_pass_through_each_other_cross() {
     for loop_ in [
         sides(&[[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 8.0]]),
         // The crossing is a corner of the loop on both passes.
-        sides(&[[0.0, 0.0], [1.0, 1.0], [3.0, 3.0], [3.0, 0.0], [1.0, 1.0], [0.0, 3.0]]),
+        sides(&[
+            [0.0, 0.0],
+            [1.0, 1.0],
+            [3.0, 3.0],
+            [3.0, 0.0],
+            [1.0, 1.0],
+            [0.0, 3.0],
+        ]),
         // The crossing is a corner on one pass.
         sides(&[[0.0, 0.0], [2.0, 2.0], [4.0, 4.0], [4.0, 0.0], [0.0, 4.0]]),
     ] {

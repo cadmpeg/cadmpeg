@@ -21,7 +21,7 @@ fn nested_loops_alternate_between_outer_and_inner() {
         square(0.2, 0.8, false),
         square(0.4, 0.6, true),
     ];
-    let (faces, assumed) = faces(loops, true).unwrap();
+    let (faces, assumed, _) = faces(loops, true).unwrap();
     assert!(!assumed);
     assert_eq!(faces.iter().map(Vec::len).collect::<Vec<_>>(), vec![2, 1]);
     assert!(winding(&faces[0][0]) > 0.0);
@@ -31,7 +31,7 @@ fn nested_loops_alternate_between_outer_and_inner() {
 
 #[test]
 fn loops_of_a_reversed_face_wind_the_other_way() {
-    let (faces, assumed) =
+    let (faces, assumed, _) =
         faces(vec![square(0.0, 1.0, true), square(0.2, 0.8, true)], false).unwrap();
     assert!(assumed);
     assert!(winding(&faces[0][0]) < 0.0);
@@ -55,7 +55,7 @@ fn an_inner_loop_joins_the_face_that_holds_it() {
         square(0.2, 0.8, false),
         square(5.2, 5.8, false),
     ];
-    let (faces, assumed) = faces(loops.clone(), true).unwrap();
+    let (faces, assumed, _) = faces(loops.clone(), true).unwrap();
     assert!(!assumed);
     assert_eq!(
         faces,
@@ -85,7 +85,7 @@ fn winding_keeps_precision_far_from_origin() {
 fn nesting_checks_all_overlapping_periods_on_a_helical_patch() {
     let ribbon = vec![[0.0, 0.0], [2.0, 0.0], [7.0, 5.0], [5.0, 5.0]];
     let hole = vec![[0.2, 0.05], [0.4, 0.05], [0.4, 0.15], [0.2, 0.15]];
-    let found = super::nesting(&[ribbon, hole], [Some(std::f64::consts::TAU), None]).unwrap();
+    let found = super::nesting(&[ribbon, hole], 0.0, [Some(std::f64::consts::TAU), None]).unwrap();
     assert!(found.contains(0, 1));
 }
 
@@ -98,4 +98,56 @@ fn trim_loops_that_cross_are_refused() {
         .map(|side| segment(corners[side], corners[(side + 1) % 4]))
         .collect();
     assert!(faces(vec![bow], true).is_err(), "one loop");
+}
+
+/// A loop of straight trim curves through `corners`.
+fn through(corners: &[[f64; 2]]) -> Vec<Nurbs<2>> {
+    corners
+        .iter()
+        .zip(corners.iter().cycle().skip(1))
+        .map(|(&from, &to)| segment(from, to))
+        .collect()
+}
+
+#[test]
+fn a_hole_that_crosses_itself_is_left_out_and_its_face_stands() {
+    let bow = through(&[[0.2, 0.2], [0.6, 0.6], [0.6, 0.2], [0.2, 0.5]]);
+    let loops = vec![square(0.0, 1.0, true), bow, square(0.7, 0.9, false)];
+    let (faces, _, left_out) = faces(loops, true).unwrap();
+    assert_eq!(left_out, 1);
+    assert_eq!(faces.iter().map(Vec::len).collect::<Vec<_>>(), vec![2]);
+}
+
+#[test]
+fn holes_that_touch_keep_their_face() {
+    let tangent = through(&[[0.0, 0.5], [0.2, 0.3], [0.3, 0.6]]);
+    let corner = vec![
+        square(0.0, 1.0, true),
+        tangent,
+        square(0.4, 0.6, false),
+        square(0.6, 0.8, false),
+    ];
+    let (faces, _, left_out) = faces(corner, true).unwrap();
+    assert_eq!(left_out, 0);
+    assert_eq!(faces.iter().map(Vec::len).collect::<Vec<_>>(), vec![4]);
+}
+
+#[test]
+fn a_keyhole_slit_keeps_its_face() {
+    let slit = through(&[
+        [0.0, 0.0],
+        [1.0, 0.0],
+        [1.0, 1.0],
+        [0.0, 1.0],
+        [0.0, 0.5],
+        [0.3, 0.5],
+        [0.3, 0.7],
+        [0.7, 0.7],
+        [0.7, 0.3],
+        [0.3, 0.3],
+        [0.3, 0.5],
+        [0.0, 0.5],
+    ]);
+    let (faces, _, left_out) = faces(vec![slit], true).unwrap();
+    assert_eq!((faces.len(), left_out), (1, 0));
 }

@@ -1796,9 +1796,18 @@ impl Builder<'_, '_, '_, '_> {
             Ok(bounded) => {
                 match bounded.trims {
                     Trims::Absent => {}
-                    Trims::Read { region_assumed } => {
+                    Trims::Read {
+                        region_assumed,
+                        holes_left_out,
+                    } => {
                         if region_assumed {
                             self.tallies.trim_regions.push(prim.path.clone());
+                        }
+                        if holes_left_out > 0 {
+                            self.tallies.trims.push(format!(
+                                "{}: {holes_left_out} crossing trim holes are left out",
+                                prim.path
+                            ));
                         }
                     }
                     Trims::Dropped(reason) => {

@@ -1390,7 +1390,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             positions.push(position);
             polygons.push(polygon);
         }
-        let outer = nesting(&polygons, periods).ok()?.outermost()?;
+        let outer = nesting(&polygons, 0.0, periods).ok()?.outermost()?;
         positions.get(outer).copied()
     }
 

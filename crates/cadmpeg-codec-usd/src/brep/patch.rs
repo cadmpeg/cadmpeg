@@ -6,12 +6,15 @@
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::numeric::planar::{
-    bounds, polygon_area_twice, polygon_boundaries_intersect, polygon_is_simple,
+use cadmpeg_ir::numeric::planar::rings::{
+    loop_crosses_itself, loop_lies_inside, loops_cross, polygon_sides,
 };
+use cadmpeg_ir::numeric::planar::{bounds, polygon_area_twice};
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::lift::lifted;
@@ -24,7 +27,10 @@ use crate::schema::patch::{PatchData, TrimCurve};
 
 const LOOP_CLOSURE: f64 = 1e-6;
 const RANGE_SLACK: f64 = 1e-9;
-const SPAN_SAMPLES: usize = 16;
+/// The chord error of a sampled trim curve, as a part of its size.
+const CHORD_ERROR: f64 = 1e-3;
+// resource-cap: MAX_TRIM_CHORDS = 2
+const MAX_TRIM_CHORDS: usize = 4096;
 const SEAM_SAMPLES: usize = 8;
 // resource-cap: MAX_TRIM_CURVES = 2
 const MAX_TRIM_CURVES: usize = 4096;
@@ -41,7 +47,11 @@ pub(crate) struct Bounded {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Trims {
     Absent,
-    Read { region_assumed: bool },
+    Read {
+        region_assumed: bool,
+        /// The crossing holes that the faces stand without.
+        holes_left_out: usize,
+    },
     Dropped(String),
 }
 
@@ -157,30 +167,38 @@ fn trim_curve(curve: &TrimCurve) -> Result<Nurbs<2>, String> {
     }
 }
 
-fn samples(curve: &Nurbs<2>) -> Vec<Uv> {
-    let Some([low, high]) = curve.domain() else {
-        return Vec::new();
-    };
-    let Some(count) = curve
-        .points
-        .len()
-        .checked_sub(curve.degree)
-        .map(|spans| spans.max(1))
-        .and_then(|spans| spans.checked_mul(SPAN_SAMPLES))
-    else {
-        return Vec::new();
-    };
-    let Some(count_value) = f64_from_index(count) else {
-        return Vec::new();
-    };
-    (0..count)
-        .filter_map(|index| {
-            let t =
-                cadmpeg_ir::scalar::interpolate(low, high, f64_from_index(index)? / count_value)?
-                    .get();
-            curve.point_at(t)
+/// The starts of chords of `curve`, and the farthest that the curve leaves
+/// them. No point for a curve that has no bounded chords.
+fn chords(curve: &Nurbs<2>) -> (Vec<Uv>, f64) {
+    let [low, high] = bounds(&curve.points);
+    let error = CHORD_ERROR * (high[0] - low[0]).max(high[1] - low[1]);
+    let chords = u32::try_from(curve.degree)
+        .ok()
+        .and_then(|degree| {
+            PcurveNurbs::from_lanes(
+                degree,
+                curve.knots.clone(),
+                curve.points.iter().copied().map(Point2::from).collect(),
+                Some(curve.weights.clone()),
+                false,
+            )
+            .ok()
         })
-        .collect()
+        .and_then(|curve| PlanarSpans::of_period(&curve))
+        .and_then(|spans| spans.chords(None, error, MAX_TRIM_CHORDS))
+        .unwrap_or_default();
+    let points = chords
+        .iter()
+        .map(|((from, _), _)| [from.u, from.v])
+        .collect();
+    (
+        points,
+        chords.iter().map(|(_, off)| *off).fold(0.0, f64::max),
+    )
+}
+
+fn samples(curve: &Nurbs<2>) -> Vec<Uv> {
+    chords(curve).0
 }
 
 fn start(curve: &Nurbs<2>) -> Option<Uv> {
@@ -259,37 +277,67 @@ pub(crate) fn reversed_loop(curves: &[Nurbs<2>]) -> Option<Vec<Nurbs<2>>> {
 }
 
 /// The nesting of closed `polygons`, none of them empty, in a parameter
-/// plane that repeats with `periods`.
+/// plane that repeats with `periods`. Two polygons can touch within
+/// `contact`.
 pub(crate) fn nesting(
     polygons: &[Vec<Uv>],
+    contact: f64,
     periods: [Option<f64>; 2],
 ) -> Result<Nesting, cadmpeg_ir::math::period::LiftError> {
     Nesting::try_new(polygons.len(), |outer, inner| {
-        let probe_idx = const { SPAN_SAMPLES / 2 }
-            .checked_rem(polygons[inner].len())
-            .unwrap_or(0);
-        let probe = polygons[inner][probe_idx];
-        cadmpeg_ir::numeric::planar::encloses_periodic(&polygons[outer], probe, periods)
+        let boundary = polygon_sides(&corners(&polygons[outer]));
+        let polygon = &polygons[inner];
+        // A point where the two loops do not touch.
+        let probe = polygon
+            .iter()
+            .zip(polygon.iter().cycle().skip(1))
+            .map(|(a, b)| [f64::midpoint(a[0], b[0]), f64::midpoint(a[1], b[1])])
+            .find(|&point| {
+                boundary
+                    .iter()
+                    .all(|side| side.distance(point.into()) > contact)
+            });
+        probe.map_or(Ok(false), |probe| {
+            cadmpeg_ir::numeric::planar::encloses_periodic(&polygons[outer], probe, periods)
+        })
     })
 }
 
 type FaceLoops = Vec<Vec<Nurbs<2>>>;
 
-/// Refuses a sampled loop that meets itself and two loops that meet.
-fn check_apart(polygons: &[Vec<Uv>]) -> Result<(), String> {
-    let loops: Vec<Vec<Point2>> = polygons.iter().map(|polygon| corners(polygon)).collect();
-    for (index, corners) in loops.iter().enumerate() {
-        if !polygon_is_simple(corners, 0.0) {
-            return Err(format!("trim loop {index} meets itself"));
+/// The loops to leave out because they cross: holes, without which the face
+/// that holds them stands. Refuses a crossing that no face stands without.
+fn crossing_holes(polygons: &[Vec<Uv>], contact: f64) -> Result<Vec<usize>, String> {
+    let sides: Vec<_> = polygons
+        .iter()
+        .map(|polygon| polygon_sides(&corners(polygon)))
+        .collect();
+    let holder = |hole: usize, other: usize| {
+        (0..sides.len()).any(|outer| {
+            outer != hole
+                && outer != other
+                && loop_lies_inside(&sides[hole], &sides[outer], contact)
+                && loop_lies_inside(&sides[other], &sides[outer], contact)
+        })
+    };
+    let mut left_out = std::collections::BTreeSet::new();
+    for (index, loop_) in sides.iter().enumerate() {
+        if loop_crosses_itself(loop_, contact) {
+            if !holder(index, index) {
+                return Err(format!("trim loop {index} crosses itself"));
+            }
+            left_out.insert(index);
         }
-        if loops[..index]
-            .iter()
-            .any(|other| polygon_boundaries_intersect(corners, other, 0.0, false))
-        {
-            return Err(format!("trim loop {index} meets another trim loop"));
+        for (other, met) in sides[..index].iter().enumerate() {
+            if loops_cross(loop_, met, contact) {
+                if !holder(index, other) {
+                    return Err(format!("trim loop {index} crosses another trim loop"));
+                }
+                left_out.extend([index, other]);
+            }
         }
     }
-    Ok(())
+    Ok(left_out.into_iter().collect())
 }
 
 /// The corners of a sampled loop, with one corner at each joint of two curves.
@@ -310,20 +358,38 @@ fn corners(polygon: &[Uv]) -> Vec<Point2> {
 /// an inner loop of the face of the loop that holds it. Each loop is
 /// directed counterclockwise about the face normal when outer and clockwise
 /// when inner. Returns whether an authored direction disagrees.
-fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>, bool), String> {
-    let polygons: Vec<Vec<Uv>> = loops
+fn faces(
+    mut loops: Vec<Vec<Nurbs<2>>>,
+    same_sense: bool,
+) -> Result<(Vec<FaceLoops>, bool, usize), String> {
+    let sampled: Vec<(Vec<Uv>, f64)> = loops
         .iter()
-        .map(|curves| curves.iter().flat_map(samples).collect())
+        .map(|curves| {
+            curves.iter().map(chords).fold(
+                (Vec::new(), 0.0_f64),
+                |(mut polygon, error), (points, off)| {
+                    polygon.extend(points);
+                    (polygon, error.max(off))
+                },
+            )
+        })
         .collect();
-    let areas: Vec<f64> = polygons.iter().map(|polygon| area(polygon)).collect();
+    let contact = sampled.iter().map(|(_, off)| *off).fold(0.0, f64::max);
+    let mut polygons: Vec<Vec<Uv>> = sampled.into_iter().map(|(polygon, _)| polygon).collect();
+    let mut areas: Vec<f64> = polygons.iter().map(|polygon| area(polygon)).collect();
     if let Some(index) = areas
         .iter()
         .position(|area| area.abs().partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater))
     {
         return Err(format!("trim loop {index} encloses no area"));
     }
-    check_apart(&polygons)?;
-    let nesting = nesting(&polygons, [None; 2])
+    let left_out = crossing_holes(&polygons, contact)?;
+    for &index in left_out.iter().rev() {
+        loops.remove(index);
+        polygons.remove(index);
+        areas.remove(index);
+    }
+    let nesting = nesting(&polygons, contact, [None; 2])
         .map_err(|_| "trim loop nesting exceeded periodic lift limits".to_owned())?;
     let groups: Vec<(usize, &[usize])> = nesting.alternating().collect();
     let mut is_outer: Vec<Option<bool>> = vec![None; loops.len()];
@@ -357,7 +423,7 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
                 .collect()
         })
         .collect();
-    Ok((faces, assumed))
+    Ok((faces, assumed, left_out.len()))
 }
 
 struct Builder<'a> {
@@ -611,7 +677,7 @@ pub(crate) fn bounded(patch: &PatchData) -> Result<Bounded, String> {
         if full_domain {
             return super::convert::natural_boundary_brep(&surface, same_sense);
         }
-        let (faces, _) = faces(vec![natural_loop(range)], same_sense)?;
+        let (faces, ..) = faces(vec![natural_loop(range)], same_sense)?;
         topology(&surface, &faces, same_sense)
     };
     let trims = if patch.trims_malformed {
@@ -620,14 +686,17 @@ pub(crate) fn bounded(patch: &PatchData) -> Result<Bounded, String> {
         Trims::Absent
     } else {
         let trimmed = trim_loops(patch, range).and_then(|loops| {
-            let (faces, assumed) = faces(loops, same_sense)?;
-            Ok((topology(&surface, &faces, same_sense)?, assumed))
+            let (faces, assumed, left_out) = faces(loops, same_sense)?;
+            Ok((topology(&surface, &faces, same_sense)?, assumed, left_out))
         });
         match trimmed {
-            Ok((brep, region_assumed)) => {
+            Ok((brep, region_assumed, holes_left_out)) => {
                 return Ok(Bounded {
                     brep,
-                    trims: Trims::Read { region_assumed },
+                    trims: Trims::Read {
+                        region_assumed,
+                        holes_left_out,
+                    },
                     range_ignored,
                 });
             }
