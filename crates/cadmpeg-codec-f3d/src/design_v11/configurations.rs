@@ -32,8 +32,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::configuration::{
-    DefinitionOverride, DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
-    PartNumber,
+    nearest_expression, nearest_parameter, DefinitionOverride, DesignConfiguration,
+    FeatureStateOverride, Overrides, ParameterOverride, PartNumber,
 };
 use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
@@ -119,12 +119,10 @@ pub(crate) fn rows(
             })
             .map(|rule| rule.id())
             .collect::<Vec<_>>();
-        if !unbound_rules.is_empty() {
-            losses.push(F3dLossCode::ConfigurationRuleUnbound.note_records(
-                &unbound_rules.iter().map(String::as_str).collect(),
-                "nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target.",
-            ));
-        }
+        losses.extend(F3dLossCode::ConfigurationRuleUnbound.note_records_if_any(
+            &unbound_rules.iter().map(String::as_str).collect(),
+            "nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target.",
+        ));
         all.extend(rows);
     }
     Ok(all)
@@ -754,36 +752,29 @@ pub(crate) fn chain<'a>(
 /// (cadir-v11.md §5.11, Resolution).
 fn resolved(chain: &[&DesignConfiguration]) -> Overrides {
     let mut out = Overrides::default();
+    let levels = chain.iter().map(|link| &link.overrides);
+    let parameters = levels.clone().map(|level| &level.parameters);
+    for id in parameters.clone().flat_map(BTreeMap::keys) {
+        if let Some(own) = nearest_parameter(parameters.clone(), id) {
+            let resolved = ParameterOverride {
+                expression: nearest_expression(parameters.clone(), id).cloned(),
+                ..own.clone()
+            };
+            out.parameters.insert(id.clone(), resolved);
+        }
+    }
+    for id in levels.clone().flat_map(|level| level.features.keys()) {
+        let states = Overrides::feature_states(levels.clone(), id);
+        let resolved = FeatureStateOverride {
+            suppressed: states.clone().find_map(|state| state.suppressed),
+            definition: states.clone().find_map(|state| state.definition.clone()),
+            ..FeatureStateOverride::new()
+        };
+        out.features.insert(id.clone(), resolved);
+    }
     for link in chain.iter().rev() {
         let stated = &link.overrides;
-        for (id, state) in &stated.parameters {
-            let expression = state.expression.clone().or_else(|| {
-                let inherited = out.parameters.get(id)?;
-                inherited.expression.clone()
-            });
-            let value = state.value.clone();
-            out.parameters.insert(
-                id.clone(),
-                ParameterOverride {
-                    expression,
-                    value,
-                    ..ParameterOverride::new()
-                },
-            );
-        }
         out.occurrences.extend(stated.occurrences.clone());
-        for (id, state) in &stated.features {
-            let held = out
-                .features
-                .entry(id.clone())
-                .or_insert(FeatureStateOverride::new());
-            if state.suppressed.is_some() {
-                held.suppressed = state.suppressed;
-            }
-            if state.definition.is_some() {
-                held.definition.clone_from(&state.definition);
-            }
-        }
         for (id, definition) in &stated.definitions {
             let held = out.definitions.entry(id.clone()).or_default();
             for (field, value) in [

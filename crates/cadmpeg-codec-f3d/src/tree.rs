@@ -239,13 +239,7 @@ pub(crate) fn is_top_level(definitions: &[ProductDefinition], occurrence: &Occur
 }
 
 fn owners(definitions: &[ProductDefinition]) -> HashMap<&OccurrenceId, &ProductDefinition> {
-    let mut owners = HashMap::new();
-    for definition in definitions {
-        for child in &definition.occurrences {
-            owners.entry(child).or_insert(definition);
-        }
-    }
-    owners
+    cadmpeg_ir::products::first_listing(definitions, |definition| &definition.occurrences)
 }
 
 fn placement_of(
@@ -1137,12 +1131,10 @@ pub(crate) fn own_once(
     for scope in ambiguous_scope_placements {
         notes.push(F3dLossCode::FeatureOccurrencePathUnresolved.note(format!("{scope}: multiple placed occurrence references fold to one occurrence; the scope keeps its original references")));
     }
-    if !losses.partial.is_empty() {
-        notes.push(F3dLossCode::PlacementChildrenDiffer.note_records(
+    notes.extend(F3dLossCode::PlacementChildrenDiffer.note_records_if_any(
             &losses.partial,
             "nested occurrence(s) are held by only some placements of the definition that owns them; the definition owns each once, so every placement shows it.",
         ));
-    }
     if losses.shared_references != 0 {
         notes.push(F3dLossCode::InstanceReferenceShared.note(format!(
             "{} reference(s) name one placed instance of a nested occurrence whose definition is placed more than once; each names the occurrence, which every placement shows. Occurrences: {}.",

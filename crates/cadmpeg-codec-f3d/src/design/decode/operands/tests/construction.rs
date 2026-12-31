@@ -1416,13 +1416,9 @@ fn every_operand_group_accepts_a_separate_tail_marker() {
             *child_tag,
         );
         let parse = |bytes: &[u8]| {
+            let offsets = crate::metastream::IndexedRecordOffsets::build(bytes);
             super::super::construction_groups::parse_construction_operand_group_in_stream(
-                bytes,
-                &scope,
-                0,
-                &header,
-                Some(&std::cell::OnceCell::new()),
-                None,
+                bytes, &scope, 0, &header, &offsets, None,
             )
         };
         let group = parse(&bytes).complete().expect(&label);

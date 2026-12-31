@@ -117,7 +117,7 @@ fn address(repeat: bool) -> &'static str {
     }
 }
 
-impl<'ir> Writer<'ir, '_> {
+impl<'ir> Writer<'ir> {
     pub(super) fn planned_textures(&mut self, appearance: &'ir Appearance) -> Vec<Planned<'ir>> {
         let mut out: Vec<Planned<'ir>> = Vec::new();
         for texture in &appearance.textures {

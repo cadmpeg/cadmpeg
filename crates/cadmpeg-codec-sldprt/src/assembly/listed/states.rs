@@ -9,7 +9,6 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use super::text::{tag, text, Tag};
-use crate::framed_string::MARKER;
 use crate::layout::managed_component_assembly_tail as assembly_tail;
 use crate::layout::managed_component_display_tail as display_tail;
 use crate::layout::managed_component_display_tail_bare as bare_display_tail;
@@ -17,6 +16,7 @@ use crate::layout::managed_component_display_tail_short as short_display_tail;
 use crate::layout::managed_component_feature_tail as feature_tail;
 use crate::layout::managed_component_state as stored_state;
 use crate::word::CLASS_TAG_BIT;
+use cadmpeg_core::mfc_string::MARKER;
 
 /// The class of the state object. Its first object follows the declaration,
 /// each other one a class number.

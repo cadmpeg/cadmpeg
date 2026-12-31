@@ -125,10 +125,7 @@ pub(crate) fn mark_derived_base_runs(
             continue;
         };
         let mirrors = meta
-            .types
-            .iter()
-            .filter(|row| registered(row, MIRROR_COMPONENT, &[0]))
-            .flat_map(|row| row.entities.values().copied())
+            .entities_matching(|row| registered(row, MIRROR_COMPONENT, &[0]))
             .collect::<HashSet<_>>();
         let view = scan
             .entry_view(&entry.name)

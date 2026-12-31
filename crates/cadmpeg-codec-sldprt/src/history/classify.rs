@@ -191,8 +191,24 @@ fn mate_reference_role(feature: &Feature, history_features: &[Feature]) -> Optio
     let after = sibling(feature.ordinal.checked_add(1));
     (opens_group(feature)
         || (feature.kind == "Folder" && before.is_some_and(opens_group))
-        || after.is_some_and(opens_group))
+        || (names_its_type(feature) && after.is_some_and(opens_group)))
     .then_some(TreeNodeRole::MateReferences)
+}
+
+/// Whether the node's name is its type token, or that token, a hyphen and an
+/// instance number in angle brackets: the name of a mate-reference entry.
+fn names_its_type(node: &Feature) -> bool {
+    node.name
+        .strip_prefix(node.kind.as_str())
+        .is_some_and(|rest| {
+            rest.is_empty()
+                || rest
+                    .strip_prefix("-<")
+                    .and_then(|rest| rest.strip_suffix('>'))
+                    .is_some_and(|number| {
+                        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+        })
 }
 
 const EQUATION_DRIVEN_TOKEN: &str = "EquationDriven";
@@ -552,7 +568,8 @@ fn numbered_plane_triplet(features: &[Feature]) -> Option<[&Feature; 3]> {
                 && !record.kind.is_empty()
         }))
     };
-    let triplet = [plane(2)?, plane(3)?, plane(4)?];
+    let [front, top, right] = PrincipalPlane::ORDINALS;
+    let triplet = [plane(front)?, plane(top)?, plane(right)?];
     let [front, top, right] = triplet;
     (front.kind == top.kind && front.kind == right.kind).then_some(triplet)
 }
