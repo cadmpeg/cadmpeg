@@ -3386,6 +3386,11 @@ mod tests {
             .find(|(name, _)| name.as_str() == "opacity")
             .map(|(_, value)| value.get());
         assert_eq!(opacity, Some(2.0));
+        assert!(decoded
+            .report()
+            .losses
+            .iter()
+            .any(|l| VwxLossCode::AppearanceOpacityUnread.matches(l)));
     }
 
     #[test]
