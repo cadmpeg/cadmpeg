@@ -338,7 +338,7 @@ fn build_arc_curve(
 
     let sweep = arc.end_angle - arc.start_angle;
     let is_full_turn = (sweep.abs() < ZERO_SWEEP_ANGLE_TOL && is_closed_cycle)
-        || (sweep.abs() - TAU).abs() < FULL_TURN_ANGLE_TOL;
+        || cadmpeg_ir::scalar::is_full_turn(sweep, FULL_TURN_ANGLE_TOL);
 
     let center_mm = FinitePoint3::new(Point3::new(
         center_in.x * MM_PER_INCH,

@@ -24,6 +24,7 @@ use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve};
 use cadmpeg_ir::design::selection::{
     Anchor, OrderedSelection, PickTarget, Picked, PrincipalEntity, Witness,
 };
+use cadmpeg_ir::design::sketch_measure::Straight;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -147,8 +148,9 @@ const EPS_PERP_DOT: f64 = 1e-4;
 const EPS_LINE_LEN_MM: f64 = 1e-4;
 const EPS_LINE_PARALLEL: f64 = 1e-5;
 
-/// Intersection line of a perpendicular `ReferencePlaneObject` proxy with a
-/// planar sketch frame (`nx * u + ny * v = d`, in millimetres).
+/// The unbounded line of a proxy operand in sketch coordinates
+/// (`nx * u + ny * v = d`, in millimetres): a perpendicular reference plane seen
+/// edge-on, or the line of a projected curve.
 pub(super) struct RefPlaneLine {
     pub(super) nx: f64,
     pub(super) ny: f64,
@@ -157,6 +159,33 @@ pub(super) struct RefPlaneLine {
 }
 
 impl RefPlaneLine {
+    /// The line through two points of the sketch.
+    pub(super) fn between(
+        start: (f64, f64),
+        end: (f64, f64),
+        operand: Operand<Planar>,
+    ) -> Option<Self> {
+        let (dx, dy) = (end.0 - start.0, end.1 - start.1);
+        let len = dx.hypot(dy);
+        if len <= EPS_LINE_LEN_MM {
+            return None;
+        }
+        let (nx, ny) = (-dy / len, dx / len);
+        Some(Self {
+            nx,
+            ny,
+            d: nx * start.0 + ny * start.1,
+            operand,
+        })
+    }
+
+    pub(super) fn straight(&self) -> Straight {
+        Straight::new(
+            Vector3::new(self.nx * self.d, self.ny * self.d, 0.0),
+            Vector3::new(-self.ny, self.nx, 0.0),
+        )
+    }
+
     pub(super) fn signed_distance(&self, (u, v): (f64, f64)) -> f64 {
         self.nx * u + self.ny * v - self.d
     }
@@ -823,38 +852,6 @@ pub(super) fn point_operand(
             })
         }
     }
-}
-
-pub(super) fn resolve_projected_line(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    frame: &FrameValue,
-    member_id: u32,
-) -> Option<RefPlaneLine> {
-    let proxy = cluster.object_of_class(types, member_id, PROXY_CLASS)?;
-    let ProjectedCurve2d::Line { start, end } = projected_curve_2d(proxy.bytes, false)? else {
-        return None;
-    };
-    let (dx, dy) = (end.0 - start.0, end.1 - start.1);
-    let len = dx.hypot(dy);
-    if len <= EPS_LINE_LEN_MM {
-        return None;
-    }
-    let (nx, ny) = (-dy / len, dx / len);
-    let d = nx * start.0 + ny * start.1;
-    let p0 = world_point_from_sketch(frame, start)?;
-    let p1 = world_point_from_sketch(frame, end)?;
-    let direction = world_direction_from_sketch(frame, start, end)?;
-    Some(RefPlaneLine {
-        nx,
-        ny,
-        d,
-        operand: model_operand(Witness {
-            direction: Some(direction),
-            endpoints: Some([p0, p1]),
-            ..Witness::default()
-        }),
-    })
 }
 
 #[cfg(test)]

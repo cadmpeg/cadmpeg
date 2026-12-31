@@ -4,6 +4,7 @@
 use super::geometry_work::GeometryWorkBudget;
 use super::nurbs_fit::fit_nurbs_surface_parameter;
 use super::pcurves::surface_parameters_for_fit_with_index_and_budget_and_grid_cache;
+use crate::precision::MM_PER_METRE;
 use crate::records::fields::is_null_real;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::{Graph, Node};
@@ -2247,8 +2248,10 @@ pub fn solved_surface_parameters(
 fn solved_parameter_map(mut surface: &SolvedSurfaceGeometry) -> SupportParameterMap {
     loop {
         let scales = match surface {
-            SolvedSurfaceGeometry::Plane(_) => [1000.0, 1000.0],
-            SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => [1.0, 1000.0],
+            SolvedSurfaceGeometry::Plane(_) => [MM_PER_METRE, MM_PER_METRE],
+            SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => {
+                [1.0, MM_PER_METRE]
+            }
             SolvedSurfaceGeometry::Sphere(_)
             | SolvedSurfaceGeometry::Torus(_)
             | SolvedSurfaceGeometry::Nurbs(_)
@@ -2666,14 +2669,14 @@ fn terminal_parameter_map(
 const fn linear_sweep_map(line: bool) -> SupportParameterMap {
     SupportParameterMap {
         transposed: false,
-        scales: [if line { 1000.0 } else { 1.0 }, 1000.0],
+        scales: [if line { MM_PER_METRE } else { 1.0 }, MM_PER_METRE],
     }
 }
 
 const fn axis_revolution_map(line: bool) -> SupportParameterMap {
     SupportParameterMap {
         transposed: true,
-        scales: [1.0, if line { 1000.0 } else { 1.0 }],
+        scales: [1.0, if line { MM_PER_METRE } else { 1.0 }],
     }
 }
 

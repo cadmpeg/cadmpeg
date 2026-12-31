@@ -9,6 +9,7 @@ pub(crate) mod sweep;
 pub(crate) mod revolution_frames;
 
 use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::bytes::{assemble_f32_be, assemble_f64_be};
@@ -321,16 +322,7 @@ impl ScalarCache {
             let mut ieee = raw;
             ieee[0] = 0x40;
             let tail = [raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]];
-            match paired_byte_1_by_tail.entry(tail) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(raw[1]));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    if (*entry.get()).is_some_and(|existing| existing != raw[1]) {
-                        *entry.get_mut() = None;
-                    }
-                }
-            }
+            insert_consistent(&mut paired_byte_1_by_tail, tail, raw[1]);
             // endian-exception: reconstructed-scalar
             entries.push(f64::from_be_bytes(ieee));
         }

@@ -2,6 +2,7 @@
 //! The entities of the current model that the selections of the read
 //! operations name.
 
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -345,15 +346,7 @@ fn occurrences_by_key<S: std::hash::BuildHasher + Default>(
             occurrence.source_index,
         );
         let id = occurrence.topology_id.as_str();
-        match index.entry(key) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(id));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) if *entry.get() != Some(id) => {
-                entry.insert(None);
-            }
-            std::collections::hash_map::Entry::Occupied(_) => {}
-        }
+        insert_consistent(&mut index, key, id);
     }
     index
 }

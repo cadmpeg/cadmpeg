@@ -105,8 +105,9 @@ impl Loop {
             .collect::<Option<_>>()?;
         let first = arcs.first()?;
         let turn: f64 = arcs.iter().map(|arc| arc.turn).sum();
-        (arcs.iter().all(|arc| first.continues(arc)) && (turn.abs() - TAU).abs() <= TURN_SLACK)
-            .then_some((first.center, first.radius))
+        (arcs.iter().all(|arc| first.continues(arc))
+            && cadmpeg_ir::scalar::is_full_turn(turn, TURN_SLACK))
+        .then_some((first.center, first.radius))
     }
 
     /// The segments of a closed chain, with one segment for each run of them
