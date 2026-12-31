@@ -85,82 +85,10 @@ impl Visit for Reader {
     }
 }
 
-pub(crate) fn record_reads<T: Nodes + Clone + Serialize>(record: &T) -> Reads {
+pub(crate) fn record_reads<T: Nodes + Clone>(record: &T) -> Reads {
     let mut reader = Reader::default();
     record.clone().nodes(&mut reader);
-    compare_reads(record, &reader.found);
     reader.found
-}
-
-/// Temporary: hides source object names, which the old walk took for ids.
-fn masked(mut value: serde_json::Value) -> serde_json::Value {
-    use serde_json::Value;
-    match &mut value {
-        Value::Array(items) => {
-            for item in items {
-                *item = masked(item.take());
-            }
-        }
-        Value::Object(object) => {
-            if object.get("kind").and_then(Value::as_str) == Some("reference") {
-                if let Some(Value::String(name)) = object.get_mut("value") {
-                    *name = "source".into();
-                }
-            }
-            for (_, item) in object.iter_mut() {
-                *item = masked(item.take());
-            }
-        }
-        Value::String(name)
-            if name.contains("topology-signature:")
-                || name.contains("design-dimension-recipe-record#")
-                || name.contains(":sldprt:brep:edge#") && name.as_bytes()[0].is_ascii_digit()
-                || name.starts_with("shapr3d:body:shapr3d:")
-                || name.starts_with("shapr3d:face:shapr3d:") =>
-        {
-            *name = "source".into();
-        }
-        _ => {}
-    }
-    value
-}
-
-fn compare_reads<T: Serialize>(record: &T, new: &Reads) {
-    let Some(json) = crate::hash::finite_json::to_json_value(record)
-        .ok()
-        .map(masked)
-    else {
-        eprintln!("UNCOMPARED reads {}", std::any::type_name::<T>());
-        return;
-    };
-    let old = crate::queries::oldwire::reads(&json, &|_| true);
-    let ids = |set: &BTreeSet<String>| {
-        set.iter()
-            .filter(|s| {
-                s.split_once('#')
-                    .is_some_and(|(head, _)| head.matches(':').count() >= 2)
-            })
-            .cloned()
-            .collect::<BTreeSet<_>>()
-    };
-    let all: BTreeSet<String> = new.all_mentions().cloned().collect();
-    let old_all: BTreeSet<String> = old.mentions.union(&old.state_mentions).cloned().collect();
-    assert_eq!(ids(&all), ids(&old_all), "DIFF mentions {json}");
-    assert!(all.is_subset(&old_all), "DIFF extra {all:?} {json}");
-    assert_eq!(
-        ids(&new.state_mentions),
-        ids(&old.state_mentions),
-        "DIFF state mentions {json}"
-    );
-    let mut a: Vec<String> = new.states.iter().map(|s| format!("{s:?}")).collect();
-    let mut b: Vec<String> = old
-        .states
-        .iter()
-        .map(|s| format!("{s:?}").replace("oldwire::", ""))
-        .collect();
-    a.sort();
-    b.sort();
-    assert_eq!(a, b, "DIFF states {json}");
 }
 
 /// A walk that changes a record.
@@ -172,17 +100,8 @@ trait Edit: Visit {
 fn edit<T: Nodes + Serialize + DeserializeOwned>(
     record: &mut T,
     mut visit: impl Edit,
-    old: impl FnOnce(&mut serde_json::Value) -> bool,
 ) -> Result<bool, EditError> {
-    let mut expected =
-        masked(crate::hash::finite_json::to_json_value(&*record).map_err(malformed)?);
-    let old_changed = old(&mut expected);
     record.nodes(&mut visit);
-    assert_eq!(visit.changed(), old_changed, "DIFF changed {expected}");
-    {
-        let now = masked(crate::hash::finite_json::to_json_value(&*record).map_err(malformed)?);
-        assert_eq!(now, expected, "DIFF edit");
-    }
     if !visit.changed() {
         return Ok(false);
     }
@@ -233,8 +152,6 @@ pub(crate) fn retarget<T: Nodes + Serialize + DeserializeOwned>(
     from: &[Position],
     to: &Position,
 ) -> Result<bool, EditError> {
-    let old_from = from.to_vec();
-    let old_to = crate::hash::finite_json::to_json_value(to).map_err(malformed)?;
     edit(
         record,
         Repin {
@@ -242,7 +159,6 @@ pub(crate) fn retarget<T: Nodes + Serialize + DeserializeOwned>(
             to: Some(to),
             changed: false,
         },
-        |json| crate::queries::oldwire::retarget(json, &old_from, &old_to),
     )
 }
 
@@ -252,7 +168,6 @@ pub(crate) fn re_anchor<T: Nodes + Serialize + DeserializeOwned>(
     record: &mut T,
     from: &[Position],
 ) -> Result<bool, EditError> {
-    let old_from = from.to_vec();
     edit(
         record,
         Repin {
@@ -260,7 +175,6 @@ pub(crate) fn re_anchor<T: Nodes + Serialize + DeserializeOwned>(
             to: None,
             changed: false,
         },
-        |json| crate::queries::oldwire::re_anchor(json, &old_from),
     )
 }
 
@@ -340,7 +254,6 @@ pub(crate) fn clear_resolved<T: Nodes + Serialize + DeserializeOwned>(
             gone,
             changed: false,
         },
-        |json| crate::queries::oldwire::clear_resolved(json, gone),
     )
 }
 
@@ -381,7 +294,6 @@ pub(crate) fn clear_transformations<T: Nodes + Serialize + DeserializeOwned>(
             bound,
             changed: false,
         },
-        |json| crate::queries::oldwire::clear_transformations(json, bound),
     )
 }
 
@@ -446,13 +358,6 @@ pub(crate) fn exchange_constructions<T: Nodes + Serialize + DeserializeOwned>(
             incoming,
             changed: false,
         },
-        |json| {
-            crate::queries::oldwire::exchange_constructions(
-                json,
-                outgoing.as_str(),
-                incoming.as_str(),
-            )
-        },
     )
 }
 
@@ -487,24 +392,13 @@ pub(crate) fn clear_measures<T: Nodes + Serialize + DeserializeOwned>(
     record: &mut T,
     stale: &mut dyn FnMut(&Reads) -> bool,
 ) -> Result<bool, EditError> {
-    let mut expected =
-        masked(crate::hash::finite_json::to_json_value(&*record).map_err(malformed)?);
-    let old_changed = crate::queries::oldwire::clear_measures(&mut expected, &mut |measure| {
-        let measure: Measure = cadmpeg_core::serde_erase::from_json_value(measure).unwrap();
-        stale(&record_reads(&measure))
-    });
-    let mut visit = Uncache {
-        stale,
-        changed: false,
-    };
-    record.nodes(&mut visit);
-    assert_eq!(visit.changed, old_changed, "DIFF measures changed");
-    let now = crate::hash::finite_json::to_json_value(&*record).map_err(malformed)?;
-    assert_eq!(masked(now.clone()), expected, "DIFF measures");
-    if visit.changed {
-        *record = cadmpeg_core::serde_erase::from_json_value(&now).map_err(malformed)?;
-    }
-    Ok(visit.changed)
+    edit(
+        record,
+        Uncache {
+            stale,
+            changed: false,
+        },
+    )
 }
 
 struct Unchoose<'a> {
@@ -545,7 +439,6 @@ pub(crate) fn clear_choices<T: Nodes + Serialize + DeserializeOwned>(
             dirty,
             changed: false,
         },
-        |json| crate::queries::oldwire::clear_choice_values(json, dirty),
     )
 }
 
@@ -639,43 +532,9 @@ impl Visit for Targets {
 }
 
 /// The targets that `record` holds.
-pub(crate) fn targets<T: Nodes + Clone + Serialize>(record: &T) -> Vec<Target> {
+pub(crate) fn targets<T: Nodes + Clone>(record: &T) -> Vec<Target> {
     let mut found = Targets::default();
     record.clone().nodes(&mut found);
-    let any: &dyn Any = record;
-    if any.downcast_ref::<Tessellation>().is_none() {
-        let json = crate::hash::finite_json::to_json_value(record)
-            .ok()
-            .map(masked);
-        if let Some(json) = json {
-            let text = |ids: &[String], state: Option<serde_json::Value>| {
-                let mut ids = ids.to_vec();
-                ids.sort();
-                format!("{ids:?} {state:?}")
-            };
-            let mut a: Vec<_> = found
-                .0
-                .iter()
-                .map(|t| {
-                    text(
-                        &t.ids,
-                        t.state
-                            .as_ref()
-                            .map(|s| crate::hash::finite_json::to_json_value(s).unwrap()),
-                    )
-                })
-                .collect();
-            let mut b: Vec<_> = crate::queries::oldwire::targets(&json)
-                .iter()
-                .map(|t| text(&t.ids, t.state.clone()))
-                .collect();
-            a.sort();
-            b.sort();
-            assert_eq!(a, b, "DIFF targets {json}");
-        } else {
-            eprintln!("UNCOMPARED targets {}", std::any::type_name::<T>());
-        }
-    }
     found.0
 }
 
@@ -739,7 +598,7 @@ impl Visit for Names<'_> {
 
 /// Whether `record` names a record of `gone`, or, outside a value that a state
 /// holds, an entity of `lost`.
-pub(crate) fn names_deleted<T: Nodes + Clone + Serialize>(
+pub(crate) fn names_deleted<T: Nodes + Clone>(
     record: &T,
     gone: &BTreeSet<String>,
     lost: &BTreeSet<String>,
@@ -751,15 +610,6 @@ pub(crate) fn names_deleted<T: Nodes + Clone + Serialize>(
         found: false,
     };
     record.clone().nodes(&mut visit);
-    if let Ok(json) = crate::hash::finite_json::to_json_value(record).map(masked) {
-        if !json.is_null() {
-            assert_eq!(
-                visit.found,
-                crate::queries::oldwire::names_deleted(&json, gone, lost),
-                "DIFF names {json} gone {gone:?} lost {lost:?}"
-            );
-        }
-    }
     visit.found
 }
 

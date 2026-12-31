@@ -34,7 +34,6 @@ pub mod history;
 pub mod joint_sides;
 pub mod joint_trees;
 pub mod listed;
-pub(crate) mod oldwire;
 pub mod outputs;
 pub mod placed;
 pub mod presence;
@@ -42,8 +41,6 @@ pub mod process;
 pub(crate) mod resolve;
 pub mod state_view;
 pub mod states;
-#[cfg(test)]
-mod sweep;
 pub mod symmetric;
 pub mod timeline;
 pub(crate) mod visits;

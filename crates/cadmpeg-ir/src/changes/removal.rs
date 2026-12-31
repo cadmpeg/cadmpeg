@@ -39,8 +39,8 @@ use crate::schema::ArenaRecord;
 use crate::CadIr;
 
 /// What a removal does with each arena of a document.
-pub(crate) trait Arenas {
-    fn arena<T: Nodes + ArenaRecord + Clone + serde::Serialize + serde::de::DeserializeOwned>(
+trait Arenas {
+    fn arena<T: Nodes + ArenaRecord + Clone>(
         &mut self,
         home: &'static str,
         class: &'static str,
@@ -50,7 +50,7 @@ pub(crate) trait Arenas {
 
 macro_rules! visit_arenas {
     ($($field:ident: $ty:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
-        pub(crate) fn each_arena(ir: &mut CadIr, visit: &mut impl Arenas) {
+        fn each_arena(ir: &mut CadIr, visit: &mut impl Arenas) {
             $(visit.arena(stringify!($home), stringify!($class), &mut ir.$home.$field);)*
         }
     };
@@ -73,7 +73,7 @@ impl DeleteTargets<'_> {
 }
 
 impl Arenas for DeleteTargets<'_> {
-    fn arena<T: Nodes + ArenaRecord + Clone + serde::Serialize + serde::de::DeserializeOwned>(
+    fn arena<T: Nodes + ArenaRecord + Clone>(
         &mut self,
         home: &'static str,
         class: &'static str,
@@ -110,7 +110,7 @@ struct Referring<'a> {
 }
 
 impl Arenas for Referring<'_> {
-    fn arena<T: Nodes + ArenaRecord + Clone + serde::Serialize + serde::de::DeserializeOwned>(
+    fn arena<T: Nodes + ArenaRecord + Clone>(
         &mut self,
         home: &'static str,
         class: &'static str,

@@ -16,7 +16,7 @@ mod members;
 pub mod products;
 #[doc(hidden)]
 pub mod projection;
-pub(crate) mod removal;
+mod removal;
 mod scope;
 
 #[cfg(test)]
