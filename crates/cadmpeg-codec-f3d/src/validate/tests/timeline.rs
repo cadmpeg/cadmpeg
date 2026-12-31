@@ -215,3 +215,48 @@ fn cyclic_scope_history_dependency_reports_validator_finding() {
         }));
     });
 }
+
+/// A stream whose order does not read leaves the other streams checked.
+#[test]
+fn a_stream_without_a_readable_order_leaves_the_other_streams_checked() {
+    use cadmpeg_core::decode::DecodeDepth;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
+
+    let mut native = forward_history_native();
+    native.design_parameter_scopes = vec![
+        history_scope(100, 1, None),
+        history_scope(101, 9, Some(7)),
+        history_scope(201, 5, Some(7)),
+        history_scope(202, 7, Some(5)),
+    ];
+    // A stream without a timeline reads no order from an ordinal that leaves a gap.
+    let mut unordered = DesignParameterScope::try_empty(
+        "f3d:other:design-parameter-scope#3",
+        DesignFeatureKind::native("Position"),
+        3,
+    )
+    .unwrap();
+    unordered
+        .try_edit(|draft| {
+            draft.feature_ordinal = std::num::NonZeroU32::new(2).unwrap();
+            draft.layout_fixture_tail();
+            draft.reference_members = ReferenceRun::unlocated(vec![7]);
+            draft.layout_fixture_references();
+        })
+        .unwrap();
+    native.design_parameter_scopes.push(unordered);
+    crate::test_support::with_decode_context(|service_ctx| {
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        ir.set_scope(DecodeDepth::Design.scope());
+        let ctx = super::validation_ctx(&ir, &native, service_ctx);
+        let mut findings = Vec::new();
+        super::super::design_records::validate_feature_timelines(&ctx, &mut findings).unwrap();
+        for message in [
+            "Fusion Design scopes have no complete authored order",
+            "Fusion Design scope history-state dependency is cyclic",
+        ] {
+            assert!(findings.iter().any(|finding| finding.message == message));
+        }
+    });
+}

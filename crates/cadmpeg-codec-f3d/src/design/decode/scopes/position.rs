@@ -77,12 +77,11 @@ fn stores_inline_guid(bytes: &[u8], row: &DesignCapturedPosition) -> bool {
 }
 
 fn names_registered_records(positions: &DesignCapturedPositions, types: &StreamTypes<'_>) -> bool {
-    let is = |record: u64, expected: &str| types.is(record, expected);
     let joints = positions.prefix.iter().flat_map(|prefix| &prefix.joints);
     positions
         .rows
         .iter()
-        .all(|row| is(u64::from(row.target.value), WIDE_PATH_LOCATOR_TYPE_GUID))
+        .all(|row| types.is(u64::from(row.target.value), WIDE_PATH_LOCATOR_TYPE_GUID))
         && joints
             .flat_map(|joint| {
                 joint
@@ -93,7 +92,7 @@ fn names_registered_records(positions: &DesignCapturedPositions, types: &StreamT
             .all(|(reference, expected)| {
                 reference
                     .local()
-                    .is_some_and(|(target, _)| is(target, expected))
+                    .is_some_and(|(target, _)| types.is(target, expected))
             })
 }
 

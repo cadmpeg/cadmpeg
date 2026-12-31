@@ -261,7 +261,7 @@ pub(crate) fn limit_vertices(
             &headers,
             stream_types.get_or_init(|| StreamTypesIndex::new(inputs.types)),
         );
-        if !reader.registered(member.value, RECIPE_GUID) {
+        if !reader.types.is(member.value, RECIPE_GUID) {
             continue;
         }
         if let Some(recipe) = reader.vertex_recipe(member.value) {
@@ -402,7 +402,7 @@ impl Reader<'_, '_> {
         }
         self.headers
             .get(&(self.stream, record))
-            .filter(|_| self.registered(record, RECIPE_GUID))
+            .filter(|_| self.types.is(record, RECIPE_GUID))
             .and_then(|header| self.recipe(header, locus))
             .map_or(DatumInputName::Unread, DatumInputName::Recipe)
     }
@@ -410,7 +410,7 @@ impl Reader<'_, '_> {
     fn limits(&self, records: &[u32]) -> Result<Vec<(u32, DatumInputName)>, CodecError> {
         let mut names = Vec::new();
         for &record in records {
-            let name = if self.registered(record, RECIPE_GUID) {
+            let name = if self.types.is(record, RECIPE_GUID) {
                 self.vertex_recipe(record)
                     .map_or(DatumInputName::Unread, DatumInputName::Recipe)
             } else {
@@ -483,7 +483,7 @@ impl Reader<'_, '_> {
             else {
                 continue;
             };
-            let name = if self.registered(record, POINT_DATA_TYPE_GUID) {
+            let name = if self.types.is(record, POINT_DATA_TYPE_GUID) {
                 self.vertex_point(record)?
             } else {
                 let locus = line().and_then(|(origin, direction)| match reference_type? {
@@ -526,7 +526,7 @@ impl Reader<'_, '_> {
     }
 
     fn frame_input(&self, record: u32) -> Result<DatumInputName, CodecError> {
-        if self.registered(record, POINT_DATA_TYPE_GUID) {
+        if self.types.is(record, POINT_DATA_TYPE_GUID) {
             let construction = exact_point_data_construction(
                 self.bytes,
                 self.records,
@@ -566,7 +566,7 @@ impl Reader<'_, '_> {
         let Some(header) = self.headers.get(&(self.stream, record)) else {
             return Ok(DatumInputName::Unread);
         };
-        if self.registered(record, RECIPE_GUID) {
+        if self.types.is(record, RECIPE_GUID) {
             return Ok(self
                 .recipe(header, locus)
                 .map_or(DatumInputName::Unread, DatumInputName::Recipe));
@@ -617,10 +617,6 @@ impl Reader<'_, '_> {
         });
         let recipe = read.next()?;
         read.next().is_none().then_some(recipe)
-    }
-
-    fn registered(&self, record: u32, type_guid: &str) -> bool {
-        self.types.is(record, type_guid)
     }
 }
 

@@ -5,6 +5,7 @@
 
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::loss::named_records::NamedRecords;
+use crate::writer::primitives::scalar_vectors;
 use cadmpeg_core::decode::{u64_from_index, unique_index};
 use cadmpeg_f3d_native::bytes::{empty_prologue_end, zeros_in, Utf16Controls};
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
@@ -5189,22 +5190,15 @@ fn decode_arc_fields<const N: usize, const R: usize>(
 ) -> Result<Option<ArcFields<R>>, CodecError> {
     let fields = (|| {
         let values = f64s_at::<N>(payload, 133)?;
-        let vector = |at: usize| {
-            let y = at.checked_add(1)?;
-            let z = at.checked_add(2)?;
-            Some(Vector3::new(
-                *values.get(at)?,
-                *values.get(y)?,
-                *values.get(z)?,
-            ))
-        };
+        let [center, first, second] = scalar_vectors::<3>(&values)?;
+        let vector = |[x, y, z]: [f64; 3]| UnitVector3::new(Vector3::new(x, y, z));
         let mut radii = [PositiveLength::new(1.0)?; R];
         for (radius, stored) in radii.iter_mut().zip(&values[9..]) {
             *radius = PositiveLength::new(*stored)?;
         }
         Some((
-            FinitePoint3::new(Point3::new(values[0], values[1], values[2]))?,
-            [UnitVector3::new(vector(3)?)?, UnitVector3::new(vector(6)?)?],
+            FinitePoint3::new(Point3::new(center[0], center[1], center[2]))?,
+            [vector(first)?, vector(second)?],
             radii,
             [
                 Angle::new(*values.get(N.checked_sub(2)?)?)?,
@@ -5721,8 +5715,10 @@ fn decode_line_values(
         };
         *value = parsed;
     }
-    let stored_normal = Vector3::new(values[9], values[10], values[11]);
-    decode_line_components(&values, stored_normal, record_at)
+    let Some([_, _, _, [x, y, z]]) = scalar_vectors::<4>(&values) else {
+        return Ok(None);
+    };
+    decode_line_components(&values, Vector3::new(x, y, z), record_at)
 }
 
 fn decode_line_components(
@@ -5730,10 +5726,18 @@ fn decode_line_components(
     stored_normal: Vector3,
     record_at: usize,
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
-    let displacement = Vector3::new(values[3], values[4], values[5]);
+    let Some([start, extent, direction, _]) = scalar_vectors::<4>(values).or_else(|| {
+        // The compact form stores no normal.
+        let [start, extent, direction] = scalar_vectors::<3>(values)?;
+        Some([start, extent, direction, [0.0; 3]])
+    }) else {
+        return Ok(None);
+    };
+    let vector = |[x, y, z]: [f64; 3]| Vector3::new(x, y, z);
+    let displacement = vector(extent);
     let (Some(_source_direction), Some(_stored_direction), Some(stored_normal)) = (
         UnitVector3::normalized(displacement),
-        UnitVector3::new(Vector3::new(values[6], values[7], values[8])),
+        UnitVector3::new(vector(direction)),
         UnitVector3::new(stored_normal),
     ) else {
         return Ok(None);
@@ -5742,7 +5746,8 @@ fn decode_line_components(
     // the persistent endpoint records. Imported sketches can retain a stale
     // auxiliary unit direction, so derive the neutral tangent from the
     // admitted endpoints just as the normal is orthogonalized below.
-    let Some(start_cm) = FinitePoint3::new(Point3::new(values[0], values[1], values[2])) else {
+    let [x, y, z] = start;
+    let Some(start_cm) = FinitePoint3::new(Point3::new(x, y, z)) else {
         return Ok(None);
     };
     let start = scale_sketch_point(start_cm, record_at, "line")?;

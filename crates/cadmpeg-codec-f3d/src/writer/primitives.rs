@@ -235,26 +235,32 @@ pub(super) fn native_bool(value: bool) -> u8 {
     }
 }
 
+/// The twelve stored doubles of a sketch line or arc are four vectors. A line
+/// stores start, extent, direction and normal. An arc stores center, normal and
+/// reference direction, then radius, start angle and end angle.
+fn vector_scalars([a, b, c, d]: [[f64; 3]; 4]) -> [f64; 12] {
+    [
+        a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2],
+    ]
+}
+
+/// The first `N` of those vectors.
+pub(crate) fn scalar_vectors<const N: usize>(scalars: &[f64]) -> Option<[[f64; 3]; N]> {
+    let mut vectors = [[0.0; 3]; N];
+    let mut stored = scalars.chunks_exact(3);
+    for vector in &mut vectors {
+        vector.copy_from_slice(stored.next()?);
+    }
+    Some(vectors)
+}
+
 pub(super) fn sketch_line_scalars(
     start: [f64; 3],
     delta: [f64; 3],
     direction: [f64; 3],
     normal: [f64; 3],
 ) -> [f64; 12] {
-    [
-        start[0],
-        start[1],
-        start[2],
-        delta[0],
-        delta[1],
-        delta[2],
-        direction[0],
-        direction[1],
-        direction[2],
-        normal[0],
-        normal[1],
-        normal[2],
-    ]
+    vector_scalars([start, delta, direction, normal])
 }
 
 pub(super) fn sketch_arc_scalars(
@@ -265,20 +271,7 @@ pub(super) fn sketch_arc_scalars(
     start_angle: f64,
     end_angle: f64,
 ) -> [f64; 12] {
-    [
-        center[0],
-        center[1],
-        center[2],
-        normal[0],
-        normal[1],
-        normal[2],
-        reference[0],
-        reference[1],
-        reference[2],
-        radius,
-        start_angle,
-        end_angle,
-    ]
+    vector_scalars([center, normal, reference, [radius, start_angle, end_angle]])
 }
 
 /// The twelve stored doubles of a sketch line or arc (f3d.md §3.1): a line as

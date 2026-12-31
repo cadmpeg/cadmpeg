@@ -452,8 +452,7 @@ fn placement_carrier(
     types: &StreamTypes<'_>,
     relation: &RelationTargets,
 ) -> Option<PlacementCarrier> {
-    let is = |record: u32, guid: &str| types.is(record, guid);
-    if !is(
+    if !types.is(
         relation.occurrence_record_index,
         OCCURRENCE_PLACEMENT_TYPE_GUID,
     ) {
@@ -474,7 +473,7 @@ fn placement_carrier(
             continue;
         }
         let component = reference(&mut carrier).filter(|&component| {
-            is(component, COMPONENT_GUID)
+            types.is(component, COMPONENT_GUID)
                 && records
                     .first_at_or_after(0, component)
                     .is_some_and(|component_at| component_at < relation.byte_offset)

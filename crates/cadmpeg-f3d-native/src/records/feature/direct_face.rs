@@ -260,6 +260,17 @@ impl DesignMovePrefix {
             })
     }
 
+    /// Whether a move of `form` always stores the leading lane.
+    pub fn requires_leading(form: DesignMoveForm) -> bool {
+        form == DesignMoveForm::Form4
+    }
+
+    /// Whether a move of `form` can store these references. Form 2 names all
+    /// four unless the frame is one that may leave some out.
+    pub fn references_admit(&self, form: DesignMoveForm, partial: bool) -> bool {
+        form != DesignMoveForm::Form2 || partial || self.full_references()
+    }
+
     pub fn full_references(&self) -> bool {
         self.references
             .iter()

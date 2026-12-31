@@ -44,36 +44,6 @@ pub(crate) struct TimelineRun {
     pub(crate) leaders: HashMap<u32, u32>,
 }
 
-pub(crate) fn authored_scope_ordinals_per_stream<'a>(
-    scopes: &'a [DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
-) -> Result<HashMap<(&'a str, u32), u64>, CodecError> {
-    let mut streams = HashMap::<&str, Vec<&DesignParameterScope>>::new();
-    for scope in scopes {
-        let stream = native_stream(&scope.id).unwrap_or(ids::DEFAULT_STREAM);
-        if !streams.contains_key(stream) {
-            streams.insert(stream, Vec::new());
-        }
-        streams
-            .get_mut(stream)
-            .ok_or_else(|| CodecError::malformed("authored stream index lost its key"))?
-            .push(scope);
-    }
-    let mut out = HashMap::new();
-    for stream_scopes in streams.into_values() {
-        for (key, ordinal) in
-            authored_scope_ordinals_for_stream(&stream_scopes, timelines)?.positions
-        {
-            if out.insert(key, ordinal).is_some() {
-                return Err(CodecError::Malformed(
-                    "Design scope record identity is not unique".into(),
-                ));
-            }
-        }
-    }
-    Ok(out)
-}
-
 /// The number of Position scopes without ordered references in each stream
 /// scope without a timeline, where they have no place (f3d-open-items.md
 /// DR-4471).

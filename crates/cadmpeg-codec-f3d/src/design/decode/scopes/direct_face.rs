@@ -641,7 +641,7 @@ fn move_transform_at(
     let form_at = cursor;
     let form = direct_face::DesignMoveForm::try_from(View::u32_le_at(bytes, cursor)?).ok()?;
     let [first, second, third, fourth, fifth, sixth] = references;
-    let leading = (form == direct_face::DesignMoveForm::Form4
+    let leading = (DesignMovePrefix::requires_leading(form)
         || scalar.get() != 0.0
         || [&first, &second]
             .iter()
@@ -656,10 +656,7 @@ fn move_transform_at(
         matrix_omitted: false,
         leading,
     };
-    if form == direct_face::DesignMoveForm::Form2
-        && !prefix.full_references()
-        && !allow_partial_form_two
-    {
+    if !prefix.references_admit(form, allow_partial_form_two) {
         return None;
     }
     cursor = cursor.checked_add(4)?;
@@ -1008,16 +1005,16 @@ pub(crate) fn move_operation_links_hold(
                     .names_record(operation.transform_record_index)
                     || marked_face_link)
                 && header.record_index == operation.transform_record_index
-                && (operation.form != direct_face::DesignMoveForm::Form4
+                && (!direct_face::DesignMovePrefix::requires_leading(operation.form)
                     || operation
                         .prefix
                         .as_ref()
                         .is_some_and(|prefix| prefix.leading.is_some()))
                 && (operation.form != direct_face::DesignMoveForm::Form2
                     || operation.prefix.as_ref().is_some_and(|prefix| {
-                        prefix.full_references()
-                            || scope.kind() == scope::DesignFeatureKind::Move
-                                && operation.transform_reference_offset.is_some()
+                        let partial = scope.kind() == scope::DesignFeatureKind::Move
+                            && operation.transform_reference_offset.is_some();
+                        prefix.references_admit(operation.form, partial)
                     }))
                 && operation.prefix.as_ref().is_none_or(|prefix| {
                     !prefix.matrix_omitted

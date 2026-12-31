@@ -56,7 +56,6 @@ pub(super) fn context_owner(
     context: u32,
     (context_at, paired): (usize, usize),
 ) -> Option<DesignPasteOwner> {
-    let is = |record: u32, guid: &str| types.is(record, guid);
     let (collection, tail) = [
         (
             PLAIN_REFERENCE_LEN,
@@ -76,10 +75,12 @@ pub(super) fn context_owner(
         local_reference_target(bytes, at.checked_add(width)?, typed)
             .filter(|companion| *companion != 0)?;
         let collection = local_reference_target(bytes, at, typed)?;
-        is(collection, OWNER_TYPE).then_some((collection, tail))
+        types
+            .is(collection, OWNER_TYPE)
+            .then_some((collection, tail))
     })?;
     let component = u32::try_from(paired_owner(bytes, paired, context)?).ok()?;
-    (is(component, COMPONENT_GUID)
+    (types.is(component, COMPONENT_GUID)
         && records.offsets(collection).first().copied() == paired.checked_add(tail))
     .then_some(DesignPasteOwner {
         collection,
