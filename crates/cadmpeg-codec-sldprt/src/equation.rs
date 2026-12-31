@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::Cow;
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -422,19 +423,13 @@ impl<T> Default for NameMap<T> {
 
 impl<T: Clone + PartialEq> NameMap<T> {
     pub(crate) fn insert(&mut self, name: &str, value: T) {
-        self.insert_where(name, &value, T::eq);
+        self.insert_where(name, value, T::eq);
     }
 
     /// As [`Self::insert`], where `same` says whether two values agree.
-    pub(crate) fn insert_where(&mut self, name: &str, value: &T, same: impl Fn(&T, &T) -> bool) {
-        for (held, key) in [
-            (&mut self.folded, name.to_lowercase()),
-            (&mut self.exact, name.to_owned()),
-        ] {
-            held.entry(key)
-                .and_modify(|held| *held = held.take().filter(|held| same(held, value)))
-                .or_insert_with(|| Some(value.clone()));
-        }
+    pub(crate) fn insert_where(&mut self, name: &str, value: T, same: impl Fn(&T, &T) -> bool) {
+        merge(&mut self.folded, name.to_lowercase(), value.clone(), &same);
+        merge(&mut self.exact, name.to_owned(), value, &same);
     }
 
     pub(crate) fn exact(&self, name: &str) -> Option<&Option<T>> {
@@ -449,6 +444,25 @@ impl<T: Clone + PartialEq> NameMap<T> {
     /// is stated; `None` where the name that answers holds two values.
     pub(crate) fn resolve(&self, name: &str) -> Option<&T> {
         self.exact(name).or_else(|| self.folded(name))?.as_ref()
+    }
+}
+
+/// Keeps `value` for `key` while each value stated for the key agrees.
+fn merge<T>(
+    held: &mut HashMap<String, Option<T>>,
+    key: String,
+    value: T,
+    same: impl Fn(&T, &T) -> bool,
+) {
+    match held.entry(key) {
+        Entry::Occupied(mut entry) => {
+            if !entry.get().as_ref().is_some_and(|held| same(held, &value)) {
+                *entry.get_mut() = None;
+            }
+        }
+        Entry::Vacant(entry) => {
+            entry.insert(Some(value));
+        }
     }
 }
 

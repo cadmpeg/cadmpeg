@@ -589,6 +589,8 @@ impl SldprtNative {
             check_parents!("configuration", owner, history.configurations)?;
             check_parents!("feature", owner, history.features)?;
         }
+        // A refusal of a broken owner names it, not the payload difference it makes.
+        check_lanes(&self.feature_histories, &self.feature_input_lanes)?;
         self.validate(ctx, linear)?;
         self.emit(ctx, namespace)
     }
@@ -615,8 +617,8 @@ impl SldprtNative {
             let features = history.features.iter().map(|record| record.ordinal);
             check_ordinals(&history.id, "feature", features)?;
         }
-        check_lanes(&self.feature_histories, &self.feature_input_lanes)?;
-        lanes::admit(self, ctx, linear)
+        lanes::admit(self, ctx, linear)?;
+        check_lanes(&self.feature_histories, &self.feature_input_lanes)
     }
 }
 
