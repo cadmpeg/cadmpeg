@@ -63,7 +63,9 @@ use crate::native::om::{
     data_blocks, DataBlockColumnIndexTable, DataBlockReference, DataBlockRole, OmSchemaRole,
     ParameterFormula,
 };
-use crate::native::segments::{segment_om_links, SegmentBodyBinding, SegmentOmLink};
+use crate::native::segments::{
+    om_section_offset, segment_om_links, SegmentBodyBinding, SegmentOmLink,
+};
 use crate::om::binary64_pair::{
     Binary64Pair, Binary64PairForm, DatumPlanePairForm, ObjectPairForm, SketchBinary64PairForm,
 };

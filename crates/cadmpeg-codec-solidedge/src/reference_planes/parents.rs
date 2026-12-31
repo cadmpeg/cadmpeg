@@ -18,7 +18,6 @@ use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::numeric::planar::segment::on_circle;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};

@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::json;
 #[cfg(test)]
+use cadmpeg_core::json;
 use cadmpeg_ir::numeric::planar::segment::on_circle;
 use serde_json::Value;
 

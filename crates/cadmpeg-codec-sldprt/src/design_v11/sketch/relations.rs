@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The relation that a relation record of a planar sketch states.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::ScalarDimension;
@@ -388,6 +388,7 @@ mod tests {
     use crate::records::FeatureHistory;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_test_support::ids::mint;
+    use std::collections::HashSet;
 
     #[test]
     fn length_dimension_does_not_bind_existing_angle_parameter() {

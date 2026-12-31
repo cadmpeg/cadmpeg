@@ -88,13 +88,6 @@ impl SplitCurve {
         }
     }
 
-    fn middle(&self) -> Point2 {
-        match self {
-            Self::Basic(curve) => curve.middle(),
-            Self::Spans(_) => self.sample(0.5),
-        }
-    }
-
     fn touches(&self, point: Point2) -> bool {
         match self {
             Self::Basic(curve) => curve.touches(point),
