@@ -54,7 +54,7 @@ impl<'a> Records<'a> {
             let Member::Feature(id) = member else {
                 continue;
             };
-            if !self.features.contains_key(id.as_str()) || !listed.insert(id) {
+            if !self.features.contains_key(id) || !listed.insert(id) {
                 return Err(CodecError::malformed(format_args!(
                     "missing or repeated feature {id}"
                 )));
