@@ -2,6 +2,7 @@
 //! Appearances that a design sets on component occurrences.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{index_from_u32, View};
@@ -323,11 +324,10 @@ fn read_record(record: &[u8], named: &StreamRecords) -> Option<Statement> {
             return None;
         }
     }
-    let zeros_end = at.checked_add(2)?;
-    if record.get(at..zeros_end)? != [0; 2] {
+    if take_at(record, &mut at, 2)? != [0; 2] {
         return None;
     }
-    at = zeros_end.checked_add(RGBA_F32_BYTES)?;
+    at = at.checked_add(RGBA_F32_BYTES)?;
     local_target(record, &mut at)?;
     at = at.checked_add(1)?;
     let (visual, end) = lp_visual_token(record, at)?;
@@ -341,11 +341,9 @@ fn read_record(record: &[u8], named: &StreamRecords) -> Option<Statement> {
     text(record, &mut at, 0)?;
     text(record, &mut at, 0)?;
     for expected in [0.0_f32, 1.0] {
-        let next = at.checked_add(4)?;
-        if record.get(at..next)? != expected.to_le_bytes() {
+        if take_at(record, &mut at, 4)? != expected.to_le_bytes() {
             return None;
         }
-        at = next;
     }
 
     let mut path = Vec::new();

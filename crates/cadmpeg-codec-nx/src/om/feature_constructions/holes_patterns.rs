@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::find;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
@@ -297,11 +298,9 @@ fn read_linear_run_block(
     *at = at.checked_add(1)?;
     let count_tok = PayloadIndexToken::read(payload.get(*at..)?)?;
     *at = at.checked_add(count_tok.raw().len())?;
-    let sep_end = at.checked_add(2)?;
-    if payload.get(*at..sep_end) != Some(&[0xff, 0x00]) {
+    if take_at(payload, at, 2)? != [0xff, 0x00] {
         return None;
     }
-    *at = sep_end;
     if payload.get(*at) == Some(&0xff) {
         *at = at.checked_add(1)?;
     }

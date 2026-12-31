@@ -441,9 +441,12 @@ macro_rules! declare_topology {
             where
                 D: Deserializer<'de>,
             {
-                let wire = TopologyReadWire::deserialize(deserializer)?;
-                Self::from_read_wire(wire, &mut |_, _, error| Err(error))
-                    .map_err(serde::de::Error::custom)
+                cadmpeg_core::absent_key::deserialize_admitted(
+                    deserializer,
+                    |wire: TopologyReadWire| {
+                        Self::from_read_wire(wire, &mut |_, _, error| Err(error))
+                    },
+                )
             }
 
             pub(crate) const READ_FIELDS: &'static [&'static str] = &[$(stringify!($field)),*];
@@ -516,9 +519,7 @@ macro_rules! declare_topology {
             where
                 D: Deserializer<'de>,
             {
-                let wire = TopologyReadWire::deserialize(deserializer)?;
-                Topology::from_read_wire(wire, &mut |_, _, error| Err(error))
-                    .map_err(serde::de::Error::custom)
+                Topology::deserialize_direct(deserializer)
             }
         }
         /// Every topology arena borrowed in canonical identity order.

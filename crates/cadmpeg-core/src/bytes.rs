@@ -218,6 +218,15 @@ pub enum FixedWriteError {
     Range(RangeError),
 }
 
+/// Refuse a replacement whose length `len` differs from the stored length.
+pub fn require_same_length(stored_len: usize, len: usize) -> Result<(), FixedWriteError> {
+    if len == stored_len {
+        Ok(())
+    } else {
+        Err(FixedWriteError::Resize)
+    }
+}
+
 /// Copy `value` into `bytes` at `offset` only when its byte length equals `stored_len`.
 pub fn replace_same_length(
     bytes: &mut [u8],
@@ -225,10 +234,51 @@ pub fn replace_same_length(
     stored_len: usize,
     value: &[u8],
 ) -> Result<(), FixedWriteError> {
-    if value.len() != stored_len {
-        return Err(FixedWriteError::Resize);
-    }
+    require_same_length(stored_len, value.len())?;
     overwrite_at(bytes, offset, value).map_err(FixedWriteError::Range)
+}
+
+/// A source text copied forward while ranges of it are replaced, for a writer
+/// that appends each replacement itself. [`splice_str`] takes replacements
+/// that are already built.
+pub struct TextRewrite<'a> {
+    source: &'a str,
+    out: Option<String>,
+    copied: usize,
+}
+
+impl<'a> TextRewrite<'a> {
+    /// Start a rewrite of `source`.
+    pub fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            out: None,
+            copied: 0,
+        }
+    }
+
+    /// Drop `range` of the source and return the output, which holds all that
+    /// precedes it; the caller appends the replacement.
+    ///
+    /// Returns `None`, and changes nothing, for a range that is not a range of
+    /// the source after the previous one.
+    pub fn replace(&mut self, range: std::ops::Range<usize>) -> Option<&mut String> {
+        let gap = self.source.get(self.copied..range.start)?;
+        self.source.get(range.clone())?;
+        let out = self
+            .out
+            .get_or_insert_with(|| String::with_capacity(self.source.len()));
+        out.push_str(gap);
+        self.copied = range.end;
+        Some(out)
+    }
+
+    /// The rewritten text, or `None` when nothing was replaced.
+    pub fn finish(self) -> Option<String> {
+        let mut out = self.out?;
+        out.push_str(&self.source[self.copied..]);
+        Some(out)
+    }
 }
 
 /// One replacement over a byte range of the original source buffer.
@@ -297,7 +347,7 @@ mod tests {
     use super::{
         contains, find, find_from, find_in, find_iter, overwrite, overwrite_at,
         replace_same_length, splice, splice_str, take_at, FixedWriteError, RangeError, Splice,
-        SpliceError,
+        SpliceError, TextRewrite,
     };
     use std::borrow::Cow;
 
@@ -311,6 +361,18 @@ mod tests {
             find_iter(b"abc", b"").collect::<Vec<_>>(),
             Vec::<usize>::new()
         );
+    }
+
+    #[test]
+    fn text_rewrite_replaces_ascending_ranges_and_refuses_the_rest() {
+        assert_eq!(TextRewrite::new("abcdef").finish(), None);
+        let mut rewrite = TextRewrite::new("abcdéf");
+        rewrite.replace(1..2).unwrap().push('X');
+        assert!(rewrite.replace(1..3).is_none());
+        assert!(rewrite.replace(3..5).is_none());
+        assert!(rewrite.replace(6..9).is_none());
+        rewrite.replace(3..4).unwrap().push_str("YZ");
+        assert_eq!(rewrite.finish().as_deref(), Some("aXcYZéf"));
     }
 
     #[test]

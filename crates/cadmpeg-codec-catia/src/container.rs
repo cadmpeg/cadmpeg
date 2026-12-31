@@ -15,6 +15,7 @@
 pub(crate) mod body_selection;
 pub(crate) mod scene_tree;
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index};
 
 use std::borrow::Cow;
@@ -340,22 +341,13 @@ fn storage_properties_in_segments(data: &[u8], segments: &[FinjplSegment]) -> St
 fn parse_storage_property(data: &[u8], start: usize) -> Option<StorageProperty> {
     let mut at = start;
     (length_prefixed_ascii(data, &mut at)? == "CATStorageProperty").then_some(())?;
-    let next = at.checked_add(6)?;
-    (data.get(at..next) == Some(&[0x80, 0x01, 0, 0, 0, 0])).then_some(())?;
-    at = next;
-    let next = at.checked_add(9)?;
-    (data.get(at..next) == Some(&[0x22, 0x0c, 0, 0, 0, 0x34, 0x01, 0x01, 0x00])).then_some(())?;
-    at = next;
+    (take_at(data, &mut at, 6)? == [0x80, 0x01, 0, 0, 0, 0]).then_some(())?;
+    (take_at(data, &mut at, 9)? == [0x22, 0x0c, 0, 0, 0, 0x34, 0x01, 0x01, 0x00]).then_some(())?;
     (length_prefixed_ascii(data, &mut at)? == "CATUnicodeString").then_some(())?;
-    let next = at.checked_add(6)?;
-    (data.get(at..next) == Some(&[0xa0, 0x02, 0, 0, 0, 0])).then_some(())?;
-    at = next;
+    (take_at(data, &mut at, 6)? == [0xa0, 0x02, 0, 0, 0, 0]).then_some(())?;
     (length_prefixed_ascii(data, &mut at)? == "CATIA").then_some(())?;
-    (data.get(at) == Some(&0x9f)).then_some(())?;
-    at = at.checked_add(1)?;
-    let next = at.checked_add(6)?;
-    (data.get(at..next) == Some(&[0xa0, 0x02, 0, 0, 0, 0])).then_some(())?;
-    at = next;
+    (take_at(data, &mut at, 1)? == [0x9f]).then_some(())?;
+    (take_at(data, &mut at, 6)? == [0xa0, 0x02, 0, 0, 0, 0]).then_some(())?;
     let target_offset = at;
     let target = length_prefixed_ascii(data, &mut at)?;
     (data.get(at) == Some(&0x9f)).then_some(())?;

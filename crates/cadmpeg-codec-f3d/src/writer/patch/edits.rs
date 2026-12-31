@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edit validators that diff the target against the baseline and build edit sets.
 
+use cadmpeg_core::bytes::require_same_length;
 use cadmpeg_core::decode::index_from_u32;
 
 use cadmpeg_asm::brep::records::{EndpointSlot, EvaluatedToleranceSlot};
@@ -841,7 +842,7 @@ pub(super) fn validate_material_assignment_edits(
 }
 
 fn validate_utf16_replacement(id: &str, before: &str, after: &str) -> Result<(), CodecError> {
-    if before.encode_utf16().count() != after.encode_utf16().count() {
+    if require_same_length(before.encode_utf16().count(), after.encode_utf16().count()).is_err() {
         return Err(CodecError::NotImplemented(format!(
             "F3D native string {id} must retain its UTF-16 length"
         )));
@@ -1302,7 +1303,7 @@ pub(super) fn validate_design_type_edits(
 }
 
 fn validate_fixed_design_string(id: &str, before: &str, after: &str) -> Result<(), CodecError> {
-    if before.len() != after.len()
+    if require_same_length(before.len(), after.len()).is_err()
         || !after
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
@@ -1660,7 +1661,7 @@ pub(super) fn validate_construction_recipe_edits(
             }
             if let (Some(before), Some(after)) = (&before.design, &after.design) {
                 let (before, after) = (&before.id, &after.id);
-                if after.value.len() != before.value.len()
+                if require_same_length(before.value.len(), after.value.len()).is_err()
                     || !after.value.bytes().all(|byte| byte.is_ascii_alphanumeric())
                 {
                     return Err(CodecError::NotImplemented(format!(

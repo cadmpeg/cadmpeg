@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::TextRewrite;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
@@ -1910,7 +1911,7 @@ pub(super) fn rewrite_scheme_ids(
     } else {
         Vec::new()
     };
-    let mut out: Option<String> = None;
+    let mut out = TextRewrite::new(text);
     let mut last = 0;
     for (at, _) in text.match_indices(SCHEME_PREFIX) {
         if at < last || quoted.iter().any(|range| range.contains(&at)) {
@@ -1929,15 +1930,13 @@ pub(super) fn rewrite_scheme_ids(
         let Some(next_last) = start.checked_add(span) else {
             continue;
         };
-        let buf = out.get_or_insert_with(|| String::with_capacity(text.len()));
-        buf.push_str(&text[last..start]);
+        let Some(buf) = out.replace(start..next_last) else {
+            continue;
+        };
         buf.push_str(&replacement);
         last = next_last;
     }
-    out.map(|mut buf| {
-        buf.push_str(&text[last..]);
-        buf
-    })
+    out.finish()
 }
 
 fn rescope_text(text: &str, occurrence: &str) -> String {

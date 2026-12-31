@@ -6,6 +6,7 @@
 use super::operation_record::OperationPayload;
 use super::reference_index::{FeatureReferenceToken, PayloadIndexToken};
 use super::scalar::{PayloadScalarAtom, PayloadScalarEncoding};
+use cadmpeg_core::bytes::take_at;
 use std::num::NonZeroU8;
 
 pub(crate) const PARAMETER_CLASS: &str = "UGS::MODIFYSRF_isotrim_parms";
@@ -57,11 +58,9 @@ impl EnlargeEnvelope {
         }
         let middle = FeatureReferenceToken::read(bytes.get(at..)?)?;
         at = at.checked_add(middle.raw().len())?;
-        let scalar_prefix_end = at.checked_add(SCALAR_PREFIX.len())?;
-        if bytes.get(at..scalar_prefix_end) != Some(&SCALAR_PREFIX) {
+        if take_at(bytes, &mut at, SCALAR_PREFIX.len())? != SCALAR_PREFIX {
             return None;
         }
-        at = scalar_prefix_end;
         let mut scalars = [PayloadScalarAtom::Zero; 4];
         for scalar in &mut scalars {
             *scalar = PayloadScalarAtom::read(bytes.get(at..)?)?;
@@ -70,11 +69,9 @@ impl EnlargeEnvelope {
             }
             at = at.checked_add(scalar.raw().len())?;
         }
-        let ref_prefix_end = at.checked_add(REFERENCE_PREFIX.len())?;
-        if bytes.get(at..ref_prefix_end) != Some(&REFERENCE_PREFIX) {
+        if take_at(bytes, &mut at, REFERENCE_PREFIX.len())? != REFERENCE_PREFIX {
             return None;
         }
-        at = ref_prefix_end;
         for reference in &mut references[2..] {
             *reference = PayloadIndexToken::read(bytes.get(at..)?)?;
             at = at.checked_add(reference.raw().len())?;

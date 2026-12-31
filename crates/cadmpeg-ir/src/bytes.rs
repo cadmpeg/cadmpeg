@@ -11,6 +11,11 @@ use std::fmt;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{de::Visitor, Deserializer, Serializer};
 
+/// Bytes read from their base64 string, for a reader that admits them.
+#[derive(serde::Deserialize)]
+#[serde(transparent)]
+pub(crate) struct Base64Bytes(#[serde(with = "self")] pub(crate) Vec<u8>);
+
 pub(crate) fn serialize<S>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,

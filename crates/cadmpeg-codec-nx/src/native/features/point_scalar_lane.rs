@@ -45,30 +45,29 @@ impl Serialize for PointScalarLaneValues {
 
 impl<'de> Deserialize<'de> for PointScalarLaneValues {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = PointScalarLaneValuesWire::deserialize(deserializer)?;
-        let [first, second, third, fourth, fifth, sixth] = std::array::from_fn::<_, 6, _>(|i| {
-            ShiftedBinary64::from_wire(wire.values[i], *wire.raw_values[i])
-                .map_err(|error| format!("values/raw_values[{i}]: {error}"))
-        });
-        let scalars = [
-            first.map_err(serde::de::Error::custom)?,
-            second.map_err(serde::de::Error::custom)?,
-            third.map_err(serde::de::Error::custom)?,
-            fourth.map_err(serde::de::Error::custom)?,
-            fifth.map_err(serde::de::Error::custom)?,
-            sixth.map_err(serde::de::Error::custom)?,
-        ];
-        let target_source_offset = wire.source_offsets[1].checked_sub(5).ok_or_else(|| {
-            serde::de::Error::custom("source_offsets[1]: target prefix underflow")
-        })?;
-        let positions = PointScalarPositions::new(wire.source_offsets[0], target_source_offset)
-            .map_err(serde::de::Error::custom)?;
-        if positions.source_offsets() != wire.source_offsets {
-            return Err(serde::de::Error::custom(
-                "source_offsets: inconsistent point scalar lane positions",
-            ));
-        }
-        Ok(Self { scalars, positions })
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |wire: PointScalarLaneValuesWire| {
+                let [first, second, third, fourth, fifth, sixth] =
+                    std::array::from_fn::<_, 6, _>(|i| {
+                        ShiftedBinary64::from_wire(wire.values[i], *wire.raw_values[i])
+                            .map_err(|error| format!("values/raw_values[{i}]: {error}"))
+                    });
+                let scalars = [first?, second?, third?, fourth?, fifth?, sixth?];
+                let target_source_offset = wire.source_offsets[1]
+                    .checked_sub(5)
+                    .ok_or("source_offsets[1]: target prefix underflow")?;
+                let positions =
+                    PointScalarPositions::new(wire.source_offsets[0], target_source_offset)
+                        .map_err(|error| error.to_string())?;
+                if positions.source_offsets() != wire.source_offsets {
+                    return Err(
+                        "source_offsets: inconsistent point scalar lane positions".to_string()
+                    );
+                }
+                Ok(Self { scalars, positions })
+            },
+        )
     }
 }
 

@@ -2,6 +2,7 @@
 //! Cosmetic thread features (`JMThreadFunction`, `docs/formats/solidedge.md` §7.2).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -108,15 +109,13 @@ fn parse_standard_after_designation(
         return Err(());
     }
     at = at.checked_add(4).ok_or(())?;
-    if bytes
-        .get(at..at.checked_add(28).ok_or(())?)
+    if take_at(bytes, &mut at, 28)
         .ok_or(())?
         .iter()
         .any(|&b| b != 0)
     {
         return Err(());
     }
-    at = at.checked_add(28).ok_or(())?;
     let (_, after_prefix) = read_utf16_counted(bytes, at).ok_or(())?;
     at = after_prefix;
     if View::u32_le_at(bytes, at).ok_or(())? != 0

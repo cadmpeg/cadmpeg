@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::TextRewrite;
 use std::borrow::Cow;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -300,8 +301,7 @@ fn rename_fields(
     scope: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Option<String>, CodecError> {
     let bytes = text.as_bytes();
-    let mut out: Option<String> = None;
-    let mut copied = 0;
+    let mut out = TextRewrite::new(text);
     let mut open = Vec::<Open<'_>>::with_capacity(8);
     let mut at = 0;
     while let Some(&byte) = bytes.get(at) {
@@ -354,30 +354,17 @@ fn rename_fields(
                         Cow::Borrowed(held)
                     };
                     if let Some(renamed) = scope(&held) {
-                        let buf = match out.as_mut() {
-                            Some(buf) => buf,
-                            None => {
-                                let cap = text.len().checked_add(32).ok_or_else(|| {
-                                    CodecError::malformed("F3Z native JSON buffer size overflow")
-                                })?;
-                                out.insert(String::with_capacity(cap))
-                            }
-                        };
-                        buf.push_str(&text[copied..start]);
+                        let buf = out.replace(start..at).ok_or_else(|| {
+                            CodecError::malformed("F3Z native JSON string is out of order")
+                        })?;
                         push_json_str(buf, &renamed);
-                        copied = at;
                     }
                 }
             }
             _ => {}
         }
     }
-    if let Some(mut buf) = out {
-        buf.push_str(&text[copied..]);
-        Ok(Some(buf))
-    } else {
-        Ok(None)
-    }
+    Ok(out.finish())
 }
 
 fn rename_full(
@@ -387,8 +374,7 @@ fn rename_full(
     scope: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(String, usize), CodecError> {
     let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut copied = 0;
+    let mut out = TextRewrite::new(text);
     let mut depth = 0;
     let mut open = Vec::<Open<'_>>::with_capacity(8);
     let mut at = 0;
@@ -450,16 +436,16 @@ fn rename_full(
                     _ => None,
                 };
                 if let Some(renamed) = renamed {
-                    out.push_str(&text[copied..start]);
-                    push_json_str(&mut out, &renamed);
-                    copied = at;
+                    let out = out.replace(start..at).ok_or_else(|| {
+                        CodecError::malformed("F3Z native JSON string is out of order")
+                    })?;
+                    push_json_str(out, &renamed);
                 }
             }
             _ => {}
         }
     }
-    out.push_str(&text[copied..]);
-    Ok((out, depth))
+    Ok((out.finish().unwrap_or_else(|| text.to_owned()), depth))
 }
 
 #[cfg(test)]

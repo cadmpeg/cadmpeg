@@ -286,13 +286,13 @@ pub struct Omissions(#[serde(with = "crate::distinct_keys::set")] BTreeSet<Omitt
 
 impl<'de> Deserialize<'de> for Omissions {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let omitted = crate::distinct_keys::set::deserialize(deserializer)?;
-        if BTreeSet::is_empty(&omitted) {
-            return Err(serde::de::Error::custom(
-                "an empty omission list is written as no member",
-            ));
-        }
-        Ok(Self(omitted))
+        #[derive(Deserialize)]
+        struct Stated(#[serde(with = "crate::distinct_keys::set")] BTreeSet<Omitted>);
+        crate::absent_key::deserialize_validated(
+            deserializer,
+            |Stated(omitted)| (!BTreeSet::is_empty(&omitted)).then_some(Self(omitted)),
+            "an empty omission list is written as no member",
+        )
     }
 }
 

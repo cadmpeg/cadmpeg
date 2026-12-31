@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
@@ -32,9 +33,7 @@ pub(in crate::families) fn parse(record: &B5Record) -> Option<B5Pcurve> {
     (payload.get(at) == Some(&0x01)).then_some(())?;
     at = at.checked_add(1)?;
     let degree = wire::bytes::compact_int(payload, &mut at)?;
-    let tag_end = at.checked_add(2)?;
-    ((1..=5).contains(&degree) && payload.get(at..tag_end) == Some(&[0x01, 0x01])).then_some(())?;
-    at = tag_end;
+    ((1..=5).contains(&degree) && take_at(payload, &mut at, 2)? == [0x01, 0x01]).then_some(())?;
     let knot_count = usize::try_from(wire::bytes::compact_int(payload, &mut at)?).ok()?;
     let first_active = usize::try_from(wire::bytes::compact_int(payload, &mut at)?).ok()?;
     let knot_end = at.checked_add(knot_count.checked_mul(8)?)?;

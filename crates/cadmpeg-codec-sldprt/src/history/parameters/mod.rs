@@ -9,6 +9,7 @@ use crate::records::{Feature, FeatureHistory};
 use crate::sheet_classes::{BODY_CLASS, EDGE_FLANGE_CLASS, TEMPLATE_CLASS};
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
+use cadmpeg_core::bytes::TextRewrite;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -35,25 +36,19 @@ pub(crate) fn rewrite_parameter_expression(
     expression: &str,
     aliases: &HashMap<String, String>,
 ) -> Option<String> {
-    let mut rewritten = String::new();
-    let mut tail = 0;
+    let mut rewrite = TextRewrite::new(expression);
     for name in equation::names(expression)? {
         let Some(replacement) = aliases.get(&*name.text) else {
             continue;
         };
-        rewritten.push_str(&expression[tail..name.at.start]);
+        let out = rewrite.replace(name.at)?;
         if name.quoted || !unquoted_expression_identifier(replacement) {
-            rewritten.push_str(&equation::quoted(replacement));
+            out.push_str(&equation::quoted(replacement));
         } else {
-            rewritten.push_str(replacement);
+            out.push_str(replacement);
         }
-        tail = name.at.end;
     }
-    if tail == 0 {
-        return None;
-    }
-    rewritten.push_str(&expression[tail..]);
-    Some(rewritten)
+    rewrite.finish()
 }
 
 fn unquoted_expression_identifier(value: &str) -> bool {

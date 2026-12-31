@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 
@@ -1961,11 +1962,9 @@ fn parse_root_with_head(payload: &[u8], head: i16) -> Option<Vec<E5BodyFace>> {
     for _ in 0..count {
         faces.push(e5_object_ref(payload, &mut position)?);
     }
-    let sign_marker = payload.get(position..)?;
-    if !sign_marker.starts_with(count_token) {
+    if take_at(payload, &mut position, count_token.len())? != count_token {
         return None;
     }
-    position = position.checked_add(count_token.len())?;
     let sign_bytes = payload.get(position..)?;
     let expected_sign_len = faces.len().checked_add(2_usize)?.checked_mul(2_usize)?;
     if sign_bytes.len() != expected_sign_len {

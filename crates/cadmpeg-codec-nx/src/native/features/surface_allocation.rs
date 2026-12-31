@@ -159,73 +159,61 @@ impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
             #[serde(flatten)]
             content: FeaturePayloadContent<Vec<FeaturePayloadBlock>>,
         }
-        let wire = Wire::deserialize(deserializer)?;
-        let (branches, post_count) = match &wire.sources {
-            SurfaceAllocationSources::Skin {
-                construction_branches,
-            } => (construction_branches, 0),
-            SurfaceAllocationSources::StudioSurface {
-                construction_branches,
-                ..
-            } => (construction_branches, 8),
-        };
-        let blocks = wire.content.blocks();
-        let minimum_blocks = branches
-            .0
-            .len()
-            .checked_mul(2)
-            .and_then(|branch_blocks| branch_blocks.checked_add(14))
-            .and_then(|total| total.checked_add(post_count))
-            .ok_or_else(|| {
-                serde::de::Error::custom(
-                    "data_blocks cannot omit envelope, branch or Studio post-branch storage",
-                )
-            })?;
-        if blocks.len() < minimum_blocks {
-            return Err(serde::de::Error::custom(
-                "data_blocks cannot omit envelope, branch or Studio post-branch storage",
-            ));
-        }
-        let first = blocks
-            .first()
-            .and_then(|block| OffsetBlockId::split(&block.id))
-            .ok_or_else(|| {
-                serde::de::Error::custom(
-                    "data_blocks must name one consecutive positive object-index run",
-                )
-            })?;
-        let first_index = first.1.parse::<u32>().map_err(serde::de::Error::custom)?;
-        let expected_blocks = blocks
-            .iter()
-            .enumerate()
-            .map(|(i, b)| {
-                let index = u32::try_from(i)
-                    .ok()
-                    .and_then(|offset| first_index.checked_add(offset))
-                    .ok_or_else(|| {
-                        serde::de::Error::custom(
-                            "data_blocks must name one consecutive positive object-index run",
-                        )
-                    })?;
-                Ok((b.id.as_str(), index))
-            })
-            .collect::<Result<Vec<(&str, u32)>, D::Error>>()?;
-        check_consecutive_block_ids(expected_blocks).map_err(serde::de::Error::custom)?;
-        if !check_byte_adjacent(
-            blocks
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: Wire| {
+            let (branches, post_count) = match &wire.sources {
+                SurfaceAllocationSources::Skin {
+                    construction_branches,
+                } => (construction_branches, 0),
+                SurfaceAllocationSources::StudioSurface {
+                    construction_branches,
+                    ..
+                } => (construction_branches, 8),
+            };
+            let blocks = wire.content.blocks();
+            let minimum_blocks = branches
+                .0
+                .len()
+                .checked_mul(2)
+                .and_then(|branch_blocks| branch_blocks.checked_add(14))
+                .and_then(|total| total.checked_add(post_count))
+                .ok_or("data_blocks cannot omit envelope, branch or Studio post-branch storage")?;
+            if blocks.len() < minimum_blocks {
+                return Err(
+                    "data_blocks cannot omit envelope, branch or Studio post-branch storage"
+                        .to_string(),
+                );
+            }
+            let first = blocks
+                .first()
+                .and_then(|block| OffsetBlockId::split(&block.id))
+                .ok_or("data_blocks must name one consecutive positive object-index run")?;
+            let first_index = first.1.parse::<u32>().map_err(|error| error.to_string())?;
+            let expected_blocks = blocks
                 .iter()
-                .map(|b| Ok::<_, ()>((b.source_offset, b.byte_len))),
-        ) {
-            return Err(serde::de::Error::custom(
-                "block_source_offsets must form a byte-adjacent allocation",
-            ));
-        }
-        Ok(Self {
-            id: wire.id,
-            operation_label: wire.operation_label,
-            construction_references: wire.construction_references,
-            sources: wire.sources,
-            content: wire.content,
+                .enumerate()
+                .map(|(i, b)| {
+                    let index = u32::try_from(i)
+                        .ok()
+                        .and_then(|offset| first_index.checked_add(offset))
+                        .ok_or("data_blocks must name one consecutive positive object-index run")?;
+                    Ok((b.id.as_str(), index))
+                })
+                .collect::<Result<Vec<(&str, u32)>, &str>>()?;
+            check_consecutive_block_ids(expected_blocks).map_err(|error| error.to_string())?;
+            if !check_byte_adjacent(
+                blocks
+                    .iter()
+                    .map(|b| Ok::<_, ()>((b.source_offset, b.byte_len))),
+            ) {
+                return Err("block_source_offsets must form a byte-adjacent allocation".to_string());
+            }
+            Ok(Self {
+                id: wire.id,
+                operation_label: wire.operation_label,
+                construction_references: wire.construction_references,
+                sources: wire.sources,
+                content: wire.content,
+            })
         })
     }
 }

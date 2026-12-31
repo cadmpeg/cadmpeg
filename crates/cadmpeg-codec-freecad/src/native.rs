@@ -2544,13 +2544,16 @@ impl EntryFacts for EntryRecord<'_> {
 pub(crate) fn deserialize_lowercase_native_bytes<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<NativeBytes, D::Error> {
-    let text = String::deserialize(deserializer)?;
-    if text.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        return Err(serde::de::Error::custom(
-            "entry data hex requires lowercase hexadecimal digits",
-        ));
-    }
-    NativeBytes::deserialize(serde::de::value::StrDeserializer::<D::Error>::new(&text))
+    cadmpeg_core::absent_key::deserialize_admitted(deserializer, |text: String| {
+        if text.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            return Err(serde::de::Error::custom(
+                "entry data hex requires lowercase hexadecimal digits",
+            ));
+        }
+        NativeBytes::deserialize(
+            serde::de::value::StrDeserializer::<serde::de::value::Error>::new(&text),
+        )
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -364,25 +364,28 @@ pub(super) struct DataBlockIndexRowWire {
 
 impl<'de> Deserialize<'de> for DataBlockColumnRow<IndexRow<String, u64>> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        DataBlockIndexRowWire::deserialize(deserializer)?
-            .try_into()
-            .map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |wire: DataBlockIndexRowWire| Self::try_from(wire),
+        )
     }
 }
 
 impl<'de> Deserialize<'de> for DataBlockColumnRow<LinkedRow<String, u64>> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        DataBlockLinkedIndexRowWire::deserialize(deserializer)?
-            .try_into()
-            .map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |wire: DataBlockLinkedIndexRowWire| Self::try_from(wire),
+        )
     }
 }
 
 impl<'de> Deserialize<'de> for DataBlockColumnRow<TargetRow<String, u64>> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        DataBlockTargetIndexRowWire::deserialize(deserializer)?
-            .try_into()
-            .map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |wire: DataBlockTargetIndexRowWire| Self::try_from(wire),
+        )
     }
 }
 

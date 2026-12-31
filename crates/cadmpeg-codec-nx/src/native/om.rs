@@ -336,19 +336,23 @@ impl<F: StateFrameWire> Serialize for OmOperationStateRecord<F> {
 
 impl<'de, F: StateFrameWire> Deserialize<'de> for OmOperationStateRecord<F> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = OmStateRecordWire::<F::Wire>::deserialize(deserializer)?;
-        let frame =
-            F::from_wire(wire.source_offset, wire.fields).map_err(serde::de::Error::custom)?;
-        if wire.end_offset != frame.end_offset() {
-            return Err(serde::de::Error::custom(F::END_OFFSET_ERR));
-        }
-        Ok(Self {
-            id: wire.id,
-            section_link: wire.section_link,
-            ordinal: wire.ordinal,
-            frame,
-            source_entry: wire.source_entry,
-        })
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |wire: OmStateRecordWire<F::Wire>| {
+                let frame = F::from_wire(wire.source_offset, wire.fields)
+                    .map_err(|error| error.to_string())?;
+                if wire.end_offset != frame.end_offset() {
+                    return Err(F::END_OFFSET_ERR.to_string());
+                }
+                Ok(Self {
+                    id: wire.id,
+                    section_link: wire.section_link,
+                    ordinal: wire.ordinal,
+                    frame,
+                    source_entry: wire.source_entry,
+                })
+            },
+        )
     }
 }
 

@@ -86,15 +86,11 @@ pub fn pmi(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
         let Ok(start) = usize::try_from(record.value_offset) else {
             continue;
         };
-        let Some(end) = start.checked_add(8) else {
-            continue;
-        };
-        if data.get(start..end).is_none() {
-            continue;
-        }
         let mut patched = data.to_vec();
         let edited = f64::from_bits(record.value.get().to_bits() ^ 1);
-        patched[start..end].copy_from_slice(&edited.to_be_bytes());
+        if cadmpeg_core::bytes::overwrite(&mut patched, start, &edited.to_be_bytes()).is_err() {
+            continue;
+        }
         let mut again_losses = Vec::new();
         let again = crate::pmi::parse_payload(&ctx, &patched, &mut again_losses)?;
         if let Some(parsed) = again.iter().find(|candidate| candidate.guid == record.guid) {

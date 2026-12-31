@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::overwrite;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::CodecError;
@@ -538,13 +539,8 @@ pub(super) fn build() -> Result<OwnedSegment, CodecError> {
                 count(entry.kind.len())?,
             ),
         ] {
-            let slot = bytes
-                .get_mut(offset..)
-                .and_then(|rest| rest.first_chunk_mut())
-                .ok_or_else(|| {
-                    CodecError::NotImplemented("Browser record offset overflow".into())
-                })?;
-            *slot = value.to_le_bytes();
+            overwrite(&mut bytes, offset, &value.to_le_bytes())
+                .map_err(|_| CodecError::NotImplemented("Browser record offset overflow".into()))?;
         }
         let mut tail = bytes.split_off(layout::base_feature_browser_entry::TERMINATOR);
         bytes.extend_from_slice(entry.kind.as_bytes());

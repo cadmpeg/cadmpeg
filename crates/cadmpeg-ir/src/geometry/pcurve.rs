@@ -1704,10 +1704,12 @@ impl JsonSchema for PcurveNurbs {
 
 impl<'de> Deserialize<'de> for PcurveNurbs {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = super::nurbs::SplineWire::<Point2>::deserialize(deserializer)?;
-        SplineCurve::new(wire.degree, wire.knots, wire.poles, wire.periodic)
-            .map(Self)
-            .map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |wire: super::nurbs::SplineWire<Point2>| {
+                SplineCurve::new(wire.degree, wire.knots, wire.poles, wire.periodic).map(Self)
+            },
+        )
     }
 }
 
