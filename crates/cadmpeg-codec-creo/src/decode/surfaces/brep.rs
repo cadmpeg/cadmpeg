@@ -22,8 +22,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::decode::CoverageKey;
 use cadmpeg_ir::topology::edge_balance::body_kind;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop as IrLoop, PcurveUse, Point, Region, Sense, Shell,
-    Vertex,
+    Body, Coedge, Edge, Face, Loop as IrLoop, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
