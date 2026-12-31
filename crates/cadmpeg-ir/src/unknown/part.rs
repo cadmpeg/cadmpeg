@@ -431,6 +431,7 @@ pub(crate) fn name_released(
         join_sorted(tail.marked.get_or_insert_with(Vec::new), marked);
     }
     tail.stated.extend(stated);
+    // message-text: the text gets a new tail for the old one
     if let Some(head) = loss.message.strip_suffix(&old).map(str::len) {
         loss.message.truncate(head);
     }

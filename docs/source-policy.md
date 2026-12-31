@@ -83,7 +83,7 @@ The types do not prevent a decision from the text of a loss or a finding, becaus
 These reads pass in both places:
 
 - The size or the presence of the text: `len`, `count`, `is_empty`, `is_some`, and `is_none`.
-- A rewrite: an assignment to the `message` of the same owner, or an `if` with its `else` blocks, that has no other statement than writes of that `message`. A statement that also changes the code or a flag is a decision.
+- An assignment to the field with `=` or `+=`, which is a write. A read in the assigned value or around the assignment counts.
 - A type that reads its own `self.message`.
 
 Each other read passes, such as printing and sort order. The rule therefore does not see these decisions:
@@ -91,16 +91,20 @@ Each other read passes, such as printing and sort order. The rule therefore does
 - a text that a `let`, a pattern, or a `map` carries away from the field;
 - a function on the text outside a condition or a predicate, such as `let hit = names(&loss.message)`, `if let Some(id) = id_in(&loss.message)`, or the closure of a `filter_map`;
 - an `if let` that compares the text with a constant pattern;
+- outside a condition or a predicate, a comparison or a `match` of a tuple or a `Some` that holds the text, such as `(&a.code, &a.message) == (&b.code, &b.message)`;
 - a text in a field with another name, such as `reason`, or the text of an error, such as `error.to_string()`.
 
-The rule cannot tell a decision about the layout of the text from a decision about the model, and it does not know the type of the field. State the reason in a standalone comment on the line before the statement or before the `message` field:
+The rule cannot tell a decision about the layout of the text, or a rewrite of it, from a decision about the model, and it does not know the type of the field. State the reason in a standalone comment of one line, directly above the line that holds the `message` field:
 
 ```rust
-// message-text: each line of the text gets its own indent
-for line in loss.message.split('\n') {
+match width {
+    // message-text: a narrow terminal shows the first line only
+    Width::Narrow => print(loss.message.split('\n').next()),
+    Width::Full => print(&loss.message),
+}
 ```
 
-A reason that no reported read needs fails. The rule skips the crate `cadmpeg-test-support`, whose helpers assert on messages for tests.
+The comment admits the reads on the next line and no others. In a `match` it stands before the arm, not before the `match`. In a literal it stands before the field, and in an expression of more than one line it stands before the line with `.message`. Each further line with a reported read needs its own comment. A reason with no reported read on the next line fails. The rule skips the crate `cadmpeg-test-support`, whose helpers assert on messages for tests.
 
 ## Scope and limits
 

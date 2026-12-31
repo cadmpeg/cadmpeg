@@ -860,40 +860,61 @@ class MessageDecisions(unittest.TestCase):
             with self.subTest(view=name):
                 self.assertEqual(self.lines(f"let same = loss.message.{name}() == text;"), [2])
 
-    def test_a_write_that_carries_another_effect_is_rejected(self) -> None:
+    def test_a_rewrite_needs_a_reason_and_an_assignment_is_no_read(self) -> None:
         for body in [
+            "if loss.message.contains(HEAD) { loss.message = text; }",
+            "if loss.message.ends_with('.') { loss.message.pop(); }",
             "if loss.message.contains(HEAD) { loss.code = OTHER; loss.message = text; }",
-            "if loss.message.contains(HEAD) { keep = false; other.message = text; }",
-            "if loss.message.contains(HEAD) { other.message = text; }",
-            "if loss.message.contains(HEAD) { loss.message = text; } else { keep = false; }",
-            "loss.message = match loss.message.strip_prefix(HEAD) { Some(_) => { keep = false; text } None => text };",
-            "losses.retain_mut(|loss| !loss.message.contains(HEAD) || { loss.message.clear(); true });",
+            "loss.message = match loss.message.strip_prefix(HEAD) { Some(rest) => rest, None => text };",
         ]:
             with self.subTest(body=body):
                 self.assertEqual(self.lines(body), [2])
-
-    def test_a_reason_admits_the_read_of_the_next_statement(self) -> None:
+                self.assertEqual(self.lines("// message-text: the text gets a new head\n" + body), [])
         for body in [
-            "for part in loss.message.split('\\n') { print(part); }",
-            "let shown = loss.message.split_once('\\n').map_or(loss.message.as_str(), |cut| cut.0);",
-            "let wrapped = loss.message.split_whitespace().collect::<Vec<_>>().join(\" \");",
-            "if !loss.message.ends_with('.') { out.push('.'); }",
-            "if width(&loss.message) > 80 { wrap(); }",
-            "if emit(&loss.message).is_err() { return; }",
-            "let Some(rest) = loss.message.strip_prefix(HEAD) else { return; };\nloss.message = rest.to_owned();",
-            "let shown = loss\n    .message\n    .split_once(TAIL);",
-            "kept\n    || stated.insert((loss.code.clone(), wrap(loss.message.split_once(TAIL))));",
+            "loss.message = text;",
+            "loss.message = moved(&loss.message, prefix);",
+            "losses.retain_mut(|loss| { loss.message = text; loss.message += TAIL; true });",
         ]:
             with self.subTest(body=body):
-                self.assertEqual(len(self.lines(body)), 1)
-                self.assertEqual(self.lines("// message-text: the layout for a terminal\n" + body), [])
-        self.assertEqual(self.lines("let shown = loss\n// message-text: the layout\n.message\n.split_once(TAIL);"), [])
+                self.assertEqual(self.lines(body), [])
 
-    def test_a_reason_admits_one_statement_and_a_stale_or_empty_one_fails(self) -> None:
-        read = "let shown = loss.message.split_once(TAIL);"
-        self.assertEqual(self.lines(f"// message-text: the layout\n{read}\n{read}"), [4])
+    def test_a_reason_admits_the_read_on_the_next_line(self) -> None:
+        for body in [
+            "for part in loss.message.split('\\n') {{ print(part); }}",
+            "let shown = loss.message.split_once('\\n').map_or(loss.message.as_str(), |cut| cut.0);",
+            "if width(&loss.message) > 80 {{ wrap(); }}",
+            "let shown = loss\n{reason}    .message\n    .split_once(TAIL);",
+            "kept\n{reason}    || stated.insert((loss.code.clone(), wrap(loss.message.split_once(TAIL))));",
+            "let Some(rest) = loss.message.strip_prefix(HEAD) else {{ return; }};\nloss.message = rest.to_owned();",
+        ]:
+            with self.subTest(body=body):
+                reason = "// message-text: the layout for a terminal\n"
+                bare = body.format(reason="")
+                noted = body.format(reason=reason)
+                self.assertEqual(len(self.lines(bare)), 1)
+                self.assertEqual(self.lines(noted if noted != bare else reason + bare), [])
+
+    def test_a_reason_admits_nothing_but_the_next_line(self) -> None:
+        reason = "// message-text: the terminal shows the first line only"
+        shown = "loss.message.split('\\n').next()"
+        for body, expected in [
+            (f"match kind {{\n{reason}\nA => print({shown}),\nB => keep = !loss.message.contains(HEAD),\n}}", [5]),
+            (f"match kind {{\n{reason}\nA => print({shown}),\n_ if names(&loss.message, id) => withdraw(id),\n}}", [5]),
+            (f"match kind {{\nA => keep = !loss.message.contains(HEAD),\n{reason}\nB => print({shown}),\n}}", [3]),
+            (f"rows.push(Row {{\n{reason}\ntext: {shown},\nhidden: loss.message.contains(HEAD),\n}});", [5]),
+            (f"print(\n{reason}\n{shown},\nother.message.contains(HEAD),\n);", [5]),
+            (f"let keep = first\n{reason}\n&& loss.message.ends_with('.')\n&& !other.message.contains(HEAD);", [5]),
+            (f"let shown = losses.iter()\n.filter(|loss| !loss.message.contains(HEAD))\n{reason}\n.map(|loss| {shown});", [3]),
+            (f"{reason}\nlet a = {shown};\nlet b = {shown};", [4]),
+            (f"{reason}\nmatch kind {{\nA => print({shown}),\nB => skip(),\n}}", [2, 4]),
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(sorted(self.lines(body)), expected)
+
+    def test_a_stale_or_empty_reason_fails(self) -> None:
         self.assertEqual(self.lines("// message-text: the layout\nprint(&loss.message);"), [2])
         self.assertEqual(self.lines("// message-text: the layout\nprint(text);"), [2])
+        read = "let shown = loss.message.split_once(TAIL);"
         self.assertEqual(self.lines(f"// message-text:\n{read}"), [3])
         self.assertEqual(self.lines(f"let text = r#\"\n// message-text: no\n\"#; {read}"), [4])
 
@@ -905,6 +926,9 @@ class MessageDecisions(unittest.TestCase):
             "if let Some(id) = id_in(&loss.message) { drop(id); }",
             "let ids = losses.iter().filter_map(|loss| id_in(&loss.message));",
             "if let HEAD = loss.message.as_str() { keep = false; }",
+            "let same = (&a.code, &a.message) == (&b.code, &b.message);",
+            "let same = Some(loss.message.as_str()) == expected;",
+            "match (loss.code, loss.message.as_str()) { (CODE, HEAD) => keep(), _ => drop() }",
             "if loss.reason.contains(HEAD) || error.to_string().contains(HEAD) { keep = false; }",
         ]:
             with self.subTest(body=body):
@@ -915,25 +939,6 @@ class MessageDecisions(unittest.TestCase):
         for crate, count in [("cadmpeg-test-support", 0), ("cadmpeg-ir", 1)]:
             findings = policy.scan_patterns(policy.ROOT / f"crates/{crate}/src/losses.rs", source)
             self.assertEqual(len([item for item in findings if item.rule == "message_decision"]), count)
-
-    def test_one_statement_is_reported_once(self) -> None:
-        self.assertEqual(self.lines("let id = loss\n    .message\n    .split_once(a)?.1.split_once(b)?.0;"), [3])
-
-    def test_a_rewrite_for_display_passes(self) -> None:
-        for body in [
-            "loss.message = match loss.message.strip_prefix(HEAD) {\n"
-            "    Some(rest) => format!(\"{file}/{rest}\"),\n    None => format!(\"{file}\"),\n};",
-            "if let Some((head, _)) = loss.message.rsplit_once(TAIL) {\n"
-            "    loss.message = format!(\"{head}{left}\");\n}",
-            "if let Some(head) = loss.message.strip_suffix(&old).map(str::len) {\n"
-            "    loss.message.truncate(head);\n}",
-            "loss.message = moved(&loss.message, prefix);",
-            "if let Some(text) = moved(&loss.message, prefix) { loss.message = text; }",
-            "if loss.message.starts_with(HEAD) { loss.message = text; } else { loss.message.push_str(TAIL); }",
-            "losses[at].message = match losses[at].message.strip_prefix(HEAD) { Some(rest) => rest, None => text };",
-        ]:
-            with self.subTest(body=body):
-                self.assertEqual(self.lines(body), [])
 
     def test_printing_length_and_order_pass(self) -> None:
         for body in [

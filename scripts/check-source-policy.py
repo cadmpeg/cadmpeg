@@ -788,10 +788,7 @@ def matching_close(code: str, open_index: int) -> int | None:
     return None
 
 
-MESSAGE_FIELD = re.compile(r"\.\s*message\b(?!\s*\()")
-MESSAGE_WRITE = re.compile(
-    r"\.\s*message\s*(?:\+?=(?!=)|\.\s*(?:truncate|push|push_str|insert|insert_str|replace_range|clear)\s*\()"
-)
+MESSAGE_FIELD = re.compile(r"\.\s*message\b(?!\s*(?:\(|\+?=(?!=)))")
 # The forms of a text that still hold its words.
 MESSAGE_VIEW = re.compile(
     r"(?:\s*\.\s*(?:as_str|as_ref|as_bytes|clone|to_owned|to_string|trim|trim_start|trim_end|to_lowercase"
@@ -840,38 +837,6 @@ def _receiver_start(code: str, end: int) -> int:
             return index
 
 
-def _statement(code: str, start: int) -> tuple[int, str]:
-    """Offset and text of the statement of masked Rust that holds ``start``."""
-    depth = 0
-    first = start
-    while first > 0:
-        char = code[first - 1]
-        if char in ")]":
-            depth += 1
-        elif char in "([":
-            depth = max(0, depth - 1)
-        elif depth == 0 and char in ";{}":
-            break
-        first -= 1
-    while first < start and code[first].isspace():
-        first += 1
-    index = start
-    while index < len(code):
-        char = code[index]
-        if char in _OPENERS:
-            close = matching_close(code, index)
-            if close is None:
-                break
-            index = close + 1
-            if char == "{" and not re.match(r"\s*(?:else\b|[.?;,)])", code[index:index + 32]):
-                break
-            continue
-        if char in ";}":
-            break
-        index += 1
-    return first, code[first:index]
-
-
 def _condition_spans(code: str) -> list[tuple[int, int]]:
     """The conditions of branches, without their ``let`` operands, and the predicates."""
     spans = []
@@ -896,63 +861,34 @@ def _condition_spans(code: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _only_rewrites(statement: str, owner: str) -> bool:
-    """True when each effect of ``statement`` is a write of the message of ``owner``."""
-    effects = []
-    while re.match(r"\s*(?:else\b|if\b)", statement):
-        index = 0
-        while index < len(statement) and statement[index] != "{":
-            close = matching_close(statement, index) if statement[index] in "([" else index
-            if close is None:
-                return False
-            index = close + 1
-        close = matching_close(statement, index) if index < len(statement) else None
-        if close is None:
-            return False
-        effects += statement[index + 1:close].split(";")
-        statement = statement[close + 1:]
-    effects += statement.split(";")
-    writes = [(effect, MESSAGE_WRITE.search(effect)) for effect in effects if effect.strip()]
-    return all(write is not None and "".join(effect[:write.start()].split()) == owner for effect, write in writes)
-
-
 def scan_message_decisions(path: Path, source: str, code: str) -> list[Finding]:
     """Reject a decision that reads the words of a loss, a finding or a note."""
     rel = relative_path(path)
     conditions = _condition_spans(code)
-    sites: dict[int, int] = {}
+    reads = set()
     for field in MESSAGE_FIELD.finditer(code):
         start = _receiver_start(code, field.start())
         owner = "".join(code[start:field.start()].split())
         view = MESSAGE_VIEW.match(code, field.end()).end()
-        if owner == "self" or MESSAGE_WRITE.match(code, field.start()) or MESSAGE_SIZE.match(code, view):
+        if owner == "self" or MESSAGE_SIZE.match(code, view):
             continue
         tested = MESSAGE_TEST.match(code, view) or (
             re.match(r"\s*\.", code[view:view + 64]) is None and MESSAGE_TESTED.search(code[max(0, start - 64):start])
         )
-        if not tested and not any(first <= start < last for first, last in conditions):
-            continue
-        first, statement = _statement(code, start)
-        if not _only_rewrites(statement, owner):
-            sites.setdefault(first, field.end())
-    reasons = standalone_markers(source, MESSAGE_REASON)
-    findings = []
-    used = set()
-    for first, site in sites.items():
-        line = code.count("\n", 0, site)
-        reason = {line - 1, code.count("\n", 0, first) - 1} & reasons.keys()
-        used |= reason
-        if not reason:
-            findings.append(Finding(
-                "message_decision", rel, line + 1,
+        if tested or any(first <= start < last for first, last in conditions):
+            reads.add(code.count("\n", 0, field.end()))
+    reasons = {index + 1 for index in standalone_markers(source, MESSAGE_REASON)}
+    findings = [
+        Finding("message_decision", rel, line + 1,
                 "The words of a loss or a finding are for its reader. Decide from its code, its entity, "
                 "its subjects (LossNote::about) or its fields, or before the note is written. If the read decides "
-                "only how the text is shown, or the text is source data, say so in a `// message-text:` comment "
-                "on the line above."))
+                "only how the text is shown or rewritten, or the text is source data, say so in a "
+                "`// message-text:` comment on the line above the `message` field.")
+        for line in sorted(reads - reasons)]
     findings.extend(
-        Finding("message_decision", rel, index + 1,
-                "Stale message-text reason; put it on the line above a read that this rule reports.")
-        for index in reasons.keys() - used)
+        Finding("message_decision", rel, line,
+                "Stale message-text reason; put it on the line above a `message` field that this rule reports.")
+        for line in sorted(reasons - reads))
     return findings
 
 
