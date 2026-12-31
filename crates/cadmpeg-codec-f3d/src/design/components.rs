@@ -8,12 +8,12 @@ pub(crate) mod paths;
 pub(crate) mod placed;
 pub(crate) mod suppressed;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_asm::units::LEN_TO_MM;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{first_listing, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
 
@@ -309,12 +309,8 @@ fn agreed_fallback_bodies(
             .or_insert(true);
         *entry &= placed;
     }
-    let mut clusters = BTreeMap::new();
-    for definition in definitions.values() {
-        for body in &definition.bodies {
-            clusters.entry(body).or_insert(definition.id.as_str());
-        }
-    }
+    let clusters: HashMap<_, _> =
+        first_listing(definitions.values(), |definition| &definition.bodies);
     let mut owners = BTreeMap::new();
     for sibling in sources.body_bindings {
         let Some(stream) = cadmpeg_f3d_native::ids::native_stream(sibling.id()) else {
@@ -354,7 +350,7 @@ fn agreed_fallback_bodies(
         }
         let (Some(stream), Some(cluster)) = (
             cadmpeg_f3d_native::ids::native_stream(binding.id()),
-            clusters.get(body).copied(),
+            clusters.get(body).map(|definition| definition.id.as_str()),
         ) else {
             continue;
         };
