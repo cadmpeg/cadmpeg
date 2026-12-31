@@ -202,15 +202,15 @@ fn copy_zero_procedural_definition(
 
 fn source_wire_procedural(
     ir: &CadIr,
+    procedural_indices: &HashMap<ProceduralCurveId, usize>,
     geometry: &CurveGeometry,
 ) -> Result<Option<WireSourceProcedural>, cadmpeg_core::CodecError> {
     let CurveGeometry::Procedural { construction, .. } = geometry else {
         return Ok(None);
     };
-    ir.geometry
-        .procedural_curves
-        .iter()
-        .find(|candidate| candidate.id == *construction)
+    procedural_indices
+        .get(construction)
+        .and_then(|&index| ir.geometry.procedural_curves.get(index))
         .map(|candidate| {
             Ok(WireSourceProcedural {
                 construction_id: candidate.id.clone(),
@@ -420,7 +420,13 @@ fn transfer_closed_wire_loops(
                                 if !source_curve_procedurals.contains_key(curve) {
                                     let procedural = source_geometry
                                         .as_ref()
-                                        .map(|geometry| source_wire_procedural(ir, geometry))
+                                        .map(|geometry| {
+                                            source_wire_procedural(
+                                                ir,
+                                                &procedural_indices,
+                                                geometry,
+                                            )
+                                        })
                                         .transpose()?
                                         .flatten();
                                     source_curve_procedurals.insert(curve.clone(), procedural);
@@ -445,7 +451,8 @@ fn transfer_closed_wire_loops(
                         }
                     } else if let Some(geometry) = source_geometry {
                         if !source_curve_procedurals.contains_key(curve) {
-                            let procedural = source_wire_procedural(ir, &geometry)?;
+                            let procedural =
+                                source_wire_procedural(ir, &procedural_indices, &geometry)?;
                             source_curve_procedurals.insert(curve.clone(), procedural);
                         }
                         let source_procedural =
@@ -891,6 +898,12 @@ pub(in crate::families) fn try_decode_zero_entity(
     let mut transferred_support_curves = 0usize;
     let mut transferred_parametric_surface_curves = 0usize;
     let mut support_curve_ids = HashMap::new();
+    let surfaces_by_id = ir
+        .geometry
+        .surfaces
+        .iter()
+        .map(|surface| (&surface.id, &surface.geometry))
+        .collect::<HashMap<_, _>>();
     for run in &support_runs {
         let Some(surface) = surface_ids_by_position.get(&run.carrier_pos) else {
             continue;
@@ -928,13 +941,7 @@ pub(in crate::families) fn try_decode_zero_entity(
                     let Some(pcurve) = support.pcurve.as_ref() else {
                         continue;
                     };
-                    let Some(surface_geometry) = ir
-                        .geometry
-                        .surfaces
-                        .iter()
-                        .find(|candidate| candidate.id == surface)
-                        .map(|candidate| &candidate.geometry)
-                    else {
+                    let Some(&surface_geometry) = surfaces_by_id.get(&surface) else {
                         continue;
                     };
                     let Some(pcurve) =
