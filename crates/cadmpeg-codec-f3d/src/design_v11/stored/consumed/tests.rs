@@ -20,9 +20,7 @@ fn losses() -> Vec<LossNote> {
             &feature,
             &BTreeSet::from(["f3d:body_entity_suffixes".to_owned()]),
         ),
-        F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-            "feature {feature}: the design operation does not state {UNREAD_BODIES}."
-        )),
+        omitted_operands_loss(&feature, [UNREAD_BODIES]),
     ]
 }
 
@@ -75,16 +73,11 @@ fn a_base_feature_states_the_consumed_bodies_that_the_state_after_it_adds() {
 fn a_base_feature_that_states_its_bodies_still_omits_their_placement() {
     let (mut ir, scope) = document(base(&[7]), &[("before", &["x"]), ("base", &["x", "a"])]);
     let (restated, _) = run(&mut ir, &scope, &[(7, "a")]);
-    let omitted = |operands: &str| {
-        F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-            "feature {}: the design operation does not state {operands}.",
-            id("base")
-        ))
-    };
-    let mut losses = vec![omitted(&format!("{UNREAD_BODIES}, the placement"))];
+    let omitted = |operands: &[&str]| omitted_operands_loss(&id("base"), operands.iter().copied());
+    let mut losses = vec![omitted(&[UNREAD_BODIES, "the placement"])];
     let mut incomplete = BTreeSet::from([id("base")]);
     restated.note(&mut losses, &mut incomplete, &mut BTreeSet::new());
-    assert_eq!(losses, [omitted("the placement")]);
+    assert_eq!(losses, [omitted(&["the placement"])]);
     assert_eq!(incomplete, BTreeSet::from([id("base")]));
 }
 
@@ -285,10 +278,10 @@ fn stored(keys: &[&str]) -> FeatureOperation {
 
 #[test]
 fn a_derived_base_states_the_consumed_bodies_that_the_state_after_it_adds() {
-    let omitted = F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-        "feature {}: the design operation does not state the source and the frame of the derived bodies.",
-        id("base")
-    ));
+    let omitted = omitted_operands_loss(
+        &id("base"),
+        ["the source and the frame of the derived bodies"],
+    );
     for (states, consumed, expected) in [
         (&[("base", &["a"][..])][..], &["a"][..], &["a"][..]),
         (

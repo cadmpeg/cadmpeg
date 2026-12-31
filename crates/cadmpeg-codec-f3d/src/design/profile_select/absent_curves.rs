@@ -7,7 +7,7 @@ use super::own_rings::{self, sole_region, Coincident};
 use super::stored_rings::{member_selections, rings, Entry, Loop, StoredRegion};
 use super::{
     native_stream, transition_check, DesignOperandRole, DesignParameterScope,
-    ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
+    EntitySelectionPathResolution, ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::container::ContainerScan;
 use crate::design::decode::operands::tracked_curves::{bind_tracked_curves, TrackedCurve};
@@ -29,6 +29,9 @@ use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection;
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
+    DesignSketchProfileOperand, DesignSketchProfileRegionSelection,
+};
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
@@ -292,16 +295,7 @@ impl<'a> StoredProfile<'a> {
             .extrude_profile()
             .and_then(|operand| Some((operand, operand.planar_region_selection()?)))
         {
-            return Some(Self {
-                stream,
-                owner: u32::try_from(operand.entity_id.suffix()).ok()?,
-                counted: true,
-                regions: selection
-                    .selected_regions()
-                    .iter()
-                    .map(StoredRegion::of_operand)
-                    .collect(),
-            });
+            return Self::of_operand(stream, operand, selection);
         }
         let mut groups = groups.iter().filter(|group| {
             native_stream(&group.id) == Some(stream)
@@ -309,6 +303,31 @@ impl<'a> StoredProfile<'a> {
                 && group.role() == DesignOperandRole::PROFILE
         });
         let group = groups.next().filter(|_| groups.next().is_none())?;
+        Self::of_group(stream, group, profile_curves)
+    }
+
+    fn of_operand(
+        stream: &'a str,
+        operand: &DesignSketchProfileOperand,
+        selection: &DesignSketchProfileRegionSelection,
+    ) -> Option<Self> {
+        Some(Self {
+            stream,
+            owner: u32::try_from(operand.entity_id.suffix()).ok()?,
+            counted: true,
+            regions: selection
+                .selected_regions()
+                .iter()
+                .map(StoredRegion::of_operand)
+                .collect(),
+        })
+    }
+
+    fn of_group(
+        stream: &'a str,
+        group: &DesignConstructionOperandGroup,
+        profile_curves: &[DesignProfileCurveSelection],
+    ) -> Option<Self> {
         let mut owner = None;
         let mut regions = Vec::new();
         for selection in member_selections(group, profile_curves)? {
@@ -392,7 +411,7 @@ struct HeldCurves<'a> {
 impl<'a> HeldCurves<'a> {
     fn of<'s, 'c>(
         stored: &'s StoredProfile<'s>,
-        resolution: &'s SketchCurveSelectionResolution<'s>,
+        path: &'s EntitySelectionPathResolution<'s>,
         curves: &'c SketchCurveIndex<'c>,
     ) -> Option<HeldCurves<'a>>
     where
@@ -400,16 +419,12 @@ impl<'a> HeldCurves<'a> {
         'c: 'a,
     {
         let placement = DesignSketchPlacement::sole_of_suffix(
-            resolution.paths.placements,
+            path.placements,
             stored.stream,
             stored.owner.into(),
         )?;
         let id = crate::record_ids::neutral_sketch_id(placement);
-        let sketch = resolution
-            .paths
-            .sketches
-            .iter()
-            .find(|sketch| sketch.id == id)?;
+        let sketch = path.sketches.iter().find(|sketch| sketch.id == id)?;
         Some(HeldCurves {
             sketch,
             stream: stored.stream,
@@ -821,7 +836,7 @@ pub(super) fn from_outlines(
     else {
         return Ok(None);
     };
-    let Some(held) = HeldCurves::of(&stored, selection, curves) else {
+    let Some(held) = HeldCurves::of(&stored, &selection.paths, curves) else {
         return Ok(None);
     };
     let area = |loops: &[Loop]| match rings(loops, |entry| held.entity(entry)) {
@@ -909,7 +924,7 @@ pub(super) fn from_rings(
     else {
         return Ok(None);
     };
-    let Some(held) = HeldCurves::of(&stored, selection, curves) else {
+    let Some(held) = HeldCurves::of(&stored, &selection.paths, curves) else {
         return Ok(None);
     };
     if let Some(profile) = beside_held_pieces(&stored, &held, resolution)? {
@@ -930,6 +945,32 @@ pub(super) fn from_rings(
         resolution.profile_work.note(ProfileNotes::COINCIDENT);
     }
     Ok(profile)
+}
+
+/// The profile of the stored rings of the only profile group of a Revolve that
+/// close without the lost curves.
+pub(super) fn from_revolve_rings(
+    group: &DesignConstructionOperandGroup,
+    operand: Option<&DesignSketchProfileOperand>,
+    path: &EntitySelectionPathResolution<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    curves: &SketchCurveIndex<'_>,
+) -> Result<Option<StaleProfile>, CodecError> {
+    let Some(stream) = native_stream(&group.id) else {
+        return Ok(None);
+    };
+    let counted = operand.and_then(|operand| Some((operand, operand.planar_region_selection()?)));
+    let stored = match counted {
+        Some((operand, selection)) => StoredProfile::of_operand(stream, operand, selection),
+        None => StoredProfile::of_group(stream, group, path.profile_curves),
+    };
+    let Some(stored) = stored else {
+        return Ok(None);
+    };
+    match HeldCurves::of(&stored, path, curves) {
+        Some(held) => beside_held_pieces(&stored, &held, resolution),
+        None => Ok(None),
+    }
 }
 
 /// The area of the stored rings without the curves that the Sketch lost. The
@@ -1042,7 +1083,7 @@ fn read_current_profile(
     else {
         return Ok(None);
     };
-    let Some(held) = HeldCurves::of(&stored, selection, curves) else {
+    let Some(held) = HeldCurves::of(&stored, &selection.paths, curves) else {
         return Ok(None);
     };
     let entities = resolution

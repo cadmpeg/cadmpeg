@@ -6486,3 +6486,15 @@ pub(crate) mod held_point_old {
     /// Offset of `point` (`f64[3]`, little-endian). Spec §Structural members.
     pub(crate) const POINT: usize = 24;
 }
+
+/// Byte offsets for the `loft_group_member_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 142 B.
+pub(crate) mod loft_group_member_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 142;
+    /// Offset of `words` (`bytes[5]`). Spec §Extrusion feature objects.
+    pub(crate) const WORDS: usize = 66;
+    /// Stated value of `words` (`bytes[5]`). Spec §Extrusion feature objects.
+    pub(crate) const WORDS_VALUE: [u8; 5] = [0x02, 0x00, 0x00, 0x00, 0x02];
+}

@@ -562,9 +562,10 @@ pub(super) fn check_reference(
         RefTarget::Parameter(target) => match index.parameters.get(target.as_str()) {
             Some(record) => Some(record.scope.as_str()),
             None => {
-                super::error(
+                super::missing_record(
                     findings,
                     entity,
+                    target.as_str(),
                     cadmpeg_ir::rule!(
                         "design.expression-references-no-parameter-design",
                         "expression references {}, which is no parameter of the design",
@@ -577,10 +578,10 @@ pub(super) fn check_reference(
         RefTarget::External { definition, .. } => {
             let definition = definition.as_str();
             match index.definitions.get(definition).map(|record| &record.storage) {
-                None => super::error(
+                None => super::missing_record(
                     findings,
                     entity,
-                    cadmpeg_ir::rule!("design.expression-references-parameter-no-product-definition", "expression references a parameter of {definition}, which is no product definition"),
+                    definition, cadmpeg_ir::rule!("design.expression-references-parameter-no-product-definition", "expression references a parameter of {definition}, which is no product definition"),
                 ),
                 Some(Storage::External(_)) => {}
                 Some(Storage::Embedded | Storage::File { .. }) => super::error(

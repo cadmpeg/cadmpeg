@@ -649,7 +649,7 @@ pub(super) fn search(
                 "moCompSolidBody_c" => 2,
                 "moCompFeature_c" => 3,
                 "moCompFace_c" => 4,
-                name if name.ends_with("SurfIdRep_c") => 4,
+                name if crate::word::is_surf_id_rep_class(name) => 4,
                 _ => continue,
             };
             let Some(last_record) = class.content.end().checked_sub(record::LEN - 1) else {

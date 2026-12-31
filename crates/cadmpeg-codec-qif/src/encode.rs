@@ -98,14 +98,14 @@ pub(crate) fn encode(
     _resolved: &ResolvedWrite<'_>,
 ) -> Result<ExportBody, CodecError> {
     let exchange = input
-        .ir
+        .ir()
         .native
         .own(token)
         .map(reconstruct_exchange_from_native)
         .transpose()?
-        .unwrap_or_else(|| synthesize_from_neutral(input.ir));
+        .unwrap_or_else(|| synthesize_from_neutral(input.ir()));
 
-    let xml = write_qif_xml(&exchange, input.ir);
+    let xml = write_qif_xml(&exchange, input.ir());
     let mut native_dispositions = NativeDispositions::dropped("which the QIF writer does not emit");
     for &arena_name in ALL_ARENAS {
         native_dispositions.arena("qif", arena_name, NativeDisposition::Written);
@@ -113,7 +113,7 @@ pub(crate) fn encode(
 
     let mut body = ExportBody::synthesized(
         xml.into_bytes(),
-        input.ir,
+        input.ir(),
         ArenaCoverage::Declared(COVERAGE),
         native_dispositions,
     );
@@ -226,7 +226,8 @@ fn synthesize_from_neutral(ir: &CadIr) -> QifExchangeDocument {
     doc.context.linear_unit_name = Some("mm".to_owned());
     doc.context.linear_conversion_factor = Some(0.001);
     doc.context.angular_unit_name = Some("degree".to_owned());
-    doc.context.angular_conversion_factor = Some(std::f64::consts::PI / 180.0);
+    doc.context.angular_conversion_factor =
+        Some(cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0);
 
     for (next_id, def) in (1_u64..).zip(&ir.model.product_definitions) {
         let is_assembly = def.kind == Some(ProductDefinitionKind::Assembly);

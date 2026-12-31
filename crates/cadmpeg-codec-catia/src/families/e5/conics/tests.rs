@@ -77,7 +77,7 @@ fn function_pcurve(range: [f64; 2], u: &[u8], v: &[u8]) -> E5Pcurve {
         v,
     ]
     .concat();
-    parse_pcurve_payload(0x9b, &payload).expect("function p-curve")
+    parse_pcurve_payload(0x9b, &payload, None).expect("function p-curve")
 }
 
 fn chart_values(pcurve: &E5Pcurve, t: f64) -> [f64; 2] {
@@ -112,12 +112,12 @@ fn ellipse_pcurve_places_its_ends_on_the_rotated_axes() {
         payload.extend_from_slice(&scalars(tail));
         payload
     };
-    let pcurve = parse_pcurve_payload(0x98, &payload(&[1.0])).expect("ellipse");
+    let pcurve = parse_pcurve_payload(0x98, &payload(&[1.0]), None).expect("ellipse");
     assert_eq!(
-        parse_pcurve_payload(0x98, &payload(&[1.0, 6.0])),
+        parse_pcurve_payload(0x98, &payload(&[1.0, 6.0]), None),
         Some(pcurve.clone())
     );
-    assert_eq!(parse_pcurve_payload(0x98, &payload(&[2.0])), None);
+    assert_eq!(parse_pcurve_payload(0x98, &payload(&[2.0]), None), None);
 
     let arc = E5Arc::of(&pcurve, &plane_carrier()).expect("arc");
     let end = arc.angle(pcurve.native_range()[1]);
@@ -132,7 +132,7 @@ fn arc_states_each_break_and_stays_on_the_circle() {
     payload.extend_from_slice(&scalars(&[1.0, 2.0]));
     payload.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
     payload.extend_from_slice(&scalars(&[2.0, 0.0, 6.0, 0.0, 0.0]));
-    let pcurve = parse_pcurve_payload(0x97, &payload).expect("circle");
+    let pcurve = parse_pcurve_payload(0x97, &payload, None).expect("circle");
     let arc = E5Arc::of(&pcurve, &plane_carrier()).expect("arc");
     let breaks = [0.0, 0.7, 3.0];
     let geometry = arc

@@ -5,6 +5,7 @@
 //! that the operand names, and its witness is the geometry of the entity that
 //! the operand resolves to in the state before the feature.
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -231,7 +232,7 @@ pub(super) struct Index<'a> {
     work_points: FastMap<FeatureId, FinitePoint3>,
     history: &'a [Feature],
     records: &'a Records,
-    scope_histories: HashMap<String, String>,
+    scope_histories: ScopeHistories,
 }
 
 /// The order of the features in the containers of a design (cadir-v11.md
@@ -361,8 +362,8 @@ pub(super) struct Read<'a> {
     pub(super) sketch_owner_components: FastMap<FeatureId, ProductDefinitionId>,
     sketch_owners: FastMap<&'a SketchId, &'a FeatureId>,
     spatial_sketch_owners: FastMap<&'a SpatialSketchId, &'a FeatureId>,
-    /// The model owner of each feature of an archive member, which states no
-    /// component.
+    /// The model owner of each feature of an archive member, for a feature that
+    /// states no component.
     pub(super) member_owners: HashMap<FeatureId, ProductDefinitionId>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     planar_entities: &'a [SketchEntity<Planar>],
@@ -430,11 +431,11 @@ impl<'a> Index<'a> {
     pub(super) fn new(
         records: &'a Records,
         assets: &'a [Asset],
-        scope_histories: Option<&HashMap<String, String>>,
+        scope_histories: Option<&ScopeHistories>,
         geometry: &'a Topology,
         history: &'a [Feature],
     ) -> Self {
-        let empty = HashMap::new();
+        let empty = ScopeHistories::default();
         let scope_histories = scope_histories.unwrap_or(&empty);
         let combine_deletions = records
             .design_parameter_scopes
@@ -451,8 +452,8 @@ impl<'a> Index<'a> {
                     let state_id = scope.history_state_id()?;
                     let previous = records
                         .body_slots
-                        .previous_state(scope, scope_histories.get(&scope.id))?;
-                    if !scope_histories.contains_key(&scope.id) {
+                        .previous_state(scope, scope_histories.of(&scope.id))?;
+                    if scope_histories.of(&scope.id).is_none() {
                         records
                             .body_slots
                             .unique_history_state_pair(&scope.id, state_id, previous)?;
@@ -1056,29 +1057,25 @@ impl<'a> Read<'a> {
     }
 
     pub(super) fn outputs_are(&self, scope: &DesignParameterScope, kind: BodyKind) -> bool {
-        scope.output_bodies.iter().all(|output| {
+        BodyForm::of_kinds(scope.output_bodies.iter().map(|output| {
             self.index
                 .bodies
                 .get(output)
-                .is_some_and(|body| body.kind == kind)
-        })
+                .map_or(BodyKind::General, |body| body.kind)
+        })) == BodyForm::of_kinds(Some(kind))
+            && !scope.output_bodies.is_empty()
     }
 
     pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
-        let mut kinds = scope
-            .output_bodies
-            .iter()
-            .map(|output| self.index.bodies.get(output).map(|body| body.kind));
-        let kind = match kinds.next() {
-            Some(kind) => kind?,
-            None => scope.inserted_body_kind?,
-        };
-        kinds.all(|other| other == Some(kind)).then_some(())?;
-        match kind {
-            BodyKind::Solid => Some(BodyForm::Solid),
-            BodyKind::Sheet => Some(BodyForm::Sheet),
-            _ => None,
+        if scope.output_bodies.is_empty() {
+            return BodyForm::of_kinds(scope.inserted_body_kind);
         }
+        BodyForm::of_kinds(scope.output_bodies.iter().map(|output| {
+            self.index
+                .bodies
+                .get(output)
+                .map_or(BodyKind::General, |body| body.kind)
+        }))
     }
 
     pub(super) fn scope(
@@ -1381,7 +1378,7 @@ impl<'a> Read<'a> {
     }
 
     fn state_anchor(&self, scope: &DesignParameterScope, state: i64) -> Option<Anchor> {
-        let bound = self.index.scope_histories.get(&scope.id);
+        let bound = self.index.scope_histories.of(&scope.id);
         let committer = self
             .index
             .records
@@ -1390,7 +1387,7 @@ impl<'a> Read<'a> {
             .filter(|other| {
                 other.id != scope.id
                     && other.history_state_id() == Some(state)
-                    && self.index.scope_histories.get(&other.id) == bound
+                    && self.index.scope_histories.of(&other.id) == bound
             })
             .map(crate::record_ids::neutral_feature_id)
             .find(|feature| self.features.contains(feature))?;
@@ -1586,13 +1583,16 @@ impl<'a> Read<'a> {
         let current = scope.history_state_id()?;
         let scope_histories = &self.index.scope_histories;
         let previous = records.previous_state(scope, scope_histories)?;
-        if !scope_histories.contains_key(&scope.id) && records.body_slots.is_populated() {
+        if scope_histories.of(&scope.id).is_none() && records.body_slots.is_populated() {
             records
                 .body_slots
                 .unique_history_state_pair(&scope.id, current, previous)?;
         }
         let (history, state, before) = unique_history_state_pair(
-            histories_of_scope(&scope.id, scope_histories, records.histories_of(&scope.id)),
+            histories_of_scope(
+                scope_histories.of(&scope.id),
+                records.histories_of(&scope.id),
+            ),
             current,
             previous,
         )?;
@@ -1966,6 +1966,16 @@ impl<'a> Read<'a> {
         })
     }
 
+    /// Whether each of `picks` names a planar Sketch that states its component:
+    /// the model owner of the Sketch reads and belongs to the span of the scope.
+    pub(super) fn sketches_state_component(&self, picks: &[Picked]) -> bool {
+        picks.iter().all(|pick| {
+            self.picked_sketch(pick)
+                .and_then(|sketch| self.sketch_components.get(sketch))
+                .is_some_and(|component| self.scope.spanned.contains(component))
+        })
+    }
+
     /// Whether the two paths of `places` lead to the model owner of `scope` and
     /// to the model owner of the Sketch of each of `picks`, in the document of
     /// `scope`. `None` where a path or an owner does not read and nothing
@@ -2323,11 +2333,7 @@ impl<'a> Read<'a> {
 
     fn target(&self, scope: &'a DesignParameterScope, record: u32) -> Option<PickTarget> {
         let stream = native_stream(&scope.id)?;
-        if let Some(Some(selection)) =
-            self.index
-                .profile_curves
-                .get(&(stream, scope.record_index, record))
-        {
+        if let Some(selection) = Self::by_scope_record(scope, record, &self.index.profile_curves) {
             return self.within(stream, selection.owner_text.parse().ok()?);
         }
         let selection = self.entity(scope, record)?;
@@ -2883,9 +2889,19 @@ impl<'a> Read<'a> {
             (Some(_), Some(_)) => None,
             (None, _) => {
                 let root = self.index.root_component_uuids.get(stream);
-                (member.is_none() && root.is_some_and(|root| root == uuid)).then_some(definition)
+                (self.scope_is_document_of(stream) && root.is_some_and(|root| root == uuid))
+                    .then_some(definition)
             }
         }
+    }
+
+    /// Whether the scope definition is the document that holds `stream`, and so
+    /// stands for the root component of that document.
+    fn scope_is_document_of(&self, stream: &str) -> bool {
+        cadmpeg_f3d_native::ids::member_key(stream).is_none_or(|key| {
+            cadmpeg_f3d_native::ids::member_definition_key(self.scope.definition.as_str())
+                == Some(key)
+        })
     }
 
     pub(super) fn datum_context(
@@ -2903,8 +2919,8 @@ impl<'a> Read<'a> {
             DesignScopeOwner::Component(_) => {
                 self.component_definition(stream, &scope_component_uuid(plane)?)?
             }
-            DesignScopeOwner::Document => cadmpeg_f3d_native::ids::member_key(stream)
-                .is_none()
+            DesignScopeOwner::Document => self
+                .scope_is_document_of(stream)
                 .then_some(self.scope.definition)?,
         })
     }
@@ -3275,8 +3291,7 @@ impl<'a> Read<'a> {
         if self.names_face(scope, record) {
             return self.face_witness(scope, record);
         }
-        let key = (native_stream(&scope.id)?, scope.record_index, record);
-        let (recipe, slot) = (*self.index.edges.get(&key)?)?;
+        let (recipe, slot) = Self::by_scope_record(scope, record, &self.index.edges)?;
         let state = recipe.or(scope.previous_history_state_id())?;
         Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())
     }
@@ -3310,8 +3325,7 @@ impl<'a> Read<'a> {
         if let Some((slot, _)) = self.hole_start_face(scope, record) {
             return input(previous?, slot);
         }
-        let key = (native_stream(&scope.id)?, scope.record_index, record);
-        let (state, slot) = (*self.index.group_faces.get(&key)?)?;
+        let (state, slot) = Self::by_scope_record(scope, record, &self.index.group_faces)?;
         input(state, slot)
     }
 
@@ -3838,16 +3852,21 @@ impl<'a> Read<'a> {
     }
 
     fn has_one_component(&self, scope: &DesignParameterScope) -> bool {
+        if self.scope.spanned.len() != 1 {
+            return false;
+        }
+        let spaces = &self.index.records.design_component_naming_spaces;
         let stream = native_stream(&scope.id);
-        let mut components = self
-            .index
-            .records
-            .design_component_naming_spaces
+        let listed = spaces
             .iter()
-            .filter(|space| native_stream(&space.id) == stream)
-            .map(|space| space.component_record_index);
-        let first = components.next();
-        self.scope.spanned.len() == 1 && components.all(|component| Some(component) == first)
+            .any(|space| native_stream(&space.id) == stream);
+        !listed
+            || crate::history::scope_graph::sole_component(
+                spaces,
+                &self.index.records.design_types,
+                &scope.id,
+            )
+            .is_some()
     }
 
     fn profile_placement(
@@ -3895,10 +3914,7 @@ impl<'a> Read<'a> {
             .iter()
             .filter(|group| group.role() == DesignOperandRole::PROFILE)
             .flat_map(|group| group.members())
-            .map(|member| {
-                let key = (stream, scope.record_index, member.value);
-                *self.index.profile_curves.get(&key)?
-            })
+            .map(|member| Self::by_scope_record(scope, member.value, &self.index.profile_curves))
             .collect::<Option<Vec<_>>>()?;
         let first = selections.first()?;
         let owner = first.owner_text.parse::<u32>().ok()?;

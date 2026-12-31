@@ -302,19 +302,12 @@ pub(crate) fn cluster_entries(bytes: &[u8]) -> Option<Vec<(String, Vec<u32>)>> {
             at.checked_add(cluster_table_entry::LEN)?,
             4,
         )?;
-        let (name_raw, name_end) = crate::counted_rows(
+        let (raw_name, name_end) = crate::counted_utf16_bytes(
             bytes,
             at.checked_add(cluster_table_entry::NAME_LEN)?,
             name_at,
-            1,
         )?;
-        let name_len = name_raw.len();
-        let prefix_len: usize = name_len.checked_sub(2)?;
-        let (name_body, terminator) = name_raw.split_at_checked(prefix_len)?;
-        if name_len % 2 != 0 || terminator != [0, 0] {
-            return None;
-        }
-        let name = cadmpeg_core::decode::utf16le(name_body)?;
+        let name = raw_name.strip_suffix('\0')?;
         if name.contains('\0') {
             return None;
         }
@@ -327,7 +320,7 @@ pub(crate) fn cluster_entries(bytes: &[u8]) -> Option<Vec<(String, Vec<u32>)>> {
             }
             cids.push(cid);
         }
-        entries.push((name, cids));
+        entries.push((name.to_owned(), cids));
         at = name_end;
     }
     (at == bytes.len()).then_some(entries)
@@ -623,11 +616,14 @@ fn assumed_layout(name: &str) -> Option<&'static str> {
         "Hole2d Object" => "CLSID_JHole2d",
         "KeyPoint Constraint" => "CLSID_JKeyPoint2d",
         "OnElement Constraint" => "CLSID_JPointOn2d",
+        "AlignHorizontal Constraint" => "CLSID_JAlignHz2d",
+        "AlignVertical Constraint" => "CLSID_JAlignVt2d",
         "Horizontal Constraint" => "CLSID_JHoriz2d",
         "Vertical Constraint" => "CLSID_JVert2d",
         "Concentric Constraint" => "CLSID_JConcentric2d",
         "Equal Constraint" => "CLSID_JEqual2d",
         "Parallel Constraint" => "CLSID_JParallel2d",
+        "Perpendicular Constraint" => "CLSID_JPerpendicular2d",
         "Tangent Constraint" => "CLSID_JTangent2d",
         "ReferenceAxisObject" => "CLSID_JMRefAxis",
         "Rectangular Pattern Object" => "CLSID_JPattern2d",

@@ -5,21 +5,31 @@
 //! [`PrcCodec`] detects standalone PRC streams and 3D PDF containers carrying
 //! embedded PRC payloads, rejects ordinary 2D PDFs and non-PRC 3D PDFs,
 //! inspects PRC file headers, file structures, and compressed section tables,
-//! extracts `ModelFileData` metadata, and reports pending losses for exact
-//! geometry, tessellation, and product-tree sections.
+//! decodes `ModelFileData`, `FileStructureGlobals`, `FileStructureTree`,
+//! `FileStructureTessellation`, and exact B-rep bodies in
+//! `FileStructureGeometry` (`306`) into neutral IR, and reports pending losses
+//! for compressed B-rep, non-empty `FileStructureExtraGeometry` (`307`), and
+//! unsupported entities.
 //!
 //! <!-- generated: capability prc -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#prc-and-3d-pdf-prc-and-pdf)).
 //! <!-- /generated: capability prc -->
 
+mod bitstream;
+mod brep_lower;
 mod container;
 mod decode;
 mod dialect;
+mod geometry;
+mod globals;
 mod loss;
+mod lower;
 mod pdf;
 mod prc;
 #[cfg(test)]
 mod review;
+mod tessellation;
+mod tree;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::CodecError;
@@ -70,6 +80,12 @@ impl CodecBackend for PrcCodec {
 }
 
 #[cfg(test)]
+mod brep_test_support;
+#[cfg(test)]
 mod integration_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod wave290_tests;
+#[cfg(test)]
+mod wave2_tests;

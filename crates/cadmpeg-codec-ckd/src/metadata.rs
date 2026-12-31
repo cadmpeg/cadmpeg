@@ -11,11 +11,12 @@ use cadmpeg_container::property_set::frame::{
     Dictionary, NamePadding, PropertyEntry, PropertySetStream, Section,
 };
 use cadmpeg_container::property_set::value::{
-    Value, ValueHeader, CODE_PAGE_UTF16, VT_I2, VT_LPWSTR,
+    Value, ValueHeader, CODE_PAGE_UTF16, CODE_PAGE_WIN1252, VT_I2, VT_LPSTR, VT_LPWSTR,
 };
 use cadmpeg_container::property_set::{
-    is_user_pid, Fault, DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY,
-    SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES,
+    is_user_pid, Fault, DOCUMENT_SUMMARY_INFORMATION, PID_APP_NAME, PID_AUTHOR, PID_CODE_PAGE,
+    PID_COMMENTS, PID_COMPANY, PID_DICTIONARY, PID_KEYWORDS, PID_LAST_AUTHOR, PID_REVISION_NUMBER,
+    PID_SUBJECT, PID_TITLE, SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES,
 };
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::attribute_text_checked;
@@ -25,20 +26,6 @@ use crate::loss::CkdLossCode;
 
 pub(crate) const SUMMARY_INFO_STREAM: &str = "\u{5}SummaryInformation";
 pub(crate) const DOC_SUMMARY_INFO_STREAM: &str = "\u{5}DocumentSummaryInformation";
-
-const PID_TITLE: u32 = 2;
-const PID_SUBJECT: u32 = 3;
-const PID_AUTHOR: u32 = 4;
-const PID_KEYWORDS: u32 = 5;
-const PID_COMMENTS: u32 = 6;
-const PID_LAST_AUTHOR: u32 = 8;
-const PID_REVISION_NUMBER: u32 = 9;
-const PID_APP_NAME: u32 = 18;
-
-const PID_COMPANY: u32 = 15;
-
-const VT_LPSTR: u16 = 0x001e;
-const CODE_PAGE_WIN1252: u16 = 1252;
 
 // resource-cap: MAX_METADATA_VALUE_CHARS = 1
 const MAX_METADATA_VALUE_CHARS: usize = 256;
@@ -166,10 +153,10 @@ fn extract_section_properties(
     let code_page = entries
         .iter()
         .find(|entry| entry.id == PID_CODE_PAGE)
-        .and_then(|entry| read_value(section, entry.offset, CODE_PAGE_UTF16).ok())
-        .and_then(|(_, val)| match val {
-            Value::Signed(cp) => i16::try_from(cp).ok().map(i16::cast_unsigned),
-            _ => None,
+        .and_then(|entry| {
+            cadmpeg_container::property_set::value::code_page(section.value_at(entry.offset).ok()?)
+                .ok()
+                .flatten()
         })
         .unwrap_or(CODE_PAGE_WIN1252);
 

@@ -668,10 +668,12 @@ fn studio_in(
         match decoded {
             Ok(mut decoded) => {
                 if depth > 0 {
-                    let label = assembly::component_label(&step_path);
-                    for loss in &mut decoded.body.losses {
-                        loss.message.insert_str(0, &label);
-                    }
+                    decoded.body.losses = decoded
+                        .body
+                        .losses
+                        .into_iter()
+                        .map(|loss| assembly::of_component(loss, &step_path))
+                        .collect();
                 }
                 Some(Model::from_step(
                     decoded,

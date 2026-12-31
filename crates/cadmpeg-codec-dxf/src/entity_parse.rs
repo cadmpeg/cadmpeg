@@ -5,9 +5,12 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::acis;
+use crate::dimstyle::DstyleXdataParser;
 use crate::hatch_parse::HatchState;
+use crate::mleader::MleaderBuilder;
 use crate::model::{AcisEntityKind, DxfEntity, EntityCommon, LwVertex, PolyVertex};
 use crate::stream::GroupValue;
+use crate::viewport::ViewportData;
 
 /// Maximum vertices accumulated into a single `LWPOLYLINE` or `POLYLINE`.
 // resource-cap: MAX_POLYLINE_VERTICES = 2
@@ -18,6 +21,9 @@ const MAX_SPLINE_ITEMS: usize = 65_536;
 /// Maximum vertices accumulated into a single `LEADER`.
 // resource-cap: MAX_LEADER_VERTICES = 2
 const MAX_LEADER_VERTICES: usize = 65_536;
+/// Maximum frozen layer handles retained per `VIEWPORT`.
+// resource-cap: MAX_VIEWPORT_FROZEN_LAYERS = 1
+const MAX_VIEWPORT_FROZEN_LAYERS: usize = 1_024;
 /// Maximum decoded inline ACIS SAT bytes retained per entity.
 // resource-cap: MAX_ACIS_ENTITY_BYTES = 2
 const MAX_ACIS_ENTITY_BYTES: usize = 16 * 1024 * 1024;
@@ -37,6 +43,7 @@ pub(crate) struct EntityBuilder {
     p14: [f64; 3],
     p15: [f64; 3],
     p16: [f64; 3],
+    p17: [f64; 3],
     extrusion: [f64; 3],
     elevation: f64,
     r40: f64,
@@ -48,10 +55,12 @@ pub(crate) struct EntityBuilder {
     r50: f64,
     r51: f64,
     r53: f64,
+    i69: i64,
     flags70: i64,
     i71: i64,
     i72: i64,
     i73: i64,
+    i90: i64,
     text_parts: Vec<String>,
     text_main: Option<String>,
     name2: Option<String>,
@@ -71,6 +80,12 @@ pub(crate) struct EntityBuilder {
     leader_cur: Option<[f64; 3]>,
     // HATCH state
     hatch: Option<HatchState>,
+    // MULTILEADER state
+    mleader: Option<MleaderBuilder>,
+    // DIMENSION XDATA DSTYLE override state
+    dstyle: Option<DstyleXdataParser>,
+    // VIEWPORT frozen layer handles
+    frozen_layers: Vec<String>,
     // ACIS inline SAT state
     sat_bytes: Vec<u8>,
     sat_scratch: Vec<u8>,
@@ -89,10 +104,13 @@ const BIT_HAS_R50: u8 = 2;
 const BIT_ACIS_HEADER_SEEN: u8 = 4;
 const BIT_HAS_P11: u8 = 8;
 const BIT_HAS_P13: u8 = 16;
+const BIT_HAS_P16: u8 = 32;
 
 impl EntityBuilder {
     pub(crate) fn new(kind: String) -> Self {
         let hatch = (kind == "HATCH").then(HatchState::default);
+        let mleader = (kind == "MULTILEADER").then(MleaderBuilder::default);
+        let dstyle = (kind == "DIMENSION").then(DstyleXdataParser::default);
         Self {
             kind,
             common: EntityCommon::default(),
@@ -103,6 +121,7 @@ impl EntityBuilder {
             p14: [0.0, 0.0, 0.0],
             p15: [0.0, 0.0, 0.0],
             p16: [0.0, 0.0, 0.0],
+            p17: [0.0, 0.0, 0.0],
             extrusion: [0.0, 0.0, 1.0],
             elevation: 0.0,
             r40: 0.0,
@@ -114,10 +133,12 @@ impl EntityBuilder {
             r50: 0.0,
             r51: 0.0,
             r53: 0.0,
+            i69: 0,
             flags70: 0,
             i71: 0,
             i72: 0,
             i73: 0,
+            i90: 0,
             text_parts: Vec::new(),
             text_main: None,
             name2: None,
@@ -133,6 +154,9 @@ impl EntityBuilder {
             leader_verts: Vec::new(),
             leader_cur: None,
             hatch,
+            mleader,
+            dstyle,
+            frozen_layers: Vec::new(),
             sat_bytes: Vec::new(),
             sat_scratch: Vec::new(),
             sat_header_version: None,
@@ -174,7 +198,21 @@ impl EntityBuilder {
                     hatch.apply(code, value, decode_text);
                 }
             }
+            "MULTILEADER" => {
+                if let Some(ml) = self.mleader.as_mut() {
+                    ml.apply(code, value, decode_text);
+                }
+            }
             "LEADER" => self.apply_leader(code, value, decode_text),
+            "DIMENSION" => {
+                if (1000..=1071).contains(&code) {
+                    if let Some(ds) = self.dstyle.as_mut() {
+                        ds.apply(code, value, decode_text);
+                    }
+                } else {
+                    self.apply_general(code, value, decode_text);
+                }
+            }
             _ => self.apply_general(code, value, decode_text),
         }
     }
@@ -531,7 +569,7 @@ impl EntityBuilder {
                 if let Some(raw) = value.as_raw_bytes() {
                     if self.kind == "MTEXT" {
                         self.text_parts.push(decode_text(raw));
-                    } else if self.kind == "DIMENSION" {
+                    } else if matches!(self.kind.as_str(), "DIMENSION" | "TOLERANCE") {
                         let s = decode_text(raw).trim().to_owned();
                         if !s.is_empty() {
                             self.dim_style3 = Some(s);
@@ -596,9 +634,21 @@ impl EntityBuilder {
             15 => set_f(&mut self.p15[0], value),
             25 => set_f(&mut self.p15[1], value),
             35 => set_f(&mut self.p15[2], value),
-            16 => set_f(&mut self.p16[0], value),
-            26 => set_f(&mut self.p16[1], value),
-            36 => set_f(&mut self.p16[2], value),
+            16 => {
+                self.state_bits |= BIT_HAS_P16;
+                set_f(&mut self.p16[0], value);
+            }
+            26 => {
+                self.state_bits |= BIT_HAS_P16;
+                set_f(&mut self.p16[1], value);
+            }
+            36 => {
+                self.state_bits |= BIT_HAS_P16;
+                set_f(&mut self.p16[2], value);
+            }
+            17 => set_f(&mut self.p17[0], value),
+            27 => set_f(&mut self.p17[1], value),
+            37 => set_f(&mut self.p17[2], value),
             38 => set_f(&mut self.elevation, value),
             40 => set_f(&mut self.r40, value),
             41 => {
@@ -624,6 +674,11 @@ impl EntityBuilder {
             }
             51 => set_f(&mut self.r51, value),
             53 => set_f(&mut self.r53, value),
+            69 => {
+                if let Some(v) = value.parse_i64() {
+                    self.i69 = v;
+                }
+            }
             70 => {
                 if let Some(v) = value.parse_i64() {
                     self.flags70 = v;
@@ -642,6 +697,20 @@ impl EntityBuilder {
             73 => {
                 if let Some(v) = value.parse_i64() {
                     self.i73 = v;
+                }
+            }
+            90 => {
+                if let Some(v) = value.parse_i64() {
+                    self.i90 = v;
+                }
+            }
+            331 | 341 if self.kind == "VIEWPORT" => {
+                if let Some(h) = value.as_trimmed_str() {
+                    if !h.is_empty() && self.frozen_layers.len() < MAX_VIEWPORT_FROZEN_LAYERS {
+                        self.frozen_layers.push(h.to_owned());
+                    } else if !h.is_empty() {
+                        self.state_bits |= BIT_CAPPED;
+                    }
                 }
             }
             _ => {}
@@ -839,23 +908,73 @@ impl EntityBuilder {
                     paths,
                 }
             }
-            "DIMENSION" => DxfEntity::Dimension {
+            "DIMENSION" => {
+                let dim_overrides = self.dstyle.take().and_then(|ds| {
+                    if ds.was_capped() {
+                        self.state_bits |= BIT_CAPPED;
+                    }
+                    ds.finish()
+                });
+                DxfEntity::Dimension {
+                    common,
+                    block_name: self.name2,
+                    dim_style: self.dim_style3,
+                    dim_overrides,
+                    dim_type: self.flags70,
+                    override_text: self.text_main.unwrap_or_default(),
+                    measurement: self.r42,
+                    def_pt: self.p10,
+                    text_midpt: self.p11,
+                    pt13: self.p13,
+                    pt14: self.p14,
+                    pt15: self.p15,
+                    pt16: self.p16,
+                    rotation_deg: self.r50,
+                    text_rotation_deg: self.r53,
+                    extrusion: self.extrusion,
+                }
+            }
+            "TOLERANCE" => DxfEntity::Tolerance {
                 common,
-                block_name: self.name2,
                 dim_style: self.dim_style3,
-                dim_type: self.flags70,
-                override_text: self.text_main.unwrap_or_default(),
-                measurement: self.r42,
-                def_pt: self.p10,
-                text_midpt: self.p11,
-                pt13: self.p13,
-                pt14: self.p14,
-                pt15: self.p15,
-                pt16: self.p16,
-                rotation_deg: self.r50,
-                text_rotation_deg: self.r53,
+                ins_pt: self.p10,
+                text: self.text_main.unwrap_or_default(),
+                x_axis_dir: ((self.state_bits & BIT_HAS_P11) != 0).then_some(self.p11),
                 extrusion: self.extrusion,
             },
+            "MULTILEADER" => {
+                let data = self.mleader.take().map_or_else(Default::default, |ml| {
+                    if ml.was_capped() {
+                        self.state_bits |= BIT_CAPPED;
+                    }
+                    ml.finish()
+                });
+                DxfEntity::MultiLeader { common, data }
+            }
+            "VIEWPORT" => {
+                let view_dir = if (self.state_bits & BIT_HAS_P16) != 0 {
+                    self.p16
+                } else {
+                    [0.0, 0.0, 1.0]
+                };
+                DxfEntity::Viewport {
+                    common,
+                    data: ViewportData {
+                        viewport_id: self.i69,
+                        center: self.p10,
+                        width: self.r40,
+                        height: self.r41.unwrap_or(0.0),
+                        view_center: [self.p12[0], self.p12[1]],
+                        view_dir,
+                        view_target: self.p17,
+                        lens_length: self.r42.unwrap_or(50.0),
+                        view_height: self.r45,
+                        view_twist_deg: self.r51,
+                        status_flags: self.i90,
+                        frozen_layers: self.frozen_layers,
+                    },
+                }
+            }
             "LEADER" => {
                 if let Some(last) = self.leader_cur.take() {
                     if self.leader_verts.len() < MAX_LEADER_VERTICES {

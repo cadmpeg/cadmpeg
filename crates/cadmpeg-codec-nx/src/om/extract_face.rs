@@ -54,11 +54,9 @@ impl ExtractFaceLane {
     }
 
     fn read(bytes: &[u8], at: &mut usize) -> Option<Self> {
-        let header_end = at.checked_add(2_usize)?;
-        let Some(&[1, count @ 1..=255]) = bytes.get(*at..header_end) else {
+        let &[1, count @ 1..=255] = cadmpeg_core::bytes::take_at(bytes, at, 2_usize)? else {
             return None;
         };
-        *at = header_end;
         let mut members = Vec::new();
         for _ in 1..count {
             let &key = bytes.get(*at)?;

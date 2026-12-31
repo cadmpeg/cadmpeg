@@ -55,7 +55,7 @@ use crate::decode::sketch_ids::{
     section_owner_feature_id, sketch_feature_id,
 };
 use crate::loss::CreoLossCode;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 const SKETCH_POINT: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "model", "sketch_point");
@@ -66,11 +66,14 @@ const SKETCH_END: IdentityNamespace =
 
 const END_AGREEMENT: f64 = 1e-6;
 
+const DATUM_CURVE_CLASS: u32 = 949;
+
 /// Which feature owns each section the decoder reads (§6.1): the sketch
 /// feature whose row holds it, else the feature whose operation names it as
-/// its profile, else the feature its definition record names. A section no
-/// feature of the timeline holds is outside the timeline, in a sketch feature
-/// of its own (§5.2).
+/// its profile, else the feature its definition record names. A datum-curve
+/// row that is the only user of its one section is a sketch feature of that
+/// section. A section no feature of the timeline holds is outside the
+/// timeline, in a sketch feature of its own (§5.2).
 pub(super) struct Owners<'a> {
     sketches: BTreeMap<&'a SketchId, FeatureId>,
     profiles: BTreeMap<&'a FeatureId, &'a SketchId>,
@@ -125,8 +128,10 @@ impl<'a> Owners<'a> {
             let consumers = owners
                 .profiles
                 .iter()
-                .filter(|(_, sketch)| **sketch == &section.id);
-            let consumer = exactly_one(consumers).map(|(consumer, _)| (*consumer).clone());
+                .filter(|(_, sketch)| **sketch == &section.id)
+                .map(|(consumer, _)| *consumer)
+                .collect::<Vec<_>>();
+            let consumer = exactly_one(consumers.iter().copied()).cloned();
             let holder = join
                 .and_then(|join| join.definition.as_ref())
                 .filter(|holder| {
@@ -144,7 +149,22 @@ impl<'a> Owners<'a> {
             let owner = match (consumer, holder) {
                 (Some(consumer), _) => consumer,
                 (None, Some(holder)) => {
-                    owners.held.insert(holder.clone(), &section.id);
+                    let sole_user = consumers.is_empty()
+                        && !timeline.iter().any(|record| {
+                            join.is_some_and(|join| join.row == record.id)
+                                || matches!(
+                                    &record.operation,
+                                    Operation::Sketch(Some(sketch)) if *sketch == section.id
+                                )
+                        });
+                    let datum_curve = timeline
+                        .iter()
+                        .any(|record| record.id == *holder && is_datum_curve(record));
+                    if sole_user && datum_curve {
+                        owners.listed.insert(holder.clone(), &section.id);
+                    } else {
+                        owners.held.insert(holder.clone(), &section.id);
+                    }
                     holder.clone()
                 }
                 (None, None) => {
@@ -183,6 +203,13 @@ impl<'a> Owners<'a> {
             .iter()
             .filter_map(|section| Some((*section, self.owner(&section.id)?)))
     }
+}
+
+fn is_datum_curve(record: &FeatureRecord) -> bool {
+    matches!(record.operation, Operation::Native { .. })
+        && record
+            .class
+            .is_some_and(|class| class.code() == DATUM_CURVE_CLASS)
 }
 
 fn profile<'a>(operation: &Operation, sections: &'a [Section]) -> Option<&'a Section> {

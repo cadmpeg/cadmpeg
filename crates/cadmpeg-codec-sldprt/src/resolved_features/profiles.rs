@@ -65,6 +65,7 @@ use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
 };
 use super::{is_class_token, SKETCH_POINT_TOLERANCE};
+use crate::carchive::reader::WalkedEntity;
 use crate::carchive::Walk;
 use crate::classification::FeatureInputRelationFamily;
 use crate::classification::{native_object_class, NativeClassKind};
@@ -317,6 +318,30 @@ impl ExactProfiles {
         let [first, last] =
             [span.start, span.end].map(|at| parts.partition_point(|part| part.0 < at));
         parts.get(first..last).unwrap_or_default()
+    }
+
+    /// The mold features in `span` of the lane `lane`, in stream order.
+    pub(crate) fn molds(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[(usize, Option<crate::carchive::molds::WalkedMold>)] {
+        let molds = self.slice(lane, |walk| &walk.molds);
+        let [first, last] =
+            [span.start, span.end].map(|at| molds.partition_point(|mold| mold.0 < at));
+        molds.get(first..last).unwrap_or_default()
+    }
+
+    /// The weld beads in `span` of the lane `lane`, in stream order.
+    pub(crate) fn weld_beads(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[(usize, Option<crate::carchive::references::WalkedBead>)] {
+        let beads = self.slice(lane, |walk| &walk.weld_beads);
+        let [first, last] =
+            [span.start, span.end].map(|at| beads.partition_point(|bead| bead.0 < at));
+        beads.get(first..last).unwrap_or_default()
     }
 
     pub(crate) fn lines(
@@ -879,6 +904,16 @@ impl ExactProfiles {
         faces.find(|(flat, _)| flat == name)?.1.as_ref()
     }
 
+    /// The edges that the edge records of the edge flange `name` name, in stream order.
+    pub(crate) fn flange_edges(&self, lane: &str, name: &str) -> Option<Vec<&WalkedEntity>> {
+        let edges = self.walks.get(lane)?.flange_edges.iter();
+        let edges = edges.filter(|(flange, _)| flange == name);
+        let edges = edges
+            .map(|(_, edge)| edge.as_ref())
+            .collect::<Option<Vec<_>>>()?;
+        (!edges.is_empty()).then_some(edges)
+    }
+
     pub(crate) fn thread(
         &self,
         lane: &str,
@@ -1218,7 +1253,7 @@ impl<'a> SharedObject<'a> {
         &self,
         read: &SharedEntities,
         project: &impl Fn([f64; 2]) -> Option<Point2>,
-        owner: &str,
+        owner: (&SketchId, &str),
     ) -> Option<cadmpeg_ir::report::loss::LossNote> {
         let records = UnreadRecords {
             payload: &self.lane.native_payload,
@@ -1237,7 +1272,7 @@ fn unread_curve_records_loss(
     lane: &UnreadRecords<'_>,
     offsets: impl IntoIterator<Item = usize>,
     project: &impl Fn([f64; 2]) -> Option<Point2>,
-    owner: &str,
+    (sketch, feature): (&SketchId, &str),
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let records = offsets
         .into_iter()
@@ -1281,8 +1316,8 @@ fn unread_curve_records_loss(
     let records = NamedCount::of(records);
     (!records.is_empty()).then(|| {
         crate::loss::SldprtLossCode::SketchCurveRecordUnread.note(format!(
-            "{owner}: curve records that no marker stands on give no sketch curve, at {records}"
-        ))
+            "Sketch {sketch} (feature {feature}): curve records that no marker stands on give no sketch curve, at {records}"
+        )).about(sketch)
     })
 }
 
@@ -1883,15 +1918,21 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             let mut sketch = sketch;
             if entities.len() != segments.len() || shape == CompactLoop::Rejected {
                 losses.push(
-                    crate::loss::SldprtLossCode::SketchProfileRejected.note(format!(
-                        "Sketch {sketch_id} profile is not a simple closed line loop"
-                    )),
+                    crate::loss::SldprtLossCode::SketchProfileRejected
+                        .note(format!(
+                            "Sketch {sketch_id} profile is not a simple closed line loop"
+                        ))
+                        .about(&sketch_id),
                 );
             } else {
                 if shape == CompactLoop::Crossing {
-                    losses.push(crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(
-                        format!("Sketch {sketch_id} profile crosses itself and is kept"),
-                    ));
+                    losses.push(
+                        crate::loss::SldprtLossCode::SketchProfileCrossingKept
+                            .note(format!(
+                                "Sketch {sketch_id} profile crosses itself and is kept"
+                            ))
+                            .about(&sketch_id),
+                    );
                 }
                 sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
             }
@@ -2159,7 +2200,7 @@ pub(crate) fn finalize_unread_marker_entities(
                 entity.id(),
                 unresolved_reasons.get(marker).copied().unwrap_or("sketch-record-unavailable")
             ),
-        }).with_entity(entity.id().as_str()));
+        }).about(&entity.sketch).with_entity(entity.id().as_str()));
         entity.geometry =
             SketchGeometry::native(cadmpeg_core::nonblank_literal!("sldprt:{role}-handle"));
     }
@@ -2221,7 +2262,7 @@ pub(crate) fn finalize_unread_marker_entities(
             "sketch {} entity {}: the sgSketch curve record of marker {marker} {conflict}; the entity keeps the line its marker reading gives",
             entity.sketch,
             entity.id(),
-        )).with_entity(entity.id().as_str()));
+        )).about(&entity.sketch).with_entity(entity.id().as_str()));
     }
     for ((sketch, marker), conflict) in unread_admitted {
         let reason = match conflict {
@@ -2235,7 +2276,7 @@ pub(crate) fn finalize_unread_marker_entities(
         }
         losses.push(SldprtLossCode::SketchMarkerRecordUnread.note(format!(
             "sketch {sketch}: marker {marker}, which the marker layouts skip, gives no entity: {reason}"
-        )));
+        )).about(&sketch));
     }
     Finalized {
         unbound_readings,
@@ -2929,7 +2970,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             .curves_in(start..end)
                             .filter(|&offset| !marker_offsets.contains(u64_from_index(offset))),
                         &|[u, v]: [f64; 2]| Some(Point2::new(u, v)),
-                        &format!("Sketch {sketch_id} (feature {})", native_feature.name),
+                        (&sketch_id, native_feature.name.as_str()),
                     ));
                 }
                 let has_unbound_marker =
@@ -2959,9 +3000,8 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             let place =
                                 |position: [f64; 2]| transform?.place(native_cell(position));
                             let read = shared.entities(&sketch_id, native_feature.ordinal, &place);
-                            let owner =
-                                format!("Sketch {sketch_id} (feature {})", native_feature.name);
-                            losses.extend(shared.unread(&read, &place, &owner));
+                            let owner = (&sketch_id, native_feature.name.as_str());
+                            losses.extend(shared.unread(&read, &place, owner));
                             let closed = marker_sketch_profiles(
                                 &read.entities,
                                 |_| true,
@@ -3516,7 +3556,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                         "Sketch {sketch_id} (feature {}) marker {} takes the arc of its `sgSketch` curve record at {offset}, which, placed in the sketch, ends off its endpoint point records",
                                         native_feature.name,
                                         marker.id()
-                                    )),
+                                    )).about(&sketch_id),
                                 );
                             }
                             let marker_ids = lane_marker_ids.get_or_init(|| {
@@ -3746,7 +3786,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 },
                 unread_records,
                 &project_coordinates,
-                &format!("Sketch {sketch_id} (feature {})", native_feature.name),
+                (&sketch_id, native_feature.name.as_str()),
             ));
             let listed_curves = listed_entities.values().any(|(geometry, _, _)| {
                 !matches!(
@@ -3772,7 +3812,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     losses.push(crate::loss::SldprtLossCode::SketchMarkerRecordUnread.note(format!(
                         "Sketch {sketch_id} (feature {}): a corner of its rectangle lies outside the range of sketch coordinates, so the rectangle is not drawn",
                         native_feature.name,
-                    )));
+                    )).about(&sketch_id));
                 }
             }
             resolve_two_center_semicircle_profile(
@@ -3794,7 +3834,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                         "sketch {sketch_id}: {assumed_three_point} connected marker-arc component(s) \
                          fitted a circle from three endpoints, which admits any non-collinear triple \
                          without an independent witness."
-                    )),
+                    )).about(&sketch_id),
                 );
             }
             for entity in &mut projected {
@@ -3862,7 +3902,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             sketch.placement = placement;
                             losses.push(crate::loss::SldprtLossCode::SketchMarkerReadingUntested.note(format!(
                                 "sketch {sketch_id}: feature {feature} takes this sketch from its marker records in place of profile-stream sketch {stream}; the edges of the solid are too many to compare the two with them"
-                            )));
+                            )).about(&sketch_id));
                             None
                         }
                         MarkerReading::Unbound(reason) => Some(reason),
@@ -4091,8 +4131,8 @@ type CircleReader = fn(&[u8], &SketchInputEntity, &[&SketchInputEntity]) -> Opti
 
 const LINE_OR_CIRCLE_READERS: [CircleReader; 7] = [
     indexed_full_circle,
-    legacy_profile_radial_circle,
     compact_profile_full_circle,
+    legacy_profile_radial_circle,
     compact_legacy_terminal_diameter_circle,
     compact_legacy_profile_full_circle,
     current_long_full_circle,
@@ -4101,8 +4141,8 @@ const LINE_OR_CIRCLE_READERS: [CircleReader; 7] = [
 
 const ARC_READERS: [CircleReader; 5] = [
     indexed_full_circle,
-    extended_dimensioned_full_circle,
     compact_profile_full_circle,
+    extended_dimensioned_full_circle,
     current_long_full_circle,
     wide_coordinate_roster_full_circle,
 ];
@@ -4314,34 +4354,7 @@ fn final_definition<'a>(
 }
 
 fn forget_sketch_notes(losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>, sketch: &SketchId) {
-    losses.retain(|loss| !names_sketch(&loss.message, sketch.as_str()));
-}
-
-fn names_sketch(message: &str, sketch: &str) -> bool {
-    message.match_indices(sketch).any(|(at, _)| {
-        let before = message.get(..at).and_then(|head| head.chars().next_back());
-        let after = at
-            .checked_add(sketch.len())
-            .and_then(|end| message.get(end..));
-        !before.is_some_and(continues_identity) && !after.is_some_and(name_continues)
-    })
-}
-
-fn name_continues(text: &str) -> bool {
-    let mut characters = text.chars();
-    match characters.next() {
-        Some(':') => characters.next().is_some_and(continues_identity),
-        Some(character) => continues_identity(character),
-        None => false,
-    }
-}
-
-fn continues_identity(character: char) -> bool {
-    !character.is_whitespace()
-        && !matches!(
-            character,
-            '.' | ',' | ';' | '(' | ')' | '[' | ']' | '"' | '\'' | '`'
-        )
+    losses.retain(|loss| !loss.is_about(sketch));
 }
 
 fn forget_projection_notes(
@@ -4349,12 +4362,9 @@ fn forget_projection_notes(
     from: usize,
     sketch: &SketchId,
 ) {
-    let charged = losses.split_off(from.min(losses.len()));
-    losses.extend(
-        charged
-            .into_iter()
-            .filter(|loss| !names_sketch(&loss.message, sketch.as_str())),
-    );
+    let mut charged = losses.split_off(from.min(losses.len()));
+    forget_sketch_notes(&mut charged, sketch);
+    losses.append(&mut charged);
 }
 
 fn marker_sketch_profiles(
@@ -5288,21 +5298,18 @@ fn legacy_config_collinear_sketch(
             return None;
         };
         let negative_offset = usize::try_from(negative_curve.offset()).ok()?;
+        let negative_u =
+            super::markers::tagged_point_body(&lane.native_payload, negative_offset, false)?.get()
+                [0];
         if negative_offset
-            .checked_add(56)
-            .zip(negative_offset.checked_add(58))
+            .checked_add(66)
+            .zip(negative_offset.checked_add(74))
             .and_then(|(s, e)| lane.native_payload.get(s..e))
-            != Some(&[0x1e, 0x00])
-            || negative_offset
-                .checked_add(66)
-                .zip(negative_offset.checked_add(74))
-                .and_then(|(s, e)| lane.native_payload.get(s..e))
-                != Some(&0.0f64.to_le_bytes())
+            != Some(&0.0f64.to_le_bytes())
         {
             return None;
         }
-        let negative_u = View::f64_le_at(&lane.native_payload, negative_offset.checked_add(58)?)?;
-        if !negative_u.is_finite() || negative_u >= 0.0 {
+        if negative_u >= 0.0 {
             return None;
         }
         Some((
@@ -5336,7 +5343,7 @@ fn legacy_config_collinear_sketch(
             native_feature.name,
             origins.len(),
             origin.0.offset()
-        )));
+        )).about(&sketch.id));
     }
     let ordinal = chain.len();
     chain.push((origin.0, origin.1, ordinal));

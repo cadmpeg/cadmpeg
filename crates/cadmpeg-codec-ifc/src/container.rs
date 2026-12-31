@@ -54,14 +54,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
     if is_ifcxml(bytes) {
         return Ok(Confidence::Medium);
     }
-    if ArchiveSnapshot::footer_lists(ctx, bytes, names_root)? {
-        return Ok(Confidence::Medium);
-    }
-    Ok(if ArchiveSnapshot::starts_with_member(bytes) {
-        Confidence::Low
-    } else {
-        Confidence::No
-    })
+    Ok(cadmpeg_container::PackageEvidence::read(ctx, bytes, names_root, |_| false)?.confidence())
 }
 
 /// Whether a ZIP central directory names an IFC root member.
@@ -338,25 +331,19 @@ fn skip_trivia(bytes: &[u8], at: &mut usize) -> bool {
                 return false;
             }
         }
-        let Some(rest) = bytes.get(*at..) else {
+        if *at >= bytes.len() {
             return false;
-        };
-        if let Some(after_open) = rest.strip_prefix(b"/*") {
-            let Some(rel) = after_open.windows(2).position(|window| window == b"*/") else {
+        }
+        if let Some(comment) = cadmpeg_ir::part21::lex::comment_end(bytes, *at, bytes.len(), false)
+        {
+            let Ok(next) = comment else {
                 return false;
             };
-            let Some(step) = rel.checked_add(4) else {
-                return false;
-            };
-            if !advance(at, step) {
-                return false;
-            }
+            *at = next;
             continue;
         }
-        if rest.starts_with(b"\\N\\") || rest.starts_with(b"\\F\\") {
-            if !advance(at, 3) {
-                return false;
-            }
+        if let Some(end) = cadmpeg_ir::part21::lex::print_control_end(bytes, *at) {
+            *at = end;
             continue;
         }
         return *at < bytes.len();

@@ -23,7 +23,7 @@ use crate::records::PmiDimension;
 use crate::stored::NATIVE_TO_IR;
 
 mod patch_slots;
-use patch_slots::{BooleanPatchSlot, FloatPatchSlot, IntegerPatchSlot};
+use patch_slots::{write_bool, write_f64, write_i64};
 
 fn exact_count(value: f64) -> Option<i64> {
     // resource-cap: MAX_EXCLUSIVE_COUNT = N
@@ -311,16 +311,20 @@ pub(crate) fn patch_payload(
                 continue;
             }
         };
-        FloatPatchSlot::read(payload, record.offset, ctx)?.write(native_value);
-        IntegerPatchSlot::read(payload, record.offset, "valPrecision", ctx)?
-            .write(semantic.precision)
-            .map_err(cadmpeg_core::CodecError::malformed)?;
+        write_f64(payload, record.offset, native_value, ctx)?;
+        write_i64(
+            payload,
+            record.offset,
+            "valPrecision",
+            semantic.precision,
+            ctx,
+        )?;
         for (field, value) in [
             ("isBasic", semantic.basic),
             ("isInspection", semantic.inspection),
             ("isReferenceOnly", semantic.reference_only),
         ] {
-            BooleanPatchSlot::read(payload, record.offset, field, ctx)?.write(value);
+            write_bool(payload, record.offset, field, value, ctx)?;
         }
         if semantic.display_text.as_deref() != record.display_text() {
             let (Some((previous, offset)), Some(text)) = (
@@ -334,45 +338,30 @@ pub(crate) fn patch_payload(
                 );
                 continue;
             };
-            if text.len() != previous.len() {
-                keep(
-                    parameter,
-                    &record.id,
-                    "display text; the record cannot change the display-text width",
-                );
-                continue;
+            match cadmpeg_core::bytes::replace_same_length(
+                payload,
+                *offset,
+                previous.len(),
+                text.as_bytes(),
+            ) {
+                Ok(()) => {}
+                Err(cadmpeg_core::bytes::FixedWriteError::Resize) => {
+                    keep(
+                        parameter,
+                        &record.id,
+                        "display text; the record cannot change the display-text width",
+                    );
+                }
+                Err(cadmpeg_core::bytes::FixedWriteError::Range(error)) => {
+                    return Err(cadmpeg_core::CodecError::malformed(format_args!(
+                        "SLDPRT PMI record {} {error}",
+                        record.id
+                    )));
+                }
             }
-            patch_bytes(payload, *offset, text.as_bytes(), &record.id)?;
         }
     }
     Ok(kept)
-}
-
-fn patch_bytes(
-    payload: &mut [u8],
-    offset: u64,
-    bytes: &[u8],
-    record: &str,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let start = usize::try_from(offset).map_err(|_| {
-        cadmpeg_core::CodecError::malformed(format_args!(
-            "SLDPRT PMI record {record} exceeds address space"
-        ))
-    })?;
-    let end = start.checked_add(bytes.len()).ok_or_else(|| {
-        cadmpeg_core::CodecError::malformed(format_args!(
-            "SLDPRT PMI record {record} offset overflows"
-        ))
-    })?;
-    payload
-        .get_mut(start..end)
-        .ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed(format_args!(
-                "SLDPRT PMI record {record} lies outside its block"
-            ))
-        })?
-        .copy_from_slice(bytes);
-    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -1068,35 +1057,35 @@ fn parse_scalar<'a>(
         }),
         Marker::Bin8 => {
             let len = usize::from(take_u8(bytes, cursor)?);
-            skip_bytes(bytes, cursor, len)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, len)?;
             Some(opaque(start))
         }
         Marker::Bin16 => {
             let len = usize::from(take_u16(bytes, cursor)?);
-            skip_bytes(bytes, cursor, len)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, len)?;
             Some(opaque(start))
         }
         Marker::Bin32 => {
             let len = usize::try_from(take_u32(bytes, cursor)?).ok()?;
-            skip_bytes(bytes, cursor, len)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, len)?;
             Some(opaque(start))
         }
         Marker::Ext8 => {
             let len = usize::from(take_u8(bytes, cursor)?);
             let _typeid = take_u8(bytes, cursor)?;
-            skip_bytes(bytes, cursor, len)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, len)?;
             Some(opaque(start))
         }
         Marker::Ext16 => {
             let len = usize::from(take_u16(bytes, cursor)?);
             let _typeid = take_u8(bytes, cursor)?;
-            skip_bytes(bytes, cursor, len)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, len)?;
             Some(opaque(start))
         }
         Marker::Ext32 => {
             let len = usize::try_from(take_u32(bytes, cursor)?).ok()?;
             let _typeid = take_u8(bytes, cursor)?;
-            skip_bytes(bytes, cursor, len)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, len)?;
             Some(opaque(start))
         }
         Marker::F32 => {
@@ -1160,27 +1149,27 @@ fn parse_scalar<'a>(
         }),
         Marker::FixExt1 => {
             let _typeid = take_u8(bytes, cursor)?;
-            skip_bytes(bytes, cursor, 1)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, 1)?;
             Some(opaque(start))
         }
         Marker::FixExt2 => {
             let _typeid = take_u8(bytes, cursor)?;
-            skip_bytes(bytes, cursor, 2)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, 2)?;
             Some(opaque(start))
         }
         Marker::FixExt4 => {
             let _typeid = take_u8(bytes, cursor)?;
-            skip_bytes(bytes, cursor, 4)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, 4)?;
             Some(opaque(start))
         }
         Marker::FixExt8 => {
             let _typeid = take_u8(bytes, cursor)?;
-            skip_bytes(bytes, cursor, 8)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, 8)?;
             Some(opaque(start))
         }
         Marker::FixExt16 => {
             let _typeid = take_u8(bytes, cursor)?;
-            skip_bytes(bytes, cursor, 16)?;
+            cadmpeg_core::bytes::take_at(bytes, cursor, 16)?;
             Some(opaque(start))
         }
         Marker::Str8
@@ -1301,8 +1290,7 @@ fn parse_string<'a>(
     parse: Parse<'_>,
 ) -> Option<SpannedValue<'a>> {
     let data_offset = *cursor;
-    let end = cursor.checked_add(len)?;
-    let value = bytes.get(*cursor..end)?;
+    let value = cadmpeg_core::bytes::take_at(bytes, cursor, len)?;
     let kind = if parse.shape == Shape::Skip {
         ValueKind::Opaque
     } else {
@@ -1311,20 +1299,11 @@ fn parse_string<'a>(
         }
         std::str::from_utf8(value).map_or(ValueKind::Opaque, ValueKind::String)
     };
-    *cursor = end;
     Some(SpannedValue {
         kind,
         start,
         data_offset,
     })
-}
-
-fn skip_bytes(bytes: &[u8], cursor: &mut usize, len: usize) -> Option<()> {
-    let end = cursor.checked_add(len)?;
-    // discarded-value: the skipped range is proven to lie in the record; ? states the refusal and the slice has no reader
-    let _ = bytes.get(*cursor..end)?;
-    *cursor = end;
-    Some(())
 }
 
 fn take_u8(bytes: &[u8], cursor: &mut usize) -> Option<u8> {

@@ -16,12 +16,21 @@
 //! <!-- /generated: capability brlcad -->
 
 mod container;
+mod csg;
+mod csg_brep;
+mod csg_extended;
+mod csg_geom;
+mod csg_mesh;
+mod csg_planar;
 mod decode;
 mod dialect;
 mod ids;
 mod loss;
+mod pnts;
 mod v4;
+mod v4_decode;
 mod v5;
+mod v5_gzip;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::CodecError;
@@ -55,10 +64,10 @@ impl CodecBackend for BrlcadCodec {
 
     fn inspect_impl(
         &self,
-        _ctx: &DecodeContext<'_>,
+        ctx: &DecodeContext<'_>,
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
-        container::summary(root)
+        container::summary(ctx, root)
     }
 
     fn decode_impl(
@@ -72,6 +81,10 @@ impl CodecBackend for BrlcadCodec {
 }
 
 #[cfg(test)]
+mod csg_tests;
+#[cfg(test)]
 mod integration_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod wave2_tests;

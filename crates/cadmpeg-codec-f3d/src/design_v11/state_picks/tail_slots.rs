@@ -2,6 +2,7 @@
 //! The body slots that the body browser nodes of whole-body reference tails
 //! name (§3.1).
 
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::FeatureId;
@@ -24,6 +25,8 @@ pub(super) struct TailSlot {
     pub(super) slot: i64,
     pub(super) assumed: bool,
     pub(super) after: Option<FeatureId>,
+    /// The feature of the creating scope.
+    pub(super) creator: FeatureId,
     pub(super) history: String,
 }
 
@@ -39,7 +42,7 @@ pub(super) struct TailBodies<'a> {
 impl<'a> TailBodies<'a> {
     pub(super) fn new(
         records: &'a Records,
-        scope_histories: &HashMap<String, String>,
+        scope_histories: &ScopeHistories,
         prefix: &str,
         tails: &[TailBodyNodes],
         head_consumed: &BTreeMap<(String, u64), BodyId>,
@@ -252,9 +255,9 @@ fn operand_tail_nodes(
 
 fn disambiguated_history_state_pair<'a>(
     body_slots: &'a BodySlotIndex,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
     scope: &DesignParameterScope,
-    creator_bound: Option<&String>,
+    creator_bound: Option<&str>,
     pair: Option<&DesignBodyBinding>,
     state: i64,
     previous: i64,
@@ -264,7 +267,7 @@ fn disambiguated_history_state_pair<'a>(
     {
         return Some((&body_slots.histories[index], state, previous));
     }
-    let consumer_bound = scope_histories.get(&scope.id);
+    let consumer_bound = scope_histories.of(&scope.id);
     let pair_blob = pair.and_then(|binding| {
         (binding.body.is_some() || binding.history_only).then(|| binding.blob_name())
     });
@@ -294,7 +297,7 @@ fn disambiguated_history_state_pair<'a>(
 fn node_slot(
     records: &Records,
     (body_rows, body_slots): (&BodyRows<'_>, &BodySlotIndex),
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
     prefix: &str,
     head_consumed: &BTreeMap<(String, u64), BodyId>,
     (scope, stream): (&DesignParameterScope, &str),
@@ -308,7 +311,7 @@ fn node_slot(
         return None;
     };
     let creator_state = creator.history_state_id()?;
-    let bound = scope_histories.get(&creator.id);
+    let bound = scope_histories.of(&creator.id);
     let suffix = u64::from(node.body_entity_suffix);
     if body_rows.is_ambiguous(stream, suffix) {
         return None;
@@ -324,7 +327,7 @@ fn node_slot(
         .history_state_id()
         .filter(|_| !new_component)
         .and_then(|state| {
-            let previous = body_slots.previous_state(scope, scope_histories.get(&scope.id))?;
+            let previous = body_slots.previous_state(scope, scope_histories.of(&scope.id))?;
             let (history, _, prev_idx) = disambiguated_history_state_pair(
                 body_slots,
                 scope_histories,
@@ -339,6 +342,7 @@ fn node_slot(
                 .then_some((history, prev_idx))
         });
     let fallback = entering.is_none() && scope.history_state_id().is_some();
+    let creator_feature = crate::record_ids::neutral_feature_id(creator);
     let (history, previous_idx, after) = if let Some((history, prev_idx)) = entering {
         (history, Some(prev_idx), None)
     } else {
@@ -368,11 +372,7 @@ fn node_slot(
         let (Some((_, held)), None) = (histories.next(), histories.next()) else {
             return None;
         };
-        (
-            held,
-            None,
-            Some(crate::record_ids::neutral_feature_id(creator)),
-        )
+        (held, None, Some(creator_feature.clone()))
     };
     let state_idx = history.links.state(creator_state)?;
     let inserted = history.states[state_idx].inserted.as_slice();
@@ -424,6 +424,7 @@ fn node_slot(
         slot,
         assumed: assumed || fallback,
         after,
+        creator: creator_feature,
         history: history.id.clone(),
     })
 }

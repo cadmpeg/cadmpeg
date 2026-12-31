@@ -36,7 +36,7 @@ use crate::design::state_chain::Cycles;
 
 use crate::brep::{Topology, TopologyReadWire};
 use crate::document::{
-    admit_state_chains, check_ir_version, legacy, one_zero, CadIr, Design, Model, Process,
+    admit_state_chains, check_ir_version, one_zero, CadIr, Design, Model, Process,
 };
 use crate::drawings::Drawing;
 use crate::geometry::pcurve::Pcurve;
@@ -153,7 +153,7 @@ pub enum ReadFailure {
     /// The input holds no JSON object.
     #[error("the input holds no JSON object: {0}")]
     Malformed(String),
-    /// `ir_version` is not `"11"` (§3.6).
+    /// `ir_version` is not `"12"` (§3.6).
     #[error("{0}")]
     Version(String),
     /// `units` is not the canonical record (§2).
@@ -1166,13 +1166,8 @@ impl<'r, 'a> Reader<'r, 'a> {
                     self.note(
                         ReadLossCode::MemberIgnored,
                         format!(
-                            "{path}: member `{}` is no member of {path} and is not stated{}",
-                            member.key,
-                            if path == "model" {
-                                legacy::omitted_arena_hint(&member.key)
-                            } else {
-                                String::new()
-                            }
+                            "{path}: member `{}` is no member of {path} and is not stated",
+                            member.key
                         ),
                     );
                     continue;
