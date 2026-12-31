@@ -259,6 +259,20 @@ impl<'a> DesignRecords<'a> {
         }
     }
 
+    /// The ids of the containers around `member`, from the one that lists it
+    /// to the root. A cycle of containers ends after one id more than the
+    /// design has containers.
+    pub fn containers_above<'b>(
+        &'b self,
+        member: MemberKey<'a>,
+    ) -> impl Iterator<Item = &'a str> + 'b {
+        std::iter::successors(self.parents.get(&member).copied(), |container| {
+            self.parents.get(&MemberKey::Container(container)).copied()
+        })
+        .zip(0..=self.containers.len())
+        .map(|(container, _)| container)
+    }
+
     pub fn occurrence_owner(&self, occurrence: &str) -> Option<&'a str> {
         self.occurrence_owners.get(occurrence).copied()
     }

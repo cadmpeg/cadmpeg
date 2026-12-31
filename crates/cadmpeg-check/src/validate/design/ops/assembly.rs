@@ -1308,10 +1308,7 @@ fn check_own_occurrence(
 fn container_chain<'a>(index: &DesignRecords<'a>, feature: &str) -> Option<Vec<(&'a str, usize)>> {
     let mut chain = Vec::new();
     let mut member = MemberKey::Feature(feature);
-    for _ in 0..=index.containers.len() {
-        let Some(parent) = index.parent_of(member) else {
-            return (!chain.is_empty()).then_some(chain);
-        };
+    for parent in index.containers_above(member) {
         let container = index.containers.get(parent)?;
         let at = container
             .members()
@@ -1320,7 +1317,7 @@ fn container_chain<'a>(index: &DesignRecords<'a>, feature: &str) -> Option<Vec<(
         chain.push((parent, at));
         member = MemberKey::Container(parent);
     }
-    None
+    (!chain.is_empty() && chain.len() <= index.containers.len()).then_some(chain)
 }
 
 /// What the innermost common container of two features states about their

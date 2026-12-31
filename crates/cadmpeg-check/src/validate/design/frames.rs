@@ -52,29 +52,21 @@ pub(super) fn values_frame(
     configuration: Option<&str>,
 ) -> Option<Placement> {
     let (&feature, _) = records.features.get_key_value(feature)?;
-    let mut above = records.parents.get(&MemberKey::Feature(feature)).copied();
-    let mut placement = None;
-    for _ in 0..=records.containers.len() {
-        let Some(container) = above else {
-            return Some(None);
+    let member = MemberKey::Feature(feature);
+    let mut above = records.containers_above(member);
+    let placement = loop {
+        let Some(container) = above.next() else {
+            // A cycle of containers states no frame.
+            return (records.containers_above(member).count() <= records.containers.len())
+                .then_some(None);
         };
         match records.containers.get(container).copied()? {
-            Container::Ordered {
-                placement: held, ..
-            } => {
-                placement = Some(held.as_deref());
-                break;
-            }
+            Container::Ordered { placement, .. } => break placement.as_deref(),
             Container::Unstated { .. } => return None,
-            Container::Unordered { .. } => {
-                above = records
-                    .parents
-                    .get(&MemberKey::Container(container))
-                    .copied();
-            }
+            Container::Unordered { .. } => {}
         }
-    }
-    let Some(placement) = placement? else {
+    };
+    let Some(placement) = placement else {
         return Some(None);
     };
     let Some(definition) = records

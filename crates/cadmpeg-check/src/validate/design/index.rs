@@ -289,16 +289,9 @@ impl<'a> DesignIndex<'a> {
                 .place(MemberKey::Feature(member.as_str()))
                 .map(|(container, _)| container.id().as_str()),
         };
-        let mut holder = self.place(MemberKey::Feature(feature));
-        for _ in 0..=self.records.containers.len() {
-            let Some((held_by, _)) = holder else {
-                break;
-            };
-            let held_by = held_by.id().as_str();
-            if container == Some(held_by) {
-                return HashSet::new();
-            }
-            holder = self.place(MemberKey::Container(held_by));
+        let mut above = self.records.containers_above(MemberKey::Feature(feature));
+        if above.any(|held_by| container == Some(held_by)) {
+            return HashSet::new();
         }
         self.listed_features(StateAt::Position(position))
             .unwrap_or_default()
@@ -555,28 +548,34 @@ impl<'a> DesignIndex<'a> {
 
     fn add_chain(
         &self,
-        mut container: &'a Container,
-        mut upto: Option<usize>,
+        container: &'a Container,
+        upto: Option<usize>,
         found: &mut HashSet<&'a str>,
     ) -> Option<()> {
-        for _ in 0..=self.records.containers.len() {
-            match (container, upto) {
-                (Container::Unstated { .. }, _) => return None,
-                (Container::Ordered { members, .. }, Some(upto)) => {
-                    for member in members.iter().take(upto) {
-                        self.add_member(member, found)?;
-                    }
-                }
-                (Container::Ordered { .. }, None) | (Container::Unordered { .. }, _) => {}
-            }
-            let Some((parent, index)) = self.place(MemberKey::Container(container.id().as_str()))
-            else {
-                return Some(());
-            };
-            container = parent;
-            upto = Some(index);
+        self.add_built(container, upto, found)?;
+        let mut child = MemberKey::Container(container.id().as_str());
+        for above in self.records.containers_above(child) {
+            let (parent, index) = self.place(child)?;
+            self.add_built(parent, Some(index), found)?;
+            child = MemberKey::Container(above);
         }
         Some(())
+    }
+
+    fn add_built(
+        &self,
+        container: &'a Container,
+        upto: Option<usize>,
+        found: &mut HashSet<&'a str>,
+    ) -> Option<()> {
+        match (container, upto) {
+            (Container::Unstated { .. }, _) => None,
+            (Container::Ordered { members, .. }, Some(upto)) => members
+                .iter()
+                .take(upto)
+                .try_for_each(|member| self.add_member(member, found)),
+            (Container::Ordered { .. }, None) | (Container::Unordered { .. }, _) => Some(()),
+        }
     }
 
     fn add_member(&self, member: &'a Member, found: &mut HashSet<&'a str>) -> Option<()> {
