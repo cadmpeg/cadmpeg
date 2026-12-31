@@ -21,9 +21,7 @@ use cadmpeg_ir::topology::{Color, ShellMember};
 use cadmpeg_ir::CadIr;
 
 use crate::css::{parse_css_color, Paint, Rgba};
-use crate::loops::{
-    flatten_loop, signed_polygon_area, LoopEdge, LoopRole, LoweredCurve, LoweredLoop,
-};
+use crate::loops::{loop_segments, signed_area, LoopEdge, LoopRole, LoweredCurve, LoweredLoop};
 use crate::loss::SvgLossCode;
 use crate::test_support::{assert_valid_neutral, decode_bytes, svg_doc};
 
@@ -83,7 +81,7 @@ fn loop_signed_area_mm(ir: &CadIr, loop_index: usize) -> f64 {
         edges,
         role: LoopRole::Outer,
     };
-    signed_polygon_area(&flatten_loop(&curves, &lp))
+    signed_area(&loop_segments(&curves, &lp))
 }
 
 fn entity_to_lowered(ir: &CadIr, bu: &BoundaryUse) -> Option<LoweredCurve> {
@@ -642,4 +640,30 @@ fn hostile_and_oversized_style_blocks_are_bounded_safely() {
         .losses
         .iter()
         .any(|n| SvgLossCode::StyleNotTransferred.matches(n)));
+}
+
+#[test]
+fn a_hole_that_nearly_fills_a_circle_is_a_hole_of_it() {
+    let mut hole = String::new();
+    for step in 0..64_u32 {
+        let (sin, cos) = (f64::from(step) / 64.0 * std::f64::consts::TAU).sin_cos();
+        let command = if step == 0 { 'M' } else { 'L' };
+        hole.push_str(&format!(
+            "{command}{} {} ",
+            10.0 + 0.998 * cos,
+            10.0 + 0.998 * sin
+        ));
+    }
+    let circle = "M11 10 A1 1 0 1 1 9 10 A1 1 0 1 1 11 10 Z";
+    let svg = svg_doc(
+        "width=\"100mm\" height=\"100mm\" viewBox=\"0 0 100 100\"",
+        &format!("<path fill-rule=\"evenodd\" d=\"{circle} {hole}Z\"/>"),
+    );
+    let decoded = decode_bytes(&svg, DecodeDepth::Design);
+    assert_valid_neutral(&decoded);
+    assert_eq!(decoded.ir().design.sketches[0].loops.len(), 2);
+    let outer = loop_signed_area_mm(decoded.ir(), 0);
+    let inner = loop_signed_area_mm(decoded.ir(), 1);
+    assert!(outer > 0.0, "the circle bounds material: {outer}");
+    assert!(inner < 0.0, "the polygon is its hole: {inner}");
 }

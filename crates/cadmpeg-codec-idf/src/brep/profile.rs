@@ -9,7 +9,8 @@ use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::numeric::planar::segment::on_circle;
+use cadmpeg_ir::numeric::planar::segment::{on_circle, PlanarSegment};
+use cadmpeg_ir::scalar::PositiveLength;
 
 use crate::parser::OutlineVertex;
 
@@ -68,6 +69,35 @@ pub(super) struct Seg2D {
 }
 
 impl Seg2D {
+    fn planar(&self) -> Option<PlanarSegment> {
+        let point = |[u, v]: [f64; 2]| Point2::new(u, v);
+        let (center, radius, start_angle, sweep) = match self.kind {
+            SegKind::Line => {
+                return Some(PlanarSegment::Line {
+                    start: point(self.p0),
+                    end: point(self.p1),
+                })
+            }
+            SegKind::Arc {
+                center,
+                radius,
+                start_angle,
+                sweep,
+            } => (center, radius, start_angle, sweep),
+            SegKind::FullCircle {
+                center,
+                radius,
+                ccw,
+            } => (center, radius, 0.0, if ccw { TAU } else { -TAU }),
+        };
+        Some(PlanarSegment::Arc {
+            center: point(center),
+            radius: PositiveLength::new(radius)?,
+            start_angle,
+            end_angle: start_angle + sweep,
+        })
+    }
+
     fn reverse(self) -> Self {
         let kind = match self.kind {
             SegKind::Line => SegKind::Line,
@@ -370,24 +400,13 @@ fn build_seg_2d(p0: [f64; 2], p1: [f64; 2], included_angle_deg: f64) -> Option<S
 }
 
 fn compute_signed_area(segs: &[Seg2D]) -> f64 {
-    let mut area = 0.0;
-    for seg in segs {
-        match seg.kind {
-            SegKind::FullCircle { radius, ccw, .. } => {
-                let circle_area = PI * radius * radius;
-                area += if ccw { circle_area } else { -circle_area };
-            }
-            SegKind::Line => {
-                area += 0.5 * (seg.p0[0] * seg.p1[1] - seg.p1[0] * seg.p0[1]);
-            }
-            SegKind::Arc { radius, sweep, .. } => {
-                let shoelace = 0.5 * (seg.p0[0] * seg.p1[1] - seg.p1[0] * seg.p0[1]);
-                let segment = 0.5 * radius * radius * (sweep - sweep.portable_sin());
-                area += shoelace + segment;
-            }
-        }
-    }
-    area
+    let Some(about) = segs.first().map(|seg| Point2::new(seg.p0[0], seg.p0[1])) else {
+        return 0.0;
+    };
+    0.5 * segs
+        .iter()
+        .map(|seg| seg.planar().map_or(f64::NAN, |seg| seg.doubled_area(about)))
+        .sum::<f64>()
 }
 
 fn validate_loop_self_intersections(segs: &[Seg2D]) -> Result<(), String> {

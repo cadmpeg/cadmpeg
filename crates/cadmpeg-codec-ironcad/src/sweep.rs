@@ -5,7 +5,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::index::records::TopologyRecords;
-use cadmpeg_ir::numeric::planar::segment::on_circle;
+use cadmpeg_ir::numeric::planar::segment::{on_circle, PlanarSegment};
+use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
@@ -251,6 +252,22 @@ impl Segment {
 
     /// The point at the share `t` of the segment and the unit normal to the
     /// right of the direction there.
+    fn planar(&self) -> Option<PlanarSegment> {
+        let point = |[u, v]: [f64; 2]| Point2::new(u, v);
+        let Some(arc) = self.arc() else {
+            return Some(PlanarSegment::Line {
+                start: point(self.start),
+                end: point(self.end),
+            });
+        };
+        Some(PlanarSegment::Arc {
+            center: point(arc.center),
+            radius: PositiveLength::new(arc.radius)?,
+            start_angle: arc.start,
+            end_angle: arc.start + arc.turn,
+        })
+    }
+
     fn at(&self, t: f64) -> ([f64; 2], [f64; 2]) {
         if let Some(arc) = self.arc() {
             let angle = arc.turn.mul_add(t, arc.start);
@@ -381,9 +398,18 @@ impl Outline {
                 (0..chords).map(move |at| segment.at(f64::from(at) / f64::from(chords)).0)
             })
             .collect();
-        let area = cadmpeg_ir::numeric::planar::polygon_area_twice(&polygon)
-            .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
-        let side = area.signum();
+        let about = segments.first().map_or(Point2::new(0.0, 0.0), |segment| {
+            Point2::new(segment.start[0], segment.start[1])
+        });
+        let side = segments
+            .iter()
+            .map(|segment| {
+                segment
+                    .planar()
+                    .map_or(f64::NAN, |segment| segment.doubled_area(about))
+            })
+            .sum::<f64>()
+            .signum();
         Self {
             sides: segments
                 .iter()
