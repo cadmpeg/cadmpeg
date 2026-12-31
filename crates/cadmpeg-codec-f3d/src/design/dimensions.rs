@@ -3026,6 +3026,7 @@ fn owner_scoped_angular_dimension_definition(
     }
     let [first, second] =
         measure::only_line_pair(&sketch_shapes(entities, sketch).lines, |first, second| {
+            let _ = linear_tolerance;
             angle_matches(first, second, expected, 0.0)
         })?
         .map(Clone::clone);
