@@ -495,6 +495,30 @@ pub struct LimitsAndFits {
 }
 
 impl LimitsAndFits {
+    /// The designation in an ISO 286 text such as `H7`: letters, then digits.
+    /// Capital letters name a hole and small letters a shaft; the letters are
+    /// stored in capitals. `None` for another text and for mixed case.
+    #[must_use]
+    pub fn read(designation: &str) -> Option<Self> {
+        let split = designation.find(|character: char| character.is_ascii_digit())?;
+        let (letters, grade) = designation.split_at(split);
+        if !grade.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let zone = if letters.bytes().all(|byte| byte.is_ascii_uppercase()) {
+            FitZone::Hole
+        } else if letters.bytes().all(|byte| byte.is_ascii_lowercase()) {
+            FitZone::Shaft
+        } else {
+            return None;
+        };
+        Some(Self::new(
+            cadmpeg_core::text::NonBlankString::new(letters.to_ascii_uppercase())?,
+            zone,
+            cadmpeg_core::text::NonBlankString::new(grade)?,
+        ))
+    }
+
     /// Whether the fundamental deviation holds capital letters only.
     #[must_use]
     pub fn is_in_capitals(&self) -> bool {

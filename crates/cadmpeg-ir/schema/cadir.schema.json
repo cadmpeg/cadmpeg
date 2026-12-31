@@ -47778,7 +47778,7 @@
           "maxItems": 3
         },
         "axes": {
-          "description": "Rotation from the target's axes to the principal axes. Its\ntranslation is zero. Absent when the principal axes are the target's\naxes.",
+          "description": "Rotation that maps each principal local axis onto its principal\ndirection in the target's axes, so its columns are those directions.\nIts translation is zero. Absent when the principal axes are the target's\naxes.",
           "$ref": "#/$defs/Transform"
         }
       },

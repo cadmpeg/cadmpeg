@@ -3,7 +3,10 @@
 
 use super::{PmiDimension, PmiDimensionKind, PmiQuantity, PmiValue};
 use crate::design::dimension::Dimension;
+use crate::design::names::CodecName;
+use crate::design::options::NativeOption;
 use crate::design::parameter::{DeviationPair, Deviations, Tolerance};
+use crate::ids::CodecId;
 
 /// The lower and the upper value that a source states for one dimension.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -31,6 +34,22 @@ impl StatedTolerance {
         match self {
             Self::Deviations { lower, upper } | Self::Limits { lower, upper } => [lower, upper],
         }
+    }
+
+    /// The two values as native options of `codec`, for a pair that no
+    /// tolerance holds. The names are `lower_deviation` and `upper_deviation`,
+    /// or `lower_limit` and `upper_limit`.
+    pub fn options(self, codec: &CodecId) -> impl Iterator<Item = (CodecName, NativeOption)> + '_ {
+        let names = match self {
+            Self::Deviations { .. } => ["lower_deviation", "upper_deviation"],
+            Self::Limits { .. } => ["lower_limit", "upper_limit"],
+        };
+        names
+            .into_iter()
+            .zip(self.values())
+            .filter_map(move |(name, value)| {
+                Some((CodecName::new(codec, name)?, NativeOption::measured(value)))
+            })
     }
 
     /// Refuse values whose quantities differ from each other or from the

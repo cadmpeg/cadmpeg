@@ -542,7 +542,7 @@ fn composite_map(
     segments: &[cadmpeg_ir::geometry::CompositeCurveSegment],
     maps: &BTreeMap<&str, (ParameterMap, &str)>,
 ) -> Result<ParameterMap, String> {
-    let lookup = super::CurveLookup::new(index.ir);
+    let lookup = index.curve_lookup();
     let mut breaks = vec![[0.0, 0.0]];
     for segment in segments {
         let child = index

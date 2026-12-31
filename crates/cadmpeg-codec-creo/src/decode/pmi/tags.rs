@@ -155,21 +155,15 @@ pub(in crate::decode) fn transfer(
                         ctx.charge_entities(1, "Creo datum tag")?;
                         let index = ir.model.pmi.len();
                         insert_unique(&mut datum_indices, tag.identification.clone(), index);
-                        ir.model.pmi.push(PmiAnnotation {
-                            unstated: None,
-                            id: id.clone(),
-                            name: None,
-                            visible: None,
-                            targets: target.iter().cloned().map(Into::into).collect(),
-                            definition: PmiDefinition::Datum {
+                        ir.model.pmi.push(PmiAnnotation::new(
+                            id.clone(),
+                            target.iter().cloned().map(Into::into).collect(),
+                            PmiDefinition::Datum {
                                 identification: cadmpeg_core::text::NonBlankString::new(
                                     tag.identification.clone(),
                                 ),
                             },
-                            native_ref: None,
-                            native_options: NativeOptions::new(),
-                            source_settings: NativeOptions::new(),
-                        });
+                        ));
                         id
                     };
                     super::super::native::annotate(

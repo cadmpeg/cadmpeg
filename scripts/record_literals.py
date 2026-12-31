@@ -28,6 +28,7 @@ OPTIONAL = {"Option", "Vec", "BTreeMap", "BTreeSet", "NativeOptions"}
 # lists their arguments.
 WRITTEN = {
     ("products.rs", "Occurrence"): ("id", "prototype", "transform"),
+    ("pmi.rs", "PmiAnnotation"): ("id", "targets", "definition"),
 }
 UNSTATED = re.compile(
     r"(?:None|(?:std::vec::)?Vec::new\(\)|vec!\[\s*\]|"

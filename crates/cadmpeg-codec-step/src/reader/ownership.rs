@@ -4,6 +4,7 @@
 use super::{claims::Claims, source_numeric_id, ValueExt};
 use crate::parse::Exchange;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
+use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::{CadIr, SourceGeometryRole, SourceObjectAssociation};
 use std::collections::BTreeSet;
 
@@ -35,29 +36,12 @@ pub(super) fn mark_supports(
             }
         }
     }
-    for (identity, source) in ir
-        .geometry
-        .surfaces
-        .iter_mut()
-        .map(|surface| {
-            (
-                source_numeric_id(surface.id.as_str(), "surface"),
-                &mut surface.source_object,
-            )
-        })
-        .chain(ir.geometry.curves.iter_mut().map(|curve| {
-            (
-                source_numeric_id(curve.id.as_str(), "curve"),
-                &mut curve.source_object,
-            )
-        }))
-        .chain(ir.geometry.points.iter_mut().map(|point| {
-            (
-                source_numeric_id(point.id.as_str(), "point"),
-                &mut point.source_object,
-            )
-        }))
-    {
+    for (carrier, source) in CarrierRef::all_mut(&mut ir.geometry) {
+        let identity = match carrier {
+            CarrierRef::Curve(id) => source_numeric_id(id.as_str(), "curve"),
+            CarrierRef::Surface(id) => source_numeric_id(id.as_str(), "surface"),
+            CarrierRef::Point(id) => source_numeric_id(id.as_str(), "point"),
+        };
         let Some(id) = identity.filter(|&id| supports.contains(id) || roots.contains(&id)) else {
             continue;
         };

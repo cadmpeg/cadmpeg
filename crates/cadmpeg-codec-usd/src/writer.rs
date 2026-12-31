@@ -58,6 +58,7 @@ use cadmpeg_ir::products::{
     InstanceState, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
+use cadmpeg_ir::queries::placed::top_definitions;
 use cadmpeg_ir::queries::presence::Presence;
 use cadmpeg_ir::queries::DisplayQueries;
 use cadmpeg_ir::report::loss::LossNote;
@@ -76,8 +77,8 @@ use crate::brep::nurbs::Nurbs;
 use crate::loss::UsdLossCode;
 use crate::text::syntax::Value;
 use text::{
-    float, floats, past_binary32, point32, quoted, real, tuple, tuple32, Constant, Emitter,
-    Integers, Names, API_SCHEMAS_PREFIX,
+    finite_floats_or_left_out, float, floats, past_binary32, point32, quoted, real, tuple, tuple32,
+    Constant, Emitter, Integers, Names, API_SCHEMAS_PREFIX,
 };
 
 const AHEAD_FACES: usize = 16384;
@@ -974,7 +975,10 @@ impl<'ir> Writer<'ir> {
         let roots: Vec<&Occurrence> = match (&root_prim, root_definition) {
             (Some(root), _) => vec![root],
             (None, Some(definition)) => self.owned_occurrences(definition),
-            (None, None) => Vec::new(),
+            (None, None) => top_definitions(&self.ir.model)
+                .into_iter()
+                .flat_map(|definition| self.owned_occurrences(definition))
+                .collect(),
         };
         let orphans = self
             .ir
@@ -1986,21 +1990,21 @@ impl<'ir> Writer<'ir> {
         }
         if let Some(transform) = placement.transform {
             let rows = transform.affine_rows();
-            if rows != Transform::identity().affine_rows() {
-                let [r0, r1, r2] = rows;
+            let [r0, r1, r2] = rows;
+            let translation = [r0[3], r1[3], r2[3]].map(|value| value / self.millimetres_per_unit);
+            if !translation.iter().all(|value| value.is_finite()) {
+                self.out.line(&format!(
+                    "matrix4d xformOp:transform = {}",
+                    finite_floats_or_left_out(&translation)
+                ));
+            } else if rows != Transform::identity().affine_rows() {
                 let matrix = format!(
                     "({}, {}, {}, {})",
                     tuple(&[r0[0], r1[0], r2[0], 0.0].map(normalize_zero)),
                     tuple(&[r0[1], r1[1], r2[1], 0.0].map(normalize_zero)),
                     tuple(&[r0[2], r1[2], r2[2], 0.0].map(normalize_zero)),
                     tuple(
-                        &[
-                            r0[3] / self.millimetres_per_unit,
-                            r1[3] / self.millimetres_per_unit,
-                            r2[3] / self.millimetres_per_unit,
-                            1.0
-                        ]
-                        .map(normalize_zero)
+                        &[translation[0], translation[1], translation[2], 1.0].map(normalize_zero)
                     ),
                 );
                 self.out
@@ -3653,7 +3657,7 @@ impl<'ir> Writer<'ir> {
         losses.extend(
             cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
                 "USD",
-                "leaves out the attribute values past the binary32 range of their `float` type; \
+                "leaves out the attribute values past the range of their type; \
              each attribute takes its fallback value",
                 unwritten.past_range_values.iter().cloned(),
             ),

@@ -448,15 +448,9 @@ fn push_bitmap_record(
                 pres.form = Some(PresentationForm::Image);
                 pres.assets.push(asset_id);
                 ir.model.pmi.push(PmiAnnotation {
-                    id: pmi_id,
                     name: name.map(str::to_owned),
-                    visible: None,
-                    targets: Vec::new(),
-                    unstated: None,
-                    definition: PmiDefinition::Presentation(pres),
                     native_ref: cadmpeg_ir::native::native_record_id(format!("vwx:rec#{rec_idx}")),
-                    native_options: BTreeMap::new(),
-                    source_settings: BTreeMap::new(),
+                    ..PmiAnnotation::new(pmi_id, Vec::new(), PmiDefinition::Presentation(pres))
                 });
             }
         }

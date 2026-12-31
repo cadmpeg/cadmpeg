@@ -1327,6 +1327,16 @@ pub(super) fn floats(values: &[f64]) -> String {
     out
 }
 
+/// The tuple of `values`, or, where one of them is not finite, the mark that
+/// leaves the attribute out and records it.
+pub(super) fn finite_floats_or_left_out(values: &[f64]) -> String {
+    if values.iter().all(|value| value.is_finite()) {
+        floats(values)
+    } else {
+        PAST_RANGE_VALUE.to_owned()
+    }
+}
+
 pub(super) fn push_floats(out: &mut String, values: &[f64]) {
     push_binary32_tuple(out, values, PAST_RANGE_VALUE);
 }

@@ -1225,26 +1225,25 @@ fn project_with_feature_index_and_displays(
                 tolerance_modifiers(entity, maximum_upper.is_some(), &mut native_options);
             projected.push(PmiAnnotation {
                 unstated,
-                id,
                 name: object_name(entity),
-                visible: None,
-                targets: targets.into_iter().map(InstanceTarget::new).collect(),
-                definition: PmiDefinition::GeometricTolerance {
-                    tolerance: tolerance.kind,
-                    magnitude: tolerance.magnitude,
-                    defined_unit,
-                    defined_area_unit,
-                    defined_area_second_unit,
-                    datum_system,
-                    modifiers,
-                    displacement: None,
-                    maximum_upper,
-                    composite_of: None,
-                    zones: tolerance_zones(short_class(&entity.class), entity),
-                },
-                native_ref: None,
                 native_options,
-                source_settings: NativeOptions::new(),
+                ..PmiAnnotation::new(
+                    id,
+                    targets.into_iter().map(InstanceTarget::new).collect(),
+                    PmiDefinition::GeometricTolerance {
+                        tolerance: tolerance.kind,
+                        magnitude: tolerance.magnitude,
+                        defined_unit,
+                        defined_area_unit,
+                        defined_area_second_unit,
+                        datum_system,
+                        modifiers,
+                        displacement: None,
+                        maximum_upper,
+                        composite_of: None,
+                        zones: tolerance_zones(short_class(&entity.class), entity),
+                    },
+                )
             });
             if short_class(&entity.class) == "GdtCompositeSurfaceProfile" {
                 if let Some(lower_tier) =
@@ -1386,15 +1385,12 @@ fn project_datum(
     let name = object_name(entity);
     Ok(
         (short_class(&entity.class) == "GdtDatum").then_some(PmiAnnotation {
-            unstated: None,
-            id,
             name,
-            visible: None,
-            targets: targets.into_iter().map(InstanceTarget::new).collect(),
-            definition: PmiDefinition::Datum { identification },
-            native_ref: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..PmiAnnotation::new(
+                id,
+                targets.into_iter().map(InstanceTarget::new).collect(),
+                PmiDefinition::Datum { identification },
+            )
         }),
     )
 }
@@ -1427,7 +1423,7 @@ fn project_tolerance(
     Ok(Some(ProjectedTolerance {
         kind,
         magnitude,
-        references: datum_references(entity, datum_ids)?,
+        references: datum_references(entity, datum_ids),
     }))
 }
 
@@ -1462,29 +1458,18 @@ fn project_lower_profile_tier(
     let upper = id.clone();
     let id = format!("{}:lower-tier", id.as_str());
     let id = PmiId::mint(id).map_err(|_| CodecError::malformed("invalid SWIFT lower-tier ID"))?;
-    Ok(Some(PmiAnnotation {
-        unstated: None,
+    Ok(Some(PmiAnnotation::new(
         id,
-        name: None,
-        visible: None,
-        targets: targets.into_iter().map(InstanceTarget::new).collect(),
-        definition: PmiDefinition::GeometricTolerance {
-            tolerance: GeometricToleranceKind::SurfaceProfile,
-            magnitude: length_magnitude(*magnitude),
-            defined_unit: None,
-            defined_area_unit: None,
-            defined_area_second_unit: None,
-            datum_system: None,
-            modifiers: Vec::new(),
-            displacement: None,
-            maximum_upper: None,
-            composite_of: Some(upper),
-            zones: Vec::new(),
-        },
-        native_ref: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+        targets.into_iter().map(InstanceTarget::new).collect(),
+        PmiDefinition::geometric_tolerance(
+            GeometricToleranceKind::SurfaceProfile,
+            length_magnitude(*magnitude),
+            None,
+            Some(upper),
+            Vec::new(),
+            Vec::new(),
+        ),
+    )))
 }
 
 #[derive(Clone, Copy)]
@@ -1837,15 +1822,13 @@ fn project_dimension(
     );
     annotation.name = object_name(entity);
     if let Some((lower, upper)) = kept_deviations {
-        for (key, value) in [
-            (cadmpeg_ir::codec_name!("sldprt:lower_deviation"), lower),
-            (cadmpeg_ir::codec_name!("sldprt:upper_deviation"), upper),
-        ] {
-            annotation.native_options.insert(
-                key,
-                NativeOption::measured(PmiValue::from_parts(value, quantity)),
-            );
-        }
+        annotation.native_options.extend(
+            StatedTolerance::Deviations {
+                lower: PmiValue::from_parts(lower, quantity),
+                upper: PmiValue::from_parts(upper, quantity),
+            }
+            .options(&cadmpeg_ir::codec_id!("sldprt")),
+        );
     }
     Ok(Some((annotation, inferred_spherical_target)))
 }
@@ -3074,55 +3057,41 @@ fn deviation(
     tolerance
 }
 
-const PRIMARY_DATUM_PRECEDENCE: NonZeroU32 = NonZeroU32::MIN;
-const SECONDARY_DATUM_PRECEDENCE: Option<NonZeroU32> = NonZeroU32::new(2);
-const TERTIARY_DATUM_PRECEDENCE: Option<NonZeroU32> = NonZeroU32::new(3);
-
 fn datum_references(
     entity: &Entity,
     datum_ids: &BTreeMap<&str, PmiId>,
-) -> Result<Option<Vec<DatumReference>>, CodecError> {
-    let mut result = Vec::new();
-    for (name, precedence) in [
-        ("PrimaryDatums", Some(PRIMARY_DATUM_PRECEDENCE)),
-        ("SecondaryDatums", SECONDARY_DATUM_PRECEDENCE),
-        ("TertiaryDatums", TERTIARY_DATUM_PRECEDENCE),
-    ] {
-        let precedence = precedence.ok_or_else(|| {
-            CodecError::InvalidInput("SWIFT datum precedence must be nonzero".into())
-        })?;
+) -> Option<Vec<DatumReference>> {
+    // An absent collection keeps its place: the later ones keep their rank.
+    let cells = ["PrimaryDatums", "SecondaryDatums", "TertiaryDatums"].map(|name| {
         let mut collections = entity.related.iter().filter(|object| object.name == name);
         let Some(collection) = collections.next() else {
-            continue;
+            return Some(Vec::new());
         };
         if collections.next().is_some() {
-            return Ok(None);
+            return None;
         }
-        for datum in collection
+        collection
             .entity
             .related
             .iter()
             .filter(|object| object.class.ends_with(".GdtAppliedDatum"))
-        {
-            let [reference] = datum.entity.annotations.references.as_slice() else {
-                return Ok(None);
-            };
-            let Some(id) = datum_ids.get(reference.id.as_str()) else {
-                return Ok(None);
-            };
-            result.push(DatumReference {
-                modifiers: integer_word(datum.entity.integers.get("Modifier").copied(), |word| {
-                    match word {
+            .map(|datum| {
+                let [reference] = datum.entity.annotations.references.as_slice() else {
+                    return None;
+                };
+                let modifiers = integer_word(
+                    datum.entity.integers.get("Modifier").copied(),
+                    |word| match word {
                         MaterialWord::Maximum => DatumModifier::MaximumMaterialRequirement,
                         MaterialWord::Least => DatumModifier::LeastMaterialRequirement,
                         MaterialWord::Native(name) => DatumModifier::Native(name),
-                    }
-                }),
-                ..DatumReference::new(id.clone(), precedence)
-            });
-        }
-    }
-    Ok(Some(result))
+                    },
+                );
+                Some((datum_ids.get(reference.id.as_str())?.clone(), modifiers))
+            })
+            .collect::<Option<Vec<_>>>()
+    });
+    DatumReference::compartments(cells)
 }
 
 fn unique_related<'a>(entity: &'a Entity, name: &str) -> Option<&'a RelatedObject> {

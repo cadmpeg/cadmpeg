@@ -12,7 +12,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::Appearance;
 use cadmpeg_ir::ids::{AppearanceId, IdentityKey, LayerId};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
-use cadmpeg_ir::queries::carrier_display::{CarrierRef, UsedCarriers, WireCarriers};
+use cadmpeg_ir::queries::carrier_display::{
+    CarrierBindings, CarrierRef, UsedCarriers, WireCarriers,
+};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::Color;
@@ -97,9 +99,8 @@ pub(super) fn state(
             Some((carrier, presentation_of(objects, id)?))
         });
     let mut appearances = BTreeMap::new();
-    let mut bindings = Vec::new();
+    let mut shown = CarrierBindings::default();
     let mut attributes = Vec::new();
-    let mut hidden_without_color = 0_usize;
     for (carrier, presentation) in carriers {
         place(presentation, carrier.presentation_item());
         let display = &presentation.display;
@@ -110,25 +111,24 @@ pub(super) fn state(
                 name,
             ));
         }
-        let Some(color) = display.color else {
-            if display.visible == Some(false) {
-                hidden_without_color = hidden_without_color
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::malformed("Rhino hidden carrier count overflow"))?;
+        let appearance = match display.color {
+            Some(color) => {
+                let appearance = appearance_id(color);
+                if !appearances.contains_key(&appearance) {
+                    ctx.charge_entities(1, "rhino_object_presentation")?;
+                    appearances.insert(appearance.clone(), color);
+                }
+                ctx.charge_entities(1, "rhino_object_presentation")?;
+                Some(appearance)
             }
-            continue;
+            None => None,
         };
-        let appearance = appearance_id(color);
-        if !appearances.contains_key(&appearance) {
-            ctx.charge_entities(1, "rhino_object_presentation")?;
-            appearances.insert(appearance.clone(), color);
-        }
-        ctx.charge_entities(1, "rhino_object_presentation")?;
-        bindings.push(carrier.binding(
+        shown.state(
             &cadmpeg_ir::identity_namespace!("rhino", "model", "appearance-binding"),
+            carrier,
             appearance,
             display.visible,
-        ));
+        );
     }
 
     let presentation_layers = presentation_layers(ctx, layers, on_layer)?;
@@ -137,12 +137,13 @@ pub(super) fn state(
             .into_iter()
             .map(|(id, color)| Appearance::of_color(id, "rhino_object_color", color)),
     );
-    ir.model.appearance_bindings.extend(bindings);
+    ir.model.appearance_bindings.extend(shown.bindings);
     ir.model.attributes.extend(attributes);
     ir.model.presentation_layers.extend(presentation_layers);
 
     let mut losses = Vec::new();
-    if hidden_without_color > 0 {
+    if shown.hidden_without_color > 0 {
+        let hidden_without_color = shown.hidden_without_color;
         losses.push(RhinoLossCode::FreeGeometryVisibilityNotStated.note(format_args!(
             "{hidden_without_color} hidden curve, surface, or point carrier(s) have no display colour, so no appearance binding states their visibility"
         )));

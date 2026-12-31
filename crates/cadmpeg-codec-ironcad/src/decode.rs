@@ -1357,12 +1357,18 @@ pub(crate) fn identity_binding(
         ));
     }
     for (position, record) in scene.iter().enumerate() {
-        if bound.places[position].is_none() && !bound.repeats[position] {
-            losses.push(IronCadLossCode::PlacementUnbound.note(format!(
-                "record `{}`: no `Shape Contents` object binds it to a part result record or \
-                 an assembly node; it is not placed",
-                record.name
-            )));
+        let unplaced = if bound.repeats[position] {
+            Some("its `Shape Contents` object is bound to an earlier record")
+        } else if bound.places[position].is_none() {
+            Some("no `Shape Contents` object binds it to a part result record or an assembly node")
+        } else {
+            None
+        };
+        if let Some(why) = unplaced {
+            losses.push(
+                IronCadLossCode::PlacementUnbound
+                    .note(format!("record `{}`: {why}; it is not placed", record.name)),
+            );
         }
         if bound.unmatched_paths[position] {
             losses.push(IronCadLossCode::PlacementCopyPathUnmatched.note(format!(

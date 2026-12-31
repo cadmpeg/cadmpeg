@@ -478,7 +478,28 @@ impl super::Builder<'_, '_, '_, '_> {
             report_physics_drops(
                 &mut self.tallies.physics_properties,
                 &material.path,
-                &[("physics:density", data.density.is_some(), density.is_some())],
+                &[
+                    ("physics:density", data.density.is_some(), density.is_some()),
+                    (
+                        "physics:staticFriction",
+                        data.static_friction.is_some(),
+                        data.static_friction
+                            .and_then(NonNegativeReal::new)
+                            .is_some(),
+                    ),
+                    (
+                        "physics:dynamicFriction",
+                        data.dynamic_friction.is_some(),
+                        data.dynamic_friction
+                            .and_then(NonNegativeReal::new)
+                            .is_some(),
+                    ),
+                    (
+                        "physics:restitution",
+                        data.restitution.is_some(),
+                        data.restitution.and_then(NonNegativeReal::new).is_some(),
+                    ),
+                ],
             );
             self.ir.model.physical_materials.push(PhysicalMaterial {
                 name: Some(material.display_name().to_owned()),

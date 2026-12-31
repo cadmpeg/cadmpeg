@@ -88,9 +88,16 @@ pub(super) struct TopologyIndex<'ir> {
     pub(super) pcurve_supports: BTreeMap<&'ir str, &'ir SurfaceId>,
     /// The Global field 19 of the model, once it is computed.
     pub(super) resolution: OnceLock<f64>,
+    curve_lookup: OnceLock<super::CurveLookup<'ir>>,
 }
 
 impl<'ir> TopologyIndex<'ir> {
+    /// The curve lookup of the model, built once on first use.
+    pub(super) fn curve_lookup(&self) -> &super::CurveLookup<'ir> {
+        self.curve_lookup
+            .get_or_init(|| super::CurveLookup::new(self.ir))
+    }
+
     pub(super) fn new(ir: &'ir CadIr) -> Self {
         let geometry = &ir.geometry;
         let mut index = Self {
@@ -99,6 +106,7 @@ impl<'ir> TopologyIndex<'ir> {
             records: TopologyRecords::new(geometry),
             pcurve_supports: BTreeMap::new(),
             resolution: OnceLock::new(),
+            curve_lookup: OnceLock::new(),
         };
         let mut supports = BTreeMap::new();
         for face in &geometry.faces {

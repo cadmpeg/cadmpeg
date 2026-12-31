@@ -741,15 +741,13 @@ fn dimension(
         );
     }
     if let Some((lower, upper)) = kept {
-        for (name, deviation) in [
-            (cadmpeg_ir::codec_name!("inventor:lower_deviation"), lower),
-            (cadmpeg_ir::codec_name!("inventor:upper_deviation"), upper),
-        ] {
-            annotation.native_options.insert(
-                name,
-                NativeOption::measured(PmiValue::from_parts(deviation, quantity)),
-            );
-        }
+        annotation.native_options.extend(
+            StatedTolerance::Deviations {
+                lower: PmiValue::from_parts(lower, quantity),
+                upper: PmiValue::from_parts(upper, quantity),
+            }
+            .options(&cadmpeg_ir::codec_id!("inventor")),
+        );
     }
     if displayed_form {
         annotation.source_settings.insert(
@@ -1155,27 +1153,9 @@ fn fit(hole: &str, shaft: &str) -> Option<(LimitsAndFits, Option<LimitsAndFits>)
     }
 }
 
-/// One designation: its fundamental-deviation letters, in the case ISO 286
-/// gives the zone, and its grade.
+/// The designation of `class` where its case is that of `zone`.
 fn designation(class: &str, zone: FitZone) -> Option<LimitsAndFits> {
-    let split = class.find(|character: char| character.is_ascii_digit())?;
-    let (letters, grade) = class.split_at(split);
-    let valid_letters = match zone {
-        FitZone::Hole => letters
-            .chars()
-            .all(|character| character.is_ascii_uppercase()),
-        FitZone::Shaft => letters
-            .chars()
-            .all(|character| character.is_ascii_lowercase()),
-    };
-    if !valid_letters || !grade.chars().all(|character| character.is_ascii_digit()) {
-        return None;
-    }
-    Some(LimitsAndFits::new(
-        cadmpeg_core::text::NonBlankString::new(letters.to_ascii_uppercase())?,
-        zone,
-        cadmpeg_core::text::NonBlankString::new(grade)?,
-    ))
+    LimitsAndFits::read(class).filter(|fit| fit.zone == zone)
 }
 
 fn datums(
@@ -1242,15 +1222,12 @@ fn datums(
         }
         ids.insert(feature, id.clone());
         annotations.push(PmiAnnotation {
-            unstated: None,
-            id,
             name: labels.get(&owner).cloned().flatten(),
-            visible: None,
-            targets: targets.into_iter().map(Into::into).collect(),
-            definition: PmiDefinition::Datum { identification },
-            native_ref: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..PmiAnnotation::new(
+                id,
+                targets.into_iter().map(Into::into).collect(),
+                PmiDefinition::Datum { identification },
+            )
         });
     }
     Ok((annotations, ids))
@@ -1368,37 +1345,27 @@ fn datum_references(
     if let Some(frame_ord) = row.frame_reference {
         let payload = scope.segment.record(frame_ord, DATUM_FRAME)?;
         let slots = datum_frame(ctx, scope.segment, payload).ok()?;
-        return slots
-            .into_iter()
-            .zip(1_u32..)
-            .map(|((datum, material_code), precedence)| {
-                let modifiers = v28_datum_modifier(material_code)?;
-                Some(DatumReference {
-                    modifiers,
-                    ..DatumReference::new(
-                        datum_ids.get(&datum)?.clone(),
-                        std::num::NonZeroU32::new(precedence)?,
-                    )
-                })
-            })
-            .collect();
+        return DatumReference::compartments(slots.into_iter().map(|(datum, material_code)| {
+            Some([(
+                datum_ids.get(&datum)?.clone(),
+                v28_datum_modifier(material_code)?,
+            )])
+        }));
     }
     let RowDatums::Compartments(compartments) = &row.datums else {
         return None;
     };
-    let mut references = Vec::new();
-    for ((first, second), precedence) in compartments.iter().zip(1_u32..) {
-        for slot in std::iter::once(first).chain(second) {
-            references.push(DatumReference {
-                modifiers: v25_datum_modifier(slot.material)?,
-                ..DatumReference::new(
+    DatumReference::compartments(compartments.iter().map(|(first, second)| {
+        std::iter::once(first)
+            .chain(second)
+            .map(|slot| {
+                Some((
                     datum_ids.get(&slot.datum)?.clone(),
-                    std::num::NonZeroU32::new(precedence)?,
-                )
-            });
-        }
-    }
-    Some(references)
+                    v25_datum_modifier(slot.material)?,
+                ))
+            })
+            .collect::<Option<Vec<_>>>()
+    }))
 }
 
 /// Whether the row states its datums in the way of its version, with
@@ -1586,19 +1553,14 @@ fn read_row(
     let mut tolerance = PmiAnnotation::new(
         id,
         Vec::new(),
-        PmiDefinition::GeometricTolerance {
-            tolerance: kind,
-            magnitude: Some(magnitude),
-            defined_unit: None,
-            defined_area_unit: None,
-            defined_area_second_unit: None,
-            datum_system: datum_system.as_ref().map(|system| system.id.clone()),
-            modifiers: zone.modifiers,
-            displacement: None,
-            maximum_upper: None,
-            composite_of: None,
-            zones: zone.zones,
-        },
+        PmiDefinition::geometric_tolerance(
+            kind,
+            Some(magnitude),
+            datum_system.as_ref().map(|system| system.id.clone()),
+            None,
+            zone.modifiers,
+            zone.zones,
+        ),
     );
     tolerance.unstated = unstated;
     Ok(Some(RowTolerance {

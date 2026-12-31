@@ -18,15 +18,9 @@ pub(super) struct AnnotationDraft {
 impl AnnotationDraft {
     pub(super) fn annotation(self, id: PmiId) -> PmiAnnotation {
         PmiAnnotation {
-            unstated: None,
-            id,
             name: self.name.filter(|value| !value.is_empty()),
-            targets: self.targets,
             visible: self.visible,
-            definition: self.definition,
-            native_ref: None,
-            native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-            source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
+            ..PmiAnnotation::new(id, self.targets, self.definition)
         }
     }
 }

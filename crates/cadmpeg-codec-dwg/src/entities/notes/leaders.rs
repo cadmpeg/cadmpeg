@@ -983,19 +983,14 @@ pub(crate) fn emit_tolerance(
         let mut gtol_ann = PmiAnnotation::new(
             gtol_id.clone(),
             super::owner_targets(rec, nctx),
-            PmiDefinition::GeometricTolerance {
-                tolerance: tol_kind.clone(),
+            PmiDefinition::geometric_tolerance(
+                tol_kind.clone(),
                 magnitude,
-                defined_unit: None,
-                defined_area_unit: None,
-                defined_area_second_unit: None,
                 datum_system,
-                modifiers,
-                displacement: None,
-                maximum_upper: None,
                 composite_of,
+                modifiers,
                 zones,
-            },
+            ),
         );
         gtol_ann.name = Some("TOLERANCE".to_owned());
         insert_opt(

@@ -236,16 +236,9 @@ pub(super) fn decode(
             .unwrap_or_default();
         let mut datum_records = HashSet::new();
         let mut measurements = measure_context(geometry, id, &mut losses);
-        let mut datum_references = Vec::new();
+        let mut cells = Vec::new();
         let mut incomplete = None;
-        for (index, constituent) in constituents.iter().enumerate() {
-            let Some(precedence) = index
-                .checked_add(1)
-                .and_then(|value| u32::try_from(value).ok())
-                .and_then(NonZeroU32::new)
-            else {
-                continue;
-            };
+        for (constituent, precedence) in constituents.iter().zip(1_u32..) {
             match datum_references_for_compartment(
                 constituent,
                 precedence,
@@ -255,20 +248,23 @@ pub(super) fn decode(
                 &mut measurements,
                 ctx,
             )? {
-                Ok(references) => datum_references.extend(references),
+                Ok(references) => cells.push(Some(references)),
                 Err(why) => {
                     incomplete.get_or_insert(why);
+                    cells.push(None);
                 }
             }
         }
-        if let Some(why) = incomplete {
-            exchange.lost().give_up(
-                id,
-                Cause::Undecoded,
-                format!("DATUM_SYSTEM #{id} omitted: {why}"),
-            );
+        let Some(datum_references) = DatumReference::compartments(cells) else {
+            if let Some(why) = incomplete {
+                exchange.lost().give_up(
+                    id,
+                    Cause::Undecoded,
+                    format!("DATUM_SYSTEM #{id} omitted: {why}"),
+                );
+            }
             continue;
-        }
+        };
         annotations.push(
             ir,
             id,
@@ -1018,12 +1014,9 @@ fn state_deviations(annotation: &mut PmiAnnotation, stated: StatedTolerance) -> 
     if annotation.native_options.contains_key(&lower_name) {
         return false;
     }
-    let names = [lower_name, cadmpeg_ir::codec_name!("step:upper_deviation")];
-    for (name, value) in names.into_iter().zip(stated.values()) {
-        annotation
-            .native_options
-            .insert(name, NativeOption::measured(value));
-    }
+    annotation
+        .native_options
+        .extend(stated.options(&cadmpeg_ir::codec_id!("step")));
     true
 }
 
@@ -1048,36 +1041,21 @@ fn step_fit(
     grade: &str,
     source: &str,
 ) -> Option<LimitsAndFits> {
-    let form_variance = form_variance.trim();
-    let (letters, grade) = if grade.trim().is_empty() {
-        let split = form_variance
-            .find(|character: char| character.is_ascii_digit())
-            .unwrap_or(form_variance.len());
-        (&form_variance[..split], &form_variance[split..])
-    } else {
-        (form_variance, grade.trim())
-    };
-    if grade.is_empty() || !grade.chars().all(|c| c.is_ascii_digit()) {
+    let (form_variance, grade) = (form_variance.trim(), grade.trim());
+    if !grade.is_empty() && !form_variance.bytes().all(|byte| byte.is_ascii_alphabetic()) {
         return None;
     }
-    let zone = if letters.is_empty() || !letters.chars().all(|c| c.is_ascii_alphabetic()) {
-        return None;
-    } else if let Some(zone) = named {
-        zone
-    } else if letters.chars().all(|c| c.is_ascii_uppercase()) {
-        FitZone::Hole
-    } else if letters.chars().all(|c| c.is_ascii_lowercase()) {
-        FitZone::Shaft
-    } else {
-        return None;
+    let designation = format!("{form_variance}{grade}");
+    let fit = match named {
+        Some(zone) => LimitsAndFits {
+            zone,
+            ..LimitsAndFits::read(&designation.to_ascii_uppercase())?
+        },
+        None => LimitsAndFits::read(&designation)?,
     };
     Some(LimitsAndFits {
         source: pmi_words::fit_standard(source),
-        ..LimitsAndFits::new(
-            NonBlankString::new(letters.to_ascii_uppercase())?,
-            zone,
-            NonBlankString::new(grade)?,
-        )
+        ..fit
     })
 }
 
@@ -1105,12 +1083,9 @@ fn admit_dimension(
             ))),
         );
     } else if let Some((lower, upper)) = limits {
-        for (name, limit) in [
-            (cadmpeg_ir::codec_name!("step:lower_limit"), lower),
-            (cadmpeg_ir::codec_name!("step:upper_limit"), upper),
-        ] {
-            native_options.insert(name, NativeOption::measured(limit));
-        }
+        native_options.extend(
+            StatedTolerance::Limits { lower, upper }.options(&cadmpeg_ir::codec_id!("step")),
+        );
     }
     dimension.modifiers = notes
         .iter()
@@ -1460,13 +1435,13 @@ fn attach_segments(
 
 fn datum_references_for_compartment(
     value: &Value,
-    precedence: NonZeroU32,
+    precedence: u32,
     exchange: &Exchange,
     annotations: &Annotations,
     typed: &mut HashSet<u64>,
     measurements: &mut MeasureContext<'_>,
     ctx: &DecodeContext<'_>,
-) -> Result<Result<Vec<DatumReference>, String>, CodecError> {
+) -> Result<Result<Vec<(PmiId, Vec<DatumModifier>)>, String>, CodecError> {
     let Some(compartment_id) = value.reference() else {
         return Ok(Err(format!("compartment {precedence} is no reference")));
     };
@@ -1496,16 +1471,26 @@ fn datum_references_for_compartment(
             Some(Value::Typed(_, members)) => members.list().unwrap_or_default(),
             _ => &[],
         };
-        for element_id in members.iter().filter_map(ValueExt::reference) {
+        for element_id in members
+            .iter()
+            .flat_map(|member| super::reference::entities(member, ctx, "step_pmi_datum_id_walk"))
+        {
+            let element_id = element_id?;
             let Some(element) = exchange.records().get(element_id) else {
                 continue;
             };
             if element.partial("DATUM_REFERENCE_ELEMENT").is_none() {
                 continue;
             }
-            let Some(datum) = datum_base(element).and_then(ValueExt::reference) else {
+            let Some(datum) = datum_base(element) else {
                 continue;
             };
+            let Some(datum) =
+                super::reference::entities(datum, ctx, "step_pmi_datum_id_walk").next()
+            else {
+                continue;
+            };
+            let datum = datum?;
             if annotations.get(datum).is_none() {
                 continue;
             }
@@ -1525,10 +1510,7 @@ fn datum_references_for_compartment(
                 }
             }
             typed.extend([element_id, datum]);
-            output.push(DatumReference {
-                modifiers,
-                ..DatumReference::new(pmi_id(datum), precedence)
-            });
+            output.push((pmi_id(datum), modifiers));
         }
         return Ok(if output.is_empty() || output.len() != members.len() {
             Err(format!(
@@ -1547,10 +1529,7 @@ fn datum_references_for_compartment(
                 continue;
             }
             typed.insert(datum);
-            output.push(DatumReference {
-                modifiers: compartment_modifiers.clone(),
-                ..DatumReference::new(pmi_id(datum), precedence)
-            });
+            output.push((pmi_id(datum), compartment_modifiers.clone()));
         }
     }
     Ok(match (unread, output.len()) {

@@ -1386,19 +1386,16 @@ fn presentation_layer_round_trips_product_occurrence_and_pmi_items() {
     ir.model.occurrences.push(child_occurrence);
     let annotation = PmiId::mint("test:model:pmi#note").expect("identity grammar");
     ir.model.pmi.push(PmiAnnotation {
-        unstated: None,
-        id: annotation.clone(),
         name: Some("inspection note".into()),
-        visible: None,
-        targets: Vec::new(),
-        definition: PmiDefinition::Presentation(cadmpeg_ir::pmi::Presentation::new(
-            Some("inspect this assembly".into()),
-            Some(cadmpeg_ir::pmi::Placement::plane(Transform::identity())),
+        ..PmiAnnotation::new(
+            annotation.clone(),
             Vec::new(),
-        )),
-        native_ref: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+            PmiDefinition::Presentation(cadmpeg_ir::pmi::Presentation::new(
+                Some("inspect this assembly".into()),
+                Some(cadmpeg_ir::pmi::Placement::plane(Transform::identity())),
+                Vec::new(),
+            )),
+        )
     });
     ir.model.presentation_layers.push(PresentationLayer {
         items: std::collections::BTreeSet::from([

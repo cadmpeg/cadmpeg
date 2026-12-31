@@ -270,7 +270,10 @@ fn parse_points(
             ))
             .map_err(CodecError::malformed)?,
             transform_point(transform, position)?,
-            Some(association(&property.owner)?),
+            Some(SourceObjectAssociation {
+                geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Independent),
+                ..association(&property.owner)?
+            }),
         ));
     }
     reader.finish("point-cloud payload")?;

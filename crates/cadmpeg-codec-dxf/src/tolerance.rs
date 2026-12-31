@@ -632,19 +632,14 @@ pub(crate) fn lower_tolerance(
                 product: input.def_id.clone(),
             }
             .into()],
-            PmiDefinition::GeometricTolerance {
-                tolerance: row.kind.clone(),
+            PmiDefinition::geometric_tolerance(
+                row.kind.clone(),
                 magnitude,
-                defined_unit: None,
-                defined_area_unit: None,
-                defined_area_second_unit: None,
                 datum_system,
-                modifiers: row.modifiers.clone(),
-                displacement: None,
-                maximum_upper: None,
                 composite_of,
+                row.modifiers.clone(),
                 zones,
-            },
+            ),
         );
         gt_ann.name = Some("TOLERANCE".to_owned());
         if let Some(style) = input.dim_style {

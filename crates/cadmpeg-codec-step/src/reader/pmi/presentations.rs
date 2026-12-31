@@ -167,7 +167,7 @@ pub(super) fn read(
     ctx: &DecodeContext<'_>,
 ) -> Result<Outcome, CodecError> {
     let links = read_links(&source, annotations, aspects, losses, ctx)?;
-    let planes = read_planes(&source, losses);
+    let planes = read_planes(&source, losses, ctx)?;
     let exchange = source.exchange;
     let mut units = Vec::new();
     let mut in_callout = BTreeSet::new();
@@ -671,7 +671,8 @@ impl Reader<'_, '_> {
                 &format!("is named {name:?}, and a presentation on it has another name"),
             );
         }
-        if plane.is_none() && first.is_some() {
+        let planes_differ = plane.is_none() && first.is_some();
+        if planes_differ {
             self.losses.push(
                 StepLossCode::PresentationAnnotationPlacementAmbiguous.note(format!(
                     "presentation annotation #{} is in {} annotation planes that differ",
@@ -702,7 +703,7 @@ impl Reader<'_, '_> {
                 None
             }
         };
-        if ambiguous_carrier {
+        if ambiguous_carrier || planes_differ {
             return None;
         }
         if let (Some(plane), None) = (plane, carrier) {
@@ -1104,7 +1105,11 @@ fn read_links(
     Ok(links)
 }
 
-fn read_planes(source: &Source<'_>, losses: &mut Vec<LossNote>) -> BTreeMap<u64, Vec<Plane>> {
+fn read_planes(
+    source: &Source<'_>,
+    losses: &mut Vec<LossNote>,
+    ctx: &DecodeContext<'_>,
+) -> Result<BTreeMap<u64, Vec<Plane>>, CodecError> {
     let mut planes = BTreeMap::<u64, Vec<Plane>>::new();
     for (id, record) in source.exchange.entities("ANNOTATION_PLANE") {
         let simple = record.simple_name().is_some();
@@ -1137,9 +1142,9 @@ fn read_planes(source: &Source<'_>, losses: &mut Vec<LossNote>) -> BTreeMap<u64,
             "annotation plane name",
             losses,
         );
-        for element in elements.and_then(ValueExt::list).unwrap_or_default() {
-            if let Some(element) = element.reference() {
-                let rows = planes.entry(element).or_default();
+        if let Some(elements) = elements {
+            for element in super::super::reference::entities(elements, ctx, "step_plane_elements") {
+                let rows = planes.entry(element?).or_default();
                 rows.push(Plane {
                     id,
                     name: name.clone(),
@@ -1148,7 +1153,7 @@ fn read_planes(source: &Source<'_>, losses: &mut Vec<LossNote>) -> BTreeMap<u64,
             }
         }
     }
-    planes
+    Ok(planes)
 }
 
 /// ISO 10303-101 `draughting_callout` and its subtypes.

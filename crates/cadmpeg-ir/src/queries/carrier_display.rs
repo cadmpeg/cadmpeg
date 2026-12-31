@@ -52,6 +52,28 @@ impl<'a> CarrierRef<'a> {
         curves.chain(surfaces).chain(points)
     }
 
+    /// Each carrier of [`Self::all`] with its source association, for a reader
+    /// that states roles. A carrier that other geometry is built from is a
+    /// [`SourceGeometryRole::Support`]; one that its source also lists as an
+    /// item of its own is [`SourceGeometryRole::Independent`].
+    pub fn all_mut(
+        geometry: &'a mut Topology,
+    ) -> impl Iterator<Item = (Self, &'a mut Option<SourceObjectAssociation>)> {
+        let curves = geometry
+            .curves
+            .iter_mut()
+            .map(|curve| (Self::Curve(&curve.id), &mut curve.source_object));
+        let surfaces = geometry
+            .surfaces
+            .iter_mut()
+            .map(|surface| (Self::Surface(&surface.id), &mut surface.source_object));
+        let points = geometry
+            .points
+            .iter_mut()
+            .map(|point| (Self::Point(&point.id), &mut point.source_object));
+        curves.chain(surfaces).chain(points)
+    }
+
     fn id(self) -> &'a Identity {
         match self {
             Self::Curve(id) => id.as_ref(),
@@ -119,6 +141,34 @@ impl<'a> CarrierRef<'a> {
                 surface: id.clone(),
             },
             Self::Point(id) => PresentationItem::Point { point: id.clone() },
+        }
+    }
+}
+
+/// The bindings that state how carriers show, and the number of hidden
+/// carriers that no binding can state.
+#[derive(Debug, Default)]
+pub struct CarrierBindings {
+    /// One binding for each carrier with an appearance.
+    pub bindings: Vec<AppearanceBinding>,
+    /// The hidden carriers without an appearance, which a reader reports.
+    pub hidden_without_color: usize,
+}
+
+impl CarrierBindings {
+    /// State that `carrier` shows with `appearance` and the flag `visible`.
+    pub fn state(
+        &mut self,
+        namespace: &IdentityNamespace,
+        carrier: CarrierRef<'_>,
+        appearance: Option<AppearanceId>,
+        visible: Option<bool>,
+    ) {
+        if let Some(appearance) = appearance {
+            self.bindings
+                .push(carrier.binding(namespace, appearance, visible));
+        } else if visible == Some(false) {
+            self.hidden_without_color += 1;
         }
     }
 }

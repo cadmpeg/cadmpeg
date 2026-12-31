@@ -3375,13 +3375,28 @@ fn ignored_carrier_geometry(
             }
         }
     }
-    let mut pcurves_by_start = ir
-        .geometry
-        .pcurves
-        .iter()
-        .filter_map(|pcurve| Some((pcurve.parameter_range()?.get()[0], pcurve)))
-        .collect::<Vec<_>>();
-    pcurves_by_start.sort_by(|left, right| left.0.total_cmp(&right.0));
+    // The NURBS parameter curves of each degree, form and size, by start.
+    let mut pcurves_by_shape = BTreeMap::<_, Vec<(f64, &Pcurve)>>::new();
+    for pcurve in &ir.geometry.pcurves {
+        let (PcurveGeometry::Nurbs { nurbs }, Some(range)) =
+            (&pcurve.geometry, pcurve.parameter_range())
+        else {
+            continue;
+        };
+        let shape = (
+            nurbs.degree(),
+            nurbs.periodic(),
+            nurbs.knots().len(),
+            nurbs.control_points().len(),
+        );
+        pcurves_by_shape
+            .entry(shape)
+            .or_default()
+            .push((range.get()[0], pcurve));
+    }
+    for pcurves in pcurves_by_shape.values_mut() {
+        pcurves.sort_by(|left, right| left.0.total_cmp(&right.0));
+    }
     let mut ignored = IgnoredCarrierGeometry::default();
     for edge in &ir.geometry.edges {
         if topology_edge_ids.contains(edge.id.as_str()) {
@@ -3444,8 +3459,20 @@ fn ignored_carrier_geometry(
                     })
         });
         let mut is_pcurve_carrier = false;
-        if let Some(edge_range) = edge.param_range() {
+        // Only a NURBS curve can carry a parameter curve.
+        let nurbs = match &curve.geometry {
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => Some(nurbs),
+            _ => None,
+        };
+        if let Some((edge_range, nurbs)) = edge.param_range().zip(nurbs) {
             let edge_range = edge_range.get();
+            let shape = (
+                nurbs.degree(),
+                nurbs.periodic(),
+                nurbs.knots().len(),
+                nurbs.control_points().len(),
+            );
+            let pcurves_by_start = pcurves_by_shape.get(&shape).map_or(&[][..], Vec::as_slice);
             let window = edge_range[0].abs().max(1.0) * EPS_WRITE_DEGENERATE * 2.0;
             let first =
                 pcurves_by_start.partition_point(|(start, _)| *start < edge_range[0] - window);
@@ -4774,12 +4801,7 @@ fn procedural_pcurve_source_map(
     else {
         return Ok(None);
     };
-    let Some(procedural) = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .find(|procedural| procedural.id == *construction)
-    else {
+    let Some(procedural) = index.records.procedural_surfaces(construction.as_str()) else {
         return Ok(None);
     };
     let (directrix, stated) = match procedural.definition() {
@@ -4803,11 +4825,10 @@ fn procedural_pcurve_source_map(
         ))
     })?;
     let geometry = flatten_curve(solved_curve(source_curve)?)?;
-    let lookup = CurveLookup::new(ir);
     let carrier_interval = construction_carrier_interval(
         ctx,
         ir,
-        &lookup,
+        index.curve_lookup(),
         (directrix, &geometry),
         procedural,
         stated.unwrap_or([0.0, 1.0]),
@@ -5938,12 +5959,9 @@ fn surface_entities_for_ir(
     let geometry = &surface.geometry;
     if let Some(solved) = geometry.solved() {
         if let SolvedSurfaceGeometry::Nurbs(nurbs) = solved {
-            let construction = geometry.procedural_construction().and_then(|id| {
-                ir.geometry
-                    .procedural_surfaces
-                    .iter()
-                    .find(|row| row.id == *id)
-            });
+            let construction = geometry
+                .procedural_construction()
+                .and_then(|id| lookup.records.procedural_surfaces(id.as_str()));
             let ranges = construction.and_then(|row| match row.definition() {
                 ProceduralSurfaceDefinition::Exact(payload) => payload.parameter_ranges(),
                 _ => None,
@@ -5954,11 +5972,9 @@ fn surface_entities_for_ir(
     }
     match geometry {
         SurfaceGeometry::Procedural { construction, .. } => {
-            let procedural = ir
-                .geometry
-                .procedural_surfaces
-                .iter()
-                .find(|candidate| candidate.id == *construction)
+            let procedural = lookup
+                .records
+                .procedural_surfaces(construction.as_str())
                 .ok_or_else(|| {
                     CodecError::malformed(format_args!(
                         "IGES procedural surface construction {construction} is missing"
@@ -6098,11 +6114,9 @@ fn extrusion_surface_entities(
     base_index: usize,
     version: crate::IgesVersion,
 ) -> Result<Vec<Entity>, CodecError> {
-    let procedural = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .find(|candidate| candidate.id == *construction)
+    let procedural = lookup
+        .records
+        .procedural_surfaces(construction.as_str())
         .ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "IGES procedural surface construction {construction} is missing"
@@ -6255,11 +6269,9 @@ fn revolution_surface_entities(
     base_index: usize,
     version: crate::IgesVersion,
 ) -> Result<Vec<Entity>, CodecError> {
-    let procedural = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .find(|candidate| candidate.id == *construction)
+    let procedural = lookup
+        .records
+        .procedural_surfaces(construction.as_str())
         .ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "IGES procedural surface construction {construction} is missing"
@@ -8752,7 +8764,8 @@ fn generated_entity_coordinate_bound(entity: &Entity) -> Option<f64> {
     if matches!(entity.type_code, 314 | 406) {
         return Some(0.0);
     }
-    if entity.transform.is_some() {
+    // A transformed point, line or vertex list still states its coordinates.
+    if entity.transform.is_some() && !matches!(entity.type_code, 110 | 116 | 502) {
         return None;
     }
     let values = entity

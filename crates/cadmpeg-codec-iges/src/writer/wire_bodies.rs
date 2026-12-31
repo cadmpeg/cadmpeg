@@ -346,7 +346,7 @@ fn collect_constituents<'ir>(
     curve: &Curve,
     free: &mut FreeRecords<'ir>,
 ) -> Result<(), CodecError> {
-    let lookup = super::CurveLookup::new(index.ir);
+    let lookup = index.curve_lookup();
     let mut found = BTreeSet::new();
     let mut constituents = Vec::new();
     let mut ranges = BTreeMap::new();

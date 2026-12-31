@@ -213,6 +213,7 @@ fn transfer_tolerances(
         &dimensions::DimensionSource {
             length_scale_mm: scale.map(cadmpeg_ir::scalar::PositiveReal::get),
             length_unit_conflict: unit_conflict.map(UnitHeapConflict::disagreement),
+            binary_unit_conflict: scan.framing.binary_unit_conflict,
             release_major: crate::container::banner_release_major(&scan.framing.data),
         },
         ir,
@@ -461,23 +462,15 @@ fn transfer_tolerances(
                             role,
                             Exactness::Derived,
                         )?;
-                        ir.model.pmi.push(PmiAnnotation {
-                            unstated: None,
+                        ir.model.pmi.push(PmiAnnotation::new(
                             id,
-                            name: None,
-                            visible: None,
-                            targets: target_faces.iter().cloned().map(Into::into).collect(),
-                            definition: PmiDefinition::Presentation(
-                                cadmpeg_ir::pmi::Presentation::new(
-                                    Some(text.to_owned()),
-                                    None,
-                                    semantics.clone(),
-                                ),
-                            ),
-                            native_ref: None,
-                            native_options: NativeOptions::new(),
-                            source_settings: NativeOptions::new(),
-                        });
+                            target_faces.iter().cloned().map(Into::into).collect(),
+                            PmiDefinition::Presentation(cadmpeg_ir::pmi::Presentation::new(
+                                Some(text.to_owned()),
+                                None,
+                                semantics.clone(),
+                            )),
+                        ));
                     }
                     _ => unformed.push(pmi_record(format_args!("{first_key}:{suffix}"))),
                 }
@@ -537,8 +530,10 @@ fn transfer_tolerances(
             )));
         } else if scale.is_none() {
             losses.push(
-                CreoLossCode::PmiLengthUnitAssumed
-                    .note("Geometric-tolerance values use the default millimetre unit."),
+                CreoLossCode::PmiLengthUnitAssumed.note(dimensions::default_unit_note(
+                    "Geometric-tolerance values",
+                    scan.framing.binary_unit_conflict,
+                )),
             );
         }
     }
@@ -769,10 +764,10 @@ fn datum_system(
     labels: &[Option<DatumLabel<'_>>; 3],
     key: &str,
 ) -> Result<SegmentDatums, CodecError> {
-    let mut references = Vec::new();
+    let mut cells = [const { Some(Vec::new()) }; 3];
     let mut offset = None;
     let mut unstated = None;
-    for (index, field) in labels.iter().enumerate() {
+    for (index, (field, cell)) in labels.iter().zip(&mut cells).enumerate() {
         let Some(field) = field else { continue };
         if field.text.is_empty() {
             continue;
@@ -781,15 +776,15 @@ fn datum_system(
             .ok()
             .map(|text| text.split('-'))
             .filter(|parts| parts.clone().all(|part| datum_part(part).is_some()));
-        let compartment = index
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("Creo datum compartment overflow"))?;
-        let precedence = u32::try_from(compartment).ok().and_then(NonZeroU32::new);
-        let (Some(parts), Some(precedence)) = (parts, precedence) else {
+        let Some(parts) = parts else {
+            let compartment = index
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("Creo datum compartment overflow"))?;
             state
                 .unresolved
                 .push(format!("{} (datum {compartment})", pmi_record(key)));
             unstated = Some(Unstated::Members);
+            *cell = None;
             continue;
         };
         offset.get_or_insert(field.offset);
@@ -811,29 +806,22 @@ fn datum_system(
                     "datum label",
                     Exactness::Inferred,
                 )?;
-                ir.model.pmi.push(PmiAnnotation {
-                    unstated: None,
-                    id: id.clone(),
-                    name: None,
-                    visible: None,
-                    targets: Vec::new(),
-                    definition: PmiDefinition::Datum {
+                ir.model.pmi.push(PmiAnnotation::new(
+                    id.clone(),
+                    Vec::new(),
+                    PmiDefinition::Datum {
                         identification: cadmpeg_core::text::NonBlankString::new(label.to_owned()),
                     },
-                    native_ref: None,
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                });
+                ));
                 state.ids.insert(label.to_owned(), id.clone());
                 id
             };
-            references.push(DatumReference {
-                modifiers: modifier.into_iter().collect(),
-                ..DatumReference::new(datum, precedence)
-            });
+            if let Some(cell) = cell {
+                cell.push((datum, modifier.into_iter().collect()));
+            }
         }
     }
-    let (Some(offset), None) = (offset, unstated) else {
+    let (Some(offset), Some(references)) = (offset, DatumReference::compartments(cells)) else {
         return Ok((None, unstated));
     };
     let id = PmiId::try_from(format!("creo:annotation:pmi#system:{key}"))
@@ -847,17 +835,11 @@ fn datum_system(
         "datum-reference labels",
         Exactness::Inferred,
     )?;
-    ir.model.pmi.push(PmiAnnotation {
-        unstated: None,
-        id: id.clone(),
-        name: None,
-        visible: None,
-        targets: Vec::new(),
-        definition: PmiDefinition::DatumSystem { references },
-        native_ref: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    });
+    ir.model.pmi.push(PmiAnnotation::new(
+        id.clone(),
+        Vec::new(),
+        PmiDefinition::DatumSystem { references },
+    ));
     Ok((Some(id), None))
 }
 
@@ -921,26 +903,24 @@ fn push_tolerance(
     }
     ir.model.pmi.push(PmiAnnotation {
         unstated,
-        id: id.clone(),
-        name: None,
-        visible: None,
-        targets: targets.into_iter().map(Into::into).collect(),
-        definition: PmiDefinition::GeometricTolerance {
-            tolerance: kind,
-            magnitude: Some(magnitude),
-            defined_unit: frame.unit,
-            defined_area_unit: frame.area,
-            defined_area_second_unit: frame.second_unit,
-            datum_system,
-            modifiers: frame.modifiers,
-            displacement: frame.displacement,
-            maximum_upper: frame.maximum,
-            composite_of,
-            zones: frame.zone.into_iter().map(ToleranceZone::new).collect(),
-        },
-        native_ref: None,
         native_options: frame.native_options,
-        source_settings: NativeOptions::new(),
+        ..PmiAnnotation::new(
+            id.clone(),
+            targets.into_iter().map(Into::into).collect(),
+            PmiDefinition::GeometricTolerance {
+                tolerance: kind,
+                magnitude: Some(magnitude),
+                defined_unit: frame.unit,
+                defined_area_unit: frame.area,
+                defined_area_second_unit: frame.second_unit,
+                datum_system,
+                modifiers: frame.modifiers,
+                displacement: frame.displacement,
+                maximum_upper: frame.maximum,
+                composite_of,
+                zones: frame.zone.into_iter().map(ToleranceZone::new).collect(),
+            },
+        )
     });
     Ok(id)
 }

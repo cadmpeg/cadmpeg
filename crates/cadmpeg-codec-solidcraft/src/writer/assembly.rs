@@ -20,6 +20,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::queries::placed::top_definitions;
 use cadmpeg_ir::queries::presence::Presence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -163,11 +164,8 @@ fn hidden_occurrence_paths(
 
 impl AssemblyPlan {
     pub(super) fn build(ir: &CadIr) -> Result<Self, CodecError> {
-        let root = ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|product| product.is_root())
+        let root = top_definitions(&ir.model)
+            .first()
             .map(|product| &product.id)
             .or_else(|| ir.design.scopes.first().map(|scope| &scope.definition))
             .or_else(|| {

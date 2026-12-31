@@ -134,22 +134,20 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
     assert_valid(result.ir());
     let semantic = dimension.id.clone();
     result.ir_mut().model.pmi.push(cadmpeg_ir::PmiAnnotation {
-        unstated: None,
-        id: cadmpeg_ir::ids::PmiId::mint("test:model:pmi#test:pmi:presentation")
-            .expect("identity grammar"),
         name: Some("width note".into()),
         visible: Some(false),
-        targets: Vec::new(),
-        definition: PmiDefinition::Presentation(cadmpeg_ir::pmi::Presentation::new(
-            Some("12 mm".into()),
-            Some(cadmpeg_ir::pmi::Placement::plane(
-                cadmpeg_ir::transform::Transform::identity(),
+        ..cadmpeg_ir::PmiAnnotation::new(
+            cadmpeg_ir::ids::PmiId::mint("test:model:pmi#test:pmi:presentation")
+                .expect("identity grammar"),
+            Vec::new(),
+            PmiDefinition::Presentation(cadmpeg_ir::pmi::Presentation::new(
+                Some("12 mm".into()),
+                Some(cadmpeg_ir::pmi::Placement::plane(
+                    cadmpeg_ir::transform::Transform::identity(),
+                )),
+                vec![semantic],
             )),
-            vec![semantic],
-        )),
-        native_ref: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        )
     });
     let (output, report) = written_step(result.ir(), StepSchema::Ap242Edition3);
     let reduced = report

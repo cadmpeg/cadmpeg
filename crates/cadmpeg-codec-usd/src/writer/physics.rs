@@ -36,7 +36,7 @@ use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use super::text::{api_schemas, float, floats, quoted, Names};
+use super::text::{api_schemas, finite_floats_or_left_out, float, floats, quoted, Names};
 use super::Writer;
 use crate::schema::physics::STILL;
 use cadmpeg_ir::math::normalize_zero;
@@ -82,13 +82,13 @@ impl Velocity {
         if let Some(linear) = self.linear {
             lines.push(format!(
                 "vector3f physics:velocity = {}",
-                floats(&super::turned(turn, linear).map(normalize_zero))
+                finite_floats_or_left_out(&super::turned(turn, linear).map(normalize_zero))
             ));
         }
         if let Some(angular) = self.angular {
             lines.push(format!(
                 "vector3f physics:angularVelocity = {}",
-                floats(&super::turned(turn, angular).map(normalize_zero))
+                finite_floats_or_left_out(&super::turned(turn, angular).map(normalize_zero))
             ));
         }
         lines

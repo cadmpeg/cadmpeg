@@ -132,8 +132,9 @@ pub struct PrincipalInertia {
     /// Moments about the three principal axes, in kilogram square
     /// millimetres.
     pub moments: [NonNegativeReal; 3],
-    /// Rotation from the target's axes to the principal axes. Its
-    /// translation is zero. Absent when the principal axes are the target's
+    /// Rotation that maps each principal local axis onto its principal
+    /// direction in the target's axes, so its columns are those directions.
+    /// Its translation is zero. Absent when the principal axes are the target's
     /// axes.
     #[serde(
         default,

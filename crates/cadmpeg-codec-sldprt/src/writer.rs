@@ -3207,21 +3207,19 @@ mod nurbs_write_tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
         let mut ir = CadIr::empty();
         ir.model.pmi.push(cadmpeg_ir::PmiAnnotation {
-            unstated: None,
-            id: mint::<cadmpeg_ir::ids::PmiId>("sldprt:model:pmi#A1"),
             name: Some("datum A".into()),
-            visible: None,
-            targets: vec![cadmpeg_ir::PmiTarget::unresolved(
-                cadmpeg_ir::codec_id!("sldprt"),
-                cadmpeg_core::text::NonBlankString::new("F1").expect("nonempty source identity"),
+            ..cadmpeg_ir::PmiAnnotation::new(
+                mint::<cadmpeg_ir::ids::PmiId>("sldprt:model:pmi#A1"),
+                vec![cadmpeg_ir::PmiTarget::unresolved(
+                    cadmpeg_ir::codec_id!("sldprt"),
+                    cadmpeg_core::text::NonBlankString::new("F1")
+                        .expect("nonempty source identity"),
+                )
+                .into()],
+                cadmpeg_ir::PmiDefinition::Datum {
+                    identification: cadmpeg_core::text::NonBlankString::new("A"),
+                },
             )
-            .into()],
-            definition: cadmpeg_ir::PmiDefinition::Datum {
-                identification: cadmpeg_core::text::NonBlankString::new("A"),
-            },
-            native_ref: None,
-            native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-            source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
         });
         let hash = LocalDigest::Pmi.of(&ctx, &ir).expect("PMI baseline hash");
         let compact =

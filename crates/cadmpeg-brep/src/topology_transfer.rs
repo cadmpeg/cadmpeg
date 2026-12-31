@@ -14,6 +14,7 @@ use locations::{Located, Locations};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::{canonical_conic_range, snap_to_domain};
 use cadmpeg_ir::geometry::analytic::ParabolaCurve;
@@ -48,7 +49,7 @@ use cadmpeg_ir::topology::{
     ShellMember, Unstated, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::SourceObjectAssociation;
+use cadmpeg_ir::{SourceGeometryRole, SourceObjectAssociation};
 
 use crate::{
     surface_parameter_affine, BrepLoss, BrepPayloadRef, SurfaceParameterAffine, Tables,
@@ -199,6 +200,7 @@ fn transfer_shape(
         profile,
         losses,
     );
+    state_free_carriers(&mut ir.geometry, &starts);
     let coedges = &mut ir.geometry.coedges[starts.coedges..];
     radial_rings::link(coedges);
     let referenced_pcurves = referenced_pcurve_ids(coedges);
@@ -234,6 +236,10 @@ struct RepeatableStarts {
     loops: usize,
     pcurves: usize,
     coedges: usize,
+    edges: usize,
+    vertices: usize,
+    curves: usize,
+    points: usize,
 }
 
 impl RepeatableStarts {
@@ -245,6 +251,10 @@ impl RepeatableStarts {
             loops: ir.geometry.loops.len(),
             pcurves: ir.geometry.pcurves.len(),
             coedges: ir.geometry.coedges.len(),
+            edges: ir.geometry.edges.len(),
+            vertices: ir.geometry.vertices.len(),
+            curves: ir.geometry.curves.len(),
+            points: ir.geometry.points.len(),
         }
     }
 
@@ -2736,6 +2746,57 @@ fn retain_wire_owners(
             }));
             false
         });
+    }
+}
+
+/// State that the curve of each wire edge and the point of each free vertex
+/// added since `starts` stand alone: the shape lists them outside every face.
+fn state_free_carriers(geometry: &mut Topology, starts: &RepeatableStarts) {
+    let mut edges = HashSet::default();
+    let mut vertices = HashSet::default();
+    for member in geometry
+        .shells
+        .iter()
+        .skip(starts.shells)
+        .flat_map(|shell| &shell.members)
+    {
+        match member {
+            ShellMember::WireEdge { id } => edges.insert(id.as_str()),
+            ShellMember::FreeVertex { id } => vertices.insert(id.as_str()),
+            ShellMember::Subd { .. } => false,
+        };
+    }
+    if edges.is_empty() && vertices.is_empty() {
+        return;
+    }
+    let curves: HashSet<_> = geometry
+        .edges
+        .iter()
+        .skip(starts.edges)
+        .filter(|edge| edges.contains(edge.id.as_str()))
+        .filter_map(|edge| edge.curve().map(CurveId::as_str))
+        .collect();
+    let points: HashSet<_> = geometry
+        .vertices
+        .iter()
+        .skip(starts.vertices)
+        .filter(|vertex| vertices.contains(vertex.id.as_str()))
+        .map(|vertex| vertex.point.as_str())
+        .collect();
+    let free_curves = geometry
+        .curves
+        .iter_mut()
+        .skip(starts.curves)
+        .filter(|curve| curves.contains(curve.id.as_str()))
+        .filter_map(|curve| curve.source_object.as_mut());
+    let free_points = geometry
+        .points
+        .iter_mut()
+        .skip(starts.points)
+        .filter(|point| points.contains(point.id.as_str()))
+        .filter_map(|point| point.source_object.as_mut());
+    for source in free_curves.chain(free_points) {
+        source.geometry_role = Some(SourceGeometryRole::Independent);
     }
 }
 

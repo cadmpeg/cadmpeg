@@ -3,8 +3,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::num::NonZeroU32;
-
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
@@ -878,21 +876,14 @@ fn emit_frame(
     stats: &mut Transfer,
 ) -> Result<Option<PmiId>, CodecError> {
     let (tolerance, modifiers) = tolerance;
-    let first =
-        frame.datums[0].ok_or_else(|| CodecError::malformed("admitted datum disappeared"))?;
-    let first_id = identifier(first.entity.byte_offset, "datum", 0)?;
-    let mut references = ctx.alloc_filled(
-        count,
-        DatumReference::new(first_id, NonZeroU32::MIN),
-        OPERATION,
-    )?;
-    let mut precedence = 1_u32;
-    for (at, reference) in references.iter_mut().enumerate() {
+    let mut cells = ctx.alloc_filled(count, Vec::new(), OPERATION)?;
+    let mut cell = 0_usize;
+    for at in 0..count {
         if at
             .checked_sub(1)
             .is_some_and(|prev| frame.transitions[prev] == 1)
         {
-            precedence = precedence
+            cell = cell
                 .checked_add(1)
                 .ok_or_else(|| CodecError::malformed("datum precedence exceeds its lane"))?;
         }
@@ -929,15 +920,14 @@ fn emit_frame(
                 "PMI unresolved target binding count overflow",
             )?;
         }
-        *reference = DatumReference {
-            modifiers: modifiers.get(at).cloned().unwrap_or_default(),
-            ..DatumReference::new(
-                id,
-                NonZeroU32::new(precedence)
-                    .ok_or_else(|| CodecError::malformed("zero datum precedence"))?,
-            )
-        };
+        cells
+            .get_mut(cell)
+            .ok_or_else(|| CodecError::malformed("datum precedence exceeds its lane"))?
+            .push((id, modifiers.get(at).cloned().unwrap_or_default()));
     }
+    cells.truncate(cell.saturating_add(1));
+    let references = DatumReference::compartments(cells.into_iter().map(Some))
+        .ok_or_else(|| CodecError::malformed("datum precedence exceeds its lane"))?;
     // The reference frame states no modifiers. Tolerances that share it can
     // modify its datums differently.
     let source = if modifiers.iter().all(Vec::is_empty) {

@@ -145,6 +145,7 @@ struct Counters {
     privacy_path_texts: usize,
     animation_texts: usize,
     config_name_texts: usize,
+    unread_mass_values: usize,
 }
 
 struct Projector<'a, 'r> {
@@ -1449,10 +1450,12 @@ impl Projector<'_, '_> {
                         vec3_fields(&fields, "ly"),
                         vec3_fields(&fields, "lz"),
                     ) {
+                        // Each stated vector is the image of one local
+                        // axis, so it is a column.
                         (Some(lx), Some(ly), Some(lz)) => Transform::affine([
-                            [lx[0], lx[1], lx[2], 0.0],
-                            [ly[0], ly[1], ly[2], 0.0],
-                            [lz[0], lz[1], lz[2], 0.0],
+                            [lx[0], ly[0], lz[0], 0.0],
+                            [lx[1], ly[1], lz[1], 0.0],
+                            [lx[2], ly[2], lz[2], 0.0],
                         ])
                         .filter(Transform::is_proper_rigid),
                         _ => None,
@@ -1467,6 +1470,23 @@ impl Projector<'_, '_> {
             }
             _ => None,
         };
+
+        let volume = get_f64("volume").and_then(|v| FiniteReal::new(v * CUBIC_MM_PER_CUBIC_M));
+        let area = get_f64("area").and_then(|a| FiniteReal::new(a * SQUARE_MM_PER_SQUARE_M));
+        let stated = |keys: &[&str]| keys.iter().any(|key| fields.contains_key(*key));
+        let unread = [
+            mass.is_none() && stated(&["mass"]),
+            center_of_mass.is_none()
+                && stated(&["grav_center_x", "grav_center_y", "grav_center_z"]),
+            inertia.is_none() && stated(&["px", "py", "pz"]),
+            volume.is_none() && stated(&["volume"]),
+            area.is_none() && stated(&["area"]),
+        ];
+        bump_by(
+            &mut self.counters.unread_mass_values,
+            unread.into_iter().filter(|&unread| unread).count(),
+            "unread mass property count overflow",
+        )?;
 
         let material = match fields
             .get("material")
@@ -1515,9 +1535,7 @@ impl Projector<'_, '_> {
         let target = DeclaredTarget::Definition {
             definition: root_def.clone(),
         };
-        if let Some(volume) =
-            get_f64("volume").and_then(|v| FiniteReal::new(v * CUBIC_MM_PER_CUBIC_M))
-        {
+        if let Some(volume) = volume {
             ir.model.declared_measures.push(
                 DeclaredMeasure::new(
                     DeclaredMeasureId::compose(
@@ -1530,9 +1548,7 @@ impl Projector<'_, '_> {
                 .with_basis(MeasureBasis::Cache),
             );
         }
-        if let Some(area) =
-            get_f64("area").and_then(|a| FiniteReal::new(a * SQUARE_MM_PER_SQUARE_M))
-        {
+        if let Some(area) = area {
             ir.model.declared_measures.push(
                 DeclaredMeasure::new(
                     DeclaredMeasureId::compose(
@@ -1656,6 +1672,12 @@ impl Projector<'_, '_> {
             losses.push(EdrawingsLossCode::AnnotationColourUnresolved.note(format!(
                 "{} indexed annotation text colour records referenced a missing or out-of-range colour map and were dropped",
                 c.palette_drops
+            )));
+        }
+        if c.unread_mass_values > 0 {
+            losses.push(EdrawingsLossCode::PropertyNotTransferred.note(format!(
+                "{} stated mass properties were not numbers in the range of the document and were not transferred",
+                c.unread_mass_values
             )));
         }
         if c.unattached_node_properties > 0 {

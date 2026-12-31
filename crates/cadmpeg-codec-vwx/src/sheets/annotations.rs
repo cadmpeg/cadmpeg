@@ -369,15 +369,8 @@ pub(super) fn collect_dimension_texts(
 
 fn annotation_shell(id: PmiId, name: Option<String>, definition: PmiDefinition) -> PmiAnnotation {
     PmiAnnotation {
-        id,
         name,
-        visible: None,
-        targets: Vec::new(),
-        unstated: None,
-        definition,
-        native_ref: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..PmiAnnotation::new(id, Vec::new(), definition)
     }
 }
 

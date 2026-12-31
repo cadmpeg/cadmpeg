@@ -634,6 +634,28 @@ pub struct DatumReference {
     pub modifiers: Vec<DatumModifier>,
 }
 
+impl DatumReference {
+    /// The references of a tolerance frame, one cell for each compartment in
+    /// order, each with the datums it names. The place of a cell, counted from
+    /// one, is the precedence of its datums. `None` where one cell does not
+    /// read: a frame with a gap states another part position.
+    #[must_use]
+    pub fn compartments<C: IntoIterator<Item = (PmiId, Vec<DatumModifier>)>>(
+        cells: impl IntoIterator<Item = Option<C>>,
+    ) -> Option<Vec<Self>> {
+        let mut references = Vec::new();
+        for (cell, place) in cells.into_iter().zip(1_u32..) {
+            let precedence = NonZeroU32::new(place)?;
+            references.extend(cell?.into_iter().map(|(datum, modifiers)| Self {
+                datum,
+                precedence,
+                modifiers,
+            }));
+        }
+        Some(references)
+    }
+}
+
 /// A semantic dimension: its kind, its nominal, its tolerance, the key a
 /// general tolerance by decimal places looks it up by, and its modifiers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1249,6 +1271,34 @@ pub enum PmiDefinition {
     },
     /// Graphical annotation retained independently of semantic PMI.
     Presentation(Presentation),
+}
+
+impl PmiDefinition {
+    /// A geometric tolerance that states no unit area, displacement or
+    /// largest value.
+    #[must_use]
+    pub const fn geometric_tolerance(
+        tolerance: GeometricToleranceKind,
+        magnitude: Option<PmiMagnitude>,
+        datum_system: Option<PmiId>,
+        composite_of: Option<PmiId>,
+        modifiers: Vec<ToleranceModifier>,
+        zones: Vec<ToleranceZone>,
+    ) -> Self {
+        Self::GeometricTolerance {
+            tolerance,
+            magnitude,
+            defined_unit: None,
+            defined_area_unit: None,
+            defined_area_second_unit: None,
+            datum_system,
+            modifiers,
+            displacement: None,
+            maximum_upper: None,
+            composite_of,
+            zones,
+        }
+    }
 }
 
 /// One document-level PMI annotation.

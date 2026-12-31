@@ -12,7 +12,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceBinding;
 use cadmpeg_ir::ids::{AppearanceId, CurveId, IdentityKey, LayerId};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
-use cadmpeg_ir::queries::carrier_display::{CarrierRef, UsedCarriers, WireCarriers};
+use cadmpeg_ir::queries::carrier_display::{
+    CarrierBindings, CarrierRef, UsedCarriers, WireCarriers,
+};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Color;
@@ -89,7 +91,7 @@ pub(super) fn state(
         }
     }
 
-    let mut hidden_without_color = 0_usize;
+    let mut display = CarrierBindings::default();
     for (carrier, sequence, shown) in carriers {
         let Some(entry) = sources.entries.get(sequence) else {
             continue;
@@ -110,26 +112,27 @@ pub(super) fn state(
         if !shown || entry.status.is_physically_dependent() {
             continue;
         }
-        let visible = entry.status.is_visible();
-        let Some((appearance, color)) = entry.color.map(resolve).transpose()?.flatten() else {
-            if !visible {
-                if let Some(next) = hidden_without_color.checked_add(1) {
-                    hidden_without_color = next;
-                }
+        let color = entry.color.map(resolve).transpose()?.flatten();
+        let appearance = match color {
+            Some((appearance, color)) => {
+                colors.state(&mut ir.model, &appearance, None, color, ctx)?;
+                ctx.charge_entities(1, "iges_geometry_presentation")?;
+                Some(appearance)
             }
-            continue;
+            None => None,
         };
-        colors.state(&mut ir.model, &appearance, None, color, ctx)?;
-        ctx.charge_entities(1, "iges_geometry_presentation")?;
-        ir.model.appearance_bindings.push(carrier.binding(
+        display.state(
             &cadmpeg_ir::identity_namespace!("iges", "model", "appearance-binding"),
+            carrier,
             appearance,
-            (!visible).then_some(false),
-        ));
+            (!entry.status.is_visible()).then_some(false),
+        );
     }
-    if hidden_without_color > 0 {
+    ir.model.appearance_bindings.extend(display.bindings);
+    if display.hidden_without_color > 0 {
         losses.push(IgesLossCode::FreeGeometryBlankStatusNotStated.note(format!(
-            "{hidden_without_color} blanked curve, surface, or point carrier(s) state no Directory color, so no appearance binding states their blank status"
+            "{} blanked curve, surface, or point carrier(s) state no Directory color, so no appearance binding states their blank status",
+            display.hidden_without_color
         )));
     }
 

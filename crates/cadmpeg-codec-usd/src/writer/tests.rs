@@ -1536,7 +1536,11 @@ fn unplaced_occurrence_charges_loss_naming_its_id() {
     let occ_id = OccurrenceId::mint("cadir:model:occurrence#unplaced").expect("id");
     let mut root = ProductDefinition::new(root_id, Storage::Embedded);
     root.occurrences = vec![occ_id.clone()];
-    ir.model.product_definitions = vec![part, root];
+    let top = ProductDefinition::new(
+        ProductDefinitionId::mint("cadir:model:product#document").expect("id"),
+        Storage::File { source: None },
+    );
+    ir.model.product_definitions = vec![part, root, top];
     ir.model.occurrences = vec![Occurrence::new(occ_id.clone(), part_id, None)];
     ir.finalize();
 

@@ -59,6 +59,7 @@ use crate::class_wrapper::{userdata_records, UserdataSource};
 use crate::container::Scan;
 use crate::history::v11::{NativeObject, PendingNative};
 use crate::loss::{PartError, RhinoLossCode};
+use crate::mesh::MeshExpand;
 use crate::objects::{ObjectDescriptor, ObjectRecord};
 use crate::records::OpaqueRecord;
 use crate::retention::{self, SourceRetention};
@@ -800,54 +801,27 @@ impl<'a> DecodeContext<'a> {
                 continue;
             }
             if object.class_uuid == crate::cage::CLASS {
-                if let Some((scale, key)) =
-                    self.prepare_scaled_native(source_order, object, "NURBS cage")
-                {
-                    let decoded = crate::cage::decode(
-                        self.expand,
-                        object.class_data_range.clone(),
-                        scale,
-                        self.archive(),
-                    );
-                    if let Some(cage) = self.decoded_payload(source_order, "NURBS cage", decoded)? {
-                        let native = self
-                            .native_object(source_order, &object.identity, key)
-                            .cage(&cage);
-                        self.push_native(source_order, "NURBS cage", native, None)?;
-                    }
-                }
+                self.decode_scaled_native(
+                    source_order,
+                    object,
+                    "NURBS cage",
+                    crate::cage::decode,
+                    |native, cage| native.cage(cage),
+                    None,
+                )?;
                 continue;
             }
             if object.class_uuid == crate::morph::CLASS {
-                if let Some((scale, key)) =
-                    self.prepare_scaled_native(source_order, object, "morph control")
-                {
-                    let decoded = crate::morph::decode(
-                        self.expand,
-                        object.class_data_range.clone(),
-                        scale,
-                        self.archive(),
-                    );
-                    if let Some(morph) =
-                        self.decoded_payload(source_order, "morph control", decoded)?
-                    {
-                        let native = self
-                            .native_object(source_order, &object.identity, key)
-                            .morph(&morph);
-                        if self.push_native(
-                            source_order,
-                            "morph control",
-                            native,
-                            Some(RhinoLossCode::MorphDeformationNotApplied),
-                        )? {
-                            for captive in &morph.captive_ids {
-                                self.charge_unresolved_object(
-                                    source_order,
-                                    "morph captive",
-                                    *captive,
-                                );
-                            }
-                        }
+                if let Some(morph) = self.decode_scaled_native(
+                    source_order,
+                    object,
+                    "morph control",
+                    crate::morph::decode,
+                    |native, morph| native.morph(morph),
+                    Some(RhinoLossCode::MorphDeformationNotApplied),
+                )? {
+                    for captive in &morph.captive_ids {
+                        self.charge_unresolved_object(source_order, "morph captive", *captive);
                     }
                 }
                 continue;
@@ -1217,6 +1191,43 @@ impl<'a> DecodeContext<'a> {
         };
         let key = self.checked_object_key(&object.identity, source_order)?;
         Some((scale, key))
+    }
+
+    /// Read the native payload of `object` with `decode` and retain the
+    /// record that `native` builds from it. Returns the retained payload.
+    fn decode_scaled_native<T>(
+        &mut self,
+        source_order: usize,
+        object: &ObjectDescriptor,
+        label: &str,
+        decode: impl FnOnce(
+            MeshExpand<'_>,
+            std::ops::Range<usize>,
+            MillimeterScale,
+            ArchiveVersion,
+        ) -> Result<T, crate::geometry_error::GeometryError>,
+        native: impl FnOnce(NativeObject<'_, '_>, &T) -> Result<PendingNative, cadmpeg_core::CodecError>,
+        retention_loss: Option<RhinoLossCode>,
+    ) -> Result<Option<T>, cadmpeg_core::CodecError> {
+        let Some((scale, key)) = self.prepare_scaled_native(source_order, object, label) else {
+            return Ok(None);
+        };
+        let decoded = decode(
+            self.expand,
+            object.class_data_range.clone(),
+            scale,
+            self.archive(),
+        );
+        let Some(payload) = self.decoded_payload(source_order, label, decoded)? else {
+            return Ok(None);
+        };
+        let native = native(
+            self.native_object(source_order, &object.identity, key),
+            &payload,
+        );
+        Ok(self
+            .push_native(source_order, label, native, retention_loss)?
+            .then_some(payload))
     }
 
     fn push_native(
@@ -2160,7 +2171,10 @@ impl<'a> DecodeContext<'a> {
         let Some(identity) = object.identity() else {
             return Ok(false);
         };
-        surface.source_object = Some(self.source_association(identity)?);
+        surface.source_object = Some(SourceObjectAssociation {
+            geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Independent),
+            ..self.source_association(identity)?
+        });
         let display = self.object_display(identity);
         let surface_key = cadmpeg_ir::annotations::AnnotationKey::from(&surface.id);
         let WireBodyIds {
@@ -2724,7 +2738,10 @@ impl<'a> DecodeContext<'a> {
         let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(false);
         };
-        let association = self.source_association(identity)?;
+        let association = SourceObjectAssociation {
+            geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Independent),
+            ..self.source_association(identity)?
+        };
         let display = self.object_display(identity);
         if self.session.unknowns().get(source_order).is_none() {
             return Ok(false);
@@ -3532,6 +3549,12 @@ pub(crate) trait ExactnessTarget {
     fn set(&mut self, key: cadmpeg_ir::annotations::AnnotationKey, exactness: Exactness);
 }
 
+impl ExactnessTarget for ModelDraft<DraftAccounting> {
+    fn set(&mut self, key: cadmpeg_ir::annotations::AnnotationKey, exactness: Exactness) {
+        self.exactness(key, exactness);
+    }
+}
+
 impl ExactnessTarget for cadmpeg_ir::Annotations {
     fn set(&mut self, key: cadmpeg_ir::annotations::AnnotationKey, exactness: Exactness) {
         let mut builder = AnnotationBuilder::resume(std::mem::take(self));
@@ -3612,15 +3635,26 @@ fn push_procedural_surface(
     (surface, procedure): (Surface, ProceduralSurface),
 ) -> Result<cadmpeg_ir::ids::SurfaceId, CandidateError> {
     let id = surface.id.clone();
-    annotate_derived(annotations, &id);
-    annotate_derived(annotations, &procedure.id);
-    links.extend([id.to_string(), procedure.id.to_string()]);
+    note_procedural_surface(annotations, links, &surface, &procedure);
     candidate.geometry.surfaces.push(surface);
     candidate
         .geometry
         .add_procedural_surface(&id, procedure)
         .map_err(|error| error.to_string())?;
     Ok(id)
+}
+
+/// State that a procedural surface and its construction are derived, and link
+/// both to the object.
+fn note_procedural_surface(
+    annotations: &mut impl ExactnessTarget,
+    links: &mut Vec<String>,
+    surface: &Surface,
+    procedure: &ProceduralSurface,
+) {
+    annotate_derived(annotations, &surface.id);
+    annotate_derived(annotations, &procedure.id);
+    links.extend([surface.id.to_string(), procedure.id.to_string()]);
 }
 
 struct CommittedExtrusionBoundary<'a> {
@@ -5180,11 +5214,7 @@ fn stage_brep_procedural_surface(
         definition,
     );
     let surface_id = surface.id.clone();
-    staged.draft.exactness(&surface_id, Exactness::Derived);
-    staged.draft.exactness(&procedure.id, Exactness::Derived);
-    staged
-        .links
-        .extend([surface_id.to_string(), procedure.id.to_string()]);
+    note_procedural_surface(&mut staged.draft, &mut staged.links, &surface, &procedure);
     staged.draft.geometry_mut().surfaces.push(surface);
     procedural_admission
         .add(staged.draft.geometry_mut(), &surface_id, procedure)?
@@ -5636,7 +5666,14 @@ fn push_curve_tree(
     );
     curves.push(Curve {
         parameter_range,
-        source_object: Some(source.association.clone()),
+        // A piece of the object is not an item of its own.
+        source_object: Some(SourceObjectAssociation {
+            geometry_role: source
+                .association
+                .geometry_role
+                .filter(|_| source.path == "root"),
+            ..source.association.clone()
+        }),
         ..Curve::new(id.clone(), geometry)
     });
     Ok(id)

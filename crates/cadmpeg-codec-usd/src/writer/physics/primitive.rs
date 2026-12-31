@@ -47,6 +47,9 @@ pub(super) fn prim(shape: &ColliderShape, length: f64) -> Option<PrimitivePrim> 
             ];
             let radius = radius.get() / length;
             let height = distance.get() / length;
+            if !(radius.is_finite() && height.is_finite()) {
+                return None;
+            }
             PrimitivePrim {
                 type_name: "Capsule",
                 transform: along(axis, middle)?,
@@ -62,6 +65,9 @@ pub(super) fn prim(shape: &ColliderShape, length: f64) -> Option<PrimitivePrim> 
         ColliderShape::Sphere { center, radius } => {
             let center = center.get();
             let radius = radius.get() / length;
+            if !radius.is_finite() {
+                return None;
+            }
             PrimitivePrim {
                 type_name: "Sphere",
                 transform: Transform::affine([
@@ -76,12 +82,18 @@ pub(super) fn prim(shape: &ColliderShape, length: f64) -> Option<PrimitivePrim> 
                 ],
             }
         }
-        ColliderShape::Cuboid { placement, size } => PrimitivePrim {
-            type_name: "Cube",
-            transform: *placement,
-            scale: size.map(|value| value.get() / length),
-            properties: vec![extent([0.5; 3]), "double size = 1".to_owned()],
-        },
+        ColliderShape::Cuboid { placement, size } => {
+            let scale = size.map(|value| value.get() / length);
+            if !scale.iter().all(|value| value.is_finite()) {
+                return None;
+            }
+            PrimitivePrim {
+                type_name: "Cube",
+                transform: *placement,
+                scale,
+                properties: vec![extent([0.5; 3]), "double size = 1".to_owned()],
+            }
+        }
         _ => return None,
     })
 }

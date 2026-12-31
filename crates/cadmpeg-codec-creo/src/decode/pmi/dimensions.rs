@@ -48,19 +48,7 @@ fn admit(
     let mut native_options = NativeOptions::new();
     let mut source_settings = NativeOptions::new();
     if let (Some(tolerance), None) = (tolerance, &dimension.tolerance) {
-        let names = match tolerance {
-            StatedTolerance::Deviations { .. } => [
-                cadmpeg_ir::codec_name!("creo:lower_deviation"),
-                cadmpeg_ir::codec_name!("creo:upper_deviation"),
-            ],
-            StatedTolerance::Limits { .. } => [
-                cadmpeg_ir::codec_name!("creo:lower_limit"),
-                cadmpeg_ir::codec_name!("creo:upper_limit"),
-            ],
-        };
-        for (name, value) in names.into_iter().zip(tolerance.values()) {
-            native_options.insert(name, NativeOption::measured(value));
-        }
+        native_options.extend(tolerance.options(&cadmpeg_ir::codec_id!("creo")));
     }
     if tolerance.is_some() {
         if let Some(mode) = mode
@@ -126,6 +114,7 @@ struct ProjectedDimension {
 pub(super) struct DimensionSource {
     pub(super) length_scale_mm: Option<f64>,
     pub(super) length_unit_conflict: Option<String>,
+    pub(super) binary_unit_conflict: bool,
     pub(super) release_major: Option<u32>,
 }
 
@@ -448,13 +437,23 @@ pub(super) fn transfer(
                 "Dimensional lengths use the stored scale while {conflict}"
             )));
         } else if source.length_scale_mm.is_none() {
-            losses.push(
-                CreoLossCode::PmiLengthUnitAssumed
-                    .note("Dimensional lengths use the default millimetre unit."),
-            );
+            losses.push(CreoLossCode::PmiLengthUnitAssumed.note(default_unit_note(
+                "Dimensional lengths",
+                source.binary_unit_conflict,
+            )));
         }
     }
     Ok(ownerless)
+}
+
+/// The note of lengths that took millimetres for want of a unit reading.
+pub(super) fn default_unit_note(subject: &str, binary_unit_conflict: bool) -> String {
+    let why = if binary_unit_conflict {
+        " because the binary length unit declarations conflict"
+    } else {
+        ""
+    };
+    format!("{subject} use the default millimetre unit{why}.")
 }
 
 fn push_callouts(
@@ -949,6 +948,7 @@ mod tests {
                 &DimensionSource {
                     length_scale_mm,
                     length_unit_conflict: None,
+                    binary_unit_conflict: false,
                     release_major: None,
                 },
                 &mut ir,
@@ -1065,6 +1065,7 @@ mod tests {
                 &DimensionSource {
                     length_scale_mm: Some(1.0),
                     length_unit_conflict: None,
+                    binary_unit_conflict: false,
                     release_major,
                 },
                 &mut ir,
@@ -1309,6 +1310,7 @@ mod tests {
                 &DimensionSource {
                     length_scale_mm,
                     length_unit_conflict: None,
+                    binary_unit_conflict: false,
                     release_major: None,
                 },
                 &mut ir,
@@ -1471,6 +1473,7 @@ mod tests {
                     &DimensionSource {
                         length_scale_mm: Some(1.0),
                         length_unit_conflict: None,
+                        binary_unit_conflict: false,
                         release_major: None,
                     },
                     &mut ir,

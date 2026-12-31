@@ -149,42 +149,15 @@ impl Check {
     /// (§2.7).
     #[must_use]
     pub fn wire_name(self) -> NonBlankString {
-        match self {
-            Self::FragmentSkipped => cadmpeg_core::nonblank_literal!("fragment_skipped"),
-            Self::Identity => cadmpeg_core::nonblank_literal!("identity"),
-            Self::Pmi => cadmpeg_core::nonblank_literal!("pmi"),
-            Self::Presentation => cadmpeg_core::nonblank_literal!("presentation"),
-            Self::ArenaOrder => cadmpeg_core::nonblank_literal!("arena_order"),
-            Self::ReferentialIntegrity => cadmpeg_core::nonblank_literal!("referential_integrity"),
-            Self::CoedgePairing => cadmpeg_core::nonblank_literal!("coedge_pairing"),
-            Self::WireTopology => cadmpeg_core::nonblank_literal!("wire_topology"),
-            Self::ShellTopology => cadmpeg_core::nonblank_literal!("shell_topology"),
-            Self::TopologyPartial => cadmpeg_core::nonblank_literal!("topology_partial"),
-            Self::CarrierReachability => cadmpeg_core::nonblank_literal!("carrier_reachability"),
-            Self::Annotations => cadmpeg_core::nonblank_literal!("annotations"),
-            Self::NativeLinks => cadmpeg_core::nonblank_literal!("native_links"),
-            Self::ParameterDomain => cadmpeg_core::nonblank_literal!("parameter_domain"),
-            Self::Tolerances => cadmpeg_core::nonblank_literal!("tolerances"),
-            Self::PayloadIntegrity => cadmpeg_core::nonblank_literal!("payload_integrity"),
-            Self::Tessellation => cadmpeg_core::nonblank_literal!("tessellation"),
-            Self::GeometricConsistency => cadmpeg_core::nonblank_literal!("geometric_consistency"),
-            Self::Counts => cadmpeg_core::nonblank_literal!("counts"),
-            Self::RingOrder => cadmpeg_core::nonblank_literal!("ring_order"),
-            Self::PcurveOrder => cadmpeg_core::nonblank_literal!("pcurve_order"),
-            Self::Orientation => cadmpeg_core::nonblank_literal!("orientation"),
-            Self::MeasurementIncomplete => {
-                cadmpeg_core::nonblank_literal!("measurement_incomplete")
-            }
-            Self::DeclaredMeasure => cadmpeg_core::nonblank_literal!("declared_measure"),
-            Self::Design => cadmpeg_core::nonblank_literal!("design"),
-            Self::Process => cadmpeg_core::nonblank_literal!("process"),
-        }
+        // Every variant has a name, so the fallback states no check.
+        NonBlankString::new(self.to_string())
+            .unwrap_or_else(|| cadmpeg_core::nonblank_literal!("check"))
     }
 }
 
 impl fmt::Display for Check {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.wire_name().as_str())
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Serialize::serialize(self, formatter)
     }
 }
 

@@ -550,18 +550,16 @@ pub(super) fn annotations(
             unstated: semantics
                 .is_none()
                 .then_some(cadmpeg_ir::topology::Unstated::Members),
-            id,
             name: display.name.clone(),
-            visible: None,
-            targets: Vec::new(),
-            definition: PmiDefinition::Presentation(cadmpeg_ir::pmi::Presentation::new(
-                display.note.clone(),
-                None,
-                semantics.unwrap_or_default(),
-            )),
-            native_ref: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..PmiAnnotation::new(
+                id,
+                Vec::new(),
+                PmiDefinition::Presentation(cadmpeg_ir::pmi::Presentation::new(
+                    display.note.clone(),
+                    None,
+                    semantics.unwrap_or_default(),
+                )),
+            )
         });
     }
     if short > 0 {
@@ -637,17 +635,11 @@ fn apply_datum_systems(
         };
         *datum_system = Some(system.clone());
         positions.insert(system.clone(), projected.len());
-        projected.push(PmiAnnotation {
-            unstated: None,
-            id: system,
-            name: None,
-            visible: None,
-            targets: Vec::new(),
-            definition: PmiDefinition::DatumSystem { references },
-            native_ref: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        });
+        projected.push(PmiAnnotation::new(
+            system,
+            Vec::new(),
+            PmiDefinition::DatumSystem { references },
+        ));
     }
     Ok(())
 }
@@ -1068,16 +1060,11 @@ fn pair_rows<'r, 't, 'a>(
 }
 
 fn datum_references(datums: &[&PmiId]) -> Option<Vec<DatumReference>> {
-    datums
-        .iter()
-        .enumerate()
-        .map(|(index, datum)| {
-            let precedence = u32::try_from(index.checked_add(1)?)
-                .ok()
-                .and_then(NonZeroU32::new)?;
-            Some(DatumReference::new((*datum).clone(), precedence))
-        })
-        .collect()
+    DatumReference::compartments(
+        datums
+            .iter()
+            .map(|datum| Some([((*datum).clone(), Vec::new())])),
+    )
 }
 
 fn row_kind(token: &str) -> Option<GeometricToleranceKind> {

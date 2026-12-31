@@ -45,13 +45,7 @@ pub enum HeightRole {
 /// The role's wire name, as a key of `Operation.heights`.
 impl fmt::Display for HeightRole {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Clearance => "clearance",
-            Self::Retract => "retract",
-            Self::Feed => "feed",
-            Self::Top => "top",
-            Self::Bottom => "bottom",
-        })
+        Serialize::serialize(self, formatter)
     }
 }
 
@@ -99,13 +93,7 @@ pub enum RadiusRole {
 /// The role's wire name, as a key of `Operation.radii`.
 impl fmt::Display for RadiusRole {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Outer => "outer",
-            Self::Inner => "inner",
-            Self::OuterClearance => "outer_clearance",
-            Self::InnerClearance => "inner_clearance",
-            Self::OuterRetract => "outer_retract",
-        })
+        Serialize::serialize(self, formatter)
     }
 }
 
@@ -186,10 +174,7 @@ pub enum AxialRole {
 /// The role's wire name, as a key of `Operation.axial`.
 impl fmt::Display for AxialRole {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Front => "front",
-            Self::Back => "back",
-        })
+        Serialize::serialize(self, formatter)
     }
 }
 

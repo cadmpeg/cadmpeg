@@ -14,6 +14,7 @@ use crate::{
         ParameterRecord,
     },
 };
+use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::{identity_hash::FastBuildHasher, CadIr, SourceGeometryRole};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -39,24 +40,7 @@ pub(crate) fn mark_supports(
             }
         });
     }
-    for source in ir
-        .geometry
-        .surfaces
-        .iter_mut()
-        .filter_map(|surface| surface.source_object.as_mut())
-        .chain(
-            ir.geometry
-                .curves
-                .iter_mut()
-                .filter_map(|curve| curve.source_object.as_mut()),
-        )
-        .chain(
-            ir.geometry
-                .points
-                .iter_mut()
-                .filter_map(|point| point.source_object.as_mut()),
-        )
-    {
+    for source in CarrierRef::all_mut(&mut ir.geometry).filter_map(|(_, source)| source.as_mut()) {
         if super::geometry::SourceObjectId::parse(source.object_id.as_str())
             .map(super::geometry::SourceObjectId::sequence)
             .is_some_and(|sequence| supports.contains(&sequence))

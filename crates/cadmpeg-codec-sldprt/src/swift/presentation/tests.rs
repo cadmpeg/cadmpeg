@@ -469,30 +469,27 @@ fn face(key: u32) -> FaceId {
 
 fn tolerance(id: &str, kind: GeometricToleranceKind, magnitude: f64, target: u32) -> PmiAnnotation {
     PmiAnnotation {
-        unstated: None,
-        id: pmi(id),
         name: Some(id.into()),
-        visible: None,
-        targets: vec![PmiTarget::Face { face: face(target) }.into()],
-        definition: PmiDefinition::GeometricTolerance {
-            tolerance: kind,
-            magnitude: Some(PmiMagnitude::from_parts(
-                NonNegativeReal::new(magnitude).expect("magnitude"),
-                PmiQuantity::Length,
-            )),
-            defined_unit: None,
-            defined_area_unit: None,
-            defined_area_second_unit: None,
-            datum_system: None,
-            modifiers: Vec::new(),
-            displacement: None,
-            maximum_upper: None,
-            composite_of: None,
-            zones: Vec::new(),
-        },
-        native_ref: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..PmiAnnotation::new(
+            pmi(id),
+            vec![PmiTarget::Face { face: face(target) }.into()],
+            PmiDefinition::GeometricTolerance {
+                tolerance: kind,
+                magnitude: Some(PmiMagnitude::from_parts(
+                    NonNegativeReal::new(magnitude).expect("magnitude"),
+                    PmiQuantity::Length,
+                )),
+                defined_unit: None,
+                defined_area_unit: None,
+                defined_area_second_unit: None,
+                datum_system: None,
+                modifiers: Vec::new(),
+                displacement: None,
+                maximum_upper: None,
+                composite_of: None,
+                zones: Vec::new(),
+            },
+        )
     }
 }
 
@@ -511,19 +508,13 @@ fn lower_tolerance() -> PmiAnnotation {
 }
 
 fn datum(id: &str, letter: &str) -> PmiAnnotation {
-    PmiAnnotation {
-        unstated: None,
-        id: pmi(id),
-        name: None,
-        visible: None,
-        targets: Vec::new(),
-        definition: PmiDefinition::Datum {
+    PmiAnnotation::new(
+        pmi(id),
+        Vec::new(),
+        PmiDefinition::Datum {
             identification: cadmpeg_core::text::NonBlankString::new(letter),
         },
-        native_ref: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }
+    )
 }
 
 fn persistent(feature: u32, local: u32, tail: &[u32]) -> PersistentFaceIdentity {
@@ -965,22 +956,16 @@ fn a_disagreeing_datum_system_withholds_the_display_datum_systems() {
         panic!("composite tolerance")
     };
     *datum_system = Some(system.clone());
-    projected.push(PmiAnnotation {
-        unstated: None,
-        id: system,
-        name: None,
-        visible: None,
-        targets: Vec::new(),
-        definition: PmiDefinition::DatumSystem {
+    projected.push(PmiAnnotation::new(
+        system,
+        Vec::new(),
+        PmiDefinition::DatumSystem {
             references: vec![cadmpeg_ir::pmi::DatumReference::new(
                 pmi("G"),
                 std::num::NonZeroU32::MIN,
             )],
         },
-        native_ref: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    });
+    ));
     let projected = composite_transfer(COMPOSITE_ROWS, projected);
     assert_eq!(transferred(&projected), (vec!["G".to_owned()], vec![]));
     assert_eq!(marked(&projected), ["A1:lower-tier"]);
