@@ -105,14 +105,17 @@ fn nested_object_close_does_not_end_row_early() {
     assert_eq!(parsed.records[0].body, expected);
 }
 
+/// An `e2` inside a body that does not start with one takes no close.
 #[test]
-fn a_nested_close_does_not_end_a_row_without_an_object_body() {
-    let body = [
-        0x10, 0xe2, 0x11, 0xe3, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
-    ];
-    let parsed = scan(&loop_array_frame(2, &row(1, &body)));
-    assert_eq!(parsed.records.len(), 1);
-    assert_eq!(parsed.records[0].body, [&body[..], &[0xe3]].concat());
+fn a_continuation_byte_in_a_row_body_takes_no_close() {
+    let rows = [
+        row(1, &[0xf8, 0x01, 0xfb, 0xe2, 0x10]).as_slice(),
+        row(8, &[0xf8, 0x01, 0xfb, 0xe2, 0x11]).as_slice(),
+    ]
+    .concat();
+    let parsed = scan(&loop_array_frame(2, &rows));
+    assert_eq!(parsed.records.len(), 2);
+    assert_eq!(parsed.records[1].lo_id, 8);
 }
 
 #[test]

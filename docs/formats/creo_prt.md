@@ -3461,10 +3461,12 @@ including attributes. Its storage tiers are `00..7f`, `80..bf XX`, and
 `(head - c0) * 65536 + XX * 256 + YY`, respectively. This prefix grammar
 does not widen unrelated PSB reference or numeric lanes.
 
-A counted object body or typed auxiliary production can contain nested
-compound closes. Its first `e3` does not establish the enclosing row end.
-Consume the complete owned object and auxiliary productions before assigning
-that boundary; retained prefix fields alone do not prove a complete row.
+A row body that begins with `e2` is a compound. Its `e2` and `e3` tokens pair,
+and the row ends at the `e3` that returns to the outer level when the frame
+ends there or the next row prefix and an `e2` body follow it. In any other row
+body, `e2` is also a continuation byte that takes no `e3`, for example between
+the elements of a counted array or after a named record, and the first `e3`
+token ends the row.
 
 `<count>` is the frame slot extent. The frame ends at the next `crv_array`,
 `lo_array`, `qlt_array`, or `srf_array` label. A complete positional row must
