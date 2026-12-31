@@ -260,6 +260,13 @@ impl LocatedCompactIndex<u64> {
 }
 
 impl LocatedCompactIndex {
+    /// The index at its position in the file, when the record starts at `base`.
+    pub(crate) fn relocate(self, base: u64) -> Option<LocatedCompactIndex<u64>> {
+        Some(LocatedCompactIndex {
+            atom: self.atom,
+            offset: super::checked_relocate(base, self.offset)?,
+        })
+    }
     pub(super) fn read(bytes: &[u8], offset: usize) -> Option<Self> {
         Some(Self {
             atom: CompactIndexAtom::read(bytes.get(offset..)?)?,

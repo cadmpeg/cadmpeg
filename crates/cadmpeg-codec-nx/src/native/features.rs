@@ -3934,19 +3934,18 @@ pub(super) fn feature_operation_labels(
 pub(super) fn feature_operation_states(
     container: &Container,
 ) -> Result<BTreeMap<String, OperationState>, cadmpeg_core::CodecError> {
-    let sections = container.om_sections()?;
     let mut states = BTreeMap::new();
-    for history in feature_history_sections(container, &sections, None)? {
-        let (_, section) = &sections[history.position];
-        let section_key = format!("{:010}", history.ordinal);
+    visit_feature_history_sections(container, |section, section_key, _| {
+        // The state frame can follow the operation core, so the payload is not bounded.
         for (ordinal, record) in section.operation_records_with_label_ordinals() {
             if let Some(state) = operation_state(record.payload_view()) {
                 let label =
-                    format_feature_history_id("operation-label", &section_key, ordinal, None);
+                    format_feature_history_id("operation-label", section_key, ordinal, None);
                 states.insert(label, state);
             }
         }
-    }
+        Ok(())
+    })?;
     Ok(states)
 }
 
@@ -4806,12 +4805,12 @@ pub(super) fn feature_operation_terminal_frames(
     common_frames: &[FeatureOperationCommonFrame],
 ) -> Result<Vec<FeatureOperationTerminalFrame>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut frames = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        "operation-terminal-frame",
+        |_section, record, entry_offset, (section_key, operation_ordinal), (id, _)| {
             let Some(decoded) = crate::om::operation_terminal_frame(record.payload_view()) else {
-                return Ok(());
+                return Ok(None);
             };
             let operation_record =
                 format_feature_history_id("operation-record", section_key, operation_ordinal, None);
@@ -4828,7 +4827,7 @@ pub(super) fn feature_operation_terminal_frames(
                 });
             let Some(offset) = crate::om::checked_relocate(entry_offset, decoded.frame.offset())
             else {
-                return Ok(());
+                return Ok(None);
             };
             let target = decoded
                 .frame
@@ -4839,24 +4838,17 @@ pub(super) fn feature_operation_terminal_frames(
                 (*decoded.frame.suffix()).map_target(|_, ()| target),
                 offset,
             ) else {
-                return Ok(());
+                return Ok(None);
             };
 
-            frames.push(FeatureOperationTerminalFrame {
-                id: format_feature_history_id(
-                    "operation-terminal-frame",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                ),
+            Ok(Some(FeatureOperationTerminalFrame {
+                id,
                 operation_record,
                 immediate_common_frame: immediate_common_frame.map(ToOwned::to_owned),
                 frame,
-            });
-            Ok(())
+            }))
         },
-    )?;
-    Ok(frames)
+    )
 }
 
 pub(super) fn feature_operation_state_journal_uses(
@@ -5637,42 +5629,31 @@ pub(super) fn feature_datum_plane_payloads(
     container: &Container,
     headers: &[FeatureDatumPlaneHeader],
 ) -> Result<Vec<FeatureDatumPlanePayload>, cadmpeg_core::CodecError> {
-    let blocks = offset_data_block_bytes(container)?;
-    let mut output = Vec::new();
-    for header in headers {
-        if header
-            .resolved_data_blocks(DatumPlaneBlockLane::Object)
-            .next()
-            .is_none()
-        {
-            continue;
-        }
-        let data_blocks = header
-            .resolved_data_blocks(DatumPlaneBlockLane::Object)
-            .cloned()
-            .collect::<Vec<_>>();
-        let Some(content) = FeaturePayloadContent::from_source(data_blocks, &blocks)? else {
-            continue;
-        };
-        let Some(joined) = JoinedPayload::from_source(content.block_ids(), &blocks) else {
-            continue;
-        };
-        let lanes = crate::om::datum_index::scan(joined.bytes());
-        let lane = <[_; 1]>::try_from(lanes).ok().map(|[lane]| lane);
-        let key = history_key(&header.id);
-        let id = format!("nx:feature-history:datum-plane-payload#{key}");
-        let operation_label = header.operation_label.clone();
-        let datum_plane_header = header.id.clone();
-
-        output.push(FeatureDatumPlanePayload {
-            id,
-            operation_label,
-            datum_plane_header,
-            content,
-            index_lane: lane.map(crate::om::datum_index::DatumIndexLane::into_u64),
-        });
-    }
-    Ok(output)
+    build_construction_payloads(
+        container,
+        headers,
+        ("datum-plane-header", "datum-plane-payload"),
+        |header| &header.id,
+        |header| {
+            let data_blocks = header
+                .resolved_data_blocks(DatumPlaneBlockLane::Object)
+                .cloned()
+                .collect::<Vec<_>>();
+            (!data_blocks.is_empty()).then_some(data_blocks)
+        },
+        |header, id, content: FeaturePayloadContent<_>, blocks| {
+            let joined = JoinedPayload::from_source(content.block_ids(), blocks)?;
+            let lanes = crate::om::datum_index::scan(joined.bytes());
+            let lane = <[_; 1]>::try_from(lanes).ok().map(|[lane]| lane);
+            Some(FeatureDatumPlanePayload {
+                id,
+                operation_label: header.operation_label.clone(),
+                datum_plane_header: header.id.clone(),
+                content,
+                index_lane: lane.map(crate::om::datum_index::DatumIndexLane::into_u64),
+            })
+        },
+    )
 }
 
 fn build_construction_payloads<S, B, C, R>(
@@ -5681,7 +5662,7 @@ fn build_construction_payloads<S, B, C, R>(
     id_replace: (&str, &str),
     source_id: impl Fn(&S) -> &str,
     mut block_ids: impl FnMut(&S) -> Option<B>,
-    mut build: impl FnMut(&S, String, FeaturePayloadContent<C>) -> R,
+    mut build: impl FnMut(&S, String, FeaturePayloadContent<C>, &OffsetDataBlocks<'_>) -> Option<R>,
 ) -> Result<Vec<R>, CodecError>
 where
     B: IntoIterator<Item = String>,
@@ -5697,7 +5678,7 @@ where
             continue;
         };
         let id = source_id(source).replacen(id_replace.0, id_replace.1, 1);
-        output.push(build(source, id, content));
+        output.extend(build(source, id, content, &blocks));
     }
     Ok(output)
 }
@@ -5745,11 +5726,13 @@ pub(super) fn feature_datum_csys_payloads(
                 c.frame.members()[1].1.clone(),
             ])
         },
-        |c, id, content| FeatureDatumCsysPayload {
-            id,
-            operation_label: c.operation_label.clone(),
-            construction: c.id.clone(),
-            content,
+        |c, id, content, _| {
+            Some(FeatureDatumCsysPayload {
+                id,
+                operation_label: c.operation_label.clone(),
+                construction: c.id.clone(),
+                content,
+            })
         },
     )
 }
@@ -6726,13 +6709,15 @@ pub(super) fn feature_sketch_construction_payloads(
                 &c.terminal_data_block,
             ))
         },
-        |c, id, content| FeatureConstructionPayload {
-            id,
-            operation_label: c.operation_label.clone(),
-            owner: FeatureConstructionOwner::Sketch {
-                construction_inputs: c.id.clone(),
-            },
-            content,
+        |c, id, content, _| {
+            Some(FeatureConstructionPayload {
+                id,
+                operation_label: c.operation_label.clone(),
+                owner: FeatureConstructionOwner::Sketch {
+                    construction_inputs: c.id.clone(),
+                },
+                content,
+            })
         },
     )
 }

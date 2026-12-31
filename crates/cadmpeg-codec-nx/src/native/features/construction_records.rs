@@ -34,7 +34,6 @@ use super::{
 use crate::container::Container;
 use crate::native::om::{ExpressionDeclaration, ParameterFormula};
 use crate::native::segments::SegmentBodyBinding;
-use crate::om::compact::LocatedCompactIndex;
 use crate::om::delete_references::DeleteReferences;
 use cadmpeg_core::CodecError;
 use std::collections::BTreeSet;
@@ -414,20 +413,16 @@ fn collect_operation_parameter_classes(
         crate::om::operation_record::OperationPayload<'_>,
     ) -> Option<&'a str>,
 ) -> Result<std::collections::BTreeMap<String, String>, CodecError> {
-    let mut classes = std::collections::BTreeMap::new();
-    visit_feature_history_operation_records(
+    Ok(collect_operation_records(
         container,
-        |section, section_key, _entry_offset, operation_ordinal, record| {
-            let Some(class) = resolve(&section.types, record.payload_view()) else {
-                return;
-            };
-            classes.insert(
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None),
-                class.to_owned(),
-            );
+        "operation-label",
+        |section, record, _, _, (_, operation_label)| {
+            Ok(resolve(&section.types, record.payload_view())
+                .map(|class| (operation_label, class.to_owned())))
         },
-    )?;
-    Ok(classes)
+    )?
+    .into_iter()
+    .collect())
 }
 
 pub(in crate::native) fn skin_parameter_class<'a>(
@@ -467,21 +462,15 @@ pub(in crate::native) fn is_delete_stand_in(
 pub(in crate::native) fn feature_delete_stand_ins(
     container: &Container,
 ) -> Result<BTreeSet<String>, CodecError> {
-    let mut stand_ins = BTreeSet::new();
-    visit_feature_history_operation_records(
+    Ok(collect_operation_records(
         container,
-        |section, section_key, _entry_offset, operation_ordinal, record| {
-            if is_delete_stand_in(&section.types, record) {
-                stand_ins.insert(format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                ));
-            }
+        "operation-label",
+        |section, record, _, _, (_, operation_label)| {
+            Ok(is_delete_stand_in(&section.types, record).then_some(operation_label))
         },
-    )?;
-    Ok(stand_ins)
+    )?
+    .into_iter()
+    .collect())
 }
 
 pub(in crate::native) fn swp104_parameter_class<'a>(
@@ -703,12 +692,9 @@ pub(in crate::native) fn feature_operation_body_members(
                         operation_ordinal,
                         None,
                     );
-                    let offset = crate::om::checked_relocate(entry_offset, member.offset)
-                        .ok_or_else(|| {
-                            CodecError::malformed(
-                                "NX operation body member source offset overflows",
-                            )
-                        })?;
+                    let member = member.relocate(entry_offset).ok_or_else(|| {
+                        CodecError::malformed("NX operation body member source offset overflows")
+                    })?;
 
                     members.push(FeatureOperationBodyMember {
                         id,
@@ -716,10 +702,7 @@ pub(in crate::native) fn feature_operation_body_members(
                         body_reference_ordinal: group.body_reference_ordinal,
                         body_object_index: group.body_object_index,
                         ordinal,
-                        member: LocatedCompactIndex {
-                            atom: member.atom,
-                            offset,
-                        },
+                        member,
                     });
                 }
             }
@@ -810,11 +793,12 @@ pub(in crate::native) fn feature_operation_body_11_continuations(
                     operation_ordinal,
                     None,
                 );
-                let offset =
-                    crate::om::checked_relocate(entry_offset, continuation.continuation.offset)
-                        .ok_or_else(|| {
-                            CodecError::malformed("NX trim body continuation offset overflows")
-                        })?;
+                let relocated = continuation
+                    .continuation
+                    .relocate(entry_offset)
+                    .ok_or_else(|| {
+                        CodecError::malformed("NX trim body continuation offset overflows")
+                    })?;
                 let terminal_source_offset =
                     crate::om::checked_relocate(entry_offset, continuation.terminal.offset)
                         .ok_or_else(|| {
@@ -826,10 +810,7 @@ pub(in crate::native) fn feature_operation_body_11_continuations(
                     operation_label,
                     body_reference_ordinal: continuation.body_reference_ordinal,
                     body_object_index: continuation.body_object_index,
-                    continuation: crate::om::compact::LocatedCompactIndex {
-                        atom: continuation.continuation.atom,
-                        offset,
-                    },
+                    continuation: relocated,
                     terminal: continuation.terminal.token,
                     terminal_source_offset,
                 });
@@ -1198,13 +1179,15 @@ pub(in crate::native) fn feature_block_construction_payloads(
                 &c.terminal_data_block,
             ))
         },
-        |c, id, content| FeatureConstructionPayload {
-            id,
-            operation_label: c.operation_label.clone(),
-            owner: FeatureConstructionOwner::Block {
-                construction: c.id.clone(),
-            },
-            content,
+        |c, id, content, _| {
+            Some(FeatureConstructionPayload {
+                id,
+                operation_label: c.operation_label.clone(),
+                owner: FeatureConstructionOwner::Block {
+                    construction: c.id.clone(),
+                },
+                content,
+            })
         },
     )
 }
@@ -1466,21 +1449,16 @@ pub(in crate::native) fn data_block_object_frames(
             let ordinal = u32::try_from(ordinal).map_err(|_| {
                 CodecError::malformed("NX data block object frame ordinal exceeds u32")
             })?;
-            let offset =
-                crate::om::checked_relocate(*source_offset, frame.offset).ok_or_else(|| {
-                    CodecError::malformed("NX data block object frame offset overflows")
-                })?;
+            let object = frame.relocate(*source_offset).ok_or_else(|| {
+                CodecError::malformed("NX data block object frame offset overflows")
+            })?;
             ctx.charge_entities(1, "NX data block object frame")?;
 
             out.push(DataBlockObjectFrame {
                 id,
                 data_block,
                 ordinal,
-                object: LocatedCompactIndex {
-                    atom: frame.atom,
-                    offset,
-                }
-                .into(),
+                object: object.into(),
             });
         }
     }

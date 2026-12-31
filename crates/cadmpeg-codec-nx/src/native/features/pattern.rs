@@ -1071,17 +1071,6 @@ fn relocate_offset(entry_offset: u64, offset: usize, err: &'static str) -> Resul
     crate::om::checked_relocate(entry_offset, offset).ok_or_else(|| CodecError::malformed(err))
 }
 
-fn relocate_compact_index(
-    entry_offset: u64,
-    token: crate::om::compact::LocatedCompactIndex<usize>,
-    err: &'static str,
-) -> Result<crate::om::compact::LocatedCompactIndex<u64>, CodecError> {
-    Ok(crate::om::compact::LocatedCompactIndex {
-        atom: token.atom,
-        offset: relocate_offset(entry_offset, token.offset, err)?,
-    })
-}
-
 fn relocate_pattern_value<A>(
     entry_offset: u64,
     value: PatternValue<A, usize>,
@@ -1210,7 +1199,9 @@ pub(in crate::native) fn feature_multi_instance_output_lanes(
                     CodecError::malformed("NX multi-instance output ordinal overflows u8")
                 })?;
                 rows.push((
-                    relocate_compact_index(entry_offset, *selector, ERR)?,
+                    selector
+                        .relocate(entry_offset)
+                        .ok_or_else(|| CodecError::malformed(ERR))?,
                     ordinal,
                 ));
             }
@@ -1254,7 +1245,11 @@ pub(in crate::native) fn feature_identical_instance_output_lanes(
             let selectors = lane
                 .selectors
                 .into_iter()
-                .map(|token| relocate_compact_index(entry_offset, token, ERR))
+                .map(|token| {
+                    token
+                        .relocate(entry_offset)
+                        .ok_or_else(|| CodecError::malformed(ERR))
+                })
                 .collect::<Result<Vec<_>, CodecError>>()?;
             let selectors = crate::om::compact::CountedIndexMembers::new(selectors)
                 .map_err(CodecError::malformed)?;

@@ -683,13 +683,15 @@ pub(in crate::native) fn feature_draft_construction_payloads(
                     .collect::<Vec<_>>(),
             )
         },
-        |lane, id, content| FeatureConstructionPayload {
-            id,
-            operation_label: lane.operation_label.clone(),
-            owner: FeatureConstructionOwner::Draft {
-                index_lane: lane.id.clone(),
-            },
-            content,
+        |lane, id, content, _| {
+            Some(FeatureConstructionPayload {
+                id,
+                operation_label: lane.operation_label.clone(),
+                owner: FeatureConstructionOwner::Draft {
+                    index_lane: lane.id.clone(),
+                },
+                content,
+            })
         },
     )
 }
