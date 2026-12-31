@@ -2393,7 +2393,7 @@
     ],
     "notes": [],
     "transfer": {
-      "geometry_transferred": false,
+      "geometry_transferred": true,
       "kind": "design"
     },
     "transfer_ledger": {

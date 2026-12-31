@@ -6,7 +6,6 @@ use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_ir::brep::ProceduralOwners;
 use cadmpeg_ir::geometry::curve_payloads::SpringCurvePayload;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;

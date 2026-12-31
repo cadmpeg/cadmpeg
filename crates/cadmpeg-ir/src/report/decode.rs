@@ -50,7 +50,7 @@ pub enum DecodeTransfer {
         /// [`CadIr::has_transferred_geometry`](crate::CadIr::has_transferred_geometry):
         /// a geometry carrier, a point cloud, or a tessellation of any kind.
         /// For a file that holds only display meshes the decoders differ: the
-        /// SolidCraft, Solid Edge, SOLIDWORKS, and CATIA decoders state
+        /// `SolidCraft`, Solid Edge, SOLIDWORKS, and CATIA decoders state
         /// `false`.
         geometry_transferred: bool,
     },

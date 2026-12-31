@@ -468,10 +468,9 @@ fn lower_v5_model(
             }
             V5ObjectPayload::ExtendedPrimitive(prim) => {
                 let color = obj.rgb().map(|[r, g, b]| Color::from_rgba8(r, g, b, 255));
-                if csg_extended::lower_extended_primitive(ctx, obj_idx, &obj.name, color, prim, ir)?
-                {
-                    geometry_transferred = true;
-                } else {
+                if !csg_extended::lower_extended_primitive(
+                    ctx, obj_idx, &obj.name, color, prim, ir,
+                )? {
                     pending_csg.push((obj.name.clone(), prim.label()));
                 }
             }
