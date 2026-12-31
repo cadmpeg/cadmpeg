@@ -1834,12 +1834,8 @@ impl<'a> CarrierResolver<'a> {
         else {
             return Ok(None);
         };
-        let Some((base_record, map)) = copy_link(&payload, carrier.byte_offset(), |reference| {
-            Some(
-                self.journal
-                    .resolve_reference(carrier_index, reference)?
-                    .byte_offset(),
-            )
+        let Some((base_record, map)) = copy_link(&payload, carrier, |reference| {
+            self.journal.resolve_reference(carrier_index, reference)
         }) else {
             return Ok(None);
         };
@@ -2263,7 +2259,11 @@ impl<'a> CarrierResolver<'a> {
         else {
             return Ok(None);
         };
-        let Some(record) = RevolutionRecord::read(&payload)
+        let mut at = 0;
+        let Some(profile) = allocation_reference(&payload, &mut at) else {
+            return Ok(None);
+        };
+        let Some(record) = RevolutionRecord::read(&payload, at)
             .filter(|record| is_turn(record.angular_bounds, record.angular_scale))
         else {
             return Ok(None);
@@ -2277,7 +2277,7 @@ impl<'a> CarrierResolver<'a> {
             .unwrap_or(ang_bounds);
         let Some((profile_index, profile_record, prof_bounds)) = self.swept_profile(
             carrier_index,
-            record.profile,
+            profile,
             (record.ordinals, record.profile_bounds),
             chart,
             refusal,

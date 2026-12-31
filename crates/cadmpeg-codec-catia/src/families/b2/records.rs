@@ -22,8 +22,7 @@ use std::mem::size_of;
 
 use crate::analytic::charts::{ConeChart, CylinderChart, SphereChart, TorusChart};
 use crate::checked::{
-    ExactDeviation, ExactHypotUnitVector3, ExactNormUnitVector3, ExactUnitVector3, SquaredLength,
-    UnitFrame3,
+    ExactDeviation, ExactHypotUnitVector3, ExactUnitVector3, SquaredLength, UnitFrame3,
 };
 use crate::families::a5a8::records::FreeformSurface;
 use crate::families::chart_curve::LineRecord;

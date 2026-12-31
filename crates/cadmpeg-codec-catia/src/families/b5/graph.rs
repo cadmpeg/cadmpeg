@@ -6,7 +6,7 @@
 type VertexComponentOutput = (HashMap<u32, usize>, Vec<usize>, bool);
 type LoopReferencesOutput = Option<(Vec<u32>, B5LoopMetadata, Vec<[i16; 3]>)>;
 
-use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{ControlFlow, Range};
 
 use cadmpeg_core::collections::insert_consistent;

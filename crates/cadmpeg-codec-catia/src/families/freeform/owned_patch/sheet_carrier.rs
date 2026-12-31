@@ -25,7 +25,7 @@ use crate::families::consolidated::plane_record::plane_record;
 use crate::families::knot_lane::swept_limits;
 use crate::families::offset_record::OffsetRecord;
 use crate::families::revolution_record::{is_turn, RevolutionRecord, SpatialCircle};
-use crate::wire::bytes::AllocationReference;
+use crate::wire::bytes::{allocation_reference, AllocationReference};
 use crate::wire::records::ConsolidatedRecord;
 
 use super::super::REVOLVED_CENTER_TOLERANCE_MM;

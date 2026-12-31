@@ -548,6 +548,17 @@ pub(super) fn record_spline(
     ))
 }
 
+fn lifted_spline(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<CurveGeometry> {
+    let nurbs = record_spline(pcurve, |uv| Some(uv.into()))?.ok()?;
+    let nurbs = nurbs
+        .lift(|uv| {
+            analytic_point(surface, [uv.u, uv.v])
+                .map_or(Point3::new(f64::NAN, f64::NAN, f64::NAN), Point3::from)
+        })
+        .ok()?;
+    Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)))
+}
+
 pub(super) fn lifted_curve_geometry(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &B5Pcurve,
