@@ -65,9 +65,7 @@ use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY
 use crate::design::edge_resolve::shared_edge::common_edges;
 use crate::design::sketch_project::{placement_frame, planar_curve};
 use crate::metastream::IndexedRecordOffsets;
-use cadmpeg_f3d_native::bytes::{
-    empty_prologue_end, is_guid_relaxed, lp_utf16_bounded, take_reference,
-};
+use cadmpeg_f3d_native::bytes::{empty_prologue_end, take_reference};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;

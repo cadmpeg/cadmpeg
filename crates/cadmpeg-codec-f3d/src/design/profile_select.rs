@@ -7800,7 +7800,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
     }
     drop(requested_revolve_profiles);
     let section_groups = ScopeGroups::of(groups);
-    let loft_sections_of_scopes: FastSet<&str> = scopes
+    let loft_sections_of_scopes: FastSet<String> = scopes
         .iter()
         .filter_map(|scope| {
             let cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::Loft(Some(
@@ -7818,7 +7818,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             .ok()
         })
         .flat_map(|loft| loft.sections)
-        .map(|group| group.id.as_str())
+        .map(|group| group.id.clone())
         .collect();
     let mut resolved_profiles = FastMap::default();
     for group in groups.iter().filter(|group| {
