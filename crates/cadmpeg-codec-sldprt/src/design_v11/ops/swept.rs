@@ -12,7 +12,7 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::ops::surface::{ImplicitSection, ImplicitSweep};
 use cadmpeg_ir::design::ops::swept::{
-    Guide, Loft, LoftShape, Rib, Section, SectionForm, SectionShape, SpineLimits, Sweep,
+    Guide, Loft, LoftShape, Rib, RibGrowth, Section, SectionForm, SectionShape, SpineLimits, Sweep,
     SweepControls, SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
@@ -31,10 +31,11 @@ use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector3, UnitVector3};
 use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::{profile, Contours};
 use super::picks::{named, text};
-use super::sizes::LENGTH;
+use super::sizes::{ANGLE, LENGTH};
 use super::{sketch_chain, Out, Reader};
 use crate::axis_tail::AxisTail;
 use crate::carchive::reader::{MemberPart, WalkedEntity, WalkedSweepCurve};
+use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::FeatureClass;
 use crate::design_read::SweepPath;
 use crate::history::classify::matches_alnum_ascii;
@@ -46,6 +47,13 @@ use crate::resolved_features::lofts::MIN_SECTIONS;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
+
+/// The flag of a rib that grows along the normal of its sketch.
+const RIB_NORMAL: u32 = 0x1;
+/// The flag of a rib whose wall lies on both sides alike.
+const RIB_BOTH_SIDES: u32 = 0x2;
+/// The flag of a rib that grows to the other side of its curves.
+const RIB_FLIPPED: u32 = 0x10;
 
 pub(super) enum SourceBoolean {
     NewBody,
@@ -1039,7 +1047,34 @@ pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
     let profile = reader
         .profile_sketch()
         .map(|sketch| Reader::picked(PickTarget::Sketch(sketch)));
-    reader.unread("the side, the direction and the extent of a rib");
+    let words = match reader.context.read.surface_words(reader.record) {
+        Some(SurfaceWords::Rib { flags }) => {
+            reader.out.rib_words.push(reader.feature.id.clone());
+            Some(flags)
+        }
+        _ => {
+            reader.unread("the side and the direction of a rib");
+            None
+        }
+    };
+    let stated = |bit: u32| words.map(|words| words & bit != 0);
+    let value = reader.size(&LENGTH, PositiveLength::new, "the thickness of a rib");
+    let thickness = match stated(RIB_BOTH_SIDES) {
+        Some(true) => value.map(Thickness::Symmetric),
+        side => {
+            if side.is_some() {
+                reader.unread("the side of a rib");
+            }
+            Some(Thickness::OneSide { value, side: None })
+        }
+    };
+    let growth = stated(RIB_NORMAL).map(|normal| {
+        if normal {
+            RibGrowth::Normal
+        } else {
+            RibGrowth::InPlane
+        }
+    });
     let boolean = match source_boolean(reader.record) {
         Some(SourceBoolean::NewBody) => Some(Boolean::NewBody),
         Some(SourceBoolean::Apply(op)) => reader.boolean(Some(&op), true, OWN_BOOLEAN_FIELD),
@@ -1055,10 +1090,10 @@ pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     FeatureOperation::Rib(Box::new(Rib {
-        thickness: Some(Thickness::OneSide {
-            value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a rib"),
-            side: None,
-        }),
+        thickness,
+        growth,
+        flipped: stated(RIB_FLIPPED).map(Dimension::Literal),
+        draft: reader.named_size("D3", &ANGLE, Angle::new),
         boolean,
         ..Rib::new(profile.unwrap_or_else(|| reader.unread_picks("the sketch of a rib")))
     }))
