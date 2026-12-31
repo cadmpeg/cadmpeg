@@ -10,6 +10,7 @@
 
 mod combination;
 mod external_vertex;
+mod limit_order;
 mod open_join;
 mod open_side;
 mod sheet_cut;
@@ -537,6 +538,32 @@ fn end_pick(
     (pick, note)
 }
 
+/// The distance along `travel` from the plane of `frame` to a limiting plane.
+fn limit_height(
+    frame: &FrameValue,
+    travel: Vector3,
+    plane: &Construction<kinds::Plane>,
+) -> Result<LinearForm, &'static str> {
+    let value = plane
+        .resolved
+        .as_ref()
+        .ok_or("the limiting plane has no position")?;
+    let plane = (value.origin.get(), Vector3::from(value.normal));
+    LinearForm::along_to_plane(frame, travel, plane, EPS_LIMIT_PARALLEL)
+        .ok_or("a limiting plane is perpendicular to the profile plane")
+}
+
+/// The height of a plane above another one.
+fn height_gap(upper: LinearForm, lower: LinearForm) -> LinearForm {
+    LinearForm {
+        constant: upper.constant - lower.constant,
+        slope: [
+            upper.slope[0] - lower.slope[0],
+            upper.slope[1] - lower.slope[1],
+        ],
+    }
+}
+
 /// The span of extent kind `15` from its start plane to its end plane, end
 /// face or end body, and the loss of its reading (§6.2). `against` is the
 /// stored side, or `None` where the side slot names no object.
@@ -566,23 +593,12 @@ fn between_planes(
     };
     let start = read_plane(slot(object, end, between_planes_slots::START_PLANE)?)?;
     let normal = Vector3::from(frame.z_axis);
-    let height = |frame: &FrameValue, plane: &Construction<kinds::Plane>| {
-        let value = plane
-            .resolved
-            .as_ref()
-            .ok_or("the limiting plane has no position")?;
-        let plane = (value.origin.get(), Vector3::from(value.normal));
-        LinearForm::along_to_plane(frame, normal, plane, EPS_LIMIT_PARALLEL)
-            .ok_or("a limiting plane is perpendicular to the profile plane")
-    };
+    let height =
+        |frame: &FrameValue, plane: &Construction<kinds::Plane>| limit_height(frame, normal, plane);
     let first = height(frame, &start)?;
-    let diff = |a: LinearForm, b: LinearForm| LinearForm {
-        constant: a.constant - b.constant,
-        slope: [a.slope[0] - b.slope[0], a.slope[1] - b.slope[1]],
-    };
     let (mut stop, swap, note) = if plane_id != 0 {
         let plane = read_plane(plane_id)?;
-        let gap = diff(height(frame, &plane)?, first);
+        let gap = height_gap(height(frame, &plane)?, first);
         let mut low = f64::INFINITY;
         let mut high = f64::NEG_INFINITY;
         let mut include = |[least, greatest]: [f64; 2]| {
@@ -593,7 +609,7 @@ fn between_planes(
             include([gap.constant; 2]);
         }
         for profile in run.geometry {
-            let gap = diff(
+            let gap = height_gap(
                 height(&profile.frame, &plane)?,
                 height(&profile.frame, &start)?,
             );
@@ -1287,7 +1303,18 @@ pub(crate) fn project(
                         "feature object {object_id:#x}: {reason}; the feature states its first extent only and leaves its members unstated"
                     ))
                 }));
-                losses.extend(limit_note);
+                let side = open_side::read(ir, cluster, types, object, end, &profiles, &run);
+                losses.extend(limit_note.or_else(|| {
+                    let FeatureOperation::Extrude(extrude) = &operation else {
+                        return None;
+                    };
+                    limit_order::assumed_over_region(
+                        object_id,
+                        extrude.span.as_ref(),
+                        side.as_ref(),
+                        &geometry,
+                    )
+                }));
                 losses.extend(draft_note);
                 if function == crate::feature_list::SHEET_CUTOUT_FUNCTION {
                     let shifted = extrude_profile_shift(profiles.len())
@@ -1303,11 +1330,10 @@ pub(crate) fn project(
                         &mut operation,
                     ));
                 }
-                let side = open_side::read(ir, cluster, types, object, end, &profiles, &run);
                 let all_closed = profiles.len() > 1
                     && profiles.len() == stated_profiles.len()
                     && !profile_side_unread
-                    && matches!(&side, Ok((options, _)) if options.is_empty())
+                    && matches!(&side, Ok(open) if open.chains.is_empty())
                     && profiles.iter().all(|profile| {
                         crate::sketches::profile_is_closed_complete(cluster, types, *profile)
                     });

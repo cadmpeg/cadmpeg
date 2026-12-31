@@ -143,7 +143,7 @@ pub(crate) fn encode(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
 ) -> Result<ExportBody, CodecError> {
-    let source = input.ir;
+    let source = input.ir();
     let absent = Presence::new(source).absent_parts().bodies;
     let present = if absent.is_empty() {
         Cow::Borrowed(source)

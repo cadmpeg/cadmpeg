@@ -1145,7 +1145,7 @@ pub(crate) fn affected_ids(
         let Some(Some(datum)) = datums.get(&row.feature_id).copied() else {
             continue;
         };
-        let mut candidates = (8..row.body.len()).filter_map(|offset| {
+        let candidates = (8..row.body.len()).filter_map(|offset| {
             let prefix_start = offset.checked_sub(8)?;
             (row.body.get(offset) == Some(&psb::token::COMPOUND_CLOSE)
                 && row
@@ -1171,7 +1171,7 @@ pub(crate) fn affected_ids(
                 offset: row.body_offset.checked_add(offset)?,
             })
         });
-        if let (Some(record), None) = (candidates.next(), candidates.next()) {
+        if let Some(record) = cadmpeg_core::decode::exactly_one(candidates) {
             parent_owners.insert(record.feature_id);
             result.push(record);
         }
@@ -1896,12 +1896,10 @@ fn to_angle_degrees(
     } else {
         return None;
     };
-    let mut angles = dimensions.iter().filter(|dimension| {
+    let angles = dimensions.iter().filter(|dimension| {
         dimension.feature_id == Some(row.feature_id) && dimension.dim_type == ANGULAR_DIMENSION_TYPE
     });
-    let (Some(angle), None) = (angles.next(), angles.next()) else {
-        return None;
-    };
+    let angle = cadmpeg_core::decode::exactly_one(angles)?;
     let value = angle.value?;
     let angle = if symmetric {
         RevolutionAngle::Symmetric(value)

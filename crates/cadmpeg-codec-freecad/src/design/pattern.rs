@@ -391,8 +391,8 @@ fn read_layout(
     let mode = required!(super::enumeration_selector(properties, "Mode", 0));
     if kind.ends_with("Scaled") {
         let factor = required!(PositiveReal::from_finite(required!(super::scalar_named(
-            ctx, properties, "Factor"
-        )?)));
+            properties, "Factor"
+        ))));
         return Ok((count >= 2).then_some(ReadLayout::Single(ReadStage::Scale { factor, count })));
     }
     if kind.ends_with("LinearPattern") {
@@ -548,7 +548,7 @@ pub(super) fn read_legacy_draft_array(
                 Err(Some(error)) => return Err(error),
                 Err(None) => return Ok(None),
             };
-            let angle = required!(super::scalar_named(ctx, properties, "Angle")?);
+            let angle = required!(super::scalar_named(properties, "Angle"));
             if count > 1
                 && (angle.get() <= 0.0
                     || angle.get() > 360.0 + crate::product::array_layout::EPS_FULL_TURN_DEGREES)
@@ -751,14 +751,14 @@ pub(super) fn read_spacing(
         - 1;
     let spacing = match mode {
         0 => {
-            let extent = required!(super::scalar_named(ctx, properties, &name(extent))?);
+            let extent = required!(super::scalar_named(properties, &name(extent)));
             if count > 1 && extent.get() <= 0.0 {
                 return Ok(None);
             }
             ReadSpacing::Extent(extent)
         }
         1 => {
-            let offset = required!(super::scalar_named(ctx, properties, &name("Offset"))?);
+            let offset = required!(super::scalar_named(properties, &name("Offset")));
             let (mut spacings, mut pattern) = (Vec::new(), Vec::new());
             if count > 1 {
                 spacings = required!(list(&name("Spacings"))?);

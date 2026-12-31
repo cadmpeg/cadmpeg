@@ -1363,7 +1363,39 @@ A `CLSID_JFix2d` object has 30 bytes:
 | Offset | Field |
 | ---: | --- |
 | 8 | `u32` identifier of the fixed curve |
-| 12 | 18-byte whole-entity selector |
+| 12 | `u32` point number |
+| 16 | six zero bytes |
+| 22 | `u32` point number, repeated |
+| 26 | `u32` selector of the fixed part |
+
+A relation that fixes the whole curve stores `0xFFFFFFFF` in both point number
+fields and the selector `0x00004000`. A relation that fixes one point of the
+curve stores the number of the point in both fields. Its selector is the
+keypoint selector of the same point:
+
+| Curve | Point number | Selector | Point |
+| --- | ---: | ---: | --- |
+| line | `0` | `0x1` | start |
+| line | `1` | `0x2` | end |
+| line | `2` | `0x20` | midpoint |
+| circle or hole position | `0` | `0x4` | centre |
+| arc | `0` | `0x4` | centre |
+| arc | `1` | `0x1` | stored start |
+| arc | `2` | `0x2` | stored end |
+
+The stored start and end of a clockwise arc map to the canonical points as for
+the other keypoint selectors. The point number of a hole position is an
+assumption from the point indices of the dimension operands below. The decoder
+also assumes these point numbers:
+
+- `0` with `0x4` for a `CLSID_JPoint2d` member
+- the numbers of a circular arc for an elliptical arc
+- `0` with `0x1` for the start and `1` with `0x2` for the end of a spline
+
+Each assumed point number charges `sketch.fixed-point-assumed` (DR-4523). The
+decoder states the fixed point as a fixed keypoint of the curve. The relation
+stays unread when the two point numbers differ, when the selector does not agree
+with the point number, or when the curve is of another type.
 
 A `CLSID_JSymmetric2d` object has 26 bytes and states reflection symmetry of
 two operands about an axis line:
@@ -1527,11 +1559,11 @@ A member whose layout and operands parse but whose stored value or geometry
 disagrees with the saved sketch state is reported by class and reason in
 `sketch.relation-disagrees`.
 
-A fixed-curve selector is `u32` `0xFFFFFFFF` followed by the bytes
-`00 00 00 00 00 00 FF FF FF FF 00 40 00 00`. With the same suffix, selector
-`0` fixes the start of a line and selector `1` fixes its end. Other point-fix
-selectors stay unread. Each generated keypoint has the construction role of
-its curve.
+A `CLSID_JFix2d` object on a line can hold point number `0` or `1` at offset
+12 with the whole-curve values at offsets 22 and 26. The decoder assumes that
+such an object fixes the start (`0`) or the end (`1`) of the line, with
+`sketch.fixed-point-assumed` (DR-4523). Each
+generated keypoint has the construction role of its curve.
 
 A dimension has a design parameter when it has a name, is driven, has a
 readable formula or external formula link, or is an input of a stated formula.
@@ -1656,11 +1688,37 @@ the feature unresolved with `feature.extent-unread`. The decoder requires
 exactly one end operand. For two planes, it compares intersection heights along
 the profile normal over the sketch curves that read. A spline counts with its
 poles, because it lies in their convex hull. The lower plane starts the span. Planes that touch at the edge of the profile keep this order.
+This comparison is complete for a closed profile only: the difference of the
+two heights is linear, so its values in the region lie between its values on
+the boundary.
 The side does not order two planes: with side `2` the end plane can be the
 lower one, and the side can be empty. When the planes cross inside the
 profile or among the poles of a spline, or no curve establishes the order, the
 decoder assumes that the span runs from the stored start plane to the stored
 end plane and charges `feature.limit-order-assumed`.
+
+The region of an open profile reaches past the sketch curves. It is the stated
+side of the chain and of the extensions of its two ends, and the body limits
+it. The file states no bound of the body before the feature. Parallel planes
+keep one order in the whole region. Planes that are not parallel cross on one
+line of the profile plane, and their order is opposite in the half-plane past
+that line. The order of the curves is certain for the region when all these
+conditions are true for each open chain:
+
+- The two ends of the chain are lines. A line extends along itself. The
+  extension of an arc, an elliptical arc or a spline is not settled (DR-4247).
+- Neither extension meets the chain or the other extension.
+- Neither extension enters the half-plane.
+- The half-plane is not on the side of the chain that the feature uses. A side
+  that does not read, or that charges
+  `feature.open-profile-side-assumed`, counts as both sides.
+
+Each chain uses the line in its own profile plane. Planes whose height
+difference does not change in that plane do not cross in it.
+
+When a condition is false, the decoder keeps the order of the curves as an
+assumption and charges `feature.limit-order-assumed`.
+
 A plane perpendicular to the profile plane, or limits that coincide over the
 profile, leave the feature unresolved with `feature.extent-unread`.
 

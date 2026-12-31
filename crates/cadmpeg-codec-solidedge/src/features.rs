@@ -12,7 +12,7 @@ use crate::container::DocStreams;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
+use cadmpeg_ir::design::container::{Folder, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
@@ -1622,29 +1622,11 @@ pub(crate) fn project<'a>(
     };
     let id = container_id();
     let (rollback, at) = Rollback::built_through(&id, &members, built);
-    let container = Container::Ordered {
-        id: id.clone(),
-        name: None,
-        kind: OrderedKind::Timeline,
-        members,
-        folders,
-        rollback,
-        placement: None,
-    };
-    let scope = ir.scope_entry(definition);
-    scope.roots.push(id);
-    scope
+    let targets_at_end = matches!(rollback, Some(Rollback::End));
+    ir.add_scope_timeline(definition, id, features, folders, rollback);
+    ir.scope_entry(definition)
         .current
         .push(CurrentState::new(at, EvaluationStatus::Current));
-    let targets_at_end = matches!(
-        container,
-        Container::Ordered {
-            rollback: Some(Rollback::End),
-            ..
-        }
-    );
-    ir.design.containers.push(container);
-    ir.design.features.extend(features);
     crate::sketches::project(ctx, cluster, types, &listed, ir, losses)?;
     part_copy::project(ctx, snapshot, cluster, types, &listed, ir, losses)?;
     crate::stored_body::project(cluster, types, &listed, &stored.keys, ir, losses);

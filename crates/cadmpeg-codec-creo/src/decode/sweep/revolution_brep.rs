@@ -13,7 +13,7 @@ use super::pcurves::{
     add_extrusion_pcurve, revolution_face_sense, revolution_profile_boundary_pcurve,
     revolved_brep_surface, RevolutionBoundary, SweptPcurve,
 };
-use super::profiles::{extrusion_profile_signed_area, resolved_sketch_profiles};
+use super::profiles::{extrusion_profile_signed_area, resolved_sketch_profiles_with_reason};
 use super::surfaces::revolved_section_circle;
 use crate::container::ContainerScan;
 use crate::decode::sketch_transfer::recipe::{
@@ -121,11 +121,18 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             skip("has no sketch of its section; its B-rep was skipped");
             continue;
         };
-        let Some(mut profiles) = resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 2)?
-        else {
-            skip("has a section profile that is not a closed chain of resolved curves; its B-rep was skipped");
-            continue;
-        };
+        let mut profiles =
+            match resolved_sketch_profiles_with_reason(ctx, source_carriers, &sketch_id, 2)? {
+                Ok(profiles) => profiles,
+                Err(reason) => {
+                    losses.push(
+                        crate::loss::CreoLossCode::BrepTransferIncomplete.note(format!(
+                            "Revolution feature {feature_id} {reason}; its B-rep was skipped."
+                        )),
+                    );
+                    continue;
+                }
+            };
         let [profile] = profiles.as_mut_slice() else {
             skip("has a section of several closed profiles; its B-rep was skipped");
             continue;
@@ -161,11 +168,28 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
         let mut refusal = crate::lane_refusal::LaneRefusals::new();
         let mut surfaces = Vec::new();
         let mut complete = true;
+        let count = profile.len();
         for (index, entity) in profile.iter().enumerate() {
+            let next = index
+                .checked_add(1)
+                .and_then(|next| next.checked_rem(count))
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("revolution profile index overflow")
+                })?;
             let Some(geometry) = entity.geometry().to_sketch() else {
                 complete = false;
                 break;
             };
+            if vertex_curves[index].is_none()
+                && vertex_curves[next].is_none()
+                && matches!(
+                    geometry,
+                    crate::decode::section::SectionGeometry::Line { .. }
+                )
+            {
+                surfaces.push(None);
+                continue;
+            }
             let Some(surface) = revolved_brep_surface(
                 transform,
                 &geometry,
@@ -177,7 +201,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 complete = false;
                 break;
             };
-            surfaces.push(surface);
+            surfaces.push(Some(surface));
         }
         let surface_geometries = complete.then_some(surfaces);
         let Some(surface_geometries) = surface_geometries else {
@@ -193,9 +217,13 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
         let mut boundary_rows = Vec::new();
         let mut complete = true;
         for (index, segment) in profile.iter().enumerate() {
+            let Some(surface_geometry) = surface_geometries[index].as_ref() else {
+                boundary_rows.push(Vec::new());
+                continue;
+            };
             let next = index
                 .checked_add(1)
-                .and_then(|next| next.checked_rem(profile.len()))
+                .and_then(|next| next.checked_rem(count))
                 .ok_or_else(|| {
                     cadmpeg_core::CodecError::malformed("revolution profile index overflow")
                 })?;
@@ -234,7 +262,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 let Some(row) = PrevalidatedRevolutionBoundary::new(
                     transform,
                     segment,
-                    &surface_geometries[index],
+                    surface_geometry,
                     &axis,
                     (section_point, boundary),
                     &mut diagnostics,
@@ -264,6 +292,10 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
         let mut face_senses = Vec::new();
         let mut complete = true;
         for (index, (segment, surface)) in profile.iter().zip(&surface_geometries).enumerate() {
+            let Some(surface) = surface.as_ref() else {
+                face_senses.push(None);
+                continue;
+            };
             let Some(sense) = revolution_face_sense(
                 ctx,
                 transform,
@@ -282,7 +314,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 complete = false;
                 break;
             };
-            face_senses.push(sense);
+            face_senses.push(Some(sense));
         }
         let face_senses = complete.then_some(face_senses);
         let Some(face_senses) = face_senses else {
@@ -350,6 +382,9 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             .zip(boundaries)
             .enumerate()
         {
+            let (Some(surface_geometry), Some(face_sense)) = (surface_geometry, face_sense) else {
+                continue;
+            };
             let next = index
                 .checked_add(1)
                 .and_then(|next| next.checked_rem(count))

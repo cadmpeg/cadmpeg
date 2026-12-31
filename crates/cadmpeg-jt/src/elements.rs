@@ -836,9 +836,7 @@ fn parse_partition_tail(
         if partition_flags & !1 != 0 {
             return None;
         }
-        let name_count_raw = view.u32_le()?;
-        let (name_count, name_bytes) = view.take_counted(u64::from(name_count_raw), 2)?;
-        let file_name = match cadmpeg_core::decode::utf16le_text(name_bytes, name_count, false) {
+        let file_name = match cadmpeg_core::decode::utf16le_counted(&mut view) {
             Ok(value) => value,
             Err(CodecError::Malformed(_)) => return None,
             Err(error) => return Some(Err(error)),

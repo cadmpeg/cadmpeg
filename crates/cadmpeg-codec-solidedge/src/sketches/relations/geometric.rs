@@ -21,8 +21,8 @@ use super::super::current_members::curve_ends;
 use super::dimensions::SavedGeometry;
 use super::origin_proxy;
 use super::{
-    aligned_to_x, constraint_id, constraint_id_indexed, point_position, MemberOutcome, PointKind,
-    RelationCtx,
+    aligned_to_x, constraint_id, constraint_id_indexed, point_number_selector, point_position,
+    MemberOutcome, PointKind, RelationCtx, SEL_CENTER, SEL_END, SEL_START,
 };
 use crate::layout::{
     fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, orientation_2d, pair_relation_2d,
@@ -47,10 +47,10 @@ const OFFSET_CLASS: &str = "CLSID_JOffsetCns2d";
 const SYM_SEL_LINE: u32 = 0x0;
 const SYM_SEL_CENTER: u32 = 0x4;
 
-const FIX_WHOLE_ENTITY: [u8; 18] = [
-    0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x40,
-    0x00, 0x00,
-];
+/// The point number of a fix relation on a whole curve (§5.5).
+const FIX_NO_POINT: u32 = 0xFFFF_FFFF;
+/// The selector of a fix relation on a whole curve (§5.5).
+const FIX_SEL_WHOLE: u32 = 0x4000;
 
 /// First entry offset and minimum record length of `CLSID_JOffsetCns2d` (§5.5).
 const OFFSET_FIRST_ENTRY: usize = 40;
@@ -326,44 +326,93 @@ fn project_fix(
     if b.len() != fix_2d::LEN {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     }
-    let Some(entity) = View::u32_le_at(b, fix_2d::ENTITY) else {
+    let (Some(entity), Some(number), Some(repeated), Some(selector)) = (
+        View::u32_le_at(b, fix_2d::ENTITY),
+        View::u32_le_at(b, fix_2d::POINT),
+        View::u32_le_at(b, fix_2d::POINT_REPEAT),
+        View::u32_le_at(b, fix_2d::SELECTOR),
+    ) else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    let whole = b.get(fix_2d::TAIL..fix_2d::LEN) == Some(&FIX_WHOLE_ENTITY[..]);
-    if !whole {
-        if fix_2d::TAIL
-            .checked_add(4)
-            .and_then(|start| b.get(start..fix_2d::LEN))
-            != Some(&FIX_WHOLE_ENTITY[4..])
-        {
-            return Ok(MemberOutcome::Unread("unsupported fix selector"));
-        }
-        let kind = match View::u32_le_at(b, fix_2d::TAIL) {
-            Some(0) => PointKind::Start,
-            Some(1) => PointKind::End,
-            _ => return Ok(MemberOutcome::Unread("unsupported fix selector")),
-        };
-        if !rctx
-            .sketch
-            .curves
-            .get(&entity)
-            .is_some_and(|(_, curve)| is_line(curve))
-        {
-            return Ok(MemberOutcome::Unread("unsupported fix operand"));
-        }
-        let Some(plan) = rctx.keypoints.plan_canonical(rctx.sketch, entity, kind) else {
-            return Ok(MemberOutcome::Unread("unsupported fix selector"));
-        };
-        let point = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
-        rctx.emit(
-            constraint_id(rctx.source_profile, object.id),
-            "project Solid Edge sketch point fix",
-            SketchRelation::Fixed {
-                of: Operand::Entity(point),
-            },
-        )?;
-        return Ok(MemberOutcome::Emitted);
+    if b.get(fix_2d::ZERO..fix_2d::POINT_REPEAT) != Some(&fix_2d::ZERO_VALUE[..]) {
+        return Ok(MemberOutcome::Unread("unsupported fix selector"));
     }
+    match (number, repeated, selector) {
+        (FIX_NO_POINT, FIX_NO_POINT, FIX_SEL_WHOLE) => project_curve_fix(rctx, object, entity),
+        (0 | 1, FIX_NO_POINT, FIX_SEL_WHOLE) => {
+            let Some((_, curve @ PlanarCurve::Line { .. })) = rctx.sketch.curves.get(&entity)
+            else {
+                return Ok(MemberOutcome::Unread("unsupported fix operand"));
+            };
+            let Some(selector) = point_number_selector(curve, number) else {
+                return Ok(MemberOutcome::Unread("unsupported fix selector"));
+            };
+            project_point_fix(rctx, object, entity, selector, true)
+        }
+        _ if number == repeated => {
+            let Some((_, curve)) = rctx.sketch.curves.get(&entity) else {
+                return Ok(MemberOutcome::Unread(
+                    rctx.missing_operand_reason(&[entity]),
+                ));
+            };
+            if fixed_point_selector(curve, number) != Some(selector) {
+                return Ok(MemberOutcome::Unread("unsupported fix selector"));
+            }
+            let assumed = !matches!(
+                curve,
+                PlanarCurve::Line { .. } | PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. }
+            );
+            project_point_fix(rctx, object, entity, selector, assumed)
+        }
+        _ => Ok(MemberOutcome::Unread("unsupported fix selector")),
+    }
+}
+
+/// The keypoint selector that agrees with the point number of a fix relation on
+/// `curve`. An elliptical arc numbers its points as a circular arc (§5.5).
+fn fixed_point_selector(curve: &PlanarCurve, number: u32) -> Option<u32> {
+    match (curve, number) {
+        (PlanarCurve::Ellipse { .. }, 0) => Some(SEL_CENTER),
+        (PlanarCurve::Ellipse { range: Some(_), .. }, 1) => Some(SEL_START),
+        (PlanarCurve::Ellipse { range: Some(_), .. }, 2) => Some(SEL_END),
+        _ => point_number_selector(curve, number),
+    }
+}
+
+/// State one point of a curve as fixed. `assumed` marks a point number that is
+/// read by an assumption (§5.5).
+fn project_point_fix(
+    rctx: &mut RelationCtx<'_, '_>,
+    object: &Object<'_>,
+    entity: u32,
+    selector: u32,
+    assumed: bool,
+) -> Result<MemberOutcome, CodecError> {
+    let Some(plan) = rctx.keypoints.plan(rctx.sketch, entity, selector) else {
+        return Ok(MemberOutcome::Unread("unsupported fix selector"));
+    };
+    let point = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
+    rctx.emit(
+        constraint_id(rctx.source_profile, object.id),
+        "project Solid Edge sketch point fix",
+        SketchRelation::Fixed {
+            of: Operand::Entity(point),
+        },
+    )?;
+    if assumed {
+        let count = &mut rctx.out.assumed_fixed_points;
+        *count = count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("assumed fixed point count overflows"))?;
+    }
+    Ok(MemberOutcome::Emitted)
+}
+
+fn project_curve_fix(
+    rctx: &mut RelationCtx<'_, '_>,
+    object: &Object<'_>,
+    entity: u32,
+) -> Result<MemberOutcome, CodecError> {
     let Some((id, _)) = rctx.sketch.curves.get(&entity) else {
         return Ok(MemberOutcome::Unread(
             rctx.missing_operand_reason(&[entity]),
@@ -920,23 +969,21 @@ fn project_proxy_offset(rctx: &mut RelationCtx<'_, '_>, raw_pairs: &[(u32, u32)]
     };
     if distances
         .iter()
-        .any(|&d| !d.is_finite() || (d - first).abs() > EPS_OFFSET_MM)
+        .any(|&d| !d.is_finite() || (d.abs() - first.abs()).abs() > EPS_OFFSET_MM)
     {
-        if distances
-            .iter()
-            .all(|&d| d.is_finite() && (d.abs() - first.abs()).abs() <= EPS_OFFSET_MM)
-        {
-            return MemberOutcome::Unread("offset pairs have conflicting signed directions");
-        }
         return MemberOutcome::Disagrees("offset pairs have unequal distances");
     }
     if first.abs() <= EPS_OFFSET_MM {
         return MemberOutcome::Unread("offset pair endpoints do not match");
     }
-    let Some(length) = Length::new(first) else {
-        return MemberOutcome::Unread("invalid offset distance");
-    };
-    for (id_d, _, projected, _) in entries {
+    let mut lengths = Vec::with_capacity(distances.len());
+    for dist in distances {
+        let Some(length) = Length::new(dist) else {
+            return MemberOutcome::Unread("invalid offset distance");
+        };
+        lengths.push(length);
+    }
+    for ((id_d, _, projected, _), length) in entries.into_iter().zip(lengths) {
         rctx.out.derived.insert(
             id_d,
             Derivation::new(
@@ -1038,21 +1085,44 @@ fn project_offset(
     let Some(&first) = distances.first() else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    if distances
+    let same_sign = distances
         .iter()
-        .any(|&d| !d.is_finite() || (d - first).abs() > EPS_OFFSET_MM)
-    {
-        if distances
+        .all(|&d| d.is_finite() && (d - first).abs() <= EPS_OFFSET_MM);
+    if !same_sign {
+        if !distances
             .iter()
             .all(|&d| d.is_finite() && (d.abs() - first.abs()).abs() <= EPS_OFFSET_MM)
         {
-            return Ok(MemberOutcome::Unread(
-                "offset pairs have conflicting signed directions",
+            return Ok(MemberOutcome::Disagrees(
+                "offset pairs have unequal distances",
             ));
         }
-        return Ok(MemberOutcome::Disagrees(
-            "offset pairs have unequal distances",
-        ));
+        let Some(primary) = Length::new(first) else {
+            return Ok(MemberOutcome::Unread("invalid offset distance"));
+        };
+        let Some(opposite) = Length::new(-first) else {
+            return Ok(MemberOutcome::Unread("invalid offset distance"));
+        };
+        let mut aligned = Vec::new();
+        let mut reversed = Vec::new();
+        for (pair, &dist) in pairs.into_iter().zip(&distances) {
+            if (dist - first).abs() <= EPS_OFFSET_MM {
+                aligned.push(pair);
+            } else {
+                reversed.push(pair);
+            }
+        }
+        for (idx, group, length) in [(0_u32, aligned, primary), (1_u32, reversed, opposite)] {
+            rctx.emit(
+                constraint_id_indexed(rctx.source_profile, object.id, idx),
+                "project Solid Edge sketch offset constraint",
+                SketchRelation::Offset(SketchOffset {
+                    pairs: group,
+                    ..SketchOffset::new(Dimension::Literal(length))
+                }),
+            )?;
+        }
+        return Ok(MemberOutcome::Emitted);
     }
     let Some(length) = Length::new(first) else {
         return Ok(MemberOutcome::Unread("invalid offset distance"));

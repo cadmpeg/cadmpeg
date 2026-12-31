@@ -2004,7 +2004,7 @@ fn collect_body_appearances(
     if bodies.is_empty() {
         return Ok(out);
     }
-    let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes, workers);
+    let nodes = crate::design::decode::presentation::typed_browser_node_entities(bytes, metadata)?;
     let containers = metadata
         .types
         .iter()
