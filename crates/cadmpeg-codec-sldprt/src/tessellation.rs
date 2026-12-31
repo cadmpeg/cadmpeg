@@ -3173,7 +3173,6 @@ fn signed_area_twice(left: Point2, middle: Point2, right: Point2) -> f64 {
 
 #[derive(Debug, Clone)]
 struct SweptEdge {
-    index: usize,
     start: Point2,
     end: Point2,
     u: (f64, f64),
@@ -3185,9 +3184,7 @@ impl SweptEdge {
         let mut edges = polygon
             .iter()
             .zip(polygon.iter().cycle().skip(1))
-            .enumerate()
-            .map(|(index, (&start, &end))| Self {
-                index,
+            .map(|(&start, &end)| Self {
                 start,
                 end,
                 u: (start.u.min(end.u), start.u.max(end.u)),

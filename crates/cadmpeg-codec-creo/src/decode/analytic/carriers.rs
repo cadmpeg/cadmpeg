@@ -15,7 +15,6 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, SurfaceId, UnknownId};
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::numeric::planar::encloses;
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};

@@ -25,9 +25,6 @@ use super::{
     parameter_points_agree, proved_circle_loop_parameters, vectors_are_parallel, FaceBoundary,
     NativeCurveEvidence, ProjectedRing, EPS_PARAMETER_AGREE,
 };
-use crate::decode::analytic::carriers::{
-    polygon_strictly_contains, polygon_strictly_contains_polygon,
-};
 
 const EPS_REGION: f64 = 1.0e-9;
 
