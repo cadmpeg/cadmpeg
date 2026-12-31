@@ -20,7 +20,6 @@ use crate::om::discriminators::DraftBinary32Branch;
 use crate::om::draft_identity::DraftIdentityForm;
 use crate::om::draft_identity::DraftIdentityFrame;
 use crate::om::scalar_run::FramedScalarRun;
-use cadmpeg_core::nonempty::NonEmpty;
 use cadmpeg_core::printable::PrintableString;
 use cadmpeg_core::CodecError;
 use serde::Deserialize;

@@ -73,7 +73,6 @@ use crate::om::compact::LocatedCompactIndex;
 use crate::om::fixed::Q155;
 use crate::om::operation_state::{operation_state, OperationState};
 use crate::om::reference_index::PayloadIndexToken;
-use cadmpeg_core::nonempty::NonEmpty;
 
 use crate::om::discriminators::ConstructionBinary64Frame;
 use crate::om::scalar::ShiftedBinary64;

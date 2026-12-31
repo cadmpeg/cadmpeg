@@ -51,7 +51,7 @@ impl<F: ScalarFrame> FramedScalarRun<F, u64> {
         (values, raw_values): (Vec<V>, Vec<R>),
         value_payload_offsets: Vec<u64>,
         value_source_offsets: Vec<u64>,
-        atom: impl Fn(V, R) -> Result<F::Atom, String>,
+        atom: impl Fn(V, R) -> Result<F::Atom, &'static str>,
         (atom_name, length_error): (&str, &str),
     ) -> Result<Self, String> {
         let count = values.len();

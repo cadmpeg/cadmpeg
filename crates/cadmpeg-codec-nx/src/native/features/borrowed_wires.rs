@@ -67,14 +67,15 @@ pub(super) fn serialize_feature_header<M: SerializeMap>(
 pub(in crate::native) fn serialize_column<'a, M, T, V>(
     wire: &mut M,
     key: &str,
-    items: &'a [T],
+    items: impl IntoIterator<Item = &'a T, IntoIter: Clone>,
     map: impl Fn(&'a T) -> V + Clone,
 ) -> Result<(), M::Error>
 where
     M: SerializeMap,
+    T: 'a,
     V: Serialize,
 {
-    wire.serialize_entry(key, &IterWire(items.iter().map(map)))
+    wire.serialize_entry(key, &IterWire(items.into_iter().map(map)))
 }
 
 pub(in crate::native) fn serialize_token_pair<M: SerializeMap, V: Serialize>(

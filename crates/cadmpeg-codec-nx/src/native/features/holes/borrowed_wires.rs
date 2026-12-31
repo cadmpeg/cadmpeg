@@ -9,7 +9,6 @@ use super::{
     FeatureSimpleHoleRepeatedScalarLane, FeatureSimpleHoleRepeatedScalarLaneBlockReferences,
     FeatureSymbolicThreadTextFrame,
 };
-use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
@@ -30,12 +29,14 @@ impl Serialize for FeatureSimpleHoleRepeatedScalarLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
         serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
-        let values = self.values.as_slice();
-        serialize_column(&mut wire, "values", values, |t| t.scalar.value().get())?;
-        serialize_column(&mut wire, "raw_values", values, |t| {
+        let values = self.values.iter();
+        serialize_column(&mut wire, "values", values.clone(), |t| {
+            t.scalar.value().get()
+        })?;
+        serialize_column(&mut wire, "raw_values", values.clone(), |t| {
             cadmpeg_ir::native::bytes::NativeBytes::from(t.scalar.raw())
         })?;
-        serialize_column(&mut wire, "first_witness_offsets", values, |t| {
+        serialize_column(&mut wire, "first_witness_offsets", values.clone(), |t| {
             t.witness_offsets[0]
         })?;
         serialize_column(&mut wire, "second_witness_offsets", values, |t| {
