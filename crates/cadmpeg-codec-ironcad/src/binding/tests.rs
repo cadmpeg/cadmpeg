@@ -212,7 +212,7 @@ fn a_repeat_record_that_gets_no_place_is_reported() {
     assert_eq!(
         losses
             .iter()
-            .filter(|loss| loss.code == crate::loss::IronCadLossCode::PlacementUnbound.kind())
+            .filter(|loss| loss.code == crate::loss::IronCadLossCode::PlacementUnbound.note("").code)
             .count(),
         1
     );
