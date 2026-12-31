@@ -1157,16 +1157,10 @@ fn chamfer(
         return Err("the edge slot names no topology proxy".to_owned());
     };
     let mut selections = Vec::new();
-    let unread_operands = Vec::new();
     let mut stated = true;
     for index in 0..count {
-        let (edges, read) = edges_of(
-            cluster,
-            types,
-            object,
-            end,
-            stride(CHAMFER_EDGES_AFTER_NAME, index, CHAMFER_STRIDE)?,
-        )?;
+        let edges_at = stride(CHAMFER_EDGES_AFTER_NAME, index, CHAMFER_STRIDE)?;
+        let (edges, read) = edges_of(cluster, types, object, end, edges_at)?;
         stated &= read;
         selections.push(edges);
     }
@@ -1223,7 +1217,7 @@ fn chamfer(
                 .collect(),
             ..Chamfer::new(BlendControls::default())
         })),
-        unread: unread_operands,
+        unread: Vec::new(),
         selection_unread: !stated || has_reference,
         thread: ThreadNotes::default(),
         radii_assumed: 0,

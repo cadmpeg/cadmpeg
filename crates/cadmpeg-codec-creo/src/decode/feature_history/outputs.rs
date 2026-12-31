@@ -409,12 +409,6 @@ pub(in super::super) fn sweep_output_kind(
     })
 }
 
-pub(super) fn sweep_solid(
-    output_kind: Option<cadmpeg_ir::design::options::BodyForm>,
-) -> Option<cadmpeg_ir::design::options::BodyForm> {
-    output_kind
-}
-
 #[cfg(test)]
 mod evaluated_kind_tests {
     use super::evaluated_sweep_body_kind;
