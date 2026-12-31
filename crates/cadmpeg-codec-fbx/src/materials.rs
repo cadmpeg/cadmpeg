@@ -10,12 +10,13 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearanceTarget, TextureAssetId, TextureMap2d, TextureRef,
+    Appearance, AppearanceBinding, AppearanceTarget, BumpMap, TextureAssetId, TextureMap2d,
+    TextureRef,
 };
 use cadmpeg_ir::assets::{image_media_type_from_bytes, Asset, AssetId};
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, TessellationId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
@@ -45,8 +46,12 @@ pub(crate) struct FbxMaterial {
     pub(crate) diffuse_factor: Option<f64>,
     pub(crate) ambient_color: Option<[f64; 3]>,
     pub(crate) specular_color: Option<[f64; 3]>,
+    pub(crate) specular_factor: Option<f64>,
     pub(crate) emissive_color: Option<[f64; 3]>,
+    pub(crate) emissive_factor: Option<f64>,
     pub(crate) shininess: Option<f64>,
+    pub(crate) reflection_factor: Option<f64>,
+    pub(crate) bump_factor: Option<f64>,
     pub(crate) transparency_factor: Option<f64>,
     pub(crate) opacity: Option<f64>,
     pub(crate) metallic: Option<f64>,
@@ -148,17 +153,25 @@ pub(crate) fn extract_material(
         fbx_id,
         name,
         shading_model,
-        base_color: vec3("BaseColor"),
+        base_color: vec3("BaseColor").or_else(|| vec3("base_color")),
         diffuse_color: vec3("DiffuseColor").or_else(|| vec3("Diffuse")),
         diffuse_factor: scalar("DiffuseFactor"),
         ambient_color: vec3("AmbientColor").or_else(|| vec3("Ambient")),
         specular_color: vec3("SpecularColor").or_else(|| vec3("Specular")),
-        emissive_color: vec3("EmissiveColor").or_else(|| vec3("Emissive")),
+        specular_factor: scalar("SpecularFactor"),
+        emissive_color: vec3("EmissiveColor")
+            .or_else(|| vec3("Emissive"))
+            .or_else(|| vec3("emissive_color")),
+        emissive_factor: scalar("EmissiveFactor"),
         shininess: scalar("ShininessExponent").or_else(|| scalar("Shininess")),
+        reflection_factor: scalar("ReflectionFactor"),
+        bump_factor: scalar("BumpFactor").or_else(|| scalar("NormalScale")),
         transparency_factor: scalar("TransparencyFactor"),
         opacity: scalar("Opacity"),
-        metallic: scalar("Metallic").or_else(|| scalar("Metalness")),
-        roughness: scalar("Roughness"),
+        metallic: scalar("Metallic")
+            .or_else(|| scalar("Metalness"))
+            .or_else(|| scalar("metallic")),
+        roughness: scalar("Roughness").or_else(|| scalar("roughness")),
     }
 }
 
@@ -265,18 +278,27 @@ fn insert_prop(
 fn map_slot_name(raw: &str) -> String {
     let trimmed = raw.trim();
     match trimmed {
-        "DiffuseColor" | "Diffuse" => "diffuse_color".to_owned(),
-        "BaseColor" => "base_color".to_owned(),
-        "NormalMap" => "normal_map".to_owned(),
+        "DiffuseColor" | "Diffuse" | "TEX_color_map" => "diffuse_color".to_owned(),
+        "BaseColor" | "base_color" => "base_color".to_owned(),
+        "NormalMap" | "Normal" | "TEX_normal_map" => "normal_map".to_owned(),
         "Bump" => "bump".to_owned(),
         "SpecularColor" => "specular_color".to_owned(),
-        "EmissiveColor" => "emissive_color".to_owned(),
-        "TransparencyFactor" | "TransparentColor" => "transparency".to_owned(),
-        "Roughness" => "roughness".to_owned(),
-        "Metallic" | "Metalness" => "metallic".to_owned(),
+        "EmissiveColor" | "TEX_emissive_map" => "emissive_color".to_owned(),
+        "TransparencyFactor" | "TransparentColor" | "Opacity" => "transparency".to_owned(),
+        "Roughness" | "TEX_roughness_map" => "roughness".to_owned(),
+        "Metallic" | "Metalness" | "TEX_metallic_map" => "metallic".to_owned(),
+        "TEX_ao_map" => "ambient_occlusion".to_owned(),
         "" => "diffuse_color".to_owned(),
         other => other.to_ascii_lowercase(),
     }
+}
+
+/// Maps a Blinn-Phong shininess exponent to an equivalent perceptual GGX roughness in `[0, 1]`.
+fn roughness_from_shininess(shininess: f64) -> Option<f64> {
+    if !shininess.is_finite() || shininess < 0.0 {
+        return None;
+    }
+    Some((2.0 / (shininess + 2.0)).sqrt().clamp(0.0, 1.0))
 }
 
 /// Scene material/texture/video collections passed to [`lower_materials_and_assets`].
@@ -410,27 +432,43 @@ pub(crate) fn lower_materials_and_assets(
                 Some(b),
             );
         }
+        insert_prop(
+            &mut appearance.properties,
+            cadmpeg_core::nonblank_const!("specular_factor"),
+            mat.specular_factor,
+        );
         if let Some([r, g, b]) = mat.emissive_color {
+            let ef = mat.emissive_factor.filter(|v| v.is_finite()).unwrap_or(1.0);
             insert_prop(
                 &mut appearance.properties,
                 cadmpeg_core::nonblank_const!("emissive_r"),
-                Some(r),
+                Some(r * ef),
             );
             insert_prop(
                 &mut appearance.properties,
                 cadmpeg_core::nonblank_const!("emissive_g"),
-                Some(g),
+                Some(g * ef),
             );
             insert_prop(
                 &mut appearance.properties,
                 cadmpeg_core::nonblank_const!("emissive_b"),
-                Some(b),
+                Some(b * ef),
             );
         }
         insert_prop(
             &mut appearance.properties,
+            cadmpeg_core::nonblank_const!("emissive_factor"),
+            mat.emissive_factor,
+        );
+        insert_prop(
+            &mut appearance.properties,
             cadmpeg_core::nonblank_const!("shininess"),
             mat.shininess,
+        );
+        insert_prop(
+            &mut appearance.properties,
+            cadmpeg_core::nonblank_const!("reflection_factor"),
+            mat.reflection_factor,
         );
         insert_prop(
             &mut appearance.properties,
@@ -442,15 +480,23 @@ pub(crate) fn lower_materials_and_assets(
             cadmpeg_core::nonblank_const!("opacity"),
             mat.opacity,
         );
+        let metallic = mat
+            .metallic
+            .and_then(clamp_unit)
+            .or_else(|| mat.reflection_factor.and_then(clamp_unit));
         insert_prop(
             &mut appearance.properties,
             cadmpeg_core::nonblank_const!("metallic"),
-            mat.metallic,
+            metallic,
         );
+        let roughness = mat
+            .roughness
+            .and_then(clamp_unit)
+            .or_else(|| mat.shininess.and_then(roughness_from_shininess));
         insert_prop(
             &mut appearance.properties,
             cadmpeg_core::nonblank_const!("roughness"),
-            mat.roughness,
+            roughness,
         );
 
         if let Some(links) = mat_textures.get(&mat.fbx_id) {
@@ -543,11 +589,26 @@ pub(crate) fn lower_materials_and_assets(
                     ..TextureMap2d::new()
                 };
 
+                let slot = map_slot_name(&link.slot);
+                let bump = match slot.as_str() {
+                    "normal_map" => Some(BumpMap {
+                        normal_map: Some(true),
+                        normal_scale: mat.bump_factor.and_then(FiniteReal::new),
+                        ..BumpMap::new()
+                    }),
+                    "bump" => Some(BumpMap {
+                        normal_map: Some(false),
+                        depth: mat.bump_factor.and_then(Length::new),
+                        ..BumpMap::new()
+                    }),
+                    _ => None,
+                };
                 appearance.textures.push(TextureRef {
                     paths,
+                    bump,
                     ..TextureRef::new(
                         TextureAssetId::Asset(asset_id),
-                        map_slot_name(&link.slot),
+                        slot,
                         "FbxTexture".to_owned(),
                         mapping,
                     )

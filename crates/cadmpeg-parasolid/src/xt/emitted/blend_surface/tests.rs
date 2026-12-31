@@ -627,6 +627,50 @@ fn solve_section_rejects_contact_error_above_blend_fit_tolerance() {
 }
 
 #[test]
+fn a_section_cache_that_meets_only_the_vertices_requests_another_fit() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let floor = plane(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+    let wall = plane(Vector3::new(0.0, 1.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+    let spine = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(0.0, 1.0, 1.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+    ));
+    let vertices = [Point3::new(0.0, 1.0, 0.0), Point3::new(4.0, 0.0, 1.0)];
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    for departure in [0.0, 0.01] {
+        let boundary = [
+            vertices[0],
+            Point3::new(
+                2.0,
+                1.0 - (1.0 + departure) * half,
+                1.0 - (1.0 + departure) * half,
+            ),
+            vertices[1],
+        ];
+        let fit = solve(
+            &ctx,
+            &BlendInputs {
+                spine: &ProjectedSpine::new(&spine),
+                supports: [&floor, &wall],
+                radius: 1.0,
+                boundary: &boundary,
+                vertices: &vertices,
+                tolerance: FIT_TOLERANCE,
+            },
+            |_, fit| fit(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(fit.holds, departure == 0.0);
+        let miss = super::vertex_miss(&ctx, &fit.cache, &ProjectedSpine::new(&spine), &boundary)
+            .unwrap()
+            .unwrap();
+        assert!((miss - departure).abs() <= FIT_TOLERANCE);
+    }
+}
+
+#[test]
 fn seed_ranges_returns_empty_for_degenerate_extent_without_dividing_by_zero() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();

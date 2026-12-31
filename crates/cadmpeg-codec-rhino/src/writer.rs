@@ -3246,11 +3246,11 @@ fn check_knot_roundtrip(
             "{direction} {id} has a non-increasing native NURBS domain"
         )));
     }
-    crate::surfaces::reconstruct_knots(stored, order, count).map_err(|error| match error {
-        crate::geometry_error::GeometryError::Codec(CodecError::ResourceLimit(limit)) => {
-            CodecError::ResourceLimit(limit)
-        }
-        error => CodecError::NotImplemented(format!("{direction} {id}: {error}")),
+    crate::surfaces::reconstruct_knots(stored, order, count).map_err(|error| {
+        error.unless_limit().map_or_else(
+            |limit| limit,
+            |error| CodecError::NotImplemented(format!("{direction} {id}: {error}")),
+        )
     })?;
     Ok(())
 }
@@ -3274,7 +3274,11 @@ fn crc_chunk(typecode: u32, body: &[u8]) -> Result<Vec<u8>, CodecError> {
     crc_chunk_with_direct(typecode, body, body)
 }
 
-fn crc_chunk_with_direct(typecode: u32, body: &[u8], direct: &[u8]) -> Result<Vec<u8>, CodecError> {
+pub(crate) fn crc_chunk_with_direct(
+    typecode: u32,
+    body: &[u8],
+    direct: &[u8],
+) -> Result<Vec<u8>, CodecError> {
     let mut payload = body.to_vec();
     payload.extend(crc32fast::hash(direct).to_le_bytes());
     long_chunk(typecode, &payload)

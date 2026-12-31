@@ -119,7 +119,7 @@ fn connector(side: Side) -> JointConnector {
     JointConnector::on_component(side.body, Anchor::Current, side.frame)
 }
 
-fn bounds<Q: PartialOrd>(
+fn bounds<Q: Copy + PartialOrd>(
     values: [Option<f64>; 2],
     value: impl Fn(f64) -> Option<Q>,
 ) -> Option<Bounds<Q>> {

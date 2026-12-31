@@ -36,7 +36,7 @@ use crate::feature_list::{
     construction_function, feature_id, function_span, sketch_id, Kind, Listed, EXTRUDE_FUNCTION,
 };
 use crate::layout::{
-    arc_2d, bsp_curve_2d, circle_2d, construction_extrude_slots, elliptical_arc_2d, extent_slots,
+    bsp_curve_2d, circle_2d, construction_extrude_slots, elliptical_arc_2d, extent_slots,
     helix_options, hole_2d, hole_slots, line_2d, loft_slots, point_2d, profile, profile_2d,
     profile_extended, sweep_list_entry, sweep_list_header, sweep_profile_lists,
 };
@@ -46,6 +46,8 @@ use crate::psm::{Cluster, Object, TypeTable};
 use crate::slots::unit_axes;
 use crate::units::MM_PER_M;
 
+pub(crate) mod arc_record;
+use arc_record::ArcLayout;
 pub(crate) mod current_members;
 pub(crate) mod loft_guides;
 pub(crate) mod member_chain;
@@ -637,23 +639,19 @@ pub(super) fn increasing([start, end]: [Angle; 2]) -> Option<[Angle; 2]> {
 /// An arc (§5.2). The model arc runs counterclockwise, so a clockwise arc
 /// states its two ends in exchanged order.
 fn arc(bytes: &[u8]) -> Option<PlanarCurve> {
-    let first = Angle::new(View::f64_le_at(bytes, arc_2d::START_ANGLE)?)?;
-    let last = Angle::new(View::f64_le_at(bytes, arc_2d::END_ANGLE)?)?;
-    let [start, end] = increasing(match arc_direction(bytes)? {
+    let layout = ArcLayout::of(bytes)?;
+    let first = Angle::new(View::f64_le_at(bytes, layout.start_angle)?)?;
+    let last = Angle::new(View::f64_le_at(bytes, layout.end_angle)?)?;
+    let [start, end] = increasing(match layout.direction(bytes)? {
         CLOCKWISE => [last, first],
         _ => [first, last],
     })?;
     Some(PlanarCurve::Arc {
-        center: point(bytes, arc_2d::CENTER_X)?,
-        radius: PositiveLength::new(View::f64_le_at(bytes, arc_2d::RADIUS)? * MM_PER_M)?,
+        center: point(bytes, layout.center_x)?,
+        radius: PositiveLength::new(View::f64_le_at(bytes, layout.radius)? * MM_PER_M)?,
         start,
         end,
     })
-}
-
-/// The direction byte of an arc (§5.2).
-fn arc_direction(bytes: &[u8]) -> Option<u8> {
-    bytes.get(arc_2d::DIRECTION).copied()
 }
 
 /// An elliptical arc (§5.2). The ratio is the second radius over the first.
@@ -688,7 +686,7 @@ fn elliptical_arc(bytes: &[u8]) -> Option<PlanarCurve> {
 fn curve_direction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u8> {
     let object = cluster.object(id)?;
     match types.class_name(object.form, object.flags)? {
-        ARC_CLASS => arc_direction(object.bytes),
+        ARC_CLASS => ArcLayout::of(object.bytes)?.direction(object.bytes),
         ELLIPTICAL_ARC_CLASS | ELLIP_ARC_CLASS => {
             object.bytes.get(elliptical_arc_2d::DIRECTION).copied()
         }
@@ -702,12 +700,22 @@ fn curve_flags(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u32>
     let (expected_len, offset) = match types.class_name(object.form, object.flags)? {
         LINE_CLASS => (line_2d::LEN, line_2d::FLAGS),
         CIRCLE_CLASS => (circle_2d::LEN, circle_2d::FLAGS),
-        ARC_CLASS => (arc_2d::LEN, arc_2d::FLAGS),
+        ARC_CLASS => return View::u32_le_at(object.bytes, ArcLayout::of(object.bytes)?.flags),
         _ => return None,
     };
     (object.bytes.len() == expected_len)
         .then(|| View::u32_le_at(object.bytes, offset))
         .flatten()
+}
+
+/// Whether an arc stores a value in the field of unknown meaning (§5.2).
+fn arc_field_assumed(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> bool {
+    cluster
+        .object_of_class(types, id, ARC_CLASS)
+        .is_some_and(|object| {
+            ArcLayout::of(object.bytes)
+                .is_some_and(|layout| layout.unidentified_value(object.bytes))
+        })
 }
 
 fn direction_assumed(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> bool {
@@ -825,6 +833,7 @@ struct Profile {
     polynomial_assumed: usize,
     elliptical_assumed: usize,
     direction_assumed: usize,
+    arc_field_assumed: usize,
     extended_members: bool,
     plane_reference: Option<u32>,
     pattern_sources: Option<Vec<u32>>,
@@ -935,6 +944,7 @@ fn read_profile(
         polynomial_assumed: 0,
         elliptical_assumed: 0,
         direction_assumed: 0,
+        arc_field_assumed: 0,
         extended_members,
         plane_reference,
         pattern_sources,
@@ -965,6 +975,9 @@ fn read_profile(
                 }
                 if direction_assumed(cluster, types, member_id) {
                     inc(&mut profile.direction_assumed, "arc direction")?;
+                }
+                if arc_field_assumed(cluster, types, member_id) {
+                    inc(&mut profile.arc_field_assumed, "arc field")?;
                 }
                 if let Some(source) = first_entry.filter(|&source| {
                     source != member_id
@@ -1554,6 +1567,15 @@ fn emit_sketch_group(
                     profile.direction_assumed
                 )));
         }
+        if profile.arc_field_assumed > 0 {
+            state
+                .losses
+                .push(SolidEdgeLossCode::SketchArcFieldAssumed.note(format!(
+                    "profile object {profile_id:#x} has {} arc(s) with a value other than zero \
+                 between the radius and the direction; the value is assumed not to change the arc",
+                    profile.arc_field_assumed
+                )));
+        }
         let suffix = if rank == 1 {
             String::new()
         } else {
@@ -2025,6 +2047,19 @@ pub(crate) fn project(
                 projected.assumed_dimensions
             )),
         );
+    }
+    if projected.assumed_fixed_points > 0 {
+        losses.push(SolidEdgeLossCode::SketchFixedPointAssumed.note(format!(
+            "{} fix relation(s) name the fixed point by an assumed point number",
+            projected.assumed_fixed_points
+        )));
+    }
+    if !projected.projections_with_other_ends.is_empty() {
+        losses.push(SolidEdgeLossCode::SketchProjectionEndsDiffer.note(format!(
+            "{} sketch curve(s) lie on a projected curve with other ends; each states the shared \
+             line or circle and no derivation",
+            projected.projections_with_other_ends.len()
+        )));
     }
     for ((class, reason), count) in projected.unread {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
