@@ -279,7 +279,7 @@ fn name_unsettled_members(
     let identities = |record_index: u32| {
         identity_operands
             .at(group, record_index)
-            .filter(move |identity| identity.group_record_index == group.record_index)
+            .filter(move |identity| crate::design::scope_members::in_group(*identity, group))
     };
     if !assigned {
         let own = members
@@ -459,11 +459,9 @@ fn treatment_group_with_corners(
     } = input;
 
     let stream = native_stream(&group.id);
-    let has_group_corner = vertex_operands.iter().any(|operand| {
-        native_stream(&operand.id) == stream
-            && operand.scope_record_index == group.scope_record_index
-            && operand.group_record_index == group.record_index
-    });
+    let has_group_corner = vertex_operands
+        .iter()
+        .any(|operand| crate::design::scope_members::in_group(operand, group));
     if !has_group_corner {
         return edge_group_with_transition_chain(
             group,
@@ -1569,7 +1567,7 @@ fn sole_identity<'a>(
     sole(
         identities
             .at(group, member)
-            .filter(|identity| identity.group_record_index == group.record_index),
+            .filter(|identity| crate::design::scope_members::in_group(*identity, group)),
     )
 }
 

@@ -4,7 +4,6 @@
 use super::{
     cap_regions, own_rings, profile_curve_selection_candidates,
     region_outline::boundaries_agree,
-    selection_in_group,
     transition_check::{covers, same_area},
     EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
 };
@@ -28,10 +27,9 @@ pub(super) fn resolve(
     let Some(stream) = native_stream(&group.id) else {
         return Ok(None);
     };
-    let compact = resolution
-        .profile_curves
-        .iter()
-        .any(|selection| selection_in_group(selection, group) && selection.compact_references());
+    let compact = resolution.profile_curves.iter().any(|selection| {
+        crate::design::scope_members::in_group(selection, group) && selection.compact_references()
+    });
     let Some((sketch, curves)) =
         profile_curve_selection_candidates(group, stream, resolution, compact, false)
     else {
@@ -63,7 +61,7 @@ pub(super) fn resolve(
     let mut selections = resolution
         .profile_curves
         .iter()
-        .filter(|selection| selection_in_group(selection, group));
+        .filter(|selection| crate::design::scope_members::in_group(selection, group));
     let Some(selection) = selections.next() else {
         return Ok(None);
     };
@@ -164,7 +162,7 @@ pub(super) fn resolve_stale(
     let mut selections = resolution
         .profile_curves
         .iter()
-        .filter(|selection| selection_in_group(selection, group));
+        .filter(|selection| crate::design::scope_members::in_group(selection, group));
     let Some(selection) = selections.next() else {
         return Ok(None);
     };

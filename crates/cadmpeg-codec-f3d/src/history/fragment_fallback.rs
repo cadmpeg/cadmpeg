@@ -85,7 +85,7 @@ pub(crate) fn apply_group(
             && identities
                 .at(group, operand.record_index())
                 .any(|identity| {
-                    identity.group_record_index == group.record_index
+                    crate::design::scope_members::in_group(identity, group)
                         && (identity.resolved_edge_slot.is_some()
                             || !identity.resolved_edge_slots.is_empty())
                 })

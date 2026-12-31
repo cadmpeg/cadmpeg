@@ -13,7 +13,9 @@ use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOpera
 use cadmpeg_f3d_native::records::topology::edge_identity::{
     DesignEdgeIdentityOperand, DesignEdgeOperand,
 };
-use cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand;
+use cadmpeg_f3d_native::records::topology::entity_selection::{
+    DesignEntitySelectionOperand, DesignProfileCurveSelection,
+};
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 /// The operand groups of each scope, in list order.
@@ -86,9 +88,12 @@ scope_operands! {
     DesignFaceOperand: Self::record_index,
         |operand| operand.group_record_index().zip(operand.group_member_ordinal());
     DesignEdgeOperand: Self::record_index, |_| None;
-    DesignEdgeIdentityOperand: Self::record_index, |_| None;
+    DesignEdgeIdentityOperand: Self::record_index,
+        |operand| Some((operand.group_record_index, operand.group_member_ordinal));
     DesignBodyRecipeOperand: Self::record_index, |operand| operand.owner.group();
     DesignEntitySelectionOperand: Self::record_index,
+        |operand| Some((operand.group_record_index, operand.group_member_ordinal));
+    DesignProfileCurveSelection: |operand| operand.record_index,
         |operand| Some((operand.group_record_index, operand.group_member_ordinal));
     DesignEdgeTreatmentVertexOperand: |operand| operand.recipe.record_index(),
         |operand| Some((operand.group_record_index, operand.group_member_ordinal));
@@ -257,15 +262,17 @@ impl<'a, T: ScopeOperand> Operands<'a, T> {
     }
 }
 
-/// Whether `operand` is one of the face operands of `group`: of its stream,
-/// its scope and its group record.
+/// Whether `operand` is one of the operands of `group`: of its stream, its
+/// scope and its group record.
 pub(crate) fn in_group(
-    operand: &DesignFaceOperand,
+    operand: &impl ScopeOperand,
     group: &DesignConstructionOperandGroup,
 ) -> bool {
-    operand.scope_record_index == group.scope_record_index
-        && operand.group_record_index() == Some(group.record_index)
-        && native_stream(&operand.id) == native_stream(&group.id)
+    operand.scope_record_index() == group.scope_record_index
+        && operand
+            .member()
+            .is_some_and(|(record, _)| record == group.record_index)
+        && native_stream(operand.id()) == native_stream(&group.id)
 }
 
 #[cfg(test)]

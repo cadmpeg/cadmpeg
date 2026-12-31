@@ -9,8 +9,8 @@ use super::own_rings::{self, Coincident};
 use super::region_outline::outline_uses;
 use super::stored_rings::{member_selections, Ring};
 use super::{
-    native_stream, profile_curve_selection_candidates, selection_in_group, DesignOperandRole,
-    DesignParameterScope, ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
+    native_stream, profile_curve_selection_candidates, DesignOperandRole, DesignParameterScope,
+    ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
@@ -337,11 +337,9 @@ fn names_curves(
     selection: &SketchCurveSelectionResolution<'_>,
 ) -> bool {
     profile_groups(scope, selection).any(|group| {
-        selection
-            .paths
-            .profile_curves
-            .iter()
-            .any(|curves| selection_in_group(curves, group) && !curves.groups.is_empty())
+        selection.paths.profile_curves.iter().any(|curves| {
+            crate::design::scope_members::in_group(curves, group) && !curves.groups.is_empty()
+        })
     })
 }
 

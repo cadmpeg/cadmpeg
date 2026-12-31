@@ -299,9 +299,7 @@ pub(crate) fn face_axis(
 ) -> Option<AxisValue> {
     let stream = native_stream(&scope.id)?;
     let selection = unique_feature_match(entity_selection_operands.iter().filter(|operand| {
-        native_stream(&operand.id) == Some(stream)
-            && operand.scope_record_index == scope.record_index
-            && operand.group_record_index == group.record_index
+        crate::design::scope_members::in_group(*operand, group)
             && operand.group_member_ordinal == 0
             && operand.record_index() == member
     }));
@@ -394,9 +392,7 @@ pub(super) fn design_geometry_axis_selection(
 ) -> Option<(AxisValue, String)> {
     let stream = native_stream(&scope.id)?;
     let selection = unique_feature_match(entity_selection_operands.iter().filter(|operand| {
-        native_stream(&operand.id) == Some(stream)
-            && operand.scope_record_index == scope.record_index
-            && operand.group_record_index == axis_group.record_index
+        crate::design::scope_members::in_group(*operand, axis_group)
             && operand.group_member_ordinal == 0
             && operand.record_index() == axis_member
     }))?;
@@ -440,9 +436,7 @@ pub(super) fn resolve_sketch_axis_selection(
 ) -> Option<(AxisValue, String)> {
     let stream = native_stream(&scope.id)?;
     let selection = unique_feature_match(entity_selection_operands.iter().filter(|operand| {
-        native_stream(&operand.id) == Some(stream)
-            && operand.scope_record_index == scope.record_index
-            && operand.group_record_index == axis_group.record_index
+        crate::design::scope_members::in_group(*operand, axis_group)
             && operand.group_member_ordinal == 0
             && operand.record_index() == axis_member
     }))?;

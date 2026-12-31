@@ -20,9 +20,21 @@ fn revolved_outline(
     revolved_outlines(&[lines])
 }
 
-/// Feature 40 revolving a section of `profiles` about the section axis.
 fn revolved_outlines(
     profiles: &[&[OutlineLine]],
+) -> (
+    crate::container::ContainerScan<'static>,
+    CadIr,
+    SourceUnitCarriers,
+) {
+    revolved_section(profiles, None)
+}
+
+/// Feature 40 revolving a section of `profiles`, then of one closed circle with
+/// this centre and radius, about the section axis.
+fn revolved_section(
+    profiles: &[&[OutlineLine]],
+    circle: Option<([f64; 2], f64)>,
 ) -> (
     crate::container::ContainerScan<'static>,
     CadIr,
@@ -50,6 +62,18 @@ fn revolved_outlines(
             uses.push(forward(&id));
         }
         rings.push(uses);
+    }
+    if let Some(([u, v], radius)) = circle {
+        let id = SketchEntityId::mint(format!("creo:featdefs:sketch_entity#40:{}", entities.len()))
+            .expect("entity id");
+        entities.push(entity(
+            &id,
+            SectionGeometry::circle(
+                Point2::new(u, v),
+                cadmpeg_ir::scalar::Length::new(radius).expect("radius"),
+            ),
+        ));
+        rings.push(vec![forward(&id)]);
     }
     let carriers = carriers(section(&sketch_id, entities, rings));
     (scan, CadIr::empty(), carriers)
@@ -309,4 +333,75 @@ fn revolved_curved_profile_touching_axis_at_both_poles_emits_vertex_loops() {
         vertex_loops, 4,
         "both curved faces should attach vertex loops at both poles"
     );
+}
+
+/// The two loops of a torus face use the one seam edge in opposite senses.
+fn assert_one_seam_edge_per_torus(ir: &CadIr, tori: usize) {
+    let torus_faces: Vec<_> = ir
+        .geometry
+        .faces
+        .iter()
+        .filter(|face| {
+            ir.geometry.surfaces.iter().any(|surface| {
+                surface.id == face.surface
+                    && matches!(
+                        surface.geometry,
+                        cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                            cadmpeg_ir::geometry::SolvedSurfaceGeometry::Torus(_)
+                        )
+                    )
+            })
+        })
+        .collect();
+    assert_eq!(torus_faces.len(), tori);
+    for face in torus_faces {
+        let coedges: Vec<_> = ir
+            .geometry
+            .coedges
+            .iter()
+            .filter(|coedge| {
+                ir.geometry
+                    .loops
+                    .iter()
+                    .any(|lp| lp.face == face.id && lp.id == coedge.owner_loop)
+            })
+            .collect();
+        let [first, second] = coedges.as_slice() else {
+            panic!("two coedges, got {}", coedges.len());
+        };
+        assert_eq!(first.edge, second.edge);
+        assert_ne!(first.sense, second.sense);
+        assert_eq!(first.radial_next, second.id);
+        assert_eq!(second.radial_next, first.id);
+    }
+}
+
+#[test]
+fn a_circular_hole_of_the_section_revolves_into_a_void_shell() {
+    let outer = square(1.0, 4.0);
+    let (scan, mut ir, mut carriers) = revolved_section(&[&outer], Some(([2.5, 2.5], 0.5)));
+    let mut losses = Vec::new();
+    let count = transfer_breps(&scan, &mut ir, &mut losses, &mut carriers).expect("transfer");
+    assert_eq!(count, 1, "losses: {losses:?}");
+    assert_eq!(ir.geometry.shells.len(), 2);
+    assert_eq!(ir.geometry.faces.len(), 5);
+    ir.finalize();
+    assert_one_seam_edge_per_torus(&ir, 1);
+    let volume = crate::test_support::face_sense_volume(&ir);
+    let expected = 5.0 * std::f64::consts::PI * (9.0 - 0.25 * std::f64::consts::PI);
+    assert!((volume - expected).abs() < 1.0e-9, "volume {volume}");
+}
+
+#[test]
+fn a_sole_circle_revolves_into_a_torus() {
+    let (scan, mut ir, mut carriers) = revolved_section(&[], Some(([3.0, 0.0], 1.0)));
+    let mut losses = Vec::new();
+    let count = transfer_breps(&scan, &mut ir, &mut losses, &mut carriers).expect("transfer");
+    assert_eq!(count, 1, "losses: {losses:?}");
+    assert_eq!(ir.geometry.faces.len(), 1);
+    ir.finalize();
+    assert_one_seam_edge_per_torus(&ir, 1);
+    let volume = crate::test_support::face_sense_volume(&ir);
+    let expected = 6.0 * std::f64::consts::PI * std::f64::consts::PI;
+    assert!((volume - expected).abs() < 1.0e-9, "volume {volume}");
 }

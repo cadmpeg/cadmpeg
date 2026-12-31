@@ -590,11 +590,7 @@ impl<'a> OpenSet<'a> {
         }
         let identities = identities
             .iter()
-            .filter(|identity| {
-                identity.scope_record_index == group.scope_record_index
-                    && identity.group_record_index == group.record_index
-                    && native_stream(&identity.id) == stream
-            })
+            .filter(|identity| crate::design::scope_members::in_group(*identity, group))
             .collect();
         Some(Self {
             stated,

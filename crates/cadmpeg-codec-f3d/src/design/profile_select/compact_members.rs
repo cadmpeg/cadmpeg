@@ -5,8 +5,8 @@
 
 use super::region_outline::{boundaries_agree, initial_boundary_regions};
 use super::{
-    cap_regions, profile_curve_selection_curves, selection_in_group, stored_loop_rings,
-    EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
+    cap_regions, profile_curve_selection_curves, stored_loop_rings, EntitySelectionPathResolution,
+    ScopedExtrudeProfileResolution,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::profiles::PlanarProfileRef;
@@ -27,7 +27,7 @@ pub(super) fn resolve(
     let mut selections = resolution
         .profile_curves
         .iter()
-        .filter(|selection| selection_in_group(selection, group));
+        .filter(|selection| crate::design::scope_members::in_group(selection, group));
     let Some(selection) = selections.next() else {
         return Ok(None);
     };

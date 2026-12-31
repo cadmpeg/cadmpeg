@@ -123,18 +123,18 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             skip("has no sketch of its section; its B-rep was skipped");
             continue;
         };
-        let profiles =
-            match resolved_sketch_profiles_with_reason(ctx, source_carriers, &sketch_id, 2)? {
-                Ok(profiles) => profiles,
-                Err(reason) => {
-                    losses.push(
-                        crate::loss::CreoLossCode::BrepTransferIncomplete.note(format!(
-                            "Revolution feature {feature_id} {reason}; its B-rep was skipped."
-                        )),
-                    );
-                    continue;
-                }
-            };
+        let profiles = match resolved_sketch_profiles_with_reason(ctx, source_carriers, &sketch_id)?
+        {
+            Ok(profiles) => profiles,
+            Err(reason) => {
+                losses.push(
+                    crate::loss::CreoLossCode::BrepTransferIncomplete.note(format!(
+                        "Revolution feature {feature_id} {reason}; its B-rep was skipped."
+                    )),
+                );
+                continue;
+            }
+        };
         // Each profile with the area that is positive where the material lies
         // on the left of its curves.
         let profiles = if let [profile] = profiles.as_slice() {

@@ -118,7 +118,7 @@ fn interpolation_spline_remains_a_closed_extrusion_profile() {
     ));
 
     let profiles = crate::decode::with_service_context(|ctx| {
-        resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
+        resolved_sketch_profiles(ctx, &carriers, &sketch_id)
     })
     .expect("resolve the sketch profiles")
     .expect("spline profile");

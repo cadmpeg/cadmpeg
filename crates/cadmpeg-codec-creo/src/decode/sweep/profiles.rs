@@ -645,7 +645,6 @@ pub(in super::super) fn resolved_sketch_profiles_with_reason(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     sketch_id: &SketchId,
-    minimum_entity_count: usize,
 ) -> Result<Result<Vec<ExtrusionProfile>, String>, cadmpeg_core::CodecError> {
     let Some(section) = source_carriers.section(sketch_id) else {
         return Ok(Err("sketch has no section carriers".to_owned()));
@@ -672,10 +671,8 @@ pub(in super::super) fn resolved_sketch_profiles_with_reason(
             };
             geometries.push(row);
         }
-        if geometries.len() < minimum_entity_count {
-            return Ok(Err(format!(
-                "profile {profile_index} has fewer than {minimum_entity_count} curves"
-            )));
+        if geometries.is_empty() {
+            return Ok(Err(format!("profile {profile_index} has no curve")));
         }
         let ends = geometries
             .iter()
@@ -695,17 +692,8 @@ pub(in super::super) fn resolved_sketch_profiles(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     sketch_id: &SketchId,
-    minimum_entity_count: usize,
 ) -> Result<Option<Vec<ExtrusionProfile>>, cadmpeg_core::CodecError> {
-    Ok(
-        resolved_sketch_profiles_with_reason(
-            ctx,
-            source_carriers,
-            sketch_id,
-            minimum_entity_count,
-        )?
-        .ok(),
-    )
+    Ok(resolved_sketch_profiles_with_reason(ctx, source_carriers, sketch_id)?.ok())
 }
 
 #[cfg(test)]

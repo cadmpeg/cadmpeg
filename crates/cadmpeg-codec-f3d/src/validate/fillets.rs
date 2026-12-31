@@ -396,9 +396,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
                     .map(|member| &member.value)
                     .all(|member| {
                         native.design_edge_identity_operands.iter().any(|operand| {
-                            design_stream(&operand.id) == native_stream
-                                && operand.scope_record_index == scope.record_index
-                                && operand.group_record_index == group.record_index
+                            design::scope_members::in_group(operand, group)
                                 && operand.record_index() == *member
                         })
                     })

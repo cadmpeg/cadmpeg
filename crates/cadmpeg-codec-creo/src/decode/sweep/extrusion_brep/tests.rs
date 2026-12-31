@@ -132,7 +132,7 @@ fn closed_extrusion_reaches_brep_admission() {
         assert!(super::sketch_profiles_cover_generated_extrusion_sides(
             &scan, 7, &section
         ));
-        let profiles = super::resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
+        let profiles = super::resolved_sketch_profiles(ctx, &carriers, &sketch_id)
             .expect("resolve the sketch profiles")
             .expect("profile geometry");
         assert!(super::ordered_extrusion_profiles(

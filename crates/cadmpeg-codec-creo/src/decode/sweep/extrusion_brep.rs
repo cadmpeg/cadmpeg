@@ -343,7 +343,7 @@ fn extrusion_plan(
     } else if source_carriers.section(&sketch_id).is_some_and(|section| {
         sketch_profiles_cover_generated_extrusion_sides(scan, feature_id, section)
     }) {
-        resolved_sketch_profiles_with_reason(ctx, source_carriers, &sketch_id, 1)?
+        resolved_sketch_profiles_with_reason(ctx, source_carriers, &sketch_id)?
     } else {
         return Ok(Err(
             "the section profiles are not the curves of the generated side surfaces".to_owned(),

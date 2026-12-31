@@ -70,7 +70,7 @@ fn single_entity_profiles(n: u32, geometry: SectionGeometry) -> Vec<super::Extru
         vec![vec![forward(&entity_id)]],
     ));
     crate::decode::with_service_context(|ctx| {
-        super::resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
+        super::resolved_sketch_profiles(ctx, &carriers, &sketch_id)
     })
     .expect("resolve the sketch profiles")
     .expect("closed source profile")
@@ -204,7 +204,7 @@ fn stored_section_geometry_drives_profile_analysis() {
         vec![(0, vec![[3.0, 0.0]])]
     );
     let profiles = crate::decode::with_service_context(|ctx| {
-        super::resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
+        super::resolved_sketch_profiles(ctx, &carriers, &sketch_id)
     })
     .expect("resolve the sketch profiles")
     .expect("source profile");

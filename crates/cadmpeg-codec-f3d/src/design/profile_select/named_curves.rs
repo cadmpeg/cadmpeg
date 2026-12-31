@@ -67,9 +67,7 @@ fn entity_selection_curves(
         .operands
         .iter()
         .filter(|operand| {
-            native_stream(&operand.id) == Some(stream)
-                && operand.scope_record_index == group.scope_record_index
-                && operand.group_record_index == group.record_index
+            crate::design::scope_members::in_group(*operand, group)
                 && operand.secondary().is_some()
                 && operand.sketch_point().is_none()
         })

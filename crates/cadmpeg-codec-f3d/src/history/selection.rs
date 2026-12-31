@@ -379,7 +379,7 @@ pub(super) fn bind_face_selection(
                             .is_none_or(|index| operation.group_record_indices.contains(&index))
                 }
                 _ if split_target.is_some() => split_target.is_some_and(|target| {
-                    operand.group_record_index() == Some(target.record_index)
+                    crate::design::scope_members::in_group(operand, target)
                         && operand.scope_reference_ordinal == target.scope_reference_ordinal
                         && operand
                             .group_member_ordinal()
@@ -1451,9 +1451,7 @@ pub(super) fn prepare_mirror_selection_planes(
             continue;
         }
         let mut matching_operands = operands.iter().enumerate().filter(|(_, operand)| {
-            cadmpeg_f3d_native::ids::native_stream(&operand.id) == stream.as_deref()
-                && operand.scope_record_index == record_index
-                && operand.group_record_index == group.record_index
+            crate::design::scope_members::in_group(*operand, group)
                 && operand.group_member_ordinal == 0
                 && operand.record_index() == selection_record_index
         });
@@ -1478,10 +1476,10 @@ pub(super) fn prepare_mirror_selection_planes(
             if matching_face_operand.is_some() {
                 continue;
             }
-            let mut matching_identities = identities.iter().enumerate().filter(|(_, identity)| {
-                cadmpeg_f3d_native::ids::native_stream(&identity.id) == stream.as_deref()
-                    && identity.group_record_index == group.record_index
-            });
+            let mut matching_identities = identities
+                .iter()
+                .enumerate()
+                .filter(|(_, identity)| crate::design::scope_members::in_group(*identity, group));
             let identity = matching_identities.next();
             if matching_identities.next().is_some() {
                 continue;

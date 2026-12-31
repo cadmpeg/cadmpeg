@@ -174,9 +174,7 @@ fn work_axis_line(
     };
     let stream = native_stream(&scope.id)?;
     let selection = entities.iter().find(|operand| {
-        native_stream(&operand.id) == Some(stream)
-            && operand.scope_record_index == scope.record_index
-            && operand.group_record_index == group.record_index
+        crate::design::scope_members::in_group(*operand, group)
             && operand.record_index() == member.value
             && operand.secondary().is_none()
     })?;
