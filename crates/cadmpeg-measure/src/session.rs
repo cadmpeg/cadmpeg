@@ -1268,6 +1268,68 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         ctx.resource_refusal().map_or(Ok(exhausted), Err)
     }
 
+    /// A caveat for each value and each curve cache of unstated deviation that
+    /// the value reads.
+    fn unbounded_cache_caveats(
+        &self,
+        bodies: &[BodyMeasures],
+        faces: &[FaceMeasures],
+        edges: &[EdgeMeasures],
+        surfaces: &[SurfaceMeasures],
+        caveats: &mut Vec<Caveat>,
+    ) {
+        let owners = &self.owners;
+        let edge_curve = |edge: &str| {
+            let curve = owners.edge(edge)?.carrier.curve()?;
+            Some(owners.curve(curve.as_str())?.id.as_str())
+        };
+        let face_curves = |face: &str, curves: &mut BTreeSet<&'ir str>| {
+            if let Some(face) = owners.face(face) {
+                curves.extend(owners.face_edges(face).filter_map(edge_curve));
+                owners.surface_curves(face.surface.as_str(), curves);
+            }
+        };
+        let mut report = |value: &str, curves: BTreeSet<&str>| {
+            caveats.extend(
+                curves
+                    .into_iter()
+                    .filter(|curve| owners.curve_cache_unbounded(curve))
+                    .map(|curve| {
+                        Caveat::new(
+                            CaveatCode::CurveCacheDeviationUnstated,
+                            Some(value),
+                            format!(
+                                "curve {curve} is a cache of a construction that states no deviation"
+                            ),
+                        )
+                    }),
+            );
+        };
+        for body in bodies {
+            let mut curves: BTreeSet<_> = owners
+                .body_edges(&body.body)
+                .filter_map(edge_curve)
+                .collect();
+            for face in owners.body_faces(&body.body) {
+                face_curves(face, &mut curves);
+            }
+            report(&body.body, curves);
+        }
+        for face in faces {
+            let mut curves = BTreeSet::new();
+            face_curves(&face.face, &mut curves);
+            report(&face.face, curves);
+        }
+        for edge in edges {
+            report(&edge.edge, edge_curve(&edge.edge).into_iter().collect());
+        }
+        for surface in surfaces {
+            let mut curves = BTreeSet::new();
+            owners.surface_curves(&surface.surface, &mut curves);
+            report(&surface.surface, curves);
+        }
+    }
+
     fn finish_report(
         &self,
         occurrence: Option<crate::report::OccurrenceMeasures>,
@@ -1292,18 +1354,9 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                 "the decode transferred no geometry",
             ));
         }
-        // Every edge, not the listed rows: a body's volume uses the curves too.
-        caveats.extend(self.input.ir.geometry.edges.iter().filter_map(|edge| {
-            let curve = edge.carrier.curve()?;
-            self.owners.curve_cache_unbounded(curve.as_str()).then(|| {
-                Caveat::new(
-                    CaveatCode::CurveCacheDeviationUnstated,
-                    Some(edge.id.as_str()),
-                    "the curve is a cache of a construction that states no deviation",
-                )
-            })
-        }));
+        self.unbounded_cache_caveats(&body_out, &face_out, &edge_out, &surface_out, &mut caveats);
         caveats.sort();
+        caveats.dedup();
         let losses = if self.input.ir.scope().model {
             Vec::new()
         } else {

@@ -62,6 +62,7 @@ use crate::identity_hash::FastBuildHasher;
 use crate::index::ModelIndex;
 use crate::math::Point3;
 use crate::numeric::minimum;
+use crate::numeric::polynomial::{bisected, real_polynomial_roots, BoundedCoefficient};
 use crate::provenance::Exactness;
 use crate::queries::states::visit::{visit_resolved_branches, visit_resolved_states, StateView};
 use crate::report::loss::decode::DecodeLossCode;
@@ -1340,40 +1341,10 @@ fn parabola_distance(
     if scale > 0.0 {
         let p_s = (p / scale) / scale;
         let q_s = ((q / scale) / scale) / scale;
-        let half_q = 0.5 * q_s;
-        let third_p = p_s / 3.0;
-        let disc = half_q * half_q + third_p * third_p * third_p;
-        if !disc.is_finite() {
-            return Ok(None);
-        }
-        let mut roots = Vec::with_capacity(3);
-        if disc >= 0.0 {
-            let s = disc.sqrt();
-            roots.push(libm::cbrt(-half_q + s) + libm::cbrt(-half_q - s));
-        } else if third_p < 0.0 {
-            let radius = 2.0 * (-third_p).sqrt();
-            let ratio = ((3.0 * q_s) / (2.0 * p_s) * (-3.0 / p_s).sqrt()).clamp(-1.0, 1.0);
-            let angle = ratio.portable_acos() / 3.0;
-            for k in 0..3 {
-                roots.push(
-                    radius * (angle - f64::from(k) * std::f64::consts::TAU / 3.0).portable_cos(),
-                );
-            }
-        }
-        for root in &mut roots {
-            for _ in 0..8 {
-                let deriv = 3.0 * *root * *root + p_s;
-                if !deriv.is_finite() || deriv == 0.0 {
-                    break;
-                }
-                let step = ((*root * *root + p_s) * *root + q_s) / deriv;
-                if !step.is_finite() {
-                    break;
-                }
-                *root -= step;
-            }
-            candidates.push(*root * scale);
-        }
+        let roots = real_polynomial_roots(
+            &[q_s, p_s, 0.0, 1.0].map(|value| BoundedCoefficient::summed(value, value.abs())),
+        );
+        candidates.extend(roots.iter().map(|root| root.value * scale));
     }
     best_curve_distance(ctx, curve, point, candidates)
 }
@@ -1412,8 +1383,8 @@ fn hyperbola_distance(
     splits.push(s_max);
     let mut candidates = vec![0.0];
     for pair in splits.windows(2) {
-        let (mut lo, mut hi) = (pair[0], pair[1]);
-        let (mut flo, fhi) = (h(lo), h(hi));
+        let (lo, hi) = (pair[0], pair[1]);
+        let (flo, fhi) = (h(lo), h(hi));
         if flo == 0.0 {
             candidates.push(lo.portable_asinh());
             continue;
@@ -1425,24 +1396,10 @@ fn hyperbola_distance(
         if flo.signum() == fhi.signum() {
             continue;
         }
-        for _ in 0..64 {
-            let mid = f64::midpoint(lo, hi);
-            if mid == lo || mid == hi {
-                break;
-            }
-            let fmid = h(mid);
-            if fmid == 0.0 {
-                lo = mid;
-                hi = mid;
-                break;
-            }
-            if fmid.signum() == flo.signum() {
-                lo = mid;
-                flo = fmid;
-            } else {
-                hi = mid;
-            }
-        }
+        let [lo, hi] = bisected([lo, hi], flo.is_sign_positive(), |mid| {
+            let value = h(mid);
+            (value != 0.0).then_some(value.is_sign_positive())
+        });
         candidates.push(f64::midpoint(lo, hi).portable_asinh());
     }
     best_curve_distance(ctx, curve, point, candidates)

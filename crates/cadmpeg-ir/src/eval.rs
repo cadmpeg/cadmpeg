@@ -12,8 +12,11 @@
 //! [`model_curve_point_by_id`] resolves construction-backed curves whose
 //! parameterization is established by model entities.
 
+use crate::geometry::analytic::sheet_center;
 use crate::geometry::nurbs::nurbs_curve_parameter_domain;
 use crate::math::portable::Portable;
+use crate::numeric::planar::ellipse;
+use crate::numeric::solve::projection_step;
 pub use near_point::NurbsSurfaceNearPointCache;
 use std::cmp::Ordering;
 use std::ops::Range;
@@ -308,14 +311,9 @@ pub fn analytic_surface_parameters_solved(
             let minor = minor_radius.get().abs();
             let mut angle = FiniteReal::atan2(y, x);
             let mut v = latitude(radial);
-            if major < minor {
-                let distance = x.get().portable_hypot(y.get());
-                let residual =
-                    |signed: f64| ((signed - major).portable_hypot(z.get()) - minor).abs();
-                if residual(-distance) < residual(distance) {
-                    angle = FiniteReal::atan2(y.negated(), x.negated());
-                    v = latitude(radial.negated());
-                }
+            if sheet_center(major, minor, z.get(), x.get().portable_hypot(y.get())) < 0.0 {
+                angle = FiniteReal::atan2(y.negated(), x.negated());
+                v = latitude(radial.negated());
             }
             if torus_surface.parameter_frame_reversed() {
                 return Some(FinitePoint2::from_coordinates(
@@ -1764,7 +1762,8 @@ fn homogeneous_curve_sum(
 /// The most knot intervals that one curve or surface parameter search visits.
 // resource-cap: MAX_NURBS_SEARCH_INTERVALS = 4
 const MAX_NURBS_SEARCH_INTERVALS: usize = 512;
-const MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS: usize = 12;
+/// The most Newton steps that one curve parameter search takes from a seed.
+pub const MAX_CURVE_PARAMETER_NEWTON_ITERATIONS: usize = 12;
 /// The gap in millimeters that rounding leaves between a point and its place on a
 /// curve.
 const MODEL_CURVE_FOOT_ROUNDING: f64 = 1.0e-9;
@@ -1833,8 +1832,8 @@ fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
     }
     let search = foot::FootSearch {
         axes: [foot::FootAxis::Within(domain.into())],
-        steps: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
-        trials: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
+        steps: MAX_CURVE_PARAMETER_NEWTON_ITERATIONS,
+        trials: MAX_CURVE_PARAMETER_NEWTON_ITERATIONS,
         reach: MODEL_CURVE_FOOT_ROUNDING,
     };
     let foot = foot::curve_foot(&search, point, witness, |parameter| {
@@ -2025,7 +2024,7 @@ fn nurbs_curve_parameter_near_point_newton(
         let window =
             parameter_interval_containing(search.boundaries, seed).unwrap_or(search.domain);
         let mut parameter = window.project(ExtendedReal::from_finite(seed));
-        for _ in 0..MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS {
+        for _ in 0..MAX_CURVE_PARAMETER_NEWTON_ITERATIONS {
             let pole = |index: usize| poles.get(index).copied();
             let weight = |index: usize| weights.and_then(|weights| weights.get(index).copied());
             let fast = fast_curve_point_and_tangent(
@@ -2357,11 +2356,8 @@ pub fn inversion_step(
     tangent: Vector3,
     window: ParameterInterval,
 ) -> Option<FiniteReal> {
-    let denominator = tangent.dot(tangent);
-    if !denominator.is_finite() || denominator <= 0.0 {
-        return None;
-    }
-    let next = FiniteReal::new(parameter.get() - residual.dot(tangent) / denominator)?;
+    let step = projection_step(tangent, residual)?;
+    let next = FiniteReal::new(parameter.get() - step.get())?;
     Some(window.nearest(next))
 }
 
@@ -3669,40 +3665,24 @@ fn curve_derivative_unsettled(
             let axis = circle_curve.frame().axis().as_raw();
             let ref_direction = circle_curve.frame().reference().as_raw();
             let radius = circle_curve.radius().get();
-            admit_derivative(vector_sum(&if second {
-                [
-                    (-radius * t.portable_cos(), *ref_direction),
-                    (-radius * t.portable_sin(), axis.cross(*ref_direction)),
-                ]
-            } else {
-                [
-                    (-radius * t.portable_sin(), *ref_direction),
-                    (radius * t.portable_cos(), axis.cross(*ref_direction)),
-                ]
-            }))
+            let [[x, y], tangent] = ellipse::offsets([radius, radius], t);
+            let [x, y] = if second { [-x, -y] } else { tangent };
+            admit_derivative(vector_sum(&[
+                (x, *ref_direction),
+                (y, axis.cross(*ref_direction)),
+            ]))
         }
         SolvedCurveGeometry::Ellipse(ellipse_curve) => {
             let axis = ellipse_curve.frame().axis().as_raw();
             let major_direction = ellipse_curve.frame().reference().as_raw();
             let major_radius = ellipse_curve.major_radius().get();
             let minor_radius = ellipse_curve.minor_radius().get();
-            admit_derivative(vector_sum(&if second {
-                [
-                    (-major_radius * t.portable_cos(), *major_direction),
-                    (
-                        -minor_radius * t.portable_sin(),
-                        axis.cross(*major_direction),
-                    ),
-                ]
-            } else {
-                [
-                    (-major_radius * t.portable_sin(), *major_direction),
-                    (
-                        minor_radius * t.portable_cos(),
-                        axis.cross(*major_direction),
-                    ),
-                ]
-            }))
+            let [[x, y], tangent] = ellipse::offsets([major_radius, minor_radius], t);
+            let [x, y] = if second { [-x, -y] } else { tangent };
+            admit_derivative(vector_sum(&[
+                (x, *major_direction),
+                (y, axis.cross(*major_direction)),
+            ]))
         }
         SolvedCurveGeometry::Parabola(parabola_curve) => {
             let axis = parabola_curve.frame().axis().as_raw();
@@ -5541,8 +5521,8 @@ fn helix_parameter_near_point(
 
     let search = foot::FootSearch {
         axes: [foot::FootAxis::Within(angles)],
-        steps: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
-        trials: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
+        steps: MAX_CURVE_PARAMETER_NEWTON_ITERATIONS,
+        trials: MAX_CURVE_PARAMETER_NEWTON_ITERATIONS,
         reach: tolerance,
     };
     let foot = foot::curve_foot(&search, target, seed, |parameter| {
@@ -5909,12 +5889,10 @@ fn curve_point_evaluation(
             let axis = circle_curve.frame().axis().as_raw();
             let ref_direction = circle_curve.frame().reference().as_raw();
             let radius = circle_curve.radius().get();
+            let [[x, y], _] = ellipse::offsets([radius, radius], t);
             admit_point(offset(
                 center,
-                &[
-                    (radius * t.portable_cos(), *ref_direction),
-                    (radius * t.portable_sin(), axis.cross(*ref_direction)),
-                ],
+                &[(x, *ref_direction), (y, axis.cross(*ref_direction))],
             ))
         }
         SolvedCurveGeometry::Ellipse(ellipse_curve) => {
@@ -5924,15 +5902,10 @@ fn curve_point_evaluation(
             let major_direction = ellipse_curve.frame().reference().as_raw();
             let major_radius = ellipse_curve.major_radius().get();
             let minor_radius = ellipse_curve.minor_radius().get();
+            let [[x, y], _] = ellipse::offsets([major_radius, minor_radius], t);
             admit_point(offset(
                 center,
-                &[
-                    (major_radius * t.portable_cos(), *major_direction),
-                    (
-                        minor_radius * t.portable_sin(),
-                        axis.cross(*major_direction),
-                    ),
-                ],
+                &[(x, *major_direction), (y, axis.cross(*major_direction))],
             ))
         }
         SolvedCurveGeometry::Parabola(parabola_curve) => {

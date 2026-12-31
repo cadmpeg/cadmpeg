@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::analytic::OrderedMajorRadius;
 use cadmpeg_ir::geometry::nurbs::{BsplineSurface, NurbsCurve};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2, UnitVector3};
@@ -863,12 +864,12 @@ impl SpatialSketchGeometry {
             } => {
                 let reference_direction = reference_direction.as_raw();
                 let transverse = normal.as_raw().cross(*reference_direction);
-                let first = reference_direction.scale(at.cos());
-                let second = transverse.scale(at.sin());
-                Some(center.translated(
-                    Vector3::new(first.x + second.x, first.y + second.y, first.z + second.z),
-                    radius.get(),
-                ))
+                let [[x, y], _] = ellipse::offsets([radius.get(), radius.get()], at);
+                Some(
+                    center
+                        .translated(*reference_direction, x)
+                        .translated(transverse, y),
+                )
             }
             Self::Ellipse {
                 center,
@@ -879,12 +880,8 @@ impl SpatialSketchGeometry {
             } => {
                 let major = *reference_direction.as_raw();
                 let minor = normal.as_raw().cross(major);
-                let first = major.scale(radii.major().get() * at.cos());
-                let second = minor.scale(radii.minor().get() * at.sin());
-                Some(center.translated(
-                    Vector3::new(first.x + second.x, first.y + second.y, first.z + second.z),
-                    1.0,
-                ))
+                let [[x, y], _] = ellipse::offsets([radii.major().get(), radii.minor().get()], at);
+                Some(center.translated(major, x).translated(minor, y))
             }
             _ => None,
         }

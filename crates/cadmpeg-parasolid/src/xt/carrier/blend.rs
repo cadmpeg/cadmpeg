@@ -114,11 +114,11 @@ impl BlendSectionDomain {
         near: Option<f64>,
     ) -> Option<f64> {
         let radial = FiniteVector3::new(point.vector_from(center))?.unit_nonzero()?;
-        let alpha = signed_angle(first, second, tangent);
+        let alpha = first.signed_angle_to(second, *tangent.as_raw());
         if !(alpha.is_finite() && alpha.abs() > BLEND_INVERSE_MIN_SWEEP) {
             return None;
         }
-        let theta = signed_angle(first, radial, tangent);
+        let theta = first.signed_angle_to(radial, *tangent.as_raw());
         near.into_iter()
             .chain([0.5])
             .find_map(|near| self.clamp_near_boundary(section_turn(theta, alpha, near)))
@@ -899,7 +899,7 @@ fn search_blend_surface_foot(
             geometry_budget,
         )?
         .map(|(_, tangent, first, second, radius)| {
-            let alpha = signed_angle(first, second, tangent);
+            let alpha = first.signed_angle_to(second, *tangent.as_raw());
             let radial = Turn::new(tangent, v * alpha).vector(first);
             let section_tangent = tangent.as_raw().cross(radial);
             Vector3::new(
@@ -1914,7 +1914,7 @@ fn blend_surface_point_from_frame(
     (center, tangent, first, second, radius): BlendSurfaceFrame,
     v: f64,
 ) -> Point3 {
-    let alpha = signed_angle(first, second, tangent);
+    let alpha = first.signed_angle_to(second, *tangent.as_raw());
     let radial = Turn::new(tangent, v * alpha).vector(first);
     Point3::new(
         center.x + radius * radial.x,
@@ -4801,11 +4801,11 @@ fn blend_surface_contact_direction_with_budget(
     .and_then(FiniteVector3::unit_nonzero) else {
         return Ok(None);
     };
-    let sweep = signed_angle(frame.2, frame.3, frame.1);
+    let sweep = frame.2.signed_angle_to(frame.3, *frame.1.as_raw());
     if !sweep.is_finite() || sweep.abs() <= EPS_BLEND_EXACT_GEOMETRY {
         return Ok(None);
     }
-    let angle = signed_angle(frame.2, radial, frame.1);
+    let angle = frame.2.signed_angle_to(radial, *frame.1.as_raw());
     let candidate = if BlendSectionDomain::Canonical.contains(section_turn(angle, sweep, 0.5)) {
         ball_point(frame, radial)
     } else {
@@ -5102,13 +5102,6 @@ pub(crate) fn closest_nurbs_curve_parameter_with_budget(
     let parameters = closest_parameter_candidates(candidates, search_seed)?;
     let parameters = lift_periodic_parameters(parameters, domain, curve.periodic(), seed);
     parameters.into_iter().next()
-}
-
-fn signed_angle(first: Vector3, second: Vector3, axis: UnitVector3) -> f64 {
-    first
-        .cross(second)
-        .dot(*axis.as_raw())
-        .atan2(first.dot(second))
 }
 
 #[cfg(test)]

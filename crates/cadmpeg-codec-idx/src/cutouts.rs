@@ -18,7 +18,7 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::numeric::planar::circle;
+use cadmpeg_ir::numeric::planar::{circle, line_circle_intersections, line_circle_touch};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
@@ -825,8 +825,6 @@ fn line_segment_intersects_arc(
 ) -> bool {
     let dx = p1.x - p0.x;
     let dy = p1.y - p0.y;
-    let fx = p0.x - center.x;
-    let fy = p0.y - center.y;
     let a = dx * dx + dy * dy;
     if a <= MIN_CURVE_LENGTH_MM * MIN_CURVE_LENGTH_MM {
         return point_distance_to_seg(
@@ -841,22 +839,22 @@ fn line_segment_intersects_arc(
             },
         ) <= GEOM_INTERSECT_TOL_MM;
     }
-    let b = 2.0 * (fx * dx + fy * dy);
-    let c = fx * fx + fy * fy - radius * radius;
-    let disc = b * b - 4.0 * a * c;
     let a0 = Seg2d::start_angle(center, arc_start);
     let t_tol = GEOM_INTERSECT_TOL_MM / a.sqrt();
-    if disc >= -4.0 * a * GEOM_INTERSECT_TOL_MM * radius.max(1.0) {
-        let sqrt_disc = disc.max(0.0).sqrt();
-        for t in [(-b - sqrt_disc) / (2.0 * a), (-b + sqrt_disc) / (2.0 * a)] {
-            if t >= -t_tol && t <= 1.0 + t_tol {
-                let tc = t.clamp(0.0, 1.0);
-                let px = p0.x + tc * dx;
-                let py = p0.y + tc * dy;
-                let ang = (py - center.y).atan2(px - center.x);
-                if Seg2d::is_angle_on_arc(ang, a0, sweep, ccw) {
-                    return true;
-                }
+    let [start, end, middle] = [p0, p1, center].map(|point| Point2::new(point.x, point.y));
+    let contacts = line_circle_intersections(start, end, middle, radius).or_else(|| {
+        line_circle_touch(start, end, middle, radius, GEOM_INTERSECT_TOL_MM)
+            .map(|touch| [touch, touch])
+    });
+    for (parameter, _) in contacts.into_iter().flatten() {
+        let t = parameter.get();
+        if t >= -t_tol && t <= 1.0 + t_tol {
+            let tc = t.clamp(0.0, 1.0);
+            let px = p0.x + tc * dx;
+            let py = p0.y + tc * dy;
+            let ang = (py - center.y).atan2(px - center.x);
+            if Seg2d::is_angle_on_arc(ang, a0, sweep, ccw) {
+                return true;
             }
         }
     }

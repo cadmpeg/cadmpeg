@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::geometry::pcurve::Pcurve;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition as Definition;
 use cadmpeg_ir::geometry::{Curve, ProceduralSurface, Surface};
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, ShellId};
@@ -267,6 +268,57 @@ impl<'a, 'ir> Owners<'a, 'ir> {
                         }
                     )
             })
+    }
+
+    /// The curves that the carrier of `surface` reads: the spine of a blend and
+    /// of its zero-radius supports and the directrix of a sweep, through
+    /// offsets.
+    pub(crate) fn surface_curves(&self, surface: &str, into: &mut BTreeSet<&'ir str>) {
+        let mut pending = vec![self.surface(surface)];
+        let mut seen = BTreeSet::new();
+        while let Some(next) = pending.pop() {
+            let Some(surface) = next else { continue };
+            if !seen.insert(surface.id.as_str()) {
+                continue;
+            }
+            let cadmpeg_ir::geometry::SurfaceGeometry::Procedural { construction, .. } =
+                &surface.geometry
+            else {
+                continue;
+            };
+            let Some(definition) = self
+                .procedural_surface(construction.as_str())
+                .map(ProceduralSurface::definition)
+            else {
+                continue;
+            };
+            let curve = match definition {
+                Definition::Blend(blend) => {
+                    pending.extend(
+                        blend
+                            .supports()
+                            .iter()
+                            .flatten()
+                            .map(|support| self.surface(support.surface.as_str())),
+                    );
+                    blend.spine().as_ref()
+                }
+                Definition::LinearSweep(sweep) => Some(sweep.directrix()),
+                Definition::Extrusion(extrusion) => Some(extrusion.directrix()),
+                Definition::AxisRevolution(revolution) => Some(revolution.directrix()),
+                _ => {
+                    pending.push(
+                        definition
+                            .uniform_offset()
+                            .and_then(|(support, _)| self.surface(support.as_str())),
+                    );
+                    None
+                }
+            };
+            if let Some(curve) = curve.and_then(|curve| self.curve(curve.as_str())) {
+                into.insert(curve.id.as_str());
+            }
+        }
     }
 
     pub(crate) fn vertex_position(&self, id: &str) -> Option<Point3> {

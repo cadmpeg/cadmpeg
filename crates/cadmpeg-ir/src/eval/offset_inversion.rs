@@ -15,7 +15,7 @@ use super::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use super::{
     direct_curve_parameter_near_point, finite_or_refusal, inverse_affine_point,
     model_curve_differential_by_id, model_curve_point_by_id, polyline_samples, scaled_tolerance,
-    MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
+    MAX_CURVE_PARAMETER_NEWTON_ITERATIONS,
 };
 use crate::geometry::curve_offsets::PlaneOffset;
 use crate::geometry::SolvedCurveGeometry;
@@ -126,8 +126,8 @@ pub(super) fn offset_parameter_near_point(
         };
         let search = FootSearch {
             axes: [FootAxis::between(bracket)],
-            steps: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
-            trials: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
+            steps: MAX_CURVE_PARAMETER_NEWTON_ITERATIONS,
+            trials: MAX_CURVE_PARAMETER_NEWTON_ITERATIONS,
             reach: 0.0,
         };
         let foot = curve_foot(&search, point, parameter, |parameter| {

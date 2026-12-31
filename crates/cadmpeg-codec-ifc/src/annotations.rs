@@ -24,6 +24,7 @@ use cadmpeg_ir::ids::{
     ShellId, VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::part21::strings::DirectText;
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, PmiTarget};
 use cadmpeg_ir::point_cloud::PointCloud;
@@ -894,42 +895,19 @@ fn try_add_arc_3pt_wire(
     p2: Vec3,
     p3: Vec3,
 ) -> Result<bool, &'static str> {
-    let e1 = sub(p2, p1);
-    let e2 = sub(p3, p1);
-    let Some(normal) = normalize(cross(e1, e2)) else {
+    let point = |[x, y, z]: Vec3| Point3::new(x, y, z);
+    let Some((center, normal, radius, sweep)) = circle::arc_3d(point(p1), point(p2), point(p3))
+    else {
         return Ok(false);
     };
-    let Some(u_ax) = normalize(e1) else {
-        return Ok(false);
-    };
-    let v_ax = cross(normal, u_ax);
-    let bx = dot(e1, u_ax);
-    let cx = dot(e2, u_ax);
-    let cy = dot(e2, v_ax);
-    let denom = 2.0 * (bx * cy);
-    if !denom.is_finite() || denom.abs() <= ARC_COLLINEAR_TOL {
+    let center: [f64; 3] = center.get().into();
+    let normal: [f64; 3] = (*normal.as_raw()).into();
+    if radius <= ARC_COLLINEAR_TOL || sweep <= TRIM_FULL_TOL {
         return Ok(false);
     }
-    let ux = (bx * bx * cy) / denom;
-    let uy = (bx * (cx * cx + cy * cy - bx * cx)) / denom;
-    let radius = (ux * ux + uy * uy).sqrt();
-    if !radius.is_finite() || radius <= ARC_COLLINEAR_TOL {
-        return Ok(false);
-    }
-    let center = [
-        p1[0] + ux * u_ax[0] + uy * v_ax[0],
-        p1[1] + ux * u_ax[1] + uy * v_ax[1],
-        p1[2] + ux * u_ax[2] + uy * v_ax[2],
-    ];
     let Some(x_ref) = normalize(sub(p1, center)) else {
         return Ok(false);
     };
-    let y_ref = cross(normal, x_ref);
-    let r3 = sub(p3, center);
-    let sweep = dot(r3, y_ref).atan2(dot(r3, x_ref)).rem_euclid(TAU);
-    if sweep <= TRIM_FULL_TOL {
-        return Ok(false);
-    }
     let Some(frame) = OrthonormalFrame3::new(
         Vector3::new(normal[0], normal[1], normal[2]),
         Vector3::new(x_ref[0], x_ref[1], x_ref[2]),

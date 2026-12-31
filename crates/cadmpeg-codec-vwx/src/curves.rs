@@ -1344,23 +1344,15 @@ fn circumcircle_arc(
     p2: [f64; 2],
 ) -> Option<([f64; 2], [f64; 2], Curve2d)> {
     let point = |[u, v]: [f64; 2]| Point2::new(u, v);
-    let (center, radius) = circle::through(point(pm), point(p0), point(p2))?;
-    let cx = center.get().u;
-    let cy = center.get().v;
-    let center = [cx, cy];
+    let (center, radius, first, sweep) = circle::arc(point(p0), point(pm), point(p2))?;
+    let center = [center.get().u, center.get().v];
     if radius <= DEGENERATE_LEN_TOL {
         return None;
     }
-    let a0 = (p0[1] - cy).atan2(p0[0] - cx);
-    let am = (pm[1] - cy).atan2(pm[0] - cx);
-    let a2_ang = (p2[1] - cy).atan2(p2[0] - cx);
-    let dm = positive_delta(a0, am);
-    let d2 = positive_delta(a0, a2_ang);
-    let (start_rad, end_rad) = if dm < d2 {
-        (a0, a0 + d2)
+    let start_rad = if sweep > 0.0 {
+        first
     } else {
-        let rev = std::f64::consts::TAU - d2;
-        (a2_ang, a2_ang + rev)
+        (p2[1] - center[1]).atan2(p2[0] - center[0])
     };
     Some((
         p0,
@@ -1369,7 +1361,7 @@ fn circumcircle_arc(
             center,
             radius,
             start_rad,
-            end_rad,
+            end_rad: start_rad + sweep.abs(),
         },
     ))
 }

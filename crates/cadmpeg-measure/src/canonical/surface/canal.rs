@@ -704,7 +704,7 @@ impl<'ir> CanalChart<'ir> {
         if axis.dot(normal) < 0.0 {
             axis = axis.scale(-1.0);
         }
-        let alpha = cross.dot(axis).atan2(e0.dot(e1));
+        let alpha = e0.signed_angle_to(e1, axis);
         Ok((
             Frame {
                 centre,

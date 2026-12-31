@@ -2,6 +2,7 @@
 //! Active boundary planes whose source chain continues in visible geometry.
 
 use crate::surface::{PlaneLocalSystem, SurfaceParameterRecord, SurfaceRow};
+use crate::uniqueness::UniqueById;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
@@ -105,6 +106,8 @@ pub(crate) fn scan(
         &parameters,
         losses,
     )?;
+    let unique_rows = UniqueById::new(&all_rows, |row| row.id);
+    let unique_parameters = UniqueById::new(&parameters, |record| record.surface_id);
     let mut result = Vec::new();
     for row in &rows {
         if row.id == 0 || row.feature_id == 0 {
@@ -116,7 +119,7 @@ pub(crate) fn scan(
             );
             continue;
         }
-        if crate::surface::unique_surface_row(&all_rows, row.id).is_none() {
+        if unique_rows.get(row.id).is_none() {
             losses.push(
                 crate::loss::CreoLossCode::ActiveBoundaryPlaneUnresolved.note(format!(
                     "ActDatums plane {} at byte {} has an ambiguous source row",
@@ -125,7 +128,7 @@ pub(crate) fn scan(
             );
             continue;
         }
-        let Some(parameter) = crate::surface::unique_surface_parameter(&parameters, row.id) else {
+        let Some(parameter) = unique_parameters.get(row.id) else {
             losses.push(
                 crate::loss::CreoLossCode::ActiveBoundaryPlaneUnresolved.note(format!(
                     "ActDatums plane {} at byte {} has no unique parameter body",

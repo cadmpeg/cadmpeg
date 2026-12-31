@@ -1695,5 +1695,6 @@ mod tests;
 
 mod nearest;
 mod offset;
+pub(crate) use nearest::sheet_center;
 pub use nearest::Nappe;
 pub mod unsigned;

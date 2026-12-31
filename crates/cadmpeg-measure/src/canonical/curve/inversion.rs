@@ -10,6 +10,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
+use cadmpeg_ir::eval::MAX_CURVE_PARAMETER_NEWTON_ITERATIONS;
 use cadmpeg_ir::eval::{
     curve_derivative, finite_or_refusal, halving_witness, inversion_step, nearest_boundary_witness,
     nurbs_curve_speed_bound_about, nurbs_curve_witness_near_point, parameter_interval_containing,
@@ -26,9 +27,6 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
 use crate::canonical::column::{cubic_degree, curve_knot_span, knots_domain, CurveSpanPower};
 use boundary::BoundaryIndex;
 use speed::FiniteSpeed;
-
-// resource-cap: MAX_CURVE_PARAMETER_NEWTON_ITERATIONS = 4
-const MAX_CURVE_PARAMETER_NEWTON_ITERATIONS: usize = 12;
 
 // resource-cap: MAX_CACHED_CURVE_POINTS = N
 const MAX_CACHED_CURVE_POINTS: usize = 1 << 12;

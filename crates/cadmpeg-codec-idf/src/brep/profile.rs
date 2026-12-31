@@ -8,6 +8,8 @@
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::{line_circle_intersections, line_circle_touch};
 
 use crate::parser::OutlineVertex;
 
@@ -874,18 +876,13 @@ fn line_arc_interfere(
     if len <= 0.0 {
         return false;
     }
-    let fx = p0[0] - center[0];
-    let fy = p0[1] - center[1];
-    let b_half = fx * dx + fy * dy;
-    let c = fx * fx + fy * fy - radius * radius;
-    let disc = b_half * b_half - len_sq * c;
     let tol_t = GEOM_TOL_MM / len;
-    if disc < -(GEOM_TOL_MM * len_sq * 2.0 * radius.max(1.0)) {
-        return false;
-    }
-    let sqrt_disc = disc.max(0.0).sqrt();
-    for sign in [-1.0, 1.0] {
-        let t = (-b_half + sign * sqrt_disc) / len_sq;
+    let [start, end, middle] = [p0, p1, center].map(|[u, v]| Point2::new(u, v));
+    let contacts = line_circle_intersections(start, end, middle, radius).or_else(|| {
+        line_circle_touch(start, end, middle, radius, GEOM_TOL_MM).map(|touch| [touch, touch])
+    });
+    for (parameter, _) in contacts.into_iter().flatten() {
+        let t = parameter.get();
         if t < -tol_t || t > 1.0 + tol_t {
             continue;
         }

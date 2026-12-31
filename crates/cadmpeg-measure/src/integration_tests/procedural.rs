@@ -21,7 +21,7 @@ use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::CadIr;
 
-use crate::reason::UnavailableReason;
+use crate::reason::{CaveatCode, UnavailableReason};
 use crate::report::{FaceMeasures, MeasureReport};
 use crate::select::Selection;
 use crate::test_support::builders::{add_curve, assert_measured, measure, Builder, Circle, Frame};
@@ -172,6 +172,59 @@ fn a_linear_sweep_of_a_circle_measures_the_cylinder_side() {
     let report = measure(&ir, &faces());
     let expected = 2.0 * PI * RADIUS * HEIGHT;
     assert_measured(only_face(&report).measures().area(), expected, expected);
+}
+
+/// The directrix is a cache that states no deviation, and no edge uses it.
+#[test]
+fn a_face_names_the_unstated_cache_that_its_sweep_directrix_reads() {
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::{CurveGeometry, ProceduralCurve};
+    use cadmpeg_ir::ids::ProceduralCurveId;
+
+    let (mut ir, surface) = seam_cut_band(RADIUS, RADIUS);
+    let circle = SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            RADIUS,
+        )
+        .unwrap(),
+    );
+    let directrix = add_curve(&mut ir, "section", circle.clone());
+    let construction = ProceduralCurveId::mint("test:model:procedural_curve#section").unwrap();
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction.clone(),
+        ProceduralCurveDefinition::Unknown {
+            native_kind: None,
+            record: None,
+            cache: None,
+        },
+    ));
+    let curve = ir.geometry.curves.iter_mut().find(|c| c.id == directrix);
+    curve.unwrap().geometry = CurveGeometry::Procedural {
+        construction,
+        cache: Some(circle),
+    };
+    make_procedural(
+        &mut ir,
+        &surface,
+        "sweep",
+        ProceduralSurfaceDefinition::LinearSweep(
+            LinearSweepSurfaceConstruction::try_new(directrix, Vector3::new(0.0, 0.0, 1.0))
+                .unwrap(),
+        ),
+    );
+    ir.finalize();
+    let report = measure(&ir, &faces());
+    let face = only_face(&report).face().to_owned();
+    let named: Vec<_> = report
+        .caveats()
+        .iter()
+        .filter(|caveat| caveat.code() == CaveatCode::CurveCacheDeviationUnstated)
+        .map(|caveat| caveat.entity())
+        .collect();
+    assert_eq!(named, [Some(face.as_str())]);
 }
 
 #[test]

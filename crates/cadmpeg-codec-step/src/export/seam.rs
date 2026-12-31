@@ -13,6 +13,7 @@ use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurf
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PointId, VertexId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{
@@ -1570,10 +1571,10 @@ fn circle_param(circle: &CircleCurve, point: Point3) -> f64 {
 fn circle_point(circle: &CircleCurve, param: f64) -> Point3 {
     let x_dir = *circle.frame().reference().as_raw();
     let y_dir = circle.frame().axis().as_raw().cross(x_dir);
-    let (sin_t, cos_t) = param.portable_sin_cos();
     let radius = circle.radius().get();
-    circle.center().get().translated(
-        add_vec(scale_vec(x_dir, cos_t), scale_vec(y_dir, sin_t)),
-        radius,
-    )
+    let [[x, y], _] = ellipse::offsets([radius, radius], param);
+    circle
+        .center()
+        .get()
+        .translated(add_vec(scale_vec(x_dir, x), scale_vec(y_dir, y)), 1.0)
 }

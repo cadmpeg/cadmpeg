@@ -7,8 +7,13 @@
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
+use cadmpeg_ir::geometry::analytic::{
+    ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
+};
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::brep::convert::{evaluate, surface_domain, surface_point};
 use crate::brep::{
@@ -523,45 +528,48 @@ fn within(gap: f64, point: V3, tolerance: f64) -> bool {
     gap <= tolerance.max(ROUNDING * size)
 }
 
-/// The distance of `point` from `surface`, and the normal of the surface at
-/// the nearest point, where it has one.
-fn distance(surface: &AnalyticSurface, point: V3) -> Option<(f64, Option<V3>)> {
-    let axis = surface.frame.axis;
-    let from_origin = sub(point, surface.frame.position);
-    let height = dot(from_origin, axis);
-    let radial = along(from_origin, axis, -height);
-    let out = length(radial);
+/// The carrier of `surface`; `None` for a surface that a profile generates or
+/// whose values no carrier admits.
+fn carrier(surface: &AnalyticSurface) -> Option<SolvedSurfaceGeometry> {
+    let frame = &surface.frame;
+    let vector = |[x, y, z]: V3| Vector3::new(x, y, z);
+    let [x, y, z] = frame.position;
+    let (origin, axis, reference) = (
+        Point3::new(x, y, z),
+        vector(frame.axis),
+        vector(frame.ref_direction),
+    );
     let param = |at: usize| surface.params.get(at).copied();
     Some(match surface.kind {
-        SurfaceKind::Plane => (height.abs(), Some(axis)),
-        SurfaceKind::Cylinder => ((out - param(0)?).abs(), unit(radial)),
-        SurfaceKind::Sphere => ((length(from_origin) - param(0)?).abs(), unit(from_origin)),
-        SurfaceKind::Cone => {
-            let (sin, cos) = param(1)?.portable_sin_cos();
-            let ring = param(0)? + height * sin / cos;
-            let normal = unit(radial).map(|radial| {
-                let side = if ring < 0.0 { -sin } else { sin };
-                along(radial.map(|value| value * cos), axis, -side)
-            });
-            ((out - ring.abs()).abs() * cos, normal)
+        SurfaceKind::Plane => {
+            SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(origin, axis, reference).ok()?)
         }
-        SurfaceKind::Torus => {
-            let (major, minor) = (param(0)?, param(1)?);
-            let radial = unit(radial).unwrap_or(surface.frame.ref_direction);
-            let side = |side: f64| {
-                let tube = sub(from_origin, radial.map(|value| value * major * side));
-                let normal = unit(tube).map(|tube| tube.map(|value| value * side));
-                ((length(tube) - minor).abs(), normal)
-            };
-            let (near, far) = (side(1.0), side(-1.0));
-            if far.0 < near.0 {
-                far
-            } else {
-                near
-            }
-        }
+        SurfaceKind::Cylinder => SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(origin, axis, reference, param(0)?).ok()?,
+        ),
+        SurfaceKind::Cone => SolvedSurfaceGeometry::Cone(
+            ConeSurface::try_new(origin, axis, reference, param(0)?, 1.0, param(1)?).ok()?,
+        ),
+        SurfaceKind::Sphere => SolvedSurfaceGeometry::Sphere(
+            SphereSurface::try_new(origin, axis, reference, param(0)?).ok()?,
+        ),
+        SurfaceKind::Torus => SolvedSurfaceGeometry::Torus(
+            TorusSurface::try_new(origin, axis, reference, param(0)?, param(1)?).ok()?,
+        ),
         SurfaceKind::Extrusion | SurfaceKind::Revolution => return None,
     })
+}
+
+/// The distance of `point` from `surface`, and the normal of the surface at
+/// the nearest point, where it has one.
+fn distance(surface: &SolvedSurfaceGeometry, point: V3) -> Option<(f64, Option<V3>)> {
+    let [x, y, z] = point;
+    let point = Point3::new(x, y, z);
+    let foot = surface.foot(point, None)?;
+    let normal = surface
+        .foot_and_normal(point, None)
+        .map(|(_, normal)| (*normal.as_raw()).into());
+    Some((point.distance(foot.get()), normal))
 }
 
 /// Whether `nurbs` lies on `exact` with the same side as its normal side.
@@ -571,11 +579,12 @@ fn same_surface(
     tolerance: f64,
 ) -> Option<bool> {
     let [u, v] = surface_domain(nurbs)?;
+    let exact = carrier(exact)?;
     let mut sided = false;
     for u_at in samples(&nurbs.u_knots, u) {
         for v_at in samples(&nurbs.v_knots, v) {
             let point = surface_point(nurbs, [u_at, v_at])?;
-            let (gap, normal) = distance(exact, point)?;
+            let (gap, normal) = distance(&exact, point)?;
             if !within(gap, point, tolerance) {
                 return Some(false);
             }

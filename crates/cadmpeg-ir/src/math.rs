@@ -197,6 +197,12 @@ impl Vector3 {
     pub fn scale(self, factor: f64) -> Vector3 {
         Vector3::new(self.x * factor, self.y * factor, self.z * factor)
     }
+
+    /// The angle from `self` to `to` about the unit `axis`, in `[-π, π]`.
+    #[must_use]
+    pub fn signed_angle_to(self, to: Self, axis: Self) -> f64 {
+        self.cross(to).dot(axis).portable_atan2(self.dot(to))
+    }
 }
 
 impl std::ops::Add<Vector3> for Point3 {

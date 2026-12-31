@@ -8,6 +8,7 @@ pub(crate) mod definitions;
 pub(crate) mod entities;
 pub(crate) mod plane_frames;
 
+use crate::uniqueness::UniqueById;
 use cadmpeg_core::bytes::find_from as find;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -190,12 +191,13 @@ pub(crate) fn cylinders(
         losses,
     )?;
     let frame_bounds = crate::surface::complete_surface_array_bounds(payload);
+    let unique_parameters = UniqueById::new(&parameters, |record| record.surface_id);
     let mut cylinders = Vec::new();
     for row in rows
         .iter()
         .filter(|row| row.id != 0 && row.kind == SurfaceKind::Cylinder)
     {
-        let Some(parameter) = crate::surface::unique_surface_parameter(&parameters, row.id) else {
+        let Some(parameter) = unique_parameters.get(row.id) else {
             continue;
         };
         if parameter.offset != row.offset || parameter.rotation_cylinder_refused() {

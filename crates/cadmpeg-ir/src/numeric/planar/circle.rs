@@ -8,6 +8,7 @@ use crate::math::portable::Portable;
 use crate::math::{power_of_two_product, Point2, Point3};
 use crate::scalar::power_of_two_bound;
 use crate::scalar::{FinitePoint2, FinitePoint3, UnitVector3};
+use std::f64::consts::TAU;
 
 /// The share of rounding in the products of coordinates below which points
 /// count as collinear.
@@ -50,6 +51,49 @@ pub fn through_3d(a: Point3, b: Point3, c: Point3) -> Option<(FinitePoint3, Unit
     let center = center.get();
     let center = a.translated(along, center.u).translated(across, center.v);
     Some((FinitePoint3::new(center)?, normal, radius))
+}
+
+/// The angle of `start` about `center`, and the signed angle below a full turn
+/// that leads from `start` over `middle` to `end`, positive counterclockwise.
+#[must_use]
+pub fn sweep_through(center: Point2, start: Point2, middle: Point2, end: Point2) -> (f64, f64) {
+    let angle = |point: Point2| (point.v - center.v).portable_atan2(point.u - center.u);
+    let first = angle(start);
+    let turn = |point| f64::rem_euclid(angle(point) - first, TAU);
+    let counterclockwise = turn(end);
+    let sweep = if turn(middle) < counterclockwise {
+        counterclockwise
+    } else {
+        counterclockwise - TAU
+    };
+    (first, sweep)
+}
+
+/// The center, the radius, the angle of `start` and the signed sweep of the
+/// arc from `start` over `middle` to `end`. `None` as for [`through`].
+#[must_use]
+pub fn arc(start: Point2, middle: Point2, end: Point2) -> Option<(FinitePoint2, f64, f64, f64)> {
+    let (center, radius) = through(start, middle, end)?;
+    let (first, sweep) = sweep_through(center.get(), start, middle, end);
+    Some((center, radius, first, sweep))
+}
+
+/// The center, the unit normal, the radius and the sweep of the arc of space
+/// from `start` over `middle` to `end`. The sweep runs counterclockwise about
+/// the normal, which is that of the turn over the three points. `None` as for
+/// [`through_3d`].
+#[must_use]
+pub fn arc_3d(
+    start: Point3,
+    middle: Point3,
+    end: Point3,
+) -> Option<(FinitePoint3, UnitVector3, f64, f64)> {
+    let (center, normal, radius) = through_3d(start, middle, end)?;
+    let first = start.vector_from(center.get());
+    let last = end.vector_from(center.get());
+    let across = normal.as_raw().cross(first);
+    let sweep = f64::rem_euclid(last.dot(across).portable_atan2(last.dot(first)), TAU);
+    Some((center, normal, radius, sweep))
 }
 
 /// The center and the radius of the circle `|p|² = 2 c·p + d` with the least
@@ -124,9 +168,26 @@ impl Chart {
 
 #[cfg(test)]
 mod tests {
-    use super::{fitted, through, through_3d};
+    use super::{arc, arc_3d, fitted, through, through_3d};
     use crate::math::{Point2, Point3, Vector3};
     use crate::scalar::FinitePoint2;
+
+    #[test]
+    fn an_arc_through_three_points_runs_over_the_middle_one() {
+        let unit = |angle| on_circle(Point2::new(0.0, 0.0), 1.0, angle);
+        let (_, _, first, sweep) = arc(unit(0.0), unit(-2.0), unit(-4.0)).expect("an arc");
+        assert!(
+            first.abs() < 1.0e-12 && (sweep + 4.0).abs() < 1.0e-12,
+            "{sweep}"
+        );
+        let (_, _, _, sweep) = arc(unit(0.0), unit(2.0), unit(4.0)).expect("an arc");
+        assert!((sweep - 4.0).abs() < 1.0e-12, "{sweep}");
+        let point = |point: Point2| Point3::new(point.u, point.v, 3.0);
+        let (_, normal, _, sweep) =
+            arc_3d(point(unit(0.0)), point(unit(-2.0)), point(unit(-4.0))).expect("an arc");
+        assert!((normal.as_raw().z + 1.0).abs() < 1.0e-12);
+        assert!((sweep - 4.0).abs() < 1.0e-12, "{sweep}");
+    }
 
     fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
         Point2::new(

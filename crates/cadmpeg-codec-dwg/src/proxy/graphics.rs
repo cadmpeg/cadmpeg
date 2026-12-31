@@ -12,6 +12,7 @@ use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, EdgeId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::members::NonEmptyMembers;
+use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::pmi::{
     Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm, TextStyle,
 };
@@ -65,8 +66,6 @@ const GEOM_LEN_EPS: f64 = 1e-9;
 const ANGLE_EPS: f64 = 1e-6;
 /// Tolerance for verifying uniform scaling / orthogonality under transforms.
 const UNIFORM_SCALE_TOL: f64 = 1e-6;
-/// Minimum squared cross-product norm for a non-collinear 3-point circle.
-const CIRCLE_DENOM_EPS: f64 = 1e-18;
 
 /// Tolerance used for 2D polygon ear-clipping and ray-crossing checks.
 const POLY_EPS: f64 = 1e-12;
@@ -196,10 +195,6 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -347,7 +342,7 @@ pub(crate) fn decode_proxy_graphics(
                     read_pt3(payload, 24),
                     read_pt3(payload, 48),
                 ) {
-                    if let Some((center, radius, normal)) = circle_from_3pt(p1, p2, p3) {
+                    if let Some((center, radius, normal, _)) = circle_from_3pt(p1, p2, p3) {
                         emit_circle_or_arc(
                             &mut emit,
                             &cur_xform,
@@ -610,50 +605,33 @@ fn read_point_list(
     Some(out)
 }
 
-fn circle_from_3pt(p1: [f64; 3], p2: [f64; 3], p3: [f64; 3]) -> Option<([f64; 3], f64, [f64; 3])> {
-    let a = sub(p2, p1);
-    let b = sub(p3, p1);
-    let axb = cross(a, b);
-    let denom = 2.0 * dot(axb, axb);
-    if denom <= CIRCLE_DENOM_EPS || !denom.is_finite() {
-        return None;
-    }
-    let aa = dot(a, a);
-    let bb = dot(b, b);
-    let term1 = cross(axb, a);
-    let term2 = cross(b, axb);
-    let cx = (term1[0] * bb + term2[0] * aa) / denom;
-    let cy = (term1[1] * bb + term2[1] * aa) / denom;
-    let cz = (term1[2] * bb + term2[2] * aa) / denom;
-    let center = add(p1, [cx, cy, cz]);
-    let radius = vec_norm(sub(p1, center));
-    let normal = normalize(axb)?;
-    (radius.is_finite() && radius > GEOM_LEN_EPS).then_some((center, radius, normal))
+/// The center, radius and unit normal of the circle through three points, and
+/// the sweep of the arc from the first over the second to the third.
+fn circle_from_3pt(
+    p1: [f64; 3],
+    p2: [f64; 3],
+    p3: [f64; 3],
+) -> Option<([f64; 3], f64, [f64; 3], f64)> {
+    let point = |[x, y, z]: [f64; 3]| Point3::new(x, y, z);
+    let (center, normal, radius, sweep) = circle::arc_3d(point(p1), point(p2), point(p3))?;
+    (radius > GEOM_LEN_EPS).then(|| {
+        (
+            center.get().into(),
+            radius,
+            (*normal.as_raw()).into(),
+            sweep,
+        )
+    })
 }
 
 fn sample_arc_3pt(p1: [f64; 3], p2: [f64; 3], p3: [f64; 3], segs: usize) -> Vec<[f64; 3]> {
-    let Some((center, radius, normal)) = circle_from_3pt(p1, p2, p3) else {
+    let Some((center, radius, normal, sweep)) = circle_from_3pt(p1, p2, p3) else {
         return vec![p1, p2, p3];
     };
     let Some(axis_u) = normalize(sub(p1, center)) else {
         return vec![p1, p2, p3];
     };
     let axis_v = cross(normal, axis_u);
-    let angle_of = |pt: [f64; 3]| {
-        let delta = sub(pt, center);
-        let mut ang = libm::atan2(dot(delta, axis_v), dot(delta, axis_u));
-        if ang < 0.0 {
-            ang += core::f64::consts::TAU;
-        }
-        ang
-    };
-    let a2 = angle_of(p2);
-    let a3 = angle_of(p3);
-    let sweep = if a2 <= a3 {
-        a3
-    } else {
-        a3 - core::f64::consts::TAU
-    };
     let Some(cap) = segs.checked_add(1) else {
         return vec![p1, p2, p3];
     };

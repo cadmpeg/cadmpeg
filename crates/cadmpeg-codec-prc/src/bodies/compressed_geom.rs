@@ -6,6 +6,9 @@
 use cadmpeg_core::convert::f64_from_index;
 use std::f64::consts::{PI, TAU};
 
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::planar::circle;
+
 use crate::bodies::input::{
     Affine3, CurveInput, CurveInputKind, CurveParam, SurfaceInput, SurfaceInputKind,
 };
@@ -17,12 +20,6 @@ pub(super) use crate::space::{
 
 pub(super) use super::math::{dist3 as vec_dist, normalize3 as vec_normalize};
 
-pub(super) fn vec_len_sq(a: [f64; 3]) -> f64 {
-    vec_dot(a, a)
-}
-
-/// Minimum squared cross-product magnitude for three-point circle fitting.
-const CROSS_SQ_EPS: f64 = 1e-30;
 /// Relative radial deviation threshold detecting non-semicircle `ParticularHalf` arcs.
 const HALF_CIRCLE_REL_TOL: f64 = 1e-3;
 /// Minimum sine magnitude separating distinct general-circle endpoints.
@@ -132,28 +129,11 @@ pub(super) fn fit_arc_three_points(
     middle: [f64; 3],
     end: [f64; 3],
 ) -> Option<ResolvedArc> {
-    let ab = vec_sub(middle, start);
-    let ac = vec_sub(end, start);
-    let normal = vec_cross(ab, ac);
-    let normal_sq = vec_len_sq(normal);
-    if !(normal_sq.is_finite() && normal_sq > CROSS_SQ_EPS) {
-        return None;
-    }
-    let t1 = vec_scale(vec_cross(normal, ab), vec_len_sq(ac));
-    let t2 = vec_scale(vec_cross(ac, normal), vec_len_sq(ab));
-    let center = vec_add(start, vec_scale(vec_add(t1, t2), 0.5 / normal_sq));
-    let radius = vec_dist(start, center);
-    if !(radius.is_finite() && radius > 0.0) {
-        return None;
-    }
+    let point = |[x, y, z]: [f64; 3]| Point3::new(x, y, z);
+    let (center, normal, radius, sweep) = circle::arc_3d(point(start), point(middle), point(end))?;
+    let center: [f64; 3] = center.get().into();
     let u = vec_normalize(vec_sub(start, center))?;
-    let unit_normal = vec_scale(normal, 1.0 / normal_sq.sqrt());
-    let v = vec_normalize(vec_cross(unit_normal, u))?;
-    let to_end = vec_sub(end, center);
-    let mut sweep = vec_dot(to_end, v).atan2(vec_dot(to_end, u));
-    if sweep < 0.0 {
-        sweep += TAU;
-    }
+    let v = vec_normalize(vec_cross((*normal.as_raw()).into(), u))?;
     Some(ResolvedArc {
         center,
         u,

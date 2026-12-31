@@ -2383,14 +2383,7 @@ fn arc_through(
     middle: Point2,
     end: Point2,
 ) -> Option<PlanarSegment> {
-    let angle = |point: Point2| (point.v - center.v).atan2(point.u - center.u);
-    let first = angle(start);
-    let counterclockwise = f64::rem_euclid(angle(end) - first, TAU);
-    let sweep = if f64::rem_euclid(angle(middle) - first, TAU) < counterclockwise {
-        counterclockwise
-    } else {
-        counterclockwise - TAU
-    };
+    let (first, sweep) = circle::sweep_through(center, start, middle, end);
     Some(PlanarSegment::Arc {
         center,
         radius: PositiveLength::try_from(radius).ok()?,

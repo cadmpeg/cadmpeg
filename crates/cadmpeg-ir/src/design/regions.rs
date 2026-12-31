@@ -700,9 +700,7 @@ impl Curve {
 }
 
 fn ellipse_point(center: Point2, [ux, uy]: [f64; 2], [a, b]: [f64; 2], parameter: f64) -> Point2 {
-    let (sin, cos) = parameter.portable_sin_cos();
-    let along = a * cos;
-    let across = b * sin;
+    let [[along, across], _] = ellipse::offsets([a, b], parameter);
     Point2::new(
         along.mul_add(ux, (-across).mul_add(uy, center.u)),
         along.mul_add(uy, across.mul_add(ux, center.v)),

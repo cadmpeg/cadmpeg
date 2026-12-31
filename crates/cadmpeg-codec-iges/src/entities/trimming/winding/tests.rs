@@ -1467,6 +1467,134 @@ fn an_offset_of_an_open_surface_has_no_period_where_samples_of_its_sides_meet() 
     assert_eq!(axes.unwrap(), [None, None]);
 }
 
+/// The closed axes of the offset, at a distance that no seam gap shows, of the
+/// closed triangle tube whose sides u = 0 and u = 1 have different normals.
+#[test]
+fn an_offset_of_a_surface_with_a_crease_at_its_seam_has_no_period() {
+    use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
+    use cadmpeg_ir::geometry::{
+        procedural_surfaces::ProceduralSurfaceDefinition, ProceduralSurface, Surface,
+        SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    let column = |x: f64, z: f64| vec![Point3::new(x, 0.0, z), Point3::new(x, 1.0, z)];
+    let tube = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                column(0.0, 0.0),
+                column(1.0, 0.0),
+                column(0.0, 1.0),
+                column(0.0, 0.0),
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("closed tube");
+    let base = SurfaceId::try_from("iges:model:surface#D1").unwrap();
+    let offset = SurfaceId::try_from("iges:model:surface#D3").unwrap();
+    let construction = ProceduralSurfaceId::mint("iges:model:procedural_surface#D3").unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.geometry.surfaces.push(Surface::new(
+        base.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(tube)),
+    ));
+    let geometry = SurfaceGeometry::Procedural {
+        construction: construction.clone(),
+        cache: None,
+    };
+    ir.geometry
+        .surfaces
+        .push(Surface::new(offset.clone(), geometry.clone()));
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction,
+        ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+            base,
+            FiniteReal::new(0.5).unwrap(),
+        )),
+        None,
+    ));
+    let index = ModelIndex::new_model_only(&ir);
+    let support = super::TrimmedSupport {
+        index: &index,
+        surface_id: &offset,
+        geometry: &geometry,
+        stated: [Some([0.0, 1.0]), Some([0.0, 1.0])],
+        resolution: 1.0e-3,
+        fit_tolerance: 1.0e-3,
+    };
+    let axes = with_service_context(b"", |ctx| super::support_closed_axes(&support, ctx));
+    assert_eq!(axes.unwrap(), [None, None]);
+}
+
+/// A full revolution that has no spline form keeps the period that its sides
+/// show.
+#[test]
+fn a_full_revolution_without_a_solved_form_keeps_its_period() {
+    use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction;
+    use cadmpeg_ir::geometry::{
+        procedural_surfaces::ProceduralSurfaceDefinition, Curve, CurveGeometry, ProceduralSurface,
+        SolvedCurveGeometry, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+
+    let directrix = CurveId::mint("iges:model:curve#D1").unwrap();
+    let surface = SurfaceId::try_from("iges:model:surface#D3").unwrap();
+    let construction = ProceduralSurfaceId::mint("iges:model:procedural_surface#D3").unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0))
+                .expect("a line"),
+        )),
+    ));
+    let geometry = SurfaceGeometry::Procedural {
+        construction: construction.clone(),
+        cache: None,
+    };
+    ir.geometry
+        .surfaces
+        .push(Surface::new(surface.clone(), geometry.clone()));
+    let revolution = RevolutionSurfaceConstruction::try_new(
+        directrix,
+        (
+            FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            UnitVector3::Z_AXIS,
+        ),
+        [0.0, TAU],
+        None,
+        Some([0.0, 1.0]),
+        false,
+        None,
+    )
+    .expect("a full revolution");
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction,
+        ProceduralSurfaceDefinition::Revolution(revolution),
+        None,
+    ));
+    let index = ModelIndex::new_model_only(&ir);
+    let support = super::TrimmedSupport {
+        index: &index,
+        surface_id: &surface,
+        geometry: &geometry,
+        stated: [Some([0.0, TAU]), Some([0.0, TAU])],
+        resolution: 1.0e-3,
+        fit_tolerance: 1.0e-3,
+    };
+    let axes = with_service_context(b"", |ctx| super::support_closed_axes(&support, ctx));
+    assert_eq!(axes.unwrap().into_iter().flatten().count(), 1);
+}
+
 #[test]
 fn degenerate_pole_recovered_area_orients_spherical_triangles_and_rejects_ambiguous_loops() {
     use super::degenerate_pole_recovered_area;
@@ -1697,5 +1825,55 @@ fn a_stationary_parameter_does_not_depend_on_the_scale_of_the_homogeneous_net() 
             .flatten()
             .collect();
         assert_eq!(found, [0.5], "{scale}");
+    }
+}
+
+#[test]
+fn model_points_on_a_placed_support_invert_to_the_carrier_parameters() {
+    use cadmpeg_ir::geometry::SurfaceGeometry;
+    use cadmpeg_ir::ids::SurfaceId;
+    use cadmpeg_ir::index::ModelIndex;
+
+    let cylinder = SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .expect("cylinder"),
+    );
+    let placement = cadmpeg_ir::transform::Transform::affine([
+        [1.0, 0.0, 0.0, 10.0],
+        [0.0, 1.0, 0.0, 20.0],
+        [0.0, 0.0, 1.0, 30.0],
+    ])
+    .expect("placement");
+    let placed = PlacedSurface::try_new(Box::new(cylinder), placement).expect("placed");
+    let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(placed));
+    let surface = SurfaceId::try_from("iges:model:surface#D1").unwrap();
+    let ir = cadmpeg_ir::CadIr::empty();
+    let index = ModelIndex::new_model_only(&ir);
+    let support = super::TrimmedSupport {
+        index: &index,
+        surface_id: &surface,
+        geometry: &geometry,
+        stated: [None, Some([0.0, 5.0])],
+        resolution: 1.0e-3,
+        fit_tolerance: 1.0e-3,
+    };
+    let points = [Point3::new(12.0, 20.0, 31.0), Point3::new(10.0, 22.0, 34.0)];
+    let image = with_service_context(b"", |ctx| {
+        super::invert_model_points_on_surface(&points, &support, ctx)
+    })
+    .expect("within budget")
+    .expect("points on the placed cylinder");
+    for (actual, expected) in image
+        .points
+        .iter()
+        .zip([[0.0, 1.0], [std::f64::consts::FRAC_PI_2, 4.0]])
+    {
+        assert!((actual[0] - expected[0]).abs() < 1.0e-12);
+        assert!((actual[1] - expected[1]).abs() < 1.0e-12);
     }
 }

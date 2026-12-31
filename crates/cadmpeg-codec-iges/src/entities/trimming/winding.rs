@@ -8,11 +8,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::foot::{nearest_starts, surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::swept::offset_base;
 use cadmpeg_ir::geometry::nurbs::bezier::value;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::periods::band_above;
-use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -23,6 +23,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::polynomial::{quadratic_roots, Coefficient};
 use cadmpeg_ir::scalar::{power_of_two_bound, scale_power_of_two, FiniteReal};
 use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::transform::Transform;
 
 use super::{knot_domains, BoundaryItem, BOUNDARY_GAP_FRACTION};
 use cadmpeg_ir::geometry::nurbs::bezier::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
@@ -847,77 +848,102 @@ fn solved_closed_axes(
     Ok(lengths)
 }
 
-/// The solved surface under the offsets that make `support`.
-fn offset_base<'a>(support: &TrimmedSupport<'a, '_>) -> Option<&'a SolvedSurfaceGeometry> {
-    let mut id = support.surface_id;
-    let mut seen = std::collections::BTreeSet::new();
-    while seen.insert(id) {
-        let surface = support.index.surfaces(id.as_str(), StandardIndex)?;
-        if let Some(solved) = surface.geometry.solved() {
-            return Some(solved);
-        }
-        let ProceduralSurfaceDefinition::Offset(offset) = support
-            .index
-            .procedural_surface_for_surface(id.as_str(), StandardIndex)?
-            .definition()
-        else {
-            return None;
-        };
-        id = offset.support();
-    }
-    None
+/// The solved surface under the offsets that make `support`, where `support`
+/// is an offset and the surface at the bottom is solved.
+fn offset_base_solved<'a>(support: &TrimmedSupport<'a, '_>) -> Option<&'a SolvedSurfaceGeometry> {
+    let (base, _) = offset_base(support.index, support.surface_id)?;
+    (base.id != *support.surface_id)
+        .then(|| base.geometry.solved())
+        .flatten()
 }
 
 fn support_closed_axes(
     support: &TrimmedSupport<'_, '_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<[Option<f64>; 2], CodecError> {
-    match support.geometry.solved() {
-        Some(solved) => solved_closed_axes(solved, support.stated, support.resolution, ctx),
-        None => {
-            let [Some(u_bounds), Some(v_bounds)] = support.stated else {
-                return Ok([None, None]);
-            };
-            // Samples cannot show that two sides meet. An offset closes only
-            // where the surface that it offsets is closed.
-            let proven = match offset_base(support) {
-                Some(base) => solved_closed_axes(base, support.stated, support.resolution, ctx)?,
-                None => [None, None],
-            };
-            let mut lengths = [None, None];
-            let axis_closed = |axis: usize| -> Result<bool, CodecError> {
-                let (fixed, varying) = if axis == 0 {
-                    (u_bounds, v_bounds)
-                } else {
-                    (v_bounds, u_bounds)
-                };
-                if proven[axis].is_none() {
-                    return Ok(false);
-                }
-                for fraction in [0.25, 0.5, 0.75] {
-                    let t = varying[0] + (varying[1] - varying[0]) * fraction;
-                    let at = |value| {
-                        let uv = if axis == 0 { [value, t] } else { [t, value] };
-                        eval_support_point(support, uv, ctx)
-                    };
-                    let (Some(a), Some(b)) = (at(fixed[0])?, at(fixed[1])?) else {
-                        return Ok(false);
-                    };
-                    if a.distance(b) > support.fit_tolerance {
-                        return Ok(false);
+    let Some(solved) = support.geometry.solved() else {
+        let [Some(u_bounds), Some(v_bounds)] = support.stated else {
+            return Ok([None, None]);
+        };
+        // Samples cannot show that two sides meet. An offset of a solved
+        // surface closes only where that surface closes and where the offset
+        // sides meet all along.
+        let base = offset_base_solved(support);
+        let proven = match base {
+            Some(base) => Some(solved_closed_axes(
+                base,
+                support.stated,
+                support.resolution,
+                ctx,
+            )?),
+            None => None,
+        };
+        let mut lengths = [None, None];
+        for (axis, fixed, varying) in [(0, u_bounds, v_bounds), (1, v_bounds, u_bounds)] {
+            let stations = match (base, proven) {
+                (Some(base), Some(proven)) => {
+                    if proven[axis].is_none() {
+                        continue;
                     }
+                    side_stations(base, 1 - axis, varying)
                 }
-                Ok(true)
+                _ => [0.25, 0.5, 0.75]
+                    .map(|fraction| varying[0] + (varying[1] - varying[0]) * fraction)
+                    .to_vec(),
             };
-            if axis_closed(0)? {
-                lengths[0] = Some(u_bounds[1] - u_bounds[0]);
+            let mut closed = true;
+            for t in stations {
+                let at = |value| {
+                    let uv = if axis == 0 { [value, t] } else { [t, value] };
+                    eval_support_point(support, uv, ctx)
+                };
+                let (Some(a), Some(b)) = (at(fixed[0])?, at(fixed[1])?) else {
+                    closed = false;
+                    break;
+                };
+                if a.distance(b) > support.fit_tolerance {
+                    closed = false;
+                    break;
+                }
             }
-            if axis_closed(1)? {
-                lengths[1] = Some(v_bounds[1] - v_bounds[0]);
+            if closed {
+                lengths[axis] = Some(fixed[1] - fixed[0]);
             }
-            Ok(lengths)
+        }
+        return Ok(lengths);
+    };
+    solved_closed_axes(solved, support.stated, support.resolution, ctx)
+}
+
+/// The parameters along `axis` at which two sides of an offset of `base` that
+/// meet in position must meet, for them to meet everywhere. On each knot span
+/// of degree `p` the sides have one normal where the product of their two
+/// derivatives across the seam and the derivative along it vanishes, a
+/// numerator of degree at most `6p`, so `6p + 1` places settle it. An analytic
+/// base has one normal on a closed axis.
+fn side_stations(base: &SolvedSurfaceGeometry, axis: usize, range: [f64; 2]) -> Vec<f64> {
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = base.unplaced() else {
+        return Vec::new();
+    };
+    let (knots, degree) = if axis == 0 {
+        (nurbs.u_knots(), nurbs.u_degree())
+    } else {
+        (nurbs.v_knots(), nurbs.v_degree())
+    };
+    let places = degree
+        .checked_mul(6)
+        .and_then(|places| places.checked_add(1))
+        .unwrap_or(u32::MAX);
+    let mut stations = Vec::new();
+    for span in knots.as_slice().windows(2) {
+        let (low, high) = (span[0].max(range[0]), span[1].min(range[1]));
+        if low < high {
+            stations.extend(
+                (0..=places).map(|place| low + (high - low) * f64::from(place) / f64::from(places)),
+            );
         }
     }
+    stations
 }
 
 /// Candidate interior seed slightly off the ends of the non-periodic axis of a
@@ -1179,12 +1205,18 @@ fn invert_model_points_on_surface(
     }
     match support.geometry.solved() {
         Some(solved) => {
+            // A placed support keeps the parameters of its carrier, so the
+            // points are inverted under its placements.
+            let (solved, placements) = solved.unplaced_with_placements();
+            let Some(points) = under_placements(points, &placements) else {
+                return Ok(None);
+            };
             let affine = match solved {
                 SolvedSurfaceGeometry::Nurbs(nurbs) => AffineNurbsPlane::try_from(nurbs),
                 _ => None,
             };
             let inverted = invert_model_points_on_solved(
-                points,
+                &points,
                 solved,
                 stated,
                 fit_tolerance,
@@ -1338,7 +1370,11 @@ fn unwrap_recovered_uv(
 }
 
 fn support_axis_bounds(support: &TrimmedSupport<'_, '_>, axis: usize) -> Option<[f64; 2]> {
-    match support.geometry.solved() {
+    match support
+        .geometry
+        .solved()
+        .map(SolvedSurfaceGeometry::unplaced)
+    {
         Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
             knot_domains(nurbs)[axis].or(support.stated[axis])
         }
@@ -1656,6 +1692,26 @@ fn area_exceeds_distance(
     Ok(0.5 * area.twice.abs() * element > perimeter * apart)
 }
 
+/// `points` taken back under `placements`, outermost first. `None` where a
+/// placement has no inverse or carries a point out of range.
+fn under_placements(points: &[Point3], placements: &[Transform]) -> Option<Vec<Point3>> {
+    let back = placements
+        .iter()
+        .map(Transform::try_inverse_affine)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    points
+        .iter()
+        .map(|&point| {
+            back.iter().try_fold(point, |point, placement| {
+                placement
+                    .apply_point(point)
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get)
+            })
+        })
+        .collect()
+}
+
 /// The winding about the normal of `support` of the loop that `curves` close
 /// in order, where the loop bounds a region on one side only. The curves may
 /// lie apart from a curved support by [`BOUNDARY_GAP_FRACTION`] of the loop
@@ -1671,13 +1727,6 @@ pub(in crate::entities) fn model_loop_winding(
     // A placed support keeps the parameters of its carrier, and du x dv is its
     // normal, so the loop taken back under the placements winds there as here.
     let (support, placements) = support.unplaced_with_placements();
-    let Ok(back) = placements
-        .iter()
-        .map(|placement| placement.try_inverse_affine())
-        .collect::<Result<Vec<_>, _>>()
-    else {
-        return unresolved;
-    };
     let affine_nurbs = match support {
         SolvedSurfaceGeometry::Nurbs(nurbs) => AffineNurbsPlane::try_from(nurbs),
         _ => None,
@@ -1712,16 +1761,11 @@ pub(in crate::entities) fn model_loop_winding(
         if *sense == Sense::Reversed {
             run.reverse();
         }
-        for mut point in run {
-            for placement in &back {
-                let Some(carried) = placement.apply_point(point) else {
-                    return unresolved;
-                };
-                point = carried.get();
-            }
-            points.push(point);
-        }
+        points.extend(run);
     }
+    let Some(points) = under_placements(&points, &placements) else {
+        return unresolved;
+    };
     if let Some(normal) = plane {
         return Ok(winding_from_area(
             polygon_area_about(&points, normal),
@@ -1783,7 +1827,7 @@ pub(in crate::entities) fn model_loop_winding(
 }
 
 fn support_oriented_area(twice_area: f64, support: &SolvedSurfaceGeometry) -> f64 {
-    match support {
+    match support.unplaced() {
         SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed() => -twice_area,
         _ => twice_area,
     }

@@ -5,6 +5,9 @@
 
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::circle;
+
 use crate::geom_math::{
     axis2_placement_2d, axis2_placement_3d, cartesian_point_2d, cartesian_point_3d, cross,
     cross_2d, direction_3d, dot, ear_clip_holed, normalize, one_based_usize, points_close_2d,
@@ -1105,42 +1108,18 @@ fn rounded_rect_2d(x_dim: f64, y_dim: f64, raw_radius: f64) -> Vec<Vec2> {
 
 /// Samples a circular arc passing through `p1`, `p2` (on arc), and `p3` in 2D.
 fn sample_arc_3pt_2d(p1: Vec2, p2: Vec2, p3: Vec2) -> Vec<Vec2> {
-    if cross_2d(p1, p2, p3).abs() <= ARC_COLLINEAR_TOL {
+    let point = |[u, v]: Vec2| Point2::new(u, v);
+    let Some((center, r, a1, sweep)) =
+        circle::arc(point(p1), point(p2), point(p3)).filter(|(_, r, _, _)| *r > ARC_COLLINEAR_TOL)
+    else {
         return vec![p1, p2, p3];
-    }
-    let ax = p1[0];
-    let ay = p1[1];
-    let bx = p2[0];
-    let by = p2[1];
-    let cx = p3[0];
-    let cy = p3[1];
-    let d = 2.0 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
-    if !d.is_finite() || d.abs() <= ARC_COLLINEAR_TOL {
-        return vec![p1, p2, p3];
-    }
-    let a2 = ax * ax + ay * ay;
-    let b2 = bx * bx + by * by;
-    let c2 = cx * cx + cy * cy;
-    let ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
-    let uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
-    let r = ((ax - ux) * (ax - ux) + (ay - uy) * (ay - uy)).sqrt();
-    if !r.is_finite() || r <= ARC_COLLINEAR_TOL {
-        return vec![p1, p2, p3];
-    }
-    let a1 = (ay - uy).atan2(ax - ux);
-    let am = (by - uy).atan2(bx - ux);
-    let a3 = (cy - uy).atan2(cx - ux);
-    let d13 = (a3 - a1).rem_euclid(TAU);
-    let d1m = (am - a1).rem_euclid(TAU);
-    let sweep = if d1m < d13 { d13 } else { -(TAU - d13) };
+    };
+    let center = center.get();
     let steps = arc_segment_count(sweep.abs());
     let mut pts = Vec::with_capacity(steps.checked_add(1).unwrap_or(steps));
     for i in 0..steps {
-        let frac = cadmpeg_core::convert::f64_from_i64(i64::try_from(i).unwrap_or(0))
-            .unwrap_or(0.0)
-            / cadmpeg_core::convert::f64_from_i64(i64::try_from(steps).unwrap_or(1)).unwrap_or(1.0);
-        let a = a1 + sweep * frac;
-        pts.push([ux + r * a.cos(), uy + r * a.sin()]);
+        let a = a1 + sweep * step_fraction(i, steps);
+        pts.push([center.u + r * a.cos(), center.v + r * a.sin()]);
     }
     pts.push(p3);
     pts
@@ -1148,29 +1127,35 @@ fn sample_arc_3pt_2d(p1: Vec2, p2: Vec2, p3: Vec2) -> Vec<Vec2> {
 
 /// Samples a circular arc passing through `p1`, `p2` (on arc), and `p3` in 3D.
 fn sample_arc_3pt_3d(p1: Vec3, p2: Vec3, p3: Vec3) -> Vec<Vec3> {
-    let e1 = sub(p2, p1);
-    let e2 = sub(p3, p1);
-    let Some(normal) = normalize(cross(e1, e2)) else {
+    let point = |[x, y, z]: Vec3| Point3::new(x, y, z);
+    let Some((center, normal, r, sweep)) = circle::arc_3d(point(p1), point(p2), point(p3))
+        .filter(|(_, _, r, _)| *r > ARC_COLLINEAR_TOL)
+    else {
         return vec![p1, p2, p3];
     };
-    let Some(u) = normalize(e1) else {
-        return vec![p1, p2, p3];
+    let center = center.get();
+    let first = point(p1).vector_from(center);
+    let across = normal.as_raw().cross(first);
+    let steps = arc_segment_count(sweep);
+    let mut pts = Vec::with_capacity(steps.checked_add(1).unwrap_or(steps));
+    for i in 0..steps {
+        let (sine, cosine) = (sweep * step_fraction(i, steps)).sin_cos();
+        pts.push([
+            center.x + cosine * first.x + sine * across.x,
+            center.y + cosine * first.y + sine * across.y,
+            center.z + cosine * first.z + sine * across.z,
+        ]);
+    }
+    pts.push(p3);
+    pts
+}
+
+fn step_fraction(step: usize, steps: usize) -> f64 {
+    let count = |value: usize, fallback: i64| {
+        cadmpeg_core::convert::f64_from_i64(i64::try_from(value).unwrap_or(fallback))
+            .unwrap_or_default()
     };
-    let v = cross(normal, u);
-    let proj = |p: Vec3| -> Vec2 {
-        let rel = sub(p, p1);
-        [dot(rel, u), dot(rel, v)]
-    };
-    sample_arc_3pt_2d(proj(p1), proj(p2), proj(p3))
-        .into_iter()
-        .map(|[x, y]| {
-            [
-                p1[0] + x * u[0] + y * v[0],
-                p1[1] + x * u[1] + y * v[1],
-                p1[2] + x * u[2] + y * v[2],
-            ]
-        })
-        .collect()
+    count(step, 0) / count(steps, 1)
 }
 
 fn arc_segment_count(abs_sweep_rad: f64) -> usize {

@@ -436,23 +436,10 @@ fn nurbs_surface(surface: &Surface) -> Result<SolvedSurfaceGeometry, Refusal> {
         .map_err(|_| "a spline surface is not an admitted NURBS surface")
 }
 
-/// The normal `∂u × ∂v` of an analytic carrier at one of its points. It turns
-/// from the outward side where a parameter circle has a negative radius.
+/// The normal `∂u × ∂v` of an analytic carrier at one of its points.
 fn parametric_normal(surface: &SolvedSurfaceGeometry, at: V3) -> Option<V3> {
-    let outward: V3 = (*surface.normal_at(point(at))?.as_raw()).into();
-    let inward = match surface {
-        SolvedSurfaceGeometry::Sphere(sphere) => sphere.radius().get() < 0.0,
-        SolvedSurfaceGeometry::Torus(torus) => {
-            let offset = sub(at, torus.center().get().into());
-            let height = dot(offset, (*torus.frame().axis().as_raw()).into());
-            let across = (dot(offset, offset) - height * height).max(0.0).sqrt();
-            let (major, minor) = (torus.major_radius().get(), torus.minor_radius().get().abs());
-            let off = |centre: f64| ((across - centre).portable_hypot(height) - minor).abs();
-            minor > major && off(-major) < off(major)
-        }
-        _ => false,
-    };
-    Some(scale(outward, if inward { -1.0 } else { 1.0 }))
+    let (_, normal) = surface.foot_and_normal(point(at), None)?;
+    Some((*normal.as_raw()).into())
 }
 
 fn form_agrees(
@@ -1053,6 +1040,31 @@ pub(super) fn pcurve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reversed_torus_frame_turns_its_parametric_normal() {
+        let torus = TorusSurface::try_new(
+            point([0.0; 3]),
+            vector([0.0, 0.0, 1.0]),
+            vector([1.0, 0.0, 0.0]),
+            5.0,
+            2.0,
+        )
+        .expect("torus");
+        let reversed = TorusSurface::with_parameter_frame_reversed(
+            torus.center(),
+            *torus.frame(),
+            torus.major_radius(),
+            torus.minor_radius(),
+            true,
+        );
+        let normal = |torus| {
+            parametric_normal(&SolvedSurfaceGeometry::Torus(torus), [7.0, 0.0, 0.0])
+                .expect("normal")
+        };
+        assert_eq!(normal(torus), [1.0, 0.0, 0.0]);
+        assert_eq!(normal(reversed), [-1.0, 0.0, 0.0]);
+    }
 
     #[test]
     fn procedural_faces_transfer_their_saved_net() {

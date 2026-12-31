@@ -417,7 +417,10 @@ impl RevolvedForm {
     }
 }
 
-fn sheet_center(offset: f64, radius: f64, height: f64, across: f64) -> f64 {
+/// The center, across the axis, of the meridian circle of radius `radius` that
+/// is nearest to the point at `height` and `across`: `offset`, or `-offset` for
+/// the sheet of a spindle torus that the far side of the tube sweeps.
+pub(crate) fn sheet_center(offset: f64, radius: f64, height: f64, across: f64) -> f64 {
     let (offset, radius) = (offset.abs(), radius.abs());
     if offset == 0.0 || radius <= offset {
         return offset;

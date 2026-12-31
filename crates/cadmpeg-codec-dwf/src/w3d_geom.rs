@@ -721,36 +721,12 @@ fn to_v3(v: [f64; 3]) -> Vector3 {
 type ThreePointCircle = ([f64; 3], [f64; 3], [f64; 3], f64, f64);
 
 fn three_point_circle(p0: [f64; 3], p1: [f64; 3], p2: [f64; 3]) -> Option<ThreePointCircle> {
-    let (center, normal, radius) = circle::through_3d(to_pt3(p0), to_pt3(p1), to_pt3(p2))?;
+    let (center, normal, radius, sweep) = circle::arc_3d(to_pt3(p0), to_pt3(p1), to_pt3(p2))?;
     let [center, normal] = [center.get().into(), (*normal.as_raw()).into()];
     if radius <= MIN_CURVE_EXTENT {
         return None;
     }
-    let r_vec = vec_sub(p0, center);
-    let u_axis = vec_unit(r_vec)?;
-    let v_axis = vec_cross(normal, u_axis);
-    let mid_r = vec_sub(p1, center);
-    let end_r = vec_sub(p2, center);
-    let mid_ang = f64::rem_euclid(
-        f64::portable_atan2(vec_dot(mid_r, v_axis), vec_dot(mid_r, u_axis)),
-        TAU,
-    );
-    let end_ang = f64::rem_euclid(
-        f64::portable_atan2(vec_dot(end_r, v_axis), vec_dot(end_r, u_axis)),
-        TAU,
-    );
-    let sweep = if mid_ang <= end_ang {
-        end_ang
-    } else {
-        // Flip normal so the CCW arc from 0 passes through mid to end.
-        return Some((
-            center,
-            vec_scale(normal, -1.0),
-            u_axis,
-            radius,
-            TAU - end_ang,
-        ));
-    };
+    let u_axis = vec_unit(vec_sub(p0, center))?;
     Some((center, normal, u_axis, radius, sweep))
 }
 

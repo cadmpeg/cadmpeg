@@ -14,7 +14,7 @@ use cadmpeg_ir::topology::Sense;
 
 use crate::plane::PlaneEquation;
 use crate::vecmath::dot;
-use cadmpeg_ir::numeric::polynomial::{bisected, quadratic_roots, Coefficient};
+use cadmpeg_ir::numeric::polynomial::{real_polynomial_roots, BoundedCoefficient, Coefficient};
 
 const EPS_CUBIC_PARAM: f64 = 1.0e-11;
 const EPS_BOUNDARY_EXTENT: f64 = 1.0e-9;
@@ -330,76 +330,13 @@ fn unit_interval_parameter(root: f64) -> Option<f64> {
     Some(root)
 }
 
-#[derive(Debug)]
-pub(in super::super) struct CubicRoots {
-    values: [f64; 7],
-    len: usize,
-}
-
-impl CubicRoots {
-    fn new() -> Self {
-        Self {
-            values: [0.0; 7],
-            len: 0,
-        }
-    }
-
-    fn push(&mut self, value: f64) {
-        if let (Some(slot), Some(next_len)) =
-            (self.values.get_mut(self.len), self.len.checked_add(1))
-        {
-            *slot = value;
-            self.len = next_len;
-        }
-    }
-
-    fn sort_and_dedup(&mut self) {
-        self.values[..self.len].sort_by(f64::total_cmp);
-        let mut unique = 0_usize;
-        for index in 0..self.len {
-            let distinct = match unique.checked_sub(1) {
-                None => true,
-                Some(previous) => !matches!(
-                    ((self.values[index] - self.values[previous]).abs())
-                        .partial_cmp(&(EPS_CUBIC_PARAM)),
-                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                ),
-            };
-            if distinct {
-                self.values[unique] = self.values[index];
-                if let Some(next_unique) = unique.checked_add(1) {
-                    unique = next_unique;
-                }
-            }
-        }
-        self.len = unique;
-    }
-
-    pub(in super::super) fn as_slice(&self) -> &[f64] {
-        &self.values[..self.len]
-    }
-
-    #[cfg(test)]
-    pub(in super::super) fn len(&self) -> usize {
-        self.len
-    }
-}
-
-impl std::ops::Index<usize> for CubicRoots {
-    type Output = f64;
-
-    fn index(&self, index: usize) -> &Self::Output {
-        &self.as_slice()[index]
-    }
-}
-
 pub(in super::super) fn cubic_unit_interval_roots(
     cubic: Coefficient,
     quadratic: Coefficient,
     linear: Coefficient,
     constant: Coefficient,
     value_tolerance: f64,
-) -> CubicRoots {
+) -> Vec<f64> {
     let [cubic_value, quadratic_value, linear_value, constant_value] =
         [cubic, quadratic, linear, constant].map(Coefficient::stated);
     let scale = cubic_value
@@ -408,62 +345,44 @@ pub(in super::super) fn cubic_unit_interval_roots(
         .max(linear_value.abs())
         .max(constant_value.abs());
     if scale <= value_tolerance {
-        return CubicRoots::new();
+        return Vec::new();
     }
     let evaluate = |parameter: f64| {
         ((cubic_value * parameter + quadratic_value) * parameter + linear_value) * parameter
             + constant_value
     };
-    if cubic_value == 0.0 {
-        let mut roots = CubicRoots::new();
-        for root in quadratic_roots(quadratic, linear, constant) {
-            if let Some(parameter) = unit_interval_parameter(root) {
-                if evaluate(root).abs() <= value_tolerance {
-                    roots.push(parameter);
-                }
-            }
+    let bounded = |coefficient: Coefficient| {
+        BoundedCoefficient::summed(coefficient.stated(), coefficient.terms())
+    };
+    // The bound of the constant makes a station within the tolerance a root.
+    let isolated = real_polynomial_roots(&[
+        BoundedCoefficient {
+            value: constant_value,
+            bound: value_tolerance,
+        },
+        bounded(linear),
+        bounded(quadratic),
+        bounded(cubic),
+    ]);
+    let mut roots: Vec<f64> = isolated
+        .iter()
+        .filter_map(|root| Some((unit_interval_parameter(root.value)?, root.stationary)))
+        .chain([(0.0, true), (1.0, true)])
+        .filter(|&(parameter, stationary)| {
+            !stationary || evaluate(parameter).abs() <= value_tolerance
+        })
+        .map(|(parameter, _)| parameter)
+        .collect();
+    roots.sort_by(f64::total_cmp);
+    // Parameters between which the cubic stays within the tolerance are one root.
+    roots.dedup_by(|next, kept| {
+        let same = *next - *kept <= EPS_CUBIC_PARAM
+            || evaluate(f64::midpoint(*kept, *next)).abs() <= value_tolerance;
+        if same && evaluate(*next).abs() < evaluate(*kept).abs() {
+            *kept = *next;
         }
-        roots.sort_and_dedup();
-        return roots;
-    }
-    let mut stations = CubicRoots::new();
-    stations.push(0.0);
-    stations.push(1.0);
-    for root in quadratic_roots(
-        Coefficient::summed(3.0 * cubic_value, 3.0 * cubic.terms()),
-        Coefficient::summed(2.0 * quadratic_value, 2.0 * quadratic.terms()),
-        linear,
-    ) {
-        if root > EPS_CUBIC_PARAM && root < 1.0 - EPS_CUBIC_PARAM {
-            stations.push(root);
-        }
-    }
-    stations.sort_and_dedup();
-    let mut roots = CubicRoots::new();
-    for &station in stations.as_slice() {
-        if evaluate(station).abs() <= value_tolerance {
-            roots.push(station);
-        }
-    }
-    for interval in stations.as_slice().windows(2) {
-        let [left, right] = *interval else {
-            continue;
-        };
-        let left_value = evaluate(left);
-        let right_value = evaluate(right);
-        if left_value.abs() <= value_tolerance
-            || right_value.abs() <= value_tolerance
-            || left_value.is_sign_positive() == right_value.is_sign_positive()
-        {
-            continue;
-        }
-        let [low, high] = bisected([left, right], left_value.is_sign_positive(), |middle| {
-            let value = evaluate(middle);
-            (value != 0.0).then_some(value.is_sign_positive())
-        });
-        roots.push(f64::midpoint(low, high));
-    }
-    roots.sort_and_dedup();
+        same
+    });
     roots
 }
 
