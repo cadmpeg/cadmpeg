@@ -5,7 +5,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::state_index::{read_framed_row, StateIndexToken};
+use super::state_index::{read_framed_row, NumberToken, StateIndexToken};
 use super::state_tagged_value::StateTaggedValue;
 use cadmpeg_core::decode::View;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -17,7 +17,7 @@ pub(crate) struct JournalRow<O = u64> {
     timestamp: u32,
     value: StateTaggedValue,
     schema: StateIndexToken,
-    ordinal: StateIndexToken,
+    save: NumberToken,
 }
 
 impl<O: Copy> JournalRow<O> {
@@ -33,19 +33,16 @@ impl<O: Copy> JournalRow<O> {
     pub(crate) fn schema(self) -> StateIndexToken {
         self.schema
     }
-    pub(crate) fn ordinal(self) -> StateIndexToken {
-        self.ordinal
-    }
     /// The number of the save.
-    pub(crate) fn save(self) -> Option<u32> {
-        self.ordinal.object_number()
+    pub(crate) fn save(self) -> u32 {
+        self.save.number()
     }
     pub(super) fn byte_len(self) -> usize {
         [
             6_usize,
             self.value.raw().len(),
             self.schema.raw().len(),
-            self.ordinal.raw().len(),
+            self.save.raw().len(),
         ]
         .into_iter()
         .sum()
@@ -55,7 +52,7 @@ impl<O: Copy> JournalRow<O> {
 impl JournalRow<usize> {
     pub(super) fn read(bytes: &[u8], at: usize, end: usize, base: usize) -> Option<Self> {
         let slice = bytes.get(..end)?;
-        let (offset, (timestamp, value, schema, ordinal, end_offset)) =
+        let (offset, (timestamp, value, schema, save, end_offset)) =
             read_framed_row(slice, at, base, 0xe0, 0x13, |tail, cursor| {
                 let timestamp = View::u32_be_at(tail, *cursor)?;
                 *cursor = cursor.checked_add(4)?;
@@ -63,10 +60,9 @@ impl JournalRow<usize> {
                 *cursor = cursor.checked_add(value.raw().len())?;
                 let schema = StateIndexToken::read_at(tail, *cursor)?;
                 *cursor = cursor.checked_add(schema.raw().len())?;
-                let ordinal = StateIndexToken::read_at(tail, *cursor)?;
-                ordinal.object_number()?;
-                *cursor = cursor.checked_add(ordinal.raw().len())?;
-                Some((timestamp, value, schema, ordinal, *cursor))
+                let save = NumberToken::read_at(tail, *cursor)?;
+                *cursor = cursor.checked_add(save.raw().len())?;
+                Some((timestamp, value, schema, save, *cursor))
             })?;
         Some(Self {
             offset,
@@ -74,7 +70,7 @@ impl JournalRow<usize> {
             timestamp,
             value,
             schema,
-            ordinal,
+            save,
         })
     }
 
@@ -84,7 +80,7 @@ impl JournalRow<usize> {
             self.timestamp,
             self.value,
             self.schema,
-            self.ordinal,
+            self.save,
         )
         .ok()
     }
@@ -96,7 +92,7 @@ impl JournalRow {
         timestamp: u32,
         value: StateTaggedValue,
         schema: StateIndexToken,
-        ordinal: StateIndexToken,
+        save: NumberToken,
     ) -> Result<Self, &'static str> {
         let mut row = Self {
             offset,
@@ -104,7 +100,7 @@ impl JournalRow {
             timestamp,
             value,
             schema,
-            ordinal,
+            save,
         };
         row.end_offset = crate::om::checked_relocate(offset, row.byte_len())
             .ok_or("source_offset: journal row extent overflows")?;
@@ -136,10 +132,8 @@ impl Serialize for JournalRow {
             value: self.value(),
             schema_id: self.schema().value(),
             raw_schema_id: (self.schema().raw().to_vec()).into(),
-            state_ordinal: self
-                .save()
-                .ok_or_else(|| serde::ser::Error::custom("state_ordinal: no save number"))?,
-            raw_state_ordinal: (self.ordinal().raw().to_vec()).into(),
+            state_ordinal: self.save(),
+            raw_state_ordinal: (self.save.raw().to_vec()).into(),
             source_offset: self.offset(),
             end_offset: self.end_offset(),
         }
@@ -152,16 +146,10 @@ impl<'de> Deserialize<'de> for JournalRow {
         cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: Wire| {
             let schema = StateIndexToken::from_wire(wire.schema_id, &wire.raw_schema_id)
                 .map_err(|error| format!("schema_id/raw_schema_id: {error}"))?;
-            let ordinal = StateIndexToken::from_number(wire.state_ordinal, &wire.raw_state_ordinal)
+            let save = NumberToken::from_wire(wire.state_ordinal, &wire.raw_state_ordinal)
                 .map_err(|error| format!("state_ordinal/raw_state_ordinal: {error}"))?;
-            let row = Self::new(
-                wire.source_offset,
-                wire.timestamp,
-                wire.value,
-                schema,
-                ordinal,
-            )
-            .map_err(ToString::to_string)?;
+            let row = Self::new(wire.source_offset, wire.timestamp, wire.value, schema, save)
+                .map_err(ToString::to_string)?;
             if wire.end_offset != row.end_offset() {
                 return Err("end_offset: disagrees with journal row extent".to_string());
             }

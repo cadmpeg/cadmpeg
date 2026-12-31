@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for the chain of operations in a feature-history section.
 
-use super::operation_places;
+use super::{operation_places, operation_saves, ObjectSaves};
 
 /// A section of `objects`, and the start of each object in it.
 fn section(objects: &[Vec<u8>]) -> (Vec<u8>, Vec<usize>) {
@@ -110,4 +110,39 @@ fn a_section_without_an_object_table_gives_no_order() {
         operation_places(&bytes[..table], &[starts[0] + 7], &[]),
         None
     );
+}
+
+#[test]
+fn the_save_numbers_of_an_operation_are_those_of_its_own_object() {
+    let objects = [
+        numbered(&[0x05, 0x80, 0x7f], &[0x41]),
+        numbered(&[0x7f, 0x80, 0xc8], &[0xff]),
+    ];
+    let (bytes, starts) = section(&objects);
+    let headers = [starts[0] + 10, starts[1] + 10];
+    let saves = |introduced, modified| {
+        Some(ObjectSaves {
+            before_header: 10,
+            introduced,
+            modified,
+        })
+    };
+    assert_eq!(
+        operation_saves(&bytes, &headers),
+        [saves(4, 127), saves(126, 200)]
+    );
+    // Without an end of its own, the last object still has its save numbers.
+    let (mut bytes, starts) = section(&objects);
+    let table = starts[2].next_multiple_of(4) + 4;
+    bytes.drain(table + 8..table + 12);
+    assert_eq!(
+        operation_saves(&bytes, &headers),
+        [saves(4, 127), saves(126, 200)]
+    );
+    // Two headers in one object, and a section without a table of objects.
+    assert_eq!(
+        operation_saves(&bytes, &[headers[0], headers[0] + 1]),
+        [None, None]
+    );
+    assert_eq!(operation_saves(&[0xee; 64], &headers), [None, None]);
 }

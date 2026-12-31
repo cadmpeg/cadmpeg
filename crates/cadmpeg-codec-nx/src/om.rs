@@ -113,7 +113,7 @@ use roll_forward::{
     operation_state_group_at, operation_state_group_end_at, OperationStateGroupTable,
 };
 pub(crate) mod state_group;
-use state_index::OperationStateIndex;
+use state_index::NumberToken;
 mod state_message_text;
 use cadmpeg_core::nonempty::NonEmpty;
 pub(crate) mod state_message;
@@ -2935,6 +2935,8 @@ fn operation_state_group_table_before_counter_map(
     Ok(OperationStateGroupTable::new(groups, trailing))
 }
 
+/// Reads one row: `04 05 selector 00` where it opens a group, then
+/// `e0 timestamp:u32 BE, value, last object id, save, 13`.
 fn audit_trail_row_at(
     bytes: &[u8],
     at: usize,
@@ -2942,46 +2944,59 @@ fn audit_trail_row_at(
     base_offset: usize,
 ) -> Option<AuditTrailRow> {
     let bytes = bytes.get(..end)?;
-    if bytes.get(at) != Some(&0x04) {
-        return None;
-    }
-    let ordinal = OperationStateIndex::read_at(bytes, at.checked_add(1)?, base_offset)?.token()?;
-    let mut cursor = at.checked_add(1)?.checked_add(ordinal.raw().len())?;
-    if bytes.get(cursor) != Some(&0x13) {
-        return None;
-    }
-    cursor = cursor.checked_add(1)?;
-
-    let frame_selector = if cursor
-        .checked_add(4)
-        .and_then(|end| bytes.get(cursor..end))
-        .is_some_and(|frame| frame[0] == 0x04 && frame[1] == 0x05 && frame[3] == 0x00)
-    {
-        let selector = *bytes.get(cursor.checked_add(2)?)?;
-        cursor = cursor.checked_add(4)?;
-        Some(selector)
-    } else {
-        None
+    let mut cursor = at;
+    let frame_selector = match bytes.get(cursor..)? {
+        [0x04, 0x05, selector, 0x00, ..] => {
+            cursor = cursor.checked_add(4)?;
+            Some(*selector)
+        }
+        _ => None,
     };
-
     if bytes.get(cursor) != Some(&0xe0) {
         return None;
     }
     let timestamp = View::u32_be_at(bytes, cursor.checked_add(1)?)?;
     cursor = cursor.checked_add(5)?;
     let value = StateTaggedValue::read_at(bytes, cursor)?;
+    cursor = cursor.checked_add(value.raw().len())?;
+    let last_object_id = NumberToken::read_at(bytes, cursor)?;
+    cursor = cursor.checked_add(last_object_id.raw().len())?;
+    let save = NumberToken::read_at(bytes, cursor)?;
+    cursor = cursor.checked_add(save.raw().len())?;
+    if bytes.get(cursor) != Some(&0x13) {
+        return None;
+    }
     AuditTrailRow::new(
         base_offset,
         at,
         AuditRecord {
-            ordinal,
             frame_selector,
             timestamp,
             value,
+            last_object_id,
+            save,
         },
     )
 }
 
+/// The place after the items without a row that start at `at`: `04 00`, and
+/// `04 05 n` where another item follows it.
+fn after_empty_groups(bytes: &[u8], mut at: usize) -> usize {
+    loop {
+        let width = match bytes.get(at..) {
+            Some([0x04, 0x00, ..]) => 2,
+            Some([0x04, 0x05, _, 0x04, ..]) => 3,
+            _ => return at,
+        };
+        let Some(next) = at.checked_add(width) else {
+            return at;
+        };
+        at = next;
+    }
+}
+
+/// Reads the rows from the first one on. Only empty groups stand between two
+/// rows.
 fn audit_trail_rows(
     bytes: &[u8],
     start: usize,
@@ -2991,21 +3006,27 @@ fn audit_trail_rows(
     if start >= end || end > bytes.len() {
         return None;
     }
-    let mut rows = Vec::new();
+    let mut rows: Vec<AuditTrailRow> = Vec::new();
     let mut at = start;
-    let mut previous_ordinal = None;
     while at < end {
-        let Some(row) = audit_trail_row_at(bytes, at, end, base_offset) else {
+        if let Some(row) = audit_trail_row_at(bytes, at, end, base_offset) {
+            if rows
+                .last()
+                .is_some_and(|last| row.record().save.number() <= last.record().save.number())
+            {
+                return None;
+            }
+            at = row.local_end();
+            rows.push(row);
+        } else if rows.is_empty() {
             at = at.checked_add(1)?;
-            continue;
-        };
-        let ordinal = row.record().ordinal.object_number()?;
-        if previous_ordinal.is_some_and(|previous| ordinal <= previous) {
-            return None;
+        } else {
+            let next = after_empty_groups(bytes, at);
+            if next == at {
+                break;
+            }
+            at = next;
         }
-        previous_ordinal = Some(ordinal);
-        at = row.local_end();
-        rows.push(row);
     }
     Some(rows)
 }
@@ -3059,14 +3080,7 @@ fn operation_state_journal_groups_before_boundary(
     let mut previous_ordinal = None;
     loop {
         let Some(group) = JournalGroup::read(bytes, at, end, base_offset) else {
-            let mut next = at;
-            while next
-                .checked_add(2)
-                .and_then(|pair_end| bytes.get(next..pair_end))
-                == Some(&[0x04, 0x00])
-            {
-                next = next.checked_add(2)?;
-            }
+            let next = after_empty_groups(bytes, at);
             if next == at || JournalGroup::read(bytes, next, end, base_offset).is_none() {
                 break;
             }
@@ -3074,7 +3088,7 @@ fn operation_state_journal_groups_before_boundary(
             continue;
         };
         for row in group.rows().iter() {
-            let ordinal = row.save()?;
+            let ordinal = row.save();
             if previous_ordinal.is_some_and(|previous| ordinal <= previous) {
                 return None;
             }

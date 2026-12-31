@@ -956,6 +956,10 @@ from 1970-01-01 UTC. The save number rises by one from entry to entry, but an en
 time 0 repeats the one before it. After the last entry stand the next free object id, the last
 save number, and `00 00`. The state journal and the audit trail of §7.1 are these entries.
 
+Items stand in front of the first entry and can stand between two entries: `04 00` or
+`04 05 n`, each any number of times, and `00` after the last one. An item has no assigned
+meaning.
+
 **Fields of a record.** A record holds the fields of its class and of all its bases, those
 of the first base first, without a gap. A field has one of these types:
 
@@ -1390,7 +1394,10 @@ the save number, and so are the two numbers of a state-counter row. The save num
 journal rise. The duplicated local ordinal at the end of an operation record is a save
 number too. It belongs to the next object of the section and not to the operation
 (**Externalized record boundaries**), and an equal pair says that this object did not
-change after the save that made it.
+change after the save that made it. An operation joins the journal row of the last save
+that changed it by the two save numbers at the start of its own object, the object of the
+section that holds its header and no other. Where that object is not known, the operation
+joins no row.
 
 The status lane consists of rows
 `status_code, object_index, payload`. A plain payload is `3f`. A linked
@@ -1445,16 +1452,16 @@ this map. The state block does not assign feature suppression: a status code, a
 group endpoint or an empty collection does not state it.
 
 An audit-trail record area in an `audit_trail` or `assembly` OM section follows the
-record-area product header and its `41 00` marker. A complete audit row is
-`04, ordinal, 13, [04 05 selector:u8 00], e0, timestamp:u32 BE, tagged_value`. It starts
-inside the entry of one save (§3.4) and ends inside the next one: `04` is the last object
-id 3, and the ordinal the save number of the first entry, and the timestamp and the value
-are the time and the tag of the second one. The ordinal is a number in the form of an
-object id. The optional selector envelope is admitted only in the shown four-byte form.
-The timestamp marker is `e0`; the tagged value uses the state-value forms above. Audit
-rows are retained in source order with strictly increasing ordinals, exact row bytes, and
-the offsets of every retained token. Bytes outside complete rows remain untyped. This
-grammar does not assign event or feature-suppression meaning to a row.
+record-area product header and its `41 00` marker. An audit row is the entry of one save
+(§3.4), like a row of the state journal:
+`[04 05 selector:u8 00], e0, timestamp:u32 BE, tagged_value, last_object_id, ordinal, 13`.
+The last object id and the ordinal, the save number, are numbers in the form of an object
+id. The optional selector envelope opens a group of rows and is admitted only in the shown
+four-byte form. The timestamp marker is `e0`; the tagged value uses the state-value forms
+above. After the first row, only items without a row (§3.4) stand between two rows, and
+the first other bytes end the trail. Audit rows are retained in source order with strictly
+increasing ordinals, exact row bytes, and the offset of each row. This grammar does not
+assign event or feature-suppression meaning to a row.
 
 A `SKETCH` operation carries one ordered counted-reference field beginning `01 00, nonempty:u8`. When `nonempty` is one, `declared_count:u8` follows and is nonzero, followed by `declared_count - 1` contiguous indices. When `nonempty` is zero, the declared count is zero and no leading indices follow. The field then contains `00 00`, one terminal index, and `01 00 00 00`. Each index uses a canonical width marker: `f0, value:u8` represents `0..255`, while `f1, value:u16 BE` represents `256..65535`. Each reference retains the exact two- or three-byte index token and its width-marker offset. The indices address offset-only OM data blocks; resolution is retained only when one indexed store contains the addressed block.
 
@@ -1853,13 +1860,11 @@ suppressed and charges `feature.suppression-unresolved`. The decoder does not st
 a feature failed or that it follows the current feature, and charges
 `feature.state-omitted` for them. Operations that belong to one feature, such as the
 sketch inside an extrude, each have a state byte of their own.
-When the nullable object index is non-null and exactly one offset-only store
-contains that ordinal in its indexed block range, the common frame retains the
-corresponding native data-block identity. Otherwise it retains the exact
-object-index lane without a data-block target. A terminal suffix applies the
-same rule to its object index. This data-block relation identifies serialized
-object storage only; it does not assign an operation state or suppression role.
-Legacy module inactivity does not assign feature suppression. A terminal suffix
+The object index after the ordinal pair, in a common frame and in a terminal suffix,
+belongs to the next object too. It is the link of that operation to the operation after it
+(**The operation chain**), `ff` at the end of the chain, and the `00` behind it is the
+byte before the header of that operation. It names no data block. The frame retains the
+exact object-index lane. Legacy module inactivity does not assign feature suppression. A terminal suffix
 links the common frame ending at that suffix. Absence of that link does not
 invalidate the terminal suffix because an outer terminal suffix may follow a
 nested common frame.

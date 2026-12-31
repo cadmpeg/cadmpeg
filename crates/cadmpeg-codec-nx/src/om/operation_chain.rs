@@ -101,6 +101,58 @@ fn link(object: &[u8], index: usize, operations: &BTreeSet<usize>) -> Option<Mod
     })
 }
 
+/// The two save numbers at the start of the object of an operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ObjectSaves {
+    /// The bytes from the start of the object to the place that `headers` names.
+    pub(crate) before_header: usize,
+    /// The save that made the object.
+    pub(crate) introduced: u32,
+    /// The last save that changed it.
+    pub(crate) modified: u32,
+}
+
+/// The save numbers of the object of each operation, for the operations whose
+/// headers lie at `headers` in the section. An operation has none where its
+/// object is not known: the section has no object table, or the object does not
+/// hold the header of exactly this operation.
+pub(crate) fn operation_saves(section: &[u8], headers: &[usize]) -> Vec<Option<ObjectSaves>> {
+    let Some(objects) = ObjectStarts::read(section) else {
+        return vec![None; headers.len()];
+    };
+    let owners: Vec<_> = headers
+        .iter()
+        .map(|header| objects.containing(*header))
+        .collect();
+    let mut operations = BTreeMap::new();
+    for owner in owners.iter().flatten() {
+        cadmpeg_core::decode::insert_unique(&mut operations, *owner, ());
+    }
+    headers
+        .iter()
+        .zip(owners)
+        .map(|(header, owner)| {
+            let owner = owner?;
+            (*operations.get(&owner)?)?;
+            let start = *objects.starts.get(owner)?;
+            // The table states no end for the last object.
+            let end = objects
+                .starts
+                .get(owner.checked_add(1_usize)?)
+                .copied()
+                .unwrap_or(section.len());
+            let object = section.get(start..end)?;
+            find(object, &HEADER_MARKER)?;
+            let [introduced, modified] = read_saves(object, &mut 0)?;
+            Some(ObjectSaves {
+                before_header: header.checked_sub(start)?,
+                introduced,
+                modified,
+            })
+        })
+        .collect()
+}
+
 /// The place of each operation in the chain of `section`, for the operations
 /// whose headers lie at `headers` in the section. `None` where the links do not
 /// make one chain of all operations but those in `apart`.

@@ -3394,7 +3394,7 @@ fn block_size(dimensions: &crate::native::features::FeatureBlockDimensions) -> O
     })
 }
 
-fn is_inert_common_frame<O, T>(frame: &crate::om::common_frame::CommonFrame<O, T>) -> bool {
+fn is_inert_common_frame<O>(frame: &crate::om::common_frame::CommonFrame<O>) -> bool {
     frame.legacy_inactive_modules() == Some(false)
         && frame.modifies_parasolid_data() == Some(false)
         && frame.split_tracking_data() == [0, 0]

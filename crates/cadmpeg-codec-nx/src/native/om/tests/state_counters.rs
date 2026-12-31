@@ -71,10 +71,10 @@ fn native_catalog_emits_role_gated_audit_trail_rows() {
 
     let rows = audit_trail_rows(&crate::native::om::OmLinkIndex::new(&container).unwrap());
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].record().ordinal.value(), 2);
+    assert_eq!(rows[0].record().save.number(), 1);
     assert_eq!(rows[0].record().frame_selector, None);
     assert_eq!(rows[0].record().value.marker(), 0xe0);
-    assert_eq!(rows[1].record().ordinal.value(), 3);
+    assert_eq!(rows[1].record().save.number(), 2);
     assert_eq!(rows[1].record().frame_selector, Some(7));
     assert_eq!(rows[1].record().value.marker(), 0xc0);
     assert!(rows[1].source_offset() > rows[0].source_offset());
@@ -146,11 +146,11 @@ fn native_catalog_emits_anchored_operation_state_journal_groups() {
     assert_eq!(groups[0].frame.rows().first().value().marker(), 0xc0);
     assert_eq!(groups[0].frame.rows().first().value().value(), 0x0001_0203);
     assert_eq!(groups[0].frame.rows().first().schema().value(), 0x310);
-    assert_eq!(groups[0].frame.rows().first().ordinal().value(), 2);
+    assert_eq!(groups[0].frame.rows().first().save(), 1);
     assert_eq!(groups[1].frame.selector(), [0x05, 0x06]);
     assert_eq!(groups[1].frame.rows().first().value().marker(), 0xa0);
     assert_eq!(groups[1].frame.rows().first().value().value(), 0x0102);
-    assert_eq!(groups[1].frame.rows().first().ordinal().value(), 3);
+    assert_eq!(groups[1].frame.rows().first().save(), 2);
     assert!(groups[1].frame.offset() > groups[0].frame.offset());
 
     let result = decode_prt(ug_part_prt(payload));
@@ -158,13 +158,13 @@ fn native_catalog_emits_anchored_operation_state_journal_groups() {
         nx_arena::<OmOperationStateJournalGroup>(result.ir(), "om_operation_state_journal_groups");
     assert_eq!(emitted, groups.as_slice());
 
+    // The section has no table of its objects, so the object of the operation
+    // is not known.
     let uses = nx_arena::<FeatureOperationStateJournalUse>(
         result.ir(),
         "feature_operation_state_journal_uses",
     );
-    assert_eq!(uses.len(), 1);
-    assert_eq!(json::to_value(&uses[0]).unwrap()["state_ordinal"], 1);
-    assert_eq!(uses[0].journal_row_ordinal, 0);
+    assert!(uses.is_empty(), "{uses:?}");
 }
 
 #[test]
