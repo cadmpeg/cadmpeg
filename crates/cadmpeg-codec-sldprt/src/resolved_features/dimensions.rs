@@ -1530,7 +1530,8 @@ pub(crate) fn project_marker_dimensioned_circles(
     nodes: &[Node],
     parameters: &[crate::design_read::parameters::Parameter],
     lanes: &[FeatureInputLane],
-) -> Result<(), cadmpeg_core::CodecError> {
+) -> Result<RelationPointNotes, cadmpeg_core::CodecError> {
+    let notes = RelationPointNotes::default();
     let transforms = marker_transform_candidates_by_feature(nodes, sketches, entities, lanes);
     let inputs = MarkerCircleInputs::new(parameters, lanes);
     let frames = sketches
@@ -1995,7 +1996,7 @@ pub(crate) fn project_marker_dimensioned_circles(
         }
     }
 
-    Ok(())
+    Ok(notes)
 }
 
 #[cfg(test)]

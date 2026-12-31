@@ -389,6 +389,38 @@ fn the_sketch_frame_places_a_dimensioned_circle_that_no_fit_places() {
 }
 
 #[test]
+fn a_circle_that_the_fit_places_against_the_sketch_frame_is_charged() {
+    let (lane, parameter, _) = dimensioned_circle(construction_record(1));
+    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let mut entities = [("center", 2.0, 1.0), ("rim", 2.0, 4.0)]
+        .map(|(marker, u, v)| {
+            let id = format!("synthetic:test:id#{marker}");
+            point_entity(id, &sketch, Point2::new(u, v)).with_native_ref(Some(marker.into()))
+        })
+        .to_vec();
+    let node = feature_node(
+        FeatureId::mint("synthetic:test:id#feature").unwrap(),
+        None,
+        FEATURE,
+        Role::Sketch(Some(sketch.clone())),
+    );
+    let notes = super::super::project_marker_dimensioned_circles(
+        &mut entities,
+        &mut [front_sketch(sketch)],
+        &[node],
+        &[parameter],
+        &[lane],
+    )
+    .unwrap();
+    assert_eq!(entities.len(), 3);
+    let codes = notes.into_notes().map(|note| note.code).collect::<Vec<_>>();
+    assert_eq!(
+        codes,
+        [crate::loss::SldprtLossCode::SketchRelationPointPlaceUnsettled.kind()]
+    );
+}
+
+#[test]
 fn a_native_carrier_stays_where_no_sketch_takes_its_circle() {
     let (lane, parameter, mut entities) = dimensioned_circle(radial_record(1));
     let carrier = SketchEntity::new(
