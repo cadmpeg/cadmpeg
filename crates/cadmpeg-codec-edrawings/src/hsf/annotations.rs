@@ -88,9 +88,7 @@ const RETAIN_ANNOT_CURVE: &str = "edrawings_annotation_curve";
 const CURVE_OVERHEAD_BYTES: u64 = 64;
 const CURVE_POINT_BYTES: u64 = 24;
 const CURVE_CIRCLE_BYTES: u64 = 96;
-const SQUARE_MM_PER_SQUARE_M: f64 = 1.0e6;
-const CUBIC_MM_PER_CUBIC_M: f64 = 1.0e9;
-const KG_MM2_PER_KG_M2: f64 = 1.0e6;
+use cadmpeg_ir::physics::{CUBIC_MM_PER_CUBIC_M, KG_MM2_PER_KG_M2, SQUARE_MM_PER_SQUARE_M};
 const PROPERTY_KEYS: &[&str] = &[
     "componentdescription",
     "componentreference",

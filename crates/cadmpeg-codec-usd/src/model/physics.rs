@@ -701,7 +701,7 @@ impl super::Builder<'_, '_, '_, '_> {
                         }
                     }
                 };
-            let deg = std::f64::consts::PI / 180.0;
+            let deg = cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0;
             match data.kind {
                 JointType::Revolute | JointType::Prismatic if data.limit.locks() => {
                     dropped.push("physics:lowerLimit and physics:upperLimit (reversed)".to_owned());

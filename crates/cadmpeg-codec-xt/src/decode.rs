@@ -20,7 +20,7 @@ use cadmpeg_parasolid::records::normalize::{needs_pre11004_normalization, normal
 use cadmpeg_parasolid::records::primary::bare;
 use cadmpeg_parasolid::records::text::{self, TextStream};
 use cadmpeg_parasolid::records::transcode::TransmitStopReason;
-use cadmpeg_parasolid::records::PrimaryRecords;
+use cadmpeg_parasolid::records::{PrimaryReadLosses, PrimaryRecords};
 use cadmpeg_parasolid::xt::attribute::attribute_facts_with_primary;
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::file::TransmitFileGuise;
@@ -136,6 +136,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             u64_from_index(bare_stream.binary.len()),
             "retain the neutral-binary form of a bare-binary XT stream",
         )?;
+        if bare_stream.nonzero_user_fields {
+            losses.push(XtLossCode::SourceUserFieldsNotTransferred.note(
+                PrimaryReadLosses::user_field_clause(bare_stream.user_field_words),
+            ));
+        }
         if let Some(stop) = bare_stream.stop {
             stopped = true;
             let file_byte = stream_start.checked_add(stop.offset).ok_or_else(|| {
@@ -153,34 +158,49 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         (stored, stored)
     };
     let normalized_pre11004;
+    let mut neutral_unread = None;
+    let mut normalized_stream = false;
     let stream = match PrimaryRecords::read(stream)? {
-        Some(ref primary)
+        Some(ref primary) => {
+            if !opened.bare && opened.form != StreamForm::Text {
+                let unread = primary.unread_losses();
+                if unread.stop_offset.is_some() {
+                    stopped = true;
+                }
+                if unread.any() {
+                    neutral_unread = Some(unread);
+                }
+            }
             if primary
                 .assumed_schema()
-                .is_some_and(|assumed| needs_pre11004_normalization(assumed.lists)) =>
-        {
-            if let Some(normalized) = normalize_pre11004(primary)? {
-                let note = if normalized.assumed_fin_senses > 0 {
-                    format!(
-                        "the stream declares direct schema {}; its nodes frame with the field lists \
-                         of {} and normalize to base 11004; {} edge FIN sense(s) are not uniquely \
-                         determined by endpoint geometry and are paired or assumed",
-                        normalized.source_schema, normalized.lists, normalized.assumed_fin_senses
-                    )
+                .is_some_and(|assumed| needs_pre11004_normalization(assumed.lists))
+            {
+                if let Some(normalized) = normalize_pre11004(primary)? {
+                    let note = if normalized.assumed_fin_senses > 0 {
+                        format!(
+                            "the stream declares direct schema {}; its nodes frame with the field lists \
+                             of {} and normalize to base 11004; {} edge FIN sense(s) are not uniquely \
+                             determined by endpoint geometry and are paired or assumed",
+                            normalized.source_schema, normalized.lists, normalized.assumed_fin_senses
+                        )
+                    } else {
+                        format!(
+                            "the stream declares direct schema {}; its nodes frame with the field lists \
+                             of {} and normalize to base 11004",
+                            normalized.source_schema, normalized.lists
+                        )
+                    };
+                    losses.push(XtLossCode::KernelSchemaFieldsAssumed.note(note));
+                    ctx.retain_bytes(
+                        u64_from_index(normalized.binary.len()),
+                        "retain the base-11004 normalized form of a pre-11004 XT stream",
+                    )?;
+                    normalized_pre11004 = normalized.binary;
+                    normalized_stream = true;
+                    &normalized_pre11004[..]
                 } else {
-                    format!(
-                        "the stream declares direct schema {}; its nodes frame with the field lists \
-                         of {} and normalize to base 11004",
-                        normalized.source_schema, normalized.lists
-                    )
-                };
-                losses.push(XtLossCode::KernelSchemaFieldsAssumed.note(note));
-                ctx.retain_bytes(
-                    u64_from_index(normalized.binary.len()),
-                    "retain the base-11004 normalized form of a pre-11004 XT stream",
-                )?;
-                normalized_pre11004 = normalized.binary;
-                &normalized_pre11004[..]
+                    stream
+                }
             } else {
                 stream
             }
@@ -188,6 +208,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         _ => stream,
     };
     losses.extend(layer_losses);
+    if normalized_stream {
+        if let Some(unread) = neutral_unread.take() {
+            push_neutral_unread(&mut losses, unread);
+        }
+    }
     let streams = [XtStream {
         bytes: stream,
         origin: XtOrigin {
@@ -223,6 +248,9 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     let mut decoded = match decoded {
         Ok(decoded) => decoded,
         Err(refused) => {
+            if let Some(unread) = neutral_unread {
+                push_neutral_unread(&mut losses, unread);
+            }
             let mut ir = CadIr::decoded(source_meta);
             let mut admitted = 0;
             let issues = attach_assembly(
@@ -480,6 +508,18 @@ impl XtHostHooks for XtFileHost<'_> {
     }
 }
 
+fn push_neutral_unread(losses: &mut Vec<LossNote>, unread: PrimaryReadLosses) {
+    if let Some(words) = unread.nonzero_user_fields {
+        losses.push(
+            XtLossCode::SourceUserFieldsNotTransferred
+                .note(PrimaryReadLosses::user_field_clause(words)),
+        );
+    }
+    if unread.stop_offset.is_some() {
+        losses.push(XtLossCode::TopologyNotTransferred.note(unread.stop_clause()));
+    }
+}
+
 fn stop_losses(
     code: XtLossCode,
     form: &str,
@@ -509,6 +549,11 @@ fn text_losses(stream: &TextStream<'_>) -> Vec<LossNote> {
             stop.reason,
         )
     });
+    if stream.nonzero_user_fields {
+        losses.push(XtLossCode::SourceUserFieldsNotTransferred.note(
+            PrimaryReadLosses::user_field_clause(stream.user_field_words),
+        ));
+    }
     let assumed = stream.assumed;
     if assumed.any() {
         let base = format!(
