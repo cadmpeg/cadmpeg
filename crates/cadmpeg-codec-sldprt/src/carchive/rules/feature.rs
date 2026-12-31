@@ -1771,7 +1771,8 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
     if reader.u16()? == LONG_TAG_WORD {
         // The long form of a back-reference to an earlier object.
         let at = reader.p;
-        if reader.u32()? >= reader.counter {
+        let index = reader.u32()?;
+        if !(1..reader.counter).contains(&index) {
             return Err(bad(format!("{class} head reference at +{at}")));
         }
     }

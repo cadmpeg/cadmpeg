@@ -29,7 +29,7 @@ fn a_block_head_can_open_with_a_long_back_reference() {
     for head in ["00 00", "04 00", "ff 7f u32:8"] {
         assert_eq!(inputs(head), Ok((1, 1, 2)), "{head}");
     }
-    for refused in ["ff 7f u32:9", "ff 7f u32:0x80000004"] {
+    for refused in ["ff 7f u32:0", "ff 7f u32:9", "ff 7f u32:0x80000004"] {
         assert!(matches!(inputs(refused), Err(Stop::Bad(_))), "{refused}");
     }
 }
