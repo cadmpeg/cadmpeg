@@ -724,7 +724,8 @@ mod tests {
 
     #[test]
     fn two_tangency_weights_state_no_radius_law() {
-        let rounds = rounds(&Default::default(), &TwoWeights);
+        let scope = Default::default();
+        let rounds = rounds(&scope, &TwoWeights);
         assert!(matches!(
             rounds
                 .iter()

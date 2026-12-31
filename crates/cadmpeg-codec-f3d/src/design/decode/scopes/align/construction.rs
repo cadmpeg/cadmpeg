@@ -6,7 +6,6 @@ use crate::layout::align_constructor as layout;
 use crate::metastream::exact_indexed_header_at;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, View};
-use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::records::feature::align::{DesignAlignConstruction, DesignAlignEnvelope};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::Located;

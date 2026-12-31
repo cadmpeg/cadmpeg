@@ -32,7 +32,6 @@ use cadmpeg_f3d_native::records::identity::{located_references_at, Located};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
 
 pub(super) const WIDE_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 
@@ -819,7 +818,7 @@ fn exact_assembly_operand_path(
                     });
                 }
             } else {
-                let (keys, mut position) = crate::design::decode::occurrence_path::occurrence_keys(
+                let (keys, position) = crate::design::decode::occurrence_path::occurrence_keys(
                     bytes.get(..limit)?,
                     after_tag.checked_add(18)?,
                     count,

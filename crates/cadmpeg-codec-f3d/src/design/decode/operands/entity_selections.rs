@@ -204,7 +204,7 @@ pub(in crate::design::decode) struct EntitySelectionPrefix {
     pub(in crate::design::decode) context_id: String,
     pub(in crate::design::decode) context_id_offset: u64,
     pub(in crate::design::decode) serialization_form: SelectionSerializationForm,
-    pub(super) after_context_id: usize,
+    pub(in crate::design::decode) after_context_id: usize,
 }
 
 pub(in crate::design::decode) fn parse_entity_selection_prefix(

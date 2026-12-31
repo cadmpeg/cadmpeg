@@ -43,8 +43,8 @@ use crate::metastream::RecordIndex;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
 use cadmpeg_f3d_native::bytes::utf16::Utf16View;
 use cadmpeg_f3d_native::bytes::{
-    is_guid_relaxed, lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded,
-    lp_utf16_bounded_view, matrix_rows_at, take_owned_reference, take_reference, Reference,
+    is_guid_relaxed, lp_ascii_strict, lp_utf16_bounded, lp_utf16_bounded_view, matrix_rows_at,
+    take_owned_reference, take_reference, Reference,
 };
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::scene::ROOT_INSTANCE_NAME;

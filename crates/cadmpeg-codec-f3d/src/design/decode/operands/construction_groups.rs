@@ -627,7 +627,7 @@ pub(super) fn parse_construction_operand_group_in_stream(
                 super::split_groups::registered_companion(bytes, meta, header, close.status)
             });
         if !ordinary && !compact {
-            let Some(marker_after) = after_tag.checked_add(size_of::<u32>()) else {
+            let Some(marker_after) = end.checked_add(indexed_header::LEN) else {
                 continue;
             };
             let separate_marker = repeats_ordinal
@@ -1007,7 +1007,7 @@ pub(super) fn parse_construction_operand_path(
             following_record_index,
             following_byte_offset: u64::try_from(following_at).ok()?,
             following_class_tag: crate::design::decode::text::class_tag_from_view(
-                following_class_tag,
+                &following_class_tag,
             )
             .ok()?,
         },
@@ -1062,8 +1062,7 @@ pub(super) fn parse_construction_operand_transform(
             transform_offset: u64::try_from(transform_at).ok()?,
             following_record_index,
             following_byte_offset: u64::try_from(following_at).ok()?,
-            following_class_tag: crate::design::decode::text::class_tag_from_view(
-                following_class_tag,
+            following_class_tag: crate::design::decode::text::class_tag_from_view(&following_class_tag,
             )
             .ok()?,
         },
@@ -1411,7 +1410,7 @@ pub(super) fn parse_construction_tracking_path(
             wrapper_class_tag: wrapper_class_tag.clone(),
             carrier_record_index,
             carrier_byte_offset: u64::try_from(carrier_at).ok()?,
-            carrier_class_tag: crate::design::decode::text::class_tag_from_view(carrier_class_tag)
+            carrier_class_tag: crate::design::decode::text::class_tag_from_view(&carrier_class_tag)
                 .ok()?,
             primary_identity,
             primary_identity_offset: u64::try_from(primary_identity_at).ok()?,
@@ -1424,7 +1423,7 @@ pub(super) fn parse_construction_tracking_path(
             following_record_index,
             following_byte_offset: u64::try_from(following_at).ok()?,
             following_class_tag: crate::design::decode::text::class_tag_from_view(
-                following_class_tag,
+                &following_class_tag,
             )
             .ok()?,
         },
