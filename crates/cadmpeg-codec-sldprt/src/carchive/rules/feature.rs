@@ -1486,7 +1486,7 @@ use crate::layout::mfc_new_class_header as new_class_header;
 use crate::layout::revolution_end_spec as rev_end;
 use crate::sole::sole;
 use crate::stored::{fixed_tail, mate_operand_counts};
-use crate::word::{short_class_index, tag_at, tagword, CLASS_TAG_BIT, LONG_TAG_LEN, TAG_LEN};
+use crate::word::{tag_at, tagword, LONG_TAG_LEN, TAG_LEN};
 use axis::axistail;
 use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use dimension::{
@@ -3789,13 +3789,13 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
                 ops.push(V::from(r.u32()?));
                 continue;
             }
-            let op = r.u16()?;
-            ops.push(V::from(op));
-            if op & CLASS_TAG_BIT != 0 && r.zeros(r.p, 4) {
+            let tag = tag_at(r.b, r.p).ok_or(Stop::End(r.p))?;
+            r.p = tag.end;
+            ops.push(V::from(tag.raw));
+            if tag.class && r.zeros(r.p, 4) {
                 // A class tag: an object written in place whose body is u32 0,
                 // which takes the next index and closes the operand list.
-                let class = short_class_index(op).and_then(|index| r.known.get(&u32::from(index)));
-                if let Some(class) = class.cloned() {
+                if let Some(class) = r.known.get(&tag.index).cloned() {
                     r.objs.insert(r.counter, class);
                 }
                 r.bump_counter()?;

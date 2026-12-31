@@ -147,12 +147,12 @@ fn body_folder_form(reader: &Reader<'_>, at: usize) -> Option<usize> {
     } else if reader.zeros(after, 4) && after.checked_add(4).is_some_and(|next| objat(reader, next))
     {
         4
-    } else if reader.pu16(after).is_ok_and(|index| {
-        index < 0x8000 && after.checked_add(2).is_some_and(|next| objat(reader, next))
-    }) {
-        2
     } else {
-        return None;
+        // A null pointer or a back-reference to an earlier object.
+        let end = reader.tag_end(after);
+        ((reader.zeros(after, 2) || reader.back_ref_at(after).is_some()) && objat(reader, end))
+            .then(|| end.checked_sub(after))
+            .flatten()?
     };
     lead.checked_add(tail)
 }

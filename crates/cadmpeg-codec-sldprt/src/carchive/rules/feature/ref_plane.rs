@@ -544,13 +544,13 @@ fn end_pointer_at(r: &Reader<'_>, at: usize) -> bool {
         return false;
     };
     r.zeros(at, 2)
-        && r.pu16(index_at).is_ok_and(|index| {
-            if index == 0 {
-                end == r.len()
-            } else {
-                index != 1 && index < 0x7fff && u32::from(index) < r.counter && objat(r, end)
-            }
-        })
+        && if r.zeros(index_at, 2) {
+            end == r.len()
+        } else {
+            r.back_ref_at(index_at)
+                .is_some_and(|index| index != 1 && index < r.counter)
+                && objat(r, r.tag_end(index_at))
+        }
 }
 
 /// The length of a plane by references' tail at `at` when the next object
