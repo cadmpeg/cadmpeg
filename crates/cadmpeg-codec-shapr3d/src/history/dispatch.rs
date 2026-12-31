@@ -479,7 +479,8 @@ fn native_option_for_node(
         Some(HistoryNode::Root { .. } | HistoryNode::Group { .. } | HistoryNode::VarDef { .. })
         | None => None,
     };
-    *whole &= value.is_some();
+    let unset = matches!(tree.node(node_id), Some(HistoryNode::Literal(lit)) if lit.is_unset());
+    *whole &= unset || value.is_some();
     seen.remove(&node_id);
     value
 }
