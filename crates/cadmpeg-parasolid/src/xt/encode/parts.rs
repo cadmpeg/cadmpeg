@@ -154,6 +154,7 @@ struct Planner<'a> {
     occurrences: BTreeMap<&'a OccurrenceId, &'a Occurrence>,
     bodies: BTreeSet<&'a BodyId>,
     presence: Presence<'a>,
+    top: Option<&'a ProductDefinition>,
     shared: BTreeMap<AssemblyKey, usize>,
     visited: BTreeSet<&'a OccurrenceId>,
     stated: BTreeMap<&'a OccurrenceId, Option<InstancePart>>,
@@ -181,6 +182,7 @@ pub fn part_structure(ir: &CadIr) -> PartStructure {
             .collect(),
         bodies: ir.geometry.bodies.iter().map(|body| &body.id).collect(),
         presence: Presence::new(ir),
+        top: None,
         shared: BTreeMap::new(),
         visited: BTreeSet::new(),
         stated: BTreeMap::new(),
@@ -190,13 +192,13 @@ pub fn part_structure(ir: &CadIr) -> PartStructure {
         assumed: BTreeSet::new(),
         out: PartStructure::default(),
     };
-    let roots: Vec<&Occurrence> = top_definitions(model)
-        .into_iter()
-        .flat_map(|definition| &definition.occurrences)
-        .filter_map(|id| planner.occurrences.get(id).copied())
-        .collect();
-    for root in roots {
-        planner.root(root);
+    for definition in top_definitions(model) {
+        planner.top = Some(definition);
+        for id in &definition.occurrences {
+            if let Some(root) = planner.occurrences.get(id).copied() {
+                planner.root(root);
+            }
+        }
     }
     for occurrence in &model.occurrences {
         if !planner.visited.contains(&occurrence.id) {
@@ -278,6 +280,7 @@ impl<'a> Planner<'a> {
     fn definition(
         &mut self,
         occurrence: &Occurrence,
+        path: &[&Occurrence],
     ) -> Result<(PrototypeKey, Vec<BodyId>), OccurrenceOmission> {
         let definition = self
             .definitions
@@ -285,8 +288,15 @@ impl<'a> Planner<'a> {
             .copied()
             .ok_or(OccurrenceOmission::DefinitionMissing)?;
         let Storage::External(document) = &definition.storage else {
-            let bodies = definition
-                .bodies
+            let source_bodies = self
+                .top
+                .and_then(|root| {
+                    cadmpeg_ir::products::instance_bodies(root, path, |id| {
+                        self.definitions.get(id).copied()
+                    })
+                })
+                .unwrap_or(definition.bodies.as_slice());
+            let bodies = source_bodies
                 .iter()
                 .filter(|body| self.bodies.contains(body))
                 .cloned()
@@ -334,7 +344,12 @@ impl<'a> Planner<'a> {
         occurrence: &'a Occurrence,
         path: &mut Vec<&'a Occurrence>,
     ) -> Option<InstancePart> {
-        let shared = decisive_path(path).len() == 1;
+        let ancestor_override = self.top.is_some_and(|root| {
+            cadmpeg_ir::products::instance::has_instance_bodies_on(root, path, |id| {
+                self.definitions.get(id).copied()
+            })
+        });
+        let shared = decisive_path(path).len() == 1 && !ancestor_override;
         if let Some(stated) = self.stated.get(&occurrence.id).filter(|_| shared) {
             return stated.clone();
         }
@@ -372,7 +387,7 @@ impl<'a> Planner<'a> {
     ) -> Option<(PrototypeKey, Vec<BodyId>)> {
         let placed = match self.presence.absence(path) {
             Some(absence) => Err(OccurrenceOmission::Absent(absence)),
-            None => self.definition(occurrence),
+            None => self.definition(occurrence, path),
         };
         placed.map_err(|cause| self.omit(occurrence, cause)).ok()
     }

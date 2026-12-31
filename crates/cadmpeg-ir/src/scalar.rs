@@ -74,7 +74,7 @@
 //! assert_eq!(Angle::from_assigned_real(value).get(), -2.5);
 //! ```
 
-mod arithmetic;
+pub mod arithmetic;
 mod intervals;
 mod products;
 #[doc(hidden)]
