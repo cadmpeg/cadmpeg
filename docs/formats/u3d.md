@@ -13,8 +13,8 @@ Universal 3D (U3D, ECMA-363 4th Edition) data appears in two container forms:
 
 A 3D PDF embeds a U3D stream in one of two PDF stream structures:
 
-- **3D stream annotation:** A PDF indirect stream object whose top-level stream dictionary specifies `/Subtype /U3D` (typically paired with `/Type /3D`). The stream body is either stored uncompressed (no `/Filter` or an empty `/Filter []`) or compressed with a single `/Filter /FlateDecode` (or `/Filter [/FlateDecode]`) zlib stream.
-- **RichMedia / embedded file stream:** A PDF indirect stream object stored uncompressed or with `/Filter /FlateDecode` whose decoded payload opens with a valid ECMA-363 File Header Block (`U3D\0`).
+- **3D stream annotation:** A PDF indirect stream object whose top-level stream dictionary specifies `/Subtype /U3D` (typically paired with `/Type /3D`). The stream body is stored uncompressed or with a `/Filter` chain (§1.3).
+- **RichMedia / embedded file stream:** A PDF indirect stream object stored uncompressed or with a `/Filter` chain (§1.3), whose decoded payload opens with a valid ECMA-363 File Header Block (`U3D\0`).
 
 PDF files that contain neither a `/Subtype /U3D` stream nor an embedded stream opening with a valid U3D File Header Block (including ordinary 2D PDFs and PRC-only 3D PDFs with `/Subtype /PRC`) are outside the U3D format.
 
@@ -29,6 +29,14 @@ Alongside `/Subtype /U3D` streams, 3D PDF containers carry ISO 32000-1 §13.6 in
 Stream, annotation, view, node, and cross-section identity follows owning PDF object numbers `(obj, gen)` and indirect references resolved over the document object index regardless of object order. Missing or failed targets are reported explicitly without substituting another readable stream or view. In mixed containers, non-U3D 3D payloads (such as `/Subtype /PRC` or other `/Type /3D` subtypes) are recorded separately from U3D streams.
 
 When comparing a selected 3D PDF view against an external product assembly (such as a STEP AP242 delivery), association requires explicit persistent-ID mappings. Matching filenames, part labels, camera display names, callout text, or spatial proximity never establish or reattach an occurrence association. Exact geometry, semantic PMI, and occurrence association losses are tracked separately. The U3D codec is currently decode-only and refuses unsupported lossless write requests.
+
+### 1.3 PDF container
+
+- Objects are located with cross-reference tables, cross-reference streams, hybrid `/XRefStm` files, `/Prev` update chains, and `/Type /ObjStm` object streams. If the cross-reference data is missing or damaged, the objects are found by a scan of the file, and the decode reports the loss `pdf.xref-rebuilt`.
+- The stream filters are `FlateDecode`, `LZWDecode`, `ASCIIHexDecode`, `ASCII85Decode`, `RunLengthDecode`, and `Crypt`, with TIFF and PNG predictors. A U3D stream with a different filter is not read.
+- A document encrypted by the standard security handler is read if the empty user password opens it (RC4 or AES). A document that requires a password is not read.
+- Embedded files that are not 3D models are listed by `inspect` and are not decoded.
+- The stream payload ends at the file size that its U3D header declares.
 
 ## 2. U3D binary framing
 

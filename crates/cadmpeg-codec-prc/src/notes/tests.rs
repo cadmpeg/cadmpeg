@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Markup and leader lowering from typed model records.
+
+#![allow(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::unreachable,
+    reason = "Fixtures count with small constants."
+)]
+
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
+use cadmpeg_ir::tessellation::Meshed;
+
+use super::*;
+use crate::model::common::{
+    prc_type, ContentPrcBase, ContentPrcRefBase, GraphicsContent, MarkupLinkedItem,
+    PrcBaseWithGraphics, ReferenceData, ReferenceOnPrcBase,
+};
+use crate::model::tess::{ContentBaseTessData, FileStructureTessellation, TessMarkup};
+use crate::model::tree::{FileStructureTree, Leader, Markup, MarkupData, PartDefinition};
+use crate::model::PrcFileStructure;
+use crate::product::ProductTree;
+
+const MATRIX: u32 = 0x0800_0000;
+const EXTRA: u32 = 0x0400_0000;
+const TRIANGLES: u32 = 2;
+const TEXT: u32 = 14;
+
+fn extra(entity: u32, inner: u32) -> u32 {
+    EXTRA | (entity << 21) | inner
+}
+
+fn base(name: &str, unique_id: u32) -> PrcBaseWithGraphics {
+    PrcBaseWithGraphics {
+        ref_base: ContentPrcRefBase {
+            base: ContentPrcBase {
+                name: name.to_owned(),
+                ..ContentPrcBase::default()
+            },
+            unique_id,
+            ..ContentPrcRefBase::default()
+        },
+        same_graphics: false,
+        graphics: GraphicsContent::default(),
+    }
+}
+
+fn reference(target_type: u32, unique_id: u32) -> ReferenceOnPrcBase {
+    ReferenceOnPrcBase {
+        target_type,
+        file_structure_uuid: None,
+        unique_id,
+    }
+}
+
+/// A drawing of one stroke, one triangle, and one text run per token. Each run
+/// is placed by a block with no inner codes, which some producers write.
+fn drawing(tokens: &[&str]) -> TessMarkup {
+    let mut codes = vec![0, 6, extra(TRIANGLES, 0), 9];
+    let mut coordinates = vec![
+        0.0, 0.0, 0.0, 10.0, 0.0, 0.0, // stroke
+        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, // triangle
+    ];
+    for index in 0..tokens.len() {
+        let x = 20.0 * index as f64;
+        codes.extend([MATRIX, 16]);
+        coordinates.extend([
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, 2.0, 3.0, 1.0,
+        ]);
+        codes.extend([extra(TEXT, 1), 2, index as u32]);
+        coordinates.extend([5.0, 3.0]);
+        codes.extend([MATRIX, 0]);
+    }
+    TessMarkup {
+        base: ContentBaseTessData {
+            is_calculated: false,
+            coordinates,
+        },
+        codes,
+        text_strings: tokens.iter().map(|t| (*t).to_owned()).collect(),
+        label: String::new(),
+        behavior: 0,
+    }
+}
+
+fn markup(unique_id: u32, kind: u32, subtype: u32, tessellation: u32) -> Markup {
+    Markup {
+        base: base("M", unique_id),
+        kind,
+        subtype,
+        linked_items: Vec::new(),
+        leaders: Vec::new(),
+        biased_index_tessellation: tessellation,
+        user_data_bits: 0,
+    }
+}
+
+fn lower(data: MarkupData, drawings: Vec<TessMarkup>) -> (CadIr, Vec<LossNote>) {
+    let tree = FileStructureTree {
+        parts: vec![PartDefinition {
+            markups: data,
+            ..PartDefinition::default()
+        }],
+        ..FileStructureTree::default()
+    };
+    let model = PrcStreamModel {
+        file_structures: vec![PrcFileStructure {
+            tree: Some(tree),
+            tessellation: Some(FileStructureTessellation {
+                items: drawings.into_iter().map(TessItem::Markup).collect(),
+                ..FileStructureTessellation::default()
+            }),
+            ..PrcFileStructure::default()
+        }],
+        ..PrcStreamModel::default()
+    };
+    let arena = DecodeArena::new();
+    let ctx =
+        DecodeContext::for_loaded_input(&arena, &DecodePolicy::default(), 0).expect("context");
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    let tree = ProductTree {
+        unit_mm: 1.0,
+        ..ProductTree::default()
+    };
+    lower_notes(&ctx, 0, &model, &tree, &mut ir, &mut losses).expect("lower");
+    (ir, losses)
+}
+
+fn presentation<'a>(ir: &'a CadIr, text: &str) -> &'a PmiAnnotation {
+    ir.model
+        .pmi
+        .iter()
+        .find(|a| {
+            matches!(&a.definition, PmiDefinition::Presentation(p) if p.text.as_deref() == Some(text))
+        })
+        .expect("presentation")
+}
+
+#[test]
+fn a_frame_links_its_datum_and_keeps_the_drawing() {
+    let mut datum = markup(30, 7, 1, 1);
+    datum.leaders = vec![reference(prc_type::MKP_LEADER, 20)];
+    datum.linked_items = vec![reference(prc_type::MISC_MARKUP_LINKED_ITEM, 10)];
+    let data = MarkupData {
+        linked_items: vec![MarkupLinkedItem {
+            base: base("", 10),
+            biased_index_local_coordinate_system: 0,
+            reference: Some(ReferenceData::PrcBase(reference(prc_type::RI_PLANE, 99))),
+            extended_reference: None,
+            show_markup: true,
+            delete_markup: false,
+            user_data_bits: 0,
+        }],
+        leaders: vec![Leader {
+            base: base("", 20),
+            first_linked_item: None,
+            second_linked_item: None,
+            biased_index_tessellation: 3,
+            user_data_bits: 0,
+        }],
+        markups: vec![datum, markup(31, 9, 1, 2)],
+        annotation_entities: Vec::new(),
+    };
+    let (ir, losses) = lower(
+        data,
+        vec![
+            drawing(&["A"]),
+            drawing(&["⟂", "⌀", "0.05", "Ⓜ", "A", "⌖", "0.1", "A"]),
+            drawing(&[]),
+        ],
+    );
+
+    let datum = presentation(&ir, "A");
+    assert!(datum
+        .targets
+        .iter()
+        .any(|t| matches!(t.entity, PmiTarget::Unresolved { .. })));
+    let PmiDefinition::Presentation(shown) = &datum.definition else {
+        unreachable!()
+    };
+    // The markup stroke and the leader stroke.
+    assert_eq!(shown.curves.len(), 2);
+    assert_eq!(shown.semantics.len(), 1);
+    assert!(ir.model.tessellations.iter().any(
+        |t| matches!(&t.of, Meshed::Presentation { presentation } if *presentation == datum.id)
+    ));
+
+    let frame = presentation(&ir, "⟂ ⌀ 0.05 Ⓜ A ⌖ 0.1 A");
+    let PmiDefinition::Presentation(shown) = &frame.definition else {
+        unreachable!()
+    };
+    let tolerance = ir
+        .model
+        .pmi
+        .iter()
+        .find(|a| Some(&a.id) == shown.semantics.first())
+        .expect("tolerance");
+    let PmiDefinition::GeometricTolerance {
+        datum_system,
+        zones,
+        modifiers,
+        ..
+    } = &tolerance.definition
+    else {
+        panic!("not a geometric tolerance")
+    };
+    assert!(datum_system.is_some());
+    assert_eq!((zones.len(), modifiers.len()), (1, 1));
+    for code in [
+        PrcLossCode::MarkupLinkUnresolved,
+        PrcLossCode::MarkupValueUnitUnstated,
+    ] {
+        assert!(losses.iter().any(|note| code.matches(note)));
+    }
+    // The hand-built model holds no product structure.
+    let mut ir = ir;
+    ir.finalize();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).expect("check");
+    assert!(
+        report
+            .findings
+            .iter()
+            .all(|finding| finding.rule.as_str() == "products.document-states-no-root-definition"),
+        "{:?}",
+        report.findings
+    );
+}
+
+#[test]
+fn text_of_no_fixed_form_stays_text() {
+    let data = MarkupData {
+        markups: vec![markup(1, 2, 11, 1)],
+        ..MarkupData::default()
+    };
+    let (ir, losses) = lower(data, vec![drawing(&["4x", "M8x1"])]);
+    assert_eq!(ir.model.pmi.len(), 1);
+    presentation(&ir, "4x M8x1");
+    assert!(losses
+        .iter()
+        .any(|note| PrcLossCode::PmiSemanticsUnavailable.matches(note)));
+}

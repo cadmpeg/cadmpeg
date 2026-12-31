@@ -6,30 +6,142 @@
 
 **Question.** Do independent ISO 14739-1 exporters emit additional schema delta token payloads (such as string or nested type descriptors) when `number_of_schema_entries > 0`, or alternate compressed IEEE-754 double encodings beyond those decoded here?
 
-**Known.** The bounded MSB-first compressed IEEE-754 double decoder (handling `0.0`, `±1.0`, dictionary repeats, full 64-bit big-endian IEEE-754 values, and byte-difference mantissa/exponent patches while rejecting `NaN`/`±Inf`), bounded schema-entry skipper (`(entity_type, token_count, tokens[])`), and `ModelFileData` (`301`) real attribute pairs (`pair_type == 2`), `unit_from_CAD_file`, `unit` scalar, and root occurrence references are implemented and covered by clean-room synthetic streams.
+**Known.** The bounded MSB-first compressed IEEE-754 double decoder (handling `0.0`, `±1.0`, dictionary repeats, full 64-bit big-endian IEEE-754 values, and byte-difference mantissa/exponent patches while rejecting `NaN`/`±Inf`), bounded schema-entry skipper (`(entity_type, token_count, tokens[])`), and `ModelFileData` (`301`) real attribute pairs (`pair_type == 2`), `unit_from_CAD_file`, `unit` scalar, and root occurrence references are implemented.
 
 **Need.** Construct minimal PRC files from independent ISO 14739-1 exporters that differ only in a single real attribute value and in schema version pairs, then compare the inflated `FileStructureGlobals` and `ModelFileData` bitstreams bit by bit.
 
-### PRC-02. Exact B-rep geometry and topology sections
+### PRC-03. Display tessellation: unused and reserved fields
 
-**Question.** Which ISO 14739-1 topology (`PRC_TYPE_TOPO_*`), surface (`PRC_TYPE_SURF_*`), and curve (`PRC_TYPE_CRV_*`) entity encodings appear in `FileStructureGeometry` and `FileStructureExtraGeometry` across analytic and NURBS bodies, including compressed B-rep streams?
+**Question.** What do the reserved polyface bits (`0x1111`) of `used_entities_flag`, the `normal_recalculation_flags` byte, and the compressed `line_attributes` array select?
 
-**Known.** `FileStructureGeometry` (`306`) parsing and lowering into neutral `cadmpeg-ir` are implemented for `PRC_TYPE_TOPO_Context` (`140`), `PRC_TYPE_TOPO_BrepData` (`143`–`151`), `PRC_TYPE_TOPO_SingleWireBody` (`141`–`152`), analytic and NURBS surfaces (`101`, `102`, `103`, `109`, `112`, `113`), 3D curves (`17`, `18`, `21`, `25`, `27`), and 2D UV pcurves (with analytic projection fallback on planes, cylinders, cones, spheres, and tori). Shared vertices/edges are deduplicated, `radial_next` rings are linked, and bodies bind to `PartDefinition` records via `RI_BrepModel` (`232`). `prc/geometry.decode-pending` is suppressed only when `306` decodes and lowers cleanly and `307` is empty; compressed B-rep (`PRC_TYPE_TOPO_BrepDataCompress` = `142`), unsupported procedural surfaces/curves, and non-empty `FileStructureExtraGeometry` (`307`) continue to emit `prc/geometry.decode-pending`.
+**Known.** The layouts in section 7 of the format specification. A compressed mesh stores a face-level "several line attributes" bit and a 16-bit attribute array.
 
-**Need.** Export a single-body block, cylinder, cone, sphere, torus, and NURBS face as PRC and STEP AP242, then compare decoded `FileStructureGeometry` bitstreams against the STEP geometry.
+**Need.** A mesh that sets a reserved bit, and a compressed mesh whose line attributes differ between triangles of one face, with the displayed result known.
 
-### PRC-03. Display tessellation sections and face associations
+### PRC-05. Field order of the hyperbola and of the 2D transform rotation
 
-**Question.** Which exporter-specific compressed tessellation variants (quantized coordinates/normals, markup tessellations, or textured/UV attributes) appear inside `FileStructureTessellation` (`305`)?
+**Question.** Which of the two doubles of `CRV_Hyperbola` is the transverse semi-axis, and does the rotation of a 2D Cartesian transform store one vector or two?
 
-**Known.** `FileStructureTessellation` (`305`) decoding and lowering are implemented for `PRC_TYPE_TESS_3D` (`172`, with `PRC_TYPE_TESS_Face` `176` triangle lists, strips, and fans, unit normals, and per-face/per-RI appearance bindings) and `PRC_TYPE_TESS_3DWire` (`173` wireframe polylines). `prc/tessellation.decode-pending` is emitted only when unsupported tessellation variants appear or decoding fails.
+**Known.** The reader takes the imaginary semi-axis first and two vectors. No stored hyperbola or rotated 2D transform has been observed.
 
-**Need.** Export a faceted cube and a tessellated curved solid across independent PRC exporters with known vertex positions and normals, then compare the inflated `FileStructureTessellation` bitstreams against the source mesh tables.
+**Need.** A file with a hyperbola edge and one with a rotated parameter curve.
 
-### PRC-04. Product occurrence tree, placements, units, and 3D PDF view metadata
+### PRC-06. Parameters of surfaces of revolution, extrusion, and blends
 
-**Question.** How do multi-file-structure cross-references, `prototype` overrides, and exporter-specific header flags combine across assemblies exported from independent CAD applications?
+**Question.** Which implicit parameters do `SURF_Revolution`, `SURF_Extrusion`, and `SURF_Blend01`, `02`, and `04` use along their curves?
 
-**Known.** `FileStructureGlobals` (`303`) parsing (references, tessellation parameters, unit scale, RGB color table, materials `14`, styles `15`, and Cartesian `204` / general `205` transforms), `FileStructureTree` (`304`) parsing (`308`, `302`, `231`–`235`), and lowering into neutral `cadmpeg-ir` (`ProductDefinition`, `Occurrence`, unit-scaled `Transform`, `Appearance`, `AppearanceBinding`, `PointCloud`) are implemented alongside 3D PDF `/Type /3DView` and `/Type /3DNode` extraction. `prc/tree.decode-pending` is emitted only when unsupported entities appear or decoding fails.
+**Known.** The reader lowers revolution and extrusion surfaces from their curves and axis or sweep vector. It keeps no parameter curve on them and leaves a blend of type `01`, `02`, or `04` without a carrier.
 
-**Need.** Export a two-part assembly with a known rigid translation and rotation to standalone PRC and 3D PDF across independent exporters, then compare `FileStructureGlobals`, `FileStructureTree`, `ModelFileData`, and PDF 3D view objects against the known transforms.
+**Need.** Faces of these kinds with parameter curves and known vertex positions.
+
+### PRC-07. Layouts not read
+
+**Question.** What are the layouts of `TOPO_WireBody` (`157`) and `SURF_Blend04` (`94`)?
+
+**Known.** The reader stops the section at either entity and reports the rest as unread.
+
+**Need.** A file that stores one of them.
+
+### PRC-08. Short compressed texture data
+
+**Question.** Why does the texture bit array of some compressed meshes end before every textured corner has a coordinate?
+
+**Known.** The corners read in triangle order up to the end of the bit array are consistent; the array is short by one 32-bit word.
+
+**Need.** The rule that covers the last corners.
+
+### PRC-09. Winding of some compressed triangles
+
+**Question.** How is a compressed triangle oriented when its stored normal is nearly perpendicular to it, and why do some meshes with recalculated normals mix orientations inside one face?
+
+**Known.** The orientation follows the sign of the stored normal against the derived one, or the stored reversed flag. Both give consistently oriented faces for most meshes. A few triangles of closed meshes with near-perpendicular stored normals oppose their neighbours.
+
+**Need.** The rule that orients these triangles.
+
+### PRC-10. Active entity filters
+
+**Question.** Which entities does a non-empty entity filter keep, and how does it combine with the layer filter of the same record?
+
+**Known.** The record holds an inclusive flag and a list of entity references. The layer rule is applied; the entity rule is reported as `prc:tree.filter-not-applied`.
+
+**Need.** A stream with an active entity filter and a rendering of the same model that shows which entities are kept.
+
+### PRC-11. References to topology
+
+**Question.** How does an entity reference that targets a face or an edge (`206`) change the occurrence that holds it?
+
+**Known.** The target is a body of a topological context and a list of indices. A reference that hides or moves it is reported as `prc:tree.override-unsupported`.
+
+**Need.** A stream that hides or colours one face of a part in one of two occurrences, with the expected rendering.
+
+### PRC-12. A part shown differently by two occurrences
+
+**Question.** How does the model state that one occurrence of a shared part hides or moves an item that another shows?
+
+**Known.** The part is one definition with one state per item. The state of the first occurrence is used and the difference is reported as `prc:tree.override-unsupported`.
+
+**Need.** A neutral per-occurrence state for items of a definition.
+
+### PRC-13. Unit of numbers in markup text
+
+**Question.** Which field, if any, states the unit in which a producer writes the lengths of a dimension or tolerance text?
+
+**Known.** `PRC_TYPE_MKP_Markup` has no unit field, and `ModelFileData` states the unit of coordinates only. The unit of a text can differ from the unit of the coordinates.
+
+**Need.** A record that states the unit, in a model whose coordinates and annotation texts use different units.
+
+### PRC-14. Face order of references into compressed bodies
+
+**Question.** How does a face index of `PRC_TYPE_MISC_ReferenceOnTopology` select a face of a `PRC_TYPE_TOPO_BrepDataCompress` body?
+
+**Known.** The index does not follow the order in which the compressed body stores its faces. The per-face flags of a shell give its original face order (section 7.4); no rule states that the index counts in that order.
+
+**Need.** A compressed body and markups that point at faces of known position.
+
+### PRC-15. Screen blocks and view contents
+
+**Question.** How do the coordinates of a `FaceViewMode`, `FrameDrawMode`, or `FixedSizeMode` block map to model space for a given view, and how do `PRC_TYPE_ASM_Filter` entries of a view select the parts that it shows?
+
+**Known.** Each block states an origin. A view lists annotations, linked items with visibility flags, and filters.
+
+**Need.** One model with a known screen block and a view that hides one known part.
+
+### PRC-16. Show bit of a face style
+
+**Question.** Does a clear show bit in the behavior field of a mesh face or an exact face hide the face?
+
+**Known.** Behavior `0` is frequent on plain mesh faces that the author's view of the model shows. The reader therefore hides no face.
+
+**Need.** A file whose author hid single faces of a visible item, together with the view that shows the result.
+
+### PRC-17. Fill patterns, scene lights and background
+
+**Question.** How should dotting, hatching, solid and picture fill patterns, lights and background styles reach the neutral model?
+
+**Known.** The records decode. CADIR has no carrier for them, and the reader reports each as a loss.
+
+**Need.** A neutral carrier for fill patterns and scene lighting.
+
+### PRC-18. Pseudo-uniform knot encoding when an end span exceeds the interior span
+
+**Question.** In compressed NURBS knot vectors marked `is_pseudo_uniform = true`, how should the two stored boundary-span values be interpreted when the first stored value is `1.0` and the underlying first or last control-net span is larger than the interior span width?
+
+**Known.** Negative stored values encode `ratio - 1.0` relative to the uniform interior span width, and a zero second value encodes ratio `1.0`, including plain IEEE-754 doubles when `nb > 30`. When an end span is smaller than or equal to the interior span, the two values reconstruct the span ratios accurately. When an end span equals twice the interior span, observed streams store `1.0` in the first slot and cap the second slot near `2.0 - ulp` for `nb <= 30`.
+
+**Need.** Export a C1 or C2 NURBS surface with unequal end spans greater than twice the interior span from an independent ISO 14739-1 writer, then compare the encoded knot pair against the original parameterization.
+
+### PRC-19. Rare compressed B-rep variants not yet observed
+
+**Question.** How do independent ISO 14739-1 exporters encode the following rare compressed B-rep cases: `CompressedPoint` width `0`, `32`, or `>= 33`; `CompressedWeights` with `number_bit_weight == 0`; `CompositeCurve` sub-curve endpoints inside compressed B-rep faces; `iso_vertex_refs == 0` or `iso_edge_refs == 0` on bodies containing iso faces; `AnaTorus` vertex-loop checks where a single inline line has non-zero length; and curve code `12` (`Ellipse`)?
+
+**Known.** The decoder handles `CompressedPoint` width `0`/`>= 33` as tagged `UniqueVertex` (`144`) and width `31`/`32` as plain doubles, omits weights and reports a loss when `number_bit_weight == 0`, reads `CompositeCurve` sub-curve endpoints as inline `CompressedPoint` values, merges dual tables when `iso_*_refs == 0`, reports a loss when an `AnaTorus` inline single-line loop exceeds point tolerance, and rejects curve code `12` as unsupported.
+
+**Need.** Produce minimal ISO 14739-1 files triggering each variant and verify bitstream alignment and reconstructed geometry against exact source definitions.
+
+### PRC-20. Loop directions of a few compressed shells
+
+**Question.** Which statement of a compressed body gives the direction of a loop where the stored directions of its curves and the loop flags leave a shared edge used twice in the same direction?
+
+**Known.** The rules for loops in section 7.5 give opposite directions on nearly all shared edges. The decoder then turns the fewest loops that make the two uses of each shared edge opposite.
+
+**Need.** A minimal body that shows the exception, with a display mesh of the same body.

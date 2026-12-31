@@ -520,6 +520,18 @@ pub(crate) struct ParsedU3dStream {
     pub(crate) block_metadata: Vec<U3dMetadataEntry>,
 }
 
+/// Cuts a stream payload at the size its file header declares, so that bytes a
+/// container appends after the last block are not read as blocks.
+pub(crate) fn trim_to_declared_size(view: View<'_>) -> View<'_> {
+    let mut ignored = Vec::new();
+    parse_file_header(view, &mut ignored)
+        .ok()
+        .and_then(|header| usize::try_from(header.file_size).ok())
+        .filter(|&declared| declared <= view.window().len())
+        .and_then(|declared| relative_child(view, 0, declared))
+        .unwrap_or(view)
+}
+
 /// Slices a child [`View`] using offsets relative to `view.window()`.
 pub(crate) fn relative_child(view: View<'_>, rel_start: usize, rel_end: usize) -> Option<View<'_>> {
     let abs_start = view.start().checked_add(rel_start)?;
