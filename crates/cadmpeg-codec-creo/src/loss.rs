@@ -226,6 +226,7 @@ pub(crate) enum CreoLossCode {
     FeatureWallOperandsUnresolved => ("feature.wall-operands-unresolved", Warning, FeatureHistoryRetained),
     FeatureClassOperandsUnresolved => ("feature.class-operands-unresolved", Warning, FeatureHistoryRetained),
     FeatureDivideToolInferred => ("feature.divide-tool-inferred", Warning, FeatureHistoryRetained),
+    FeatureFirstBodyAssumed => ("feature.first-body-assumed", Warning, FeatureHistoryRetained),
     FeatureThreadFacesInferred => ("feature.thread-faces-inferred", Warning, FeatureHistoryRetained),
     FeatureFlangeOperandsUnresolved => ("feature.flange-operands-unresolved", Warning, FeatureHistoryRetained),
     /// An owner-bound type-10 dimension supplies the assumed flange sweep.
@@ -522,6 +523,7 @@ mod tests {
                 "feature.wall-operands-unresolved",
                 "feature.class-operands-unresolved",
                 "feature.divide-tool-inferred",
+                "feature.first-body-assumed",
                 "feature.thread-faces-inferred",
                 "feature.flange-operands-unresolved",
                 "feature.flange-angle-assumed",

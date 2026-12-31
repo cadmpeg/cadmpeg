@@ -5,7 +5,7 @@ use super::super::uniqueness::unique_feature_profile_ref;
 use super::axes::feature_revolution_axis_for_transfer;
 use super::draft::{
     linear_extrusion_extent_and_direction, numbered_feature_name_has_family, schema_operation,
-    section_sweep_boolean_operation, thicken_operation,
+    sweep_effect, thicken_operation,
 };
 use super::knit::{fill_operation, merge_operation};
 use super::outputs::{feature_reference_name, sweep_output_kind};
@@ -14,7 +14,7 @@ use cadmpeg_core::CodecError;
 use crate::container::ContainerScan;
 use crate::decode::operation::{Effect, Extrude, Operation, Revolve, Travel, TreeNode};
 use crate::decode::sketch_transfer::recipe::{
-    current_feature_operation, feature_recipe, feature_recipe_effect, feature_revolution_extent,
+    current_feature_operation, feature_recipe, feature_revolution_extent,
     feature_section_sweep_semantics_conflict, FeatureSchemaClasses,
 };
 use crate::feature::schema::SchemaClass;
@@ -115,12 +115,7 @@ fn name_only_operation(
         let Some(recipe) = feature_recipe(scan, feature_id) else {
             return Ok(None);
         };
-        let effect = section_sweep_boolean_operation(
-            feature_recipe_effect(scan, feature_id),
-            kind,
-            false,
-            source_carriers.prior_body(),
-        );
+        let effect = sweep_effect(scan, source_carriers, feature_id, kind, false);
         return match recipe {
             crate::feature::operations::FeatureRecipeKind::Extrude => {
                 extrude_operation(scan, ir, source_carriers, feature_id, effect)
@@ -156,11 +151,12 @@ fn name_only_operation(
     }
     if kind == "Extrude" || numbered_feature_name_has_family(kind, "Extrude") {
         let output_kind = sweep_output_kind(scan, ir, "extrusion", feature_id);
-        let effect = section_sweep_boolean_operation(
-            feature_recipe_effect(scan, feature_id),
+        let effect = sweep_effect(
+            scan,
+            source_carriers,
+            feature_id,
             kind,
             output_kind.is_some(),
-            source_carriers.prior_body(),
         );
         return Ok(Some(extrude_operation(
             scan,
@@ -172,11 +168,12 @@ fn name_only_operation(
     }
     if kind == "Revolve" || numbered_feature_name_has_family(kind, "Revolve") {
         let output_kind = sweep_output_kind(scan, ir, "revolution", feature_id);
-        let effect = section_sweep_boolean_operation(
-            feature_recipe_effect(scan, feature_id),
+        let effect = sweep_effect(
+            scan,
+            source_carriers,
+            feature_id,
             kind,
             output_kind.is_some(),
-            source_carriers.prior_body(),
         );
         return Ok(Some(revolve_operation(
             ctx,

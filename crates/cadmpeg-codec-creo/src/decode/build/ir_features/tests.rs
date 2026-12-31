@@ -106,3 +106,100 @@ fn datum_and_pre_loop_features_keep_outputs_when_a_later_feature_refreshes() {
         "pre-loop features must not be double-indexed as duplicates during refresh"
     );
 }
+
+/// The effects of the extrudes `sweeps` after the rows `rows`, with one stored-geometry record for
+/// each of `generators`, and the number of first-body assumptions.
+fn sweep_effects(
+    generators: &[u32],
+    rows: &[(u32, u32)],
+    sweeps: &[u32],
+) -> (Vec<crate::decode::operation::Effect>, usize) {
+    use crate::decode::operation::Operation;
+    use crate::feature::operations::{
+        FeatureOperation, FeatureRecipe, OperationKind, RecipeResolution,
+    };
+    use crate::feature::schema::SchemaClass;
+
+    let mut scan = crate::test_support::empty_container_scan();
+    for &generator in generators {
+        scan.surfaces.rows.push(crate::test_support::surface_row(
+            generator + 1,
+            crate::surface::SurfaceKind::Plane,
+            generator,
+            0,
+        ));
+    }
+    scan.features.rows = rows
+        .iter()
+        .map(|&(id, class)| (id, SchemaClass::from(class)))
+        .chain(sweeps.iter().map(|&id| (id, SchemaClass::Protrusion)))
+        .map(|(id, class)| crate::test_support::feature_row(id, Some(class)))
+        .collect();
+    scan.features.operations = sweeps
+        .iter()
+        .map(|&id| FeatureOperation {
+            kind: OperationKind::Extrude,
+            recipe: RecipeResolution::Resolved(FeatureRecipe::ProtrudeExtrude),
+            ..operation(id)
+        })
+        .collect();
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
+    crate::decode::with_service_context(|ctx| {
+        emit_model_features(
+            ctx,
+            &scan,
+            &cadmpeg_ir::document::CadIr::empty(),
+            &mut annotations,
+            &mut carriers,
+        )
+    })
+    .expect("emit features");
+    assert_eq!(
+        carriers.features().len(),
+        generators.len() + rows.len() + sweeps.len()
+    );
+    let effects = carriers
+        .features()
+        .iter()
+        .filter_map(|feature| match &feature.operation {
+            Operation::Extrude(extrude) => Some(extrude.effect),
+            _ => None,
+        })
+        .collect();
+    let assumed = carriers
+        .take_losses()
+        .iter()
+        .filter(|loss| loss.code == crate::loss::CreoLossCode::FeatureFirstBodyAssumed.kind())
+        .count();
+    (effects, assumed)
+}
+
+#[test]
+fn the_first_extrude_after_datum_steps_makes_the_body_and_the_next_one_joins_it() {
+    use crate::decode::operation::Effect::{Join, NewBody};
+
+    for class in [923, 926, 931, 949, 979] {
+        assert_eq!(
+            sweep_effects(&[], &[(7, class)], &[53, 60]),
+            (vec![NewBody, Join], 0),
+            "class {class}"
+        );
+    }
+    assert_eq!(
+        sweep_effects(&[], &[(7, 979), (41, 1300)], &[53]),
+        (vec![Join], 0)
+    );
+}
+
+#[test]
+fn geometry_without_a_stored_place_is_assumed_to_follow_a_sweep_of_a_smaller_identifier() {
+    use crate::decode::operation::Effect::{Join, NewBody};
+
+    let datum = [(7, 979)];
+    assert_eq!(
+        sweep_effects(&[90], &datum, &[53, 60]),
+        (vec![NewBody, Join], 1)
+    );
+    assert_eq!(sweep_effects(&[20, 90], &datum, &[53]), (vec![Join], 0));
+}

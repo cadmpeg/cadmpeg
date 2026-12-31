@@ -183,6 +183,16 @@ pub(super) struct ResolvedSection {
 
 pub(super) type ResolvedSectionMap = BTreeMap<(usize, u32), ResolvedSection>;
 
+/// Whether a body exists before a sweep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PriorBody {
+    Absent,
+    /// Only stored-geometry records without a place in the history can have made one, and their
+    /// greater identifiers place them after the sweep by assumption.
+    AssumedAbsent,
+    Present,
+}
+
 #[derive(Default)]
 pub(super) struct SourceUnitCarriers {
     procedural_index: cadmpeg_ir::brep::procedural::ProceduralIndex,
@@ -200,6 +210,7 @@ pub(super) struct SourceUnitCarriers {
     parameters: Vec<Parameter>,
     features: Vec<FeatureRecord>,
     body_prefix: (usize, bool),
+    lowest_stored_geometry: Option<u32>,
     resolved_sections: std::cell::OnceCell<std::rc::Rc<ResolvedSectionMap>>,
     definition_counts: std::cell::OnceCell<BTreeMap<u32, usize>>,
     resolved_section_radii: BTreeMap<(usize, u32), BTreeMap<u32, f64>>,
@@ -281,6 +292,7 @@ impl SourceUnitCarriers {
             parameters: Vec::new(),
             features: Vec::new(),
             body_prefix: (0, false),
+            lowest_stored_geometry: None,
             resolved_sections: std::cell::OnceCell::new(),
             definition_counts: std::cell::OnceCell::new(),
             resolved_section_radii: BTreeMap::new(),
@@ -374,6 +386,14 @@ impl SourceUnitCarriers {
             );
         }
         feature.operation = operation;
+        if feature.operation == Operation::StoredGeometry {
+            let id = crate::identity::numbered_identity(feature.id.as_str(), "creo:model:feature#")
+                .unwrap_or(0);
+            self.lowest_stored_geometry = Some(
+                self.lowest_stored_geometry
+                    .map_or(id, |lowest| lowest.min(id)),
+            );
+        }
         self.features.push(feature);
     }
 
@@ -386,7 +406,19 @@ impl SourceUnitCarriers {
         &mut self.features
     }
 
-    pub(super) fn prior_body(&self) -> bool {
+    /// Whether a body exists before the sweep `feature_id`, which follows every admitted feature.
+    pub(super) fn prior_body(&self, feature_id: u32) -> PriorBody {
+        if self.placed_body() {
+            return PriorBody::Present;
+        }
+        match self.lowest_stored_geometry {
+            None => PriorBody::Absent,
+            Some(lowest) if lowest > feature_id => PriorBody::AssumedAbsent,
+            Some(_) => PriorBody::Present,
+        }
+    }
+
+    fn placed_body(&self) -> bool {
         let (checked, found) = self.body_prefix;
         found
             || super::feature_history::draft::preceding_features_establish_body(
@@ -407,7 +439,7 @@ impl SourceUnitCarriers {
                 feature.outputs = outputs;
             }
         }
-        self.body_prefix = (self.features.len(), self.prior_body());
+        self.body_prefix = (self.features.len(), self.placed_body());
     }
 
     pub(super) fn feature_ids(&self) -> BTreeSet<FeatureId> {
