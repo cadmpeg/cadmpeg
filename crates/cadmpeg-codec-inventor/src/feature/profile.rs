@@ -792,18 +792,8 @@ impl<'a> ProfileIndex<'a> {
         let [edge] = wire.edges.as_slice() else {
             return None;
         };
-        let name = edge.name?;
-        if name.naming_type != i64::from(link.entity_type) {
-            return None;
-        }
-        let id = self
-            .curves
-            .get(&(token, sketch_ordinal, name.associative_id))?
-            .as_deref()?;
-        let entity = self.by_id.get(id)?;
-        if entity.sketch != sketch.id || entity.is_construction() {
-            return None;
-        }
+        let name = Self::naming_id(link, edge)?;
+        let entity = self.sketch_curve(token, sketch_ordinal, sketch, name)?;
         let Some(PlanarCurve::Nurbs(curve)) = &entity.curve.planar else {
             return None;
         };
@@ -911,6 +901,30 @@ impl<'a> ProfileIndex<'a> {
         Self::remember_regions(&sketch.id, &regions, &table)
     }
 
+    /// The associative id that names the curve of `edge`, where the naming
+    /// is of the type that `link` states.
+    fn naming_id(link: &PmDcKernelEntityLink, edge: &ProfileEdge) -> Option<i64> {
+        let name = edge.name?;
+        (name.naming_type == i64::from(link.entity_type)).then_some(name.associative_id)
+    }
+
+    /// The curve of `sketch`, no construction curve, that has the associative
+    /// id `name`.
+    fn sketch_curve(
+        &self,
+        token: &str,
+        sketch_ordinal: u32,
+        sketch: &ReadSketch,
+        name: i64,
+    ) -> Option<&'a ReadEntity> {
+        let id = self
+            .curves
+            .get(&(token, sketch_ordinal, name))?
+            .as_deref()?;
+        let entity = *self.by_id.get(id)?;
+        (entity.sketch == sketch.id && !entity.is_construction()).then_some(entity)
+    }
+
     fn named_wire_edges<'b>(
         &self,
         token: &str,
@@ -921,19 +935,11 @@ impl<'a> ProfileIndex<'a> {
     ) -> Option<Vec<(&'a ReadEntity, &'b ProfileEdge)>> {
         let mut named = Vec::with_capacity(wire.edges.len());
         for edge in &wire.edges {
-            let name = edge.name?;
-            if name.naming_type != i64::from(link.entity_type) {
-                return None;
-            }
-            let id = self
-                .curves
-                .get(&(token, sketch_ordinal, name.associative_id))?
-                .as_deref()?;
-            let entity = *self.by_id.get(id)?;
-            if entity.sketch != sketch.id || entity.is_construction() {
-                return None;
-            }
-            named.push((entity, edge));
+            let name = Self::naming_id(link, edge)?;
+            named.push((
+                self.sketch_curve(token, sketch_ordinal, sketch, name)?,
+                edge,
+            ));
         }
         Some(named)
     }
