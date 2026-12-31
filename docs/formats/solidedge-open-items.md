@@ -796,12 +796,13 @@ two-sided asymmetric finite cutout bound to named variables, and compare the
 
 **Question.** Which points do keypoint selector bits `0x8`, `0x40`, `0x80` and
 `0x200` select, what do non-zero reference entities and rotated reference
-directions in `CLSID_JHoriz2d` and `CLSID_JVert2d` mean, how are proxy operands
-in sketch relations represented, and how are `CLSID_JEllipse2d`,
-`CLSID_JChamferCns2d`, `CLSID_JSlotCns2d`, `CLSID_JPattern2d`
-and `CLSID_JPatternCns2d` structured? In the shorter relation records, which
-point of a spline, an elliptical arc or a `CLSID_JPoint2d` does a point number
-name, and what does the value `4` of an orientation record state?
+directions in `CLSID_JHoriz2d` and `CLSID_JVert2d` mean, how do sketch
+relations use the proxy operands that section 5.5 does not read, and how are
+`CLSID_JEllipse2d`, `CLSID_JChamferCns2d`, `CLSID_JSlotCns2d`,
+`CLSID_JPattern2d` and `CLSID_JPatternCns2d` structured? In the shorter
+relation records, which point of a spline, an elliptical arc or a
+`CLSID_JPoint2d` does a point number name, and what does the value `4` of an
+orientation record state?
 
 **Known.** Section 5.5 defines selector bits `0x1`, `0x2`, `0x4` and `0x20` for
 `CLSID_JKeyPoint2d` (46 bytes), `CLSID_JPointOn2d` (34 bytes),
@@ -814,7 +815,7 @@ with the whole-curve selector, are assumptions that charge
 stays unread. Section 5.5 also defines
 `CLSID_JColinear2d` (22 bytes) and
 `CLSID_JSymmetric2d` (26 bytes, selector `0x0` for lines and `0x4` for
-centered curves; selector `0x6` and proxy axes stay unread). Section 5.5 also
+centered curves; selector `0x6` stays unread). Section 5.5 also
 states the older named constraint classes at the current record lengths and the
 shorter records of older saves, with the point numbers of lines, arcs, circles
 and holes. A shorter record with another point number, or with a point number on
@@ -863,10 +864,22 @@ resolve to `Operand::Frame(XAxis / YAxis)` or `Operand::Model` in
 `20`, naming a `CLSID_JProfileSet` after the tag and duplicated
 `CLSID_JProfile` typed slots near the end, with a unique embedded 2D point
 marker) resolve to `Operand::Model` with a point witness in the sketch plane.
-The neutral IR `Operand::Model` carries
-no endpoint or keypoint selector, and edge monikers carry no structured
-`TopoName`, so other proxy operands in sketch relations stay unread. Relations with a null (`0`) operand
-also stay unread. `CLSID_JChamferCns2d` (54 bytes) stores three
+Section 5.5 also states the proxies that hold one embedded 2D line, circle or
+arc, and how `CLSID_JPointOn2d`, `CLSID_JKeyPoint2d`, `CLSID_JAlignHz2d`,
+`CLSID_JAlignVt2d`, `CLSID_JParallel2d`, `CLSID_JPerpendicular2d`,
+`CLSID_JTangent2d` and the axis of `CLSID_JSymmetric2d` use that curve. The
+neutral IR `Operand::Model` carries no endpoint or keypoint selector, so the
+witness point of the pick states the selected point. Edge monikers carry no
+structured `TopoName`. The decoder also uses an embedded curve in
+`CLSID_JColinear2d`, `CLSID_JConcentric2d`, `CLSID_JEqual2d`,
+`CLSID_JIntersect2d` and `CLSID_JFilletCns2d`, as the curve that holds the keypoint of
+`CLSID_JPointOn2d`, and as a mirrored operand of `CLSID_JSymmetric2d`. These
+uses are assumptions with `sketch.projected-operand-assumed`. These proxy
+operands stay unread: a proxy with an embedded spline; a proxy without exactly
+one embedded marker; an embedded curve as the arc of `CLSID_JFilletCns2d`; a
+reference plane in `CLSID_JEqual2d` or as a mirrored operand; and a relation without a
+sketch curve. Relations
+with a null (`0`) operand also stay unread. A shorter relation record with a proxy operand stays unread. `CLSID_JChamferCns2d` (54 bytes) stores three
 curve identifiers at offsets 8, 12 and 16 and two `f64` distances at offsets 32
 and 40.
 
@@ -874,14 +887,34 @@ and 40.
 ellipse, two lines and a mirror axis. Save one variant per change: attach a
 line end to a spline interior point; attach a line end to a circle quadrant
 point; rotate the sketch coordinate system and place a horizontal constraint;
-place a symmetric constraint about a model edge and about a reference plane;
-place a chamfer constraint between two lines; fix the centre of a hole, the
-end of a spline and the end of an elliptical arc. Compare the changed selector
-words, reference direction vectors, proxy headers and operand identifiers.
-In an older save with the shorter relation records, attach a line end to each
-end of a spline and of an elliptical arc, and make a line horizontal by each
-available command. Compare the point numbers and the value at offset 14.
-Extend the neutral IR if projected model-edge keypoints must be stated.
+place a collinear constraint on a model edge, a concentric constraint on a
+circular model edge, and a point constraint on a spline model edge; place a
+chamfer constraint between two lines; fix the centre of a hole, the end of a
+spline and the end of an elliptical arc. Compare the changed selector words,
+reference direction vectors, proxy headers and operand identifiers. In an
+older save with the shorter relation records, attach a line end to each end of
+a spline and of an elliptical arc, and make a line horizontal by each available
+command. Compare the point numbers and the value at offset 14. Extend the
+neutral IR if a selected model-edge keypoint must be stated apart from the
+witness of its pick.
+
+### DR-5922. Fifth byte of a topology proxy tag in older saves
+
+**Question.** What does the fifth byte of a topology proxy tag state in older
+saves, and from which save version does it belong to the tag?
+
+**Known.** The tag of a `CLSID_JMTopologyProxy` is `C8`, a kind byte, a variant
+byte and two more bytes (§5.5, §7.6). Newer saves store one fifth byte for each
+tag, except that `C8 04 vv 49` has `02` or `00`. Older saves store `FF` after
+`C8 02 vv 42`, `C8 02 vv 46` and `C8 0B vv 07`, one of `01`, `02` and `03` after
+`C8 04 vv 48`, and `01` after `C8 04 vv 49`. These proxies hold one embedded 2D
+curve in sketch coordinates in the same form as the newer ones. The decoder
+reads the curve with `sketch.proxy-tag-assumed`. It does not read the byte.
+
+**Need.** Save one sketch with a point on a projected model edge, on a reference
+plane and on a curve of another sketch in an older version, and save it again in
+a newer version. Then change only the selected plane, and only the selected
+edge, in the older version. Compare the five tag bytes and the embedded curves.
 
 ### DR-4524. Sketch dimension angle sectors and remaining dimension kinds
 

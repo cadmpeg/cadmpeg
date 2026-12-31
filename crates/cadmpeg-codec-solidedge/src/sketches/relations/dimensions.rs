@@ -66,15 +66,42 @@ struct ParsedDim {
     reference_line: Option<u32>,
 }
 
-fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'static str> {
+/// A dimension that does not read, with the operands of the last operand list
+/// that parses.
+struct UnreadDim {
+    reason: &'static str,
+    operands: Vec<u32>,
+}
+
+impl From<&'static str> for UnreadDim {
+    fn from(reason: &'static str) -> Self {
+        Self {
+            reason,
+            operands: Vec::new(),
+        }
+    }
+}
+
+/// The operands that the dimension `bytes` names.
+pub(super) fn operand_ids(rctx: &RelationCtx<'_, '_>, class: &str, bytes: &[u8]) -> Vec<u32> {
+    if class != DIM_CLASS {
+        return Vec::new();
+    }
+    match parse_dim(rctx, bytes) {
+        Ok(dim) => dim.operands.iter().map(|operand| operand.entity).collect(),
+        Err(unread) => unread.operands,
+    }
+}
+
+fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, UnreadDim> {
     let (Some(&kind), Some(&orientation), Some(&radial_flag)) = (
         bytes.get(sketch_dim_header::KIND),
         bytes.get(sketch_dim_header::ORIENTATION),
         bytes.get(sketch_dim_header::RADIAL_FLAG),
     ) else {
-        return Err("unexpected record length");
+        return Err("unexpected record length".into());
     };
-    let mut missing_reason = None;
+    let mut missing = None;
     let layouts = OPERAND_BASES
         .into_iter()
         .map(|base| (base, sketch_dim_operand::LEN, false))
@@ -205,9 +232,12 @@ fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'st
                 },
             });
         }
-        missing_reason = Some(rctx.missing_operand_reason(&ids));
+        missing = Some(UnreadDim {
+            reason: rctx.missing_operand_reason(&ids),
+            operands: ids,
+        });
     }
-    Err(missing_reason.unwrap_or("unsupported record layout"))
+    Err(missing.unwrap_or_else(|| "unsupported record layout".into()))
 }
 
 pub(super) fn project_member(
@@ -220,7 +250,7 @@ pub(super) fn project_member(
     }
     let dim = match parse_dim(rctx, object.bytes) {
         Ok(dim) => dim,
-        Err(reason) => return Ok(Some(MemberOutcome::Unread(reason))),
+        Err(unread) => return Ok(Some(MemberOutcome::Unread(unread.reason))),
     };
     let outcome = match dim.kind {
         KIND_LINEAR => project_linear(rctx, object.id, &dim)?,

@@ -1895,6 +1895,7 @@ modules = [
     "src/sketches/relations/geometric.rs",
     "src/sketches/relations/operands.rs",
     "src/sketches/relations/origin_proxy.rs",
+    "src/sketches/relations/projected.rs",
     "src/slots.rs",
     "src/sp_curve.rs",
     "src/spatial_sketch.rs",
