@@ -2004,9 +2004,9 @@ fn planar_pick<'a>(st: &mut Binding<'a, '_, '_>) -> Option<PlanarPick<'a>> {
 }
 
 /// Glyph outlines of a text in the Sketch.
-fn read_text_glyphs(
-    st: &mut Binding<'_, '_, '_>,
-    p: &mut PlanarPick<'_>,
+fn read_text_glyphs<'a>(
+    st: &mut Binding<'a, '_, '_>,
+    p: &mut PlanarPick<'a>,
 ) -> Result<Reading, CodecError> {
     let feature_id = st.feature_id;
     let profile = &mut *st.profile;
@@ -2036,9 +2036,9 @@ fn read_text_glyphs(
 
 /// The distance to a termination face, and the end of the readings of a
 /// pick of text.
-fn read_text_pick(
-    st: &mut Binding<'_, '_, '_>,
-    p: &mut PlanarPick<'_>,
+fn read_text_pick<'a>(
+    st: &mut Binding<'a, '_, '_>,
+    p: &mut PlanarPick<'a>,
 ) -> Result<Reading, CodecError> {
     let scope = st.scope;
     let resolution = st.resolution;
@@ -2069,9 +2069,9 @@ fn read_text_pick(
 }
 
 /// Several profile members of one Sketch.
-fn read_composed_group(
-    st: &mut Binding<'_, '_, '_>,
-    p: &mut PlanarPick<'_>,
+fn read_composed_group<'a>(
+    st: &mut Binding<'a, '_, '_>,
+    p: &mut PlanarPick<'a>,
 ) -> Result<Reading, CodecError> {
     let scope = st.scope;
     let profile = &mut *st.profile;
@@ -2107,9 +2107,9 @@ fn read_composed_group(
 }
 
 /// The arrangement that compact curve references name.
-fn read_compact_arrangement(
-    st: &mut Binding<'_, '_, '_>,
-    p: &mut PlanarPick<'_>,
+fn read_compact_arrangement<'a>(
+    st: &mut Binding<'a, '_, '_>,
+    p: &mut PlanarPick<'a>,
 ) -> Result<Reading, CodecError> {
     let scope = st.scope;
     let profile = &mut *st.profile;
@@ -2128,9 +2128,9 @@ fn read_compact_arrangement(
 }
 
 /// Reads the regions that the stored rings state, for the later readings.
-fn read_explicit_regions(
-    st: &mut Binding<'_, '_, '_>,
-    p: &mut PlanarPick<'_>,
+fn read_explicit_regions<'a>(
+    st: &mut Binding<'a, '_, '_>,
+    p: &mut PlanarPick<'a>,
 ) -> Result<Reading, CodecError> {
     let scope = st.scope;
     let curve_resolution = st.curve_resolution;
@@ -2300,9 +2300,9 @@ fn read_region_selection<'a>(
 }
 
 /// The current curves of a region selection whose stored curves are absent.
-fn read_current_curves(
-    st: &mut Binding<'_, '_, '_>,
-    p: &mut PlanarPick<'_>,
+fn read_current_curves<'a>(
+    st: &mut Binding<'a, '_, '_>,
+    p: &mut PlanarPick<'a>,
 ) -> Result<Reading, CodecError> {
     let scope = st.scope;
     let feature_id = st.feature_id;
@@ -2337,9 +2337,9 @@ fn read_current_curves(
 }
 
 /// The regions that the selection groups and the stored transition show.
-fn read_group_selections(
-    st: &mut Binding<'_, '_, '_>,
-    p: &mut PlanarPick<'_>,
+fn read_group_selections<'a>(
+    st: &mut Binding<'a, '_, '_>,
+    p: &mut PlanarPick<'a>,
 ) -> Result<Reading, CodecError> {
     let scope = st.scope;
     let feature_id = st.feature_id;
@@ -2474,9 +2474,9 @@ fn read_group_selections(
 }
 
 /// The stated regions, or the native pick of an unread region selection.
-fn read_stated_regions(
-    st: &mut Binding<'_, '_, '_>,
-    p: &mut PlanarPick<'_>,
+fn read_stated_regions<'a>(
+    st: &mut Binding<'a, '_, '_>,
+    p: &mut PlanarPick<'a>,
 ) -> Result<Reading, CodecError> {
     let scope = st.scope;
     let profile = &mut *st.profile;
@@ -2524,9 +2524,9 @@ fn read_stated_regions(
 }
 
 /// The loops that compact curve references name.
-fn read_compact_loops(
-    st: &mut Binding<'_, '_, '_>,
-    p: &mut PlanarPick<'_>,
+fn read_compact_loops<'a>(
+    st: &mut Binding<'a, '_, '_>,
+    p: &mut PlanarPick<'a>,
 ) -> Result<Reading, CodecError> {
     let scope = st.scope;
     let profile = &mut *st.profile;
@@ -2538,7 +2538,6 @@ fn read_compact_loops(
     let held = st.curves;
     let curves = || held.get();
     let sketch = p.sketch;
-    let sketch_id = &p.sketch_id;
     let native_group_id = &p.native_group_id;
     if native_group_id.is_some() {
         return Ok(Reading::Settled);
@@ -2582,9 +2581,9 @@ fn read_compact_loops(
 }
 
 /// The compact members of the sole profile group.
-fn read_compact_members(
-    st: &mut Binding<'_, '_, '_>,
-    p: &mut PlanarPick<'_>,
+fn read_compact_members<'a>(
+    st: &mut Binding<'a, '_, '_>,
+    p: &mut PlanarPick<'a>,
 ) -> Result<Reading, CodecError> {
     let scope = st.scope;
     let feature_id = st.feature_id;
@@ -2624,9 +2623,9 @@ fn read_compact_members(
 
 /// The cap that a step adds where no group selects, else the native pick of
 /// the groups.
-fn read_cap_or_groups(
-    st: &mut Binding<'_, '_, '_>,
-    p: &mut PlanarPick<'_>,
+fn read_cap_or_groups<'a>(
+    st: &mut Binding<'a, '_, '_>,
+    p: &mut PlanarPick<'a>,
 ) -> Result<Reading, CodecError> {
     let scope = st.scope;
     let feature_id = st.feature_id;
