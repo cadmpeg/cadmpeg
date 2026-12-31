@@ -7,8 +7,24 @@ use std::collections::BTreeMap;
 
 use crate::frame::Vec2;
 use crate::sketch::{Constraint, Curve, PointRole, Primitive, SketchAxis, SketchPoint};
+use cadmpeg_ir::design::sketch_measure::{Straight, Tolerance};
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::Tolerances;
 
 const HOLDS_WITHIN_MM: f64 = 1e-5;
+
+/// How exact the solved points of a sketch are.
+struct Solved;
+
+impl Tolerance for Solved {
+    fn length(&self, _: f64) -> f64 {
+        HOLDS_WITHIN_MM
+    }
+
+    fn angle(&self, spread: f64) -> f64 {
+        HOLDS_WITHIN_MM.mul_add(spread, Tolerances::default().angular.get())
+    }
+}
 
 pub(crate) struct Geometry<'a> {
     points: BTreeMap<u32, &'a SketchPoint>,
@@ -43,11 +59,14 @@ impl<'a> Geometry<'a> {
                 let Some(Curve::Line { start, end }) = self.curves.get(&line) else {
                     return Some("the pair names no line that is read");
                 };
-                let across = match axis {
-                    SketchAxis::X => end[1] - start[1],
-                    SketchAxis::Y => end[0] - start[0],
+                let along = match axis {
+                    SketchAxis::X => Vector3::new(1.0, 0.0, 0.0),
+                    SketchAxis::Y => Vector3::new(0.0, 1.0, 0.0),
                 };
-                (across.abs() > HOLDS_WITHIN_MM)
+                let at = |[u, v]: Vec2| Vector3::new(u, v, 0.0);
+                let axis = Straight::new(at(*start), along, None);
+                Straight::segment(at(*start), at(*end))
+                    .is_some_and(|line| !line.at_angle(axis, 0.0, &Solved).holds())
                     .then_some("the line is not parallel to the sketch axis")
             }
         }

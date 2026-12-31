@@ -26,7 +26,8 @@ fn refuses(end: [f64; 2]) -> bool {
 
 #[test]
 fn a_line_is_parallel_to_an_axis_by_its_angle() {
-    // A short line across the axis, and a long line tilted by 1e-8 radians.
-    assert!(refuses([0.0, 1.0e-5]));
-    assert!(!refuses([1.0e4, 1.0e-4]));
+    // Each end is known within the tolerance, so the two may differ by twice it.
+    assert!(!refuses([1.0e4, 1.5e-5]));
+    assert!(refuses([1.0e4, 1.0e-4]));
+    assert!(refuses([0.0, 1.0]));
 }
