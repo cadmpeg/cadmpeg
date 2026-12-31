@@ -8,14 +8,20 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::RadialDimension;
 use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
 use cadmpeg_ir::design::options::{BodyForm, NativeOption, NativeOptions};
+use cadmpeg_ir::design::selection::{PickTarget, Picked};
 use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::Exactness;
 
 use super::body::{input, output, Source, MM_PER_CM};
+use super::read;
 use crate::design::datum::Frame;
+use crate::design::decode::placement_construction::{sole_record, support_frame};
 use crate::design::primitive::{self, Shape, Size};
 use cadmpeg_f3d_native::records::feature::primitives::DesignTorusPosition;
+use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInputSelection;
 
 pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let stored = primitive::read(
@@ -81,7 +87,15 @@ pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
         source.unstated("the placement frame");
     }
     let reference = match (stored.placement, &resolved) {
-        (Some(record), _) => Some(source.records([record], "the placement")),
+        (Some(record), _) => Some(match &stored.support {
+            Some(support) => {
+                let pick = support_pick(source, record, support).unwrap_or_else(|| {
+                    read::named(PickTarget::Native { within: None }, support.record_index)
+                });
+                source.selection(vec![pick], "the placement")
+            }
+            None => source.records([record], "the placement"),
+        }),
         (None, Some(_)) => None,
         (None, None) => Some(source.unread("the placement")),
     };
@@ -103,6 +117,25 @@ pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
             output(stored.operation, Some(BodyForm::Solid), targets),
         )
     })))
+}
+
+/// The pick of the origin plane or earlier work plane that `support` selects,
+/// where the solved frame of the placement at `placement` lies in that plane.
+fn support_pick(
+    source: &Source<'_>,
+    placement: u32,
+    support: &DesignWorkPlaneInputSelection,
+) -> Option<Picked> {
+    let (origin, normal, pick) =
+        super::datum::selected_plane(source, support.record_index, support.primary_identity)?;
+    let placement = sole_record(source.scope, placement, source.read.index.placements)?;
+    let tolerances = source.read.tolerances;
+    let frame = Frame::from(support_frame(placement)?.0.value).plane(&tolerances)?;
+    let offset = frame.origin.get().vector_from(origin);
+    let sine = Vector3::from(frame.normal).cross(normal).norm();
+    (sine <= tolerances.angular.get().portable_sin()
+        && offset.dot(normal).abs() <= tolerances.linear.get())
+    .then_some(pick)
 }
 
 fn torus_position(position: DesignTorusPosition) -> [NativeOptions; 2] {
