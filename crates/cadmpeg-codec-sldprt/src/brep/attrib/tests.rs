@@ -2,7 +2,6 @@
 //! Host attribute binding tests: `SolidWorks` family selection, feature identity, and payload bindings.
 
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 use super::{FACE_FIELDS, FACE_ID, LAST_BODY_MODIFIER};

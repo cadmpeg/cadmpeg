@@ -1521,7 +1521,7 @@ pub(crate) fn selfolder(r: &mut Reader<'_>) -> Res<V> {
 #[cfg(test)]
 mod tests {
     use super::{visual_body, wordtoken};
-    use crate::carchive::reader::Stop;
+    use crate::carchive::reader::{Reader, Stop};
     use crate::test_support::carchive::read_with;
 
     #[test]

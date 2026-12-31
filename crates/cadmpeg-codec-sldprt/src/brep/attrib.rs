@@ -15,8 +15,6 @@
 //! dictionary, so a deltas body yields no bindings.
 
 use cadmpeg_core::collections::insert_consistent;
-use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use cadmpeg_ir::ids::FaceId;
 use cadmpeg_parasolid::xt::attribute::{AttributeFacts, AttributeField, AttributeFieldValue};
 use std::collections::HashMap;
 
