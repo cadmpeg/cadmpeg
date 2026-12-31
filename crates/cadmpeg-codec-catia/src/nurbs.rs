@@ -804,6 +804,32 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_value_block_catalogs_unread(&mut self, unread: usize) {
+        if unread == 0 {
+            return;
+        }
+        self.push_note(
+            crate::loss::CatiaLossCode::SourceValueBlockCatalogUnread,
+            format!(
+                "{unread} value block(s) have no readable schema catalog directly after them; \
+                 their values are absent.",
+            ),
+        );
+    }
+
+    pub(crate) fn push_edge_runs_unread(&mut self, unread: usize) {
+        if unread == 0 {
+            return;
+        }
+        self.push_note(
+            crate::loss::CatiaLossCode::TopologyConsolidatedEdgeRunUnread,
+            format!(
+                "{unread} consolidated edge run(s) lack typed side uses or pcurve records and \
+                 are absent from the edge-run table.",
+            ),
+        );
+    }
+
     /// One report for each class-`30` record.
     pub(crate) fn push_b5_cone_offset(&mut self, surface_object_id: u32) {
         let object = cadmpeg_core::decode::index_from_u32(surface_object_id);
@@ -822,7 +848,7 @@ impl LaneRefusals {
         self.push_note(
             crate::loss::CatiaLossCode::TopologyPlanarBoundaryBounded,
             format!(
-                "The planar face with loop {first_loop} states {points} boundary points, past \
+                "The face with loop {first_loop} states {points} boundary points, past \
                  the bound of {} points for classifying loops by containment; its outer and \
                  inner loops stay unclassified.",
                 crate::boundary_roles::MAX_PLANAR_BOUNDARY_POINTS

@@ -442,7 +442,10 @@ fn stamped_legacy_proxy_records_are_read_and_restated() {
         let [stored] = runs.as_slice() else {
             panic!("one run");
         };
-        let proxies = stored.proxy_records().expect("stamped proxy record");
+        let proxies = &stored
+            .proxy_records()
+            .expect("stamped proxy record")
+            .records;
         assert_eq!(proxies.len(), 1);
         assert_eq!(proxies[0].entity_id, 7);
         assert_eq!(proxies[0].element, None);

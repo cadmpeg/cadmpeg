@@ -1091,7 +1091,7 @@ bound_edge_stride_record_count = supports.bound_edge_strides,
         report.losses.push(
             CatiaLossCode::HistoryParameterValueUnread
                 .note(format!(
-                    "{count} parameter-set member(s) or legacy inline value(s) do not transfer \
+                    "{count} parameter-set member(s) or legacy value(s) carry no value, \
                      because their stored value has no reading or is not finite."
                 ))
                 .with_count(count),
@@ -1184,7 +1184,7 @@ legacy_named_value_count = legacy.named_values,
         report.losses.push(
             CatiaLossCode::HistoryLegacyNamesUnresolved
                 .note(format!(
-                    "{count} legacy field(s) or reference(s) could not be restated verbatim (unnamed role, parallel lists, or malformed identifier)."
+                    "{count} legacy field(s) or reference(s) could not be restated verbatim (unnamed role, parallel lists, malformed identifier, missing object record, or unread connector proxy)."
                 ))
                 .with_count(count),
         );

@@ -872,9 +872,9 @@ fn legacy_typed_value(
                 (design_records::PLAIN_INTEGER, ..) => {
                     (ValueType::Integer, stored, LegacyReading::Stated)
                 }
-                (_, Some("Boolean"), 1 | 2) => (
+                (_, Some("Boolean"), number) => (
                     ValueType::Boolean,
-                    StoredValue::Boolean(*value == 2),
+                    StoredValue::boolean(*number),
                     LegacyReading::Stated,
                 ),
                 _ => (ValueType::Integer, stored, LegacyReading::Unitless),
@@ -936,6 +936,11 @@ fn admit_legacy_run(
             )?;
             continue;
         };
+        add_count(
+            &mut transfer.unread,
+            usize::from(value_type == ValueType::Boolean && stored == StoredValue::Unread),
+            "CATIA unread legacy value count overflow",
+        )?;
         admit(
             format!("value-{:016}", record.byte_offset),
             name,

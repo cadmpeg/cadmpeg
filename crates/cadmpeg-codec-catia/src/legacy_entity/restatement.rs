@@ -96,13 +96,12 @@ impl<'a> DesignSource<'a> {
             unread_count: 0,
         };
         for run in designs(ctx, data, runs, outer)? {
-            let restated =
-                if let Some(proxies) = run.proxy_records().filter(|proxies| !proxies.is_empty()) {
-                    restate_proxies(proxies).map(|stream| (stream, 0))
-                } else {
-                    run.records().and_then(restate_with_unread)
-                }
-                .zip(run.catalog_offset());
+            let restated = if let Some(proxies) = run.proxy_records() {
+                restate_proxies(&proxies.records).map(|stream| (stream, u64::from(proxies.stopped)))
+            } else {
+                run.records().and_then(restate_with_unread)
+            }
+            .zip(run.catalog_offset());
             let Some(((stream, unread), run)) = restated else {
                 continue;
             };
@@ -216,7 +215,7 @@ fn restate_with_unread(design: &DesignRecords<'_>) -> Option<(Vec<u8>, u64)> {
     let product_catalog = product_catalog(&design.records);
     let mut entities = Vec::new();
     let mut objects = Vec::new();
-    let mut unread = 0_u64;
+    let mut unread = u64_from_index(design.unread_objects);
     for record in &design.records {
         let location = locations.of(record);
         entities.extend(entity(record, location.as_ref(), &mut names, &mut unread)?);

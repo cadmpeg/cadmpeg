@@ -236,6 +236,8 @@ impl<'a> DesignRecord<'a> {
 pub(crate) struct DesignRecords<'a> {
     pub(crate) records: Vec<DesignRecord<'a>>,
     pub(crate) resolved: bool,
+    /// Records whose object record has no reading.
+    pub(crate) unread_objects: usize,
 }
 
 impl DesignRecords<'_> {
@@ -357,18 +359,31 @@ pub(crate) fn read<'a>(data: &'a [u8], run: &LegacyEntityRun) -> DesignRecords<'
         records.push(record);
     }
     let resolved = table.resolved;
+    let mut unread_objects = 0;
     if resolved {
         let stored =
-            object_records::read(data, run.catalog_offset, &form, &mut table, types, &records)
-                .unwrap_or_default();
+            object_records::read(data, run.catalog_offset, &form, &mut table, types, &records);
+        let has_object_records = stored.is_some();
+        let stored = stored.unwrap_or_default();
         for (record, object) in records.iter_mut().skip(1).zip(stored.objects) {
             record.object = Some(object);
         }
         for (record, display) in records.iter_mut().zip(stored.display) {
             record.display = display;
         }
+        if has_object_records {
+            unread_objects = records
+                .iter()
+                .skip(1)
+                .filter(|record| record.object.is_none())
+                .count();
+        }
     }
-    let mut design = DesignRecords { records, resolved };
+    let mut design = DesignRecords {
+        records,
+        resolved,
+        unread_objects,
+    };
     if !design.resolved {
         design.forget_entries();
     }
