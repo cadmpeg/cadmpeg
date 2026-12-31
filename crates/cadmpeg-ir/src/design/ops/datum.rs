@@ -17,7 +17,7 @@ use crate::design::options::NativeOptions;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Datum {
     /// The reference geometry.
     pub element: DatumElement,
@@ -46,7 +46,7 @@ pub struct Datum {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum DatumElement {
     /// One or more points, each picked by index. Never empty.
     Points(Vec<Construction<kinds::Point>>),

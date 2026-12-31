@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde::{ser::SerializeStruct, Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::arenas::home::{
-    declare_home_arenas, declare_home_merge, declare_home_rewrite, declare_home_zero, sorted_rows,
+    declare_home_arenas, declare_home_merge, declare_home_nodes, declare_home_rewrite, sorted_rows,
 };
 use crate::geometry::{
     pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralCurveRow, ProceduralSurface,
@@ -376,7 +376,7 @@ macro_rules! declare_topology {
         })*
 
         declare_home_arenas!(Topology, $($field: $ty;)*);
-        declare_home_zero!(Topology, {$($field,)*});
+        declare_home_nodes!(Topology, {$($field,)*});
         declare_home_rewrite!(Topology, $($field: $ty;)*);
 
         impl crate::schema::rewrite::typed::RewriteIdentities for Topology {

@@ -28,7 +28,7 @@ use crate::transform::Transform;
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum StockRule {
     /// A box of the size of the model's bounds, at those bounds or at a
     /// stated corner, grown by six offsets.
@@ -70,7 +70,7 @@ pub enum StockRule {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct BoxOffsets {
     /// The offsets at the low sides.
     pub low: [Option<ProcessDimension<Length>>; 3],
@@ -90,7 +90,7 @@ pub struct BoxOffsets {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct CylinderOffsets {
     /// The cylinder's axis. `None` is the setup's z axis through the centre
     /// of the model's bounds.
@@ -127,7 +127,7 @@ pub struct CylinderOffsets {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum StockShape {
     /// A box.
     Box {
@@ -187,7 +187,7 @@ pub enum StockShape {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum StockPlacement {
     /// Aligned to the model bounds along x, y, and z.
     Aligned([BoxAlignment; 3]),
@@ -199,7 +199,7 @@ pub enum StockPlacement {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct BoxAlignment {
     /// The side of the model bounds the stock aligns to.
     #[serde(
@@ -221,7 +221,7 @@ pub struct BoxAlignment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum BoxSide {
     /// The low side.
     Low,
@@ -236,7 +236,7 @@ pub enum BoxSide {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Wcs {
     /// The orientation rule.
     #[serde(
@@ -271,7 +271,7 @@ pub struct Wcs {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum WcsOrientation {
     /// The model's orientation.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -295,7 +295,7 @@ pub enum WcsOrientation {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct AxisSpec {
     /// The axis that is set.
     pub axis: FrameAxis,
@@ -312,7 +312,7 @@ pub struct AxisSpec {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum WcsOrigin {
     /// The model's origin.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -334,7 +334,7 @@ pub enum WcsOrigin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct BoxPoint {
     /// The side along x.
     pub x: BoxSide,

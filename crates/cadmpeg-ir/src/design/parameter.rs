@@ -24,7 +24,7 @@ use crate::scalar::FiniteReal;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct DesignParameter {
     /// The parameter's identity.
     pub id: ParameterId,
@@ -201,7 +201,7 @@ pub fn dimension_binding(
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ParameterOwner {
     /// A model parameter of a feature.
     Feature(FeatureId),
@@ -221,7 +221,7 @@ pub enum ParameterOwner {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ParameterDefinition {
     /// By an expression; a literal parameter holds a one-literal expression.
     Expression(Expression),
@@ -255,7 +255,7 @@ impl ParameterDefinition {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ParameterValue {
     /// A quantity, in its canonical unit.
     Number(FiniteReal),
@@ -271,7 +271,7 @@ pub enum ParameterValue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum DimensionDisplay {
     /// As a diameter.
     Diameter,
@@ -290,7 +290,7 @@ pub enum DimensionDisplay {
 )]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Tolerance {
     /// The limits less the nominal, in the canonical unit of the dimension's
     /// quantity.
@@ -360,7 +360,7 @@ impl Tolerance {
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Deviations {
     /// The lower deviation.
     pub lower: FiniteReal,
@@ -434,7 +434,7 @@ impl DeviationPair {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum FitDeviations {
     /// The designation's cell at the nominal in a published table the decoder
     /// holds.
@@ -450,7 +450,7 @@ pub enum FitDeviations {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum LimitSide {
     /// The nominal is the least permitted value.
     Minimum,

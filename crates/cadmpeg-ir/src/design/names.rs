@@ -31,7 +31,7 @@ use crate::design::ids::{SketchEntityId, SpatialSketchEntityId};
 #[identities(none)]
 pub struct CodecName(String);
 
-one_zero_wrapper!(CodecName);
+nodes_wrapper!(CodecName);
 
 /// A static `codec:name` whose form was admitted during const evaluation:
 /// a codec id, `:`, and a name that starts with an ASCII character that is
@@ -153,7 +153,7 @@ macro_rules! codec_name {
 /// A byte string, written in RFC 4648 base64.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "String")]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Base64Bytes(pub Vec<u8>);
 
 impl Serialize for Base64Bytes {
@@ -211,7 +211,7 @@ impl Serialize for NameTable {
     }
 }
 
-one_zero_wrapper!(NameTable);
+nodes_wrapper!(NameTable);
 
 impl NameTable {
     /// The entries, in entity order.
@@ -267,7 +267,7 @@ pub struct NameEntry {
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct NativeName {
     /// The codec whose source states the name.
     pub codec: CodecId,
@@ -299,7 +299,7 @@ impl NativeName {
 )]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum NativeNameValue {
     /// A text name.
     Text(NonBlankString),
@@ -315,7 +315,7 @@ pub enum NativeNameValue {
 #[serde(transparent)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct InstanceIndex(pub Vec<i32>);
 
 /// A structured name: the meaning of an entity and a discriminator among
@@ -815,7 +815,7 @@ pub enum Generator {
 )]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum GenerationRole {
     /// The cap of a swept solid at the end of the span against the sweep's
     /// direction.
@@ -844,7 +844,7 @@ pub enum GenerationRole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum HoleFaceRole {
     /// The bore's wall, a tapered bore's cone included.
     BoreWall,

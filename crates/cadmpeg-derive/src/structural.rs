@@ -38,9 +38,9 @@ pub(super) fn derive(input: TokenStream) -> Result<String, String> {
     parse(input, TRAIT, "StructuralOrd", false).map(|item| expand(&item))
 }
 
-pub(super) fn derive_one_zero(input: TokenStream) -> Result<String, String> {
-    const ZERO: &str = "::cadmpeg_ir::one_zero::OneZero";
-    let mut item = parse(input.clone(), ZERO, "OneZero", true)?;
+pub(super) fn derive_nodes(input: TokenStream) -> Result<String, String> {
+    const ZERO: &str = "::cadmpeg_ir::nodes::Nodes";
+    let mut item = parse(input.clone(), ZERO, "Nodes", true)?;
     let parameters: Vec<_> = item
         .arguments
         .trim_matches(['<', '>'])
@@ -57,13 +57,13 @@ pub(super) fn derive_one_zero(input: TokenStream) -> Result<String, String> {
         item.clause.push_str(ZERO);
         item.clause.push(',');
     }
-    Ok(expand_one_zero(&item, ZERO))
+    Ok(expand_nodes(&item, ZERO))
 }
 
 fn explicit_zero_bounds(input: TokenStream) -> Result<Vec<String>, String> {
     let tokens: Vec<_> = input.into_iter().collect();
     let mut bounds = Vec::new();
-    for (_, arguments) in outer_attrs(&tokens, &mut 0, "one_zero", "OneZero")? {
+    for (_, arguments) in outer_attrs(&tokens, &mut 0, "nodes", "Nodes")? {
         let arguments: Vec<_> = arguments.into_iter().collect();
         bounds.extend(
             split(&arguments, true)
@@ -482,7 +482,7 @@ impl{declared} {TRAIT} for {name}{arguments} {clause} {{
     )
 }
 
-fn expand_one_zero(item: &Item, trait_name: &str) -> String {
+fn expand_nodes(item: &Item, trait_name: &str) -> String {
     let Item {
         name,
         declared,
@@ -495,9 +495,9 @@ fn expand_one_zero(item: &Item, trait_name: &str) -> String {
         let mut calls = String::new();
         for binding in bindings {
             calls.push_str(trait_name);
-            calls.push_str("::one_zero(");
+            calls.push_str("::nodes(");
             calls.push_str(&binding);
-            calls.push_str(");");
+            calls.push_str(", __visit);");
         }
         format!("{pat} => {{ {calls} }},")
     };
@@ -517,5 +517,5 @@ fn expand_one_zero(item: &Item, trait_name: &str) -> String {
     } else {
         format!("where {clause}")
     };
-    format!("#[automatically_derived] impl{declared} {trait_name} for {name}{arguments} {clause} {{ fn one_zero(&mut self) {{ match {subject} {{ {arms} }} }} }}")
+    format!("#[automatically_derived] impl{declared} {trait_name} for {name}{arguments} {clause} {{ fn fields<__V: ::cadmpeg_ir::nodes::Visit>(&mut self, __visit: &mut __V) {{ match {subject} {{ {arms} }} }} fn nodes<__V: ::cadmpeg_ir::nodes::Visit>(&mut self, __visit: &mut __V) {{ if ::cadmpeg_ir::nodes::Visit::node(__visit, self) {{ {trait_name}::fields(self, __visit) }} }} }}")
 }

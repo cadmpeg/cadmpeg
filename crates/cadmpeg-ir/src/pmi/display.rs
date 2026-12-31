@@ -104,4 +104,4 @@ mod tests {
     }
 }
 
-one_zero_record!(LineDirections; {dimension_line, extension_lines});
+nodes_record!(LineDirections; {dimension_line, extension_lines});

@@ -28,7 +28,7 @@ use crate::design::units::ValueKind;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ProcessParameter {
     /// The parameter's identity.
     pub id: ProcessParameterId,
@@ -67,7 +67,7 @@ arena_record!(ProcessParameter, ProcessParameter, id);
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ProcessDefinition {
     /// An expression in the source's language. The expression is canonical
     /// and the parameter's value is its cache.
@@ -88,7 +88,7 @@ pub enum ProcessDefinition {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ProcessOwner {
     /// A setup.
     Setup(SetupId),
@@ -112,7 +112,7 @@ pub enum ProcessOwner {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ProcessGroup {
     /// The group's identity.
     pub id: ProcessGroupId,
@@ -145,7 +145,7 @@ arena_record!(ProcessGroup, ProcessGroup, id);
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum GroupKind {
     /// A group whose values are parameters it owns; an operation value that
     /// inherits one binds it.

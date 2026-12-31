@@ -5,17 +5,17 @@ use cadmpeg_core::CodecError;
 
 use crate::arenas::RepeatedId;
 
-macro_rules! declare_home_zero {
+macro_rules! declare_home_nodes {
     ($home:ident, {$($field:ident),* $(,)?}) => {
-        impl $crate::one_zero::OneZero for $home {
-            fn one_zero(&mut self) {
+        impl $crate::nodes::Nodes for $home {
+            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
                 let Self { $($field,)* } = self;
-                $($crate::one_zero::OneZero::one_zero($field);)*
+                $(crate::nodes::Nodes::nodes($field, visit);)*
             }
         }
     };
 }
-pub(crate) use declare_home_zero;
+pub(crate) use declare_home_nodes;
 
 /// Methods every home struct derives from its own arenas.
 macro_rules! declare_home_arenas {

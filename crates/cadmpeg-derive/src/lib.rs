@@ -69,15 +69,15 @@ pub fn structural_ord(input: TokenStream) -> TokenStream {
     tokens(structural::derive(input))
 }
 
-/// Derives the in-place floating-point zero walk of every field.
-#[proc_macro_derive(OneZero, attributes(one_zero))]
-pub fn one_zero(input: TokenStream) -> TokenStream {
-    tokens(structural::derive_one_zero(input))
+/// Derives the in-place walk of `cadmpeg_ir` over every field.
+#[proc_macro_derive(Nodes, attributes(nodes))]
+pub fn nodes(input: TokenStream) -> TokenStream {
+    tokens(structural::derive_nodes(input))
 }
 
 /// Derives the walks of `cadmpeg_ir` over the identities and the numbers of a
 /// record. `#[identities(none)]` on a type states that it holds no identity;
-/// its numbers then need `OneZero`. `#[identities(literal)]` on a field keeps
+/// it then needs `Nodes`. `#[identities(literal)]` on a field keeps
 /// the field's text when identities are renamed.
 #[proc_macro_derive(Identities, attributes(identities))]
 pub fn identities(input: TokenStream) -> TokenStream {

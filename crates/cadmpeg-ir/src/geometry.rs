@@ -162,7 +162,7 @@ pub(crate) fn depth_above(basis: usize) -> Option<usize> {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum LegacyExtensionFlags {
     /// The compact `offsur` layout has no extension flag.
     Absent {},
@@ -1076,7 +1076,7 @@ entity_schema!(Curve, Curve);
 #[serde(try_from = "[Option<f64>; 4]", into = "[Option<f64>; 4]")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct RecordBounds([Option<f64>; 4]);
 
 /// A record-bound quartet contained a non-finite value.

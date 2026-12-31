@@ -167,7 +167,7 @@ pub(super) use dispatch_legacy_cache;
 #[identities(none)]
 pub struct FitTolerance(f64);
 
-one_zero_wrapper!(FitTolerance);
+nodes_wrapper!(FitTolerance);
 
 impl FitTolerance {
     /// A zero fit tolerance.
@@ -281,10 +281,10 @@ impl TryFrom<LegacyCacheWire> for LegacyCache {
     }
 }
 
-impl crate::one_zero::OneZero for LegacyCache {
-    fn one_zero(&mut self) {
-        crate::one_zero::OneZero::one_zero(&mut self.fit_tolerance);
-        crate::one_zero::OneZero::one_zero(&mut self.stated_fit_tolerance);
+impl crate::nodes::Nodes for LegacyCache {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+        crate::nodes::Nodes::nodes(&mut self.fit_tolerance, visit);
+        crate::nodes::Nodes::nodes(&mut self.stated_fit_tolerance, visit);
     }
 }
 

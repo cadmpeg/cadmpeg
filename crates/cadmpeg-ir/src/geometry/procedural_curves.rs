@@ -794,7 +794,7 @@ impl<'de> Deserialize<'de> for ProceduralCurveDefinition {
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct VectorOffsetRoles {
     /// Code of the source role.
     pub source: i64,

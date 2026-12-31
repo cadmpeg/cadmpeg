@@ -21,7 +21,7 @@ use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct DesignScope {
     /// The product definition whose design this is.
     pub definition: ProductDefinitionId,
@@ -113,7 +113,7 @@ impl DesignScope {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct OccurrenceDesign {
     /// The configuration of its prototype that the occurrence uses. With none
     /// the occurrence uses its prototype's active configuration.

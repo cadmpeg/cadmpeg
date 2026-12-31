@@ -1652,7 +1652,7 @@ fn normalizing_preserves_block_instance_placements_and_references() {
     };
 
     use crate::math::Point2;
-    use crate::one_zero::OneZero;
+    use crate::nodes::Nodes;
     use crate::scalar::FinitePoint2;
     use crate::transform::Transform2;
 

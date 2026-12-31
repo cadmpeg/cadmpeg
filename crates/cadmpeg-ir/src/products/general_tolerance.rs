@@ -18,7 +18,7 @@ use crate::pmi::PmiQuantity;
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct GeneralTolerance {
     /// The rule for lengths, radii, and diameters.
     #[serde(
@@ -76,7 +76,7 @@ impl GeneralTolerance {
 )]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum LinearGeneral {
     /// ISO 2768-1 table 1 applied to every length, radius, and diameter: the
     /// symmetric deviation by the class and the nominal size's range.
@@ -103,7 +103,7 @@ pub enum LinearGeneral {
 )]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum AngularGeneral {
     /// The deviations by the dimension's `decimals`, the key the rule looks
     /// a dimension up by.

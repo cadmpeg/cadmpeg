@@ -126,7 +126,7 @@ pub fn creating_features(
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Place {
     /// The occurrence the feature places.
     pub occurrence: OccurrenceId,
@@ -194,7 +194,7 @@ impl Place {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum PlacementBase {
     /// The occurrence's placement in its parent's frame.
     Parent,
@@ -210,7 +210,7 @@ pub enum PlacementBase {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct PlaceSet {
     /// The occurrences, in source order, each once. Each is a member of the
     /// `occurrences` of a definition the scope spans, and
@@ -231,7 +231,7 @@ pub struct PlaceSet {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct RigidGroup {
     /// The members, as paths from the definition that owns the group; the
     /// empty path is that definition's own origin.
@@ -251,7 +251,7 @@ pub struct RigidGroup {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ComponentPattern {
     /// The seeds, each a `Component` pick.
     pub seeds: OrderedSelection,
@@ -274,7 +274,7 @@ pub struct ComponentPattern {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ComponentInstance {
     /// The instance coordinates.
     pub index: InstanceIndex,
@@ -287,7 +287,7 @@ pub struct ComponentInstance {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct MirrorComponents {
     /// The seeds, each a `Component` pick.
     pub seeds: OrderedSelection,
@@ -308,7 +308,7 @@ pub struct MirrorComponents {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct MirrorResult {
     /// The resulting occurrence.
     pub occurrence: OccurrenceId,
@@ -331,7 +331,7 @@ pub struct MirrorResult {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum MirrorOrientation {
     /// A copy of the seed, not its mirror image: the seed's placement
     /// reflected across the plane, then the seed reversed along `reversed`, an
@@ -356,7 +356,7 @@ pub enum MirrorOrientation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum MirrorReversal {
     /// The X axis.
     X,
@@ -372,7 +372,7 @@ pub enum MirrorReversal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum MirrorPivot {
     /// The centre of the seed model's box in the seed's own frame.
     ExtentCentre,
@@ -455,7 +455,7 @@ fn reversal(reversed: MirrorReversal) -> Option<Transform> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct AssemblyContext {
     /// The participants, one selection per effect.
     #[serde(with = "cadmpeg_core::distinct_keys::pairs")]
@@ -477,7 +477,7 @@ pub struct AssemblyContext {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ContextEffect {
     /// Only the participating instances: the result is `instance_bodies` of
     /// the assembly definition at each participant's path.

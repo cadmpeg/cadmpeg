@@ -36,19 +36,19 @@ impl<
     }
 }
 
-impl crate::one_zero::OneZero for HelixSurfaceProfile {
-    fn one_zero(&mut self) {
+impl crate::nodes::Nodes for HelixSurfaceProfile {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
         match self {
-            Self::Circle(value) => crate::one_zero::OneZero::one_zero(value),
-            Self::Line(value) => crate::one_zero::OneZero::one_zero(value),
+            Self::Circle(value) => crate::nodes::Nodes::nodes(value, visit),
+            Self::Line(value) => crate::nodes::Nodes::nodes(value, visit),
         }
     }
 }
 
-impl<const N: usize, R: crate::one_zero::OneZero, V: crate::one_zero::OneZero>
-    crate::one_zero::OneZero for super::lofts::CompoundLoftScales<N, R, V>
+impl<const N: usize, R: crate::nodes::Nodes, V: crate::nodes::Nodes> crate::nodes::Nodes
+    for super::lofts::CompoundLoftScales<N, R, V>
 {
-    fn one_zero(&mut self) {
-        crate::one_zero::OneZero::one_zero(&mut self.0);
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+        crate::nodes::Nodes::nodes(&mut self.0, visit);
     }
 }

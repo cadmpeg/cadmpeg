@@ -17,7 +17,7 @@ use crate::design::names::NativeName;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct MachiningFeature {
     /// The feature's identity.
     pub id: MachiningFeatureId,
@@ -42,7 +42,7 @@ arena_record!(MachiningFeature, ProcessFeature, id);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum MachiningFeatureClass {
     /// A planar face.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]

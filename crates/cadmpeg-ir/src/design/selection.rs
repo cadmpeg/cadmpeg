@@ -96,9 +96,9 @@ pub struct Members<T, O> {
     order: PhantomData<O>,
 }
 
-impl<T: crate::one_zero::OneZero, O> crate::one_zero::OneZero for Members<T, O> {
-    fn one_zero(&mut self) {
-        crate::one_zero::OneZero::one_zero(&mut self.items);
+impl<T: crate::nodes::Nodes, O> crate::nodes::Nodes for Members<T, O> {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+        crate::nodes::Nodes::nodes(&mut self.items, visit);
     }
 }
 
@@ -982,7 +982,7 @@ impl PrincipalEntity {
 )]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum DatumPart {
     /// One principal entity of a coordinate-frame datum.
     Principal(PrincipalEntity),
@@ -1308,7 +1308,7 @@ pub enum Propagation {
 )]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Continuity {
     /// Touching.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1386,7 +1386,7 @@ impl BoundaryUse {
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Fragment {
     /// The fragment, counted from 0.
     pub index: u32,
@@ -1468,7 +1468,7 @@ cadmpeg_core::named_optional_field!(deserialize_witness, Witness, "witness");
 #[serde(transparent)]
 pub struct NativeSelections(pub(crate) Vec<String>);
 
-one_zero_wrapper!(NativeSelections);
+nodes_wrapper!(NativeSelections);
 
 impl TryFrom<Vec<String>> for NativeSelections {
     type Error = BodySelectionError;

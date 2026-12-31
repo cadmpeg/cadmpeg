@@ -169,7 +169,7 @@ impl NativeOption {
 #[identities(none)]
 pub struct BlankText(String);
 
-one_zero_wrapper!(BlankText);
+nodes_wrapper!(BlankText);
 
 impl BlankText {
     /// `text`, where it holds white space only.
@@ -220,7 +220,7 @@ impl JsonSchema for BlankText {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Hand {
     /// Turns by the right-hand rule as it advances along the axis.
     Right,
@@ -239,7 +239,7 @@ pub type PathRef = OrderedSelection;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum LoopNesting {
     /// Loops nest alternately: a loop inside a region's outer loop bounds a
     /// hole, and a loop inside that hole bounds an island.
@@ -257,7 +257,7 @@ pub enum LoopNesting {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct SolidOutput {
     /// The form of the result. `None` means the decoder did not read it.
     #[serde(
@@ -280,7 +280,7 @@ pub struct SolidOutput {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum BodyForm {
     /// A solid.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -312,7 +312,7 @@ impl BodyForm {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ThinWall {
     /// The wall's thickness and where it lies. Where `start` is stated, the
     /// wall from an extrude's origin to the span's end.
@@ -365,7 +365,7 @@ impl ThinWall {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum CornerRound {
     /// Sharp corners.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -383,7 +383,7 @@ pub enum CornerRound {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Thickness {
     /// The whole thickness on one side.
     OneSide {
@@ -434,7 +434,7 @@ pub enum Thickness {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum WallSide {
     /// Into the material that a closed profile or a face bounds; for a face
     /// offset, against the face normal.
@@ -465,7 +465,7 @@ pub enum WallSide {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ThinEnds {
     /// The ends are capped with the thickness.
     Capped(Dimension<PositiveLength>),
@@ -478,7 +478,7 @@ pub enum ThinEnds {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Boolean {
     /// A body with no combination.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -507,7 +507,7 @@ pub enum Boolean {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum BooleanOp {
     /// Union.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -536,7 +536,7 @@ pub enum BooleanOp {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Targets {
     /// Every body.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -557,7 +557,7 @@ impl Targets {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct SheetOutput {
     /// Whether a closed result becomes a solid.
     #[serde(
@@ -579,7 +579,7 @@ pub struct SheetOutput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Solidify {
     /// The result stays a sheet.
     Sheet,
@@ -593,7 +593,7 @@ pub enum Solidify {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum SymmetricMeasure {
     /// The extent of each side.
     PerSide,
@@ -611,7 +611,7 @@ pub enum SymmetricMeasure {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum LimitOffset {
     /// The target offset along its own normals by the distance.
     Distance(Dimension<Length>),
@@ -631,7 +631,7 @@ pub enum LimitOffset {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum SectionCondition {
     /// Position only.
     Free {
@@ -738,7 +738,7 @@ pub enum SectionCondition {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Support {
     /// The selected faces.
     Faces(SetSelection),
@@ -756,7 +756,7 @@ pub enum Support {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ProjectionDirection {
     /// Normal to the receiving surface.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]

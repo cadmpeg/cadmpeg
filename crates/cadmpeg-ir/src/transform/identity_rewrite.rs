@@ -3,14 +3,14 @@
 
 use super::{Transform, Transform2};
 
-impl crate::one_zero::OneZero for Transform2 {
-    fn one_zero(&mut self) {
-        crate::one_zero::OneZero::one_zero(&mut self.rows);
+impl crate::nodes::Nodes for Transform2 {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+        crate::nodes::Nodes::nodes(&mut self.rows, visit);
     }
 }
 
-impl crate::one_zero::OneZero for Transform {
-    fn one_zero(&mut self) {
-        crate::one_zero::OneZero::one_zero(&mut self.rows);
+impl crate::nodes::Nodes for Transform {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+        crate::nodes::Nodes::nodes(&mut self.rows, visit);
     }
 }

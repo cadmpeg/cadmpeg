@@ -16,7 +16,7 @@ use std::borrow::Cow;
 use serde::de;
 
 use crate::document::CadIr;
-use crate::one_zero::OneZero;
+use crate::nodes::Nodes;
 
 pub(crate) fn from_str<T: de::DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
     let normalized = normalize_negative_zero(text);

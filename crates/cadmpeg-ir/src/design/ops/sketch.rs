@@ -46,7 +46,7 @@ use crate::transform::Transform2;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Sketch {
     /// The sketch's id.
     pub id: SketchId,
@@ -102,7 +102,7 @@ arena_record!(Sketch, DesignSketch, id);
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum SketchLoop {
     /// The source holds the loop, and the decoder did not read its boundary.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -115,7 +115,7 @@ pub enum SketchLoop {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum SketchOrigin {
     /// The origin of the frame that the source stores for the sketch.
     Stored,
@@ -128,7 +128,7 @@ pub enum SketchOrigin {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum SketchPlane {
     /// The plane frame, as a construction. Its `resolved` is the solved
     /// frame, a cache.
@@ -155,7 +155,7 @@ impl SketchPlane {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct SpatialSketch {
     /// The sketch's id.
     pub id: SpatialSketchId,
@@ -192,7 +192,7 @@ arena_record!(SpatialSketch, DesignSpatialSketch, id);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct SketchSolve {
     /// The source's record of how far the constraints determine the
     /// geometry. `None` means not stated.
@@ -217,7 +217,7 @@ pub struct SketchSolve {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum SolveState {
     /// Fully constrained.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -266,8 +266,8 @@ pub trait SketchSpace: sealed::Sealed + PartialEq {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Planar;
-impl crate::one_zero::OneZero for Planar {
-    fn one_zero(&mut self) {}
+impl crate::nodes::Nodes for Planar {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {}
 }
 
 impl SketchSpace for Planar {
@@ -283,8 +283,8 @@ impl SketchSpace for Planar {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Spatial;
-impl crate::one_zero::OneZero for Spatial {
-    fn one_zero(&mut self) {}
+impl crate::nodes::Nodes for Spatial {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {}
 }
 
 impl SketchSpace for Spatial {
@@ -308,8 +308,8 @@ impl SketchSpace for Spatial {
     )
 )]
 #[serde(deny_unknown_fields, bound = "")]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub struct SketchEntity<S: SketchSpace> {
     /// The entity's id.
     pub id: S::Entity,
@@ -381,8 +381,8 @@ arena_record!(SketchEntity<Spatial>, DesignSpatialSketchEntity, id);
     deny_unknown_fields,
     bound = ""
 )]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub enum EntityDefinition<S: SketchSpace> {
     /// Geometry the constraints position: the curve is the solved value and
     /// the cache of the constraints; the entity's kind is the curve's kind.
@@ -428,8 +428,8 @@ impl<S: SketchSpace> EntityDefinition<S> {
     deny_unknown_fields,
     bound = ""
 )]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub enum EntityForm<S: SketchSpace> {
     /// A spline through its fit points.
     Interpolated(InterpolatedSpline<S>),
@@ -470,8 +470,8 @@ pub enum EntityForm<S: SketchSpace> {
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
 )]
 #[serde(deny_unknown_fields, bound = "")]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub struct EntityRole<S: SketchSpace> {
     /// The entity the role is of.
     pub of: S::Entity,
@@ -488,7 +488,7 @@ pub struct EntityRole<S: SketchSpace> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum DefiningRole {
     /// The start point.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -543,7 +543,7 @@ pub enum DefiningRole {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum PlanarCurve {
     /// A point.
     Point(FinitePoint2),
@@ -731,7 +731,7 @@ impl EllipseAxes {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum SpatialCurve {
     /// A point.
     Point(FinitePoint3),
@@ -744,7 +744,7 @@ pub enum SpatialCurve {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct BoundedCurve {
     /// The carrier.
     pub carrier: InlineCurve,
@@ -783,8 +783,8 @@ impl BoundedCurve {
     schemars(bound = "S: JsonSchema, S::Direction: JsonSchema")
 )]
 #[serde(deny_unknown_fields, bound = "")]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub struct InterpolatedSpline<S: SketchSpace> {
     /// The degree.
     #[serde(
@@ -818,8 +818,8 @@ pub struct InterpolatedSpline<S: SketchSpace> {
     schemars(bound = "S: JsonSchema, S::Direction: JsonSchema")
 )]
 #[serde(deny_unknown_fields, bound = "")]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub struct SplineHandle<S: SketchSpace> {
     /// The tangent direction. `None` where a `Handle(i)` helper and its
     /// relations state it.
@@ -849,7 +849,7 @@ pub struct SplineHandle<S: SketchSpace> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Derivation {
     /// How the entity is computed from its source.
     pub mode: DerivationMode,
@@ -882,7 +882,7 @@ pub struct Derivation {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum DerivationMode {
     /// Projects the source onto the sketch plane.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -928,8 +928,8 @@ pub enum DerivationMode {
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
 )]
 #[serde(deny_unknown_fields, bound = "")]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub struct SketchText<S: SketchSpace> {
     /// The content.
     pub text: TextContent,
@@ -947,7 +947,7 @@ pub struct SketchText<S: SketchSpace> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct TextContent {
     /// The text.
     pub content: NonBlankString,
@@ -1040,7 +1040,7 @@ pub struct TextContent {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum TextAlign {
     /// The box's start; vertically against `CapHeight`, the baseline.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1062,7 +1062,7 @@ pub enum TextAlign {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum TextHorizontalBox {
     /// The ink's extent.
     Ink,
@@ -1075,7 +1075,7 @@ pub enum TextHorizontalBox {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum TextVerticalBox {
     /// The ink's extent.
     Ink,
@@ -1098,8 +1098,8 @@ pub enum TextVerticalBox {
     deny_unknown_fields,
     bound = ""
 )]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub enum TextLayout<S: SketchSpace> {
     /// Fitted to a frame of entities.
     Frame(Vec<S::Entity>),
@@ -1121,7 +1121,7 @@ pub enum TextLayout<S: SketchSpace> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct BlockInstance {
     /// The block definition.
     pub block: SketchId,
@@ -1159,8 +1159,8 @@ pub struct BlockInstance {
     )
 )]
 #[serde(deny_unknown_fields, bound = "")]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub struct SketchConstraint<S: SketchSpace> {
     /// The constraint's id.
     pub id: S::Constraint,
@@ -1217,8 +1217,8 @@ arena_record!(SketchConstraint<Spatial>, DesignSpatialSketchConstraint, id);
     deny_unknown_fields,
     bound = ""
 )]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub enum Operand<S: SketchSpace> {
     /// A sketch entity; a point is a point entity.
     Entity(S::Entity),
@@ -1244,8 +1244,8 @@ pub enum Operand<S: SketchSpace> {
     deny_unknown_fields,
     bound = ""
 )]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub enum SketchRelation<S: SketchSpace> {
     /// Two points made equal, or a point put on a curve.
     Coincident {
@@ -1483,8 +1483,8 @@ pub enum SketchRelation<S: SketchSpace> {
     deny_unknown_fields,
     bound = ""
 )]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub enum Contact<S: SketchSpace> {
     /// At a point lying on both.
     Via(S::Entity),
@@ -1507,8 +1507,8 @@ pub enum Contact<S: SketchSpace> {
     deny_unknown_fields,
     bound = ""
 )]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub enum DistanceAxis<S: SketchSpace> {
     /// The Euclidean distance.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1538,8 +1538,8 @@ pub enum DistanceAxis<S: SketchSpace> {
     deny_unknown_fields,
     bound = ""
 )]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub enum AngleOperands<S: SketchSpace> {
     /// From the first line's direction to the second's.
     Between([Operand<S>; 2]),
@@ -1559,7 +1559,7 @@ pub enum AngleOperands<S: SketchSpace> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum AngleSector {
     /// The non-reflex angle.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1583,7 +1583,7 @@ pub enum AngleSector {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum RadialMeasure {
     /// The radius.
     Radius,
@@ -1604,8 +1604,8 @@ pub enum RadialMeasure {
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
 )]
 #[serde(deny_unknown_fields, bound = "")]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub struct SketchOffset<S: SketchSpace> {
     /// (source, result) pairs: the result lies at the signed `distance`
     /// along the source's left normal.
@@ -1623,8 +1623,8 @@ pub struct SketchOffset<S: SketchSpace> {
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
 )]
 #[serde(deny_unknown_fields, bound = "")]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub struct SketchPolygon<S: SketchSpace> {
     /// The center point.
     pub center: S::Entity,
@@ -1658,8 +1658,8 @@ pub struct SketchPolygon<S: SketchSpace> {
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
 )]
 #[serde(deny_unknown_fields, bound = "")]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub struct SketchSlot<S: SketchSpace> {
     /// The kind of slot.
     pub kind: SlotKind,
@@ -1678,7 +1678,7 @@ pub struct SketchSlot<S: SketchSpace> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum SlotKind {
     /// A straight slot by its ends.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1705,8 +1705,8 @@ pub enum SlotKind {
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
 )]
 #[serde(deny_unknown_fields, bound = "")]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub struct SketchPattern<S: SketchSpace> {
     /// The seed entities.
     pub seeds: Vec<S::Entity>,
@@ -1731,8 +1731,8 @@ pub struct SketchPattern<S: SketchSpace> {
     deny_unknown_fields,
     bound = ""
 )]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub enum SketchPatternLayout<S: SketchSpace> {
     /// One or two directions.
     Linear {
@@ -1766,8 +1766,8 @@ pub enum SketchPatternLayout<S: SketchSpace> {
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
 )]
 #[serde(deny_unknown_fields, bound = "")]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub struct SketchPatternAxis<S: SketchSpace> {
     /// The direction.
     #[serde(
@@ -1802,8 +1802,8 @@ pub struct SketchPatternAxis<S: SketchSpace> {
     deny_unknown_fields,
     bound = ""
 )]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub enum SketchPatternDirection<S: SketchSpace> {
     /// Along a line or axis.
     Along {
@@ -1830,8 +1830,8 @@ pub enum SketchPatternDirection<S: SketchSpace> {
     schemars(bound = "S: JsonSchema, S::Entity: JsonSchema")
 )]
 #[serde(deny_unknown_fields, bound = "")]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(S::Sketch, S::Entity, S::Constraint, S::Point, S::Direction, S::Curve)]
 pub struct SketchPatternInstance<S: SketchSpace> {
     /// The instance's index.
     pub index: InstanceIndex,

@@ -22,7 +22,7 @@ use crate::scalar::{FiniteReal, PositiveReal};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct MotionStudy {
     /// The study's identity.
     pub id: MotionStudyId,
@@ -70,7 +70,7 @@ arena_record!(MotionStudy, DesignMotionStudy, id);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct JointTrack {
     /// The joint.
     pub joint: FeatureId,
@@ -87,7 +87,7 @@ pub struct JointTrack {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct MotionKey {
     /// The step.
     pub step: FiniteReal,
@@ -107,7 +107,7 @@ pub struct MotionKey {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum MotionSegment {
     /// The fraction of the change is t.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -148,7 +148,7 @@ pub enum MotionSegment {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ConfigurationKey {
     /// The step.
     pub step: u32,
@@ -160,7 +160,7 @@ pub struct ConfigurationKey {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ParameterKey {
     /// The step.
     pub step: u32,
@@ -175,7 +175,7 @@ pub struct ParameterKey {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct MotionTrace {
     /// The trace's identity.
     pub id: MotionTraceId,
@@ -220,7 +220,7 @@ arena_record!(MotionTrace, DesignMotionTrace, id);
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum TracedMotion {
     /// One joint coordinate run from one value to another.
     Joint {
@@ -244,7 +244,7 @@ pub enum TracedMotion {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ContactSet {
     /// The contact set's identity.
     pub id: ContactSetId,
@@ -288,7 +288,7 @@ arena_record!(ContactSet, DesignContactSet, id);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ContactPurpose {
     /// The parts stop one another where they touch as joints move.
     Stop,
@@ -301,7 +301,7 @@ pub enum ContactPurpose {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ContactMembers {
     /// Every part of the scope's definition.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]

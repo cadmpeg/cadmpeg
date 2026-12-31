@@ -889,14 +889,26 @@ impl std::hash::Hash for IdentityKey {
 
 rewrite_scalar!(IdentityKey);
 
-macro_rules! no_numbers {
+macro_rules! opaque_ids {
     ($($type:ty),*) => {$(
-        impl crate::one_zero::OneZero for $type {
-            fn one_zero(&mut self) {}
+        impl crate::nodes::Nodes for $type {
+            fn fields<Visitor: crate::nodes::Visit>(&mut self, _: &mut Visitor) {}
         }
     )*};
 }
-no_numbers!(Identity, IdentityKey, NativeId);
+opaque_ids!(IdentityKey);
+
+impl crate::nodes::Nodes for Identity {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+        visit.id(self.as_str());
+    }
+}
+
+impl crate::nodes::Nodes for NativeId {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+        visit.id(self.0.as_str());
+    }
+}
 
 impl IdentityKey {
     fn from_u64_inline(value: u64) -> Self {
@@ -1734,8 +1746,10 @@ impl From<IdentityError> for cadmpeg_core::CodecError {
 
 macro_rules! id_wrapper_common {
     ($name:ident) => {
-        impl $crate::one_zero::OneZero for $name {
-            fn one_zero(&mut self) {}
+        impl $crate::nodes::Nodes for $name {
+            fn fields<Visitor: $crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+                visit.id(self.as_str());
+            }
         }
 
         impl $name {

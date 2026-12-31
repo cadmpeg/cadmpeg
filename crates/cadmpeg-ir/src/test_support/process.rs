@@ -85,7 +85,7 @@ pub fn machining(key: &str, class: OperationClass) -> Operation {
     )
 }
 
-fn no_numbers() -> NcNumbers {
+fn opaque_ids() -> NcNumbers {
     NcNumbers::new()
 }
 
@@ -94,7 +94,7 @@ pub fn tool(key: &str, class: ToolClass) -> Tool {
         id("tool", key),
         class,
         native(key),
-        no_numbers(),
+        opaque_ids(),
         Cutter {
             diameter: None,
             corner_radius: None,
@@ -207,14 +207,14 @@ pub fn document() -> CadIr {
         tool: Some(id("tool", "1")),
         ..Preset::new(
             id("preset", "1"),
-            no_numbers(),
+            opaque_ids(),
             crate::test_support::empty_technology(),
         )
     });
     process.machines.push(Machine {
         pockets: vec![ToolPocket {
             tool: id("tool", "1"),
-            nc: no_numbers(),
+            nc: opaque_ids(),
         }],
         ..Machine::new(id("machine", "1"))
     });

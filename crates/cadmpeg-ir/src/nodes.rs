@@ -1,21 +1,84 @@
 // SPDX-License-Identifier: Apache-2.0
-//! In-place normalization of floating-point zero.
+//! The one in-place walk over every record of a document.
+//!
+//! `#[derive(Nodes)]` and the record macros of `identity_rewrite` list the
+//! fields of each record once, and destructure it without a rest pattern, so
+//! a walk reaches every field. A [`Visit`] takes what it needs from the walk:
+//! the numbers, the identities, or a record of one type.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+/// What a walk takes. Each method takes nothing unless the visitor states it.
+pub(crate) trait Visit: Sized {
+    /// Whether the walk visits the keys of maps and the members of sets, and
+    /// so takes each apart and builds it again.
+    const KEYS: bool;
+
+    fn f32(&mut self, _: &mut f32) {}
+
+    fn f64(&mut self, _: &mut f64) {}
+
+    /// The text of a typed identity.
+    fn id(&mut self, _: &str) {}
+
+    /// A record, before its fields. `false` where the visitor walked them or
+    /// leaves them out.
+    fn node<T: Nodes>(&mut self, _: &mut T) -> bool {
+        true
+    }
+}
+
+/// A value of a document.
+pub(crate) trait Nodes: 'static {
+    /// Walks what the value holds.
+    fn fields<V: Visit>(&mut self, visit: &mut V);
+
+    /// Shows the value to `visit`, then walks what it holds.
+    fn nodes<V: Visit>(&mut self, visit: &mut V) {
+        self.fields(visit);
+    }
+}
+
+struct Zero;
+
+impl Visit for Zero {
+    const KEYS: bool = false;
+
+    fn f32(&mut self, value: &mut f32) {
+        if *value == 0.0 {
+            *value = 0.0;
+        }
+    }
+
+    fn f64(&mut self, value: &mut f64) {
+        if *value == 0.0 {
+            *value = 0.0;
+        }
+    }
+}
+
+/// In-place normalization of floating-point zero.
 pub(crate) trait OneZero {
     fn one_zero(&mut self);
 }
 
-macro_rules! zero_free {
+impl<T: Nodes + ?Sized> OneZero for T {
+    fn one_zero(&mut self) {
+        self.nodes(&mut Zero);
+    }
+}
+
+macro_rules! leaves {
     ($($ty:ty),* $(,)?) => {
         $(
-            impl OneZero for $ty {
-                fn one_zero(&mut self) {}
+            impl Nodes for $ty {
+                fn fields<V: Visit>(&mut self, _: &mut V) {}
             }
         )*
     };
 }
 
-zero_free!(
+leaves!(
     bool,
     char,
     u8,
@@ -39,37 +102,35 @@ zero_free!(
     cadmpeg_core::text::NonBlankString,
 );
 
-macro_rules! floats {
-    ($($float:ty),* $(,)?) => {
-        $(
-            impl OneZero for $float {
-                fn one_zero(&mut self) {
-                    if *self == 0.0 {
-                        *self = 0.0;
-                    }
-                }
-            }
-        )*
-    };
+impl Nodes for f32 {
+    fn fields<V: Visit>(&mut self, visit: &mut V) {
+        visit.f32(self);
+    }
 }
 
-floats!(f32, f64);
+impl Nodes for f64 {
+    fn fields<V: Visit>(&mut self, visit: &mut V) {
+        visit.f64(self);
+    }
+}
 
-impl OneZero for crate::math::Point2 {
-    fn one_zero(&mut self) {
-        self.u.one_zero();
-        self.v.one_zero();
+impl Nodes for crate::math::Point2 {
+    fn fields<V: Visit>(&mut self, visit: &mut V) {
+        let Self { u, v } = self;
+        u.nodes(visit);
+        v.nodes(visit);
     }
 }
 
 macro_rules! spatial {
     ($($ty:ty),* $(,)?) => {
         $(
-            impl OneZero for $ty {
-                fn one_zero(&mut self) {
-                    self.x.one_zero();
-                    self.y.one_zero();
-                    self.z.one_zero();
+            impl Nodes for $ty {
+                fn fields<V: Visit>(&mut self, visit: &mut V) {
+                    let Self { x, y, z } = self;
+                    x.nodes(visit);
+                    y.nodes(visit);
+                    z.nodes(visit);
                 }
             }
         )*
@@ -78,23 +139,44 @@ macro_rules! spatial {
 
 spatial!(crate::math::Point3, crate::math::Vector3);
 
-impl<K: Ord, V: OneZero> OneZero for std::collections::BTreeMap<K, V> {
-    fn one_zero(&mut self) {
-        for value in self.values_mut() {
-            value.one_zero();
+impl<K: Nodes + Ord, V: Nodes> Nodes for BTreeMap<K, V> {
+    fn fields<W: Visit>(&mut self, visit: &mut W) {
+        if W::KEYS {
+            *self = std::mem::take(self)
+                .into_iter()
+                .map(|(mut key, mut value)| {
+                    key.nodes(visit);
+                    value.nodes(visit);
+                    (key, value)
+                })
+                .collect();
+        } else {
+            for value in self.values_mut() {
+                value.nodes(visit);
+            }
         }
     }
 }
 
-impl<T: Ord> OneZero for std::collections::BTreeSet<T> {
-    fn one_zero(&mut self) {}
+impl<T: Nodes + Ord> Nodes for BTreeSet<T> {
+    fn fields<V: Visit>(&mut self, visit: &mut V) {
+        if V::KEYS {
+            *self = std::mem::take(self)
+                .into_iter()
+                .map(|mut member| {
+                    member.nodes(visit);
+                    member
+                })
+                .collect();
+        }
+    }
 }
 
 macro_rules! tuples {
     ($($type:ident : $index:tt),+ $(,)?) => {
-        impl<$($type: OneZero),+> OneZero for ($($type,)+) {
-            fn one_zero(&mut self) {
-                $(self.$index.one_zero();)+
+        impl<$($type: Nodes),+> Nodes for ($($type,)+) {
+            fn fields<V: Visit>(&mut self, visit: &mut V) {
+                $(self.$index.nodes(visit);)+
             }
         }
     };
@@ -104,41 +186,41 @@ tuples!(A: 0, B: 1);
 tuples!(A: 0, B: 1, C: 2);
 tuples!(A: 0, B: 1, C: 2, D: 3);
 
-impl<T: OneZero> OneZero for Option<T> {
-    fn one_zero(&mut self) {
+impl<T: Nodes> Nodes for Option<T> {
+    fn fields<V: Visit>(&mut self, visit: &mut V) {
         if let Some(value) = self {
-            value.one_zero();
+            value.nodes(visit);
         }
     }
 }
 
-impl<T: OneZero> OneZero for Vec<T> {
-    fn one_zero(&mut self) {
+impl<T: Nodes> Nodes for Vec<T> {
+    fn fields<V: Visit>(&mut self, visit: &mut V) {
         for value in self {
-            value.one_zero();
+            value.nodes(visit);
         }
     }
 }
 
-impl<T: OneZero> OneZero for [T] {
-    fn one_zero(&mut self) {
+impl<T: Nodes> Nodes for [T] {
+    fn fields<V: Visit>(&mut self, visit: &mut V) {
         for value in self {
-            value.one_zero();
+            value.nodes(visit);
         }
     }
 }
 
-impl<T: OneZero, const N: usize> OneZero for [T; N] {
-    fn one_zero(&mut self) {
+impl<T: Nodes, const N: usize> Nodes for [T; N] {
+    fn fields<V: Visit>(&mut self, visit: &mut V) {
         for value in self {
-            value.one_zero();
+            value.nodes(visit);
         }
     }
 }
 
-impl<T: OneZero + ?Sized> OneZero for Box<T> {
-    fn one_zero(&mut self) {
-        (**self).one_zero();
+impl<T: Nodes + ?Sized> Nodes for Box<T> {
+    fn fields<V: Visit>(&mut self, visit: &mut V) {
+        (**self).nodes(visit);
     }
 }
 
@@ -148,7 +230,7 @@ mod tests {
 
     #[test]
     fn derived_walk_includes_fields_skipped_by_serde() {
-        #[derive(serde::Serialize, cadmpeg_derive::OneZero)]
+        #[derive(serde::Serialize, cadmpeg_derive::Nodes)]
         struct Fixture {
             #[serde(skip)]
             hidden: f64,

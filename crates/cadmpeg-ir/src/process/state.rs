@@ -20,7 +20,7 @@ use crate::design::ids::{OperationId, ProcessStateId, SetupId};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ProcessState {
     /// The state's identity.
     pub id: ProcessStateId,
@@ -61,7 +61,7 @@ arena_record!(ProcessState, ProcessState, id);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ProcessContent {
     /// The state the delta applies to.
     pub base: ProcessBase,
@@ -78,7 +78,7 @@ pub struct ProcessContent {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ProcessStateOf {
     /// The setup's stock solid before its first step.
     Stock(SetupId),
@@ -98,7 +98,7 @@ pub enum ProcessStateOf {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ProcessBase {
     /// A design state: `Empty`, a current state of the setup's scope, or an
     /// evaluation with content.

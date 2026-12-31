@@ -48,7 +48,7 @@ fn admit_placement(
 #[serde(try_from = "PlaneSurfaceWire", into = "PlaneSurfaceWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct PlaneSurface {
     origin: FinitePoint3,
     frame: OrthonormalFrame3,
@@ -159,7 +159,7 @@ impl PlaneSurface {
 #[serde(try_from = "CylinderSurfaceWire", into = "CylinderSurfaceWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct CylinderSurface {
     origin: FinitePoint3,
     radius: PositiveLength,
@@ -279,7 +279,7 @@ impl CylinderSurface {
 #[serde(try_from = "ConeSurfaceWire", into = "ConeSurfaceWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ConeSurface {
     origin: FinitePoint3,
     radius: NonNegativeLength,
@@ -450,7 +450,7 @@ impl ConeSurface {
 #[serde(try_from = "SphereSurfaceWire", into = "SphereSurfaceWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct SphereSurface {
     center: FinitePoint3,
     radius: NonZeroLength,
@@ -566,7 +566,7 @@ impl SphereSurface {
 #[serde(try_from = "TorusSurfaceWire", into = "TorusSurfaceWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct TorusSurface {
     center: FinitePoint3,
     major_radius: PositiveLength,
@@ -767,7 +767,7 @@ impl TorusSurface {
 #[serde(try_from = "LineCurveWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct LineCurve {
     origin: FinitePoint3,
     direction: UnitVector3,
@@ -861,7 +861,7 @@ impl TryFrom<LineCurveWire> for LineCurve {
 #[serde(try_from = "CircleCurveWire", into = "CircleCurveWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct CircleCurve {
     center: FinitePoint3,
     radius: PositiveLength,
@@ -971,7 +971,7 @@ impl CircleCurve {
 #[serde(try_from = "EllipseCurveWire", into = "EllipseCurveWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct EllipseCurve {
     center: FinitePoint3,
     radii: OrderedMajorRadius,
@@ -1279,7 +1279,7 @@ impl PrincipalAxes {
 #[serde(try_from = "ParabolaCurveWire", into = "ParabolaCurveWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ParabolaCurve {
     vertex: FinitePoint3,
     focal_distance: PositiveLength,
@@ -1387,7 +1387,7 @@ impl ParabolaCurve {
 #[serde(try_from = "HyperbolaCurveWire", into = "HyperbolaCurveWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct HyperbolaCurve {
     center: FinitePoint3,
     major_radius: PositiveLength,
@@ -1520,7 +1520,7 @@ impl HyperbolaCurve {
 #[serde(try_from = "DegenerateCurveWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct DegenerateCurve {
     point: FinitePoint3,
 }
@@ -1657,7 +1657,7 @@ framed_wires! {
 }
 
 /// Positive ellipse radii with a major radius at least the minor radius.
-#[derive(Debug, Clone, Copy, PartialEq, cadmpeg_derive::OneZero)]
+#[derive(Debug, Clone, Copy, PartialEq, cadmpeg_derive::Nodes)]
 pub struct OrderedMajorRadius {
     major: PositiveLength,
     minor: PositiveLength,

@@ -391,7 +391,7 @@ fn normalize_user_knots(edges: &mut [SubdEdge]) {
 #[serde(try_from = "SubdPlaneFrameWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct SubdPlaneFrame {
     /// A point on the plane in document length units.
     origin: FinitePoint3,
@@ -1182,7 +1182,7 @@ impl SubdEdge {
 )]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum SubdUserKnot {
     /// Use the edge's base knot interval.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1304,7 +1304,7 @@ pub struct SubdFaceSide {
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct SubdEdgeUse {
     /// Index into the parent surface's edge array.
     pub edge: u32,

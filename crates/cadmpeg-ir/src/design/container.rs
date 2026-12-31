@@ -27,7 +27,7 @@ use super::refs::{Member, Position};
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Container {
     /// An ordered container, which builds one cumulative state.
     Ordered {
@@ -146,7 +146,7 @@ impl Container {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum OrderedKind {
     /// A history of any number of bodies.
     Timeline,
@@ -162,7 +162,7 @@ pub enum OrderedKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum UnorderedKind {
     /// A CATIA geometrical set.
     GeometricalSet,
@@ -176,7 +176,7 @@ pub enum UnorderedKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Folder {
     /// The folder's name.
     #[serde(
@@ -330,7 +330,7 @@ pub enum Remapped {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Rollback {
     /// After the last member.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]

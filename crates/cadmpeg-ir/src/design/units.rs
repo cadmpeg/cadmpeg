@@ -17,14 +17,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Unit(pub Vec<UnitFactor>);
 
 /// One factor of a unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct UnitFactor {
     /// The unit symbol.
     pub symbol: UnitSymbol,
@@ -78,7 +78,7 @@ impl Unit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum UnitSymbol {
     /// Nanometre.
     Nm,
@@ -224,7 +224,7 @@ impl UnitSymbol {
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct UnitSystem {
     /// The length unit.
     pub length: UnitSymbol,
@@ -260,7 +260,7 @@ pub struct UnitSystem {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ValueKind {
     /// A quantity.
     Quantity(Quantity),
@@ -285,7 +285,7 @@ pub enum ValueKind {
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Quantity {
     /// The exponent of length.
     pub length: i8,
@@ -350,7 +350,7 @@ macro_rules! checked_quantity {
         #[cfg_attr(feature = "schema", derive(JsonSchema))]
         #[serde(into = "f64", try_from = "f64")]
         pub struct $name(f64);
-        one_zero_wrapper!($name);
+        nodes_wrapper!($name);
 
         impl $name {
             /// Admits a value within the quantity's domain. A number has one

@@ -43,7 +43,7 @@ mod tests;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Pattern {
     /// What is patterned.
     pub seeds: PatternSeeds,
@@ -65,7 +65,7 @@ pub struct Pattern {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum PatternSeeds {
     /// The seed features, each pick `FeatureResult(f)`, in source order.
     /// Each instance applies the seed features' definitions at the instance's
@@ -106,7 +106,7 @@ pub enum PatternSeeds {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum PatternMethod {
     /// Copies the seed's result, its intersections with the model included,
     /// to each instance.
@@ -132,7 +132,7 @@ pub enum PatternMethod {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum AdjustAgainst {
     /// The model as the instances before it left it, each instance built and
     /// intersected in turn.
@@ -152,7 +152,7 @@ pub enum AdjustAgainst {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum PatternInstances {
     /// Instances that exist only as the pattern's result, each override
     /// applying to one instance.
@@ -166,7 +166,7 @@ pub enum PatternInstances {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct InstanceOverride {
     /// The instance.
     pub index: InstanceIndex,
@@ -178,7 +178,7 @@ pub struct InstanceOverride {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum InstanceChange {
     /// Leaves the instance out. The other instances keep their coordinates.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -195,7 +195,7 @@ pub enum InstanceChange {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct PatternMember {
     /// The instance.
     pub index: InstanceIndex,
@@ -209,7 +209,7 @@ pub struct PatternMember {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct TemplateInstance {
     /// The template.
     pub template: Template,
@@ -234,7 +234,7 @@ pub struct TemplateInstance {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Template {
     /// The template's name.
     #[serde(
@@ -263,7 +263,7 @@ pub struct Template {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct TemplateInput {
     /// The source's role name, where it has one.
     #[serde(
@@ -280,7 +280,7 @@ pub struct TemplateInput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct TemplateParameter {
     /// The source's role name, where it has one.
     #[serde(
@@ -297,7 +297,7 @@ pub struct TemplateParameter {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Combine {
     /// The body the result keeps the identity of, anchored `Input` in an
     /// ordered container or `Current` in a group. `None` states that the
@@ -345,7 +345,7 @@ pub struct Combine {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct NewComponent {
     /// The occurrence of the new component's definition, which the feature
     /// creates. That definition owns the result bodies in the state after
@@ -358,7 +358,7 @@ pub struct NewComponent {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Split {
     /// What cuts what.
     pub mode: SplitMode,
@@ -375,7 +375,7 @@ pub struct Split {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum SplitMode {
     /// Cuts `targets` with `tools` and leaves the tools unchanged.
     ByTools {
@@ -424,7 +424,7 @@ pub enum SplitMode {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum SplitTool {
     /// A datum, an origin plane, or a constructed plane.
     Plane(Box<Construction<kinds::Plane>>),
@@ -488,7 +488,7 @@ impl SplitTool {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ToolExtension {
     /// The cut stops where the tool reaches.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -515,7 +515,7 @@ pub enum ToolExtension {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum SplitMethod {
     /// Tool surfaces cross the targets.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -585,7 +585,7 @@ define_kept! {
             deserialize = "S: ::serde::de::DeserializeOwned"
         )
     )]
-    #[derive(cadmpeg_derive::OneZero)]
+    #[derive(cadmpeg_derive::Nodes)]
 }
 
 #[cfg(feature = "schema")]
@@ -634,7 +634,7 @@ impl<S: JsonSchema> JsonSchema for Kept<S> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum PieceForm {
     /// Each piece a body of its own.
     Bodies,
@@ -648,7 +648,7 @@ pub enum PieceForm {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct DeleteBodies {
     /// The picked bodies.
     pub bodies: SetSelection,
@@ -672,7 +672,7 @@ pub struct DeleteBodies {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Retention {
     /// The picked bodies.
     DeleteSelected,
@@ -686,7 +686,7 @@ pub enum Retention {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ReverseBodies {
     /// The picked surface bodies.
     pub bodies: SetSelection,
@@ -704,7 +704,7 @@ pub struct ReverseBodies {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Extract {
     /// The copied entities.
     pub source: SetSelection,
@@ -729,7 +729,7 @@ pub struct Extract {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct TransformBodies {
     /// The picked bodies.
     pub bodies: SetSelection,
@@ -755,7 +755,7 @@ pub struct TransformBodies {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum TransformMode {
     /// Transforms the picked bodies in place, and they keep their identity.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -785,7 +785,7 @@ pub enum TransformMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Transformation {
     /// The steps, in order.
     pub steps: Vec<TransformStep>,
@@ -808,7 +808,7 @@ pub struct Transformation {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum TransformStep {
     /// A move along a direction by a distance.
     Translate {
@@ -892,7 +892,7 @@ pub enum TransformStep {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct BodyMate {
     /// The two connectors the mate relates.
     pub connectors: [JointConnector; 2],
@@ -917,7 +917,7 @@ pub struct BodyMate {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ScaleFactors {
     /// One factor for every axis.
     Uniform(Dimension<NonZeroReal>),
@@ -939,7 +939,7 @@ pub enum ScaleFactors {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct MoveFaces {
     /// The faces.
     pub faces: SetSelection,
@@ -958,7 +958,7 @@ pub struct MoveFaces {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct DeleteFaces {
     /// The faces.
     pub faces: SetSelection,
@@ -987,7 +987,7 @@ pub struct DeleteFaces {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Heal {
     /// Leaves the gap open, so the result is a sheet.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1014,7 +1014,7 @@ pub enum Heal {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ReplaceFaces {
     /// The faces replaced.
     pub faces: SetSelection,
@@ -1035,7 +1035,7 @@ pub struct ReplaceFaces {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Graft {
     /// The body.
     pub body: SetSelection,
@@ -1070,7 +1070,7 @@ pub struct Graft {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Flex {
     /// The bodies.
     pub bodies: SetSelection,
@@ -1099,7 +1099,7 @@ pub struct Flex {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum FlexKind {
     /// Bends about the frame's x axis with its neutral plane the frame's xz
     /// plane, keeping the arc length between the trim planes along that

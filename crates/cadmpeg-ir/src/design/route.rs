@@ -18,7 +18,7 @@ use crate::scalar::{FinitePoint3, UnitVector3};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct CableRoute {
     /// The route's identity.
     pub id: CableRouteId,
@@ -72,7 +72,7 @@ arena_record!(CableRoute, DesignCableRoute, id);
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum CableSection {
     /// A round cable.
     Round {
@@ -93,7 +93,7 @@ pub enum CableSection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct RouteAnchor {
     /// The placed part that carries the point, outermost occurrence first.
     /// Empty for the scope's own definition.
@@ -138,7 +138,7 @@ pub struct RouteAnchor {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct InstalledCable {
     /// The centreline between each two consecutive anchors.
     pub spans: Vec<CableSpan>,
@@ -152,7 +152,7 @@ pub struct InstalledCable {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct CableSpan {
     /// The span's length.
     pub length: PositiveLength,

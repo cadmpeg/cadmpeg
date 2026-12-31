@@ -43,7 +43,7 @@ order = [
 [cadmpeg-ir]
 order = [
     ["arena_records", "bounds", "bytes", "compare", "disjoint_set", "hash", "identity_hash", "json_text", "members", "reference_walk", "structural_order", "up_axis"],
-    ["ids", "math", "numeric", "one_zero", "scalar", "transform", "units"],
+    ["ids", "math", "nodes", "numeric", "scalar", "transform", "units"],
     ["arenas", "assets", "identity_rewrite", "provenance", "schema"],
     ["brep", "geometry", "point_cloud", "subd", "topology"],
     ["design"],

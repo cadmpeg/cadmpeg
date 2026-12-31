@@ -684,7 +684,7 @@ const EPS_RIGHT_HANDED_FRAME_1E12_DISTANCE_SQUARED: f64 = 1.0e-24;
 /// Two perpendicular unit directions within the analytic frame tolerance.
 #[derive(Debug, Clone, Copy, PartialEq, cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct OrthonormalFrame3 {
     axis: UnitVector3,
     reference: UnitVector3,
@@ -1080,9 +1080,9 @@ macro_rules! checked_feature_geometry {
         #[serde(transparent)]
         pub struct $name($raw);
         rewrite_scalar!($name);
-        impl crate::one_zero::OneZero for $name {
-            fn one_zero(&mut self) {
-                crate::one_zero::OneZero::one_zero(&mut self.0);
+        impl crate::nodes::Nodes for $name {
+            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+                crate::nodes::Nodes::nodes(&mut self.0, visit);
             }
         }
 
@@ -1402,7 +1402,7 @@ impl NonzeroVector3 {
 #[serde(try_from = "PerpendicularUnitPlaneFrameWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct PerpendicularUnitPlaneFrame {
     origin: FinitePoint3,
     u_axis: UnitVector3,
@@ -1481,7 +1481,7 @@ impl TryFrom<PerpendicularUnitPlaneFrameWire> for PerpendicularUnitPlaneFrame {
 )]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct RightHandedUnitCoordinateFrame {
     plane: PerpendicularUnitPlaneFrame,
     z_axis: UnitVector3,
@@ -1624,7 +1624,7 @@ pub struct OrthogonalPlaneFrame {
     u_axis: NonzeroVector3,
 }
 rewrite_scalar!(OrthogonalPlaneFrame);
-one_zero_record!(OrthogonalPlaneFrame; {origin, normal, u_axis});
+nodes_record!(OrthogonalPlaneFrame; {origin, normal, u_axis});
 
 impl OrthogonalPlaneFrame {
     /// Admit a finite origin and nonzero perpendicular directions without normalizing them.
@@ -1696,19 +1696,19 @@ impl UnitCosine {
     }
 }
 
-macro_rules! one_zero_tuple {
+macro_rules! nodes_tuple {
     ($($name:ty),* $(,)?) => {
         $(
-            impl crate::one_zero::OneZero for $name {
-                fn one_zero(&mut self) {
-                    crate::one_zero::OneZero::one_zero(&mut self.0);
+            impl crate::nodes::Nodes for $name {
+                fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+                    crate::nodes::Nodes::nodes(&mut self.0, visit);
                 }
             }
         )*
     };
 }
 
-one_zero_tuple!(
+nodes_tuple!(
     FinitePoint2,
     NonzeroPoint2,
     UnitVector2,
@@ -1717,15 +1717,15 @@ one_zero_tuple!(
     NondegenerateImageBounds
 );
 
-impl<const N: usize> crate::one_zero::OneZero for FiniteVector<N> {
-    fn one_zero(&mut self) {
-        crate::one_zero::OneZero::one_zero(&mut self.0);
+impl<const N: usize> crate::nodes::Nodes for FiniteVector<N> {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+        crate::nodes::Nodes::nodes(&mut self.0, visit);
     }
 }
 
-impl<const N: usize> crate::one_zero::OneZero for NonzeroVector<N> {
-    fn one_zero(&mut self) {
-        crate::one_zero::OneZero::one_zero(&mut self.0);
+impl<const N: usize> crate::nodes::Nodes for NonzeroVector<N> {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+        crate::nodes::Nodes::nodes(&mut self.0, visit);
     }
 }
 

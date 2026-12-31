@@ -148,7 +148,7 @@ pub enum CurveOffsetLawBasis {
 #[identities(none)]
 pub struct CurveOffsetCoordinate(u8);
 
-one_zero_wrapper!(CurveOffsetCoordinate);
+nodes_wrapper!(CurveOffsetCoordinate);
 
 impl CurveOffsetCoordinate {
     /// Admit coordinate one, two, or three.

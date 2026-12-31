@@ -186,7 +186,7 @@ impl PmiTarget {
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct PmiValue {
     /// Numeric value in millimeters, square millimeters, radians, or a unitless
     /// ratio, as selected by `quantity`.
@@ -224,7 +224,7 @@ impl PmiValue {
 #[serde(transparent)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct PmiMagnitude(PmiValue);
 
 impl PmiMagnitude {
@@ -388,7 +388,7 @@ pub enum MeasuredAlong {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum AngleSelection {
     /// The smaller angle.
     Small,
@@ -1008,7 +1008,7 @@ impl Placement {
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct TextAnchor {
     /// The point along the lines.
     pub horizontal: HorizontalAnchor,
@@ -1028,7 +1028,7 @@ impl TextAnchor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum HorizontalAnchor {
     /// The left end.
     Left,
@@ -1042,7 +1042,7 @@ pub enum HorizontalAnchor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum VerticalAnchor {
     /// The top.
     Top,

@@ -2342,7 +2342,7 @@ impl TryFrom<VertexBlendSurfacePayloadWire> for VertexBlendSurfacePayload {
 
 #[derive(Debug, Clone, Copy, PartialEq, cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub(crate) struct OrderedOptionalRange([Option<FiniteReal>; 2]);
 
 impl OrderedOptionalRange {

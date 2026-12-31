@@ -2,23 +2,33 @@
 //! What a CADIR record states about itself: its arena, and the walks over its
 //! identities and numbers, which `#[derive(Identities)]` fills in.
 
-macro_rules! one_zero_wrapper {
+macro_rules! nodes_wrapper {
     ($type:ty) => {
-        impl crate::one_zero::OneZero for $type {
-            fn one_zero(&mut self) {
+        impl crate::nodes::Nodes for $type {
+            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
                 let Self(value) = self;
-                crate::one_zero::OneZero::one_zero(value);
+                crate::nodes::Nodes::nodes(value, visit);
             }
         }
     };
 }
 
-macro_rules! one_zero_record {
+macro_rules! nodes_record {
     ($type:ty; {$($field:ident),* $(,)?}) => {
-        impl crate::one_zero::OneZero for $type {
-            fn one_zero(&mut self) {
+        impl crate::nodes::Nodes for $type {
+            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
                 let Self { $($field),* } = self;
-                $(crate::one_zero::OneZero::one_zero($field);)*
+                $(crate::nodes::Nodes::nodes($field, visit);)*
+            }
+        }
+    };
+}
+
+macro_rules! shown_node {
+    () => {
+        fn nodes<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+            if visit.node(self) {
+                crate::nodes::Nodes::fields(self, visit);
             }
         }
     };
@@ -247,29 +257,32 @@ macro_rules! rewrite_record_identity {
 
 macro_rules! rewrite_record {
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; {$($field:ident),* $(,)?}; literal {$($literal:ident),* $(,)?}) => {
-        impl<$($generic: crate::one_zero::OneZero $(+ $bound)?),*> crate::one_zero::OneZero for $type {
-            fn one_zero(&mut self) {
+        impl<$($generic: crate::nodes::Nodes $(+ $bound)?),*> crate::nodes::Nodes for $type {
+            shown_node!();
+            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
                 let Self {$($field,)* $($literal,)*} = self;
-                $(crate::one_zero::OneZero::one_zero($field);)*
-                $(crate::one_zero::OneZero::one_zero($literal);)*
+                $(crate::nodes::Nodes::nodes($field, visit);)*
+                $(crate::nodes::Nodes::nodes($literal, visit);)*
             }
         }
         rewrite_record_identity!($type, [$($generic $(: $bound)?),*]; {$($field),*}; literal {$($literal),*});
     };
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; {$($field:ident),* $(,)?}) => {
-        impl<$($generic: crate::one_zero::OneZero $(+ $bound)?),*> crate::one_zero::OneZero for $type {
-            fn one_zero(&mut self) {
+        impl<$($generic: crate::nodes::Nodes $(+ $bound)?),*> crate::nodes::Nodes for $type {
+            shown_node!();
+            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
                 let Self {$($field),*} = self;
-                $(crate::one_zero::OneZero::one_zero($field);)*
+                $(crate::nodes::Nodes::nodes($field, visit);)*
             }
         }
         rewrite_record_identity!($type, [$($generic $(: $bound)?),*]; {$($field),*});
     };
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; ($($field:ident),* $(,)?)) => {
-        impl<$($generic: crate::one_zero::OneZero $(+ $bound)?),*> crate::one_zero::OneZero for $type {
-            fn one_zero(&mut self) {
+        impl<$($generic: crate::nodes::Nodes $(+ $bound)?),*> crate::nodes::Nodes for $type {
+            shown_node!();
+            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
                 let Self($($field),*) = self;
-                $(crate::one_zero::OneZero::one_zero($field);)*
+                $(crate::nodes::Nodes::nodes($field, visit);)*
             }
         }
         rewrite_record_identity!($type, [$($generic $(: $bound)?),*]; ($($field),*));
@@ -322,20 +335,22 @@ macro_rules! rewrite_enum_identity {
 
 macro_rules! rewrite_enum {
     ($type:ty, []; {$($variant:ident),* $(,)?}) => {
-        impl crate::one_zero::OneZero for $type {
-            fn one_zero(&mut self) { match self { $(Self::$variant => {},)* } }
+        impl crate::nodes::Nodes for $type {
+            shown_node!();
+            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) { match self { $(Self::$variant => {},)* } }
         }
         rewrite_enum_identity!($type, []; {$($variant),*});
     };
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; {
         $($variant:ident $(($($tuple:ident),*))? $({$($field:ident),*})?),* $(,)?
     }) => {
-        impl<$($generic: crate::one_zero::OneZero $(+ $bound)?),*> crate::one_zero::OneZero for $type {
-            fn one_zero(&mut self) {
+        impl<$($generic: crate::nodes::Nodes $(+ $bound)?),*> crate::nodes::Nodes for $type {
+            shown_node!();
+            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
                 match self {
                     $(Self::$variant $(($($tuple),*))? $({$($field),*})? => {
-                        $($(crate::one_zero::OneZero::one_zero($tuple);)*)?
-                        $($(crate::one_zero::OneZero::one_zero($field);)*)?
+                        $($(crate::nodes::Nodes::nodes($tuple, visit);)*)?
+                        $($(crate::nodes::Nodes::nodes($field, visit);)*)?
                     },)*
                 }
             }

@@ -21,7 +21,7 @@ use crate::ids::ProductDefinitionId;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ParameterProgram {
     /// The program's identity.
     pub id: ParameterProgramId,
@@ -65,7 +65,7 @@ arena_record!(ParameterProgram, DesignProgram, id);
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ProgramStage {
     /// Before the first member of the scope's history.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -87,7 +87,7 @@ pub enum ProgramStage {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ProgramBody {
     /// Neutral statements.
     Neutral(Vec<Statement>),
@@ -123,21 +123,21 @@ pub enum Statement {
     },
 }
 
-impl crate::one_zero::OneZero for Statement {
-    fn one_zero(&mut self) {
+impl crate::nodes::Nodes for Statement {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
         let mut pending = vec![self];
         while let Some(statement) = pending.pop() {
             match statement {
                 Self::Assign { target, value } => {
-                    target.one_zero();
-                    value.one_zero();
+                    target.nodes(visit);
+                    value.nodes(visit);
                 }
                 Self::If {
                     condition,
                     then,
                     otherwise,
                 } => {
-                    condition.one_zero();
+                    condition.nodes(visit);
                     pending.extend(then.iter_mut());
                     pending.extend(otherwise.iter_mut());
                 }

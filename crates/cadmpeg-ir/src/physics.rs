@@ -254,7 +254,7 @@ entity_schema!(RigidBody, RigidBody);
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ColliderShape {
     /// The geometry itself.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]

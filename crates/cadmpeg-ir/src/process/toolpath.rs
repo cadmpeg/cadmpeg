@@ -31,7 +31,7 @@ use crate::transform::Transform;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Toolpath {
     /// The toolpath's identity.
     pub id: ToolpathId,
@@ -70,7 +70,7 @@ arena_record!(Toolpath, ProcessToolpath, id);
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ToolpathContent {
     /// Decoded motions.
     Motions {
@@ -100,7 +100,7 @@ pub enum ToolpathContent {
     deny_unknown_fields,
     bound = ""
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Motion<C: Debug + Clone + PartialEq + Serialize + DeserializeOwned = Box<Cycle>> {
     /// A rapid move.
     Rapid {
@@ -230,7 +230,7 @@ pub enum Motion<C: Debug + Clone + PartialEq + Serialize + DeserializeOwned = Bo
 
 /// What a `Cycle` motion of a cycle's expansion holds: it has no value, so an
 /// expansion holds no cycle.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::OneZero)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::Nodes)]
 pub enum NoCycle {}
 
 #[cfg(feature = "schema")]
@@ -251,7 +251,7 @@ impl JsonSchema for NoCycle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Heater {
     /// An extruder.
     Extruder {
@@ -272,7 +272,7 @@ pub enum Heater {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct MotionClass {
     /// The movement class.
     pub class: MovementClass,
@@ -290,7 +290,7 @@ pub struct MotionClass {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum MovementClass {
     /// An approach, at the `Entry` feed.
     Approach,
@@ -325,7 +325,7 @@ pub enum MovementClass {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum MotionValue {
     /// An integer.
     Integer(i64),

@@ -380,7 +380,7 @@ impl<F: JsonSchema> JsonSchema for SurfaceCurveCacheFirst<F> {
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ParametricSurfaceCurveFlags {
     /// Support-slot selector.
     pub flag: bool,

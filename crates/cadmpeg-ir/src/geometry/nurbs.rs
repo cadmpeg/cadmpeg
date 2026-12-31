@@ -1269,14 +1269,14 @@ impl NurbsSurfaceInner {
     }
 }
 
-impl crate::one_zero::OneZero for NurbsSurface {
-    fn one_zero(&mut self) {
+impl crate::nodes::Nodes for NurbsSurface {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
         if self.inner.has_negative_zero() {
             let inner = Arc::make_mut(&mut self.inner);
-            crate::one_zero::OneZero::one_zero(&mut inner.u_knots);
-            crate::one_zero::OneZero::one_zero(&mut inner.v_knots);
-            crate::one_zero::OneZero::one_zero(&mut inner.poles);
-            crate::one_zero::OneZero::one_zero(&mut inner.cache_fit_tolerance);
+            crate::nodes::Nodes::nodes(&mut inner.u_knots, visit);
+            crate::nodes::Nodes::nodes(&mut inner.v_knots, visit);
+            crate::nodes::Nodes::nodes(&mut inner.poles, visit);
+            crate::nodes::Nodes::nodes(&mut inner.cache_fit_tolerance, visit);
         }
     }
 }
@@ -2150,9 +2150,9 @@ impl std::fmt::Debug for NurbsCurve {
     }
 }
 
-impl crate::one_zero::OneZero for NurbsCurve {
-    fn one_zero(&mut self) {
-        crate::one_zero::OneZero::one_zero(&mut self.0);
+impl crate::nodes::Nodes for NurbsCurve {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+        crate::nodes::Nodes::nodes(&mut self.0, visit);
     }
 }
 
@@ -2320,12 +2320,12 @@ where
     }
 }
 
-impl<P: CurvePole + crate::one_zero::OneZero> crate::one_zero::OneZero for SplineCurve<P> {
-    fn one_zero(&mut self) {
+impl<P: CurvePole + crate::nodes::Nodes> crate::nodes::Nodes for SplineCurve<P> {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
         if self.inner.has_negative_zero() {
             let inner = Arc::make_mut(&mut self.inner);
-            crate::one_zero::OneZero::one_zero(&mut inner.knots);
-            crate::one_zero::OneZero::one_zero(&mut inner.poles);
+            crate::nodes::Nodes::nodes(&mut inner.knots, visit);
+            crate::nodes::Nodes::nodes(&mut inner.poles, visit);
         }
     }
 }

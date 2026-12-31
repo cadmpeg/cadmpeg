@@ -643,7 +643,7 @@ fn an_ellipse_ordered_by_its_radii_keeps_its_points_and_direction() {
 
 #[test]
 fn block_instance_placement_distinguishes_identity_from_unresolved_and_reads_strictly() {
-    use crate::one_zero::OneZero;
+    use crate::nodes::Nodes;
 
     let unresolved = BlockInstance::new(id("sketch", 9));
     let unresolved_json = to_value(&unresolved);

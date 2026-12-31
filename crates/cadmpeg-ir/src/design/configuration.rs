@@ -33,7 +33,7 @@ use crate::transform::Transform;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct DesignConfiguration {
     /// The configuration's identity.
     pub id: ConfigurationId,
@@ -352,7 +352,7 @@ impl<'a, 'f> ParameterCaches<'a, 'f> {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Overrides {
     /// Parameter values, keyed by parameter.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
@@ -433,7 +433,7 @@ pub trait ParameterLookup<'a> {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct DefinitionOverride {
     /// The member's file name, where the source states it apart from the
     /// member's name.
@@ -487,7 +487,7 @@ pub struct DefinitionOverride {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum PartNumber {
     /// A part number of the configuration's own.
     Text(String),
@@ -507,7 +507,7 @@ pub enum PartNumber {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ParameterOverride {
     /// The expression that replaces the parameter's expression in this
     /// configuration.
@@ -531,7 +531,7 @@ pub struct ParameterOverride {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct FeatureStateOverride {
     /// Whether the feature is suppressed in this configuration.
     #[serde(
@@ -554,7 +554,7 @@ pub struct FeatureStateOverride {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct OccurrenceOverride {
     /// Whether the occurrence is suppressed.
     #[serde(
@@ -640,7 +640,7 @@ impl OccurrenceOverride {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct MaterialOverride {
     /// The bodies the material applies to, selected by name in the
     /// configuration's current states. `None` is the whole definition.
@@ -663,7 +663,7 @@ pub struct MaterialOverride {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum MaterialRef {
     /// A physical material of this document.
     Material(PhysicalMaterialId),
@@ -675,7 +675,7 @@ pub enum MaterialRef {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Publication {
     /// The publication's identity.
     pub id: PublicationId,
@@ -700,7 +700,7 @@ arena_record!(Publication, DesignPublication, id);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Arrangement {
     /// The arrangement's identity.
     pub id: ArrangementId,
@@ -773,7 +773,7 @@ impl Arrangement {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ArrangementKind {
     /// Relationship values and suppression, pattern offsets, positions,
     /// grounding, flexibility, and the positional arrangement of each
@@ -794,7 +794,7 @@ pub enum ArrangementKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ArrangementAppearance {
     /// The instance's path.
     pub path: OccurrencePath,
@@ -844,7 +844,7 @@ pub enum AppearancePrecedence {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct InstanceAppearance {
     /// The appearance.
     pub appearance: AppearanceId,
@@ -857,7 +857,7 @@ pub struct InstanceAppearance {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ArrangementMove {
     /// The paths of the instances the step moves.
     pub occurrences: Vec<OccurrencePath>,
@@ -869,7 +869,7 @@ pub struct ArrangementMove {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct NestedArrangement {
     /// The instance's path.
     pub path: OccurrencePath,
@@ -886,7 +886,7 @@ pub struct NestedArrangement {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ArrangementRef {
     /// An arrangement of this document.
     Local(ArrangementId),

@@ -173,7 +173,7 @@ const DEFAULT_ANGULAR_TOLERANCE: PositiveAngle =
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Tolerances {
     /// Linear tolerance in millimeters.
     #[serde(deserialize_with = "deserialize_linear")]

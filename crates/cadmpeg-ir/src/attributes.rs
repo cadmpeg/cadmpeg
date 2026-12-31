@@ -26,7 +26,7 @@ use cadmpeg_core::text::NonBlankString;
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum AttributeTarget {
     /// Attribute is owned by the document as a whole, not a specific entity.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]

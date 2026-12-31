@@ -108,9 +108,9 @@ use serde::{Deserialize, Serialize};
 #[serde(transparent)]
 pub struct FiniteBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero")] f32);
 
-impl crate::one_zero::OneZero for FiniteBinary32 {
-    fn one_zero(&mut self) {
-        crate::one_zero::OneZero::one_zero(&mut self.0);
+impl crate::nodes::Nodes for FiniteBinary32 {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+        crate::nodes::Nodes::nodes(&mut self.0, visit);
     }
 }
 
@@ -172,9 +172,9 @@ impl From<FiniteBinary32> for FiniteReal {
 #[serde(transparent)]
 pub struct UnitBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero")] f32);
 
-impl crate::one_zero::OneZero for UnitBinary32 {
-    fn one_zero(&mut self) {
-        crate::one_zero::OneZero::one_zero(&mut self.0);
+impl crate::nodes::Nodes for UnitBinary32 {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+        crate::nodes::Nodes::nodes(&mut self.0, visit);
     }
 }
 
@@ -264,7 +264,7 @@ impl From<UnitBinary32> for f32 {
 #[identities(none)]
 pub struct PositiveI64(i64);
 
-one_zero_wrapper!(PositiveI64);
+nodes_wrapper!(PositiveI64);
 
 impl PositiveI64 {
     /// Admit a positive signed 64-bit integer.
@@ -304,9 +304,9 @@ macro_rules! checked_scalar {
         #[serde(transparent)]
         pub struct $name(#[serde(serialize_with = "crate::math::serialize_one_zero")] f64);
         rewrite_scalar!($name);
-        impl crate::one_zero::OneZero for $name {
-            fn one_zero(&mut self) {
-                crate::one_zero::OneZero::one_zero(&mut self.0);
+        impl crate::nodes::Nodes for $name {
+            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+                crate::nodes::Nodes::nodes(&mut self.0, visit);
             }
         }
 

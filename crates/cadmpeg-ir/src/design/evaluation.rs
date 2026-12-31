@@ -29,7 +29,7 @@ use crate::transform::Transform;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Evaluation {
     /// The evaluation's identity.
     pub id: EvaluationId,
@@ -70,7 +70,7 @@ arena_record!(Evaluation, DesignEvaluation, id);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct StateContent {
     /// The state the delta applies to.
     pub base: StateBase,
@@ -82,7 +82,7 @@ pub struct StateContent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum EvaluationStatus {
     /// The source does not flag the values.
     Current,
@@ -114,7 +114,7 @@ impl EvaluationStatus {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum StateBase {
     /// Nothing.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -136,7 +136,7 @@ impl crate::arena_records::RecordWeight for RecordRef {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct StateDelta {
     /// The records the state inserts or replaces.
     pub records: Topology,
@@ -361,7 +361,7 @@ impl HeldChain {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct CurrentState {
     /// The state's position, spelled through its member.
     pub at: Position,

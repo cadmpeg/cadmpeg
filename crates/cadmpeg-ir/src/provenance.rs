@@ -77,8 +77,8 @@ impl SourceMeta {
     }
 }
 
-impl crate::one_zero::OneZero for SourceMeta {
-    fn one_zero(&mut self) {
+impl crate::nodes::Nodes for SourceMeta {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
         let Self {
             identity: _,
             attributes: _,
@@ -545,7 +545,7 @@ pub enum Exactness {
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ExternalDocument {
     /// The document's path.
     #[serde(

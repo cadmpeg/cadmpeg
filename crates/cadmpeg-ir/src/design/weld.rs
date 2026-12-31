@@ -20,7 +20,7 @@ use crate::scalar::{Angle, Fraction, NonNegativeLength, PositiveLength, Positive
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Weld {
     /// The weld's identity.
     pub id: WeldId,
@@ -101,7 +101,7 @@ arena_record!(Weld, DesignWeld, id);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New, Default)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct WeldSymbol {
     /// Whether it states a weld all around the joint.
     pub all_around: bool,
@@ -127,7 +127,7 @@ pub struct WeldSymbol {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct WeldOperand {
     /// The source's name for the role.
     pub role: CodecName,
@@ -146,7 +146,7 @@ pub struct WeldOperand {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct WeldSide {
     /// The elementary type.
     pub kind: WeldKind,
@@ -177,7 +177,7 @@ pub struct WeldSide {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum WeldKind {
     /// A fillet weld.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -218,7 +218,7 @@ pub enum WeldKind {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum GrooveShape {
     /// Square edges.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -272,7 +272,7 @@ pub enum GrooveShape {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum WeldPenetration {
     /// Through the joint.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -293,7 +293,7 @@ pub enum WeldPenetration {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum WeldContour {
     /// Flat.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -312,7 +312,7 @@ pub enum WeldContour {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New, Default)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct WeldSize {
     /// The throat thickness of a fillet.
     #[serde(
@@ -414,7 +414,7 @@ pub struct WeldSize {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New, Default)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct WeldPreparation {
     /// How the root is finished.
     #[serde(
@@ -463,7 +463,7 @@ pub struct WeldPreparation {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum WeldRoot {
     /// As welded.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -488,7 +488,7 @@ pub enum WeldRoot {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New, Default)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct WeldRun {
     /// The elements of an intermittent weld. `None` for a continuous weld.
     #[serde(
@@ -532,7 +532,7 @@ pub struct WeldRun {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct IntermittentWeld {
     /// The number of elements.
     pub count: u32,
@@ -548,7 +548,7 @@ pub struct IntermittentWeld {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct WeldExtent {
     /// The distance of the weld's start from the start of the path.
     pub start: NonNegativeLength,
@@ -565,7 +565,7 @@ pub struct WeldExtent {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum WeldCorner {
     /// Each run goes on to a sharp mitre.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -589,7 +589,7 @@ pub enum WeldCorner {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum WeldEnd {
     /// Square.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -609,7 +609,7 @@ pub enum WeldEnd {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New, Default)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct WeldProcedure {
     /// The welding process: an ISO 4063 number, or the source's name.
     #[serde(
@@ -684,7 +684,7 @@ pub struct WeldProcedure {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct WeldExamination {
     /// The method, such as VT, PT, MT, UT, or RT.
     pub method: NonBlankString,

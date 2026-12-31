@@ -284,7 +284,7 @@ pub enum RefTarget {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ParamRef {
     /// A process parameter.
     Process(ProcessParameterId),

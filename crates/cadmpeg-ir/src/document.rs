@@ -2,7 +2,7 @@
 //! Versioned document structure and canonical arena ordering.
 
 use crate::arenas::home::{
-    declare_home_arenas, declare_home_merge, declare_home_rewrite, declare_home_zero, sorted_rows,
+    declare_home_arenas, declare_home_merge, declare_home_nodes, declare_home_rewrite, sorted_rows,
     ArenaRepeatedScan,
 };
 use crate::arenas::{drop_repeated_copies, Arena, DifferingCopies, RepeatedId};
@@ -418,7 +418,7 @@ macro_rules! declare_model {
         }
 
         declare_home_arenas!(Model, $($field: $ty;)*);
-        declare_home_zero!(Model, {$($field,)*});
+        declare_home_nodes!(Model, {$($field,)*});
         declare_home_rewrite!(Model, $($field: $ty;)*);
 
         impl Model {
@@ -481,7 +481,7 @@ macro_rules! declare_design {
         }
 
         declare_home_arenas!(Design, $($field: $ty;)*);
-        declare_home_zero!(Design, {$($field,)* names});
+        declare_home_nodes!(Design, {$($field,)* names});
 
         /// Every design arena borrowed in canonical identity order.
         #[derive(Serialize)]
@@ -560,7 +560,7 @@ macro_rules! declare_process {
         }
 
         declare_home_arenas!(Process, $($field: $ty;)*);
-        declare_home_zero!(Process, {$($field,)*});
+        declare_home_nodes!(Process, {$($field,)*});
 
         /// Every process arena borrowed in canonical identity order.
         #[derive(Serialize)]
@@ -1331,8 +1331,8 @@ pub struct CadIr {
     pub native: Native,
 }
 
-impl crate::one_zero::OneZero for CadIr {
-    fn one_zero(&mut self) {
+impl crate::nodes::Nodes for CadIr {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
         let Self {
             fragment: _,
             scope: _,
@@ -1346,11 +1346,11 @@ impl crate::one_zero::OneZero for CadIr {
             process,
             native: _,
         } = self;
-        crate::one_zero::OneZero::one_zero(tolerances);
-        crate::one_zero::OneZero::one_zero(geometry);
-        crate::one_zero::OneZero::one_zero(model);
-        crate::one_zero::OneZero::one_zero(design);
-        crate::one_zero::OneZero::one_zero(process);
+        crate::nodes::Nodes::nodes(tolerances, visit);
+        crate::nodes::Nodes::nodes(geometry, visit);
+        crate::nodes::Nodes::nodes(model, visit);
+        crate::nodes::Nodes::nodes(design, visit);
+        crate::nodes::Nodes::nodes(process, visit);
     }
 }
 

@@ -50,7 +50,7 @@ use crate::transform::Transform;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Feature {
     /// The feature's identity.
     pub id: FeatureId,
@@ -260,7 +260,7 @@ impl Feature {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Driver {
     /// A feature of this document.
     Feature(FeatureId),
@@ -274,7 +274,7 @@ pub enum Driver {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct FeatureDefinition {
     /// The operation.
     pub operation: FeatureOperation,
@@ -321,7 +321,7 @@ impl FeatureDefinition {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum FuzzyTolerance {
     /// The modeling kernel's default tolerance.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -343,7 +343,7 @@ pub enum FuzzyTolerance {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum FeatureOperation {
     /// A planar sketch: names the sketch record the feature owns.
     Sketch(SketchId),
@@ -527,7 +527,7 @@ pub enum FeatureOperation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum NativeGeometry {
     /// The source states no geometry for the feature.
     None,
@@ -540,7 +540,7 @@ pub enum NativeGeometry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum TimelineMarker {
     /// Displays an image as a modeling reference.
     ReferenceImage,
@@ -727,7 +727,7 @@ impl FeatureOperation {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum StoredOrigin {
     /// Geometry the source holds as the feature's own content, with no record
     /// of where it came from.
@@ -745,7 +745,7 @@ pub enum StoredOrigin {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Link {
     /// The linked entities. Its picks' contexts state the source definition,
     /// the assembly the link runs through, and the configuration each level
@@ -806,7 +806,7 @@ pub struct Link {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum LinkState {
     /// The copy matches its source.
     Current,
@@ -823,7 +823,7 @@ pub enum LinkState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum OperationFamily {
     /// A planar sketch.
     Sketch,

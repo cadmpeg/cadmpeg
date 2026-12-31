@@ -267,27 +267,25 @@ impl RewriteIdentities for Expression {
     }
 }
 
-impl<T: crate::one_zero::OneZero, P: crate::one_zero::OneZero> crate::one_zero::OneZero
-    for Dimension<T, P>
-{
-    fn one_zero(&mut self) {
+impl<T: crate::nodes::Nodes, P: crate::nodes::Nodes> crate::nodes::Nodes for Dimension<T, P> {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
         match self {
-            Self::Literal(value) => crate::one_zero::OneZero::one_zero(value),
+            Self::Literal(value) => crate::nodes::Nodes::nodes(value, visit),
             Self::Parameter(value) | Self::Negated(value) => {
-                crate::one_zero::OneZero::one_zero(value);
+                crate::nodes::Nodes::nodes(value, visit);
             }
         }
     }
 }
 
-impl<R: crate::one_zero::OneZero> crate::one_zero::OneZero for Neutral<R> {
-    fn one_zero(&mut self) {
+impl<R: crate::nodes::Nodes> crate::nodes::Nodes for Neutral<R> {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
         let mut pending = vec![&mut self.0];
         while let Some(node) = pending.pop() {
             match &mut *node {
-                Node::Number { value, unit: _ } => crate::one_zero::OneZero::one_zero(value),
-                Node::Reference(reference) => crate::one_zero::OneZero::one_zero(reference),
-                Node::Measure(measure) => crate::one_zero::OneZero::one_zero(measure),
+                Node::Number { value, unit: _ } => crate::nodes::Nodes::nodes(value, visit),
+                Node::Reference(reference) => crate::nodes::Nodes::nodes(reference, visit),
+                Node::Measure(measure) => crate::nodes::Nodes::nodes(measure, visit),
                 Node::Constant(_)
                 | Node::Boolean(_)
                 | Node::Text(_)
@@ -307,52 +305,55 @@ impl<R: crate::one_zero::OneZero> crate::one_zero::OneZero for Neutral<R> {
     }
 }
 
-impl<R: crate::one_zero::OneZero> crate::one_zero::OneZero for ExpressionToken<R> {
-    fn one_zero(&mut self) {
+impl<R: crate::nodes::Nodes> crate::nodes::Nodes for ExpressionToken<R> {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
         match self {
-            Self::Text(value) => crate::one_zero::OneZero::one_zero(value),
-            Self::Reference(reference) => crate::one_zero::OneZero::one_zero(reference),
+            Self::Text(value) => crate::nodes::Nodes::nodes(value, visit),
+            Self::Reference(reference) => crate::nodes::Nodes::nodes(reference, visit),
         }
     }
 }
 
-impl<R: crate::one_zero::OneZero> crate::one_zero::OneZero for Expression<R> {
-    fn one_zero(&mut self) {
+impl<R: crate::nodes::Nodes> crate::nodes::Nodes for Expression<R> {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
         match self {
-            Self::Neutral(neutral) => crate::one_zero::OneZero::one_zero(neutral),
+            Self::Neutral(neutral) => crate::nodes::Nodes::nodes(neutral, visit),
             Self::Source {
                 dialect,
                 tokens,
                 unplaced,
             } => {
-                crate::one_zero::OneZero::one_zero(dialect);
-                crate::one_zero::OneZero::one_zero(tokens);
-                crate::one_zero::OneZero::one_zero(unplaced);
+                crate::nodes::Nodes::nodes(dialect, visit);
+                crate::nodes::Nodes::nodes(tokens, visit);
+                crate::nodes::Nodes::nodes(unplaced, visit);
             }
         }
     }
 }
 
-impl crate::one_zero::OneZero for Ordered {
-    fn one_zero(&mut self) {}
+impl crate::nodes::Nodes for Ordered {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {}
 }
-impl crate::one_zero::OneZero for Unordered {
-    fn one_zero(&mut self) {}
+impl crate::nodes::Nodes for Unordered {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {}
 }
 
-impl crate::one_zero::OneZero for PickResolution {
-    fn one_zero(&mut self) {
+impl crate::nodes::Nodes for PickResolution {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
         match self {
             Self::Alias => {}
-            Self::Unresolved(unresolved) => unresolved.candidates.one_zero(),
+            Self::Unresolved(unresolved) => unresolved.candidates.nodes(visit),
         }
     }
 }
 
-impl crate::one_zero::OneZero for Picked {
-    fn one_zero(&mut self) {
+impl crate::nodes::Nodes for Picked {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
         let mut pending = vec![self];
         while let Some(pick) = pending.pop() {
+            if !visit.node(pick) {
+                continue;
+            }
             let Self {
                 target,
                 context,
@@ -362,62 +363,66 @@ impl crate::one_zero::OneZero for Picked {
                 resolved,
                 resolution,
             } = pick;
-            target.one_zero();
-            context.one_zero();
-            native.one_zero();
-            witness.one_zero();
-            resolved.one_zero();
-            resolution.one_zero();
+            target.nodes(visit);
+            context.nodes(visit);
+            native.nodes(visit);
+            witness.nodes(visit);
+            resolved.nodes(visit);
+            resolution.nodes(visit);
             if let Some(domain) = domain {
                 match domain {
                     PickDomain::EdgeInterval { start, end } => {
-                        start.one_zero();
-                        end.one_zero();
+                        start.nodes(visit);
+                        end.nodes(visit);
                     }
                     PickDomain::Limits { start, end } => {
                         pending.extend(start.iter_mut().map(Box::as_mut));
                         pending.extend(end.iter_mut().map(Box::as_mut));
                     }
-                    PickDomain::Fragment(value) => value.one_zero(),
-                    PickDomain::Containing(value) => value.one_zero(),
+                    PickDomain::Fragment(value) => value.nodes(visit),
+                    PickDomain::Containing(value) => value.nodes(visit),
                 }
             }
         }
     }
 }
 
-impl crate::one_zero::OneZero for NativeOption {
-    fn one_zero(&mut self) {
+impl crate::nodes::Nodes for NativeOption {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
         let mut pending = vec![self];
         while let Some(option) = pending.pop() {
             match option {
-                Self::Bool(value) => value.one_zero(),
-                Self::Integer(value) => value.one_zero(),
-                Self::Real(value) => value.one_zero(),
-                Self::Length(value) => value.one_zero(),
-                Self::Angle(value) => value.one_zero(),
-                Self::Area(value) => value.one_zero(),
-                Self::Text(value) => value.one_zero(),
-                Self::Blank(value) => value.one_zero(),
-                Self::Selection(value) => value.one_zero(),
-                Self::OrderedSelection(value) => value.one_zero(),
-                Self::Point(value) => value.one_zero(),
-                Self::Vector(value) => value.one_zero(),
-                Self::Frame(value) => value.one_zero(),
+                Self::Bool(value) => value.nodes(visit),
+                Self::Integer(value) => value.nodes(visit),
+                Self::Real(value) => value.nodes(visit),
+                Self::Length(value) => value.nodes(visit),
+                Self::Angle(value) => value.nodes(visit),
+                Self::Area(value) => value.nodes(visit),
+                Self::Text(value) => value.nodes(visit),
+                Self::Blank(value) => value.nodes(visit),
+                Self::Selection(value) => value.nodes(visit),
+                Self::OrderedSelection(value) => value.nodes(visit),
+                Self::Point(value) => value.nodes(visit),
+                Self::Vector(value) => value.nodes(visit),
+                Self::Frame(value) => value.nodes(visit),
                 Self::List(values) => pending.extend(values.iter_mut()),
             }
         }
     }
 }
 
-fn one_zero_construction_fields<'a, K>(
+fn construction_nodes<'a, K, Visitor: crate::nodes::Visit>(
     construction: &'a mut Construction<K>,
     pending: &mut Vec<&'a mut AnyConstruction>,
+    visit: &mut Visitor,
 ) where
     K: super::construction::ConstructionKind,
-    K::Value: crate::one_zero::OneZero,
+    K::Value: crate::nodes::Nodes,
 {
-    use crate::one_zero::OneZero;
+    use crate::nodes::Nodes;
+    if !visit.node(construction) {
+        return;
+    }
     let Construction {
         inputs,
         after,
@@ -433,41 +438,41 @@ fn one_zero_construction_fields<'a, K>(
             value,
             reversed,
         } = input;
-        role.one_zero();
-        value.one_zero();
-        reversed.one_zero();
+        role.nodes(visit);
+        value.nodes(visit);
+        reversed.nodes(visit);
         if let Some(reference) = reference {
             match reference {
-                InputReference::Picks(selection) => selection.one_zero(),
+                InputReference::Picks(selection) => selection.nodes(visit),
                 InputReference::Built(nested) => pending.push(nested.as_mut()),
             }
         }
     }
-    after.one_zero();
-    solution.one_zero();
-    mode.one_zero();
-    resolved.one_zero();
-    resolved_in.one_zero();
+    after.nodes(visit);
+    solution.nodes(visit);
+    mode.nodes(visit);
+    resolved.nodes(visit);
+    resolved_in.nodes(visit);
 }
 
-impl<K> crate::one_zero::OneZero for Construction<K>
+impl<K> crate::nodes::Nodes for Construction<K>
 where
     K: super::construction::ConstructionKind,
-    K::Value: crate::one_zero::OneZero,
+    K::Value: crate::nodes::Nodes,
 {
-    fn one_zero(&mut self) {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
         let mut pending = Vec::new();
-        one_zero_construction_fields(self, &mut pending);
+        construction_nodes(self, &mut pending, visit);
         while let Some(nested) = pending.pop() {
             match nested {
-                AnyConstruction::Point(value) => one_zero_construction_fields(value, &mut pending),
+                AnyConstruction::Point(value) => construction_nodes(value, &mut pending, visit),
                 AnyConstruction::Direction(value) => {
-                    one_zero_construction_fields(value, &mut pending);
+                    construction_nodes(value, &mut pending, visit);
                 }
-                AnyConstruction::Axis(value) => one_zero_construction_fields(value, &mut pending),
-                AnyConstruction::Plane(value) => one_zero_construction_fields(value, &mut pending),
-                AnyConstruction::Frame(value) => one_zero_construction_fields(value, &mut pending),
-                AnyConstruction::Curve(value) => one_zero_construction_fields(value, &mut pending),
+                AnyConstruction::Axis(value) => construction_nodes(value, &mut pending, visit),
+                AnyConstruction::Plane(value) => construction_nodes(value, &mut pending, visit),
+                AnyConstruction::Frame(value) => construction_nodes(value, &mut pending, visit),
+                AnyConstruction::Curve(value) => construction_nodes(value, &mut pending, visit),
             }
         }
     }

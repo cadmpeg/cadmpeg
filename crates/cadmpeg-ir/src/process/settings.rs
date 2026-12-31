@@ -17,7 +17,7 @@ use crate::scalar::{Angle, Length};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Leads {
     /// The lead into the cut.
     #[serde(
@@ -41,7 +41,7 @@ pub struct Leads {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Lead {
     /// Whether the lead is made; `Some(false)` makes no lead.
     #[serde(
@@ -107,7 +107,7 @@ pub struct Lead {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum LineTurn {
     /// The tangent line, in line with what follows it.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -147,7 +147,7 @@ pub enum LineTurn {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum LeadAngleFrom {
     /// The cut's tangent where the lead joins it.
     Cut,
@@ -159,7 +159,7 @@ pub enum LeadAngleFrom {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum LeadAlong {
     /// With the cut's direction of travel, or toward the front along the
     /// spindle axis.
@@ -173,7 +173,7 @@ pub enum LeadAlong {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct PlungeStrategy {
     /// The entry move.
     #[serde(
@@ -222,7 +222,7 @@ pub struct PlungeStrategy {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum PlungeKind {
     /// Along the tool axis.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -241,7 +241,7 @@ pub enum PlungeKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Linking {
     /// Whether the tool may link at depth where the strategy finds a link
     /// clear of uncut material.
@@ -294,7 +294,7 @@ pub struct Linking {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct PassClearance {
     /// The distance short of the pass's radius at which the rapid stops
     /// where the pass starts against material.
@@ -323,7 +323,7 @@ pub struct PassClearance {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum RetractPolicy {
     /// To the retract height or above.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -340,7 +340,7 @@ pub enum RetractPolicy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct CycleSettings {
     /// The cycle kind.
     #[serde(
@@ -411,7 +411,7 @@ pub struct CycleSettings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum ProbeAt {
     /// At the feature's nominal point.
     Nominal,
@@ -423,7 +423,7 @@ pub enum ProbeAt {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct HoleDepth {
     /// Whether the cycle goes deeper by the tip length, so the full diameter
     /// reaches the bottom.

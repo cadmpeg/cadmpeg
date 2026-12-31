@@ -61,7 +61,7 @@ pub type ProcessDimension<T> = Dimension<T, ParamRef>;
         deserialize = "T: ::serde::de::DeserializeOwned"
     )
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct Choice<T> {
     /// The variant the parameters map to.
     #[serde(
@@ -85,7 +85,7 @@ pub struct Choice<T> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct WorkpieceSelection {
     /// An index into the `workpieces` of the operation's setup. `None` is a
     /// selection of design entities that no workpiece places, read in the
@@ -113,8 +113,8 @@ pub struct WorkpieceSelection {
     schemars(bound = "K: JsonSchema, K::Value: JsonSchema")
 )]
 #[serde(deny_unknown_fields, bound(serialize = "K: Clone", deserialize = ""))]
-#[derive(cadmpeg_derive::OneZero)]
-#[one_zero(Construction<K>)]
+#[derive(cadmpeg_derive::Nodes)]
+#[nodes(Construction<K>)]
 pub struct ProcessConstruction<K: ConstructionKind> {
     /// An index into the `workpieces` of the operation's setup. `None` reads
     /// design entities in the definition's frame.

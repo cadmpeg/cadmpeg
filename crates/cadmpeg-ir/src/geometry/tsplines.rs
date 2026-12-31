@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 #[identities(none)]
 pub struct SubtypeTableIndex(i64);
 
-one_zero_wrapper!(SubtypeTableIndex);
+nodes_wrapper!(SubtypeTableIndex);
 
 impl SubtypeTableIndex {
     /// Admit a non-negative native subtype-table index.

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 #[serde(try_from = "[f64; 2]", into = "[f64; 2]")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct ParameterInterval([f64; 2]);
 
 impl ParameterInterval {
@@ -112,7 +112,7 @@ impl From<IncreasingParameterInterval> for ParameterInterval {
 #[serde(try_from = "[f64; 2]", into = "[f64; 2]")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct IncreasingParameterInterval([f64; 2]);
 
 impl IncreasingParameterInterval {
@@ -257,7 +257,7 @@ impl From<IncreasingParameterInterval> for [f64; 2] {
 #[identities(none)]
 pub struct DirectedParameterRange([f64; 2]);
 
-one_zero_wrapper!(DirectedParameterRange);
+nodes_wrapper!(DirectedParameterRange);
 
 /// Error returned when a directed parameter range cannot be admitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

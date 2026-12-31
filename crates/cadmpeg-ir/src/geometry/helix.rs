@@ -18,7 +18,7 @@ const EPS_HELIX_RADIUS_RELATIVE: f64 = 1.0e-9;
 #[serde(try_from = "HelixPathConstructionWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct HelixPathConstruction {
     pub(super) angle_range: FiniteVector<2>,
     pub(super) center: FinitePoint3,
@@ -197,7 +197,7 @@ impl TryFrom<HelixPathConstructionWire> for HelixPathConstruction {
 #[serde(try_from = "HelixCurveConstructionWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct HelixCurveConstruction {
     #[serde(flatten)]
     pub(super) path: HelixPathConstruction,
@@ -315,7 +315,7 @@ impl HelixCurveConstruction {
 #[serde(try_from = "HelixCircleProfileWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct HelixCircleProfile {
     pub(super) angle: FiniteReal,
     pub(super) radius: FiniteReal,
@@ -367,7 +367,7 @@ impl TryFrom<HelixCircleProfileWire> for HelixCircleProfile {
 #[serde(try_from = "HelixLineProfileWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct HelixLineProfile {
     pub(super) direction: FiniteVector3,
 }
@@ -434,7 +434,7 @@ pub enum HelixSurfaceProfile {
 #[serde(try_from = "HelixSurfaceConstructionWire")]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct HelixSurfaceConstruction {
     pub(super) angle_range: FiniteVector<2>,
     pub(super) dimension_range: FiniteVector<2>,

@@ -164,7 +164,7 @@ pub mod kinds {
             #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
             #[cfg_attr(feature = "schema", derive(JsonSchema))]
             pub struct $name;
-            impl crate::one_zero::OneZero for $name { fn one_zero(&mut self) {} }
+            impl crate::nodes::Nodes for $name { fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {} }
 
             impl super::sealed::Sealed for $name {}
             impl ConstructionKind for $name {
@@ -550,7 +550,7 @@ impl AnyConstruction {
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct InputRole {
     /// The part of the result that the input constrains.
     pub subject: Subject,
@@ -562,7 +562,7 @@ pub struct InputRole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Subject {
     /// The result itself; for a frame, the frame's XY plane.
     Whole,
@@ -585,7 +585,7 @@ pub enum Subject {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum Relation {
     /// Incidence: the lower-dimensional of subject and reference lies in the
     /// other.
@@ -787,7 +787,7 @@ pub struct SourceMode {
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct AxisValue {
     /// A point on the line.
     pub origin: FinitePoint3,
@@ -802,7 +802,7 @@ pub struct AxisValue {
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct PlaneValue {
     /// A point on the plane.
     pub origin: FinitePoint3,
@@ -831,7 +831,7 @@ impl PlaneValue {
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub struct FrameValue {
     /// The origin.
     pub origin: FinitePoint3,
@@ -944,7 +944,7 @@ impl FrameValue {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum CurveValue {
     /// A line segment.
     Segment {
