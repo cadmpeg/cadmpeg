@@ -1490,7 +1490,9 @@ use crate::layout::mfc_new_class_header as new_class_header;
 use crate::layout::revolution_end_spec as rev_end;
 use crate::sole::sole;
 use crate::stored::{fixed_tail, mate_operand_counts};
-use crate::word::{short_class_index, tag_at, tagword, CLASS_TAG_BIT, LONG_TAG_LEN, TAG_LEN};
+use crate::word::{
+    short_class_index, tag_at, tagword, CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN,
+};
 use axis::axistail;
 use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use dimension::{
