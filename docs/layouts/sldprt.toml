@@ -10150,7 +10150,7 @@ value = 0
 
 [[record]]
 name = "scale_tail"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/stored.rs"
 kind = "byte"
 section = "Extrusion feature objects"
 anchor = "then its scale tail"
@@ -12178,7 +12178,7 @@ note = "The specification states no field."
 
 [[record]]
 name = "mate_operand_head"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates.rs"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/stored.rs"
 kind = "byte"
 section = "11.3"
 anchor = "The 13-byte operand-list head follows the name tail"
@@ -23663,7 +23663,7 @@ value = 1
 
 [[record]]
 name = "listed_component_placement"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/frame.rs"
 kind = "byte"
 section = "11.9"
 anchor = "With the rotation flag `0`"
@@ -23694,7 +23694,7 @@ anchor = "the f64 scale `1`"
 
 [[record]]
 name = "listed_component_placement_turned"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/frame.rs"
 kind = "byte"
 section = "11.9"
 anchor = "With the rotation flag `1`"

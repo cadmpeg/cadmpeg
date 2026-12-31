@@ -6,6 +6,7 @@ use crate::test_support::history::bare_lane;
 use crate::test_support::records::input_class;
 use crate::test_support::records::input_name;
 use crate::test_support::recursion_depth_policy;
+use crate::word::CLASS_TAG_BIT;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 const PATH: &str = "corpus/sldprt/extrude_up_to_vertex_low.SLDPRT";

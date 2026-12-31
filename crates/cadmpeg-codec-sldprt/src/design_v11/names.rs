@@ -8,11 +8,12 @@
 //! `mo*SurfIdRep_c` identity class, the producer the history feature that
 //! made the face, and a wrapping class is followed by the hop it wraps
 //! (`docs/formats/sldprt.md` §5). The partition reader keeps lists of four to
-//! seven values, which are single hops, so a face of a pattern, mirror, copy
-//! or shell, whose list wraps a hop, has no name entry. A pick that stores the
-//! list of such a face names it by the copy and the name of the wrapped list. A face of merged faces
-//! carries one list for each face it merged: its native name is all its lists
-//! end to end, in stored order. Where each list names a face, its name merges
+//! seven values, which are single hops, as the plain lists of a face. A face of
+//! a pattern, mirror, copy or shell has a list that wraps a hop, which is read
+//! from its attributes; its name is that of the copy and the wrapped list. A
+//! face of merged faces carries one list for each face it merged: its native
+//! name is all its lists end to end, the plain lists before the wrapped ones,
+//! each kind in stored order. Where each list names a face, its name merges
 //! those names; otherwise it has no structured name. A face whose
 //! producer is a feature of the timeline is named by that feature, its role
 //! and index read from the class: a side swept from a sketch entity, a start
@@ -79,7 +80,7 @@ type FaceLists<'a> = HashMap<&'a str, Vec<&'a [u32]>>;
 impl<'a> Persistent<'a> {
     fn maps(self) -> (FaceLists<'a>, IdValues<'a>) {
         let mut faces = FaceLists::new();
-        for identity in self.faces {
+        for identity in self.faces.iter().chain(self.wrapped) {
             faces
                 .entry(identity.target.as_str())
                 .or_default()
@@ -323,6 +324,25 @@ impl<'a> Names<'a> {
         depends: impl Fn(&FeatureId) -> bool,
     ) -> BTreeMap<EntityRef, NameEntry> {
         self.table(&self.faces, &self.bodies, topology, bodies, depends)
+    }
+
+    /// The entries of bodies that the current model does not hold, whose wrapped face lists
+    /// are `held`.
+    pub(super) fn held_entries(
+        &self,
+        held: &[NativeIdentity<FaceId>],
+        topology: &Topology,
+        bodies: &[BodyId],
+        depends: impl Fn(&FeatureId) -> bool,
+    ) -> BTreeMap<EntityRef, NameEntry> {
+        let mut faces = self.faces.clone();
+        for identity in held {
+            faces
+                .entry(identity.target.as_str())
+                .or_default()
+                .push(identity.values.as_slice());
+        }
+        self.table(&faces, &self.bodies, topology, bodies, depends)
     }
 
     pub(super) fn state_entries(
@@ -825,6 +845,29 @@ mod tests {
         let replayed = names(&feature, vec![("b", b.as_slice()), ("d", d.as_slice())]);
         assert_eq!(replayed.face(&b, |_| true).unwrap(), first);
         assert_eq!(replayed.face(&c, |_| true).unwrap(), first);
+    }
+
+    #[test]
+    fn a_face_of_a_copy_keeps_its_wrapped_list_as_its_name() {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let face = &ir.geometry.faces[0].id;
+        let wrapped = [NativeIdentity {
+            target: face.clone(),
+            values: vec![57, 30, 200, 0, 1, 0, 74, 8, 100, 0, 1],
+        }];
+        let persistent = Persistent {
+            faces: &[],
+            wrapped: &wrapped,
+            bodies: &[],
+        };
+        let names = Names::new(persistent, &[], &HashMap::new());
+        let table = names.entries(&ir.geometry, &[ir.geometry.bodies[0].id.clone()], |_| true);
+        assert_eq!(
+            table
+                .get(&EntityRef::Face(face.clone()))
+                .and_then(|entry| entry.native.clone()),
+            Some(native(&wrapped[0].values))
+        );
     }
 
     #[test]

@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::design::scope_histories::ScopeHistories;
-use crate::design_v11::body::tests::{group, referring, scope, scope_at, Document, Stated, STREAM};
+use crate::design_v11::body::tests::{
+    group, picks, referring, scope, scope_at, Document, Stated, STREAM,
+};
 use crate::design_v11::records::Records;
 use crate::design_v11::StateTailsIndex;
 use cadmpeg_core::serde_erase::json;
@@ -76,6 +78,41 @@ fn a_thread_of_a_stored_length_states_the_end_that_it_is_measured_from() {
         let stated = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
         assert!(stated.complete() && stated.noted(F3dLossCode::ThreadEndAssumed));
         assert_eq!(end(&stated), text(name));
+    }
+}
+
+#[test]
+fn a_counted_thread_states_each_of_its_faces() {
+    let mut stored = construction();
+    stored.extended = None;
+    stored.full_length = None;
+    stored.face_group_record_indices = vec![100, 110];
+    let pairs = [100, 101, 110, 111];
+    let groups = || [group(0, 100, &[101], FACES), group(2, 110, &[111], FACES)];
+    for form in [
+        DesignThreadForm::StandardLegacy,
+        DesignThreadForm::StandardCompact,
+    ] {
+        stored.form = form;
+        let document = |references: &[u32]| {
+            Document::new([referring(
+                scope(DesignScopePayload::Thread(Some(stored.clone()))),
+                references,
+            )])
+            .groups(groups())
+        };
+        let faces = |stated: &Stated| picks(&stated_thread(stated).face).len();
+        let stated = document(&pairs).stated();
+        assert_eq!(faces(&stated), 2);
+        assert_eq!(stated_thread(&stated).spec.length, Some(ThreadLength::Full));
+        let stated = document(&[100, 101, 110, 111, 20, 30])
+            .owners([(20, 0.0), (30, 1.2)])
+            .stated();
+        assert_eq!(faces(&stated), 2);
+        assert!(matches!(
+            stated_thread(&stated).spec.length,
+            Some(ThreadLength::Blind(_))
+        ));
     }
 }
 

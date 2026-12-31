@@ -17,10 +17,17 @@ Synthetic bytes cover both header forms, ND section names, successor bounds,
 wide plane identifiers, datum joins, conflicting origins, incomplete frames,
 and reflected bases. Dimensions and relations retain their existing readers.
 
-Copy transforms, sweep start-cap frames, owner-less internal sections, and
-additional datum-plane productions remain outside this addition. SP-08,
-SP-09, SP-10, and SP-23 retain their unresolved owner and placement rules.
-The enclosing feature record guards copied and header-less sections. The
+The reader applies the positional copy transform of the enclosing feature, or
+the type-20 row of the labelled `trf_arr` array of the definition, to the
+section location, and requires the feature placement to confirm the result.
+It also reads section locations whose axes are not parallel to a model axis.
+Synthetic bytes and records cover a reflected copy, a start offset, a placement
+that disagrees, and absent, unreadable, and repeated copy rows.
+
+Sweep start-cap frames, owner-less internal sections, and additional
+datum-plane productions remain outside this addition. SP-08, SP-09, SP-10, and
+SP-23 retain their unresolved owner and placement rules.
+The enclosing feature record confirms copied and header-less sections. The
 datum-plane work adds charts that this rule can reconcile when their stored
 owner joins are available.
 
