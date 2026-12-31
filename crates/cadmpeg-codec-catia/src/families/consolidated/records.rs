@@ -1690,7 +1690,7 @@ fn nurbs_carrier_offset_surface(
         return Ok(None);
     }
     let mut first = None::<FiniteReal>;
-    // The length of the largest rounding noise that stands for a zero offset.
+    // The largest rounding floor of a site whose residual is noise.
     let mut noise = None::<f64>;
     for (&[u, v], &anchor) in parameters.iter().zip(anchors) {
         let partials = match nurbs_surface_partials(ctx, surface, u, v, None) {
@@ -1700,16 +1700,19 @@ fn nurbs_carrier_offset_surface(
         };
         let point = partials.point;
         let residual = Vector3::new(anchor.x - point.x, anchor.y - point.y, anchor.z - point.z);
-        if residual == Vector3::new(0.0, 0.0, 0.0) {
-            if first
-                .is_some_and(|value| value.get().abs() > EPS_SAMPLE_AGREEMENT * value.get().abs())
-            {
-                return Ok(None);
-            }
-            first.get_or_insert(FiniteReal::ZERO);
+        let residual_length = residual.x.hypot(residual.y).hypot(residual.z);
+        if !residual_length.is_finite() {
+            return Ok(None);
+        }
+        let magnitude = [anchor.x, anchor.y, anchor.z, point.x, point.y, point.z]
+            .into_iter()
+            .fold(0.0_f64, |largest, value| largest.max(value.abs()));
+        let floor = EPS_ROUNDING_RESIDUAL * magnitude;
+        // A residual of rounding noise is a zero offset, in any direction.
+        if residual_length <= floor {
+            noise = Some(noise.map_or(floor, |largest: f64| largest.max(floor)));
             continue;
         }
-        let residual_length = residual.x.hypot(residual.y).hypot(residual.z);
         let Some(normal) = partials.du.cross(partials.dv.get()).unit() else {
             return Ok(None);
         };
@@ -1723,19 +1726,10 @@ fn nurbs_carrier_offset_surface(
         let Some(distance) = FiniteReal::new(distance) else {
             return Ok(None);
         };
-        if !residual_length.is_finite() || !transverse_length.is_finite() {
+        if !transverse_length.is_finite()
+            || transverse_length > EPS_TRANSVERSE_RESIDUAL * residual_length
+        {
             return Ok(None);
-        }
-        if transverse_length > EPS_TRANSVERSE_RESIDUAL * residual_length {
-            let magnitude = [anchor.x, anchor.y, anchor.z, point.x, point.y, point.z]
-                .into_iter()
-                .fold(0.0_f64, |largest, value| largest.max(value.abs()));
-            let floor = EPS_ROUNDING_RESIDUAL * magnitude;
-            if residual_length > floor {
-                return Ok(None);
-            }
-            noise = Some(noise.map_or(floor, |largest| largest.max(floor)));
-            continue;
         }
         if let Some(value) = first {
             if (distance.get() - value.get()).abs()
