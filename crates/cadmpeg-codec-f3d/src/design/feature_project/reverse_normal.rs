@@ -113,12 +113,13 @@ pub(crate) fn unplaced_linked_scopes<'a>(
     scopes: &'a [DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
 ) -> Vec<UnplacedLinkedScope> {
-    let Ok(ordinals) =
-        crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
-            scopes, timelines,
-        )
-    else {
-        return Vec::new();
+    let order = crate::design::features::ordinals(scopes, timelines);
+    let ordinals = &order.positions;
+    let unread = |stream: &str| {
+        order
+            .unread_streams
+            .iter()
+            .any(|(candidate, _)| *candidate == stream)
     };
     let stream_of = |scope: &'a DesignParameterScope| {
         native_stream(&scope.id).unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM)
@@ -130,6 +131,7 @@ pub(crate) fn unplaced_linked_scopes<'a>(
         .collect::<std::collections::HashSet<_>>();
     scopes
         .iter()
+        .filter(|scope| !unread(stream_of(scope)))
         .filter(|scope| !ordinals.contains_key(&(stream_of(scope), scope.record_index)))
         .filter_map(|scope| {
             let link = timeline_link(scope)?;

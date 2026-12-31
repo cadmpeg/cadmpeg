@@ -2489,11 +2489,7 @@ impl ComponentInserts {
         }) {
             return inserts;
         }
-        let authored =
-            crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
-                scopes, timelines,
-            )
-            .ok();
+        let authored = crate::design::features::ordinals(scopes, timelines);
         for scope in scopes {
             let construction = scope.component_insert_construction();
             let partial = scope.component_insert_placement();
@@ -2519,13 +2515,20 @@ impl ComponentInserts {
                     continue;
                 }
             };
-            let Some(authored) = &authored else {
+            if authored
+                .unread_streams
+                .iter()
+                .any(|(unread, _)| *unread == stream)
+            {
                 if reference.is_none() {
                     inserts.unordered.push(&scope.id);
                 }
                 continue;
-            };
-            if !authored.contains_key(&(stream, scope.record_index)) {
+            }
+            if !authored
+                .positions
+                .contains_key(&(stream, scope.record_index))
+            {
                 continue;
             }
             if let Some(reference) = reference {
