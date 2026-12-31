@@ -247,12 +247,6 @@ pub(crate) fn decode_frame(
     .map_err(CodecError::Malformed)
 }
 
-fn paired_header(mut view: View<'_>, entity: u64) -> Option<()> {
-    (view.u32_le()? == 3).then_some(())?;
-    view.take(3)?.iter().all(u8::is_ascii_digit).then_some(())?;
-    (u64::from(view.u32_le()?) == entity).then_some(())
-}
-
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -279,10 +273,13 @@ pub(crate) fn decode(
                         continue;
                     };
                     if !registration_valid
-                        || root
-                            .child(frame.member_end, frame.end)
-                            .and_then(|view| paired_header(view, frame.entity_id))
-                            .is_none()
+                        || super::meta::record_header_class_tag(
+                            root.unread(),
+                            frame.member_end,
+                            frame.end,
+                            frame.entity_id,
+                        )
+                        .is_none()
                     {
                         result.unparsed.push(&unparsed(entity));
                         continue;
