@@ -205,10 +205,9 @@ fn suppressed_base(feature: &Feature) -> bool {
 }
 
 fn item_kind(settings: &NativeOptions) -> Option<&str> {
-    match settings.get("f3d:item_kind")? {
-        NativeOption::Text(Dimension::Literal(kind)) => Some(kind.as_str()),
-        _ => None,
-    }
+    settings
+        .get("f3d:item_kind")
+        .and_then(NativeOption::literal_text)
 }
 
 /// The occurrences that `operation` creates, whether it is assumed that its

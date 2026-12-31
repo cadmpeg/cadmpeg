@@ -17,8 +17,12 @@ pub const VT_EMPTY: u16 = 0x0000;
 pub const VT_NULL: u16 = 0x0001;
 /// The type of an `i16`.
 pub const VT_I2: u16 = 0x0002;
+/// The type of an `i32`.
+pub const VT_I4: u16 = 0x0003;
 /// The type of a `u32`.
 pub const VT_UI4: u16 = 0x0013;
+/// The type of text in the section code page.
+pub const VT_LPSTR: u16 = 0x001e;
 /// The type of text in UTF-16.
 pub const VT_LPWSTR: u16 = 0x001f;
 /// The type of a count of 100-nanosecond intervals since 1601.
@@ -28,6 +32,8 @@ const VT_VECTOR: u16 = 0x1000;
 
 /// The code page whose text is UTF-16, little-endian.
 pub const CODE_PAGE_UTF16: u16 = 1200;
+/// The Windows-1252 single-byte code page.
+pub const CODE_PAGE_WIN1252: u16 = 1252;
 
 /// How the values of a type are stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

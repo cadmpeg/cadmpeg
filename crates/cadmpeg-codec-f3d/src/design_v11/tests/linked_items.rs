@@ -286,3 +286,17 @@ fn a_configuration_cell_of_an_item_names_its_linked_features() {
     assert!(loss.message.contains("#narrow"), "{}", loss.message);
     assert!(!loss.message.contains("#wide"), "{}", loss.message);
 }
+
+#[test]
+fn a_group_listing_one_item_twice_is_not_a_run() {
+    let error = DesignTimelineGroup::try_new(
+        format!("{STREAM}:design-timeline-group#5"),
+        5,
+        40,
+        1,
+        vec![10, 10, 30],
+        "Dup".to_owned(),
+    )
+    .unwrap_err();
+    assert_eq!(error, "timeline group has an invalid ordinal or member run");
+}

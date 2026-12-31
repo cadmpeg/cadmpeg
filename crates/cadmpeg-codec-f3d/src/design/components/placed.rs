@@ -332,7 +332,7 @@ fn pasted(
                 .note(format!(
                     "feature {feature}: the design operation does not state {PASTED_PLACEMENT}, {reason}."
                 ))
-                .about(&feature)
+                .with_entity(feature.as_str())
                 .with_fields([PASTED_PLACEMENT]),
         );
     }

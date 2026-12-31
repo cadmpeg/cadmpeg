@@ -67,7 +67,7 @@ pub(super) fn project(
                             .iter()
                             .collect::<crate::loss::named_records::NamedRecords>()
                     ))
-                    .about(&feature.id),
+                    .with_entity(feature.id.as_str()),
             );
         }
     }

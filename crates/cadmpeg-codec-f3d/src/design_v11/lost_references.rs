@@ -62,7 +62,7 @@ pub(crate) fn charge(
                         "feature {}: the status record of its pick {record} names {markers}: the design lost the reference of this selection, and the pick stays native.",
                         feature.id
                     ))
-                    .about(&feature.id),
+                    .with_entity(feature.id.as_str()),
             );
         }
     }

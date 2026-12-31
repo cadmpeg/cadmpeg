@@ -420,12 +420,26 @@ impl SketchScope<'_> {
             return None;
         };
         let angular = wanted == Kind::Angle;
+        let quantity = if angular {
+            Quantity::ANGLE
+        } else {
+            Quantity::LENGTH
+        };
         let parameter = match record.get("param").and_then(Value::as_str) {
             Some(param)
-                if self
-                    .scope
-                    .parameter_value(param)
-                    .is_some_and(|(_, found)| found == wanted) =>
+                if self.scope.parameter_value(param).is_some_and(|(_, found)| {
+                    let held = match found {
+                        Kind::Angle => Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+                            Quantity::ANGLE,
+                        )),
+                        Kind::Length => Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+                            Quantity::LENGTH,
+                        )),
+                        Kind::Unitless => None,
+                    };
+                    cadmpeg_ir::design::parameter::dimension_binding(held.as_ref(), quantity, false)
+                        == cadmpeg_ir::design::parameter::DimensionBinding::Parameter
+                }) =>
             {
                 relations.driven.push(param.to_owned());
                 make::parameter_id(param)
@@ -447,11 +461,6 @@ impl SketchScope<'_> {
                 });
                 id
             }
-        };
-        let quantity = if angular {
-            Quantity::ANGLE
-        } else {
-            Quantity::LENGTH
         };
         ScalarDimension::bound(parameter, quantity)
     }

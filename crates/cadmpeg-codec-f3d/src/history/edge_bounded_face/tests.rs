@@ -87,9 +87,7 @@ fn bound_start(
     touching: bool,
 ) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use crate::history::face_operand_history::bind_face_operand_history_candidates;
-    use cadmpeg_f3d_native::history_records::{
-        AsmDeltaState, AsmEntityVersion, AsmHistoricalPersistentSubentityTag,
-    };
+    use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmEntityVersion};
     use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
@@ -146,16 +144,13 @@ fn bound_start(
     ]) {
         preceding
             .persistent_subentity_tags
-            .push(AsmHistoricalPersistentSubentityTag {
-                entity_kind: kind,
-                entity_ref: slot,
-                selector: reference.selector,
-                token: reference.token.as_str().into(),
-                token_integer: 0,
-                discriminator: 0,
-                design_references: vec![reference.design_reference].into(),
-                ordinal: 0,
-            });
+            .push(crate::test_support::history::entity_name_tag(
+                kind,
+                slot,
+                reference.token.as_str(),
+                0,
+                &[reference.design_reference],
+            ));
     }
     let mut after = crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
     after.faces.push(77);
@@ -217,4 +212,42 @@ fn bound_start(
     })
     .unwrap();
     (operands.remove(0), losses)
+}
+
+#[test]
+fn incomplete_boundary_rows_refuse_selection_and_fallback() {
+    // Selected face has two loops; loop 1 matches NEAR_EDGE, loop 2 has no loop_coedges row.
+    let mut selected_incomplete =
+        crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
+    selected_incomplete.loops.push(999);
+    selected_incomplete.loops.sort_unstable();
+    let row = selected_incomplete
+        .face_loops
+        .iter_mut()
+        .find(|row| row.owner_ref == NEAR_CAP)
+        .expect("cap face_loops row");
+    row.member_refs.push(999);
+    let mut queries = TopologyQueryCache::default();
+    let op = operand(NEAR_CAP, NEAR_EDGE, WALL, FAR_CAP);
+    assert_eq!(
+        unique_edge_bounded_face(&op, &[FAR_CAP], &selected_incomplete, &mut queries),
+        None
+    );
+
+    // Fallback face has two loops; loop 1 has no NEAR_EDGE, loop 2 has no loop_coedges row.
+    let mut fallback_incomplete =
+        crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
+    fallback_incomplete.loops.push(888);
+    fallback_incomplete.loops.sort_unstable();
+    let row = fallback_incomplete
+        .face_loops
+        .iter_mut()
+        .find(|row| row.owner_ref == FAR_CAP)
+        .expect("far cap face_loops row");
+    row.member_refs.push(888);
+    let mut queries = TopologyQueryCache::default();
+    assert_eq!(
+        unique_edge_bounded_face(&op, &[FAR_CAP], &fallback_incomplete, &mut queries),
+        None
+    );
 }

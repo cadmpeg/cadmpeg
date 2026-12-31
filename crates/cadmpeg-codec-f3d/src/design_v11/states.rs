@@ -1707,9 +1707,7 @@ fn creates<'a>(
         return false;
     };
     match &definition.operation {
-        FeatureOperation::Place(place) => {
-            placed.insert(&place.occurrence) && !super::place::is_cut_paste(place)
-        }
+        FeatureOperation::Place(place) => placed.insert(&place.occurrence) && !place.is_cut_paste(),
         FeatureOperation::PlaceSet(set) => {
             let mut created = true;
             for occurrence in &set.occurrences {
@@ -1800,73 +1798,75 @@ impl Entry<'_> {
     }
 }
 
-fn collect_linked_items<'t>(
+fn linking_items<'t>(
     tails: &Tails<'t>,
     items: &FastSet<(&'t str, u64)>,
-    mut holder: impl FnMut(&'t str, u64, u64) -> Option<u64>,
 ) -> FastMap<(&'t str, u64), u64> {
     let mut found = FastMap::default();
     for &(stream, item) in items {
-        let linked = tails
-            .get(&(stream, item))
-            .map_or(&[][..], |tail| tail.linked);
-        for &record in linked {
+        for &record in tails.get(&(stream, item)).map_or(&[][..], |t| t.linked) {
             let record = u64::from(record);
-            if let Some(owner) = holder(stream, item, record) {
-                found.insert((stream, record), owner);
+            if record != item && items.contains(&(stream, record)) {
+                found.insert((stream, record), item);
             }
         }
     }
     found
 }
 
-fn linking_items<'t>(
-    tails: &Tails<'t>,
-    items: &FastSet<(&'t str, u64)>,
-) -> FastMap<(&'t str, u64), u64> {
-    collect_linked_items(tails, items, |stream, item, record| {
-        (record != item && items.contains(&(stream, record))).then_some(item)
-    })
+fn bound_step(
+    tails: &Tails<'_>,
+    histories: &[History<'_>],
+    stream: &str,
+    record: u64,
+) -> Option<(usize, i64, Option<i64>)> {
+    let tail = tails.get(&(stream, record))?;
+    match bind(histories, tail, tail.state?) {
+        Kind::Bound {
+            history,
+            state,
+            previous,
+        } => Some((history, state, previous)),
+        _ => None,
+    }
 }
 
-fn part_holder<S: std::hash::BuildHasher>(
+type ItemStep = (usize, i64, Option<i64>, u64);
+
+fn item_steps<S: std::hash::BuildHasher>(
     tails: &Tails<'_>,
     linking: &HashMap<(&str, u64), u64, S>,
     histories: &[History<'_>],
-    (stream, item): (&str, u64),
-    record: u64,
-) -> u64 {
-    let step = |record: u64| {
-        let tail = tails.get(&(stream, record))?;
-        match bind(histories, tail, tail.state?) {
-            Kind::Bound {
-                history,
-                state,
-                previous,
-            } => Some((history, state, previous)),
-            _ => None,
-        }
+    stream: &str,
+    item: u64,
+) -> Option<Vec<ItemStep>> {
+    let own = bound_step(tails, histories, stream, item)?;
+    Some(
+        tails
+            .get(&(stream, item))
+            .map_or(&[][..], |tail| tail.linked)
+            .iter()
+            .map(|linked| u64::from(*linked))
+            .filter(|linked| linking.get(&(stream, *linked)) == Some(&item))
+            .filter_map(|linked| Some((bound_step(tails, histories, stream, linked)?, linked)))
+            .chain([(own, item)])
+            .map(|((history, after, first), holder)| (history, after, first, holder))
+            .collect(),
+    )
+}
+
+fn pick_holder(steps: &[ItemStep], history: usize, state: i64, item: u64) -> u64 {
+    let same = || {
+        steps
+            .iter()
+            .filter(|(changed, ..)| *changed == history)
+            .map(|(_, after, first, holder)| (*after, *first, *holder))
     };
-    let (Some(own), Some((history, state, _))) = (step(item), step(record)) else {
-        return item;
-    };
-    let steps = tails
-        .get(&(stream, item))
-        .map_or(&[][..], |tail| tail.linked)
-        .iter()
-        .map(|linked| u64::from(*linked))
-        .filter(|linked| linking.get(&(stream, *linked)) == Some(&item))
-        .filter_map(|linked| Some((step(linked)?, linked)))
-        .chain([(own, item)])
-        .filter(|((changed, ..), _)| *changed == history)
-        .map(|((_, after, first), holder)| (after, first, holder))
-        .collect::<Vec<_>>();
-    steps
-        .iter()
+    same()
         .filter(|(_, first, _)| *first < Some(state))
         .max()
-        .or_else(|| steps.iter().min())
-        .map_or(item, |(.., holder)| *holder)
+        .or_else(|| same().min())
+        .map_or(item, |(.., holder)| holder)
 }
 
 fn part_items<'t>(
@@ -1875,10 +1875,31 @@ fn part_items<'t>(
     linking: &FastMap<(&'t str, u64), u64>,
     histories: &[History<'_>],
 ) -> FastMap<(&'t str, u64), u64> {
-    collect_linked_items(tails, items, |stream, item, record| {
-        (!items.contains(&(stream, record)))
-            .then(|| part_holder(tails, linking, histories, (stream, item), record))
-    })
+    let mut found = FastMap::default();
+    for &(stream, item) in items {
+        let linked = tails
+            .get(&(stream, item))
+            .map_or(&[][..], |tail| tail.linked);
+        let mut steps: Option<Option<Vec<_>>> = None;
+        for &record in linked {
+            let record = u64::from(record);
+            if items.contains(&(stream, record)) {
+                continue;
+            }
+            let owner = match bound_step(tails, histories, stream, record) {
+                Some((history, state, _)) => {
+                    let steps = steps
+                        .get_or_insert_with(|| item_steps(tails, linking, histories, stream, item));
+                    steps
+                        .as_deref()
+                        .map_or(item, |steps| pick_holder(steps, history, state, item))
+                }
+                None => item,
+            };
+            found.insert((stream, record), owner);
+        }
+    }
+    found
 }
 
 fn linked<S: std::hash::BuildHasher>(
@@ -1902,6 +1923,7 @@ fn linked<S: std::hash::BuildHasher>(
         .get(&(entry.stream, item))
         .map_or(&[][..], |tail| tail.linked);
     let mut out = Vec::new();
+    let mut steps: Option<Option<Vec<_>>> = None;
     for &record in scopes {
         let key = (entry.stream, u64::from(record));
         if items.contains(&key) {
@@ -1923,8 +1945,13 @@ fn linked<S: std::hash::BuildHasher>(
                 previous: Some(previous),
                 ..
             } if previous == state => {}
-            Kind::Bound { .. }
-                if part_holder(tails, linking, histories, (entry.stream, item), key.1)
+            Kind::Bound { history, state, .. }
+                if steps
+                    .get_or_insert_with(|| {
+                        item_steps(tails, linking, histories, entry.stream, item)
+                    })
+                    .as_deref()
+                    .map_or(item, |steps| pick_holder(steps, history, state, item))
                     != entry.record => {}
             Kind::Bound { history, state, .. }
                 if matches!(
@@ -3043,7 +3070,7 @@ fn placed(
             Some(F3dLossCode::HistoryStateInferred.note(format!(
                 "scope {definition}: the state after feature {} is taken to be state {state} of {}: {why}.",
                 entry.feature, histories[history].blob.stream
-            )))
+            )).with_entity(entry.feature.as_str()))
         })
         .collect()
 }
@@ -7956,37 +7983,48 @@ fn scope_history(
     candidates.find(|index| is_history_of_blob(bound, histories[*index].name))
 }
 
-fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
+fn unique_or_scope_history(
+    histories: &[History<'_>],
+    tail: &Tail<'_>,
+    state: i64,
+) -> Result<usize, Vec<usize>> {
     let stored = histories
         .iter()
         .enumerate()
         .filter(|(_, history)| history.states.contains_key(&state))
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
-    let history = match stored.as_slice() {
-        [] if state == 0
-            && histories.iter().any(|history| {
-                history
-                    .states
-                    .contains_key(&stored_states::UNNUMBERED_HEAD)
-            }) =>
-        {
-            return Kind::Unresolved(
-                "it stores the state id 0, which is the identity of a history head that no item is taken to commit"
-                    .to_owned(),
-            )
+    match stored.as_slice() {
+        [one] => Ok(*one),
+        [] => Err(stored),
+        _ => scope_history(histories, tail, stored.iter().copied()).ok_or(stored),
+    }
+}
+
+fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
+    let history = match unique_or_scope_history(histories, tail, state) {
+        Ok(history) => history,
+        Err(stored) if stored.is_empty() => {
+            if state == 0
+                && histories
+                    .iter()
+                    .any(|history| history.states.contains_key(&stored_states::UNNUMBERED_HEAD))
+            {
+                return Kind::Unresolved(
+                    "it stores the state id 0, which is the identity of a history head that no item is taken to commit"
+                        .to_owned(),
+                );
+            }
+            return Kind::Unresolved(format!("the file stores no state {state}"));
         }
-        [] => return Kind::Unresolved(format!("the file stores no state {state}")),
-        [one] => Some(*one),
-        _ => scope_history(histories, tail, stored.iter().copied()),
-    };
-    let Some(history) = history else {
-        return Kind::Ambiguous {
-            state,
-            stored,
-            previous: tail.previous,
-            contested: None,
-        };
+        Err(stored) => {
+            return Kind::Ambiguous {
+                state,
+                stored,
+                previous: tail.previous,
+                contested: None,
+            };
+        }
     };
     Kind::Bound {
         history,

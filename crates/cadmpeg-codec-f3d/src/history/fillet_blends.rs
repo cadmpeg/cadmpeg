@@ -954,7 +954,7 @@ pub(crate) fn bind_treatment_edges(
                     candidates.len(),
                     if covering_only == 1 { "history" } else { "histories" },
                 ),
-            }));
+            }).with_entity(treatment.feature.as_str()));
             if let Some(history) = histories.get(*history) {
                 inferred_scope_histories.push((treatment.scope.id.clone(), history.id.clone()));
             }

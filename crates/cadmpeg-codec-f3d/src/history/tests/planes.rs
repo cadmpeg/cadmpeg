@@ -2,8 +2,35 @@
 
 use crate::design::scope_histories::HistoryDraft;
 use crate::history::selection::{
-    bind_mirror_selection_planes, historical_loop_plane, historical_mirror_plane,
+    finish_mirror_selection_planes, historical_loop_plane, historical_mirror_plane,
+    prepare_mirror_selection_planes, visit_mirror_face_plane_job, MirrorFacePlaneOutcome,
+    MirrorSelectionInputs,
 };
+
+fn bind_mirror_selection_planes(
+    scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+    inputs: &MirrorSelectionInputs<'_>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let (plan, jobs) = prepare_mirror_selection_planes(scopes, inputs);
+    let batches = crate::history::binding_histories::visit_histories_with_topology(
+        inputs.histories,
+        jobs,
+        true,
+        |all, h, _s, topology, group, out: &mut Vec<MirrorFacePlaneOutcome>| {
+            for job in group {
+                out.push(visit_mirror_face_plane_job(&all[h], topology, &job));
+            }
+        },
+    );
+    finish_mirror_selection_planes(
+        plan,
+        batches.into_iter().flatten(),
+        scopes,
+        inputs.operands,
+        inputs.identities,
+        (inputs.histories, inputs.scope_histories),
+    )
+}
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalTopology, AsmHistory,
