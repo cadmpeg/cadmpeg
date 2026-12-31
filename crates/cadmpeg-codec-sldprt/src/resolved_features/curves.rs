@@ -33,7 +33,7 @@ use crate::sole::{same_ends, sole};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain, Link};
+use cadmpeg_ir::design::regions::chains::{bounds_area, chains, loops, Chain, Link};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -1217,14 +1217,11 @@ fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
             ends.push([start.as_str(), end.as_str()]);
         }
     }
-    let mut loops = Vec::new();
-    for chain in chains(&ends) {
-        match chain {
-            Chain::Closed(links) => loops.push(links),
-            Chain::Branched(part) if !reject_branching_components => {
-                loops.extend(first_free_loops(&ends, part));
-            }
-            Chain::Branched(_) | Chain::Open(_) => {}
+    let found = loops(&ends);
+    let mut closed = found.closed;
+    if !reject_branching_components {
+        for part in found.branched {
+            closed.extend(first_free_loops(&ends, part));
         }
     }
     let is_spline = |curve: usize| {
@@ -1233,12 +1230,12 @@ fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
             SketchGeometryDefinition::Nurbs { .. }
         )
     };
-    loops.retain(|links| {
+    closed.retain(|links| {
         (links.len() > 1 || is_spline(links[0].curve))
             && bounds_area(links, |curve| is_line(curves[curve]))
     });
-    loops.sort_by_key(|links| links[0].curve);
-    for links in loops {
+    closed.sort_by_key(|links| links[0].curve);
+    for links in closed {
         let mut profile = links
             .into_iter()
             .map(|link| SketchEntityUse {
