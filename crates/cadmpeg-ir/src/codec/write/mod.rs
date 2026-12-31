@@ -238,9 +238,9 @@ pub trait Encoder: encoder_sealed::Sealed {
     /// [`EncodeInput::outputs`] names no output the writer produces. Never
     /// refuses on scope. A document that records less depth than
     /// [`Self::demand`] is planned from what it holds, and the report notes
-    /// the shortfall. Charges `export:record.invalid` for each Error of
-    /// [`EncodeInput::validation`] that the output carries, then refuses with
-    /// [`EncodeError::StrictRejected`] where [`EncodeInput::strictness`]
+    /// the shortfall. Charges `export:record.invalid` for each Error of the
+    /// check ([`EncodeInput::checked`]) that the output carries, then refuses
+    /// with [`EncodeError::StrictRejected`] where [`EncodeInput::strictness`]
     /// refuses an entry of the completed report (§3.4, Refusals).
     fn plan(&self, input: EncodeInput<'_>) -> Result<ExportPlan, EncodeError>;
 }

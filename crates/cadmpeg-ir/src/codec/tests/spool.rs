@@ -3,11 +3,13 @@
 use std::cell::Cell;
 
 use super::decoded;
-use crate::codec::write::{CadirEncoder, EncodeInput, Encoder, ExportPlan};
+use crate::codec::write::{CadirEncoder, CheckedDocument, EncodeInput, Encoder, ExportPlan};
 use crate::codec::DecodeResult;
 use crate::examples::unit_cube;
 use crate::hash::digest::Sha256Digest;
+use crate::report::check::{Check, Finding, ValidationCoverage, ValidationReport};
 use crate::report::strictness::Strictness;
+use crate::report::Severity;
 use cadmpeg_core::decode::{
     DecodeArena, DecodeContext, DecodePolicy, MemorySpool, Spool, SpoolStorage,
 };
@@ -112,6 +114,49 @@ fn a_cadir_plan_writes_the_rendering_its_decode_spooled() {
 
     assert_eq!(spool.opened.get(), opened, "the plan renders again");
     assert_eq!(spooled(plan), held);
+}
+
+struct CheckedDecode<'a> {
+    input: EncodeInput<'a>,
+    report: ValidationReport,
+}
+
+impl CheckedDocument for CheckedDecode<'_> {
+    fn input(&self) -> EncodeInput<'_> {
+        self.input
+    }
+
+    fn report(&self) -> &ValidationReport {
+        &self.report
+    }
+}
+
+#[test]
+fn a_plan_that_writes_a_rendering_carries_the_errors_of_the_check() {
+    let mut result = decode(Some(&MemorySpool));
+    let rendering = result.take_rendering().unwrap();
+    let error = Finding::new(
+        Check::ReferentialIntegrity,
+        crate::rule_name!("test.fixture-reference"),
+        Severity::Error,
+        "error".into(),
+    );
+    let checked = CheckedDecode {
+        input: unedited(&result),
+        report: ValidationReport {
+            findings: vec![error.clone()],
+            ..ValidationReport::new(ValidationCoverage::default())
+        },
+    };
+    let spool = Counted::default();
+
+    let plan = CadirEncoder
+        .plan_rendered(EncodeInput::checked(&checked).with_spool(&spool), rendering)
+        .unwrap();
+
+    assert_eq!(spool.opened.get(), 0, "the plan renders again");
+    assert_eq!(plan.carried_errors(), [error]);
+    assert_eq!(spooled(plan), held_payload(&result));
 }
 
 #[test]
