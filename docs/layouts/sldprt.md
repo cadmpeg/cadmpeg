@@ -7255,7 +7255,7 @@ Unstated regions:
 Spec §11.9 · layout: byte offsets · size: 33 B
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/frame.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -7268,7 +7268,7 @@ Parsed by:
 Spec §11.9 · layout: byte offsets · size: 105 B
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/frame.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

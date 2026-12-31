@@ -153,17 +153,12 @@ fn block_map_follows(reader: &Reader<'_>) -> Res<bool> {
     let id_at = at_off(reader.p, block_map::IDENTIFIER, "block map identifier")?;
     let identifier = reader.pu32(id_at)?;
     let at = at_off(reader.p, block_map::LEN, "block map len")?;
-    if identifier <= block_map::COUNT_VALUE
-        || !reader.eq(at, &[0xff, 0xff])
-        || !isclass(reader, at, &["sgBlock"])?
-    {
+    let body = declaration_at(reader.b, at)
+        .filter(|declared| declared.name == "sgBlock")
+        .and_then(|declared| declared.body());
+    let Some(body) = body.filter(|_| identifier > block_map::COUNT_VALUE) else {
         return Ok(false);
-    }
-    let name_len_at = at_off(at, class_head::NAME_LENGTH, "block map name length")?;
-    let body = at
-        .checked_add(class_head::LEN)
-        .and_then(|p| p.checked_add(usize::from(reader.pu16(name_len_at).ok()?)))
-        .ok_or_else(|| bad("block map body"))?;
+    };
     let zero_at = at_off(body, block_head::ZERO, "block map zero")?;
     let body_id_at = at_off(body, block_head::IDENTIFIER, "block map body id")?;
     Ok(reader.pu32(zero_at)? == block_head::ZERO_VALUE && reader.pu32(body_id_at)? == identifier)
@@ -8420,12 +8415,7 @@ pub(crate) fn sgblock(r: &mut Reader<'_>) -> Res<V> {
     }
     let class = Arc::<str>::from("sgEntHandleData_c");
     if r.eq(r.p, &[0xff, 0xff]) {
-        r.skip(2);
-        r.u16()?;
-        let len = usize::from(r.u16()?);
-        let name = r.slice(r.p, len).to_vec();
-        r.skip(len);
-        if name.as_slice() != b"sgEntHandleData_c" {
+        if r.declared_class(r.p)? != class {
             return Err(bad("sgBlock handle data class"));
         }
         r.known.insert(r.counter, class.clone());

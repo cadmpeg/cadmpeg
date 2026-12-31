@@ -179,20 +179,18 @@ pub(crate) fn coverage(
 }
 
 pub(crate) fn resolved_count(resolved: &[u8]) -> Option<u32> {
-    if declaration_at(resolved, 0) || declaration_at(resolved, COMPOUND_OPENING_LEN) {
+    if declares_at(resolved, 0) || declares_at(resolved, COMPOUND_OPENING_LEN) {
         return None;
     }
     View::u32_le_at(resolved, 0)
 }
 
 pub(crate) fn compound_opening(resolved: &[u8]) -> bool {
-    !declaration_at(resolved, 0) && declaration_at(resolved, COMPOUND_OPENING_LEN)
+    !declares_at(resolved, 0) && declares_at(resolved, COMPOUND_OPENING_LEN)
 }
 
-fn declaration_at(stream: &[u8], at: usize) -> bool {
-    at.checked_add(NEW_CLASS_TAG.len())
-        .and_then(|end| stream.get(at..end))
-        == Some(&NEW_CLASS_TAG[..])
+fn declares_at(stream: &[u8], at: usize) -> bool {
+    declaration_at(stream, at).is_some()
 }
 
 fn count_overflow() -> CodecError {

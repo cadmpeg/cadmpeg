@@ -10,6 +10,7 @@ use cadmpeg_ir::transform::Transform;
 
 use super::classes::{Classes, Kind, Opener};
 use super::text::{has, tag, tag_before, text, Tag};
+use crate::carchive::rules::frame::{scale_at, stored_frame};
 use crate::framed_string::MARKER;
 use crate::layout::listed_component_box as stored_box;
 use crate::layout::listed_component_box_absent as box_absent;
@@ -17,8 +18,6 @@ use crate::layout::listed_component_comment_tail as comment_tail;
 use crate::layout::listed_component_comment_tail_short as short_comment_tail;
 use crate::layout::listed_component_configuration_tail as configuration_tail;
 use crate::layout::listed_component_document_tail as document_tail;
-use crate::layout::listed_component_placement as straight;
-use crate::layout::listed_component_placement_turned as turned;
 use crate::layout::listed_entry_message_tail as message_tail;
 use crate::layout::listed_entry_name_tail as name_tail;
 use crate::layout::listed_entry_name_tail_short as short_name_tail;
@@ -359,38 +358,23 @@ fn placed(
     )))
 }
 
-/// A rotation flag, the rotation of the row-vector matrix when it is set, the
-/// translation in metres and the scale `1`.
+/// A stored frame whose translation is in metres. Only a frame of scale `1` places the
+/// component.
 fn placement(payload: &[u8], at: usize) -> Option<(Option<Transform>, usize)> {
-    let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
-    let (rotation, translation, scale, len) = match *payload.get(at)? {
-        straight::TURNED_VALUE => (
-            identity,
-            straight::TRANSLATION,
-            straight::SCALE,
-            straight::LEN,
-        ),
-        turned::TURNED_VALUE => (
-            View::f64s_le_at(payload, at.checked_add(turned::ROTATION)?)?,
-            turned::TRANSLATION,
-            turned::SCALE,
-            turned::LEN,
-        ),
-        _ => return None,
-    };
-    let translation = View::f64s_le_at::<3>(payload, at.checked_add(translation)?)?;
-    let [scale] = View::f64s_le_at(payload, at.checked_add(scale)?)?;
-    let mut rows = [[0.0_f64; 4]; 3];
-    for (i, row) in rows.iter_mut().enumerate() {
-        for (j, cell) in row.iter_mut().take(3).enumerate() {
-            let index = j.checked_mul(3)?.checked_add(i)?;
-            *cell = *rotation.get(index)?;
+    let scale = scale_at(payload, at)?;
+    View::f64_le_at(payload, scale)?;
+    let end = scale.checked_add(8)?;
+    let placed = stored_frame(payload, at).and_then(|frame| {
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let rotation = frame.rotation.unwrap_or(identity);
+        let mut rows = [[0.0_f64; 4]; 3];
+        for (i, row) in rows.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().take(3).enumerate() {
+                *cell = *rotation.get(j.checked_mul(3)?.checked_add(i)?)?;
+            }
+            row[3] = frame.translation[i] * NATIVE_TO_IR;
         }
-        row[3] = translation[i] * NATIVE_TO_IR;
-    }
-    let one = scale.to_bits() == 1.0_f64.to_bits();
-    let placed = Transform::affine(rows)
-        .filter(|_| one)
-        .and_then(|transform| transform.component_placement(EPS_PLACEMENT_SIMILARITY));
-    Some((placed, at.checked_add(len)?))
+        Transform::affine(rows)?.component_placement(EPS_PLACEMENT_SIMILARITY)
+    });
+    Some((placed, end))
 }

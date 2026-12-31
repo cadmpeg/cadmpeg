@@ -39,11 +39,14 @@ pub(crate) fn frame_end(r: &Reader<'_>, at: usize) -> Option<usize> {
 }
 
 fn stored_frame_end(bytes: &[u8], at: usize) -> Option<usize> {
-    let count = value_count(*bytes.get(at)?)?;
-    let scale = at
-        .checked_add(1)?
-        .checked_add(8_usize.checked_mul(count)?)?;
+    let scale = scale_at(bytes, at)?;
     (View::f64_le_at(bytes, scale)? == 1.0).then_some(scale.checked_add(8)?)
+}
+
+/// Where the scale of the frame at `at` stands.
+pub(crate) fn scale_at(bytes: &[u8], at: usize) -> Option<usize> {
+    let count = value_count(*bytes.get(at)?)?;
+    at.checked_add(1)?.checked_add(8_usize.checked_mul(count)?)
 }
 
 /// The numbers of a stored frame.

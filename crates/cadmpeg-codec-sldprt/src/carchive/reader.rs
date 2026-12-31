@@ -27,6 +27,7 @@ use crate::archive::clipped;
 use crate::axis_tail::AxisTail;
 use crate::declaration::declaration_at;
 use crate::framed_string::{text_range, MARKER as STRING_MARKER};
+use crate::layout::mfc_new_class_header as header;
 use crate::layout::stream_end_trailer;
 use crate::sole::sole;
 
@@ -2696,6 +2697,23 @@ impl<'b> Reader<'b> {
         text_range(self.b, self.p).ok_or(Stop::End(self.p))
     }
 
+    /// The class that the declaration at `at` names. The reader moves to the object's body. A
+    /// `ff ff` that states no class name, such as the word before `ff ff 00 00`, is a class
+    /// without a name.
+    pub(crate) fn declared_class(&mut self, at: usize) -> Res<Arc<str>> {
+        if at
+            .checked_add(header::LEN)
+            .is_none_or(|end| end > self.b.len())
+        {
+            return Err(Stop::End(at));
+        }
+        let (declared, body) = declaration_at(self.b, at)
+            .and_then(|declared| Some((declared, declared.body()?)))
+            .ok_or_else(|| Stop::Unknown("".into()))?;
+        self.p = body;
+        Ok(declared.name.into())
+    }
+
     pub(crate) fn ptr(&mut self, want: Option<&[&str]>) -> Res<Ptr> {
         self.check_depth_stop()?;
         let w = self.u16()?;
@@ -2716,18 +2734,8 @@ impl<'b> Reader<'b> {
             self.check_object_depth()?;
         }
         let class: Arc<str> = if w == 0xffff {
-            self.u16()?;
-            let n = usize::from(self.u16()?);
-            let start = self.p;
-            let end = start.checked_add(n).ok_or(Stop::End(start))?;
-            let bytes = &self.b[start.min(self.b.len())..end.min(self.b.len())];
-            let class: Arc<str> = bytes
-                .iter()
-                .map(|&byte| char::from(byte))
-                .collect::<String>()
-                .into();
-            self.p = end;
-            self.note_declared_opening(self.counter, end);
+            let class = self.declared_class(at)?;
+            self.note_declared_opening(self.counter, self.p);
             self.known.insert(self.counter, class.clone());
             self.bump_counter()?;
             class

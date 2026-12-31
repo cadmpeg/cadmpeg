@@ -1307,15 +1307,12 @@ pub(crate) fn reldimension(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("relation dimension: no name token"));
     };
     while r.p < name && !r.eq(r.p, &STRING_MARKER) {
-        let saved = r.snapshot();
-        match r.ptr(None) {
+        let mut failed = r.p;
+        match r.attempt(|r| r.ptr(None).inspect_err(|_| failed = r.p))? {
             Ok(_) => {}
-            Err(Stop::Unknown(class)) if class.is_empty() => {
-                r.restore(saved);
-                break;
-            }
+            Err(Stop::Unknown(class)) if class.is_empty() => break,
             Err(Stop::Bad(_) | Stop::Unknown(_))
-                if r.p > name || r.find(DECLARATION, r.p, name).is_none() =>
+                if failed > name || r.find(DECLARATION, failed, name).is_none() =>
             {
                 break
             }

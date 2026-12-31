@@ -498,13 +498,8 @@ fn skip_pointer(payload: &[u8], at: usize, end: usize) -> Option<usize> {
         return Some(next);
     }
     if tag == u16::MAX {
-        let schema = View::u16_le_at(payload, next)?;
-        if schema > 1 {
-            return None;
-        }
-        let len = usize::from(View::u16_le_at(payload, next.checked_add(2)?)?);
-        let name_end = next.checked_add(4)?.checked_add(len)?;
-        return (name_end <= end).then_some(name_end);
+        let declared = declaration_at(payload, at).filter(|declared| declared.schema <= 1)?;
+        return declared.body().filter(|&body| body <= end);
     }
     let (_, next) = class_tag_at(payload, at).or_else(|| back_ref_at(payload, at))?;
     (next <= end).then_some(next)
