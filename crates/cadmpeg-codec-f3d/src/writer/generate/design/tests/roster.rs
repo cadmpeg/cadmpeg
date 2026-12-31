@@ -3,6 +3,7 @@
 //! "Records of a Base Feature design"), read back from the archive's
 //! segments.
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeSet;
 use std::io::{Cursor, Read};
 
@@ -30,9 +31,7 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn take(&mut self, count: usize) -> &[u8] {
-        let slice = &self.bytes[self.at..self.at + count];
-        self.at += count;
-        slice
+        take_at(self.bytes, &mut self.at, count).expect("record bytes")
     }
     fn u32(&mut self) -> u32 {
         u32::from_le_bytes(self.take(4).try_into().expect("four bytes"))
