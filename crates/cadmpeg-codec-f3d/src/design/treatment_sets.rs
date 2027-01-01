@@ -110,7 +110,9 @@ pub(crate) fn rounds<'a>(
             }
         }
     }
-    let listed = !rounds.is_empty() && rounds.iter().all(|round| round.group.is_some());
+    if !rounds.is_empty() && rounds.iter().all(|round| round.group.is_some()) {
+        return rounds;
+    }
     for assignment in records.radius_groups() {
         let group = groups
             .iter()
@@ -128,9 +130,6 @@ pub(crate) fn rounds<'a>(
             (None, [group]) => vec![by_role(Some(group), records)],
             (None, _) => Vec::new(),
         };
-    }
-    if listed {
-        return rounds;
     }
     for group in unheld(&groups, rounds.iter().filter_map(|round| round.group)) {
         rounds.push(Round {

@@ -178,6 +178,42 @@ fn a_group_that_the_set_list_does_not_name_has_no_set() {
 }
 
 #[test]
+fn the_owners_of_a_radius_group_give_no_set_to_a_group_that_the_list_does_not_name() {
+    let mut document = Document::new([referring(
+        fillet_scope(cadmpeg_core::json!({
+            "form": "compact", "rolling_ball_corner": true,
+            "sets": [constant_set(200, 110, 20)]
+        })),
+        &[100, 110, 20, 30],
+    )])
+    .groups([
+        group(0, 100, &[101], EDGES),
+        group(1, 110, &[111, 112], EDGES),
+    ])
+    .owners([(20, 0.2), (30, 1.0)]);
+    document
+        .records
+        .design_fillet_radius_groups
+        .push(DesignFilletRadiusGroup {
+            id: format!("{STREAM}:fillet-radius-group#100"),
+            scope_record_index: crate::design_v11::body::tests::SCOPE,
+            group_ordinal: 0,
+            group_record_index: 100,
+            edge_operand_record_indices: Vec::new(),
+            law: DesignFilletRadiusLaw::Constant {
+                radius_parameter_record_index: 19,
+            },
+            tangency_weight_parameter_record_index: Some(29),
+        });
+    let stated = document.stated();
+    assert!(stated.noted(F3dLossCode::FeatureFilletGroupUnlistedAssumed));
+    let [set] = fillet(&stated).sets.as_slice() else {
+        panic!("expected one set")
+    };
+    assert_eq!(seeds(section(set).0), [111, 112]);
+}
+
+#[test]
 fn a_fillet_group_whose_every_member_is_a_lost_edge_reference_reports_it_by_ordinal() {
     let mut document = Document::new([fillet_scope(cadmpeg_core::json!({
         "form": "current", "rolling_ball_corner": false,
