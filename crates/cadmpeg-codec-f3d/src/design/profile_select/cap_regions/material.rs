@@ -1697,10 +1697,16 @@ struct Picked {
 }
 
 /// Whether all heights that the step changes over one of the regions are
-/// material of a body before it. A Join copies the faces of each target body
-/// into its result, and the state after it can keep the target body.
-fn copies_another_body(before: &State<'_>, regions: &[Picked], tolerance: f64) -> bool {
-    let bodies = before
+/// material of other bodies before it. A Join copies the faces of each target
+/// body into its result, and the state after it can keep the target body. A
+/// body with material outside the result is no target.
+fn copies_another_body(
+    (before, change): (&State<'_>, &Change),
+    sampled: &[Sampled<'_>],
+    regions: &[Picked],
+    tolerance: f64,
+) -> bool {
+    let mut bodies = before
         .topology
         .bodies
         .iter()
@@ -1710,17 +1716,39 @@ fn copies_another_body(before: &State<'_>, regions: &[Picked], tolerance: f64) -
             bodies: vec![covers],
         })
         .collect::<Vec<_>>();
-    regions.iter().any(|region| {
-        region.columns.iter().all(|(point, spans)| {
-            // The copy of a face that is not read hides the point in the result.
-            let held = bodies
-                .iter()
-                .filter_map(|body| body.over(*point, tolerance))
-                .flatten()
-                .collect();
-            without(spans, &joined_spans(held, tolerance), tolerance).is_empty()
+    let is_copied = |bodies: &[Solids]| {
+        regions.iter().any(|region| {
+            region.columns.iter().all(|(point, spans)| {
+                // The copy of a face that is not read hides the point in the result.
+                let held = bodies
+                    .iter()
+                    .filter_map(|body| body.over(*point, tolerance))
+                    .flatten()
+                    .collect();
+                without(spans, &joined_spans(held, tolerance), tolerance).is_empty()
+            })
         })
-    })
+    };
+    if !is_copied(&bodies) {
+        return false;
+    }
+    bodies.retain(|body| {
+        let compared = body
+            .faces
+            .checked_add(change.after.faces)
+            .and_then(|faces| faces.checked_mul(sampled.len()));
+        if compared.is_none_or(|compared| compared > MAX_COLUMN_FACES) {
+            return true;
+        }
+        let mut points = sampled.iter().filter_map(|region| region.point);
+        points.all(|point| {
+            let own = body.over(point, tolerance);
+            let result = change.after.over(point, tolerance);
+            own.zip(result)
+                .is_none_or(|(own, result)| without(&own, &result, tolerance).is_empty())
+        })
+    });
+    is_copied(&bodies)
 }
 
 /// The regions that each side bounds.
@@ -2331,7 +2359,12 @@ fn changed_regions_with(
         return Ok(None);
     }
     if travel.operation == DesignExtrudeOperation::Join
-        && copies_another_body(&State::new(frame, before, tolerance), &shown, tolerance)
+        && copies_another_body(
+            (&State::new(frame, before, tolerance), change),
+            &sampled,
+            &shown,
+            tolerance,
+        )
     {
         return Ok(None);
     }

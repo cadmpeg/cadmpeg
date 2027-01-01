@@ -15,7 +15,8 @@ use super::{
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
     analytic_segment_intersections, boundary_use_carrier, boundary_use_samples, detached_curves,
-    entities_share_carrier, profile_nesting, run_together, sketch_geometry_parameter_range,
+    entities_share_carrier, profile_nesting, run_together, sketch_entity_endpoints,
+    sketch_geometry_parameter_range,
 };
 use crate::design::profiles::{
     PlanarProfileRef, RegionRing, SketchProfileBoundaryUse, SketchProfileRegion,
@@ -1339,6 +1340,8 @@ fn were_joined(
             .is_some_and(|detached| detached == [true, true])
 }
 
+/// Whether the stored rings name all curves of `regions` that they give a side
+/// with the area on the other side.
 fn lies_on_other_sides(
     regions: &[SketchProfileRegion],
     stored: &Stored,
@@ -1361,13 +1364,68 @@ fn lies_on_other_sides(
             let Some(stated) = stored.sides.get(curve) else {
                 continue;
             };
-            if stated[usize::from(*reversed)] {
+            if stated[usize::from(*reversed)]
+                || twin_states_side(curve, *reversed, stored, resolution)?
+            {
                 return Ok(false);
             }
             other = true;
         }
     }
     Ok(other)
+}
+
+/// Whether the stored rings name a second curve along the whole of `curve`, with
+/// the area on the left of a walk along `curve`, or of a walk against it where
+/// `reversed` holds. A closed curve has no such second curve.
+fn twin_states_side(
+    curve: &SketchEntityId,
+    reversed: bool,
+    stored: &Stored,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    let tolerance = resolution.linear_tolerance;
+    let near = |a: Point2, b: Point2| distance(a, b) <= tolerance;
+    let find = |id: &SketchEntityId| {
+        let entity = resolution.profile_work.find_entity(resolution.entities, id);
+        entity.filter(|entity| !entity.construction)
+    };
+    let Some(own) = find(curve) else {
+        return Ok(false);
+    };
+    let Some([start, end]) = sketch_entity_endpoints(own, resolution.ctx)? else {
+        return Ok(false);
+    };
+    if near(start, end) {
+        return Ok(false);
+    }
+    for (id, stated) in &stored.sides {
+        if id == curve {
+            continue;
+        }
+        let Some(twin) = find(id) else {
+            continue;
+        };
+        let Some([from, to]) = sketch_entity_endpoints(twin, resolution.ctx)? else {
+            continue;
+        };
+        let is_against = near(start, to) && near(end, from);
+        if !(is_against || near(start, from) && near(end, to)) {
+            continue;
+        }
+        let segments = own
+            .geometry
+            .whole_segment()
+            .zip(twin.geometry.whole_segment());
+        let runs_along = match segments {
+            Some((own, twin)) => near(own.middle(), twin.middle()),
+            None => run_together(own, twin, tolerance),
+        };
+        if runs_along && stated[usize::from(reversed != is_against)] {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Each boundary curve of `region`, and whether the traversal that has the

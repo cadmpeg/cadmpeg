@@ -850,21 +850,26 @@ fn two_changed_bodies_with_an_unread_face_show_no_region() {
     );
 }
 
+/// The number of picked regions when `others` are one more body before and after
+/// the step, which fills the last two cells up to the heights 2 and 3 beside a
+/// block of the height 1.
+fn picked_beside_a_body(others: &[Block], operation: DesignExtrudeOperation) -> Option<usize> {
+    let target = block(10, [0.0, 1.0], 0.0, 1.0);
+    let filled = [
+        block(12, [1.0, 2.0], 0.0, 2.0),
+        block(13, [2.0, 3.0], 0.0, 3.0),
+    ];
+    let slots = others.iter().map(|block| block.slot).collect::<Vec<_>>();
+    let before = [&[target][..], others].concat();
+    let after = [&[target][..], others, &filled].concat();
+    let states = [before, after].map(|blocks| (with_own_body(body(&blocks), &slots), Vec::new()));
+    let through = travel(operation, TravelSides::One(TravelEnd::ThroughAll));
+    picked_between(states, &through).map(|regions| regions.len())
+}
+
 #[test]
 fn a_join_that_copies_another_target_body_shows_no_region() {
-    let shown = |other: Block, operation| {
-        let target = block(10, [0.0, 1.0], 0.0, 1.0);
-        let joined = [
-            target,
-            other,
-            block(12, [1.0, 2.0], 0.0, 2.0),
-            block(13, [2.0, 3.0], 0.0, 3.0),
-        ];
-        let states = [&[target, other][..], &joined]
-            .map(|blocks| (with_own_body(body(blocks), &[other.slot]), Vec::new()));
-        let through = travel(operation, TravelSides::One(TravelEnd::ThroughAll));
-        picked_between(states, &through).map(|regions| regions.len())
-    };
+    let shown = |other: Block, operation| picked_beside_a_body(&[other], operation);
     let whole = block(11, [1.0, 2.0], 0.0, 2.0);
     let lower = block(11, [1.0, 2.0], 0.0, 1.0);
     let beside = block(11, [4.0, 5.0], 0.0, 2.0);
@@ -872,6 +877,18 @@ fn a_join_that_copies_another_target_body_shows_no_region() {
     assert_eq!(shown(lower, DesignExtrudeOperation::Join), Some(2));
     assert_eq!(shown(beside, DesignExtrudeOperation::Join), Some(2));
     assert_eq!(shown(whole, DesignExtrudeOperation::NewBody), Some(2));
+}
+
+/// The upper block lies over the first cell, where the result of the step ends at
+/// the height 1.
+#[test]
+fn a_body_with_material_outside_the_result_is_no_target_of_a_join() {
+    let whole = block(11, [1.0, 2.0], 0.0, 2.0);
+    let inside = block(14, [0.0, 1.0], 0.0, 1.0);
+    let upper = block(14, [0.0, 1.0], 1.0, 3.0);
+    let shown = |others: &[Block]| picked_beside_a_body(others, DesignExtrudeOperation::Join);
+    assert_eq!(shown(&[whole, inside]), None);
+    assert_eq!(shown(&[whole, upper]), Some(2));
 }
 
 /// Heights beyond every block.
