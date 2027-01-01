@@ -3407,26 +3407,19 @@ ISO 10303-43 representation relationship with an
 `transform_item_2` to `rep_2`. ISO/TS 10303-1345 defines the occurrence
 convention as child in `rep_1` and parent in `rep_2`: `transform_item_1` is in
 the child frame and `transform_item_2` is in the parent frame.
-ISO 10303-43 rule WR2 of `representation_relationship_with_transformation`
-requires `rep_1` to use `transform_item_1` and `rep_2` to use
-`transform_item_2`, and rule WR1 requires the two contexts to differ. An item
-has its coordinates in the context of the representation that lists it.
 CADIR decision: for a child-to-parent occurrence relationship, the placement
 is `transform_item_2` composed with the inverse of `transform_item_1`. If the
 relationship endpoints are parent-to-child, CADIR swaps the two items before
-computing that same child-to-parent transform. Some writers cross the items:
-`rep_1` lists `transform_item_2`, `rep_2` lists `transform_item_1`, and the
-endpoints do not also list the items in the order of WR2. Such a file
-contradicts WR2, and ISO 10303-43 does not say whether the lists or the order
-is wrong. CADIR decision: where each endpoint is the representation of its own
-product definition, the item lists decide, and CADIR swaps the two items once
-more, so each item is read in the frame of the representation that lists it.
-Where an endpoint only stands for a definition representation (see below), its
-list does not show which frame the product has, and the items follow the
-endpoint order. Both readings charge `product.occurrence-placement-inferred`.
-Where the lists do not cross both items, the items follow the endpoint order
-without a loss. An endpoint pairing that is absent or ambiguous leaves the
-placement unresolved.
+computing that same child-to-parent transform. Neither endpoint order nor
+item order is ignored; an endpoint pairing that is absent or ambiguous leaves
+the placement unresolved.
+Rule WR2 of ISO 10303-43 `representation_relationship_with_transformation`
+requires `rep_1` to use `transform_item_1` and `rep_2` to use
+`transform_item_2`. The items are crossed where `rep_2` alone lists
+`transform_item_1` and `rep_1` alone lists `transform_item_2`. CADIR decision:
+crossed items also follow the order of the endpoints. This is an assumption
+(open item PS-6545). It charges `product.occurrence-placement-inferred` where
+the opposite order gives another placement.
 An occurrence placement belongs to its defining relationship and representation
 context. The endpoints of the `SHAPE_REPRESENTATION_RELATIONSHIP` that a
 `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` names are `rep_1`, the shape
@@ -3459,13 +3452,27 @@ join to it, in either direction:
 - **Two contexts:** the relation of the two frames is not stated. CADIR takes
   them as equal and charges `product.occurrence-placement-inferred`.
 - **Cycle:** a group with more than one path between two of its members leaves
-  the endpoint unresolved. Several records between the same two representations
-  are one link.
+  the endpoint unresolved. Several untransformed records between the same two
+  representations are one link.
 - **Several definitions:** a group with more than one representation that a
   `SHAPE_DEFINITION_REPRESENTATION` names leaves the endpoint unresolved. This
   covers a path through another product, and a child and a parent in one group.
-- **Transformation:** a relationship with a transformation is not part of a
-  path. A plain `REPRESENTATION_RELATIONSHIP` is not either.
+- **Transformation:** an untransformed link and a transformation between the
+  same two representations contradict each other. A
+  `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` that joins two members of
+  the group, directly or over other representations, leaves the endpoint
+  unresolved. One that joins the child and the parent beside the occurrence
+  relationship does the same. The relationship that places another usage states
+  no relation between the members. A group does not extend over a transformation
+  or over a plain `REPRESENTATION_RELATIONSHIP`.
+
+An endpoint stands for a definition representation only for a usage that has no
+other placement of its own: a resolved relationship between the
+representations that the `SHAPE_DEFINITION_REPRESENTATION` records name, or a
+`MAPPED_ITEM` in the representation of the usage, precedes it. Several resolved
+relationships that reach the product definitions through such endpoints place
+nothing. An occurrence without a placement charges
+`product.nauo-placement-unresolved`.
 
 If neither order, or both orders, identifies the child and parent
 representations, the occurrence placement is unresolved.

@@ -25,7 +25,7 @@ use crate::parse::{Exchange, RawRecord, Value};
 use super::decode_text;
 use super::geometry::GeometryData;
 use super::header::application_context;
-use super::representation::StandsFor;
+use super::representation::RepresentationLinks;
 use super::topology::TopologyData;
 use super::StageOutcome;
 
@@ -1084,40 +1084,44 @@ fn occurrence_placements(
             definitions.insert(definition);
         }
     }
+    let occurrence_relations = exchange
+        .entities("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")
+        .filter(|(_, record)| related_usage(record, pds, usages).is_some())
+        .filter_map(|(_, record)| {
+            named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 0)?.reference()
+        })
+        .collect();
     let mut relations = OccurrenceRelations {
         exchange,
         pds,
         usages,
         definition_representations,
-        stands_for: super::representation::stands_for(exchange, &definitions_by_representation),
+        links: RepresentationLinks::new(
+            exchange,
+            &definitions_by_representation,
+            &occurrence_relations,
+        ),
         items: BTreeMap::new(),
     };
     let mut result = BTreeMap::new();
     let mut context_candidates = BTreeMap::<u64, Vec<u64>>::new();
+    let mut linked_candidates = BTreeMap::<u64, Vec<OccurrencePlacementDefinition>>::new();
     let mut assumed_frames = BTreeSet::new();
     let mut crossed_items = BTreeSet::new();
     for (record_id, record) in exchange.entities("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION") {
-        let Some(placement) = relations.placement(record) else {
+        let Some(placement) = relations.placement(record_id, record) else {
             continue;
         };
-        match occurrence_transform(placement.source, geometry) {
-            Ok(Some(transform)) => {
-                let grouped = context_candidates.entry(placement.usage).or_default();
+        if placement.through_links {
+            let candidates = linked_candidates.entry(placement.usage).or_default();
+            candidates.push(placement);
+        } else if let Some((transform, assumed_order)) = placement.resolve(geometry, losses) {
+            let grouped = context_candidates.entry(placement.usage).or_default();
 
-                grouped.push(record_id);
-                result.insert(placement.usage, transform);
-                if !placement.same_frames {
-                    assumed_frames.insert(placement.usage);
-                }
-                if placement.crossed_items {
-                    crossed_items.insert(placement.usage);
-                }
-            }
-            Ok(None) => {}
-            Err(error) => {
-                losses.push(StepLossCode::DecodeWarning.note(format!(
-                    "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION #{record_id} has an invalid placement: {error}"
-                )));
+            grouped.push(record_id);
+            result.insert(placement.usage, transform);
+            if assumed_order {
+                crossed_items.insert(placement.usage);
             }
         }
     }
@@ -1215,6 +1219,24 @@ fn occurrence_placements(
             }
         }
     }
+    for (&usage, candidates) in &linked_candidates {
+        if result.contains_key(&usage) || ambiguous.contains_key(&usage) {
+            continue;
+        }
+        let resolved = candidates
+            .iter()
+            .filter_map(|placement| Some((placement, placement.resolve(geometry, losses)?)))
+            .collect::<Vec<_>>();
+        if let [(placement, (transform, assumed_order))] = resolved[..] {
+            result.insert(usage, transform);
+            if !placement.same_frames {
+                assumed_frames.insert(usage);
+            }
+            if assumed_order {
+                crossed_items.insert(usage);
+            }
+        }
+    }
     let mut inferred = Vec::new();
     let single_usages = unique_keys(
         usages
@@ -1290,9 +1312,7 @@ fn occurrence_placements(
             inferred.len()
         )));
     }
-    for usages in [&mut assumed_frames, &mut crossed_items] {
-        usages.retain(|usage| result.contains_key(usage) && !ambiguous.contains_key(usage));
-    }
+    crossed_items.retain(|usage| result.contains_key(usage) && !ambiguous.contains_key(usage));
     if !assumed_frames.is_empty() {
         losses.push(StepLossCode::OccurrencePlacementInferred.note(format!(
             "{} NEXT_ASSEMBLY_USAGE_OCCURRENCE record(s) take their placement from a representation in another context than the product's own, which an untransformed SHAPE_REPRESENTATION_RELATIONSHIP joins to it; the two coordinate systems are assumed to agree: {}",
@@ -1302,7 +1322,7 @@ fn occurrence_placements(
     }
     if !crossed_items.is_empty() {
         losses.push(StepLossCode::OccurrencePlacementInferred.note(format!(
-            "{} NEXT_ASSEMBLY_USAGE_OCCURRENCE record(s) have a placement whose two transformation items are each listed by the representation at the other end of the relation; the item lists are taken as correct where both ends are the products' own representations, and the order of the items elsewhere: {}",
+            "{} NEXT_ASSEMBLY_USAGE_OCCURRENCE record(s) have a placement whose two transformation items are each listed by the representation at the other end of the relation; the items are assumed to follow the order of the two ends: {}",
             crossed_items.len(),
             join_product_references(crossed_items.iter().copied())
         )));
@@ -1406,13 +1426,53 @@ fn occurrence_transform(
 }
 
 struct OccurrencePlacementDefinition {
+    /// The `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`.
+    record: u64,
     usage: u64,
     source: OccurrencePlacementSource,
+    /// An endpoint is not the product's own representation.
+    through_links: bool,
     /// Each endpoint has the coordinate system of its product's representation.
     same_frames: bool,
-    /// Each transformation item is listed by the endpoint opposite to its
+    /// Each transformation item is listed only by the endpoint opposite to its
     /// position.
     crossed_items: bool,
+}
+
+impl OccurrencePlacementDefinition {
+    /// The placement, and whether it holds only if the items of crossed lists
+    /// follow the order of the endpoints.
+    fn resolve(
+        &self,
+        geometry: &GeometryData,
+        losses: &mut Vec<LossNote>,
+    ) -> Option<(Transform, bool)> {
+        let record = self.record;
+        let transform = occurrence_transform(self.source, geometry).unwrap_or_else(|error| {
+            losses.push(StepLossCode::DecodeWarning.note(format!(
+                "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION #{record} has an invalid placement: {error}"
+            )));
+            None
+        })?;
+        let assumed_order = match self.source {
+            OccurrencePlacementSource::ItemDefined { from_id, to_id } if self.crossed_items => {
+                mapped_item_transform(to_id, from_id, geometry) != Ok(Some(transform))
+            }
+            _ => false,
+        };
+        Some((transform, assumed_order))
+    }
+}
+
+fn related_usage(
+    record: &RawRecord,
+    pds: &BTreeMap<u64, u64>,
+    usages: &BTreeMap<u64, Usage>,
+) -> Option<u64> {
+    let shape =
+        named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 1)?.reference()?;
+    let usage = *pds.get(&shape)?;
+    usages.contains_key(&usage).then_some(usage)
 }
 
 /// The relations that place usages, read against the product definitions.
@@ -1421,21 +1481,22 @@ struct OccurrenceRelations<'a> {
     pds: &'a BTreeMap<u64, u64>,
     usages: &'a BTreeMap<u64, Usage>,
     definition_representations: &'a BTreeMap<u64, BTreeSet<u64>>,
-    stands_for: BTreeMap<u64, StandsFor>,
+    links: RepresentationLinks,
     items: BTreeMap<u64, BTreeSet<u64>>,
 }
 
 impl OccurrenceRelations<'_> {
-    fn placement(&mut self, record: &RawRecord) -> Option<OccurrencePlacementDefinition> {
+    fn placement(
+        &mut self,
+        record_id: u64,
+        record: &RawRecord,
+    ) -> Option<OccurrencePlacementDefinition> {
         let records = self.exchange.records();
         let relation = records.get(
             named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 0)
                 .and_then(ValueExt::reference)?,
         )?;
-        let usage = *self.pds.get(
-            &named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 1)
-                .and_then(ValueExt::reference)?,
-        )?;
+        let usage = related_usage(record, self.pds, self.usages)?;
         let usage_data = self.usages.get(&usage)?;
         let child = self
             .definition_representations
@@ -1450,13 +1511,12 @@ impl OccurrenceRelations<'_> {
             .first()?
             .reference()?;
         let transform = records.get(transform_id)?;
-        let own = |end: u64| {
-            self.stands_for.get(&end).copied().unwrap_or(StandsFor {
-                representation: end,
-                same_context: true,
-            })
-        };
-        let (first, second) = (own(ends.0), own(ends.1));
+        let first = self.links.stands_for(ends.0);
+        let second = self.links.stands_for(ends.1);
+        let through_links = (first.representation, second.representation) != ends;
+        if through_links && self.links.connect(ends.0, ends.1) {
+            return None;
+        }
         let child_to_parent =
             child.contains(&first.representation) && parent.contains(&second.representation);
         let parent_to_child =
@@ -1464,7 +1524,6 @@ impl OccurrenceRelations<'_> {
         if child_to_parent == parent_to_child {
             return None;
         }
-        let own_ends = (first.representation, second.representation) == ends;
         let mut crossed_items = false;
         let source = if transform.partial("ITEM_DEFINED_TRANSFORMATION").is_some() {
             let item_one = named_parameter(transform, "ITEM_DEFINED_TRANSFORMATION", 2)
@@ -1472,10 +1531,10 @@ impl OccurrenceRelations<'_> {
             let item_two = named_parameter(transform, "ITEM_DEFINED_TRANSFORMATION", 3)
                 .and_then(ValueExt::reference)?;
             crossed_items = self.items_are_crossed(ends, item_one, item_two);
-            let (from_id, to_id) = if child_to_parent == (crossed_items && own_ends) {
-                (item_two, item_one)
-            } else {
+            let (from_id, to_id) = if child_to_parent {
                 (item_one, item_two)
+            } else {
+                (item_two, item_one)
             };
             OccurrencePlacementSource::ItemDefined { from_id, to_id }
         } else if transform
@@ -1490,21 +1549,24 @@ impl OccurrenceRelations<'_> {
             return None;
         };
         Some(OccurrencePlacementDefinition {
+            record: record_id,
             usage,
             source,
+            through_links,
             same_frames: first.same_context && second.same_context,
             crossed_items,
         })
     }
 
-    /// Whether each transformation item is listed by the endpoint opposite to
-    /// its position, and not by its own. ISO 10303-43
-    /// `representation_relationship_with_transformation` WR2 puts
-    /// `transform_item_1` in `rep_1` and `transform_item_2` in `rep_2`.
+    /// Whether `rep_2` alone lists `transform_item_1` and `rep_1` alone lists
+    /// `transform_item_2`. ISO 10303-43
+    /// `representation_relationship_with_transformation` WR2 requires the
+    /// opposite.
     fn items_are_crossed(&mut self, ends: (u64, u64), item_one: u64, item_two: u64) -> bool {
         self.lists(ends.0, item_two)
             && self.lists(ends.1, item_one)
-            && !(self.lists(ends.0, item_one) && self.lists(ends.1, item_two))
+            && !self.lists(ends.0, item_one)
+            && !self.lists(ends.1, item_two)
     }
 
     fn lists(&mut self, representation: u64, item: u64) -> bool {
