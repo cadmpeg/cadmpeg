@@ -2,9 +2,11 @@
 //! The passes that bind a stored design to its product definitions and
 //! configurations.
 
+use std::collections::HashMap;
+
 use crate::decode::design_intent::{settle_features, DesignGeometry, DesignPath};
 use crate::design::feature_project::paste_copy::tests::component_body;
-use crate::design::made::{Made, MadeBodies};
+use crate::design::made::{Made, ScopeOutputs};
 use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json as json_wire;
@@ -77,7 +79,7 @@ fn changing_scope(
 fn attach_to_components(
     native: &mut F3dNative,
     scope_histories: &ScopeHistories,
-    made: &MadeBodies,
+    outputs: &ScopeOutputs,
     bodies: &[BodyId],
 ) -> Vec<LossNote> {
     native.design_component_naming_spaces = vec![
@@ -108,10 +110,10 @@ fn attach_to_components(
                 sketches: &crate::design::sketches::Sketches::default(),
                 parameters: &[],
                 scope_histories,
-                made,
-                history_owners: &std::collections::HashMap::new(),
+                outputs,
+                history_owners: &HashMap::new(),
             },
-            &mut ir,
+            &ir,
             &mut losses,
         )
     })
@@ -128,8 +130,11 @@ fn component_id(uuid: &str) -> ProductDefinitionId {
 
 #[test]
 fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressing_row() {
-    let mut scope = changing_scope(40, DesignFeatureKind::Extrude, (7, 8));
-    scope.output_bodies = vec![BodyId::mint("test:model:body#unowned").unwrap()];
+    let scope = changing_scope(40, DesignFeatureKind::Extrude, (7, 8));
+    let changed = HashMap::from([(
+        scope.id.clone(),
+        vec![BodyId::mint("test:model:body#unowned").unwrap()],
+    )]);
     let mut native = F3dNative {
         design_feature_timelines: crate::design::test_support::synthetic_feature_timelines(
             std::slice::from_ref(&scope),
@@ -138,8 +143,11 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
         design_configurations: vec![suppressing_table(40)],
         ..F3dNative::default()
     };
-    let made = crate::test_support::producers::made_bodies(&native);
-    let losses = attach_to_components(&mut native, &ScopeHistories::default(), &made, &[]);
+    let outputs = ScopeOutputs {
+        made: crate::test_support::producers::made_bodies(&native, &changed),
+        ..ScopeOutputs::default()
+    };
+    let losses = attach_to_components(&mut native, &ScopeHistories::default(), &outputs, &[]);
 
     assert!(
         losses
@@ -230,11 +238,15 @@ fn a_linked_derived_base_makes_the_body_that_its_record_names_off_the_feature_or
                 .collect::<Vec<_>>(),
             ordered
         );
-        let made = settled.outputs.made;
+        let outputs = ScopeOutputs {
+            made: settled.outputs.made,
+            inferred: settled.inferred,
+            ..ScopeOutputs::default()
+        };
         attach_to_components(
             &mut native,
             &scope_histories,
-            &made,
+            &outputs,
             std::slice::from_ref(&body),
         );
         let attached = &native.design_parameter_scopes;
@@ -245,7 +257,7 @@ fn a_linked_derived_base_makes_the_body_that_its_record_names_off_the_feature_or
             "{item:?} {linked:?}"
         );
         assert_eq!(attached[2].configured_suppression, None);
-        let made = made.of(&scopes[2].id);
+        let made = outputs.made.of(&scopes[2].id);
         assert_eq!(*made, Made::Named(vec![body.clone()]));
         assert_eq!(made.published(), (vec![], vec![]));
     }
