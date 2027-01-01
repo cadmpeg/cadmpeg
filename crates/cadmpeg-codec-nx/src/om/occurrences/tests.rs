@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{occurrences, Component, Occurrences};
+use super::{occurrences, Component, FamilyState, Occurrences};
 use crate::om::model_objects::{ExtLink, OmSectionSpan};
 use crate::om::section_frame::FramedSection;
 use crate::test_support::test_occurrences::{
-    component, objects, override_of, section, suppressed_below, Occurrence, To, CLASSES, COMPONENT,
-    FIRST_BELOW, INSTANCE, OVERRIDE, SECOND_BELOW,
+    component, main_object, objects, override_of, section, suppressed_below, Occurrence, To,
+    CLASSES, COMPONENT, FIRST_BELOW, INSTANCE, MAIN, MEMBER, OVERRIDE, SECOND_BELOW,
 };
 use crate::test_support::type_definitions;
 
@@ -45,6 +45,7 @@ fn the_assembly_suppresses_an_instance_of_its_component() {
         (read.unread, read.unread_overrides, read.complete),
         (0, 0, true)
     );
+    assert_eq!(read.family, FamilyState::None);
 }
 
 #[test]
@@ -135,8 +136,10 @@ fn a_chain_that_does_not_end_is_not_complete() {
 
     let missing = occurrences(None, &type_definitions(CLASSES));
     assert!(missing.components.is_empty() && !missing.complete);
+    assert_eq!(missing.family, FamilyState::Unread);
     let other = occurrences(None, &type_definitions(["UGS::OCC_part"]));
     assert!(other.complete);
+    assert_eq!(other.family, FamilyState::None);
 }
 
 #[test]
@@ -149,4 +152,24 @@ fn each_cut_of_an_occurrence_leaves_out_its_state_and_no_other() {
         assert!(read.components.is_empty(), "{len}");
         assert_eq!((read.unread, read.complete), (1, true), "{len}");
     }
+}
+
+#[test]
+fn a_part_that_was_made_from_a_family_names_the_family() {
+    let mut objects = objects(b"");
+    objects[MAIN] = main_object(To::Object(MEMBER));
+    let family = ExtLink {
+        section_kind: 2,
+        object_id: 77,
+    };
+    assert_eq!(read(&objects).family, FamilyState::Member(family));
+    for len in 0..objects[MEMBER].len() {
+        let mut objects = objects.clone();
+        objects[MEMBER].truncate(len);
+        // An object has one byte or more.
+        objects[MEMBER].push(0xff);
+        assert_eq!(read(&objects).family, FamilyState::Unread, "{len}");
+    }
+    objects[MAIN] = main_object(To::Row(1));
+    assert_eq!(read(&objects).family, FamilyState::Unread);
 }

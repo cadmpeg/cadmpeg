@@ -165,6 +165,9 @@ cadmpeg_ir::loss_codes! {
     /// A picture in the part has an unknown form.
     ImageNotTransferred => ("image.not-transferred", Warning, ObjectRecordsUntransferred),
     ImagePlacementNotTransferred => ("image.placement-not-transferred", Warning, ObjectRecordsUntransferred),
+    FamilyLinkUnread => ("part.family-link-unread", Warning, MetadataNotTransferred),
+    /// The part names its part family, and the row of the family is not known.
+    FamilyRowNotTransferred => ("part.family-row-not-transferred", Warning, MetadataNotTransferred),
     AssemblySuppressionUnread => ("assembly.suppression-unread", Warning, ObjectRecordsUntransferred),
     /// A change of a component of a sub-assembly that is not a suppression, or
     /// whose override is missing or does not resolve.
@@ -475,6 +478,8 @@ mod tests {
                 "metadata.description-encoding-assumed",
                 "image.not-transferred",
                 "image.placement-not-transferred",
+                "part.family-link-unread",
+                "part.family-row-not-transferred",
                 "assembly.suppression-unread",
                 "assembly.override-not-transferred",
                 "history.stored-state-unread",

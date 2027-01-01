@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Hand-built object-model sections and segment tables.
+//! Hand-built object-model sections, segment tables, and external references.
 
 use crate::layout::{
     om_section_prefix, segment_table_end, segment_table_header, segment_table_row,
@@ -96,4 +96,32 @@ pub(crate) fn segmented_payload(segments: &[(u32, u32, Vec<u8>)]) -> Vec<u8> {
     payload.extend(segment_table_end::MAGIC_VALUE);
     payload.extend(segments.iter().flat_map(|(_, _, bytes)| bytes));
     payload
+}
+
+/// An external reference stream with one record, whose entries name strings by
+/// their places.
+pub(crate) fn external_references(record_id: u32, entries: &[u32], strings: &[&str]) -> Vec<u8> {
+    const RECORD: u32 = 37;
+    let mut stream = b"EXTREFSTREAM".to_vec();
+    stream.extend([3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    for value in [record_id, RECORD, 0] {
+        stream.extend(value.to_le_bytes());
+    }
+    stream.extend([1, 0, 0, 0]);
+    stream.extend(u16::try_from(entries.len() + 1).unwrap().to_be_bytes());
+    for name in entries {
+        stream.push(1);
+        for slot in [*name, 0, 0, 0] {
+            stream.extend(slot.to_le_bytes());
+        }
+        stream.extend([1, 2, 0xe0, 0, 0, 0, 9, 2]);
+    }
+    stream.push(1);
+    stream.push(1);
+    stream.extend(word(strings.len()));
+    for string in strings {
+        stream.extend(u16::try_from(string.len()).unwrap().to_le_bytes());
+        stream.extend(string.bytes());
+    }
+    stream
 }

@@ -4,28 +4,31 @@
 
 use super::test_sections::SectionFixture;
 
-pub(crate) const CLASSES: [&str; 5] = [
+pub(crate) const CLASSES: [&str; 6] = [
     "UGS::OM::RootObject",
     "UGS::OCC_part",
     "UGS::OCC::BasicInstance",
     "UGS::OCC_part_occurrence",
     "UGS::Assy::Core::BasicInstanceOverride",
+    "UGS::PART_family_instance",
 ];
 const INSTANCE_CLASS: u8 = 3;
 const NULL: u8 = 0xff;
 const SAVES: [u8; 2] = [0x01, 0x02];
 
 // The objects of the section, by index.
-const MAIN: usize = 1;
+pub(crate) const MAIN: usize = 1;
 pub(crate) const INSTANCE: usize = 2;
 pub(crate) const ROOT: usize = 3;
 pub(crate) const COMPONENT: usize = 4;
 pub(crate) const FIRST_BELOW: usize = 5;
 pub(crate) const SECOND_BELOW: usize = 6;
 pub(crate) const OVERRIDE: usize = 7;
+pub(crate) const MEMBER: usize = 8;
 
-/// The link rows, which lead to the instances of the component file.
-pub(crate) const ROWS: [(u8, u8); 2] = [(1, 6), (1, 9)];
+/// The link rows. The first two lead to the instances of the component file,
+/// and the others to the family part.
+pub(crate) const ROWS: [(u8, u8); 4] = [(1, 6), (1, 9), (2, 77), (2, 78)];
 
 fn link(own: usize, target: usize) -> u8 {
     u8::try_from(0x40 + target - own).unwrap()
@@ -138,11 +141,12 @@ pub(crate) fn override_of(path: &[To]) -> Vec<u8> {
     out
 }
 
-fn main_object() -> Vec<u8> {
+pub(crate) fn main_object(family: To) -> Vec<u8> {
     let mut out = SAVES.to_vec();
     out.extend([link(MAIN, INSTANCE), link(MAIN, ROOT), 0x00]);
     out.extend([NULL, NULL, 0x00, 0x00, 0x00, NULL]);
-    out.extend([NULL; 3]);
+    out.extend(family.bytes(MAIN));
+    out.extend([NULL; 2]);
     out
 }
 
@@ -151,13 +155,14 @@ pub(crate) fn objects(placement: &[u8]) -> Vec<Vec<u8>> {
     let second = occurrence(SECOND_BELOW, To::Null, To::Object(COMPONENT), To::Row(1));
     vec![
         vec![link(0, MAIN), 0x00],
-        main_object(),
+        main_object(To::Null),
         [&SAVES[..], &[NULL, 0x00], placement, &[0xee; 4]].concat(),
         occurrence(ROOT, To::Object(COMPONENT), To::Null, To::Null).bytes(),
         component().bytes(),
         suppressed_below().bytes(),
         second.bytes(),
         override_of(&[To::Row(0), To::Object(INSTANCE)]),
+        vec![0x05, 0x80, 0x99, 0xf0, 0x02, 0xf0, 0x03],
     ]
 }
 

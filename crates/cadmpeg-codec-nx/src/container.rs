@@ -805,6 +805,26 @@ impl<'a> Container<'a> {
         PartHeader::read(self.data.get(start..)?)
     }
 
+    /// The name of the other part to whose section a link row of the segment
+    /// `segment` leads. Rows count the sections from one.
+    pub(crate) fn linked_part(&self, segment: u32, section: u8) -> Option<String> {
+        let (_, payload) = crate::om::unique_candidate(
+            self.external_reference_payloads()
+                .into_iter()
+                .filter(|(entry, _)| entry.name == PART_EXTERNAL_REFERENCES),
+        )?;
+        let (_, strings) = parse_extref_string_table(payload)?;
+        let record = parse_extref_record_index(payload)?
+            .into_iter()
+            .find(|record| record.record_id == segment)?;
+        let end = record.offset.checked_add(record.byte_len)?;
+        let entries = extref_entries::record_entries(payload.get(record.offset..end)?)?;
+        let [name, ..] = *entries.get(usize::from(section).checked_sub(1_usize)?)?;
+        let name = usize::try_from(name).ok().filter(|name| *name != 0)?;
+        let (_, name) = strings.into_iter().nth(name)?;
+        is_part_name(&name).then_some(name)
+    }
+
     /// Whether the external references name a part other than the part that
     /// holds them, or `None` where they do not state it.
     pub(crate) fn names_another_part(&self) -> Option<bool> {

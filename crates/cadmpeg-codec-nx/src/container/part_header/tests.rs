@@ -21,9 +21,20 @@ fn described(length: u16, text: &[u8]) -> Description {
 }
 
 #[test]
-fn the_record_states_the_status() {
-    let read = PartHeader::read(&header(&[(record::STATUS, 2)], b"")).unwrap();
-    assert_eq!((read.status, read.description), (2, Description::None));
+fn the_record_states_the_marks_and_the_status() {
+    for (marks, member, holds) in [
+        (0x0006, false, false),
+        (0x0086, false, true),
+        (0x0106, true, false),
+    ] {
+        let bytes = header(&[(record::MARKS, marks), (record::STATUS, 2)], b"");
+        let read = PartHeader::read(&bytes).unwrap();
+        assert_eq!(
+            (read.made_from_family(), read.holds_family()),
+            (member, holds)
+        );
+        assert_eq!((read.status, read.description), (2, Description::None));
+    }
 }
 
 #[test]

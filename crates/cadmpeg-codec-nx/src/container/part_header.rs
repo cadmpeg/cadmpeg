@@ -7,6 +7,11 @@ use cadmpeg_core::decode::View;
 
 use crate::layout::part_header_record as record;
 
+/// Mark of a part that was made from a part family.
+const MADE_FROM_FAMILY: u16 = 0x0100;
+/// Mark of a part that holds a part family.
+const HOLDS_FAMILY: u16 = 0x0080;
+
 /// The letters for which the record has room.
 const DESCRIPTION_ROOM: usize = 132;
 
@@ -25,6 +30,7 @@ pub(crate) enum Description {
 /// What the record states about the part.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PartHeader {
+    marks: u16,
     pub(crate) status: u16,
     pub(crate) description: Description,
 }
@@ -39,9 +45,18 @@ impl PartHeader {
         let length = usize::from(word(record::DESCRIPTION_LENGTH)?);
         let room = bytes.get(record::DESCRIPTION..)?.get(..DESCRIPTION_ROOM)?;
         Some(Self {
+            marks: word(record::MARKS)?,
             status: word(record::STATUS)?,
             description: description(room, length),
         })
+    }
+
+    pub(crate) fn made_from_family(&self) -> bool {
+        self.marks & MADE_FROM_FAMILY != 0
+    }
+
+    pub(crate) fn holds_family(&self) -> bool {
+        self.marks & HOLDS_FAMILY != 0
     }
 }
 

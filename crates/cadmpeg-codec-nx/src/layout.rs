@@ -50,6 +50,8 @@ pub(crate) mod part_header_record {
     pub(crate) const WORD_COUNT: usize = 0;
     /// Stated value of `word_count` (`u16`). Spec §2.
     pub(crate) const WORD_COUNT_VALUE: u16 = 0x010e;
+    /// Offset of `marks` (`u16`, little-endian). Spec §2.
+    pub(crate) const MARKS: usize = 22;
     /// Offset of `status` (`u16`, little-endian). Spec §2.
     pub(crate) const STATUS: usize = 32;
     /// Offset of `description_length` (`u16`, little-endian). Spec §2.

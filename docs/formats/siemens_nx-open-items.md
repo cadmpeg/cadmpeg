@@ -855,7 +855,7 @@ new entry with the release and with the message of its chain.
 
 **Question.** What do the other words of the record behind the HEADER directory state, and which name does each status have?
 
-**Known.** `siemens_nx.md` §2 "The record has 270 words." gives the status and the description. The word at `+22` holds marks. `2` and `4` are on in each part, and `8`, `0x0010`, `0x0080`, `0x0100`, `0x0800`, `0x4000`, and `0x8000` are on in some parts. The status takes the values 0, 1, and 2. The 134 bytes at `+168` have the size of a second length and text, and are zero. The record does not state the encoding of the description.
+**Known.** `siemens_nx.md` §2 "The record has 270 words." gives the marks of a part family, the status, and the description. The marks `2` and `4` are on in each part, and `8`, `0x0010`, `0x0800`, and `0x8000` are on in some parts. The status takes the values 0, 1, and 2. The 134 bytes at `+168` have the size of a second length and text, and are zero. The record does not state the encoding of the description.
 
 **Need.** Save a part with each status that the program offers, and compare the word. Save a part with a description in letters behind ASCII on machines with two code pages, and compare the bytes.
 
@@ -866,6 +866,14 @@ new entry with the release and with the message of its chain.
 **Known.** `siemens_nx.md` §2.3 "A `/Root/display/images/<name>` file entry, where" gives the picture. The display root links to a `UGS::Display::ImageDataTable`. A `UGS::Display::ImageData` holds the path of the source file as a text, and a `UGS::Display::RasterImage` holds a matrix, reals with the size, and colors.
 
 **Need.** Save a part with one picture. Move it, turn it, and change its size, with one change for each save, and compare the record. Save a part with a JPEG and a TIFF picture, and compare the form of each entry with its source file.
+
+### OM-6585C. Row of a part family
+
+**Question.** Which field of a part that was made from a part family names its row in the family table?
+
+**Known.** `siemens_nx.md` §7.1 "A `UGS::PART_family_instance` states that the part" gives the link to the family. The meaning of its two numbers and of its second row is not known.
+
+**Need.** Save two members of one family with three rows, and change the order of the rows in the family. Compare the two numbers, the second row, and the `UGS::FAM_table` of the family part.
 
 ### OM-6585D. Other overrides of an instance
 

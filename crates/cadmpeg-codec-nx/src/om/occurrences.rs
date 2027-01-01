@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the section of the occurrences states about the components of an
-//! assembly (`siemens_nx.md` §7.1).
+//! assembly and about the part family of a part (`siemens_nx.md` §7.1).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -17,6 +17,7 @@ use super::TypeDefinition;
 const MAIN_CLASS: &str = "UGS::OCC_part";
 const INSTANCE_CLASS: &str = "UGS::OCC::BasicInstance";
 const OCCURRENCE_CLASS: &str = "UGS::OCC_part_occurrence";
+const MEMBER_CLASS: &str = "UGS::PART_family_instance";
 /// The type 63, the subtype 1, the state 3, and a zero.
 const OCCURRENCE_HEAD: [u8; 4] = [0x40, 0x02, 0x04, 0x01];
 
@@ -31,11 +32,21 @@ pub(crate) struct Component {
     pub(crate) suppressed_below: Vec<Vec<ExtLink>>,
 }
 
+/// Whether the part was made from a part family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FamilyState {
+    None,
+    /// The `UGS::PART_family` of the family part.
+    Member(ExtLink),
+    Unread,
+}
+
 /// What the section states.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Occurrences {
     /// In the order of their instances in the file.
     pub(crate) components: Vec<Component>,
+    pub(crate) family: FamilyState,
     /// The number of occurrences whose state does not read.
     pub(crate) unread: usize,
     /// The number of occurrences below the components with a change or a
@@ -65,9 +76,19 @@ pub(crate) fn occurrences(
     });
     let mut stated = Occurrences {
         components: Vec::new(),
+        family: FamilyState::None,
         unread: 0,
         unread_overrides: 0,
         complete: !declares(classes, OCCURRENCE_CLASS),
+    };
+    let family = section
+        .as_ref()
+        .zip(framed)
+        .and_then(|(section, framed)| family_state(section, framed));
+    stated.family = match family {
+        Some(family) => family,
+        None if declares(classes, MEMBER_CLASS) => FamilyState::Unread,
+        None => FamilyState::None,
     };
     let first = section.as_ref().and_then(first_occurrence);
     if let Some(((section, framed), first)) = section.as_ref().zip(framed).zip(first) {
@@ -84,6 +105,41 @@ fn first_occurrence(section: &Section<'_>) -> Option<Link> {
     fields.read(read_saves)?;
     fields.link()?;
     fields.link()
+}
+
+/// The link of the main object to a family instance, and what it leads to.
+/// `None` for a main object of another form.
+fn family_state(section: &Section<'_>, framed: &FramedSection<'_>) -> Option<FamilyState> {
+    const EMPTY: u8 = 0;
+    let mut fields = section.main_record()?;
+    fields.read(read_saves)?;
+    // The links in front of each of four empty lists, and the one behind them.
+    for links in [2, 2, 0, 0, 1] {
+        for _ in 0..links {
+            fields.link()?;
+        }
+        if links != 1 {
+            (fields.byte()? == EMPTY).then_some(())?;
+        }
+    }
+    Some(match fields.link()? {
+        Link::Null => FamilyState::None,
+        link => family(section, framed, link).map_or(FamilyState::Unread, FamilyState::Member),
+    })
+}
+
+fn family(section: &Section<'_>, framed: &FramedSection<'_>, link: Link) -> Option<ExtLink> {
+    let mut fields = section.record(target(link)?)?;
+    // The meaning of the two numbers and of the second row is not known.
+    for _ in 0..2 {
+        fields.read(read_number)?;
+    }
+    let (Link::Row(family), Link::Row(other)) = (fields.link()?, fields.link()?) else {
+        return None;
+    };
+    framed.row(other)?;
+    fields.at_end().then_some(())?;
+    framed.row(family)
 }
 
 /// The fields of an occurrence that this reader uses.

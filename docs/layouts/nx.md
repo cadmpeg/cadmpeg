@@ -96,13 +96,15 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 2 | `word_count` | `u16` | little | spec | The record has 270 words. · value `270` |
+| 22 | 2 | `marks` | `u16` | little | spec | +22 marks:u16 |
 | 32 | 2 | `status` | `u16` | little | spec | +32 status:u16 |
 | 34 | 2 | `description_length` | `u16` | little | spec | +34 description_length:u16 |
 | 36 | 132 | `description` | `bytes[132]` | little | spec | +36 description:bytes[132] |
 
 Unstated regions:
 
-- `2..32` (30 B): Bytes +2..+32. The spec states nothing for these bytes.
+- `2..22` (20 B): Bytes +2..+22. The spec states nothing for these bytes.
+- `24..32` (8 B): Bytes +24..+32. The spec states nothing for these bytes.
 - `168..542` (374 B): Bytes +168..+542. The spec states nothing for these bytes.
 
 ## `directory_entry`
