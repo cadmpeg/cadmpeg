@@ -1375,6 +1375,17 @@ parallel to the sketch x axis, `CLSID_JHoriz2d` states a horizontal line and
 `CLSID_JPerpendicular2d` relates two lines or a line radial to a circular arc
 or circle. `CLSID_JColinear2d` relates two lines.
 
+A 22-byte `CLSID_JPerpendicular2d` object can also relate a `CLSID_JHole2d` and
+a line, in each order. The line passes through the centre of the hole, as it
+does for a circle. The sketch states a hole position as a point. Thus the
+decoder states that this point and the line coincide. The line is the embedded
+line of a topology proxy, as stated below, or a line of the sketch. A centre that
+is not on the line or its extension is counted in `sketch.relation-disagrees`.
+The relation stays unread between a hole and another curve, and in the 18-byte
+record. A `CLSID_JTangent2d` object can relate a hole and a projected line that
+passes through the centre of the hole. A tangent line does not do that, and the
+relation stays unread (DR-4523).
+
 A `CLSID_JFix2d` object has 30 bytes:
 
 | Offset | Field |
@@ -1540,6 +1551,9 @@ tangent arc:
 | 8 | `u32` identifier of the first curve |
 | 12 | `u32` identifier of the fillet arc |
 | 16 | `u32` identifier of the second curve |
+
+`FilletCns` is the older name of this class. Its object has the same length and
+the same fields, and the decoder reads it in the same way.
 
 A `CLSID_JOffsetCns2d` object holds `N` pairs of curves:
 
@@ -1802,6 +1816,15 @@ For linear dimensions of kind `1` between two keypoints, when byte 12 is `0`
 and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal
 (`0x00`), vertical (`0x04`) or aligned (`0x01`) distance.
 
+A dimension of kind `1` with byte 12 equal to `1` and bit `0x80` of byte 11 set
+measures between two concentric arcs. The value is the absolute difference of
+the two radii. The record has the count at `144`, `124` or `112`, and both
+operands have the keypoint selector `0x1` or both have `0x4`. Two circles follow
+the same rule by the same geometry. CADIR gives no measure for a distance
+between two circles, so the decoder states no relation, and the dimension stays
+unread (DR-4524). A record with bit `0x80` of byte 11 set, byte 12 equal to `0`
+and a topology proxy as an operand has no known meaning and stays unread.
+
 An operand of a relation can name a `CLSID_JMTopologyProxy` in place of a
 sketch curve. The proxy then stands for a model edge, a reference plane seen
 edge-on, or a curve of another profile. It holds the geometry of the operand in
@@ -1855,7 +1878,8 @@ The relations use the embedded curve in this way:
   the middle. This applies also to a reference plane seen edge-on.
 - `CLSID_JParallel2d`, `CLSID_JPerpendicular2d` and `CLSID_JTangent2d`: the
   relation holds between the sketch curve and the embedded curve. A line that
-  is perpendicular to a circle passes through its centre.
+  is perpendicular to a circle passes through its centre. An embedded line that
+  is perpendicular to a `CLSID_JHole2d` passes through the centre of the hole.
 - `CLSID_JSymmetric2d`: the axis at offset 8 is the embedded line, and the
   sketch curves at offsets 12 and 16 are mirror images in it.
 - `CLSID_JDim`: the operand entry has the same layout for a proxy as for a
@@ -1997,7 +2021,8 @@ and references when it has no neutral expression.
 
 The saved curves decide these relations: a horizontal or vertical line, two
 parallel, perpendicular, tangent, equal, concentric or collinear curves, two
-points that coincide or align, and a point on a line or on a circle. A line
+points that coincide or align, a point on a line or on a circle, and the centre
+of a hole on a line that is perpendicular to the hole. A line
 and a circle that are perpendicular are compared only when one of them is a
 projected curve. An offset
 of two lines must be the same at both ends of the line. Two offset arcs must

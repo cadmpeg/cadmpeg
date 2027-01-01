@@ -889,8 +889,11 @@ uses are assumptions with `sketch.projected-operand-assumed`. These proxy
 operands stay unread: a proxy with an embedded spline; a proxy without exactly
 one embedded marker; an embedded curve as the arc of `CLSID_JFilletCns2d`; a
 reference plane in `CLSID_JEqual2d` or as a mirrored operand; a drawn end of a
-reference plane in `CLSID_JDim`; and a relation without a
-sketch curve. The meaning of the selector `0x100` on an arc in `CLSID_JDim` is
+reference plane in `CLSID_JDim`; a hole position in `CLSID_JTangent2d`; and a
+relation without a sketch curve. The projected line of such a tangent relation
+passes through the centre of the hole, which is not what tangency states. Its
+meaning is not known. A perpendicular relation between a hole and a line has the
+rule of section 5.5. The meaning of the selector `0x100` on an arc in `CLSID_JDim` is
 not known. Relations
 with a null (`0`) operand also stay unread. A shorter relation record uses the
 embedded curve of a proxy operand by the same rules. `CLSID_JChamferCns2d` (54 bytes) stores three
@@ -965,7 +968,8 @@ edge, in the older version. Compare the five tag bytes and the embedded curves.
 **Question.** Which field encodes the angular sector of a sketch `CLSID_JDim`
 dimension of kind `3`, what do linear
 orientation bits `0x05` equal to `0x05` in byte 11 mean, does byte 15 state
-the driving state of a diameter in kind `5` and without a trailing value, and how should
+the driving state of a diameter in kind `5` and without a trailing value, what does
+bit `0x80` of byte 11 mean with byte 12 equal to `0`, and how should
 concentric radial differences, and hole diameters that no hole step states, be
 represented in the neutral IR?
 
@@ -980,9 +984,13 @@ dimension then adds no constraint and no loss (section 5.5). The dimension stays
 unread when no hole step uses the hole position, when the step states no bore
 diameter, or when the values do not agree. The neutral IR
 `SketchRelation::Radial` refuses a `Point` entity, so the sketch cannot state
-such a diameter. Concentric radial-difference dimensions (offset 12 equal to `1` or bit
-`0x80` of offset 11 set) measure `|r1 - r2|`, which has no unambiguous neutral
-IR representation and stays unread. DR-6415 holds kind `9`. Bit `0x01` of byte
+such a diameter. A radial difference (offset 12 equal to `1` and bit
+`0x80` of offset 11 set) measures `|r1 - r2|` of two concentric arcs (section
+5.5). The neutral IR accepts a `Distance` between two circles, but it defines no
+measure for it, and the check of a solved sketch does not compare its value. The
+dimension stays unread until the neutral IR defines that measure. A record with
+bit `0x80` set, offset 12 equal to `0` and a topology proxy as an operand also
+stays unread, because the meaning of its value is not known. DR-6415 holds kind `9`. Bit `0x01` of byte
 15 tells whether the header value of a diameter is the radius. This agrees with the trailing value of kind
 `4`, where few records have the bit clear. It is inferred for kind `5` and for
 records without a trailing value (`parameters.diameter-assumed`). A
@@ -994,7 +1002,8 @@ those parameters.
 one variant for each angular sector placement (minor, supplementary and reflex)
 without moving the lines. Save a copy with a hole diameter dimension and a
 diagonal linear dimension whose orientation bits are `0x05`. Save a copy with a
-radius and a diameter display of the circle in kind `5`. Compare the header
+dimension between an arc and a projected curve that sets bit `0x80`. Save a copy
+with a radius and a diameter display of the circle in kind `5`. Compare the header
 bytes, operand entries and trailing value block.
 
 ### DR-6415. Meaning of sketch dimension kind `9`
