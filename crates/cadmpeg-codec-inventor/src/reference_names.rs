@@ -376,9 +376,9 @@ impl Units<'_> {
                             self.ends_model_name(name.start, *end)
                                 && self.continuation(*end, run.end).is_none()
                         });
-                        later_end = name.end..end.unwrap_or(usize::MAX);
+                        later_end = name.end..end.unwrap_or(run.end);
                     }
-                    if later_end.end <= run.end {
+                    if self.ends_model_name(name.start, later_end.end) {
                         let one_name = (name.end..later_end.end)
                             .all(|index| self.is_plain(index) && !self.starts_with_drive(index));
                         if one_name {
