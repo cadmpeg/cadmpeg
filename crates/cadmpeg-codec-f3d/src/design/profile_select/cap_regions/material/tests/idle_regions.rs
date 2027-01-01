@@ -22,7 +22,7 @@ fn ring_names(entities: &[SketchEntity], named: &[&str], omitted: &[&str]) -> Ri
         entities
             .iter()
             .filter(|entity| is_one_of(entity, named))
-            .map(|entity| (entity.id().clone(), entity.geometry.segment().unwrap()))
+            .map(|entity| (entity.id().clone(), entity.geometry.clone()))
             .collect(),
         entities
             .iter()
@@ -39,7 +39,7 @@ fn cut(before: &[Block], after: &[Block], names_of: Option<(&[&str], &[&str])>) 
     cut_between(&cells(), [body(before), body(after)], names_of)
 }
 
-fn cut_between(
+pub(super) fn cut_between(
     entities: &[SketchEntity],
     states: [AsmHistoricalTopology; 2],
     names_of: Option<(&[&str], &[&str])>,
@@ -87,17 +87,23 @@ fn an_omitted_side_rules_out_a_region_over_air() {
     );
 }
 
-/// The Cut takes a narrow strip over the first cell too, so the region is not
-/// without work.
+/// The Cut takes a narrow strip over the first cell too. No edge of the cell has
+/// its middle there.
 #[test]
-fn a_region_with_a_change_over_a_narrow_part_is_not_ruled_out() {
+fn a_region_with_a_change_over_a_narrow_part_is_picked() {
     let last = block(12, [2.0, 3.0], -1.0, 2.0);
     let before = [
         block(10, [0.2, 0.3], -1.0, 2.0),
         block(11, [1.0, 2.0], -1.0, 2.0),
         last,
     ];
-    assert_eq!(cut(&before, &[last], Some((&MIDDLE, &["left"]))), None);
+    let first = cell(["bottom", "first", "left", "top"]);
+    for names_of in [None, Some((&MIDDLE[..], &["left"][..]))] {
+        assert_eq!(
+            cut(&before, &[last], names_of),
+            Some((vec![first.clone(), cell(MIDDLE)], 0))
+        );
+    }
 }
 
 #[test]

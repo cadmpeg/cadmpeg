@@ -216,10 +216,15 @@ pub(super) fn typed(
         cadmpeg_ir::codec_name!("f3d:contour_flange_operation"),
         NativeOption::Integer(Dimension::Literal(i64::from(stored.operation.value))),
     )]);
+    let sided_curves = if current.separate_picks && current.profile_curves.len() > 1 {
+        None
+    } else {
+        curves.as_deref()
+    };
     let thickness = thickness(
         stored,
         current.side,
-        curves.as_deref(),
+        sided_curves,
         &mut native_options,
         source,
     )?;

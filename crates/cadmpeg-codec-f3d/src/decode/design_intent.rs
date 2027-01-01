@@ -2439,10 +2439,26 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             &extrusions,
         )?,
     );
+    let operands = crate::design::decode::operands::sketch_profiles::absent_sketch_operands(
+        scan,
+        &design.design_construction_operand_groups,
+        &extrusions,
+        &sketchless,
+    )?;
+    sketchless.extend(operands);
+    let cached = crate::design::decode::operands::sketch_profiles::cached_face_profiles(
+        scan,
+        &design.design_construction_operand_groups,
+        &extrusions,
+        &lost,
+        &sketchless,
+    )?;
+    sketchless.extend(cached);
     crate::history::extrude_target::absent_sketch::component_turn::drop_turned(
         scan,
         &mut sketchless,
         &crate::history::extrude_target::absent_sketch::component_turn::Sources {
+            extrusions: &extrusions,
             scopes: &design.design_parameter_scopes,
             types: &prereqs.design_types,
             naming_spaces: &prereqs.design_component_naming_spaces,

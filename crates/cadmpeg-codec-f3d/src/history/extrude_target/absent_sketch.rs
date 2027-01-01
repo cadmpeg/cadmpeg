@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read the profile of an Extrude whose Sketch the design does not hold
+//! Read the profile of an Extrude whose Sketch or whose faces the design does
+//! not hold
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 //!
 //! The end face of a blind extrusion repeats its profile. The stored rings of
@@ -70,6 +71,8 @@ pub(crate) struct CapProfile {
     foreign_asset: Option<String>,
     /// The stored kind of the ring entries, when it is read by assumption.
     assumed_kind: Option<u32>,
+    /// Whether the selection names faces that the design lost.
+    from_cache: bool,
 }
 
 enum Source {
@@ -177,6 +180,7 @@ pub(crate) fn read(
                 source,
                 foreign_asset: selection.is_foreign.then(|| selection.asset_guid.clone()),
                 assumed_kind: selection.assumed_kind(),
+                from_cache: selection.cached_faces.is_some(),
             })
         });
         found.extend(read);
@@ -246,9 +250,14 @@ impl CapProfile {
             .map_or_else(String::new, |guid| {
                 format!(", whose asset GUID {guid} is not the Design's asset GUID")
             });
+        let missing = if self.from_cache {
+            "the design lost the faces of its profile and uses their cached geometry"
+        } else {
+            "the design does not hold the Sketch of its profile"
+        };
         F3dLossCode::FeatureExtrudeProfileCapAssumed
             .note(format!(
-                "Feature {}: the design does not hold the Sketch of its profile{asset}; {reading}.",
+                "Feature {}: {missing}{asset}; {reading}.",
                 self.feature
             ))
             .with_entity(self.feature.as_str())
@@ -283,7 +292,9 @@ fn same_pick(left: &SketchlessProfile, right: &SketchlessProfile) -> bool {
             })
             .collect::<Vec<_>>()
     };
-    left.asset_guid.eq_ignore_ascii_case(&right.asset_guid)
+    left.cached_faces.is_none()
+        && right.cached_faces.is_none()
+        && left.asset_guid.eq_ignore_ascii_case(&right.asset_guid)
         && left.owner_text == right.owner_text
         && 1.0 - left.normal.dot(right.normal) <= EPS_NORMAL
         && rings(&left.groups) == rings(&right.groups)
@@ -345,7 +356,7 @@ impl Inputs<'_> {
         let before = HistoricalTopologyIndex::new(&step.before);
         let shown = ends
             .iter()
-            .map(|end| self.shown_at(end, (step, &after, &before), normal, &selection.groups))
+            .map(|end| self.shown_at(end, (step, &after, &before), normal, selection))
             .collect::<Vec<_>>();
         if travel.operation == DesignExtrudeOperation::NewBody && shown.iter().any(Vec::is_empty) {
             return None;
@@ -368,7 +379,7 @@ impl Inputs<'_> {
             &HistoricalTopologyIndex<'_>,
         ),
         normal: Vector3,
-        groups: &[DesignProfileRegionGroup],
+        selection: &SketchlessProfile,
     ) -> Vec<Shown> {
         let faces = self.parallel_faces(&step.after, after, &step.changed, normal, end.outward);
         let left = step
@@ -399,9 +410,9 @@ impl Inputs<'_> {
                 let (faces, held) = (at(&faces), at(&left));
                 let beyond = normal.scale(end.beyond);
                 if held.is_empty() {
-                    self.whole_faces(frame, (after, &faces), beyond, groups)
+                    self.whole_faces(frame, (after, &faces), beyond, selection)
                 } else {
-                    self.grown_faces(frame, (after, &faces), (before, &held), beyond, groups)
+                    self.grown_faces(frame, (after, &faces), (before, &held), beyond, selection)
                 }
             })
             .collect()
@@ -454,7 +465,7 @@ impl Inputs<'_> {
         frame: SketchFrame,
         (index, faces): (&HistoricalTopologyIndex<'_>, &[i64]),
         direction: Vector3,
-        groups: &[DesignProfileRegionGroup],
+        selection: &SketchlessProfile,
     ) -> Option<Shown> {
         let mut regions = Vec::new();
         let mut cavities = false;
@@ -484,7 +495,7 @@ impl Inputs<'_> {
             }
             regions.push(region);
         }
-        holds_the_stored_loops(&regions, groups, cavities).then_some(Shown {
+        holds_the_stored_loops(&regions, selection, cavities).then_some(Shown {
             frame,
             regions,
             met: false,
@@ -641,12 +652,13 @@ fn outermost(rings: &[Vec<PlanarSegment>]) -> Option<usize> {
 }
 
 /// Whether the regions have the loops of the stored groups. The further regions
-/// of a group can fill holes of its first region.
-fn holds_the_stored_loops(
-    regions: &[Region],
-    groups: &[DesignProfileRegionGroup],
-    exact: bool,
-) -> bool {
+/// of a group can fill holes of its first region. Cached faces that touch make
+/// one region.
+fn holds_the_stored_loops(regions: &[Region], selection: &SketchlessProfile, exact: bool) -> bool {
+    if let Some(faces) = selection.cached_faces {
+        return (1..=faces).contains(&regions.len());
+    }
+    let groups = selection.groups.as_slice();
     let mut shown = regions.iter().map(Vec::len).collect::<Vec<_>>();
     let mut stored = groups
         .iter()

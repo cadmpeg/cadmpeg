@@ -228,6 +228,7 @@ struct Case {
     /// Another end than an undrafted distance, along the normal or against it.
     through: Option<(TravelEnd, bool)>,
     groups: Vec<DesignProfileRegionGroup>,
+    cached_faces: Option<usize>,
     is_foreign: bool,
 }
 
@@ -240,6 +241,7 @@ impl Case {
             length,
             through: None,
             groups: rings(loops),
+            cached_faces: None,
             is_foreign: false,
         }
     }
@@ -292,6 +294,7 @@ impl Case {
             owner_text: "77".to_owned(),
             normal: Vector3::new(0.0, 0.0, 1.0),
             groups: self.groups.clone(),
+            cached_faces: self.cached_faces,
         }
     }
 }
@@ -638,6 +641,37 @@ fn the_holes_of_a_cut_through_the_body_show_its_profile() {
 }
 
 #[test]
+fn lost_faces_with_cached_geometry_take_the_profile_that_the_result_shows() {
+    let cached = |case: Case, faces: usize| Case {
+        groups: Vec::new(),
+        cached_faces: Some(faces),
+        ..case
+    };
+    let body = block(10, [1, 5], [2, 4], [3, 9]);
+    let read = one(cached(Case::new(NewBody, 6.0, &[]), 1), &[], &body).unwrap();
+    assert_eq!(
+        corners(&read),
+        (3.0, vec![vec![rectangle([1.0, 5.0], [2.0, 4.0])]])
+    );
+    assert!(read
+        .loss()
+        .message
+        .contains("lost the faces of its profile"));
+    assert!(one(cached(Case::new(NewBody, 5.0, &[]), 1), &[], &body).is_none());
+
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    assert!(one(cached(Case::new(Cut, -4.0, &[]), 1), &before, &pocketed(5)).is_some());
+    let after = pierced(&[([2, 5], [2, 5]), ([6, 8], [1, 3])]);
+    let through = |faces| {
+        let case = cached(Case::through(TravelEnd::ThroughAll, true, &[]), faces);
+        one(case, &before, &after).map(|read| corners(&read).1.len())
+    };
+    assert_eq!(through(3), Some(2));
+    assert_eq!(through(2), Some(2));
+    assert_eq!(through(1), None);
+}
+
+#[test]
 fn a_cut_through_the_body_needs_whole_holes_and_no_floor() {
     let before = block(10, [0, 9], [0, 9], [0, 9]);
     let through = || Case::through(TravelEnd::ThroughAll, true, &[4]);
@@ -839,6 +873,11 @@ fn the_growth_of_an_end_face_shows_the_profile_between_two_bodies() {
     let mut parts = Case::new(Join, 3.0, &[4]);
     parts.groups[0].further = vec![rings(&[4]).remove(0).region];
     assert!(one(parts, &posts(), &after).is_none());
+    let cached = Case {
+        cached_faces: Some(1),
+        ..Case::new(Join, 3.0, &[])
+    };
+    assert!(one(cached, &posts(), &after).is_none());
 }
 
 #[test]
