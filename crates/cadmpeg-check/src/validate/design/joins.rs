@@ -11,12 +11,13 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::feature::{BooleanField, FeatureOperation};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp};
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::report::check::Finding;
-use cadmpeg_ir::topology::{Body, BodyKind};
+use cadmpeg_ir::topology::BodyKind;
 
 use super::index::DesignIndex;
 use super::selections::{anchored_states, Site, Stored};
@@ -29,14 +30,14 @@ type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 static INPUT: Anchor = Anchor::Input;
 
-pub(super) fn check<'a>(index: &DesignIndex<'a>, states: &States<'a>, findings: &mut Vec<Finding>) {
+pub(super) fn check<'a>(
+    index: &DesignIndex<'a>,
+    ids: &cadmpeg_ir::index::ModelIndex<'_>,
+    states: &States<'a>,
+    findings: &mut Vec<Finding>,
+) {
     let records = &index.records;
     let ir = records.ir;
-    let mut arena: FastMap<&'a str, &'a Body> =
-        FastMap::with_capacity_and_hasher(ir.geometry.bodies.len(), FastBuildHasher::default());
-    for body in &ir.geometry.bodies {
-        arena.insert(body.id.as_str(), body);
-    }
     let mut regions_of: Option<FastMap<&'a str, Vec<&'a str>>> = None;
     let mut eval_memo: FastMap<&'a str, Option<(bool, bool)>> =
         FastMap::with_hasher(FastBuildHasher::default());
@@ -66,7 +67,7 @@ pub(super) fn check<'a>(index: &DesignIndex<'a>, states: &States<'a>, findings: 
                 continue;
             }
             let Some((has_any, has_solid)) =
-                input_body_presence(states, &state, &arena, &mut eval_memo)
+                input_body_presence(states, &state, ids, &mut eval_memo)
             else {
                 continue;
             };
@@ -84,7 +85,7 @@ pub(super) fn check<'a>(index: &DesignIndex<'a>, states: &States<'a>, findings: 
                             }
                             map
                         });
-                        holds_emptied_body(states, &state, &arena, regions, &mut emptied_memo)
+                        holds_emptied_body(states, &state, ids, regions, &mut emptied_memo)
                     })
             } else {
                 has_any
@@ -110,14 +111,14 @@ pub(super) fn check<'a>(index: &DesignIndex<'a>, states: &States<'a>, findings: 
 fn input_body_presence<'a>(
     states: &States<'a>,
     state: &Stored<'a>,
-    arena: &FastMap<&'a str, &'a Body>,
+    ids: &cadmpeg_ir::index::ModelIndex<'_>,
     memo: &mut FastMap<&'a str, Option<(bool, bool)>>,
 ) -> Option<(bool, bool)> {
     match state {
         Stored::Extents(extents) => {
             let mut has_any = false;
             for body in extents.iter().flat_map(|extent| &extent.state.bodies) {
-                if let Some(body) = arena.get(body.as_str()).copied() {
+                if let Some(body) = ids.bodies(body.as_str(), cadmpeg_ir::index::StandardIndex) {
                     has_any = true;
                     if matches!(body.kind, BodyKind::Solid | BodyKind::General) {
                         return Some((true, true));
@@ -130,9 +131,12 @@ fn input_body_presence<'a>(
             if let Some(&cached) = memo.get(evaluation) {
                 return cached;
             }
-            let result = states
-                .chain(evaluation)
-                .map(|chain| chain_body_presence(chain.layers.as_slice(), chain.bottom, arena));
+            let result = states.chain(evaluation).map(|chain| {
+                chain_body_presence(chain.layers.as_slice(), chain.bottom, |id| {
+                    ids.bodies(id, cadmpeg_ir::index::StandardIndex)
+                        .map(|body| body.kind)
+                })
+            });
             memo.insert(evaluation, result);
             result
         }
@@ -140,14 +144,14 @@ fn input_body_presence<'a>(
 }
 
 fn chain_body_presence<'a>(
-    layers: &[(&'a cadmpeg_ir::brep::Topology, &FastMap<&'a str, u16>)],
+    layers: &[(&'a StateDelta, &FastMap<&'a str, u16>)],
     bottom: Option<&Extent<'a>>,
-    arena: &FastMap<&'a str, &'a Body>,
+    body_kind: impl Fn(&str) -> Option<BodyKind>,
 ) -> (bool, bool) {
     let mut shadowed: FastSet<&'a str> = FastSet::with_hasher(FastBuildHasher::default());
     let mut has_any = false;
-    for &(records, removed) in layers {
-        for body in records.bodies.iter().rev() {
+    for &(delta, _) in layers {
+        for body in delta.records.bodies.iter().rev() {
             let id = body.id.as_str();
             if shadowed.insert(id) {
                 has_any = true;
@@ -156,20 +160,15 @@ fn chain_body_presence<'a>(
                 }
             }
         }
-        shadowed.extend(
-            removed
-                .iter()
-                .filter(|(_, &mask)| mask & Arena::Body.bit() != 0)
-                .map(|(&id, _)| id),
-        );
+        shadowed.extend(delta.removed_bodies().map(cadmpeg_ir::ids::BodyId::as_str));
     }
     if let Some(extent) = bottom {
         for body in &extent.state.bodies {
             let id = body.as_str();
             if !shadowed.contains(id) {
-                if let Some(body) = arena.get(id).copied() {
+                if let Some(kind) = body_kind(id) {
                     has_any = true;
-                    if matches!(body.kind, BodyKind::Solid | BodyKind::General) {
+                    if matches!(kind, BodyKind::Solid | BodyKind::General) {
                         return (true, true);
                     }
                 }
@@ -182,16 +181,19 @@ fn chain_body_presence<'a>(
 fn holds_emptied_body<'a>(
     states: &States<'a>,
     state: &Stored<'a>,
-    arena: &FastMap<&'a str, &'a Body>,
+    ids: &cadmpeg_ir::index::ModelIndex<'_>,
     regions_of: &FastMap<&'a str, Vec<&'a str>>,
     memo: &mut FastMap<&'a str, bool>,
 ) -> bool {
     let current_bodies = |extent: &Extent<'a>| {
-        extent
-            .state
-            .bodies
-            .iter()
-            .filter_map(|body| Some((body.as_str(), *arena.get(body.as_str())?)))
+        extent.state.bodies.iter().filter_map(|body| {
+            Some((
+                body.as_str(),
+                ids.bodies(body.as_str(), cadmpeg_ir::index::StandardIndex)?
+                    .unstated
+                    .is_none(),
+            ))
+        })
     };
     let current_owners = |extent: &Extent<'a>| {
         extent
@@ -201,9 +203,9 @@ fn holds_emptied_body<'a>(
             .filter_map(|body| Some((body.as_str(), regions_of.get(body.as_str())?)))
             .flat_map(|(body, regions)| regions.iter().map(move |region| (*region, body)))
     };
-    let (bodies, owners): (FastMap<&'a str, &'a Body>, FastMap<&'a str, &'a str>) = match state {
+    let (bodies, owners): (FastMap<&'a str, bool>, FastMap<&'a str, &'a str>) = match state {
         Stored::Extents(extents) => {
-            let mut bodies: FastMap<&'a str, &'a Body> =
+            let mut bodies: FastMap<&'a str, bool> =
                 FastMap::with_hasher(FastBuildHasher::default());
             let mut owners: FastMap<&'a str, &'a str> =
                 FastMap::with_hasher(FastBuildHasher::default());
@@ -221,7 +223,7 @@ fn holds_emptied_body<'a>(
                 memo.insert(evaluation, false);
                 return false;
             };
-            let mut bodies: FastMap<&'a str, &'a Body> =
+            let mut bodies: FastMap<&'a str, bool> =
                 FastMap::with_hasher(FastBuildHasher::default());
             let mut owners: FastMap<&'a str, &'a str> =
                 FastMap::with_hasher(FastBuildHasher::default());
@@ -229,10 +231,17 @@ fn holds_emptied_body<'a>(
                 bodies.extend(current_bodies(extent));
                 owners.extend(current_owners(extent));
             }
-            for (records, removed) in chain.layers.iter().rev() {
-                bodies
-                    .retain(|body, _| removed.get(body).is_none_or(|m| m & Arena::Body.bit() == 0));
-                bodies.extend(records.bodies.iter().map(|body| (body.id.as_str(), body)));
+            for (delta, removed) in chain.layers.iter().rev() {
+                let records = &delta.records;
+                for body in delta.removed_bodies() {
+                    bodies.remove(body.as_str());
+                }
+                bodies.extend(
+                    records
+                        .bodies
+                        .iter()
+                        .map(|body| (body.id.as_str(), body.unstated.is_none())),
+                );
                 owners.retain(|region, _| {
                     removed
                         .get(region)
@@ -254,14 +263,14 @@ fn holds_emptied_body<'a>(
 }
 
 fn has_unfilled_marked_body<'a>(
-    bodies: &FastMap<&'a str, &'a Body>,
+    bodies: &FastMap<&'a str, bool>,
     owners: FastMap<&'a str, &'a str>,
 ) -> bool {
     let mut filled: FastSet<&'a str> = FastSet::with_hasher(FastBuildHasher::default());
     filled.extend(owners.into_values());
     bodies
         .iter()
-        .any(|(id, body)| body.unstated.is_none() && !filled.contains(id))
+        .any(|(id, &stated)| stated && !filled.contains(id))
 }
 
 fn builds_solid(operation: &FeatureOperation) -> bool {

@@ -14538,12 +14538,6 @@
         "arrangements",
         "publications",
         "evaluations",
-        "welds",
-        "cable_routes",
-        "motion_studies",
-        "motion_traces",
-        "contact_sets",
-        "configuration_rules",
         "names"
       ]
     },
@@ -27414,7 +27408,7 @@
     "IrVersion": {
       "description": "The current IR wire version.",
       "type": "string",
-      "const": "12"
+      "const": "11"
     },
     "JetCut": {
       "description": "How a jet operation cuts.",
@@ -35126,8 +35120,7 @@
         "physics_scenes",
         "solver_settings",
         "declared_measures",
-        "point_clouds",
-        "saved_views"
+        "point_clouds"
       ]
     },
     "ModifierKind": {
@@ -68234,6 +68227,10 @@
           "description": "The rotation from the sketch x axis.",
           "$ref": "#/$defs/Dimension_Angle_ParameterId"
         },
+        "mirror": {
+          "description": "The mirror of the letters, applied in place after the alignment and\nbefore the rotation.",
+          "$ref": "#/$defs/TextMirror"
+        },
         "horizontal": {
           "description": "The horizontal alignment against the box `horizontal_box` names.",
           "$ref": "#/$defs/TextAlign"
@@ -68298,6 +68295,26 @@
           "description": "The pen's extent from its origin, leading space and side bearing\nincluded.",
           "type": "string",
           "const": "pen"
+        }
+      ]
+    },
+    "TextMirror": {
+      "description": "The mirror of a text's letters. It moves neither the text's anchor nor its\nlayout.",
+      "oneOf": [
+        {
+          "description": "Left and right exchange: about the line perpendicular to the baseline\nthrough the middle of the ink's extent along the text direction.",
+          "type": "string",
+          "const": "horizontal"
+        },
+        {
+          "description": "Top and bottom exchange: about the line parallel to the baseline,\nhalfway between the baseline and the cap height.",
+          "type": "string",
+          "const": "vertical"
+        },
+        {
+          "description": "Both mirrors, a half turn in place.",
+          "type": "string",
+          "const": "both"
         }
       ]
     },

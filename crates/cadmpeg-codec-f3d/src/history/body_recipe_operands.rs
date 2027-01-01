@@ -8,9 +8,11 @@ use super::binding_histories::{
 };
 use super::body_closures::{bodies_touching_faces, stable_ref};
 use super::brep_source::{active_brep_face_matches_source, historical_brep_source};
+use super::combine_tools::component_of_context;
 use super::face_boundaries::face_changes_across_state_chain;
 use super::{finalized_documents, projection_was_finalized, selection};
 use crate::loss::F3dLossCode;
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::decode::extend_unique;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
@@ -19,11 +21,11 @@ use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, unique_history_state_pair,
 };
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
-use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
-use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
 use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -32,6 +34,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
     operands: &mut [cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand],
     recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+    naming_spaces: &[DesignComponentNamingSpace],
     histories: &[AsmHistory],
 ) -> Vec<(usize, LossNote)> {
     let mut losses = Vec::new();
@@ -77,8 +80,12 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                     .zip(chunk)
                     .filter(|(_, operand)| !is_finalized(&operand.id))
                     .filter_map(|(position, operand)| {
-                        let (history, state, previous) =
-                            body_recipe_operand_state_indexes(operand, &scopes_by_key, hist_slice)?;
+                        let (history, state, previous) = body_recipe_operand_state_indexes(
+                            operand,
+                            &scopes_by_key,
+                            naming_spaces,
+                            hist_slice,
+                        )?;
                         Some((history, previous, (position, state)))
                     })
                     .collect::<Vec<_>>()
@@ -92,8 +99,12 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             .enumerate()
             .filter(|(_, operand)| !is_finalized(&operand.id))
             .filter_map(|(position, operand)| {
-                let (history, state, previous) =
-                    body_recipe_operand_state_indexes(operand, &scopes_by_key, histories)?;
+                let (history, state, previous) = body_recipe_operand_state_indexes(
+                    operand,
+                    &scopes_by_key,
+                    naming_spaces,
+                    histories,
+                )?;
                 Some((history, previous, (position, state)))
             })
             .collect()
@@ -314,8 +325,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                 .keys()
                 .filter_map(|history| histories.get(*history))
                 .map(|history| history.id.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
+                .collect::<crate::loss::named_records::NamedRecords>();
             let loss = F3dLossCode::HistoricalBodyRecipeHistoryInferred.note(format!(
                 "body-recipe operand {} of scope {}: the scope and the operand select no state pair of one history; the operand is assumed to select body slot {body_slot} of {sources}, which the operands with the same recipe select",
                 operand.id, operand.scope_record_index
@@ -480,21 +490,17 @@ impl<'h> LastBodyLinks<'h> {
                         body: link.body,
                         length_assumed: link.length_assumed,
                     };
-                    out.bodies
-                        .entry((
-                            history_index,
-                            link.design_id.as_str(),
-                            link.design_reference,
-                        ))
-                        .and_modify(|held| {
-                            *held = held.filter(|held| held.body == found.body).map(|held| {
-                                LinkedBody {
-                                    length_assumed: held.length_assumed || found.length_assumed,
-                                    ..held
-                                }
-                            });
-                        })
-                        .or_insert(Some(found));
+                    let key = (
+                        history_index,
+                        link.design_id.as_str(),
+                        link.design_reference,
+                    );
+                    insert_agreeing(&mut out.bodies, key, found, |held, next| {
+                        held.body == next.body
+                    });
+                    if let Some(Some(held)) = out.bodies.get_mut(&key) {
+                        held.length_assumed |= link.length_assumed;
+                    }
                 }
             }
         }
@@ -671,6 +677,7 @@ fn resolve_body_recipe_operand_preceding_body(
 pub(super) fn body_recipe_operand_history_pair<'a>(
     operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
     scopes: &[DesignParameterScope],
+    naming_spaces: &[DesignComponentNamingSpace],
     histories: &'a [AsmHistory],
 ) -> Option<((&'a AsmHistory, &'a AsmDeltaState, &'a AsmDeltaState), bool)> {
     let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id)?;
@@ -682,18 +689,43 @@ pub(super) fn body_recipe_operand_history_pair<'a>(
     if matching_scopes.next().is_some() {
         return None;
     }
-    body_recipe_operand_history_pair_for_scope(operand, scope, histories)
+    body_recipe_operand_history_pair_for_scope(operand, scope, naming_spaces, histories)
+}
+
+/// The state pair in the history of the component that the context GUID of
+/// `operand` names.
+fn component_state_pair<'a>(
+    operand: &DesignBodyRecipeOperand,
+    (state_id, previous_state_id): (i64, i64),
+    naming_spaces: &[DesignComponentNamingSpace],
+    histories: &'a [AsmHistory],
+) -> Option<(&'a AsmHistory, &'a AsmDeltaState, &'a AsmDeltaState)> {
+    let component = component_of_context(
+        native_stream(&operand.id),
+        operand.context_id.as_str(),
+        naming_spaces,
+    )?;
+    let history = component.history(document_prefix(&operand.id), histories)?;
+    unique_history_state_pair(
+        std::slice::from_ref(histories.get(history)?),
+        state_id,
+        previous_state_id,
+    )
 }
 
 fn body_recipe_operand_history_pair_for_scope<'a>(
     operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
     scope: &DesignParameterScope,
-    histories: &'a [AsmHistory],
+    naming_spaces: &[DesignComponentNamingSpace],
+    all: &'a [AsmHistory],
 ) -> Option<((&'a AsmHistory, &'a AsmDeltaState, &'a AsmDeltaState), bool)> {
     let state_id = scope.history_state_id()?;
-    let histories =
-        super::scope_identities::history(scope, histories).map_or(histories, std::slice::from_ref);
+    let histories = super::scope_identities::history(scope, all).map_or(all, std::slice::from_ref);
     let previous_state_id = effective_scope_previous_history_state_id(scope, histories)?;
+    let states = (state_id, previous_state_id);
+    if let Some(pair) = component_state_pair(operand, states, naming_spaces, all) {
+        return Some((pair, false));
+    }
     if let Some(pair) = unique_history_state_pair(histories, state_id, previous_state_id) {
         return Some((pair, false));
     }
@@ -707,9 +739,10 @@ fn body_recipe_operand_history_pair_for_scope<'a>(
     .map(|pair| (pair, true))
 }
 
-fn body_recipe_operand_state_indexes(
+pub(super) fn body_recipe_operand_state_indexes(
     operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
     scopes_by_key: &FastMap<(Option<&str>, u32), Option<&DesignParameterScope>>,
+    naming_spaces: &[DesignComponentNamingSpace],
     histories: &[AsmHistory],
 ) -> Option<(usize, usize, usize)> {
     let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id)?;
@@ -718,7 +751,7 @@ fn body_recipe_operand_state_indexes(
         .copied()
         .flatten()?;
     let ((history, state, previous), _) =
-        body_recipe_operand_history_pair_for_scope(operand, scope, histories)?;
+        body_recipe_operand_history_pair_for_scope(operand, scope, naming_spaces, histories)?;
     let (history_index, state_index) = history_state_indexes(histories, history, state)?;
     let (_, previous_index) = history_state_indexes(histories, history, previous)?;
     Some((history_index, state_index, previous_index))

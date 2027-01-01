@@ -9,6 +9,7 @@ use crate::archive::source_record;
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
 use crate::reader::history::History;
+use crate::reader::MM_PER_METRE;
 use crate::reader::{expression, parameter};
 use crate::reader::{id, optional_rows, rows, text, Mapping};
 use cadmpeg_ir::design::construction::FrameAxis;
@@ -121,6 +122,14 @@ pub(super) fn project(
                     continue;
                 }
                 kept.insert(mate.id.clone(), feature);
+                if let Err(reason) = super::super::boolean_field(feature, "suppressed") {
+                    structure.mate_loss(
+                        &mut notes,
+                        native,
+                        OnshapeLossCode::AssemblyRecordUnsupported,
+                        format!("{reason}; the mate is stated as not suppressed by its own record"),
+                    )?;
+                }
                 if mate.nested {
                     structure.mate_loss(
                         &mut notes,
@@ -252,11 +261,8 @@ fn mate(
     let joint = id("joint", &format!("{}:{native}", key(path)))
         .try_into()
         .map_err(|e| unsupported(format!("{e}")))?;
-    let suppressed = suppressed
-        || feature
-            .get("suppressed")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+    let suppressed =
+        super::super::boolean_field(feature, "suppressed").unwrap_or(false) || suppressed;
     let nested = first.nested || second.nested;
     Ok(Mate {
         id: joint,
@@ -345,9 +351,9 @@ fn mated_frame(entity: &Value) -> Mapping<Transform> {
     let [yx, yy, yz] = vector("yAxis")?;
     let [zx, zy, zz] = vector("zAxis")?;
     let frame = Transform::affine([
-        [xx, yx, zx, ox * 1000.0],
-        [xy, yy, zy, oy * 1000.0],
-        [xz, yz, zz, oz * 1000.0],
+        [xx, yx, zx, ox * MM_PER_METRE],
+        [xy, yy, zy, oy * MM_PER_METRE],
+        [xz, yz, zz, oz * MM_PER_METRE],
     ])
     .ok_or("mate frame exceeds finite coordinates")?;
     if !frame.is_proper_rigid() {

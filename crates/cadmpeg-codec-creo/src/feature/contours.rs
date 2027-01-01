@@ -8,7 +8,7 @@ use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::View;
 
 use super::helpers::canonical_identifier;
-use crate::psb::{self, array_header, expect};
+use crate::psb::{self, array_header, expect, skip_class_ref};
 
 #[derive(Clone, Copy)]
 struct Classes {
@@ -74,7 +74,7 @@ fn envelope(view: &mut View<'_>) -> Option<()> {
         let count = match head {
             0xe4..=0xe6 => {
                 (slots > 0).then_some(())?;
-                usize::from(head.checked_sub(0xe3)?)
+                crate::psb::repeat_run(&[head], 0, |_, _| None)?.0
             }
             0x0d | 0x0e | 0x11..=0x16 => 1,
             head @ 0x00..=0x02 => {
@@ -96,8 +96,7 @@ fn envelope(view: &mut View<'_>) -> Option<()> {
 fn boundary(view: &mut View<'_>, count: &mut Option<usize>) -> Option<BTreeSet<u32>> {
     label(view, 1, b"edges")?;
     if view.unread().first() == Some(&0xf8) {
-        view.skip(1)?;
-        let stored = canonical_identifier(view)?;
+        let stored = crate::psb::array_count(view, canonical_identifier)?;
         *count = Some(view.counted(u64::from(stored), 1)?.get());
     }
     let count = (*count)?;
@@ -141,9 +140,7 @@ fn boundaries(view: &mut View<'_>, class: u32, count: &mut Option<usize>) -> Opt
     let header = array_header(view, canonical_identifier).ok()?;
     (header.class == class && header.count.get() > 0).then_some(())?;
     expect(view, b"\xe2")?;
-    if view.unread().first() == Some(&0xf7) {
-        reference(view)?;
-    }
+    skip_class_ref(view, canonical_identifier)?;
     let mut ids = BTreeSet::new();
     for index in 0..header.count.get() {
         if index != 0 {
@@ -179,9 +176,7 @@ fn array(view: &mut View<'_>, classes: Classes, count: &mut Option<usize>) -> Op
     let header = array_header(view, canonical_identifier).ok()?;
     (header.class == classes.contours && header.count.get() > 0).then_some(())?;
     expect(view, b"\xe2")?;
-    if view.unread().first() == Some(&0xf7) {
-        reference(view)?;
-    }
+    skip_class_ref(view, canonical_identifier)?;
     let mut faces = Vec::new();
     let mut distinct = BTreeSet::new();
     for index in 0..header.count.get() {
@@ -215,7 +210,10 @@ fn array(view: &mut View<'_>, classes: Classes, count: &mut Option<usize>) -> Op
     Some(faces)
 }
 
-fn replaced(faces: &[Face]) -> Vec<u32> {
+/// The replaced edges, each with the two faces that lost it.
+pub(crate) type ReplacedEdges = BTreeMap<u32, [u32; 2]>;
+
+fn replaced(faces: &[Face]) -> ReplacedEdges {
     let mut removed = BTreeMap::<u32, BTreeSet<u32>>::new();
     let mut inserted = BTreeMap::<u32, BTreeSet<u32>>::new();
     for face in faces {
@@ -229,17 +227,21 @@ fn replaced(faces: &[Face]) -> Vec<u32> {
     removed
         .iter()
         .filter_map(|(edge, faces)| {
-            (faces.len() == 2
-                && !inserted.contains_key(edge)
+            let mut beside = faces.iter().copied();
+            let (Some(first), Some(second), None) = (beside.next(), beside.next(), beside.next())
+            else {
+                return None;
+            };
+            (!inserted.contains_key(edge)
                 && !inserted
                     .iter()
                     .any(|(new, owners)| !removed.contains_key(new) && faces.is_subset(owners)))
-            .then_some(*edge)
+            .then_some((*edge, [first, second]))
         })
         .collect()
 }
 
-pub(crate) fn read(payload: &[u8], row: Range<usize>) -> Option<Vec<u32>> {
+pub(crate) fn read(payload: &[u8], row: Range<usize>) -> Option<ReplacedEdges> {
     payload.get(row.clone())?;
     let classes = Classes {
         contours: field_class(payload, b"contours")?,
@@ -256,8 +258,8 @@ pub(crate) fn read(payload: &[u8], row: Range<usize>) -> Option<Vec<u32>> {
         }
         let mut probe = View::over_retained(payload);
         probe.seek(offset)?;
-        probe.skip(1)?;
-        if canonical_identifier(&mut probe).and_then(|_| reference(&mut probe))
+        if crate::psb::array_count(&mut probe, canonical_identifier)
+            .and_then(|_| reference(&mut probe))
             != Some(classes.contours)
         {
             continue;

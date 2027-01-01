@@ -26,7 +26,6 @@ mod stored;
 mod translate;
 
 use cadmpeg_core::bytes::find_from;
-use cadmpeg_core::collections::insert_consistent;
 use std::collections::{HashMap, HashSet};
 
 use crate::framed_string::text_at;
@@ -55,14 +54,14 @@ use cadmpeg_ir::SourceMeta;
 use self::line::{Line, Parsed, Segment};
 use self::stored::Stored;
 use crate::container::{configuration_index, is_configuration, ContainerScan};
-use crate::equation;
+use crate::equation::{self, NameMap};
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
 
 const MANAGER: &[u8] = b"\xff\xff\x01\x00\x0a\x00moRelMgr_c";
 const RELATION: &[u8] = b"\xff\xff\x01\x00\x0c\x00moRelation_c";
 const SIDE: &[u8] = b"\xff\xff\x01\x00\x13\x00moRelEquationSide_c";
-const STRING: &[u8] = &crate::framed_string::MARKER;
+const STRING: &[u8] = &cadmpeg_core::mfc_string::MARKER;
 const AFTER_TEXT: usize = 6;
 const SIDE_AFTER_RELATION: u16 = 2;
 
@@ -512,8 +511,14 @@ pub(super) fn bare_references(
 ) -> Vec<LossNote> {
     let names = Names::new(parameters, features);
     let mut kept = Losses::default();
+    let positions = parameters
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(position, parameter)| (parameter.id.clone(), position))
+        .collect::<HashMap<_, _>>();
     for id in bare {
-        let Some(target) = parameters.iter().position(|parameter| parameter.id == *id) else {
+        let Some(&target) = positions.get(id) else {
             continue;
         };
         let ParameterDefinition::Expression(Expression::Source { tokens, .. }) =
@@ -627,8 +632,9 @@ fn manager_unread(why: Unread) -> LossNote {
     ))
 }
 
-fn evaluated_globals(lines: &[LineResult]) -> HashMap<String, f64> {
-    let mut globals = HashMap::<String, Option<f64>>::new();
+/// The value the stored results give each name.
+fn evaluated_globals(lines: &[LineResult]) -> NameMap<f64> {
+    let mut globals = NameMap::default();
     for (line, stored) in lines.iter().flatten() {
         let names = line.segments.iter().filter_map(|segment| match segment {
             Segment::Name(name) => Some(name),
@@ -639,16 +645,10 @@ fn evaluated_globals(lines: &[LineResult]) -> HashMap<String, f64> {
             let Some(value) = value.filter(|_| !name.contains('@')) else {
                 continue;
             };
-            globals
-                .entry(name.to_lowercase())
-                .and_modify(|held| *held = held.filter(|held| same_number(*held, value)))
-                .or_insert(Some(value));
+            globals.insert_where(name, value, |left, right| same_number(*left, *right));
         }
     }
     globals
-        .into_iter()
-        .filter_map(|(name, value)| Some((name, value?)))
-        .collect()
 }
 
 fn same_number(left: f64, right: f64) -> bool {
@@ -689,7 +689,7 @@ fn mint(
         };
         if line.name.contains('@')
             || known.knows(&line.name)
-            || !minted_names.insert(line.name.to_lowercase())
+            || !minted_names.insert(line.name.as_str())
         {
             continue;
         }
@@ -708,8 +708,9 @@ fn mint(
             ),
             None => {
                 let value = globals
-                    .get(&line.name.to_lowercase())
-                    .and_then(|value| FiniteReal::new(*value));
+                    .resolve(&line.name)
+                    .copied()
+                    .and_then(FiniteReal::new);
                 let reads_none = !line
                     .segments
                     .iter()
@@ -986,10 +987,7 @@ fn cached(parameter: &DesignParameter) -> Option<Value> {
     cache_value(parameter.kind.as_ref()?, parameter.value.as_ref()?)
 }
 
-pub(super) struct Names {
-    exact: HashMap<String, Option<usize>>,
-    folded: HashMap<String, Option<usize>>,
-}
+pub(super) struct Names(NameMap<usize>);
 
 impl Names {
     fn new(parameters: &[DesignParameter], features: &[Feature]) -> Self {
@@ -997,10 +995,7 @@ impl Names {
             .iter()
             .filter_map(|feature| Some((feature.id.as_str(), feature.name.as_deref()?)))
             .collect::<HashMap<_, _>>();
-        let mut names = Self {
-            exact: HashMap::new(),
-            folded: HashMap::new(),
-        };
+        let mut names = NameMap::default();
         for (position, parameter) in parameters.iter().enumerate() {
             let Some(name) = parameter.name.as_ref() else {
                 continue;
@@ -1015,21 +1010,17 @@ impl Names {
                 }
                 Some(ParameterOwner::Container(_) | ParameterOwner::Attribute(_)) => continue,
             };
-            insert_consistent(&mut names.folded, key.to_lowercase(), position);
-            insert_consistent(&mut names.exact, key, position);
+            names.insert(&key, position);
         }
-        names
+        Self(names)
     }
 
     fn knows(&self, name: &str) -> bool {
-        self.folded.contains_key(&name.to_lowercase())
+        self.0.folded(name).is_some()
     }
 
     pub(super) fn resolve(&self, name: &str) -> Option<usize> {
-        match self.exact.get(name) {
-            Some(found) => *found,
-            None => self.folded.get(&name.to_lowercase()).copied().flatten(),
-        }
+        self.0.resolve(name).copied()
     }
 }
 

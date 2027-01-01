@@ -12,7 +12,9 @@ use super::{
 use crate::design::extrude_travel::{LimitGroups, Sides, StoredEnd, StoredExtent, StoredSides};
 use crate::design::profile_select::face_profile_sets::side_is_stated;
 use crate::design_v11::body::Source;
-use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudePrologue, DesignExtrudeStart};
+use cadmpeg_f3d_native::records::feature::extrude::{
+    DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudeStart,
+};
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const EPS_TRAVEL_MM: f64 = 1e-6;
@@ -214,6 +216,25 @@ impl<'a, 'b> Heights<'a, 'b> {
         self.inclined_between([first, second], targets)
     }
 
+    fn inclined_plane(
+        &self,
+        group: Option<&Group>,
+        side: usize,
+        frame: &cadmpeg_ir::design::construction::FrameValue,
+    ) -> Option<(LinearForm, f64)> {
+        let (at, facing) = limit_plane(self.present(group)?, self.source)?;
+        let height = LinearForm::along_to_plane(frame, self.normal, (at, facing), EPS_PARALLEL)?;
+        let offset = cadmpeg_ir::scalar::Length::new(self.offset(side)?)?;
+        let moved = crate::history::extrude_face_offset::along_travel(
+            offset,
+            facing,
+            self.normal,
+            EPS_PARALLEL,
+        )?
+        .get();
+        Some((height, moved))
+    }
+
     fn inclined_between(
         &self,
         groups: [Option<&Group>; 2],
@@ -227,13 +248,9 @@ impl<'a, 'b> Heights<'a, 'b> {
                     slope: [0.0; 2],
                 }));
             }
-            let (at, facing) = limit_plane(self.present(groups[side])?, self.source)?;
-            let along = facing.dot(self.normal);
-            let height =
-                LinearForm::along_to_plane(frame, self.normal, (at, facing), EPS_PARALLEL)?;
-            let offset = self.offset(side)?;
-            Some([0.0, offset].map(|offset| LinearForm {
-                constant: height.constant + offset / along - self.start,
+            let (height, moved) = self.inclined_plane(groups[side], side, frame)?;
+            Some([0.0, moved].map(|moved| LinearForm {
+                constant: height.constant + moved - self.start,
                 slope: height.slope,
             }))
         };
@@ -285,14 +302,11 @@ impl<'a, 'b> Heights<'a, 'b> {
     }
 
     fn inclined_target(&self, group: Option<&Group>, side: usize) -> Option<[Option<bool>; 2]> {
-        let (at, facing) = limit_plane(self.present(group)?, self.source)?;
-        let along = facing.dot(self.normal);
         let (frame, curves) = self.source.read.profile_curves(self.source.scope)?;
-        let height = LinearForm::along_to_plane(frame, self.normal, (at, facing), EPS_PARALLEL)?;
+        let (height, moved) = self.inclined_plane(group, side, frame)?;
         let [low, high] = height.range_over(curves)?;
-        let offset = self.offset(side)?;
-        Some([0.0, offset].map(|offset| {
-            let moved = offset / along - self.start;
+        Some([0.0, moved].map(|moved| {
+            let moved = moved - self.start;
             let side = Side::of([low + moved, high + moved], EPS_TRAVEL_MM);
             side.positive().map(|above| !above)
         }))
@@ -311,12 +325,18 @@ impl<'a, 'b> Heights<'a, 'b> {
             Some(_) => return None,
             None => limit_plane(group, self.source)?,
         };
-        let along = facing.dot(self.normal);
         let bare = at.vector_from(self.origin).dot(self.normal) - self.start;
+        let offset = cadmpeg_ir::scalar::Length::new(offset)?;
+        let moved = crate::history::extrude_face_offset::along_travel(
+            offset,
+            facing,
+            self.normal,
+            EPS_PARALLEL,
+        )?;
         let parallel =
             crate::design::face_resolve::parallel_vectors(facing, self.normal, EPS_PARALLEL)
                 .is_some();
-        parallel.then(|| [bare, bare + along.signum() * offset])
+        parallel.then(|| [bare, bare + moved.get()])
     }
 }
 
@@ -334,20 +354,44 @@ pub(super) fn profile_plane(
     })
 }
 
+/// Whether the travel of a one-sided Extrude from a planar profile face to the
+/// parallel target plane of `group` runs along (`1`) or against (`-1`) the
+/// outward normal of the target. The places of the two planes give it where the
+/// target and the plane at `offset` from it lie on one side of the profile.
+pub(super) fn turn_from_profile_face(
+    group: &Group,
+    offset: f64,
+    source: &Source<'_>,
+) -> Option<f64> {
+    let (read, scope) = (source.read, source.scope);
+    let prologue = scope.extrude_prologue()?;
+    if prologue.start() != DesignExtrudeStart::ProfilePlane
+        || prologue.extent() != Some(DesignExtrudeExtent::OneSidedToFace)
+    {
+        return None;
+    }
+    let (target, outward) = limit_plane(group, source)?;
+    let profile = read.face_plane(scope, read.group(scope, DesignOperandRole::PROFILE)?)?;
+    let (origin, normal) = point_and_normal(&profile);
+    crate::design::face_resolve::parallel_vectors(outward, normal, EPS_PARALLEL)?;
+    let bare = target.vector_from(origin).dot(outward);
+    let moved = bare + offset;
+    let one_side = bare.min(moved) > EPS_TRAVEL_MM || bare.max(moved) < -EPS_TRAVEL_MM;
+    one_side.then(|| bare.signum())
+}
+
 pub(super) fn facing(
     group: &Group,
     prologue: DesignExtrudePrologue,
     source: &Source<'_>,
-) -> Option<(f64, bool)> {
+) -> Option<(Vector3, Vector3)> {
     let (_, normal) = limit_plane(group, source)?;
     let (_, profile) = profile_plane(prologue, source)?;
     let cosine = normal.dot(profile);
     if cosine.abs() <= EPS_PARALLEL {
         return None;
     }
-    let parallel =
-        crate::design::face_resolve::parallel_vectors(normal, profile, EPS_PARALLEL).is_some();
-    Some((cosine, parallel))
+    Some((normal, profile))
 }
 
 fn stored(measure: Option<&Measure>, role: &'static str, source: &Source<'_>) -> Option<f64> {

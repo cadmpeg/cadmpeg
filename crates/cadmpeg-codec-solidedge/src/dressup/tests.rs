@@ -981,6 +981,7 @@ fn disagreeing_hole_2d_bores_state_no_diameter() {
     assert_one_operand_unread(&result);
 }
 
+mod hole_diameters;
 mod hole_extents;
 
 /// A topology proxy, frame included, that stores the geometry records
@@ -1165,4 +1166,24 @@ fn malformed_dressup_feature_marks_unstated_members() {
         result.ir().design.features[0].unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
+}
+
+#[test]
+fn hole_keeps_readable_positions_when_one_position_is_non_finite() {
+    let result = hole_with(
+        props(0, 0.005),
+        13.0,
+        3.0,
+        &[[0.002, 0.003], [f64::NAN, 0.001]],
+        &[],
+    );
+    let h = hole(&result);
+    let found = points(&result, h);
+    assert_eq!(found.len(), 1);
+    assert!((found[0][0] - 2.0).abs() < 1.0e-9 && (found[0][1] - 3.0).abs() < 1.0e-9);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("1 hole position(s) are unreadable")));
 }

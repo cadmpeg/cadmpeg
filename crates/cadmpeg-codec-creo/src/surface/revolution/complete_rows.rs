@@ -49,11 +49,7 @@ fn token(view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, usize)> {
             let (count, _) = psb::repeat_run(view.window(), at, |_, _| None)?;
             return Some((previous?, count));
         }
-        0x00..=0x02 => scalar::replace_constant_tail(
-            constant(view.u8()?)?,
-            view,
-            usize::from(head).checked_add(1_usize)?,
-        )?,
+        0x00..=0x02 => scalar::replaced_constant(head, view, constant)?,
         _ => match constant(head) {
             Some(value) => value,
             None => crate::scalar::frame_scalar(head, view)?,
@@ -292,9 +288,14 @@ pub(in crate::surface) fn inline_body(kind: SurfaceKind, body: &[u8]) -> Option<
 }
 
 pub(crate) fn extent_assumed_note(id: u32, offset: usize) -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::CreoLossCode::RevolvedRowExtentAssumed.note(format!(
+    crate::loss::CreoLossCode::RevolvedRowExtentAssumed
+        .note(format!(
         "Surface {id} at byte {offset} assumes its shortened outline preserves its stored carrier"
     ))
+        .with_entity(crate::identity::text(
+            &crate::identity::VISIBGEOM_SURFACE,
+            id,
+        ))
 }
 
 pub(crate) fn extent_assumed(record: &SurfaceParameterRecord) -> bool {

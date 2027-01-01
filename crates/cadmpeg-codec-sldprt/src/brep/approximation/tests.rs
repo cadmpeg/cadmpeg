@@ -129,6 +129,32 @@ fn chart_support_projection_measures_deviation_without_moving_the_surface() {
 }
 
 #[test]
+fn a_sample_without_a_projection_does_not_hide_a_later_departure() {
+    use cadmpeg_ir::geometry::analytic::ConeSurface;
+    use cadmpeg_ir::geometry::{
+        CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    };
+    use cadmpeg_ir::math::Vector3;
+    // The apex lies on the fifth sample, which has no surface parameters. The
+    // departure grows along the axis to the last sample.
+    let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+        ConeSurface::try_new(
+            Point3::new(0.125, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            0.0,
+            1.0,
+            0.5,
+        )
+        .unwrap(),
+    ));
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(domed_chart(0.0)));
+    let measured = support_deviation(&curve, &cone).unwrap();
+    assert!(!measured.complete);
+    assert!((measured.maximum - 0.875 * 0.5_f64.tan()).abs() < 1.0e-9);
+}
+
+#[test]
 fn rational_patch_support_projection_measures_normal_offset() {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -373,6 +399,52 @@ fn domed_chart(height: f64) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
         false,
     )
     .unwrap()
+}
+
+#[test]
+fn a_support_pcurve_departure_reads_the_knots_between_the_samples() {
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    use cadmpeg_ir::scalar::ParameterInterval;
+
+    let spike = PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0 / 64.0, 1.0 / 32.0, 1.0, 1.0],
+        vec![
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0 / 64.0, 0.5),
+            Point2::new(1.0 / 32.0, 0.0),
+            Point2::new(1.0, 0.0),
+        ],
+        None,
+        false,
+    )
+    .unwrap();
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let pcurve = SupportPcurve::new(PcurveGeometry::Nurbs { nurbs: spike }, None);
+    let measured = side_pcurve_departure(
+        &domed_chart(0.0),
+        &pcurve,
+        &IntcurveSupportSide {
+            pcurve: Some(pcurve.clone()),
+            ..IntcurveSupportSide::new()
+        },
+        &plane,
+        ParameterInterval::new([0.0, 1.0]).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        (measured.maximum - 0.5).abs() < 1.0e-9,
+        "{}",
+        measured.maximum
+    );
+    assert!(measured.complete);
 }
 
 const DOMED_DEPARTURE: f64 = 0.25;

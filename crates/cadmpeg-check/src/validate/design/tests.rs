@@ -1212,6 +1212,37 @@ fn an_entity_pick_matches_a_name_of_its_anchored_state() {
 }
 
 #[test]
+fn a_lost_operand_is_recorded_at_its_pick() {
+    let mut pick = current_pick(PickTarget::Entity(generated("face", "b")));
+    pick.resolved = Some(vec![EntityRef::Face(id("face", "elsewhere"))]);
+    let mut ir = publishing(Some(pick));
+    let second = cadmpeg_ir::design::configuration::Publication {
+        id: id("publication", "second"),
+        name: cadmpeg_core::text::NonBlankString::new("second").unwrap(),
+        ..ir.design.publications[0].clone()
+    };
+    ir.design.publications.push(second);
+    let rules = [
+        "design.pick-resolved-entity-not-record-anchored",
+        "design.entity-pick-name-matches-no-entity",
+    ];
+    let found: Vec<_> = findings(&ir)
+        .into_iter()
+        .filter(|finding| rules.contains(&finding.rule.as_str()))
+        .map(|finding| (finding.entity, finding.rule.as_str().to_owned()))
+        .collect();
+    let expected: Vec<_> = ir
+        .design
+        .publications
+        .iter()
+        .flat_map(|publication| {
+            rules.map(|rule| (Some(publication.id.as_str().to_owned()), rule.to_owned()))
+        })
+        .collect();
+    assert_eq!(found, expected);
+}
+
+#[test]
 fn a_current_pick_resolves_in_the_unproduced_bodies_of_its_scope() {
     for unproduced in [false, true] {
         let mut ir = named_cube();

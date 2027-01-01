@@ -4,6 +4,7 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
+mod early_lanes;
 pub(crate) mod frame_layouts;
 pub(crate) mod legacy_tail;
 pub(crate) mod pick_normal;
@@ -275,12 +276,17 @@ fn exact_plain_extrude_prologue(
     .or_else(|| {
         exact_class_296_legacy_one_sided_extrude_prologue(bytes, start, frame, reference_members)
     })
-    .or_else(|| exact_legacy_distance_extrude_prologue(bytes, start, reference_count_at))
+    .or_else(|| {
+        exact_legacy_distance_extrude_prologue(bytes, start, reference_count_at, reference_members)
+    })
     .or_else(|| current(PrologueSpelling::PlainAnyDirection, false))
     .or_else(|| current(PrologueSpelling::Plain, true))
     .or_else(|| current(PrologueSpelling::PlainAnyDirection, true))
     .or_else(|| {
         exact_slot_lane_extrude_prologue(bytes, start, reference_count_at, reference_members)
+    })
+    .or_else(|| {
+        exact_compact_tapered_extrude_prologue(bytes, start, reference_count_at, reference_members)
     })
     .map(|prologue| {
         legacy_tail::with_distance_tail(prologue, bytes, reference_count_at, reference_members)
@@ -373,26 +379,59 @@ fn exact_compact_shifted_extrude_prologue(
     }
     let operation_offset = start.checked_add(compact_extrude::OPERATION)?;
     let reference_count = reference_count_at.checked_sub(start)?;
-    let side_extents = frame_layouts::compact_side_extents(start, reference_count)?;
+    let side_extents = frame_layouts::compact_side_extents(start, reference_count, false)?;
     let prologue = frame_layouts::compact_distance(
         Fields::read(bytes, operation_offset)?,
         side_extents,
         u32_pair_at(bytes, side_extents)?,
     )?;
-    if reference_count != compact_extrude_extent::REFERENCE_COUNT {
-        let normal_offset = operation_offset.checked_add(extrude_fields::PROFILE_NORMAL)?;
-        let zeros = operation_offset.checked_add(extrude_fields::ZERO_RUN_3)?..normal_offset;
-        unit_normal_at(bytes, normal_offset)?;
-        if !zeros_in(bytes, zeros)
+    if reference_count != compact_extrude_extent::REFERENCE_COUNT
+        && (!profile_normal_holds(bytes, operation_offset)?
             || reference_slots(bytes, prologue, false)?
                 .into_iter()
                 .flatten()
-                .any(|slot| !reference_members.contains(&slot))
-        {
-            return None;
-        }
+                .any(|slot| !reference_members.contains(&slot)))
+    {
+        return None;
     }
     Some(prologue)
+}
+
+/// A symmetric distance form whose side-two taper slot holds a reference.
+fn exact_compact_tapered_extrude_prologue(
+    bytes: &[u8],
+    start: usize,
+    reference_count_at: usize,
+    reference_members: &[u32],
+) -> Option<DesignExtrudePrologue> {
+    if !shifted_prefix_holds(bytes, start, compact_extrude::OPERATION)? {
+        return None;
+    }
+    let operation_offset = start.checked_add(compact_extrude::OPERATION)?;
+    let fields = Fields::read(bytes, operation_offset)?;
+    let slots = operation_offset.checked_add(extrude_fields::LEN)?;
+    let reference_count = reference_count_at.checked_sub(start)?;
+    let side_extents = frame_layouts::compact_side_extents(start, reference_count, true)?;
+    if fields.direction_face_extend_values[0] != side_controls::SYMMETRIC
+        || !profile_normal_holds(bytes, operation_offset)?
+        || member_slots_end(bytes, slots, reference_members)? != side_extents[0]
+    {
+        return None;
+    }
+    let taper = side_extents[0].checked_add(side_controls::SECOND_FIELDS_END)?;
+    if !reference_members.contains(&marked_record_reference(bytes, taper)?) {
+        return None;
+    }
+    let codes = u32_pair_at(bytes, side_extents)?;
+    frame_layouts::compact_distance(fields, side_extents, codes)
+}
+
+/// Whether zero bytes and a unit profile normal follow the operation fields.
+fn profile_normal_holds(bytes: &[u8], operation_offset: usize) -> Option<bool> {
+    let normal = operation_offset.checked_add(extrude_fields::PROFILE_NORMAL)?;
+    let zeros = operation_offset.checked_add(extrude_fields::ZERO_RUN_3)?..normal;
+    unit_normal_at(bytes, normal)?;
+    Some(zeros_in(bytes, zeros))
 }
 
 fn exact_compact_fixed_extrude_prologue(
@@ -496,6 +535,7 @@ fn exact_legacy_distance_extrude_prologue(
     bytes: &[u8],
     start: usize,
     reference_count_at: usize,
+    reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
     let (layout, operation_offset) =
         match bytes.get(start.checked_add(early_absent::ABSENT_PREFIX)?)? {
@@ -510,19 +550,30 @@ fn exact_legacy_distance_extrude_prologue(
             _ => return None,
         };
     let field = |offset: usize| operation_offset.checked_add(offset);
-    if View::u32_le_at(bytes, field(4)?)? != 2 {
+    if View::u32_le_at(bytes, field(4)?)? != 2
+        || !zeros_in(bytes, field(10)?..field(early_lanes::PROFILE_NORMAL)?)
+    {
         return None;
     }
+    let reference_count = reference_count_at.checked_sub(start)?;
+    let against_reference = if layout.is_shortest(reference_count) {
+        None
+    } else {
+        early_lanes::read(
+            bytes,
+            operation_offset,
+            reference_count_at,
+            reference_members,
+        )?
+        .against_reference
+    };
     layout.complete(
         start,
-        reference_count_at.checked_sub(start)?,
+        reference_count,
         extrude_operation_at(bytes, operation_offset)?,
         flag_byte_at(bytes, field(8)?)?,
-        match View::u32_le_at(bytes, field(9)?)? {
-            0 => false,
-            1 => true,
-            _ => return None,
-        },
+        flag_byte_at(bytes, field(9)?)?,
+        against_reference.map(u64_from_index),
     )
 }
 
@@ -827,9 +878,12 @@ impl PrologueForm {
         let first_side_extent = View::u32_le_at(bytes, first_side_extent_offset)?;
         let first_target_option = (first_side_extent == 2)
             .then(|| {
-                first_side_extent_offset
-                    .checked_add(crate::layout::current_extrude_face_target_payload::TARGET_OPTION)
-                    .and_then(|offset| View::u32_le_at(bytes, offset))
+                reference_aware::target_field_at(
+                    first_side_extent_offset,
+                    crate::layout::current_extrude_face_target_payload::TARGET_OPTION,
+                    typed,
+                )
+                .and_then(|offset| View::u32_le_at(bytes, offset))
             })
             .flatten();
         if !typed
@@ -870,6 +924,7 @@ impl PrologueForm {
                     first_side_extent,
                     in_payload,
                     reference_count_at,
+                    typed,
                 )
             };
             let payload_second_value =
@@ -886,27 +941,26 @@ impl PrologueForm {
                 && matches!(payload_second_value, Some(1 | 2))
             {
                 use crate::layout::current_extrude_face_target_payload as target_payload;
-                let first_offset = first_side_extent_offset
-                    .checked_add(target_payload::FIRST_SIDE_OFFSET_REFERENCE)?;
-                if first_offset.checked_add(11)? > reference_count_at
-                    || marked_record_reference(bytes, first_offset)
-                        .is_none_or(|record_index| !reference_members.contains(&record_index))
-                {
+                let field = |field| {
+                    reference_aware::target_field_at(first_side_extent_offset, field, typed)
+                };
+                let names_member = |at: usize| {
+                    at.checked_add(cadmpeg_f3d_native::bytes::local_reference_len(typed))
+                        .is_some_and(|end| end <= reference_count_at)
+                        && cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, typed)
+                            .is_some_and(|record_index| reference_members.contains(&record_index))
+                };
+                if !names_member(field(target_payload::FIRST_SIDE_OFFSET_REFERENCE)?) {
                     return None;
                 }
                 if payload_second_value == Some(2) {
-                    for offset in [
-                        target_payload::SECOND_SIDE_OFFSET_REFERENCE,
-                        target_payload::SECOND_SIDE_TAPER_REFERENCE,
-                    ] {
-                        let at = first_side_extent_offset.checked_add(offset)?;
-                        if at.checked_add(11)? > reference_count_at
-                            || marked_record_reference(bytes, at).is_none_or(|record_index| {
-                                !reference_members.contains(&record_index)
-                            })
-                        {
-                            return None;
-                        }
+                    let taper = field(target_payload::SECOND_SIDE_TAPER_REFERENCE)?;
+                    let untapered =
+                        typed && taper < reference_count_at && bytes.get(taper) == Some(&0);
+                    if !names_member(field(target_payload::SECOND_SIDE_OFFSET_REFERENCE)?)
+                        || !(untapered || names_member(taper))
+                    {
+                        return None;
                     }
                 }
                 second_side_at(true)?
@@ -919,6 +973,7 @@ impl PrologueForm {
                 first_side_extent,
                 false,
                 reference_count_at,
+                typed,
             )?;
             let separator =
                 bytes.get(first_side_extent_offset.checked_add(extrude_extent_pair::SEPARATOR)?)?;

@@ -3,7 +3,8 @@
 //!
 //! [`FcstdCodec`] implements [`cadmpeg_ir::codec::Codec`] and
 //! [`cadmpeg_ir::codec::write::Encoder`]. Decode reads `Document.xml` and side
-//! entries for schemas 2, 3, and 4 into [`CadIr`]. Retained writes patch
+//! entries for schemas 2, 3, and 4 into [`CadIr`]. A document that nobody
+//! edited is written as its source file. Other retained writes patch
 //! `Document.xml` and repack side entries deterministically while keeping
 //! unedited XML records and named side entries intact.
 //!
@@ -27,6 +28,7 @@ mod drawing_roles;
 mod element_map;
 mod enumeration;
 mod facts;
+mod framing;
 mod gui;
 mod joint;
 /// Byte-offset constants generated from `docs/layouts/freecad.toml`.
@@ -879,7 +881,6 @@ impl CodecBackend for FcstdCodec {
                 })
         });
         let mut source_fidelity = cadmpeg_ir::SourceFidelity::for_root(root);
-        let mut geometry_transferred = false;
         let mut design_native_losses = Vec::new();
         let mut gui_losses = Vec::new();
         let mut transfer_losses = Vec::new();
@@ -1096,9 +1097,7 @@ impl CodecBackend for FcstdCodec {
                 namespace.set_arena(ctx, "attachments", &attachments)?;
             }
             shapes_read.install_tables(&mut ir);
-            geometry_transferred =
-                !ir.geometry.curves.is_empty() || !ir.geometry.surfaces.is_empty();
-            geometry_transferred |= application_geometry::transfer(
+            application_geometry::transfer(
                 ctx,
                 &mut ir,
                 &graph.properties,
@@ -1498,6 +1497,20 @@ impl CodecBackend for FcstdCodec {
                     }
                 }
                 native.set_arena_forked(ctx, Schedule::default(), "entries", &archived, 1)?;
+                let members = archived
+                    .iter()
+                    .map(|entry| (entry.name(), entry.stored()))
+                    .chain(
+                        scan.unreadable
+                            .iter()
+                            .map(|entry| (entry.name.as_str(), entry.stored)),
+                    )
+                    .collect();
+                if let Some((id, framing)) =
+                    framing::record(ctx, &scan.ledger, root.window(), members)?
+                {
+                    source_fidelity.insert_retained_record(id, framing)?;
+                }
                 native.set_arena(ctx, "gui_documents", &gui_graph.documents)?;
                 native.set_arena(ctx, "gui_view_providers", &gui_graph.providers)?;
                 native.set_arena(ctx, "gui_properties", &gui_graph.properties)?;
@@ -1628,7 +1641,7 @@ impl CodecBackend for FcstdCodec {
         let mut body = {
             let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                 ctx.depth(),
-                geometry_transferred,
+                ir.has_transferred_geometry(),
             ));
             body.losses = losses;
             body.notes = summary_notes;

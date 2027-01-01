@@ -83,9 +83,10 @@ impl Builder<'_> {
         for sign in if outer { [-1.0, 1.0] } else { [1.0, -1.0] } {
             let expected = center.translated(axis, sign * height);
             let vertex = face_loops.iter().find_map(|id| {
-                let LoopBoundary::Vertex { vertex, .. } = &self.loops.get(id.as_str())?.boundary
-                else {
-                    return None;
+                let lp = self.loops.get(id.as_str()).copied()?;
+                let vertex = match &lp.boundary {
+                    LoopBoundary::Vertex { vertex, .. } => vertex,
+                    LoopBoundary::Ring(_) => self.tables.collapsed_ring(lp)?.0,
                 };
                 let record = self.vertices.get(vertex.as_str())?;
                 let point = self.points.get(record.point.as_str())?.position().get();

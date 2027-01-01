@@ -2,7 +2,7 @@ A task brief or issue may narrow these rules; it may not loosen them.
 
 ## North star
 
-- cadmpeg is a standalone, kernel-free compiler for cross-format parametric CAD design history. It decodes one native CAD format into neutral `CadIr` v12 and writes editable native target files in another format that keep live parametric behavior under edits and rebuilds ([docs/architecture.md](docs/architecture.md#parametric-compilation-model), [docs/roadmap.md](docs/roadmap.md)).
+- cadmpeg is a standalone, kernel-free compiler for cross-format parametric CAD design history. It decodes one native CAD format into neutral `CadIr` v11 and writes editable native target files in another format that keep live parametric behavior under edits and rebuilds ([docs/architecture.md](docs/architecture.md#parametric-compilation-model), [docs/roadmap.md](docs/roadmap.md)).
 - Decoders own source semantics. CADIR owns portable meaning. Writers own target semantics. Do not build pairwise translators in writers. Project missing facts in the decoder; extend CADIR if it cannot express them. Use the [specified fallback](docs/architecture.md#writer-boundary) for unsupported constructs. A writer may replay or patch its own format.
 - Do not propose embedding a solid-modeling B-rep kernel, automating vendor CAD applications, or abandoning standalone cross-format parametric conversion because cadmpeg has no B-rep kernel.
 - Translate construction programs and symbolic persistent references, query decoded historical states in `design.evaluations` when geometric context is needed, and leave B-rep construction to the target CAD engine on reopen.

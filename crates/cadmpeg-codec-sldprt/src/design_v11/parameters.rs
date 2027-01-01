@@ -71,6 +71,7 @@
 
 use crate::history::literals::literal;
 use crate::history::literals::without_own_name;
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
@@ -112,7 +113,6 @@ use crate::stored::NATIVE_TO_IR;
 
 const UNREAD_KIND: &str = "sldprt:dimension";
 
-const EPS_DISPLAY_READING: f64 = 1.0e-12;
 /// How far a stored value can lie from the number of a text with a unit, relative to the number.
 const EPS_SHOWN_VALUE: f64 = 1.0e-6;
 
@@ -150,14 +150,7 @@ impl<'a> Decoded<'a> {
             let Some(class) = scalar.archive_class else {
                 continue;
             };
-            classes
-                .entry(scalar.id.as_str())
-                .and_modify(|existing: &mut Option<ArchiveParameterClass>| {
-                    if *existing != Some(class) {
-                        *existing = None;
-                    }
-                })
-                .or_insert(Some(class));
+            insert_consistent(&mut classes, scalar.id.as_str(), class);
         }
         let mut stated = HashMap::new();
         let mut named = HashMap::<_, Vec<_>>::new();
@@ -645,7 +638,7 @@ fn reads_display(value: &crate::design_read::parameters::ParameterValue, display
         Stored::Boolean(_) | Stored::String(_) => return false,
     };
     let close = |reading: f64| {
-        (number - reading).abs() <= EPS_DISPLAY_READING * number.abs().max(reading.abs()).max(1.0)
+        (number - reading).abs() <= EPS_STORED_DISPLAY * number.abs().max(reading.abs()).max(1.0)
     };
     close(display) || close(display * NATIVE_TO_IR) || close(display.to_radians())
 }
@@ -981,8 +974,7 @@ impl<'a> Entries<'a> {
         for entry in &self.list {
             let unvalued_user = entry.owner.is_none() && !entry.text.trim().is_empty();
             if !unvalued.contains(&entry.id)
-                || (!unvalued_user
-                    && named_parameters(entry.text, entry.owner.as_ref(), &names).is_empty())
+                || (!unvalued_user && named_parameters(entry, entry.text, &names).is_empty())
             {
                 continue;
             }
@@ -1101,20 +1093,20 @@ impl<'a> Entries<'a> {
                 }
             }
         }
-        let mut held = NamedCount::default();
+        let mut held = Vec::new();
         for (place, assumed) in self.repeat_readings(&mut read_entries) {
             if assumed {
-                held.push(self.list[place].id.as_str());
+                held.push(self.list[place].id.clone());
             }
         }
         let as_text = link_bare_references(&self.list, &mut read_entries, &readings.driven);
         let mut rounded = NamedCount::default();
         let mut class_unread = NamedCount::default();
-        let mut assumed = NamedCount::default();
-        let mut numbered = NamedCount::default();
-        let mut shown = NamedCount::default();
-        let mut loose = NamedCount::default();
-        let mut by_name = NamedCount::default();
+        let mut assumed = Vec::new();
+        let mut numbered = Vec::new();
+        let mut shown = Vec::new();
+        let mut loose = Vec::new();
+        let mut by_name = Vec::new();
         let mut decided = NamedCount::default();
         let mut configuration_only = NamedCount::default();
         let mut unread_added = Vec::new();
@@ -1133,23 +1125,23 @@ impl<'a> Entries<'a> {
                 }
                 let key = (entry.feature.id.as_str(), entry.name.as_str());
                 if reading.value.is_some() && readings.decoded.numbered.contains(&key) {
-                    numbered.push(entry.id.as_str());
+                    numbered.push(entry.id.clone());
                 }
                 if reading.scalar == Some(ScalarSource::Record)
                     && readings.decoded.loose.contains(&key)
                 {
-                    loose.push(entry.id.as_str());
+                    loose.push(entry.id.clone());
                 }
                 if reading.scalar == Some(ScalarSource::Record)
                     && readings.decoded.shown.contains(&key)
                 {
-                    shown.push(entry.id.as_str());
+                    shown.push(entry.id.clone());
                 }
                 if reading.scalar == Some(ScalarSource::Name) {
-                    by_name.push(entry.id.as_str());
+                    by_name.push(entry.id.clone());
                 }
                 if reading.assumed {
-                    assumed.push(entry.id.as_str());
+                    assumed.push(entry.id.clone());
                 }
                 if reading.decided {
                     decided.push(entry.id.as_str());
@@ -1214,54 +1206,41 @@ impl<'a> Entries<'a> {
                 class_unread.count()
             )));
         }
-        if !numbered.is_empty() {
-            losses.push(SldprtLossCode::DesignParameterOwnerAssumed.note(format!(
-                "{} dimensions take the value of a dimension object of the Config-N stream that \
-                 no record binds to a sketch. Its object number follows that of their sketch with \
-                 no other history record between, and its value shows their display: {numbered}",
-                numbered.count()
-            )));
-        }
-        if !loose.is_empty() {
-            losses.push(SldprtLossCode::DesignLooseParameterAssumed.note(format!(
-                "{} dimensions that no feature object states take the parameter of their name in \
-                 Contents/Config-N, which names no feature: {loose}",
-                loose.count()
-            )));
-        }
-        if !shown.is_empty() {
-            losses.push(SldprtLossCode::DesignParameterOwnerAssumed.note(format!(
-                "{} dimensions take the length that a display object of their feature shows. The \
-                 feature holds no scalar under their name, and the display object states no name: \
-                 its length shows their number: {shown}",
-                shown.count()
-            )));
-        }
-        if !held.is_empty() {
-            losses.push(SldprtLossCode::DesignParameterOwnerAssumed.note(format!(
-                "{} dimensions that no scalar of their feature gives a value have the name and the text \
-                 of a dimension of a sketch in the object of the feature, or of the plane of the \
-                 sketch. They are read as that dimension: {held}",
-                held.count()
-            )));
-        }
-        if !by_name.is_empty() {
-            losses.push(SldprtLossCode::DesignParameterOwnerAssumed.note(format!(
-                "{} dimensions have a name of their own under which their feature holds no \
-                 scalar. They take the one value of the scalars of that name that shows their \
-                 number: {by_name}",
-                by_name.count()
-            )));
-        }
-        if !assumed.is_empty() {
-            losses.push(SldprtLossCode::DesignParameterClassAssumed.note(format!(
-                "{} dimensions take their kind from the parameter class that a compound-file \
-                 lane's own declarations alone give their scalar's class token. The stream does \
-                 not state the index at which the Config-N class map ends, so the decoder reads \
-                 the token as the lane's own: {assumed}",
-                assumed.count()
-            )));
-        }
+        losses.extend(SldprtLossCode::DesignParameterOwnerAssumed.notes_about(
+            &numbered,
+            "the dimension takes the value of a dimension object of the Config-N stream that no \
+             record binds to a sketch. Its object number follows that of its sketch with no other \
+             history record between, and its value shows the display",
+        ));
+        losses.extend(SldprtLossCode::DesignLooseParameterAssumed.notes_about(
+            &loose,
+            "no feature object states the dimension, which takes the parameter of its name in \
+             Contents/Config-N, which names no feature",
+        ));
+        losses.extend(SldprtLossCode::DesignParameterOwnerAssumed.notes_about(
+            &shown,
+            "the dimension takes the length that a display object of its feature shows. The \
+             feature holds no scalar under its name, and the display object states no name: its \
+             length shows the number of the dimension",
+        ));
+        losses.extend(SldprtLossCode::DesignParameterOwnerAssumed.notes_about(
+            &held,
+            "no scalar of its feature gives the dimension a value, and it has the name and the \
+             text of a dimension of a sketch in the object of the feature, or of the plane of the \
+             sketch. It is read as that dimension",
+        ));
+        losses.extend(SldprtLossCode::DesignParameterOwnerAssumed.notes_about(
+            &by_name,
+            "the dimension has a name of its own under which its feature holds no scalar. It takes \
+             the one value of the scalars of that name that shows its number",
+        ));
+        losses.extend(SldprtLossCode::DesignParameterClassAssumed.notes_about(
+            &assumed,
+            "the dimension takes its kind from the parameter class that a compound-file lane's own \
+             declarations alone give the class token of its scalar. The stream does not state the \
+             index at which the Config-N class map ends, so the decoder reads the token as the \
+             lane's own",
+        ));
         if !decided.is_empty() {
             losses.push(SldprtLossCode::DesignParameterClassesDisagree.note(format!(
                 "{} dimensions whose scalars' parameter classes the decoder's class sources name \
@@ -1740,7 +1719,7 @@ fn read_text(
             unvalued: None,
         };
     }
-    let named = named_parameters(text, entry.owner.as_ref(), names);
+    let named = named_parameters(entry, text, names);
     let references = !named.is_empty();
     let shown = DisplayNumber::of(text);
     let bare = shown.map(|shown| shown.number);
@@ -2380,13 +2359,19 @@ fn is_text(text: &str) -> bool {
         && text.parse::<f64>().is_err()
 }
 
+/// The other parameters that `text`, the text of `entry`, names.
 fn named_parameters(
+    entry: &Entry<'_>,
     text: &str,
-    owner: Option<&FeatureId>,
     names: &ParameterNames,
 ) -> Vec<(Range<usize>, ParameterRef)> {
-    let reference =
-        |parameter: &ParameterId| ParameterRef::new(RefTarget::Parameter(parameter.clone()));
+    let owner = entry.owner.as_ref();
+    let reference = |name: &str| {
+        names
+            .resolve(name, owner)
+            .filter(|parameter| **parameter != entry.id)
+            .map(|parameter| ParameterRef::new(RefTarget::Parameter(parameter.clone())))
+    };
     if is_text(text) {
         let name = text.trim();
         let Some(start) = text.len().checked_sub(text.trim_start().len()) else {
@@ -2395,19 +2380,17 @@ fn named_parameters(
         let Some(end) = start.checked_add(name.len()) else {
             return Vec::new();
         };
-        return names
-            .resolve(name, owner)
-            .map(|parameter| (start..end, reference(parameter)))
+        return Some(name)
+            .filter(|name| !equation::is_constant(name))
+            .and_then(reference)
+            .map(|named| (start..end, named))
             .into_iter()
             .collect();
     }
     equation::names(text)
         .into_iter()
         .flatten()
-        .filter_map(|name| {
-            let parameter = names.resolve(&name.text, owner)?;
-            Some((name.at, reference(parameter)))
-        })
+        .filter_map(|name| Some((name.at, reference(&name.text)?)))
         .collect()
 }
 
@@ -2438,6 +2421,19 @@ pub(super) mod repeats;
 pub(crate) struct DisplayedLength {
     pub(crate) number: f64,
     pub(crate) mm_per_unit: f64,
+}
+
+#[cfg(test)]
+mod reading_tests {
+    use crate::design_read::parameters::ParameterValue as Stored;
+    use cadmpeg_ir::scalar::Length;
+
+    #[test]
+    fn a_stored_length_near_its_bare_number_reads_it() {
+        let stored = Stored::Length(Length::new(25.4 * (1.0 + 5.0e-10)).unwrap());
+        assert!(super::reads_display(&stored, 25.4));
+        assert!(!super::reads_display(&stored, 25.5));
+    }
 }
 
 #[cfg(test)]

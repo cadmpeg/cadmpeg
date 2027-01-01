@@ -122,8 +122,8 @@ pub(crate) fn plan(
         additive_manufacturing: &additive_manufacturing,
         laminate: &laminate,
     };
-    let (outcome, spooled_digest) = if let Some(spool) = input.spool {
-        let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
+    let (outcome, spooled) = if let Some(spool) = input.spool {
+        let mut sink = cadmpeg_ir::hash::spooled::SpoolSink::new(spool);
         let outcome = write_step_outcome_overlay_sink_with_native(
             &placed,
             &mut sink,
@@ -264,8 +264,8 @@ pub(crate) fn plan(
         );
         body.losses = losses;
         body.notes = outcome.notes;
-        match spooled_digest {
-            Some(digest) => body.with_spooled(digest),
+        match spooled {
+            Some(payload) => body.with_spooled(payload),
             None => body,
         }
     })

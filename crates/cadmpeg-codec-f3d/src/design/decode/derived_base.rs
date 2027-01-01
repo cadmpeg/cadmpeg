@@ -5,7 +5,7 @@
 use crate::container::ContainerScan;
 use crate::layout::{
     derived_base_mirror_companion as companion, derived_base_mirror_scope as mirror,
-    derived_base_owner_reference as owner,
+    derived_base_owner_reference as owner, derived_base_zero_body_prefix as zero_body,
 };
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -14,8 +14,8 @@ use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION;
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
 use cadmpeg_f3d_native::records::feature::derived_base::{
-    is_derived_base, DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSource,
-    BODY_REFERENCE_LEN, REPEAT_FROM_END, TYPE_GUID,
+    can_state_no_bodies, is_derived_base, DesignDerivedBaseOwner, DesignDerivedBaseRun,
+    DesignDerivedBaseSource, BODY_REFERENCE_LEN, REPEAT_FROM_END, TYPE_GUID,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::Located;
@@ -64,6 +64,10 @@ pub(crate) fn mark_derived_base_owners(
             scope.derived_base_source = view
                 .child(start, end)
                 .and_then(|frame| derived_base_source(frame.window(), start));
+            scope.derived_base_without_bodies = can_state_no_bodies(scope)
+                && view
+                    .child(start, end)
+                    .is_some_and(|frame| states_no_body(frame.window()));
         }
         let Some(view) = stream_view else {
             continue;
@@ -97,6 +101,14 @@ pub(crate) fn mark_derived_base_owners(
     Ok(())
 }
 
+/// Whether a derived base frame has the zero-body marker in the place of its
+/// body-reference run.
+fn states_no_body(frame: &[u8]) -> bool {
+    zeros_in(frame, zero_body::ZERO_RUN..zero_body::ZERO_BODY_MARKER)
+        && frame.get(zero_body::ZERO_BODY_MARKER) == Some(&zero_body::ZERO_BODY_MARKER_VALUE)
+        && zeros_in(frame, zero_body::ZERO_COUNT..zero_body::LEN)
+}
+
 pub(crate) fn mark_derived_base_runs(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -125,10 +137,7 @@ pub(crate) fn mark_derived_base_runs(
             continue;
         };
         let mirrors = meta
-            .types
-            .iter()
-            .filter(|row| registered(row, MIRROR_COMPONENT, &[0]))
-            .flat_map(|row| row.entities.values().copied())
+            .entities_matching(|row| registered(row, MIRROR_COMPONENT, &[0]))
             .collect::<HashSet<_>>();
         let view = scan
             .entry_view(&entry.name)

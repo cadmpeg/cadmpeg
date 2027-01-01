@@ -6,6 +6,8 @@
 //! `expressions` objects (`UGS::EXP_expression` names and constant scalars).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::find;
@@ -379,14 +381,7 @@ pub(crate) fn parse_extrude_construction(
         .unwrap_or_default()
         {
             if let Some(curve) = row.curve {
-                chain_rows
-                    .entry(curve)
-                    .and_modify(|known| {
-                        if *known != Some(row) {
-                            *known = None;
-                        }
-                    })
-                    .or_insert(Some(row));
+                insert_consistent(&mut chain_rows, curve, row);
             }
         }
         collect_linked_sketches(
@@ -836,11 +831,10 @@ pub(crate) fn parse_chamfer_construction(
     if payload.get(13..15) == Some(&[0x01, 0x02]) {
         let edge_collector = PayloadIndexToken::read(payload.get(15..)?)?;
         let mut at = 15_usize.checked_add(edge_collector.raw().len())?;
-        if payload.get(at..at.checked_add(2)?) != Some(&[0x01, 0x02]) {
+        // `01 02 <chain_set_cls>`.
+        if !take_at(payload, &mut at, 3)?.starts_with(&[0x01, 0x02]) {
             return None;
         }
-        // Skip `01 02 <chain_set_cls>`.
-        at = at.checked_add(3)?;
         let slot0 = read_nullable_payload_ref(payload, &mut at)?;
         let slot1 = read_nullable_payload_ref(payload, &mut at)?;
         let slot2 = read_nullable_payload_ref(payload, &mut at)?;
@@ -876,12 +870,11 @@ pub(crate) fn parse_chamfer_construction(
     for _ in 0..15 {
         read_om_scalar(payload, &mut at)?;
     }
-    let t0 = PayloadIndexToken::read(payload.get(at..)?)?;
-    at = at.checked_add(t0.raw().len())?;
-    let t1 = PayloadIndexToken::read(payload.get(at..)?)?;
-    at = at.checked_add(t1.raw().len())?;
-    let t2 = PayloadIndexToken::read(payload.get(at..)?)?;
-    at = at.checked_add(t2.raw().len())?;
+    let [t0, t1, t2]: [PayloadIndexToken; 3] =
+        super::read_fixed_array(payload, &mut at, |bytes, offset| {
+            let tok = PayloadIndexToken::read(bytes.get(offset..)?)?;
+            Some((tok, tok.raw().len()))
+        })?;
     if payload.get(at) != Some(&0xff) {
         return None;
     }
@@ -1131,29 +1124,14 @@ pub(crate) fn parse_cylinder_construction(
     // 6 unnamed constant scalars (ox, oy, oz, dx, dy, dz) + 2 named expressions (diameter, height).
     for start in 5..payload.len().min(32) {
         let mut at = start;
-        let mut tokens = [None; 8];
-        let mut ok = true;
-        for slot in &mut tokens {
-            let Some(tok) = PayloadIndexToken::read(payload.get(at..).unwrap_or(&[])) else {
-                ok = false;
-                break;
-            };
-            *slot = Some(tok);
-            let Some(next) = at.checked_add(tok.raw().len()) else {
-                ok = false;
-                break;
-            };
-            at = next;
-        }
-        if !ok {
-            continue;
-        }
-        let [Some(t0), Some(t1), Some(t2), Some(t3), Some(t4), Some(t5), Some(t6), Some(t7)] =
-            tokens
+        let Some(tokens): Option<[PayloadIndexToken; 8]> =
+            super::read_fixed_array(payload, &mut at, |bytes, offset| {
+                let tok = PayloadIndexToken::read(bytes.get(offset..)?)?;
+                Some((tok, tok.raw().len()))
+            })
         else {
             continue;
         };
-        let tokens = [t0, t1, t2, t3, t4, t5, t6, t7];
         let mut scalars = [0.0; 6];
         let mut all_scalars = true;
         for (dst, tok) in scalars.iter_mut().zip(&tokens[..6]) {
@@ -1173,7 +1151,7 @@ pub(crate) fn parse_cylinder_construction(
             continue;
         };
         let axis_vec = Vector3::new(scalars[3], scalars[4], scalars[5]);
-        if (axis_vec.dot(axis_vec).sqrt() - 1.0).abs() > ORTHONORMAL_TOLERANCE {
+        if !axis_vec.is_unit_within(ORTHONORMAL_TOLERANCE) {
             continue;
         }
         let origin = FinitePoint3::new(Point3::new(scalars[0], scalars[1], scalars[2]))?;
@@ -1200,12 +1178,11 @@ pub(crate) fn parse_sphere_construction(
         return None;
     }
     let mut at = 12_usize;
-    let mut coords = [0.0; 3];
-    for dst in &mut coords {
-        let tok = PayloadIndexToken::read(payload.get(at..)?)?;
-        at = at.checked_add(tok.raw().len())?;
-        *dst = resolve_constant_scalar(tok.value(), ext_links, exp_tables)?;
-    }
+    let coords: [f64; 3] = super::read_fixed_array(payload, &mut at, |bytes, offset| {
+        let tok = PayloadIndexToken::read(bytes.get(offset..)?)?;
+        let val = resolve_constant_scalar(tok.value(), ext_links, exp_tables)?;
+        Some((val, tok.raw().len()))
+    })?;
     let dia_tok = PayloadIndexToken::read(payload.get(at..)?)?;
     at = at.checked_add(dia_tok.raw().len())?;
     if payload.get(at) != Some(&0xff) {
@@ -1247,10 +1224,12 @@ pub(crate) fn parse_block_construction(
         read_const(&mut at)?,
         read_const(&mut at)?,
     ];
+    let size_tokens = super::read_fixed_array::<_, 3>(payload, &mut at, |bytes, offset| {
+        let tok = PayloadIndexToken::read(bytes.get(offset..)?)?;
+        Some((tok, tok.raw().len()))
+    })?;
     let mut size_exps = Vec::with_capacity(3);
-    for _ in 0..3 {
-        let tok = PayloadIndexToken::read(payload.get(at..)?)?;
-        at = at.checked_add(tok.raw().len())?;
+    for tok in size_tokens {
         size_exps.push(resolve_expression_name(tok.value(), ext_links, exp_tables)?.to_owned());
     }
     for _ in 0..6 {
@@ -1267,10 +1246,7 @@ pub(crate) fn parse_block_construction(
         read_const(&mut at)?,
     );
     let w = u.cross(v);
-    if (u.dot(u).sqrt() - 1.0).abs() > ORTHONORMAL_TOLERANCE
-        || (v.dot(v).sqrt() - 1.0).abs() > ORTHONORMAL_TOLERANCE
-        || u.dot(v).abs() > ORTHONORMAL_TOLERANCE
-    {
+    if !u.is_orthonormal_with(v, ORTHONORMAL_TOLERANCE, ORTHONORMAL_TOLERANCE) {
         return None;
     }
     let frame = FrameValue {

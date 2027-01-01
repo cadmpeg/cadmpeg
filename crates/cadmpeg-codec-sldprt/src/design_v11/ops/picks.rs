@@ -97,13 +97,26 @@ impl<'a> Reader<'a> {
             .then_some((record, feature))
     }
 
+    /// The earlier sketch that the feature `source` repeats.
+    fn repeats(&self, source: u32) -> Option<(&'a records::Feature, &'a FeatureId)> {
+        let read = self.context.read;
+        self.preceding(
+            read.repeated(read.record_of_source(source)?)?
+                .source_value()?,
+        )
+    }
+
     pub(super) fn entity(&self, entity: &WalkedEntity) -> Option<Picked> {
         let (name, native_lists) = match entity {
             WalkedEntity::Datum(source) => {
                 let (record, feature) = self.preceding(*source)?;
                 return matches!(
                     classify(record),
-                    Some(FeatureClass::ReferencePlane | FeatureClass::ReferenceAxis)
+                    Some(
+                        FeatureClass::ReferencePlane
+                            | FeatureClass::ReferenceAxis
+                            | FeatureClass::ReferencePoint
+                    )
                 )
                 .then(|| {
                     Picked::new(PickTarget::Datum {
@@ -130,7 +143,8 @@ impl<'a> Reader<'a> {
             WalkedEntity::Face(list) => return self.named_face(list),
             WalkedEntity::SketchPoint { .. } => return None,
             WalkedEntity::Curve(source) => {
-                let (record, feature) = self.preceding(*source)?;
+                let (record, feature) =
+                    self.preceding(*source).or_else(|| self.repeats(*source))?;
                 if let Some(sketch) = self.sketch_of(&record.id) {
                     return Some(Picked::new(PickTarget::Sketch(sketch)));
                 }
@@ -148,10 +162,44 @@ impl<'a> Reader<'a> {
                     }))
                 });
             }
-            WalkedEntity::Group(_) => return None,
+            WalkedEntity::Contour(_) | WalkedEntity::Group(_) => return None,
             WalkedEntity::Body(list) => return self.made_by(NameKind::Body, list.as_ref()?),
             WalkedEntity::BodyBy(hop) => return self.made_with(NameKind::Body, hop),
             WalkedEntity::SketchCurve { .. } => return None,
+            WalkedEntity::Silhouette { class, face } => {
+                let face = self.entity(face)?;
+                let PickTarget::Entity(name) = face.target else {
+                    return None;
+                };
+                let kind = if class == SILHOUETTE_VERTEX_CLASS {
+                    NameKind::Vertex
+                } else {
+                    NameKind::Curve
+                };
+                let class = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), class);
+                let mut picked = Picked::new(PickTarget::Entity(TopoName::Generated {
+                    kind,
+                    feature: name.feature()?.clone(),
+                    role: class.map(GenerationRole::Other),
+                    generator: Some(Generator::Entity(Box::new(name))),
+                    index: None,
+                }));
+                picked.native = face.native;
+                return Some(picked);
+            }
+            WalkedEntity::FacetVertex { feature, words } => {
+                let (_, feature) = self.preceding(*feature)?;
+                let class = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), FACET_VERTEX_CLASS);
+                let mut picked = Picked::new(PickTarget::Entity(TopoName::Generated {
+                    kind: NameKind::Vertex,
+                    feature: feature.clone(),
+                    role: class.map(GenerationRole::Other),
+                    generator: None,
+                    index: None,
+                }));
+                picked.native = Some(native(words));
+                return Some(picked);
+            }
             WalkedEntity::BodyIds(ids) => return self.numbered(NameKind::Body, ids),
             WalkedEntity::Edge(lists) => (self.edge_name(lists)?, lists),
             WalkedEntity::Identity(hop) => {
@@ -332,15 +380,36 @@ impl<'a> Reader<'a> {
         Some(picks.collect::<Option<Vec<_>>>()?.concat())
     }
 
-    /// The picks of `entity`: one, or one of each member of a group.
+    /// The picks of `entity`: one, or one of each member of a group and of
+    /// each curve of a contour.
     pub(super) fn members(&self, entity: &WalkedEntity) -> Option<Vec<Picked>> {
         match entity {
             WalkedEntity::Group(members) => {
-                let picks = members.iter().map(|member| self.entity(member));
-                picks.collect()
+                let picks = members.iter().map(|member| match member {
+                    WalkedEntity::Group(_) => None,
+                    member => self.members(member),
+                });
+                Some(picks.collect::<Option<Vec<_>>>()?.concat())
+            }
+            WalkedEntity::Contour(contour) => {
+                let source = contour.sketch;
+                self.preceding(source).or_else(|| self.repeats(source))?;
+                let read = self.context.read;
+                let (sketch, curves) = read.contour(self.record, contour)?;
+                self.chain_picks(sketch, curves)
             }
             entity => Some(vec![self.entity(entity)?]),
         }
+    }
+
+    /// The picks of all `entities`, with each member of a group and each curve of a contour.
+    pub(super) fn joined<'e, O: MemberOrder>(
+        &self,
+        entities: impl IntoIterator<Item = Option<&'e WalkedEntity>>,
+    ) -> Option<Picks<O>> {
+        let picks = entities.into_iter().map(|entity| self.members(entity?));
+        let picks = picks.collect::<Option<Vec<_>>>()?.concat();
+        named(picks.into_iter().map(Some))
     }
 
     /// The selection that the one list of references in the object of the
@@ -575,10 +644,15 @@ impl<'a> Reader<'a> {
     }
 
     pub(super) fn foreign(&mut self, list: &[u32], foreign: &ForeignEntity) -> Option<Picked> {
-        self.in_context(native(list), foreign)
+        self.in_context(native(list), foreign, false)
     }
 
     pub(super) fn foreign_vertex(&mut self, vertex: &ForeignVertex) -> Option<Picked> {
+        self.foreign_copy(vertex, false)
+    }
+
+    /// The pick of `vertex`. `copied` tells whether the design states the copy of its geometry.
+    pub(super) fn foreign_copy(&mut self, vertex: &ForeignVertex, copied: bool) -> Option<Picked> {
         let lists = vertex.lists.iter().map(|list| {
             let words = list.iter().map(u32::to_string);
             words.collect::<Vec<_>>().join(",")
@@ -588,10 +662,15 @@ impl<'a> Reader<'a> {
             codec: cadmpeg_ir::codec_id!("sldprt"),
             value: NativeNameValue::Text(NonBlankString::new(format!("{}:{lists}", vertex.class))?),
         };
-        self.in_context(name, &vertex.place)
+        self.in_context(name, &vertex.place, copied)
     }
 
-    fn in_context(&mut self, name: NativeName, foreign: &ForeignEntity) -> Option<Picked> {
+    fn in_context(
+        &mut self,
+        name: NativeName,
+        foreign: &ForeignEntity,
+        copied: bool,
+    ) -> Option<Picked> {
         let target = foreign.target.as_deref()?;
         let assembly = crate::assembly::native::external_definition(&target.assembly, None);
         let path = |place: &ComponentPath| {
@@ -625,7 +704,9 @@ impl<'a> Reader<'a> {
         });
         let out = &mut self.out.foreign;
         out.definitions.insert(assembly.id.clone(), assembly);
-        out.picked.push(self.feature.id.clone());
+        if !copied {
+            out.picked.push(self.feature.id.clone());
+        }
         if configuration.is_some() {
             out.configured.push(self.feature.id.clone());
         }
@@ -640,9 +721,7 @@ impl<'a> Reader<'a> {
             .as_slice()
             .iter()
             .filter(|pick| pick.context.is_none());
-        if own.any(|pick| matches!(pick.target, PickTarget::Native { .. }))
-            && self.out.native.last() != Some(&self.feature.id)
-        {
+        if own.any(|pick| matches!(pick.target, PickTarget::Native { .. })) {
             self.out.native.push(self.feature.id.clone());
         }
     }
@@ -829,6 +908,8 @@ pub(super) fn through<K: ConstructionKind>(
 
 /// The class of a reference to the axis that a feature turns about.
 pub(super) const TEMPORARY_AXIS_CLASS: &str = "moTempAxisRef_w";
+const SILHOUETTE_VERTEX_CLASS: &str = "moCompSilhVertex_c";
+const FACET_VERTEX_CLASS: &str = "moCompMeshFeatureFacetVertex_c";
 
 const EPS_SKETCH_POINT: f64 = 1.0e-5;
 

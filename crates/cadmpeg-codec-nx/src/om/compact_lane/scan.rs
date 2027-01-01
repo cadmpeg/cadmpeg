@@ -13,12 +13,10 @@ pub(crate) fn abr_lanes(bytes: &[u8]) -> Vec<AbrLane> {
             return None;
         }
         let mut at = start.checked_add(1_usize)?;
-        let mut tokens = [None; 16];
-        for slot in &mut tokens {
-            let token = NullableCompactIndex::read(bytes, at)?;
-            at = at.checked_add(token.raw().len())?;
-            *slot = token.atom.map(Into::into);
-        }
+        let tokens = crate::om::read_fixed_array(bytes, &mut at, |bytes, offset| {
+            let token = NullableCompactIndex::read(bytes, offset)?;
+            Some((token.atom.map(Into::into), token.raw().len()))
+        })?;
         let end = at.checked_add(ABR_TERMINATOR.len())?;
         (bytes.get(at..end) == Some(&ABR_TERMINATOR))
             .then(|| (AbrLane::<(), usize>::new(tokens, start), end))

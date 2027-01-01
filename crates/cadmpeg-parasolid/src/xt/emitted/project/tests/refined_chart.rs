@@ -49,6 +49,13 @@ fn on_circle(angle: f64) -> Point3 {
     Point3::new(RADIUS * angle.cos(), RADIUS * angle.sin(), 0.0)
 }
 
+fn computed_fields(brep: &ProjectedBrep) -> Vec<(&str, &str)> {
+    brep.computed_fields
+        .iter()
+        .map(|(key, field)| (key.as_str(), *field))
+        .collect()
+}
+
 fn charted_quarter_circle() -> ProjectedBrep {
     quarter_circle_charted_at([RADIUS; 9])
 }
@@ -200,6 +207,15 @@ fn an_edge_on_a_refined_chart_states_the_refined_tolerance() {
             "{point:?}"
         );
     }
+    let edge = key("edge");
+    assert_eq!(
+        computed_fields(&brep),
+        [(edge.as_str(), "carrier.param_range")]
+    );
+    // The ends are already where the refined chart puts them.
+    brep.computed_fields.clear();
+    restate_refined_chart_edges(&ctx, None, &mut brep, &refined, &chart_edges).unwrap();
+    assert_eq!(computed_fields(&brep), []);
 }
 
 /// The fit tolerance of each chart that refinement replaces when the chart
@@ -345,9 +361,21 @@ fn assert_pcurve_refined_onto_chart(ctx: &DecodeContext<'_>, brep: &mut Projecte
     let chart_edges = [(EdgeId::mint(key("edge")).unwrap(), None)]
         .into_iter()
         .collect();
+    assert_eq!(computed_fields(brep), []);
+    let stated_fit = brep.pcurves[0].metadata.fit_tolerance();
     restate_refined_chart_edges(ctx, None, brep, &refined, &chart_edges).unwrap();
 
     let pcurve = &brep.pcurves[0];
+    let on_pcurve: Vec<_> = computed_fields(brep)
+        .into_iter()
+        .filter(|(key, _)| *key == pcurve.id.as_str())
+        .map(|(_, field)| field)
+        .collect();
+    let fit_moves = pcurve.metadata.fit_tolerance() != stated_fit;
+    assert_eq!(
+        on_pcurve,
+        &["geometry", "metadata.form.fit_tolerance"][..=usize::from(fit_moves)]
+    );
     let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
         panic!("a B-spline pcurve");
     };

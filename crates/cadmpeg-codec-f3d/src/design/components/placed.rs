@@ -94,8 +94,7 @@ fn inserted(
             let names = candidates
                 .into_iter()
                 .map(|candidate| candidate.id.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
+                .collect::<crate::loss::named_records::NamedRecords>();
             losses.push(F3dLossCode::FeatureComponentInsertAmbiguous.note(format!(
                 "component insert {} matches multiple xref references ({names}): no unresolved occurrence was added",
                 scope.id
@@ -333,7 +332,7 @@ fn pasted(
                 .note(format!(
                     "feature {feature}: the design operation does not state {PASTED_PLACEMENT}, {reason}."
                 ))
-                .about(&feature)
+                .with_entity(feature.as_str())
                 .with_fields([PASTED_PLACEMENT]),
         );
     }

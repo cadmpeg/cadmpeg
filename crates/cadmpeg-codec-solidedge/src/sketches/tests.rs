@@ -904,3 +904,46 @@ fn two_features_sharing_one_profile_both_resolve_stated_sketch() {
         "both features referencing one shared profile should decode as extrudes"
     );
 }
+
+#[test]
+fn a_curve_whose_role_word_marks_nothing_is_stated_as_not_construction() {
+    let mut group = profile_group(SET, &XY, 1, 200, &TRIANGLE);
+    let line = group.iter_mut().find(|object| object.id == 200).unwrap();
+    line.body.extend_from_slice(&0x8000_0010_u32.to_le_bytes());
+    let result = decode(sketch_document(EXTRUDE, 72, SET + 1, vec![group]));
+    let construction = |suffix: &str| {
+        result
+            .ir()
+            .design
+            .sketch_entities
+            .iter()
+            .find(|entity| entity.id.as_str().ends_with(suffix))
+            .unwrap()
+            .construction
+    };
+    assert_eq!(construction("#200"), Some(false));
+    assert_eq!(construction("#201"), None);
+}
+
+#[test]
+fn a_curve_that_each_profile_states_reads_from_the_named_profile_first() {
+    let line = Member2d::Line([0.0, 0.0, 0.01, 0.0]);
+    let mut ir = with_members(&XY, &[line]).ir().clone();
+    let sketch = ir.design.sketches[0].id.clone();
+    let single = super::entity_id(SET + 1, 200, false);
+    for profile in [None, Some(SET + 1), Some(150)] {
+        let (id, _) = super::member_curve(&ir, &sketch, profile, 200).unwrap();
+        assert_eq!(id, &single);
+    }
+
+    let [own, other] = [SET + 1, 150].map(|profile| super::entity_id(profile, 200, true));
+    let mut second = ir.design.sketch_entities[0].clone();
+    second.id = other.clone();
+    ir.design.sketch_entities[0].id = own.clone();
+    ir.design.sketch_entities.push(second);
+    for (profile, expected) in [(None, &own), (Some(SET + 1), &own), (Some(150), &other)] {
+        let (id, _) = super::member_curve(&ir, &sketch, profile, 200).unwrap();
+        assert_eq!(id, expected);
+    }
+    assert!(super::member_curve(&ir, &sketch, Some(150), 201).is_none());
+}

@@ -6,6 +6,7 @@
 pub mod identities;
 pub mod records;
 
+use cadmpeg_core::collections::insert_consistent;
 use identities::{hash_str, FlatStrMap};
 use std::collections::HashMap;
 
@@ -110,23 +111,14 @@ impl<'ir, V> BorrowedIdentityIndex<'ir, V> {
         operation: &'static str,
     ) -> Result<Option<&V>, P::Error> {
         let text_work = identity_text_work(identity);
-        if let Some(total) = text_work.checked_add(1) {
-            query.work(total, operation)?;
-        } else {
-            query.work(text_work, operation)?;
-            query.work(1, operation)?;
-        }
-        let Some(value) = self.slots.get_with_hash(identity, hash) else {
-            return Ok(None);
-        };
-        if let Some(total) = text_work.checked_add(2) {
-            query.work(total, operation)?;
-        } else {
-            query.work(1, operation)?;
-            query.work(1, operation)?;
-            query.work(text_work, operation)?;
-        }
-        Ok(Some(value))
+        let value = self.slots.get_with_hash(identity, hash);
+        charge_identity_lookup(
+            query,
+            text_work,
+            value.is_some(),
+            [operation, operation, operation, operation],
+        )?;
+        Ok(value)
     }
 
     fn identities(&self) -> impl Iterator<Item = &'ir str> + '_ {
@@ -175,6 +167,7 @@ fn shard_of_hash(hash: u64, count: usize) -> usize {
 #[derive(Clone, Copy, Default)]
 struct IdentityOwner {
     native: bool,
+    staged_native: bool,
     kind: Option<EntityKind>,
 }
 
@@ -182,6 +175,7 @@ impl IdentityOwner {
     fn neutral<T: EntitySchema>(_: &T) -> Self {
         Self {
             native: false,
+            staged_native: false,
             kind: Some(T::KIND),
         }
     }
@@ -210,23 +204,19 @@ fn lookup_identity<'a, T: EntitySchema, S: IndexQuery>(
 ) -> Result<Option<&'a T>, S::Error> {
     let index = index.get_or_init(|| build_identity_index(entities));
     let text_work = identity_text_work(identity);
-    if let Some(total) = text_work.checked_add(1) {
-        storage.work(total, "model identity lookup hash")?;
-    } else {
-        storage.work(text_work, "model identity lookup hash")?;
-        storage.work(1, "model identity lookup slot")?;
-    }
-    let Some(entity) = index.get(identity).and_then(|slot| entities.get(*slot)) else {
-        return Ok(None);
-    };
-    if let Some(total) = text_work.checked_add(2) {
-        storage.work(total, "model identity lookup comparison")?;
-    } else {
-        storage.work(1, "model identity lookup collision")?;
-        storage.work(1, "model identity lookup comparison")?;
-        storage.work(text_work, "model identity lookup comparison")?;
-    }
-    Ok(Some(entity))
+    let entity = index.get(identity).and_then(|slot| entities.get(*slot));
+    charge_identity_lookup(
+        storage,
+        text_work,
+        entity.is_some(),
+        [
+            "model identity lookup hash",
+            "model identity lookup slot",
+            "model identity lookup collision",
+            "model identity lookup comparison",
+        ],
+    )?;
+    Ok(entity)
 }
 
 pub(crate) mod sealed {
@@ -477,13 +467,7 @@ macro_rules! define_model_index {
                     let mut ranges = HashMap::default();
                     for edge in &self.ir.geometry.edges {
                         if let (Some(carrier), Some(range)) = (edge.curve(), edge.param_range()) {
-                            ranges.entry(carrier.as_str())
-                                .and_modify(|agreed| {
-                                    if *agreed != Some(range) {
-                                        *agreed = None;
-                                    }
-                                })
-                                .or_insert(Some(range));
+                            insert_consistent(&mut ranges, carrier.as_str(), range);
                         }
                     }
                     ranges
@@ -605,7 +589,9 @@ macro_rules! define_model_index {
                     for &identity in &self.additional_native_identities {
                         let hash = hash_str(identity);
                         if shard_of_hash(hash, count) == shard {
-                            identities.entry_with_hash(identity, hash, IdentityOwner::default);
+                            identities
+                                .entry_with_hash(identity, hash, IdentityOwner::default)
+                                .staged_native = true;
                         }
                     }
                     (identities, recorded)
@@ -623,6 +609,36 @@ macro_rules! define_model_index {
 
             pub fn native_record_owns(&self, identity: &str) -> bool {
                 self.identity_universe().owner(identity).is_some_and(|owner| owner.native)
+            }
+
+            /// Whether a native record or staged additional native identity owns `identity`.
+            pub fn contains_native(&self, identity: &str) -> bool {
+                self.identity_universe()
+                    .owner(identity)
+                    .is_some_and(|owner| owner.native || owner.staged_native)
+            }
+
+            /// Whether the arena of `kind` holds `identity`.
+            pub fn contains_kind(&self, identity: &str, kind: EntityKind) -> bool {
+                $(if kind == <$element as EntitySchema>::KIND {
+                    return self.$lookup(identity, StandardIndex).is_some();
+                })*
+                false
+            }
+
+            /// Whether `identity` resolves under `kind`.
+            pub fn contains_reference(
+                &self,
+                identity: &str,
+                kind: crate::schema::rewrite::typed::ReferenceKind,
+            ) -> bool {
+                use crate::schema::rewrite::typed::ReferenceKind;
+                match kind {
+                    ReferenceKind::Arena(arena) => self.contains_kind(identity, arena),
+                    ReferenceKind::Native => self.contains_native(identity),
+                    ReferenceKind::Any => self.contains(identity, StandardIndex),
+                    ReferenceKind::Local => true,
+                }
             }
 
             /// The kind of the model record that owns `identity`; `None` where no

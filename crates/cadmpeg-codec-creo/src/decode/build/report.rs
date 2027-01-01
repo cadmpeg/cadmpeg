@@ -21,9 +21,6 @@ use cadmpeg_ir::codec::DecodeBody;
 
 pub(in super::super) fn has_transferred_geometry(ir: &CadIr, sections: &[Section]) -> bool {
     ir.has_transferred_geometry()
-        || !ir.geometry.shells.is_empty()
-        || !ir.geometry.regions.is_empty()
-        || !ir.geometry.bodies.is_empty()
         || sections
             .iter()
             .flat_map(|section| &section.curves)

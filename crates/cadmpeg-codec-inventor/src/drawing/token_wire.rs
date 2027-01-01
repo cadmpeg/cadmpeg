@@ -2,7 +2,7 @@
 //! Native drawing segment-token wire fields.
 
 use cadmpeg_ir::ids::IdentityKey;
-use serde::{Deserialize, Deserializer, Serializer};
+use serde::{Deserializer, Serializer};
 
 pub(super) fn serialize<S: Serializer>(
     value: &IdentityKey,
@@ -14,8 +14,9 @@ pub(super) fn serialize<S: Serializer>(
 pub(super) fn deserialize<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<IdentityKey, D::Error> {
-    let value = String::deserialize(deserializer)?;
-    IdentityKey::try_new(value).map_err(serde::de::Error::custom)
+    cadmpeg_core::absent_key::deserialize_admitted(deserializer, |value: String| {
+        IdentityKey::try_new(value)
+    })
 }
 
 #[cfg(test)]

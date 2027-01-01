@@ -4,6 +4,7 @@
 
 use super::{EntityRecord, FixedEntityRecord};
 use cadmpeg_core::decode::View;
+use std::ops::RangeInclusive;
 
 /// Source-affine positions where adjacent little-endian words decrease.
 #[derive(Debug)]
@@ -250,12 +251,14 @@ pub(super) struct FixedObjectTable<'a> {
 }
 
 impl<'a> FixedObjectTable<'a> {
+    /// `without_id` states how many objects of the section can have a place
+    /// and no object ID.
     pub(super) fn parse(
         section: &'a [u8],
         section_file_offset: u64,
         base_offset: usize,
         min_tail: usize,
-        allow_exact_count: bool,
+        without_id: RangeInclusive<usize>,
     ) -> Option<Self> {
         let max_off_u32 = u32::try_from(section.len().checked_sub(base_offset)?).ok()?;
         let edges = DescendingU32Edges::new(section);
@@ -333,9 +336,9 @@ impl<'a> FixedObjectTable<'a> {
                     continue;
                 };
                 let ids_end = count.checked_mul(4).and_then(|b| ids_start.checked_add(b));
-                let run_diff = run.checked_sub(count);
-                let run_ok =
-                    matches!(run_diff, Some(1 | 2)) || (allow_exact_count && run_diff == Some(0));
+                let run_ok = run
+                    .checked_sub(count)
+                    .is_some_and(|surplus| without_id.contains(&surplus));
                 if let Some(end) =
                     ids_end.filter(|end| count >= 1 && run_ok && *end <= section.len())
                 {
@@ -350,12 +353,11 @@ impl<'a> FixedObjectTable<'a> {
         }
         let (count, offs_start, run, ids_start) = best?;
         let offsets_end = offs_start.checked_add(run.checked_mul(4)?)?;
-        let mut offsets =
-            Vec::with_capacity(run.checked_add(usize::from(allow_exact_count && run == count))?);
+        let mut offsets = Vec::with_capacity(run.checked_add(usize::from(run == count))?);
         for word in section.get(offs_start..offsets_end)?.chunks_exact(4) {
             offsets.push(View::u32_le_at(word, 0)?);
         }
-        if allow_exact_count && run == count {
+        if run == count {
             offsets.push(max_off_u32);
         }
         let ids_end = ids_start.checked_add(count.checked_mul(4)?)?;
@@ -381,10 +383,11 @@ impl<'a> FixedObjectTable<'a> {
         self.object_ids.len()
     }
 
+    pub(super) fn section_file_offset(&self) -> u64 {
+        self.section_file_offset
+    }
+
     pub(super) fn object(&self, index: usize) -> Option<(&'a [u8], u64)> {
-        if index >= self.object_ids.len() {
-            return None;
-        }
         let start = self
             .base_offset
             .checked_add(cadmpeg_core::decode::index_from_u32(
@@ -395,9 +398,7 @@ impl<'a> FixedObjectTable<'a> {
             .checked_add(cadmpeg_core::decode::index_from_u32(
                 *self.offsets.get(index.checked_add(1)?)?,
             ))?;
-        let file_offset = self
-            .section_file_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(start))?;
+        let file_offset = super::checked_relocate(self.section_file_offset, start)?;
         Some((self.section.get(start..end)?, file_offset))
     }
 

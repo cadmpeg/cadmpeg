@@ -44,16 +44,27 @@ impl StateTaggedValue {
         }
     }
 
+    /// The number that the token states (`siemens_nx.md` §3.4), as the 32-bit
+    /// word of its two's complement.
     pub(crate) fn value(self) -> u32 {
         match self.0 {
             TokenBytes::Short([marker, a, b]) => {
-                (u32::from(marker & 0x1f) << 16) | (u32::from(a) << 8) | u32::from(b)
+                // `b0..bf` state the numbers from -2^20.
+                let high = if marker < 0xb0 {
+                    u32::from(marker & 0x0f)
+                } else {
+                    u32::from(marker) | 0xfff0
+                };
+                (high << 16) | (u32::from(a) << 8) | u32::from(b)
             }
             TokenBytes::Medium([marker, a, b, c]) => {
-                (u32::from(marker & 0x1f) << 24)
-                    | (u32::from(a) << 16)
-                    | (u32::from(b) << 8)
-                    | u32::from(c)
+                // `d0..df` state the numbers from -2^28.
+                let high = if marker < 0xd0 {
+                    marker & 0x0f
+                } else {
+                    marker | 0xf0
+                };
+                (u32::from(high) << 24) | (u32::from(a) << 16) | (u32::from(b) << 8) | u32::from(c)
             }
             TokenBytes::Wide([_, a, b, c, d]) => {
                 (u32::from(a) << 24) | (u32::from(b) << 16) | (u32::from(c) << 8) | u32::from(d)
@@ -80,18 +91,22 @@ impl<'de> Deserialize<'de> for StateTaggedValue {
             value: u32,
             raw_value: NativeBytes<Vec<u8>>,
         }
-        let wire = Wire::deserialize(deserializer)?;
-        let value = super::check_wire(
-            Self::read_at(&wire.raw_value, 0).filter(|v| v.raw().len() == wire.raw_value.len()),
-            |v| v.marker() == wire.value_marker,
-            "raw_value: invalid tagged integer token",
-            "value_marker: disagrees with raw_value",
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |wire: Wire| -> Result<Self, String> {
+                let value = super::check_wire(
+                    Self::read_at(&wire.raw_value, 0)
+                        .filter(|v| v.raw().len() == wire.raw_value.len()),
+                    |v| v.marker() == wire.value_marker,
+                    "raw_value: invalid tagged integer token",
+                    "value_marker: disagrees with raw_value",
+                )?;
+                if value.value() != wire.value {
+                    return Err("value: disagrees with raw_value".into());
+                }
+                Ok(value)
+            },
         )
-        .map_err(serde::de::Error::custom)?;
-        if value.value() != wire.value {
-            return Err(serde::de::Error::custom("value: disagrees with raw_value"));
-        }
-        Ok(value)
     }
 }
 
@@ -103,8 +118,10 @@ mod tests {
     #[test]
     fn tagged_wire_preserves_width_marker_and_value() {
         for json in [
-            r#"{"value_marker":191,"value":2097151,"raw_value":"bfffff"}"#,
-            r#"{"value_marker":223,"value":536870911,"raw_value":"dfffffff"}"#,
+            r#"{"value_marker":175,"value":1048575,"raw_value":"afffff"}"#,
+            r#"{"value_marker":176,"value":4293918721,"raw_value":"b00001"}"#,
+            r#"{"value_marker":191,"value":4294967295,"raw_value":"bfffff"}"#,
+            r#"{"value_marker":223,"value":4294967295,"raw_value":"dfffffff"}"#,
             r#"{"value_marker":224,"value":4294967295,"raw_value":"e0ffffffff"}"#,
             r#"{"value_marker":255,"value":4294967295,"raw_value":"ffffffffff"}"#,
         ] {
@@ -126,6 +143,10 @@ mod tests {
             (
                 r#"{"value_marker":160,"value":0,"raw_value":"a0000000"}"#,
                 "raw_value",
+            ),
+            (
+                r#"{"value_marker":176,"value":1048577,"raw_value":"b00001"}"#,
+                "value",
             ),
             (
                 r#"{"value_marker":225,"value":0,"raw_value":"e100000000"}"#,

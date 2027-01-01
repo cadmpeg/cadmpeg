@@ -39,12 +39,21 @@ fn missing_typed_layer_item_is_invalid() {
         face: FaceId::mint("test:model:face#missing").expect("valid identity"),
     };
     let ir = layered("missing", "missing", item);
-
-    assert!(validate_neutral(&ir)
+    let findings: Vec<_> = validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
-        .iter()
-        .any(|finding| finding.check == Check::Presentation));
+        .into_iter()
+        .filter(|finding| {
+            finding.check == Check::ReferentialIntegrity
+                && finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                && finding.missing.as_deref() == Some("test:model:face#missing")
+        })
+        .collect();
+    assert_eq!(findings.len(), 1, "{findings:#?}");
+    assert_eq!(
+        findings[0].message,
+        "references missing face `test:model:face#missing`"
+    );
 }
 
 #[test]
@@ -54,7 +63,13 @@ fn a_layer_parent_resolves() {
             .expect("validate the neutral model")
             .findings
             .iter()
-            .any(|finding| finding.message == "unresolved presentation-layer parent")
+            .any(|finding| {
+                finding.check == Check::ReferentialIntegrity
+                    && finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                    && finding.missing.as_deref() == Some("test:presentation:layer#a")
+                    && finding.message
+                        == "references missing presentation layer `test:presentation:layer#a`"
+            })
     };
     let mut ir = CadIr::empty();
     ir.model.presentation_layers = vec![layer("b", Some("a"), None)];

@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
@@ -147,15 +147,12 @@ pub(crate) fn is_member(data: &[u8], marker: usize, segments: &[FinjplSegment]) 
 }
 
 pub(crate) fn parse(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     segments: &[FinjplSegment],
 ) -> Result<Vec<CatiaStoragePropertyMember>, CodecError> {
     let mut members = Vec::new();
-    for (index, segment) in segments
-        .iter()
-        .enumerate()
-        .filter(|(_, segment)| segment.type_word == 0x8e)
-    {
+    for segment in segments.iter().filter(|segment| segment.type_word == 0x8e) {
         for offset in memchr::memmem::find_iter(&data[segment.range.clone()], &[1, 0, 4, 0]) {
             let marker = segment
                 .range
@@ -212,7 +209,8 @@ pub(crate) fn parse(
                 })
                 .transpose()?;
             let id = format!("catia:outer:storage-member#{marker:010}");
-            let segment_id = format!("catia:outer:finjpl#{index}");
+            let segment_id = segment.record_id();
+            ctx.charge_entities(1, "admit CATIA native record")?;
             members.push(CatiaStoragePropertyMember {
                 id,
                 byte_offset: u64_from_index(marker),

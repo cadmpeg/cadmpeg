@@ -38,7 +38,7 @@ pub(crate) enum CatiaLossCode {
     MetadataPreviewUnreadable,
     /// The outer directory lists more than one stream descriptor for the same name.
     SourceOuterStreamAmbiguous,
-    /// Conflicting `CATPropertySets` summary records leave no governing summary.
+    /// `CATPropertySets` summary records disagree; the first stated value stays.
     SourceSummaryAmbiguous,
     /// Multiple `CATStorageProperty` identity blocks disagree on the document name.
     SourceDocumentNameAmbiguous,
@@ -146,6 +146,7 @@ pub(crate) enum CatiaLossCode {
     /// The record stores no evaluated offset, and the face is transferred on that surface (E5-4565A).
     GeometryE5ReferencedNurbs,
     TopologyB5GaugeSubstituted,
+    TopologyConsolidatedEdgeRunUnread,
     TopologyObjectStreamWorkSliceExhausted,
     TopologyB5GraphUnclosed,
     TopologyOwnedPatchSubset,
@@ -168,6 +169,7 @@ pub(crate) enum CatiaLossCode {
     TopologyZeroEntityGaugeSubstituted,
     TopologyZeroEntityNotTransferred,
     TopologyZeroEntityFaceUnresolved,
+    TopologyZeroEntityClosedEdgeAssumed,
     TopologyFaceBoundaryUnstated,
     TopologyClosedShellSolidInferred,
     TopologyRepeatedOwnerSlotInferred,
@@ -181,6 +183,7 @@ pub(crate) enum CatiaLossCode {
     HistoryObjectRecordsUnresolved,
     HistoryObjectHeadFormAssumed,
     HistoryEntityTablesUnread,
+    SourceValueBlockCatalogUnread,
     HistoryLegacyRunsUnresolved,
     HistoryRelationDependenciesBounded,
     HistoryFormulasUntransferred,
@@ -347,16 +350,17 @@ pub(crate) enum CatiaLossCode {
     /// entity that is not a definition or is a stored identity of another
     /// form. The instance places an external component without an identity.
     AssemblyComponentLinkUnread,
-    /// A component takes the part number that its instance recorded.
+    /// A component takes the part number that its last inserted instance
+    /// recorded.
     ///
-    /// `docs/formats/catia.md` §3.7. Charged once when a transferred instance
-    /// places a component that the document does not store. The part number of
-    /// that component can differ from the recorded one.
+    /// `docs/formats/catia.md` §3.7. Names the definition of a component that
+    /// the document does not store. The part number of that component can
+    /// differ from the recorded one.
     AssemblyInstancePartNumberAssumed,
     /// The path of a component is the first of several stored filenames.
     ///
-    /// `docs/formats/catia.md` §3.7. Counts the components whose filenames have
-    /// one stem and whose stated kind selects none of them.
+    /// `docs/formats/catia.md` §3.7. Names the definition of a component whose
+    /// filenames have one stem and whose stated kind selects none of them.
     AssemblyComponentPathAssumed,
     /// External component documents referenced by product occurrences are not
     /// opened.
@@ -410,8 +414,8 @@ pub(crate) enum CatiaLossCode {
     /// The position of an instance inside a component transfers in the frame of
     /// the component.
     ///
-    /// `docs/formats/catia.md` §3.7.4. Charged once with the number of
-    /// positions. Open item CN-4565D.
+    /// `docs/formats/catia.md` §3.7.4. Names the occurrence that places the
+    /// component. Open item CN-4565D.
     AssemblyNestedPlacementAssumed,
     /// An instance inside a component states a position, a show state, or an
     /// activation state that does not transfer.
@@ -424,13 +428,13 @@ pub(crate) enum CatiaLossCode {
     /// An instance with an activation state of zero is read as left out of the
     /// product or of the bill of materials.
     ///
-    /// `docs/formats/catia.md` §3.7.2. Charged once with the number of
-    /// instances. Open item CN-4565F.
+    /// `docs/formats/catia.md` §3.7.2. Names the occurrence of the instance.
+    /// Open item CN-4565F.
     AssemblyActivationAssumed,
     /// A component instance of an older product stores no position.
     ///
-    /// `docs/formats/catia.md` §3.7.4. Charged once when a transferred instance
-    /// of a legacy run takes the frame of the definition that lists it.
+    /// `docs/formats/catia.md` §3.7.4. Names the occurrence of an instance of a
+    /// legacy run that takes the frame of the definition that lists it.
     AssemblyInstancePlacementAssumed,
     GeometryDisplayMeshFacesUnmapped,
     /// Several complete indexed visualization-point tables store different
@@ -623,6 +627,7 @@ impl CatiaLossCode {
             Self::GeometryPointRunConeFitted => "geometry.point-run-cone-fitted",
             Self::GeometryE5ReferencedNurbs => "geometry.e5-referenced-nurbs",
             Self::TopologyB5GaugeSubstituted => "topology.b5-gauge-substituted",
+            Self::TopologyConsolidatedEdgeRunUnread => "topology.consolidated-edge-run-unread",
             Self::TopologyObjectStreamWorkSliceExhausted => {
                 "topology.object-stream-work-slice-exhausted"
             }
@@ -651,6 +656,7 @@ impl CatiaLossCode {
             Self::TopologyZeroEntityGaugeSubstituted => "topology.zero-entity-gauge-substituted",
             Self::TopologyZeroEntityNotTransferred => "topology.zero-entity-not-transferred",
             Self::TopologyZeroEntityFaceUnresolved => "topology.zero-entity-face-unresolved",
+            Self::TopologyZeroEntityClosedEdgeAssumed => "topology.zero-entity-closed-edge-assumed",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::TopologyClosedShellSolidInferred => "topology.closed-shell-solid-inferred",
             Self::TopologyRepeatedOwnerSlotInferred => "topology.repeated-owner-slot-inferred",
@@ -664,6 +670,7 @@ impl CatiaLossCode {
             Self::HistoryObjectRecordsUnresolved => "history.object-records-unresolved",
             Self::HistoryObjectHeadFormAssumed => "history.object-head-form-assumed",
             Self::HistoryEntityTablesUnread => "history.entity-tables-unread",
+            Self::SourceValueBlockCatalogUnread => "source.value-block-catalog-unread",
             Self::HistoryLegacyRunsUnresolved => "history.legacy-runs-unresolved",
             Self::HistoryRelationDependenciesBounded => "history.relation-dependencies-bounded",
             Self::HistoryFormulasUntransferred => "history.formulas-untransferred",
@@ -949,7 +956,7 @@ impl CatiaLossCode {
             | Self::TopologyE5GraphUnclosed
             | Self::TopologyE5FaceUnread
             | Self::TopologyE5NestedSpineWithheld
-            | Self::TopologyB5GaugeSubstituted
+            | Self::TopologyConsolidatedEdgeRunUnread
             | Self::TopologyObjectStreamWorkSliceExhausted
             | Self::TopologyB5GraphUnclosed
             | Self::TopologyOwnedPatchSubset
@@ -970,8 +977,10 @@ impl CatiaLossCode {
             | Self::TopologyFaceBoundaryUnstated
             | Self::TopologyStoredBoundaryOpen => LossTaxonomy::TopologyNotTransferred,
             Self::TopologyZeroEntityGaugeSubstituted
+            | Self::TopologyB5GaugeSubstituted
             | Self::TopologyAffineVertexReconciled
             | Self::TopologyOwnedPatchSenseInferred
+            | Self::TopologyZeroEntityClosedEdgeAssumed
             | Self::TopologyEndpointStationReadingInferred
             | Self::TopologyTrimIntervalFromCarrierBounds
             | Self::TopologySharedBoundaryReconciled
@@ -1011,6 +1020,7 @@ impl CatiaLossCode {
             Self::HistoryModelingScopeUnresolved
             | Self::HistoryObjectRecordsUnresolved
             | Self::HistoryEntityTablesUnread
+            | Self::SourceValueBlockCatalogUnread
             | Self::HistoryLegacyRunsUnresolved
             | Self::HistoryLegacyNamesUnresolved
             | Self::HistoryRelationDependenciesBounded
@@ -1184,6 +1194,7 @@ mod tests {
                 "geometry.point-run-cone-fitted",
                 "geometry.e5-referenced-nurbs",
                 "topology.b5-gauge-substituted",
+                "topology.consolidated-edge-run-unread",
                 "topology.object-stream-work-slice-exhausted",
                 "topology.b5-graph-unclosed",
                 "topology.owned-patch-subset",
@@ -1206,6 +1217,7 @@ mod tests {
                 "topology.zero-entity-gauge-substituted",
                 "topology.zero-entity-not-transferred",
                 "topology.zero-entity-face-unresolved",
+                "topology.zero-entity-closed-edge-assumed",
                 "topology.face-boundary-unstated",
                 "topology.closed-shell-solid-inferred",
                 "topology.repeated-owner-slot-inferred",
@@ -1219,6 +1231,7 @@ mod tests {
                 "history.object-records-unresolved",
                 "history.object-head-form-assumed",
                 "history.entity-tables-unread",
+                "source.value-block-catalog-unread",
                 "history.legacy-runs-unresolved",
                 "history.relation-dependencies-bounded",
                 "history.formulas-untransferred",

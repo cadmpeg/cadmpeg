@@ -52,8 +52,10 @@ type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
 use crate::container::ContainerScan;
 use crate::declaration::{declarations, Declaration};
-use crate::framed_string::{text_range, MARKER as STRING_MARKER};
-use crate::word::{is_class_token, word_at, Word, CLASS_TAG_BIT};
+use crate::word::{
+    class_tag_at, class_tag_before, word_at, Word, CLASS_TAG_BIT, LONG_TAG_WORD, TAG_LEN,
+};
+use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
 
 const WALKED_CONFIGURATION_COUNT: CoverageKey =
     CoverageKey::new("object_stream_class_map_configuration_count");
@@ -64,6 +66,7 @@ const CLASS_DECLARATION_COUNT: CoverageKey =
 
 /// The tag that opens a class declaration (§2.2).
 const NEW_CLASS_TAG: [u8; 2] = [0xff, 0xff];
+
 pub(crate) const COMPOUND_OPENING_LEN: usize = 2;
 const SCHEMA_LIMIT: u16 = 0x0200;
 const OPENING_LEN: usize = 6;
@@ -176,17 +179,17 @@ pub(crate) fn coverage(
 }
 
 pub(crate) fn resolved_count(resolved: &[u8]) -> Option<u32> {
-    if declaration_at(resolved, 0) || declaration_at(resolved, COMPOUND_OPENING_LEN) {
+    if declares_at(resolved, 0) || declares_at(resolved, COMPOUND_OPENING_LEN) {
         return None;
     }
     View::u32_le_at(resolved, 0)
 }
 
 pub(crate) fn compound_opening(resolved: &[u8]) -> bool {
-    !declaration_at(resolved, 0) && declaration_at(resolved, COMPOUND_OPENING_LEN)
+    !declares_at(resolved, 0) && declares_at(resolved, COMPOUND_OPENING_LEN)
 }
 
-fn declaration_at(stream: &[u8], at: usize) -> bool {
+fn declares_at(stream: &[u8], at: usize) -> bool {
     at.checked_add(NEW_CLASS_TAG.len())
         .and_then(|end| stream.get(at..end))
         == Some(&NEW_CLASS_TAG[..])
@@ -620,26 +623,27 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             let Some(word) = View::u16_le_at(payload, at) else {
                 break;
             };
-            if is_class_token(word) {
-                let index = i64::from(word & !CLASS_TAG_BIT);
+            if let Some((index, body_at)) = class_tag_at(payload, at) {
+                let index = i64::from(index);
                 let held = self
                     .known
                     .get(&index)
                     .copied()
                     .filter(|name| self.order.first() != Some(name));
                 if let Some(name) = held {
-                    if self.opens_object(at, name) {
+                    if self.opens_object(body_at, name) {
                         self.next = add(self.next, 1)?;
-                        at = at.checked_add(2).ok_or_else(count_overflow)?;
+                        at = body_at;
                         continue;
                     }
-                } else if at
-                    .checked_add(SITE_OPENING_LEN)
-                    .is_some_and(|end| end <= payload.len())
+                } else if word != LONG_TAG_WORD
+                    && at
+                        .checked_add(SITE_OPENING_LEN)
+                        .is_some_and(|end| end <= payload.len())
                     && self.reference_site(at, index)?
                 {
                     self.next = add(self.next, 1)?;
-                    at = at.checked_add(2).ok_or_else(count_overflow)?;
+                    at = body_at;
                     continue;
                 }
             }
@@ -717,11 +721,9 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         Ok(())
     }
 
-    fn opens_object(&mut self, at: usize, name: &'p str) -> bool {
+    /// Whether the tag of the class `name` that ends at `body_at` opens an object.
+    fn opens_object(&mut self, body_at: usize, name: &'p str) -> bool {
         let Some(class) = self.classes.get(name) else {
-            return false;
-        };
-        let Some(body_at) = at.checked_add(2) else {
             return false;
         };
         let after = word_at(self.payload, body_at);
@@ -838,9 +840,10 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             if site < free || self.in_declaration(site) {
                 continue;
             }
-            if self.opens_object(site, name) {
+            let body_at = site.checked_add(TAG_LEN).ok_or_else(count_overflow)?;
+            if self.opens_object(body_at, name) {
                 self.next = add(self.next, 1)?;
-                free = site.checked_add(2).ok_or_else(count_overflow)?;
+                free = body_at;
             }
         }
         Ok(())
@@ -996,16 +999,12 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         let considered = occurrences[first..].len().min(MAX_OPENING_OCCURRENCES);
         self.charge(u64_from_index(considered))?;
         for &at in occurrences[first..].iter().take(MAX_OPENING_OCCURRENCES) {
-            let Some(tag_at) = at.checked_sub(2).filter(|&tag_at| tag_at > body) else {
+            let Some((tagged, _)) =
+                class_tag_before(payload, at).filter(|&(_, start)| start > body)
+            else {
                 continue;
             };
-            let Some(word) = View::u16_le_at(payload, tag_at) else {
-                continue;
-            };
-            if !is_class_token(word) {
-                continue;
-            }
-            let shift = sub(i64::from(word & !CLASS_TAG_BIT), index)?;
+            let shift = sub(i64::from(tagged), index)?;
             let named = add(index, shift)?;
             if (NEG_LARGEST_MOVE_DOWN..=LARGEST_MOVE_UP).contains(&shift)
                 && named >= 0
@@ -1126,9 +1125,8 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         {
             return true;
         }
-        View::u16_le_at(payload, at).is_some_and(|word| {
-            is_class_token(word) && self.known.contains_key(&i64::from(word & !CLASS_TAG_BIT))
-        })
+        class_tag_at(payload, at)
+            .is_some_and(|(index, _)| self.known.contains_key(&i64::from(index)))
     }
 }
 
@@ -1160,12 +1158,13 @@ fn declared_first_index(payload: &[u8]) -> Option<i64> {
         .ok()?
         .checked_mul(DECLARATION_INDICES)?;
     while at.checked_add(MARKED_STRING_LEN)? <= payload.len() {
-        let word = View::u16_le_at(payload, at)?;
-        let marker_start = at.checked_add(2)?;
-        let marker_end = marker_start.checked_add(STRING_MARKER.len())?;
-        if is_class_token(word) && payload.get(marker_start..marker_end) == Some(&STRING_MARKER[..])
-        {
-            let first = i64::from(word & !CLASS_TAG_BIT).checked_sub(before)?;
+        let tagged = class_tag_at(payload, at).filter(|&(_, end)| {
+            end.checked_add(STRING_MARKER.len())
+                .and_then(|stop| payload.get(end..stop))
+                == Some(&STRING_MARKER[..])
+        });
+        if let Some((index, _)) = tagged {
+            let first = i64::from(index).checked_sub(before)?;
             return (0..=HIGHEST_DECLARED_FIRST_INDEX)
                 .contains(&first)
                 .then_some(first);

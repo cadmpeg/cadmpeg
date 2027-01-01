@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::{nonblank_literal, CodecError};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::design::ops::sketch::{DerivationMode, EllipseAxes, PlanarCurve};
+use cadmpeg_ir::design::ops::sketch::{Derivation, DerivationMode, EllipseAxes, PlanarCurve};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
@@ -211,7 +211,7 @@ impl Projected {
             return Ok(());
         }
         self.unread |= source.is_none() || matches!(mode, DerivationMode::Native(_));
-        for (index, record) in (0_u32..).zip(&elements) {
+        for (index, record) in elements.iter().enumerate() {
             if !self.listed.insert(record.entity.entity_id) {
                 continue;
             }
@@ -236,7 +236,7 @@ impl Projected {
                 centerline,
                 mode: mode.clone(),
                 source,
-                piece: (elements.len() > 1).then_some(index),
+                piece: Derivation::piece_of(index, elements.len()),
                 roles: Vec::new(),
             });
         }
@@ -492,7 +492,7 @@ fn turn(bound0: FiniteReal, bound1: FiniteReal, sense: FiniteReal) -> Option<Tur
     let trace = trace(sense)?;
     let (bound0, bound1) = (bound0.get(), bound1.get());
     let span = (bound1 - bound0).abs();
-    if span == 0.0 || (span - FULL_TURN).abs() <= FULL_TURN_EPS {
+    if span == 0.0 || cadmpeg_ir::scalar::is_full_turn(span, FULL_TURN_EPS) {
         return Some(Turn::Full);
     }
     (span <= FULL_TURN).then_some(Turn::Range(match trace {

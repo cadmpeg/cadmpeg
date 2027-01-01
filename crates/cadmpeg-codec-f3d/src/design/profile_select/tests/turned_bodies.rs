@@ -2,7 +2,7 @@
 //! Revolves whose rings name a curve that the Sketch lost, and the new body of
 //! their full turn.
 
-use super::super::cap_regions::turned::tests::{add_body, Face, Turned};
+use super::super::cap_regions::turned::tests::{add_body, versions, Face, Turned};
 use super::super::{
     bind_loft_and_revolve_sketch_selections, ProfileGeometryWork, SketchProfileResolution,
 };
@@ -52,6 +52,9 @@ struct Bound {
     codes: Vec<String>,
 }
 
+/// The body before and after a Revolve, and the slots with another record.
+type Bodies<'a> = [(&'a [Turned], &'a [i64]); 2];
+
 /// [`bind`] of a Revolve whose axis selection stores the line `axis`.
 fn bind_about(
     axis: Option<AxisValue>,
@@ -60,12 +63,26 @@ fn bind_about(
     solid: Option<bool>,
     elsewhere: bool,
 ) -> Bound {
+    let bodies: Bodies<'_> = [(&[], &[]), (&DISC, &[])];
+    let turn = (operation, angle, solid);
+    bind_step(axis, turn, elsewhere, bodies, Point2::new(9.0, 9.0))
+}
+
+/// [`bind_about`] with the bodies of the step and the center of a circle
+/// beside the profile.
+fn bind_step(
+    axis: Option<AxisValue>,
+    (operation, angle, solid): (&str, f64, Option<bool>),
+    elsewhere: bool,
+    bodies: Bodies<'_>,
+    beside: Point2,
+) -> Bound {
     let shapes = vec![
         line((0.0, 0.0), (2.0, 0.0)),
         line((2.0, 0.0), (2.0, 4.0)),
         line((2.0, 4.0), (0.0, 4.0)),
         line((0.0, 4.0), (0.0, 0.0)),
-        SketchGeometry::circle(Point2::new(9.0, 9.0), Length::new(1.0).unwrap()).unwrap(),
+        SketchGeometry::circle(beside, Length::new(1.0).unwrap()).unwrap(),
     ];
     let (placements, sketches, sketch_entities, curves) = sketch_of(shapes);
     let (archive, _, headers, entities) = fixture_with_member_ring(&[1, 2, 3, 99], [0, 1, 1]);
@@ -85,17 +102,19 @@ fn bind_about(
         stored["solid"] = solid.into();
     }
     let stored = cadmpeg_core::serde_erase::json::from_value(stored).unwrap();
-    let mut after = AsmHistoricalTopology::default();
-    add_body(&mut after, 1000, &DISC);
-    let mut state = linked_state(2, Some(1));
-    state.1 = Some(after);
-    let histories = [history(
-        "stream:history".into(),
-        0,
-        None,
-        false,
-        vec![state, linked_state(1, None)],
-    )];
+    let [before, after] = bodies;
+    let state = |(faces, updated): (&[Turned], &[i64]), id, previous| {
+        let mut state = linked_state(id, previous);
+        let mut topology = AsmHistoricalTopology::default();
+        if !faces.is_empty() {
+            add_body(&mut topology, 1000, faces);
+        }
+        state.1 = Some(topology);
+        state.2 = versions(updated, id);
+        state
+    };
+    let states = vec![state(after, 2, Some(1)), state(before, 1, None)];
+    let histories = [history("stream:history".into(), 0, None, false, states)];
     let mut revolutions = [Revolution {
         scope: &scope,
         stored: &stored,
@@ -106,6 +125,7 @@ fn bind_about(
         axis,
         axis_sense: None,
         face_against: None,
+        side_faces: None,
         elsewhere,
     }];
     let resolution = SketchProfileResolution {
@@ -198,5 +218,57 @@ fn a_turn_without_a_whole_body_beside_its_sketch_keeps_its_native_profile() {
         assert_eq!(axis, None, "{case}");
         let native = F3dLossCode::FeatureProfileRegionUnresolved;
         assert_eq!(codes, [native.kind().to_string()], "{case}");
+    }
+}
+
+/// The disc joined to the right end of a wider plate.
+#[test]
+fn a_full_turn_that_joins_a_body_states_its_profile_about_a_stored_axis() {
+    const PLATE: [Turned; 3] = [
+        (Face::Plane, [(-1.0, 6.0), (-1.0, 0.0)]),
+        (Face::Cylinder, [(-1.0, 6.0), (0.0, 6.0)]),
+        (Face::Plane, [(0.0, 6.0), (0.0, 0.0)]),
+    ];
+    let joined = [
+        PLATE[0],
+        PLATE[1],
+        (Face::Touched(4.0), PLATE[2].1),
+        DISC[1],
+        DISC[2],
+    ];
+    let stored = bind_about(None, "new_body", TAU, None, false).axis;
+    let end: &[i64] = &[1003];
+    let bind = |axis, operation, angle, beside| {
+        let bodies: Bodies<'_> = [(&PLATE, end), (&joined, end)];
+        bind_step(axis, (operation, angle, Some(true)), false, bodies, beside)
+    };
+    let [across, near] = [-9.0, 9.0].map(|v| Point2::new(9.0, v));
+    let bound = bind(stored.clone(), "join", TAU, across);
+    let Some(PlanarProfileRef::SketchRegions { regions, .. }) = bound.profile else {
+        panic!("regions: {:?}", bound.codes);
+    };
+    assert_eq!(regions.as_slice().len(), 1);
+    assert_eq!(bound.sense, None);
+    let assumed = F3dLossCode::FeatureProfileTransitionRegionAssumed;
+    assert_eq!(bound.codes, [assumed.kind().to_string()]);
+
+    for (axis, operation, angle, beside) in [
+        (stored.clone(), "join", 3.0, across),
+        (stored.clone(), "cut", TAU, across),
+        (stored, "join", TAU, near),
+        (None, "join", TAU, across),
+    ] {
+        let case = format!("{} {operation} {angle} {beside:?}", axis.is_some());
+        let bound = bind(axis, operation, angle, beside);
+        assert!(
+            matches!(
+                bound.profile,
+                Some(PlanarProfileRef::SketchSelection { .. })
+            ),
+            "{case}"
+        );
+        assert_eq!(bound.sense, None, "{case}");
+        let native = F3dLossCode::FeatureProfileRegionUnresolved;
+        assert_eq!(bound.codes, [native.kind().to_string()], "{case}");
     }
 }

@@ -2,11 +2,13 @@
 //! Framed operation-state counter rows and trailing `05..4e` row tables.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::compact::CompactIndexAtom;
 use super::discriminators::OperationStateCounterKind;
-use super::state_index::{read_framed_row, StateIndexToken};
+use super::number_token::read_short;
+use super::state_index::{read_framed_row, NumberToken};
 
-pub(super) const COUNTER_WINDOW: usize = 12;
+/// The most bytes of a row: two, an object id of four, two numbers of three,
+/// and one.
+pub(super) const COUNTER_WINDOW: usize = 13;
 
 pub(super) fn read_counter_row(
     bytes: &[u8],
@@ -18,19 +20,12 @@ pub(super) fn read_counter_row(
         read_framed_row(bytes, at, base, 0x05, 0x4e, |tail, cursor| {
             let kind = OperationStateCounterKind::try_from(*tail.get(*cursor)?).ok()?;
             *cursor = cursor.checked_add(1)?;
-            let object = StateIndexToken::read_at(tail, *cursor)?;
+            let object = NumberToken::read_at(tail, *cursor)?;
             *cursor = cursor.checked_add(object.raw().len())?;
-            let introduced = CompactIndexAtom::read(tail.get(*cursor..)?)?;
-            *cursor = cursor.checked_add(usize::from(introduced.byte_len()))?;
-            let modified = CompactIndexAtom::read(tail.get(*cursor..)?)?;
-            *cursor = cursor.checked_add(usize::from(modified.byte_len()))?;
+            let introduced = u16::try_from(read_short(tail, cursor)?).ok()?;
+            let modified = u16::try_from(read_short(tail, cursor)?).ok()?;
             width = cursor.checked_add(1)?;
-            Some((
-                kind,
-                object,
-                u16::try_from(introduced.value()).ok()?,
-                u16::try_from(modified.value()).ok()?,
-            ))
+            Some((kind, object, introduced, modified))
         })?;
     Some((
         StateCounter {
@@ -99,8 +94,10 @@ pub(crate) struct StateCounter<O = u64> {
     offset: O,
     object_offset: O,
     kind: OperationStateCounterKind,
-    object: StateIndexToken,
+    object: NumberToken,
+    /// The number of the save that made the object.
     introduced: u16,
+    /// The number of the last save that changed it.
     modified: u16,
 }
 
@@ -111,7 +108,7 @@ impl<O: Copy> StateCounter<O> {
     pub(crate) fn kind(self) -> OperationStateCounterKind {
         self.kind
     }
-    pub(crate) fn object(self) -> StateIndexToken {
+    pub(crate) fn object(self) -> NumberToken {
         self.object
     }
     pub(crate) fn introduced(self) -> u16 {
@@ -135,11 +132,12 @@ impl StateCounter<usize> {
     }
 }
 
-fn compact_u15_len(value: u16) -> Result<u64, &'static str> {
-    match value {
-        0..=0x7f => Ok(1),
-        0x80..=0x7eff => Ok(2),
-        _ => Err("state counter timestamp exceeds compact u15 range"),
+/// The width of a save number in its shortest form.
+fn save_number_len(save: u16) -> u64 {
+    match save {
+        0..=0x7e => 1,
+        0x7f..=0xfff => 2,
+        _ => 3,
     }
 }
 
@@ -147,16 +145,13 @@ impl StateCounter {
     pub(crate) fn new(
         offset: u64,
         kind: OperationStateCounterKind,
-        object: StateIndexToken,
+        object: NumberToken,
         introduced: u16,
         modified: u16,
     ) -> Result<Self, &'static str> {
-        let introduced_len = compact_u15_len(introduced)?;
-        let modified_len = compact_u15_len(modified)?;
-        let frame_len = 3_u64
-            .checked_add(cadmpeg_core::decode::u64_from_index(object.raw().len()))
-            .and_then(|n| n.checked_add(introduced_len))
-            .and_then(|n| n.checked_add(modified_len))
+        let frame_len = super::checked_relocate(3_u64, object.raw().len())
+            .and_then(|n| n.checked_add(save_number_len(introduced)))
+            .and_then(|n| n.checked_add(save_number_len(modified)))
             .ok_or("source_offset: counter row extent overflows")?;
         offset
             .checked_add(frame_len)
@@ -227,7 +222,7 @@ mod tests {
                 .map(|row| {
                     (
                         row.offset(),
-                        row.object().value(),
+                        row.object().number(),
                         row.introduced(),
                         row.modified(),
                     )
@@ -239,7 +234,7 @@ mod tests {
                 0x05, 0x01, 0x4d, 0x05, 0x01, 0x4e, 0x05, 0x01, 0x4e, 0x01, 0x01, 0x4e, 0x05, 0x01,
                 0x4f, 0x01, 0x01, 0x4e,
             ]),
-            [(0, 0x4d, 5, 1), (6, 0x4e, 1, 1), (12, 0x4f, 1, 1)]
+            [(0, 0x4c, 4, 0), (6, 0x4d, 0, 0), (12, 0x4e, 0, 0)]
         );
         assert_eq!(
             rows(&[
@@ -247,11 +242,26 @@ mod tests {
                 0x01, 0x80, 0x90, 0x4e, 0x05, 0x01, 0x90, 0x4e, 0x06, 0x01, 0x80, 0x90, 0x4e,
             ]),
             [
-                (0, 0x4e04, 1, 0x90),
-                (9, 0x4e05, 1, 0x90),
-                (18, 0x4e06, 1, 0x90)
+                (0, 0x4e04, 0, 0x90),
+                (9, 0x4e05, 0, 0x90),
+                (18, 0x4e06, 0, 0x90)
             ]
         );
+    }
+
+    #[test]
+    fn the_save_numbers_go_on_from_one_byte_to_two() {
+        // Four rows whose last saves are 125 to 128.
+        let bytes = [
+            0x05, 0x01, 0x02, 0x01, 0x7e, 0x4e, 0x05, 0x01, 0x03, 0x01, 0x7f, 0x4e, 0x05, 0x01,
+            0x04, 0x01, 0x80, 0x7f, 0x4e, 0x05, 0x01, 0x05, 0x01, 0x80, 0x80, 0x4e,
+        ];
+        let saves: Vec<u16> = crate::om::state_counter::StateCounterMap::read(&bytes, 0)
+            .expect("counter map")
+            .into_rows()
+            .map(super::StateCounter::modified)
+            .collect();
+        assert_eq!(saves, [125, 126, 127, 128]);
     }
 
     #[test]
@@ -267,7 +277,7 @@ mod tests {
                 (
                     row.offset(),
                     u8::from(row.kind()),
-                    row.object().value(),
+                    row.object().number(),
                     row.introduced(),
                     row.modified(),
                 )
@@ -276,7 +286,7 @@ mod tests {
         assert_eq!(
             rows,
             [
-                (0, 2, 0x0123, 0x0105, 0x10),
+                (0, 2, 0x0123, 0x0105, 0x0f),
                 (8, 1, 0x0102_0304, 0x80, 0x81)
             ]
         );

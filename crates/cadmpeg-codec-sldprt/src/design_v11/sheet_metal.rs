@@ -24,8 +24,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::parameters::Entries;
 use super::swept::Context;
 use super::tree::Timeline;
-use super::typed::counted_note;
+use super::typed::{counted_note, profile_unchecked};
 use super::{base_flange, convert, edge_flange};
+use crate::carchive::reader::FixedFace;
 use crate::history::flat_sketches::pairs;
 use crate::history::parameters::sheet_thickness_name;
 use crate::loss::SldprtLossCode;
@@ -33,6 +34,7 @@ use crate::records::FeatureHistory;
 use crate::resolved_features::base_flanges::BaseFlange;
 use crate::resolved_features::conversions::Conversion;
 use crate::resolved_features::edge_flanges::EdgeFlange;
+use crate::resolved_features::hems::Hem;
 use crate::resolved_features::template_dimensions::{same_length, TemplateDimensions};
 use crate::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
 use crate::sole::{sole, unanimous};
@@ -76,9 +78,10 @@ pub(super) fn restate_native(operation: &mut FeatureOperation, kind: SheetMetalK
 pub(super) struct Inputs<'a> {
     pub(super) base_flanges: &'a [BaseFlange],
     pub(super) edge_flanges: &'a [EdgeFlange],
+    pub(super) hems: &'a [Hem],
     pub(super) rules: &'a [SheetMetalRule],
     pub(super) conversions: &'a [Conversion],
-    pub(super) overridden: &'a [String],
+    pub(super) overridden: &'a [Override],
     pub(super) restated: &'a [Restatement],
 }
 
@@ -86,6 +89,16 @@ pub(super) struct Inputs<'a> {
 pub(super) struct Restatement {
     pub(super) body: String,
     pub(super) template: String,
+}
+
+/// A template whose thickness the sheet-metal feature of a body replaces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Override {
+    pub(super) template: String,
+    /// The record of the body, where one feature makes a sheet and one body states a thickness.
+    pub(super) body: Option<String>,
+    /// The thickness of the body.
+    pub(super) thickness: Option<ParameterId>,
 }
 
 #[derive(Default)]
@@ -119,6 +132,13 @@ pub(super) fn project(
     ));
     out.notes
         .extend(base_flange::first_flag_note(&walls.first_flag_unread));
+    out.notes
+        .extend(base_flange::attached_note(&walls.attached));
+    out.notes.extend(profile_unchecked(
+        SldprtLossCode::DesignSheetWallProfileUnchecked,
+        "sheet-metal base flanges",
+        &walls.unchecked.iter().collect::<Vec<_>>(),
+    ));
     out
 }
 
@@ -405,12 +425,14 @@ pub(super) fn rules(
 /// hold a `D7` scalar that is not the sheet's thickness, and a suppressed
 /// one states nothing. The stream does not tie a body's feature to the base
 /// flange that starts the body (open item DR-1261), so one disagreeing body
-/// marks the template.
+/// marks the template. The body is known where one feature of the history
+/// makes a sheet and one body states a thickness.
 pub(super) fn overridden_templates(
     histories: &[FeatureHistory],
     templates: &[TemplateDimensions],
     bodies: &HashMap<String, f64>,
-) -> Vec<String> {
+    flanges: &[BaseFlange],
+) -> Vec<Override> {
     let mut overridden = Vec::new();
     for history in histories {
         let stated = history
@@ -418,8 +440,16 @@ pub(super) fn overridden_templates(
             .iter()
             .filter(|record| record.input_class.as_deref() == Some(BODY_CLASS))
             .filter(|record| !record.suppressed && record.parameters.contains_key(BODY_THICKNESS))
-            .filter_map(|record| bodies.get(&record.id).copied())
+            .filter_map(|record| Some((record.id.as_str(), *bodies.get(&record.id)?)))
             .collect::<Vec<_>>();
+        let makers = history.features.iter().filter(|record| {
+            let class = record.input_class.as_deref();
+            let attached = |flange: &BaseFlange| flange.attached && flange.feature == record.id;
+            !record.suppressed
+                && class.is_some_and(|class| SHEET_MAKER_CLASSES.contains(&class))
+                && !flanges.iter().any(attached)
+        });
+        let one_maker = makers.count() == 1;
         for template in history
             .features
             .iter()
@@ -432,15 +462,26 @@ pub(super) fn overridden_templates(
             else {
                 continue;
             };
-            if stated.iter().any(|body| !same_length(*body, thickness)) {
-                overridden.push(template.id.clone());
+            if stated
+                .iter()
+                .any(|(_, body)| !same_length(*body, thickness))
+            {
+                overridden.push(Override {
+                    template: template.id.clone(),
+                    body: sole(&stated)
+                        .filter(|_| one_maker)
+                        .map(|(body, _)| (*body).to_owned()),
+                    thickness: None,
+                });
             }
         }
     }
     overridden
 }
 
-const BODY_THICKNESS: &str = "D7";
+pub(super) const BODY_THICKNESS: &str = "D7";
+/// The classes of the features that can make a sheet-metal body.
+const SHEET_MAKER_CLASSES: [&str; 2] = ["moSMBaseFlange_c", "moSolidToSheetMetal_c"];
 
 pub(super) fn flat_sketches(
     histories: &[FeatureHistory],
@@ -504,7 +545,7 @@ pub(super) fn is_flat(feature: &Feature) -> bool {
 
 pub(super) fn fix_faces(
     timeline: &mut Timeline,
-    named: impl Fn(&Feature) -> Option<Vec<u32>>,
+    named: impl Fn(&Feature) -> Option<FixedFace>,
     names: &super::names::Names<'_>,
 ) -> Vec<LossNote> {
     let folded = folded_members(timeline);
@@ -518,7 +559,9 @@ pub(super) fn fix_faces(
         .iter_mut()
         .filter(|feature| is_flat(feature))
     {
-        let picked = named(feature).and_then(|list| {
+        let face = named(feature);
+        let differs = face.as_ref().is_some_and(|face| face.differs);
+        let picked = face.and_then(|FixedFace { list, .. }| {
             let mut picked = Picked::new(PickTarget::Entity(names.face(&list, folded)?));
             picked.native = Some(super::names::native(&list));
             Members::new(vec![picked]).ok()
@@ -530,6 +573,13 @@ pub(super) fn fix_faces(
             )));
             continue;
         };
+        if differs {
+            losses.push(SldprtLossCode::DesignFlatPatternFixedAssumed.note(format!(
+                "feature {}: the object of the flat pattern names two faces, and no field that \
+                 tells which one is fixed is known; the first is taken.",
+                feature.id
+            )));
+        }
         if let FeatureOperation::SheetMetal(sheet) = &mut feature.definition.operation {
             let after = super::container_id(cadmpeg_ir::identity_key!("timeline"));
             sheet.kind = SheetMetalKind::FlatPattern {
@@ -618,6 +668,7 @@ mod tests {
     use super::{flat_sketches, overridden_templates, restatements, template_lengths, Restatement};
     use crate::history::project::neutral_feature_id;
     use crate::records::{Feature as Record, FeatureHistory, FeatureSource};
+    use crate::resolved_features::base_flanges::BaseFlange;
     use crate::resolved_features::template_dimensions::TemplateDimensions;
     use crate::test_support::history::bare_feature;
     use cadmpeg_core::text::NonBlankString;
@@ -675,12 +726,23 @@ mod tests {
             &histories,
             &records,
         );
-        for (producer, stated) in [(10, true), (11, false), (99, false)] {
+        for (producer, stated, differs) in [
+            (10, true, false),
+            (10, true, true),
+            (11, false, false),
+            (99, false, false),
+        ] {
             let mut timeline = crate::design_v11::tree::timeline(&histories).unwrap();
-            let named =
-                |feature: &Feature| (feature.id == id(3)).then(|| vec![40, producer, 7, 0, 0, 0]);
+            let named = |feature: &Feature| {
+                let list = vec![40, producer, 7, 0, 0, 0];
+                (feature.id == id(3)).then_some(super::FixedFace { list, differs })
+            };
             let losses = super::fix_faces(&mut timeline, named, &names);
-            assert_eq!(losses.len(), if stated { 1 } else { 2 });
+            let assumed = crate::loss::SldprtLossCode::DesignFlatPatternFixedAssumed.kind();
+            let (assumed, unread): (Vec<_>, Vec<_>) =
+                losses.iter().partition(|note| note.code == assumed);
+            assert_eq!(assumed.len(), usize::from(differs));
+            assert_eq!(unread.len(), if stated { 1 } else { 2 });
             let flat = timeline.features.iter().find(|row| row.id == id(3));
             let FeatureOperation::SheetMetal(sheet) = &flat.unwrap().definition.operation else {
                 panic!("a sheet-metal feature")
@@ -737,7 +799,49 @@ mod tests {
             radius: None,
         }];
         let bodies = HashMap::from([("sldprt:history:feature#2".to_owned(), body)]);
-        overridden_templates(&histories, &templates, &bodies)
+        overridden_templates(&histories, &templates, &bodies, &[])
+            .into_iter()
+            .map(|marked| marked.template)
+            .collect()
+    }
+
+    #[test]
+    fn the_thickness_of_a_body_is_that_of_the_one_feature_that_makes_a_sheet() {
+        let body_of = |makers: usize, suppressed: bool, attached: bool| {
+            let mut body = record(2, 11, "Label A", BODY);
+            body.parameters
+                .insert(NonBlankString::new("D7").expect("a name"), "2".to_owned());
+            let mut records = vec![record(1, 10, "Label A", TEMPLATE), body];
+            for (id, source) in [(3, 12), (4, 13)].into_iter().take(makers) {
+                let mut flange = record(id, source, "Label B", Some("moSMBaseFlange_c"));
+                flange.suppressed = suppressed && id == 4;
+                records.push(flange);
+            }
+            let flanges = [BaseFlange {
+                feature: "sldprt:history:feature#4".into(),
+                profile: None,
+                template: None,
+                attached,
+                side: None,
+                flag_unread: false,
+            }];
+            let templates = [TemplateDimensions {
+                feature: "sldprt:history:feature#1".into(),
+                thickness: Some(0.0015),
+                radius: None,
+            }];
+            let bodies = HashMap::from([("sldprt:history:feature#2".to_owned(), 0.002)]);
+            let marked = overridden_templates(&history(records), &templates, &bodies, &flanges);
+            marked
+                .into_iter()
+                .map(|marked| marked.body)
+                .collect::<Vec<_>>()
+        };
+        let body = [Some("sldprt:history:feature#2".to_owned())];
+        assert_eq!(body_of(1, false, false), body);
+        assert_eq!(body_of(2, false, false), [None]);
+        assert_eq!(body_of(2, true, false), body);
+        assert_eq!(body_of(2, false, true), body);
     }
 
     #[test]

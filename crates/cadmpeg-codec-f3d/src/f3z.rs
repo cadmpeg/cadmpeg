@@ -25,7 +25,7 @@ mod archive;
 mod derives;
 mod member_keys;
 pub(crate) mod merge;
-pub(crate) mod native_ids;
+pub(crate) use crate::native_ids;
 mod session;
 
 pub use session::{F3zDecodedMember, F3zMember, F3zMemberKind, F3zSession};
@@ -455,8 +455,9 @@ fn finalize_result(
         mut histories,
         mut joints,
         linear_tolerances,
+        replaced,
     } = stated;
-    let members = member_keys::MemberKeys::new(&ir.model, &instance_scopes);
+    let members = member_keys::MemberKeys::new(&ir.model, &instance_scopes, &replaced);
     let mut scopes = match ir.native.own(token) {
         Some(namespace) => {
             cadmpeg_f3d_native::native::load_design_parameter_scopes(ctx, namespace)?
@@ -525,6 +526,7 @@ fn finalize_result(
         member_body_tails.extend_from_slice(&member.body_tails);
     }
     let depth = body.transfer.depth();
+    let held_assets = root.and_then(|(session, _)| session.archive.held_assets());
     let mut project = |ctx: &DecodeContext<'_>, walk: Option<&crate::design_v11::Walk<'_>>| {
         cadmpeg_ir::changes::projection::project_layer(
             ctx,
@@ -544,6 +546,7 @@ fn finalize_result(
                         walk,
                         retain_member_scopes: true,
                         member_scope_histories: Some(&member_scope_histories),
+                        held_assets: held_assets.as_ref(),
                         removed_occurrences: Some(&removed_occurrences),
                         history_facts: std::mem::take(&mut history_facts),
                         root_body_tails: root

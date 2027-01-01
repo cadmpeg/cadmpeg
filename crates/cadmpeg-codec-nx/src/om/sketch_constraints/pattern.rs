@@ -3,6 +3,7 @@
 //! sketch pattern records and auxiliary `(0x28, 0x01)` pitch-parameter records.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
@@ -14,8 +15,9 @@ use cadmpeg_ir::units::Tolerances;
 use super::super::model_objects::{read_list_len, read_model_ref, read_om_scalar, ModelRef};
 use super::mirror::{MIRROR_PREFIX_65, MIRROR_PREFIX_80D8};
 use super::{
-    parse_version_tail, point_dist_2d, ConstraintOutcome, DecodeEnv, ResolvedConstraintKind,
-    ResolvedConstraintOperand, ResolvedPatternInstance, ResolvedPatternLayout,
+    parse_constraint_head, point_dist_2d, ConstraintHead, ConstraintOutcome, DecodeEnv,
+    ResolvedConstraintKind, ResolvedConstraintOperand, ResolvedPatternInstance,
+    ResolvedPatternLayout,
 };
 
 pub(super) const AUX_2801_MARKER: [u8; 7] = [0x28, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00];
@@ -63,7 +65,7 @@ pub(super) fn parse_pattern_constraint_record(
     object_id: u32,
     source_offset: u64,
 ) -> Option<PatternConstraintRecord> {
-    let (is_dim, _, after) = parse_version_tail(bytes, self_idx)?;
+    let ConstraintHead { is_dim, after, .. } = parse_constraint_head(bytes, self_idx)?;
     if is_dim {
         return None;
     }
@@ -104,22 +106,18 @@ pub(super) fn parse_pattern_constraint_record(
         if flag_count != seeds.len() {
             return None;
         }
-        let flags_end = at.checked_add(flag_count)?;
-        let flags = rest.get(at..flags_end)?;
+        let flags = take_at(rest, &mut at, flag_count)?;
         if flags.iter().any(|&f| f > 1) {
             return None;
         }
-        at = flags_end;
         let idx_a = *rest.get(at)?;
         let _idx_b = *rest.get(at.checked_add(1)?)?;
         at = at.checked_add(2)?;
         let sep_len = if is_80d8 { 4_usize } else { 3_usize };
-        let sep_end = at.checked_add(sep_len)?;
-        let sep = rest.get(at..sep_end)?;
+        let sep = take_at(rest, &mut at, sep_len)?;
         if sep[0] != 0xff || sep[1] != 0xff || sep[2] != 0x00 || (is_80d8 && sep[3] != 0x00) {
             return None;
         }
-        at = sep_end;
         instances.push(PatternInstanceRaw { entities, idx_a });
     }
     Some(PatternConstraintRecord {
@@ -135,7 +133,7 @@ pub(super) fn parse_pattern_constraint_record(
 /// Recognizes an auxiliary `(0x28, 0x01)` pitch-parameter record paired with
 /// a `(0x27, 0x2a)` pattern record in the same sketch.
 pub(super) fn parse_aux_pattern_pitch(bytes: &[u8], self_idx: usize) -> Option<f64> {
-    let (is_dim, _, after) = parse_version_tail(bytes, self_idx)?;
+    let ConstraintHead { is_dim, after, .. } = parse_constraint_head(bytes, self_idx)?;
     if is_dim {
         return None;
     }

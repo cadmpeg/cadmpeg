@@ -4,7 +4,7 @@
 
 use super::ellipse_rings::stated_regions;
 use super::own_rings::{resolve_operand, Coincident};
-use super::{EntitySelectionPathResolution, ScopedExtrudeProfileResolution};
+use super::{absent_curves, EntitySelectionPathResolution, ScopedExtrudeProfileResolution};
 use crate::design::decode::operands::sketch_profiles::separate_sketch_profiles;
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::ProfileGeometryWork;
@@ -59,15 +59,28 @@ pub(crate) fn read(
             };
             let profile = resolve_operand(stream, operand, paths, resolution, Coincident::Assumed)?
                 .filter(|profile| runs_whole_pieces(profile, paths, resolution));
+            let (profile, reading) = match profile {
+                Some(profile) => (Some(profile), None),
+                None => absent_curves::from_operand_rings(stream, operand, paths, resolution)?
+                    .filter(|stale| runs_whole_pieces(&stale.selected, paths, resolution))
+                    .map(|stale| (stale.selected, stale.reading))
+                    .unzip(),
+            };
             close(work, &own, &scope.id, profile.is_some());
             let Some(profile) = profile else {
                 continue;
             };
+            if let Some(reading) = reading {
+                losses.push(F3dLossCode::FeatureProfileRegionIdentitiesStale.note(format!(
+                    "Feature {feature} takes the area of its Sketch-profile operand {} from its stored rings {reading}.",
+                    operand.record_index
+                )).with_entity(feature.as_str()));
+            }
             if own.assumed().holds(ProfileNotes::COINCIDENT) {
                 losses.push(F3dLossCode::FeatureProfileCoincidentDirectionAssumed.note(format!(
                     "Feature {feature} reads its Sketch-profile operand {} from rings that name several curves along one edge; one of these curves runs as its flag states, and the flags of the others are not used (DR-124).",
                     operand.record_index
-                )));
+                )).with_entity(feature.as_str()));
             }
             profiles.insert(key, profile);
         }

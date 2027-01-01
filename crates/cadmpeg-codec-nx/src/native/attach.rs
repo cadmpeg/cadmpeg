@@ -3,6 +3,7 @@
 //! IR-writing attachment of the native object model.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_parasolid::xt::grouping::group_pairs;
 
 use crate::loss::NxLossCode;
@@ -11,7 +12,7 @@ use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, DecodeParts, GivenUpPart, Part};
-use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::DecodeContext;
@@ -36,6 +37,7 @@ pub(super) mod feature_projection;
 mod lineage;
 mod model_projection;
 mod pattern_records;
+mod saved_views;
 mod sketch_frame;
 mod symbolic_thread;
 
@@ -81,10 +83,10 @@ use crate::native::om::display_color::RmDisplayColorAssignment;
 use crate::native::om::{ARRANGEMENTS_ENTRY, ASSET_CATALOG_ENTRY, PART_ATTRIBUTES_ENTRY};
 use crate::native::operation::{
     ArrangementRecord, Block, BlockSize, BodyOperand, ChamferRecord, Cylinder, Definition,
-    DraftRecord, EdgeBlend, Extrude, ExtrudeForm, History, MirrorFeatureRecord, Operation,
-    ParameterUse, PickedEdge, PickedFace, PrimitiveMode, ResultMembers, ResultState, Revolve,
-    ShellRecord, SketchConstraintKind, SketchConstraintRecord, SketchEntityContent,
-    SketchEntityKind, SketchEntityRecord, SketchRecord, Sweep, TubeSection, WaveSource,
+    DraftRecord, EdgeBlend, Extrude, History, MirrorFeatureRecord, Operation, ParameterUse,
+    PickedEdge, PickedFace, PrimitiveMode, ResultMembers, ResultState, Revolve, ShellRecord,
+    SketchConstraintKind, SketchConstraintRecord, SketchEntityContent, SketchEntityKind,
+    SketchEntityRecord, SketchRecord, Sweep, TubeSection, WaveSource,
 };
 use crate::native::segments::BooleanOffsetStoreResolution;
 use crate::scan::Scan;
@@ -184,8 +186,7 @@ fn attach_indexed_om_unknowns(
                         cadmpeg_ir::identity_component!("om-section-").then(section_index),
                     )
                     .id(&cadmpeg_ir::identity_component!("record"), record_index);
-                    let offset = entry_offset
-                        .checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
+                    let offset = crate::om::checked_relocate(entry_offset, record.offset)
                         .ok_or_else(|| {
                             CodecError::malformed("NX OM entity record offset overflow")
                         })?;
@@ -205,8 +206,7 @@ fn attach_indexed_om_unknowns(
                         cadmpeg_ir::identity_component!("om-section-").then(section_index),
                     )
                     .id(&cadmpeg_ir::identity_component!("block"), record_index);
-                    let offset = entry_offset
-                        .checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
+                    let offset = crate::om::checked_relocate(entry_offset, record.offset)
                         .ok_or_else(|| CodecError::malformed("NX OM data block offset overflow"))?;
                     annotations.note(&id, &annotation_stream, offset, Some("OM_DATA_BLOCK"));
                     annotations.exactness(&id, Exactness::ByteExact);
@@ -577,7 +577,7 @@ fn attach_records(
         },
         losses,
     )?;
-    for (tessellation, source_offset, color) in display_jt_tessellations {
+    for (tessellation, source_offset, material) in display_jt_tessellations {
         annotations.note(
             &tessellation.id,
             &annotation_stream,
@@ -585,13 +585,13 @@ fn attach_records(
             Some("DISPLAY_JT_TESSELLATION"),
         );
         annotations.exactness(&tessellation.id, Exactness::Derived);
-        if let Some(color) = color {
+        if let Some(material) = material {
             attach_display_jt_color(
                 ir,
                 annotations,
                 &annotation_stream,
                 (&tessellation.id, source_offset),
-                color,
+                material,
             )?;
         }
         ir.model.tessellations.push(tessellation);
@@ -822,7 +822,10 @@ fn attach_display_jt_color(
     annotations: &mut AnnotationBuilder,
     annotation_stream: &cadmpeg_ir::annotations::StreamHandle,
     (tessellation, source_offset): (&cadmpeg_ir::ids::TessellationId, u64),
-    color: Color,
+    (color, properties): (
+        Option<Color>,
+        BTreeMap<cadmpeg_core::text::NonBlankString, cadmpeg_ir::scalar::FiniteReal>,
+    ),
 ) -> Result<(), CodecError> {
     let key = tessellation
         .as_str()
@@ -858,7 +861,8 @@ fn attach_display_jt_color(
         }
     }
     ir.model.appearances.push(Appearance {
-        base_color: Some(color),
+        base_color: color,
+        properties,
         ..Appearance::new(id.clone())
     });
     ir.model.appearance_bindings.push(AppearanceBinding::new(
@@ -1319,9 +1323,9 @@ fn attach_feature_operations(
     annotations: &mut AnnotationBuilder,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let length_scale = match assembly_occurrences::part_length_unit(
-        model.om.expressions.iter().map(|exp| &exp.unit),
-    ) {
+    let length_unit =
+        assembly_occurrences::part_length_unit(model.om.expressions.iter().map(|exp| &exp.unit));
+    let length_scale = match length_unit {
         assembly_occurrences::PartLengthUnit::Inch => {
             cadmpeg_ir::design::units::UnitSymbol::In.canonical().0
         }
@@ -1329,6 +1333,15 @@ fn attach_feature_operations(
     };
     let model_projection =
         model_projection::ModelProjection::build(&scan.container, &ir.tolerances, length_scale);
+    saved_views::attach(
+        ctx,
+        ir,
+        &model_projection.views,
+        length_unit,
+        length_scale,
+        annotations,
+        losses,
+    )?;
     let operation_states = crate::native::features::feature_operation_states(&scan.container)?;
     let mut edge_picks = crate::native::features::feature_operation_edge_picks(&scan.container)?;
     let feature_bodies = crate::native::features::feature_operation_bodies(&scan.container)?;
@@ -1502,10 +1515,8 @@ fn attach_feature_operations(
         by_binding: bodies_by_segment_binding,
     } = segment_binding_body_indexes(ir, body_bindings)?;
     let mut body_outputs_by_write = BTreeMap::new();
-    let mut conflicting_body_output_writes = BTreeSet::new();
     merge_operation_body_outputs(
         &mut body_outputs_by_write,
-        &mut conflicting_body_output_writes,
         operation_body_identity_outputs(
             operation_body_identity_segment_uses,
             &bodies_by_segment_binding,
@@ -1562,21 +1573,18 @@ fn attach_feature_operations(
             }
         }
     }
-    merge_operation_body_outputs(
-        &mut body_outputs_by_write,
-        &mut conflicting_body_output_writes,
-        body_id_candidates,
-    );
+    merge_operation_body_outputs(&mut body_outputs_by_write, body_id_candidates);
     let partition_candidates = operation_body_group_partition_outputs_by_write(
         operation_body_writes,
         body_write_group_partition_uses,
         &ir.geometry.bodies,
     )?;
-    merge_operation_body_outputs(
-        &mut body_outputs_by_write,
-        &mut conflicting_body_output_writes,
-        partition_candidates,
-    );
+    merge_operation_body_outputs(&mut body_outputs_by_write, partition_candidates);
+    // A write that two witnesses give two bodies has no output.
+    let body_outputs_by_write: BTreeMap<_, _> = body_outputs_by_write
+        .into_iter()
+        .filter_map(|(write, body)| Some((write, body?)))
+        .collect();
     let explicit_hole_outputs = primary_hole_outputs(
         simple_hole_templates,
         &body_references,
@@ -2928,6 +2936,7 @@ fn attach_sketch_graph(
             return None;
         }
         let mut entities = Vec::new();
+        let mut contradictions = 0_usize;
         let mut pair_ids = BTreeSet::new();
         let mut pair_entity_keys = BTreeSet::new();
         let mut pair_ordinals = BTreeSet::new();
@@ -2935,7 +2944,8 @@ fn attach_sketch_graph(
             if !pair_ids.insert(pair.id.as_str())
                 || !pair_ordinals.insert((pair.payload.id(), pair.ordinal))
             {
-                return None;
+                contradictions = contradictions.checked_add(1_usize)?;
+                continue;
             }
             let pair_key = pair
                 .id
@@ -2945,9 +2955,13 @@ fn attach_sketch_graph(
                 || pair_key.chars().any(char::is_whitespace)
                 || !pair_entity_keys.insert(pair_key)
             {
-                return None;
+                contradictions = contradictions.checked_add(1_usize)?;
+                continue;
             }
-            let entity_id = sketch_entity_identity("coordinate-pair-", pair_key)?;
+            let Some(entity_id) = sketch_entity_identity("coordinate-pair-", pair_key) else {
+                contradictions = contradictions.checked_add(1_usize)?;
+                continue;
+            };
             entities.push(SketchEntityRecord {
                 id: entity_id,
                 content: SketchEntityContent::Native(SketchEntityKind::CoordinatePair),
@@ -2956,7 +2970,18 @@ fn attach_sketch_graph(
                 source_offset: pair.source_offset,
             });
         }
-        entities.extend(fixed_point_entities(label, &operation_fixed_points)?);
+        let (fixed, fixed_contradictions) = fixed_point_entities(label, &operation_fixed_points)?;
+        contradictions = contradictions.checked_add(fixed_contradictions)?;
+        entities.extend(fixed);
+        if contradictions != 0 {
+            losses.push(NxLossCode::SketchDesignUnprojected.note(format!(
+                "Sketch '{}' omitted {contradictions} contradictory or duplicate point-graph record(s).",
+                label.id
+            )));
+        }
+        if entities.is_empty() {
+            return None;
+        }
         return Some(note_sketch(
             label,
             sketch_id.clone(),
@@ -3049,13 +3074,15 @@ fn attach_sketch_graph(
             source_offset,
         });
     }
+    let (fixed, fixed_contradictions) = fixed_point_entities(label, &operation_fixed_points)?;
+    contradictions = contradictions.checked_add(fixed_contradictions)?;
+    entities.extend(fixed);
     if contradictions != 0 {
         losses.push(NxLossCode::SketchDesignUnprojected.note(format!(
             "Sketch '{}' omitted {contradictions} contradictory or duplicate point-graph record(s).",
             label.id
         )));
     }
-    entities.extend(fixed_point_entities(label, &operation_fixed_points)?);
     if entities.is_empty() {
         return None;
     }
@@ -3185,13 +3212,15 @@ fn sketch_constraint_identity(key: &str) -> Option<SketchConstraintId> {
 fn fixed_point_entities(
     label: &crate::native::features::FeatureOperationLabel,
     points: &[&crate::native::features::FeatureSketchFixedPoint],
-) -> Option<Vec<SketchEntityRecord>> {
+) -> Option<(Vec<SketchEntityRecord>, usize)> {
     let mut point_ids = BTreeSet::new();
     let mut entity_keys = BTreeSet::new();
     let mut entities = Vec::new();
+    let mut contradictions = 0_usize;
     for point in points {
         if point.operation_label != label.id || !point_ids.insert(point.id.as_str()) {
-            return None;
+            contradictions = contradictions.checked_add(1_usize)?;
+            continue;
         }
         let point_key = point
             .id
@@ -3201,9 +3230,13 @@ fn fixed_point_entities(
             || point_key.chars().any(char::is_whitespace)
             || !entity_keys.insert(point_key)
         {
-            return None;
+            contradictions = contradictions.checked_add(1_usize)?;
+            continue;
         }
-        let entity_id = sketch_entity_identity("fixed-point-", point_key)?;
+        let Some(entity_id) = sketch_entity_identity("fixed-point-", point_key) else {
+            contradictions = contradictions.checked_add(1_usize)?;
+            continue;
+        };
         entities.push(SketchEntityRecord {
             id: entity_id,
             content: SketchEntityContent::Native(SketchEntityKind::FixedPoint),
@@ -3212,7 +3245,7 @@ fn fixed_point_entities(
             source_offset: point.source_offset,
         });
     }
-    Some(entities)
+    Some((entities, contradictions))
 }
 
 struct SegmentBindingBodyIndexes<'a> {
@@ -3371,7 +3404,7 @@ fn block_size(dimensions: &crate::native::features::FeatureBlockDimensions) -> O
     })
 }
 
-fn is_inert_common_frame<O, T>(frame: &crate::om::common_frame::CommonFrame<O, T>) -> bool {
+fn is_inert_common_frame<O>(frame: &crate::om::common_frame::CommonFrame<O>) -> bool {
     frame.legacy_inactive_modules() == Some(false)
         && frame.modifies_parasolid_data() == Some(false)
         && frame.split_tracking_data() == [0, 0]
@@ -3480,23 +3513,7 @@ fn extrude_definition(
         (Some(construction), None) | (None, Some(construction)) => Some(construction.to_owned()),
         _ => None,
     };
-    let form = match output_kinds {
-        [cadmpeg_ir::topology::BodyKind::Solid, rest @ ..]
-            if rest
-                .iter()
-                .all(|kind| *kind == cadmpeg_ir::topology::BodyKind::Solid) =>
-        {
-            Some(ExtrudeForm::Solid)
-        }
-        [cadmpeg_ir::topology::BodyKind::Sheet, rest @ ..]
-            if rest
-                .iter()
-                .all(|kind| *kind == cadmpeg_ir::topology::BodyKind::Sheet) =>
-        {
-            Some(ExtrudeForm::Sheet)
-        }
-        _ => None,
-    };
+    let form = cadmpeg_ir::design::options::BodyForm::of_kinds(output_kinds.iter().copied());
     let sketch_offset = resolved.and_then(|r| r.sketch_label_offset);
     let sketch = sketch_offset.and_then(|off| sketches.ids.get(&off).cloned());
     let sketch_len = sketch_offset
@@ -3840,25 +3857,11 @@ fn feature_body_outputs(
 }
 
 fn merge_operation_body_outputs<'a>(
-    outputs: &mut BTreeMap<&'a str, BodyId>,
-    conflicts: &mut BTreeSet<&'a str>,
+    outputs: &mut BTreeMap<&'a str, Option<BodyId>>,
     candidates: impl IntoIterator<Item = (&'a str, BodyId)>,
 ) {
     for (write, body) in candidates {
-        if conflicts.contains(write) {
-            continue;
-        }
-        match outputs.entry(write) {
-            Entry::Vacant(entry) => {
-                entry.insert(body);
-            }
-            Entry::Occupied(entry) if *entry.get() == body => {}
-            Entry::Occupied(entry) => {
-                entry.remove();
-
-                conflicts.insert(write);
-            }
-        }
+        insert_consistent(outputs, write, body);
     }
 }
 
@@ -3882,19 +3885,11 @@ fn operation_body_group_partition_outputs_by_write<'a>(
 ) -> Result<BTreeMap<&'a str, BodyId>, CodecError> {
     let mut partitions_by_identity = BTreeMap::<u8, Option<u32>>::new();
     for use_ in uses {
-        match partitions_by_identity.entry(use_.body_identity) {
-            Entry::Vacant(entry) => {
-                entry.insert(Some(use_.partition_stream_ordinal));
-            }
-            Entry::Occupied(mut entry)
-                if entry
-                    .get()
-                    .is_some_and(|partition| partition != use_.partition_stream_ordinal) =>
-            {
-                entry.insert(None);
-            }
-            Entry::Occupied(_) => {}
-        }
+        insert_consistent(
+            &mut partitions_by_identity,
+            use_.body_identity,
+            use_.partition_stream_ordinal,
+        );
     }
     let mut unique_bodies = BTreeMap::new();
     for (identity, partition) in partitions_by_identity {

@@ -58,12 +58,16 @@ impl BodyStorageKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WorkspaceSummary {
     pub(crate) tables: BTreeMap<String, u32>,
+    /// A value that is not text holds [`UNREADABLE_SETTING`].
     pub(crate) settings: BTreeMap<String, String>,
     pub(crate) body_storage: BodyStorageKind,
     pub(crate) has_history_tables: bool,
     pub(crate) has_sketch_tables: bool,
     pub(crate) scan_capped: bool,
 }
+
+/// Stands for a stored setting value that is not text.
+pub(crate) const UNREADABLE_SETTING: &str = "\u{fffd}";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScanOutcome {
@@ -502,23 +506,21 @@ impl<'a> SqliteDb<'a> {
         if self.has_table("Settings") {
             self.scan_table("Settings", |row| {
                 let pair = if row.has_column("SettingName") && row.has_column("SettingValue") {
-                    (row.get_text("SettingName"), row.get_text("SettingValue"))
+                    Some((row.get("SettingName"), row.get("SettingValue")))
                 } else {
                     match row.len() {
-                        2 => (
-                            row.at(0).as_text().map(Cow::into_owned),
-                            row.at(1).as_text().map(Cow::into_owned),
-                        ),
-                        3 => (
-                            row.at(1).as_text().map(Cow::into_owned),
-                            row.at(2).as_text().map(Cow::into_owned),
-                        ),
-                        _ => (None, None),
+                        2 => Some((row.at(0), row.at(1))),
+                        3 => Some((row.at(1), row.at(2))),
+                        _ => None,
                     }
                 };
-                if let (Some(key), Some(value)) = pair {
-                    if !key.is_empty() && !value.is_empty() {
-                        settings.insert(key, value);
+                if let Some((key, value)) = pair {
+                    if let Some(key) = key.as_text().filter(|key| !key.is_empty()) {
+                        let value = match value {
+                            SqliteValue::Null => Cow::Borrowed(""),
+                            _ => value.as_text().unwrap_or(Cow::Borrowed(UNREADABLE_SETTING)),
+                        };
+                        settings.insert(key.into_owned(), value.into_owned());
                     }
                 }
                 Ok(())

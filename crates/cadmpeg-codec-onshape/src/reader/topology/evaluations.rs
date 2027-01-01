@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::reader::MM_PER_METRE;
+use cadmpeg_core::decode::insert_unique_with;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{decode::DecodeContext, json, CodecError};
@@ -178,6 +180,7 @@ impl Inputs<'_> {
                 position = next;
             }
             position <= earlier_notes
+                // message-text: a note that repeats word for word tells the reader nothing new
                 || stated.insert((note.code.to_string(), note.message.clone()))
         });
         Ok(())
@@ -209,10 +212,9 @@ impl NameIndex {
                 EntityRef::Edge(_) => EntityKind::Edge,
                 _ => continue,
             };
-            entries
-                .entry((kind, native.clone()))
-                .and_modify(|slot| *slot = None)
-                .or_insert_with(|| Some(entity.clone()));
+            insert_unique_with(&mut entries, (kind, native.clone()), || {
+                Some(entity.clone())
+            });
         }
         Self { entries }
     }
@@ -686,7 +688,7 @@ fn records(
                 vertex
                     .get("point")
                     .ok_or("rollback vertex point is missing")?,
-                1000.0,
+                MM_PER_METRE,
             )?;
             add(
                 &mut topology.points,
@@ -745,7 +747,10 @@ fn stated_ends(edge: &Value) -> Result<Option<Ends>, String> {
         return Ok(None);
     };
     match (geometry.get("startPoint"), geometry.get("endPoint")) {
-        (Some(start), Some(end)) => Ok(Some((vector(start, 1000.0)?, vector(end, 1000.0)?))),
+        (Some(start), Some(end)) => Ok(Some((
+            vector(start, MM_PER_METRE)?,
+            vector(end, MM_PER_METRE)?,
+        ))),
         _ => Ok(None),
     }
 }
@@ -778,7 +783,7 @@ fn carrier(
             row.get(key).ok_or_else(|| {
                 format!("rollback carrier point {key} is missing; the exporter must store {key}")
             })?,
-            1000.0,
+            MM_PER_METRE,
         )
     };
     let direction = |key| {
@@ -814,7 +819,7 @@ fn carrier(
             let (origin, axis) = super::cylinder_axis_frame(row)?;
             let axis = UnitVector3::normalized(Vector3::from(axis))
                 .ok_or_else(|| "geometry has no finite direction".to_owned())?;
-            let cylinder = json!({"kind":"cylinder","origin":xyz(origin),"axis":along(axis),"ref_direction":reference(axis),"radius":crate::reader::number(row,"radius")?*1000.0});
+            let cylinder = json!({"kind":"cylinder","origin":xyz(origin),"axis":along(axis),"ref_direction":reference(axis),"radius":crate::reader::number(row,"radius")?*MM_PER_METRE});
             validated_carrier::<cadmpeg_ir::geometry::SurfaceGeometry>(
                 &cylinder,
                 "validated cylinder has no solved carrier",
@@ -829,7 +834,7 @@ fn carrier(
             } else {
                 direction("direction")?
             };
-            let circle = json!({"kind":"circle","center":xyz(point("origin")?),"axis":along(axis),"ref_direction":reference(axis),"radius":crate::reader::number(row,"radius")?*1000.0});
+            let circle = json!({"kind":"circle","center":xyz(point("origin")?),"axis":along(axis),"ref_direction":reference(axis),"radius":crate::reader::number(row,"radius")?*MM_PER_METRE});
             validated_carrier::<cadmpeg_ir::geometry::CurveGeometry>(
                 &circle,
                 "validated circle has no solved carrier",
@@ -839,8 +844,8 @@ fn carrier(
             let ellipse = json!({"kind":"ellipse","center":xyz(point("origin")?),
                 "axis":along(direction("normal")?),
                 "major_direction":along(direction("majorAxis")?),
-                "major_radius":crate::reader::number(row,"majorRadius")?*1000.0,
-                "minor_radius":crate::reader::number(row,"minorRadius")?*1000.0});
+                "major_radius":crate::reader::number(row,"majorRadius")?*MM_PER_METRE,
+                "minor_radius":crate::reader::number(row,"minorRadius")?*MM_PER_METRE});
             validated_carrier::<cadmpeg_ir::geometry::CurveGeometry>(
                 &ellipse,
                 "validated ellipse has no solved carrier",

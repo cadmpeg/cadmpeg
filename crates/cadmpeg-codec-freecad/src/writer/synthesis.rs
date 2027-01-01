@@ -27,6 +27,7 @@ use cadmpeg_lower::lowering::lowering_report;
 use cadmpeg_lower::placed_bodies::placed_bodies;
 use cadmpeg_lower::solved_form_pcurves::with_redrawn_pcurves;
 
+use super::reached::Reached;
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 use crate::loss::FreecadLossCode;
 
@@ -160,12 +161,8 @@ pub(super) fn origin(
     Ok(())
 }
 
-pub(super) fn placement(
-    builder: &mut FcstdDocumentBuilder,
-    object: &str,
-    property: &str,
-    transform: Transform,
-) -> Result<(), CodecError> {
+/// The `PropertyPlacement` value of a proper rigid transform.
+pub(super) fn placement_value(transform: Transform) -> Result<FcstdPropertyValue, CodecError> {
     let rigid = ProperRigidTransform::new(transform).ok_or_else(|| {
         CodecError::NotImplemented("FCStd placement requires a proper rigid transform".to_owned())
     })?;
@@ -176,20 +173,70 @@ pub(super) fn placement(
         .zip([px, py, pz, i, j, k, real])
         .map(|(key, number)| (key, number.to_string()))
         .collect::<Vec<_>>();
+    Ok(value("PropertyPlacement", &attributes, vec![]))
+}
+
+pub(super) fn placement(
+    builder: &mut FcstdDocumentBuilder,
+    object: &str,
+    property: &str,
+    transform: Transform,
+) -> Result<(), CodecError> {
     builder.add_property(
         object,
         property,
         "App::PropertyPlacement",
-        vec![value("PropertyPlacement", &attributes, vec![])],
+        vec![placement_value(transform)?],
     )?;
     Ok(())
+}
+
+/// The `App::Origin` feature types and roles, in the order `App::Origin`
+/// lists them, with the rotation of each origin feature.
+pub(super) const ORIGIN: [(&str, &str, [f64; 4]); 7] = [
+    ("App::Line", "X_Axis", [0.0, 0.0, 0.0, 1.0]),
+    (
+        "App::Line",
+        "Y_Axis",
+        [0.0, 0.0, FRAC_1_SQRT_2, FRAC_1_SQRT_2],
+    ),
+    (
+        "App::Line",
+        "Z_Axis",
+        [0.0, -FRAC_1_SQRT_2, 0.0, FRAC_1_SQRT_2],
+    ),
+    ("App::Plane", "XY_Plane", [0.0, 0.0, 0.0, 1.0]),
+    (
+        "App::Plane",
+        "XZ_Plane",
+        [FRAC_1_SQRT_2, 0.0, 0.0, FRAC_1_SQRT_2],
+    ),
+    ("App::Plane", "YZ_Plane", [0.5, 0.5, 0.5, 0.5]),
+    ("App::Point", "Origin", [0.0, 0.0, 0.0, 1.0]),
+];
+const FRAC_1_SQRT_2: f64 = std::f64::consts::FRAC_1_SQRT_2;
+
+pub(super) fn quaternion_placement(rotation: [f64; 4]) -> FcstdPropertyValue {
+    value(
+        "PropertyPlacement",
+        &[
+            ("Px", "0".into()),
+            ("Py", "0".into()),
+            ("Pz", "0".into()),
+            ("Q0", rotation[0].to_string()),
+            ("Q1", rotation[1].to_string()),
+            ("Q2", rotation[2].to_string()),
+            ("Q3", rotation[3].to_string()),
+        ],
+        vec![],
+    )
 }
 
 pub(super) fn plan(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
 ) -> Result<ExportBody, CodecError> {
-    synthesize(ctx, input).map(|written| written.body)
+    synthesize(ctx, input, false).map(|written| written.body)
 }
 
 /// Writes a document of which `FreeCAD` can hold each body with all its faces.
@@ -197,11 +244,30 @@ pub(super) fn plan_every_body(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
 ) -> Result<ExportBody, CodecError> {
-    let written = synthesize(ctx, input)?;
+    let written = synthesize(ctx, input, false)?;
     match written.first_refused {
         Some(refused) => Err(CodecError::NotImplemented(refused)),
         None => Ok(written.body),
     }
+}
+
+/// Writes the evaluated bodies and the product structure together with the
+/// solid features of a history that the parametric plan refuses for `reason`.
+pub(super) fn plan_with_design(
+    ctx: &DecodeContext<'_>,
+    input: EncodeInput<'_>,
+    reason: &str,
+) -> Result<ExportBody, CodecError> {
+    let mut body = synthesize(ctx, input, true)?.body;
+    let mut losses: Vec<_> = stale_current_geometry(input.ir(), "FCStd")
+        .into_iter()
+        .collect();
+    losses.append(&mut body.losses);
+    body.losses = losses;
+    body.notes.push(format!(
+        "the parametric plan does not write this history: {reason}"
+    ));
+    Ok(body)
 }
 
 /// Writes the evaluated bodies and the product structure of a design whose
@@ -259,7 +325,8 @@ fn homes(
     homes
 }
 
-/// The view provider of a component. `FreeCAD` 1.1 hides an object without one.
+/// The view provider of a component, or of an object of the design history,
+/// which has no `home`. `FreeCAD` 1.1 hides an object without one.
 fn component_provider(name: &str, home: Option<&Occurrence>) -> String {
     let shown = home.is_none_or(|occurrence| occurrence.visible != Some(false));
     format!("<ViewProvider name=\"{name}\"><Properties Count=\"1\"><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{shown}\"/></Property></Properties></ViewProvider>")
@@ -267,7 +334,12 @@ fn component_provider(name: &str, home: Option<&Occurrence>) -> String {
 
 const OUT_OF_PRODUCT: &str = "every component that places it is out of the product";
 
-fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
+/// Constructs the document, with the design history where `history` states it.
+fn synthesize(
+    ctx: &DecodeContext<'_>,
+    input: EncodeInput<'_>,
+    history: bool,
+) -> Result<Synthesis, CodecError> {
     let ir = input.ir();
     let display = cadmpeg_ir::display::DisplayIndex::of(ir);
     let presence = Presence::new(ir);
@@ -314,7 +386,9 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
         );
     }
     let unplaced: BTreeMap<_, _> = placed.kept.into_iter().collect();
-    let (shaped, _) = with_redrawn_pcurves(EvaluationAdmission::Write(ctx), placed.document)?;
+    let admission = EvaluationAdmission::Write(ctx);
+    let (mut shaped, _) = with_redrawn_pcurves(admission, placed.document)?;
+    losses.extend(Reached::of(admission, &shaped)?.state(&mut shaped));
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut held = BTreeSet::new();
     let mut bodies = BTreeMap::new();
@@ -357,7 +431,16 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
         held.extend(written.held);
         let name = format!("Body{index}");
         builder.add_object(&name, "Part::Feature")?;
-        label(&mut builder, &name, body.name.as_deref().unwrap_or(&name))?;
+        let body_label = body.name.as_deref().unwrap_or(&name);
+        if history {
+            label(
+                &mut builder,
+                &name,
+                &format!("{body_label} (stored geometry)"),
+            )?;
+        } else {
+            label(&mut builder, &name, body_label)?;
+        }
         let file = format!("{name}.brp");
         builder.add_property(
             &name,
@@ -390,7 +473,7 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             );
         }
         let packed = cadmpeg_core::bytes::assemble_u32_be([red, green, blue, 255]);
-        providers.push(format!("<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",transparency,display.is_shown(&body.id)));
+        providers.push(format!("<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",transparency,display.is_shown(&body.id) && !history));
         bodies.insert(body.id.clone(), name);
     }
     let definitions = ir
@@ -436,13 +519,31 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             (occurrence.id.clone(), name)
         })
         .collect::<BTreeMap<_, _>>();
+    // The parts take their names before the design history, whose names come
+    // from the labels of the source.
     for definition in &ir.model.product_definitions {
-        let Some((index, name)) = definitions.get(&definition.id) else {
+        if let Some((index, name)) = definitions.get(&definition.id) {
+            builder.add_object(name, "App::Part")?;
+            origin(&mut builder, name, *index)?;
+        }
+    }
+    let design = if history {
+        let reserved = occurrences.values().cloned().collect();
+        super::design::write(ir, &mut builder, &mut losses, reserved)?
+    } else {
+        None
+    };
+    if let Some(written) = &design {
+        let shown = written.bodies.iter().chain(&written.tips);
+        providers.extend(shown.map(|name| component_provider(name, None)));
+    }
+    for definition in &ir.model.product_definitions {
+        let Some((_, name)) = definitions.get(&definition.id) else {
             dropped(&mut losses, definition.id.as_str(), OUT_OF_PRODUCT);
             continue;
         };
-        builder.add_object(name, "App::Part")?;
-        origin(&mut builder, name, *index)?;
+        let owns_history = definition.bodies.iter().any(|id| bodies.contains_key(id))
+            || ir.model.product_definitions.len() == 1;
         let home = homes.get(&definition.id).copied();
         let text = definition
             .name()
@@ -458,6 +559,12 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             .iter()
             .filter_map(|id| bodies.get(id).cloned())
             .chain(
+                design
+                    .iter()
+                    .filter(|_| owns_history)
+                    .flat_map(|design| design.bodies.iter().chain(&design.sheet).cloned()),
+            )
+            .chain(
                 definition
                     .occurrences
                     .iter()
@@ -470,6 +577,30 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             definition.id.as_str(),
             "product fields other than label, body membership and occurrence membership",
         );
+        if !definition.instance_bodies.is_empty() {
+            let paths = definition
+                .instance_bodies
+                .iter()
+                .map(|entry| {
+                    let steps = entry.occurrence.occurrence_ids().map_or_else(
+                        || "<unresolved>".to_owned(),
+                        |ids| {
+                            ids.iter()
+                                .map(|id| id.as_str())
+                                .collect::<Vec<_>>()
+                                .join("/")
+                        },
+                    );
+                    format!("{steps} ({} bodies)", entry.bodies.len())
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            dropped(
+                &mut losses,
+                definition.id.as_str(),
+                &format!("per-instance body overrides (instance_bodies): {paths}"),
+            );
+        }
         if let Some(home) = home {
             let written = if definition.name().is_none() {
                 "name, prototype"
@@ -577,10 +708,15 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             && held.contains(edge.id.as_str())
             && edge.carrier.param_range().is_none()
         {
-            losses.push(FreecadLossCode::WriterIntervalAssumed.note(format!(
-                "FCStd export uses a full turn for closed conic edge {} without a stated interval",
-                edge.id
-            )));
+            let open = (edge.ends.as_ref()).is_some_and(|ends| ends.start != ends.end);
+            let id = &edge.id;
+            losses.push(FreecadLossCode::WriterIntervalAssumed.note(if open {
+                format!("FCStd export derives the interval of edge {id} from its end vertices")
+            } else {
+                format!(
+                    "FCStd export uses a full turn for closed conic edge {id} without a stated interval"
+                )
+            }));
         }
     }
     for curve in &ir.geometry.curves {
@@ -615,6 +751,25 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             dropped(&mut losses, face.id.as_str(), "face name and face color");
         }
     }
+    if let Some(design) = &design {
+        macro_rules! design_coverage {
+            ($($arena:ident),*) => {$({
+                coverage.design.$arena = ArenaDisposition::Reported;
+                for record in &ir.design.$arena {
+                    if !design.held.contains(record.id.as_str()) {
+                        dropped(&mut losses, record.id.as_str(), "design record outside the written history");
+                    }
+                }
+            })*};
+        }
+        design_coverage!(
+            features,
+            sketches,
+            sketch_entities,
+            sketch_constraints,
+            parameters
+        );
+    }
     coverage.product_definitions = ArenaDisposition::Reported;
     coverage.occurrences = ArenaDisposition::Reported;
     note_shortened_texts(&mut losses, &builder);
@@ -632,6 +787,10 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
     );
     body.losses = losses;
     body.notes = vec!["schema-4 FCStd document constructed from neutral topology".to_owned()];
+    if design.is_some() {
+        body.notes
+            .push("PartDesign history constructed from the neutral design layer".to_owned());
+    }
     Ok(Synthesis {
         body,
         first_refused,

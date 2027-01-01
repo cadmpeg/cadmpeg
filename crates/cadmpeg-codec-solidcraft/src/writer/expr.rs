@@ -190,7 +190,7 @@ const STEP_BOUND_MM: f64 = 1.0e9;
 /// only near is not made exact here.
 pub(super) fn turn_degrees(angle: f64) -> Option<f64> {
     let degrees = angle.to_degrees();
-    if (degrees.abs() - 360.0).abs() < FULL_TURN_BAND_DEG {
+    if cadmpeg_ir::scalar::is_full_turn(angle, FULL_TURN_BAND_DEG.to_radians()) {
         return Some(360.0_f64.copysign(degrees));
     }
     (degrees.abs() > MIN_SPAN_DEG && degrees.abs() < 360.0).then_some(degrees)
@@ -200,6 +200,17 @@ pub(super) fn turn_degrees(angle: f64) -> Option<f64> {
 /// over `step`, puts its copies on places of their own.
 pub(super) fn parts_copies(count: Option<u32>, step: f64) -> bool {
     (step != 0.0 || count == Some(1)) && step.abs() < STEP_BOUND_MM
+}
+
+/// The extent of a linear pattern of `value` millimetres, written along the
+/// direction in which it is positive: the caller turns its direction where
+/// `value` is negative.
+pub(super) fn positive_extent(value: f64, parameter: Option<String>) -> String {
+    match parameter {
+        Some(text) if value < 0.0 => format!("-({text})"),
+        Some(text) => text,
+        None => format!("{} mm", value.abs()),
+    }
 }
 
 /// The total angle, in radians, that the record of a circular pattern states

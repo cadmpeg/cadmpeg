@@ -4,10 +4,11 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::find_from;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{utf16le_lossy, View};
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 
-use crate::placement::NAME_MARKER;
+use crate::placement::{marked_units, NAME_MARKER};
 
 const UNIT_NAMES: [(&str, Quantity, UnitSymbol); 10] = [
     ("Millimeters", Quantity::Length, UnitSymbol::Mm),
@@ -70,22 +71,17 @@ const LEGACY_HEADER_LEN: usize = 48;
 const LEGACY_ENTRY_COUNT: usize = 4;
 const CM_PER_M: f64 = 100.0;
 
-pub(crate) fn scene_units(payload: &[u8]) -> SceneUnits {
+/// `None` where the stream holds no unit entry.
+pub(crate) fn scene_units(payload: &[u8]) -> Option<SceneUnits> {
     let modern = entries(payload);
     let (entries, length_in_cm) = if !modern.is_empty() {
         (modern, false)
     } else if let Some((version, legacy)) = legacy_entries(payload) {
         (legacy, version == LEGACY_VERSION_CM)
     } else {
-        (Vec::new(), false)
+        return None;
     };
     let mut scene = SceneUnits::default();
-    if entries.is_empty() {
-        scene
-            .unrecognized
-            .push("the stream holds no unit entry; the units are not stated".to_owned());
-        return scene;
-    }
     let mut resolved = [None; 3];
     for ((position, quantity), slot) in SCENE_ENTRIES.into_iter().zip(&mut resolved) {
         let Some(entry) = entries.get(position) else {
@@ -137,7 +133,7 @@ pub(crate) fn scene_units(payload: &[u8]) -> SceneUnits {
         mass,
         ..UnitSystem::new(length)
     });
-    scene
+    Some(scene)
 }
 
 fn unit_of_scale(scale: f64, quantity: Quantity) -> Option<UnitSymbol> {
@@ -161,24 +157,10 @@ fn entries(payload: &[u8]) -> Vec<Entry> {
     let mut run_end = None;
     let mut at = 0;
     while let Some(found) = find_from(payload, &NAME_MARKER, at) {
-        let Some(count_at) = found.checked_add(NAME_MARKER.len()) else {
+        let Some((units, end)) = marked_units(payload, found) else {
             break;
         };
-        let Some(&count) = payload.get(count_at) else {
-            break;
-        };
-        let Some(start) = count_at.checked_add(1) else {
-            break;
-        };
-        let Some(byte_len) = usize::from(count).checked_mul(2) else {
-            break;
-        };
-        let Some(end) = start.checked_add(byte_len) else {
-            break;
-        };
-        let Some(text) = payload.get(start..end).map(utf16le_lossy) else {
-            break;
-        };
+        let text = utf16le_lossy(units);
         if run_end != Some(found) {
             close_run(payload, &mut run, &mut entries);
         }
@@ -233,7 +215,7 @@ fn legacy_entries(payload: &[u8]) -> Option<(u32, Vec<Entry>)> {
 pub(crate) fn ascii_string(payload: &[u8], at: &mut usize) -> Option<String> {
     let length = usize::from(*payload.get(*at)?);
     let mut start = at.checked_add(1)?;
-    let raw = cadmpeg_core::bytes::take_at(payload, &mut start, length)?;
+    let raw = take_at(payload, &mut start, length)?;
     let text = printable_ascii(raw)?;
     *at = start;
     Some(text.to_owned())

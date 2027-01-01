@@ -7,17 +7,18 @@
 //! target definition has no scope in this document is not checked.
 
 use cadmpeg_ir::report::check::Ruled;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
 use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::design::names::NameKind;
+use cadmpeg_ir::design::names::TopoName;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::selection::{
@@ -32,7 +33,7 @@ use cadmpeg_ir::report::Severity;
 use super::configurations::check_configuration_ref;
 use super::evaluations::{check_resulting_position, is_stateless};
 use super::index::{DesignIndex, StateAt};
-use super::matching::Matchers;
+use super::matching::{Matcher, Matchers, StateKey};
 use super::ops::sketches::check_region_pick;
 use super::states::{Extent, States};
 use super::walk::{with_limits, PicksView, SelectionView, TermView};
@@ -73,6 +74,7 @@ pub(super) fn check<'a>(
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let moved = index.records.moved_occurrences();
+    let mut names = NamedPicks::default();
     for record in held {
         for selection in &record.selections {
             let site = Site::of(index, record, selection.at);
@@ -80,7 +82,7 @@ pub(super) fn check<'a>(
             check_rules(selection, site, findings);
             check_selection_resolution(selection, site, findings);
             for pick in selection.picks() {
-                check_pick(index, matchers, site, pick, moved, findings);
+                check_pick(index, matchers, site, pick, moved, &mut names, findings);
                 check_witness_body(ctx, document, site.holder.record(), pick, findings)?;
             }
         }
@@ -108,10 +110,11 @@ pub(super) fn check<'a>(
             );
         }
         for pick in with_limits(vec![target]) {
-            check_pick(index, matchers, site, pick, moved, findings);
+            check_pick(index, matchers, site, pick, moved, &mut names, findings);
             check_witness_body(ctx, document, publication.id.as_str(), pick, findings)?;
         }
     }
+    names.check(matchers, findings);
     for evaluation in &index.records.ir.design.evaluations {
         for path in evaluation
             .content
@@ -299,7 +302,10 @@ fn check_rules(selection: &SelectionView<'_>, site: Site<'_>, findings: &mut Vec
             }
         }
         if let SelectionRule::Region { boundary } = term.rule {
-            let curves = boundary.as_slice().iter().any(picks_curve);
+            let curves = boundary
+                .as_slice()
+                .iter()
+                .any(|pick| pick.target.picks_curve(true));
             let containing = term
                 .seeds
                 .iter()
@@ -328,19 +334,6 @@ fn check_rules(selection: &SelectionView<'_>, site: Site<'_>, findings: &mut Vec
                 "two Explicit terms of one selection have equal propagation"
             ));
         }
-    }
-}
-
-fn picks_curve(pick: &Picked) -> bool {
-    match &pick.target {
-        PickTarget::Entity(name) => {
-            let kinds = name.kinds();
-            kinds.contains(&NameKind::Curve) || kinds.contains(&NameKind::Edge)
-        }
-        target => matches!(
-            super::ops::picks::target_class(target),
-            super::ops::picks::Class::SketchEntity | super::ops::picks::Class::SpatialSketchEntity
-        ),
     }
 }
 
@@ -383,6 +376,7 @@ fn check_pick<'a>(
     site: Site<'a>,
     pick: &'a Picked,
     moved: &BTreeSet<&str>,
+    names: &mut NamedPicks<'a, 'a>,
     findings: &mut Vec<Finding>,
 ) {
     let at = site.holder.record();
@@ -502,7 +496,7 @@ fn check_pick<'a>(
         }
     }
     if pick.context.is_none() {
-        check_anchored(index, matchers, site, pick, findings);
+        check_anchored(index, matchers, site, pick, names, findings);
     }
 }
 
@@ -609,6 +603,7 @@ pub(in crate::validate) fn check_process_picks<'a>(
     picks: &[ProcessPick<'_>],
     findings: &mut Vec<Finding>,
 ) {
+    let mut names = NamedPicks::default();
     for pick in picks {
         let site = Site {
             holder: Holder::Record {
@@ -618,7 +613,7 @@ pub(in crate::validate) fn check_process_picks<'a>(
             anchor: pick.anchor,
             owner: Some(pick.scope),
         };
-        check_anchored(index, matchers, site, pick.pick, findings);
+        check_anchored(index, matchers, site, pick.pick, &mut names, findings);
         for &(scope, workpiece) in &pick.workpieces {
             if scope != pick.scope.as_str()
                 || matches!(pick.anchor, Anchor::Input | Anchor::Native(_))
@@ -653,13 +648,106 @@ pub(in crate::validate) fn check_process_picks<'a>(
             }
         }
     }
+    names.check(matchers, findings);
 }
 
-fn check_anchored<'a>(
+/// The `Entity` picks to match, by the state that they resolve in.
+#[derive(Default)]
+struct NamedPicks<'p, 'a> {
+    states: Vec<StatePicks<'p, 'a>>,
+    at: BTreeMap<StateKey<'a>, usize>,
+    count: usize,
+}
+
+struct StatePicks<'p, 'a> {
+    state: Stored<'a>,
+    picks: Vec<NamedPick<'p>>,
+}
+
+struct NamedPick<'p> {
+    /// The record that holds the pick.
+    record: &'p str,
+    name: &'p TopoName,
+    /// The count of findings that come before the pick's.
+    after: usize,
+    /// The count of picks that come before it.
+    order: usize,
+}
+
+impl<'p, 'a> NamedPicks<'p, 'a> {
+    fn add(&mut self, state: Stored<'a>, record: &'p str, name: &'p TopoName, after: usize) {
+        let pick = NamedPick {
+            record,
+            name,
+            after,
+            order: self.count,
+        };
+        self.count += 1;
+        let at = *self
+            .at
+            .entry(StateKey::of(&state))
+            .or_insert(self.states.len());
+        match self.states.get_mut(at) {
+            Some(held) => held.picks.push(pick),
+            None => self.states.push(StatePicks {
+                state,
+                picks: vec![pick],
+            }),
+        }
+    }
+
+    /// Matches all the picks of a state together, which builds its name index
+    /// and its topology once, and records each finding at its pick.
+    fn check(self, matchers: &Matchers<'a>, findings: &mut Vec<Finding>) {
+        let states = matchers.shared_states();
+        let mut lost: Vec<NamedPick<'p>> = Schedule::at_once(cadmpeg_core::parallelism())
+            .when(self.states.len() > 1)
+            .map_owned(self.states, |held| {
+                let Some(matcher) = Matcher::alone(&states, &held.state) else {
+                    return Vec::new();
+                };
+                let mut lost = held.picks;
+                lost.retain(|pick| !matcher.matches_any(pick.name));
+                lost
+            })
+            .into_iter()
+            .flatten()
+            .collect();
+        if lost.is_empty() {
+            return;
+        }
+        lost.sort_by_key(|pick| pick.order);
+        let mut lost = lost.into_iter().peekable();
+        for (at, finding) in std::mem::take(findings).into_iter().enumerate() {
+            while let Some(pick) = lost.next_if(|pick| pick.after <= at) {
+                pick.report(findings);
+            }
+            findings.push(finding);
+        }
+        for pick in lost {
+            pick.report(findings);
+        }
+    }
+}
+
+impl NamedPick<'_> {
+    fn report(&self, findings: &mut Vec<Finding>) {
+        record_finding(
+            findings,
+            Check::Design,
+            Severity::Warning,
+            Some(self.record),
+            cadmpeg_ir::rule!("design.entity-pick-name-matches-no-entity", "an Entity pick's name matches no entity of its anchored state, a lost operand (D51)"),
+        );
+    }
+}
+
+fn check_anchored<'p, 'a>(
     index: &DesignIndex<'a>,
     matchers: &Matchers<'a>,
-    site: Site<'_>,
-    pick: &Picked,
+    site: Site<'p>,
+    pick: &'p Picked,
+    names: &mut NamedPicks<'p, 'a>,
     findings: &mut Vec<Finding>,
 ) {
     let states = matchers.states();
@@ -694,7 +782,7 @@ fn check_anchored<'a>(
         );
     }
     for state in stored {
-        check_in_state(states, matchers, &state, site, pick, findings);
+        check_in_state(states, state, site, pick, names, findings);
     }
 }
 
@@ -968,12 +1056,12 @@ pub(super) fn anchored_states<'a>(
 /// An `Entity` pick matches an entity of its stored anchored state by the
 /// matching rule of §5.7, and its `resolved` entries are records of it. The
 /// state `Current` names includes the scope's unproduced bodies (§5.5).
-fn check_in_state<'a>(
+fn check_in_state<'p, 'a>(
     states: &States<'a>,
-    matchers: &Matchers<'a>,
-    state: &Stored<'a>,
-    site: Site<'_>,
-    pick: &Picked,
+    state: Stored<'a>,
+    site: Site<'p>,
+    pick: &'p Picked,
+    names: &mut NamedPicks<'p, 'a>,
     findings: &mut Vec<Finding>,
 ) {
     let at = site.holder.record();
@@ -981,7 +1069,7 @@ fn check_in_state<'a>(
         Anchor::Current => site.owner.map(ProductDefinitionId::as_str),
         _ => None,
     };
-    let holds = |entity: &EntityRef| match state {
+    let holds = |entity: &EntityRef| match &state {
         Stored::Extents(extents) => {
             (states.geometry_holds(entity)
                 && extents
@@ -1019,20 +1107,8 @@ fn check_in_state<'a>(
             }
         }
     }
-    let PickTarget::Entity(name) = &pick.target else {
-        return;
-    };
-    let Some(matcher) = matchers.get(state) else {
-        return;
-    };
-    if !matcher.matches_any(name) {
-        record_finding(
-            findings,
-            Check::Design,
-            Severity::Warning,
-            Some(at),
-            cadmpeg_ir::rule!("design.entity-pick-name-matches-no-entity", "an Entity pick's name matches no entity of its anchored state, a lost operand (D51)"),
-        );
+    if let PickTarget::Entity(name) = &pick.target {
+        names.add(state, at, name, findings.len());
     }
 }
 

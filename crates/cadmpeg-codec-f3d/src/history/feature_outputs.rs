@@ -4,8 +4,9 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::brep_source::historical_brep_source;
+use crate::design::made::{Made, MadeBodies};
 use crate::design::scope_histories::ScopeHistories;
-use crate::design::stored_results::Producer;
+use crate::design::stored_results::{Producer, StoredResults};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::body_index::{inserted_bodies_kind, CompleteBodyIndex};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -21,7 +22,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
 };
 use cadmpeg_ir::topology::BodyKind;
 use output_steps::output_bodies;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 mod output_steps;
 
@@ -67,19 +68,25 @@ pub(crate) fn combine_deletes_solid(
         .then_some(false)
 }
 
-pub(crate) fn state_inserted_body_kinds(
-    scopes: &mut [DesignParameterScope],
+/// The kind of the bodies that each scope inserts, by scope id, for the scopes
+/// whose record does not state their form.
+pub(crate) fn inserted_body_kinds(
+    scopes: &[DesignParameterScope],
     histories: &[AsmHistory],
     scope_histories: &ScopeHistories,
-) {
-    for scope in scopes {
-        scope.inserted_body_kind = makes_bodies_of_unstated_form(scope)
-            .then(|| inserted_body_kind(scope, histories, scope_histories))
-            .flatten();
-    }
+    made: &MadeBodies,
+) -> HashMap<String, BodyKind> {
+    scopes
+        .iter()
+        .filter(|scope| needs_inserted_form(scope, made))
+        .filter_map(|scope| {
+            let kind = inserted_body_kind(scope, histories, scope_histories)?;
+            Some((scope.id.clone(), kind))
+        })
+        .collect()
 }
 
-fn makes_bodies_of_unstated_form(scope: &DesignParameterScope) -> bool {
+fn needs_inserted_form(scope: &DesignParameterScope, made: &MadeBodies) -> bool {
     let (operation, solid) = match scope.payload() {
         DesignScopePayload::Loft(Some(loft)) => (loft.operation, loft.solid_flag),
         DesignScopePayload::Sweep(Some(DesignSweepScope {
@@ -88,7 +95,9 @@ fn makes_bodies_of_unstated_form(scope: &DesignParameterScope) -> bool {
         })) => (sweep.operation, sweep.solid_flag),
         _ => return false,
     };
-    operation == DesignExtrudeOperation::NewBody && solid.and_then(DesignStoredFlag::set).is_none()
+    operation == DesignExtrudeOperation::NewBody
+        && (solid.and_then(DesignStoredFlag::set).is_none()
+            || made.of(&scope.id).published().0.is_empty())
 }
 
 fn inserted_body_kind(
@@ -104,21 +113,22 @@ fn inserted_body_kind(
     let history = &histories[state.history];
     let before = history.topology(&history.states()[state.previous])?;
     let after = history.topology(&history.states()[state.state])?;
-    inserted_bodies_kind(&before, &after)
+    match inserted_bodies_kind(&before, &after)? {
+        cadmpeg_ir::design::options::BodyForm::Solid => Some(BodyKind::Solid),
+        cadmpeg_ir::design::options::BodyForm::Sheet => Some(BodyKind::Sheet),
+        cadmpeg_ir::design::options::BodyForm::Thin(_) => None,
+    }
 }
 
 pub(crate) struct SourceOutputs {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) placements: Vec<Option<PlacedState>>,
     pub(crate) intervals: Vec<Vec<PlacedState>>,
-    pub(crate) bodies: HashMap<String, Vec<cadmpeg_ir::ids::BodyId>>,
-    /// The ids of the changed bodies of each scope that no active body has.
-    pub(crate) unbound: HashMap<String, Vec<cadmpeg_ir::ids::BodyId>>,
-    pub(crate) inactive: BTreeSet<String>,
+    pub(crate) made: MadeBodies,
 }
 
 pub(crate) fn bind_source_outputs(
-    producers: &[Producer<'_>],
+    StoredResults { producers, named }: &StoredResults<'_>,
     histories: &mut [AsmHistory],
     active_bodies: &[cadmpeg_ir::topology::Body],
     scope_histories: &ScopeHistories,
@@ -250,14 +260,12 @@ pub(crate) fn bind_source_outputs(
         .collect::<FastMap<_, _>>();
     let stored_active = super::stored_bodies::ActiveBodies::new(active_bodies, primary_brep);
     let mut losses = Vec::new();
-    let mut bodies = HashMap::new();
-    let mut unbound = HashMap::new();
-    let mut inactive = BTreeSet::new();
+    let mut made = Vec::with_capacity(producers.len());
     for (index, producer) in producers.iter().enumerate() {
         let chain = output_chains[index]
             .as_ref()
             .and_then(|chain| Some((chain.history, chain.outputs(&state_outputs)?)));
-        let bound = if let Some(bindings) = &producer.history_bindings {
+        let bodies = if let Some(bindings) = &producer.history_bindings {
             let resolved = bindings
                 .iter()
                 .map(|binding| {
@@ -290,19 +298,17 @@ pub(crate) fn bind_source_outputs(
                 .collect::<Option<Vec<_>>>()
                 .and_then(|bodies| cadmpeg_ir::members::DistinctMembers::try_from(bodies).ok());
             if let Some(bodies) = resolved {
-                Some(ProducerOutputs {
-                    bodies,
-                    unbound: Vec::new(),
-                    inactive: false,
-                })
+                Made::NamedInHistory(bodies.as_slice().to_vec())
             } else {
                 losses.push(
                     crate::loss::F3dLossCode::FeatureOutputBodyUnbound
                         .note(format!("{} has {UNBOUND_BINDING}", producer.id))
-                        .about(&producer.id),
+                        .with_entity(producer.id.as_str()),
                 );
-                None
+                Made::Unread
             }
+        } else if let Some(results) = &producer.results {
+            Made::Named(results.clone())
         } else {
             match placements[index] {
                 Some(placement) if !holds_snapshot(producer) => producer_outputs(
@@ -313,18 +319,10 @@ pub(crate) fn bind_source_outputs(
                     (&*histories, &stored_active),
                     &mut losses,
                 )?,
-                _ => None,
+                _ => Made::Unread,
             }
         };
-        if let Some(bound) = bound {
-            if bound.inactive {
-                inactive.insert(producer.scope.id.clone());
-            }
-            bodies.insert(producer.scope.id.clone(), bound.bodies.as_slice().to_vec());
-            if !bound.unbound.is_empty() {
-                unbound.insert(producer.scope.id.clone(), bound.unbound);
-            }
-        }
+        made.push((producer.scope.id.clone(), bodies));
     }
     let intervals = output_chains
         .iter()
@@ -364,22 +362,13 @@ pub(crate) fn bind_source_outputs(
         losses,
         placements,
         intervals,
-        bodies,
-        unbound,
-        inactive,
+        made: MadeBodies::settled(named, made),
     })
 }
 
 fn holds_snapshot(producer: &Producer<'_>) -> bool {
     let source = producer.scope.derived_base_source.as_ref();
     source.is_some_and(|source| source.snapshot.is_some())
-}
-
-struct ProducerOutputs {
-    bodies: cadmpeg_ir::members::DistinctMembers<cadmpeg_ir::ids::BodyId>,
-    /// The ids of the changed bodies that no active body has.
-    unbound: Vec<cadmpeg_ir::ids::BodyId>,
-    inactive: bool,
 }
 
 fn producer_outputs(
@@ -389,11 +378,8 @@ fn producer_outputs(
     state_outputs: &FastMap<(usize, i64), Option<Vec<i64>>>,
     (histories, active): (&[AsmHistory], &super::stored_bodies::ActiveBodies<'_>),
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Option<ProducerOutputs>, cadmpeg_core::CodecError> {
+) -> Result<Made, cadmpeg_core::CodecError> {
     let state_id = placement.state_id;
-    if producer.results.is_some() {
-        return Ok(None);
-    }
     let PreviousState::Linked(previous_state_id, _) = placement.from.previous else {
         if let Some(reason) = unlinked_reason(placement.from.previous) {
             losses.push(
@@ -403,17 +389,17 @@ fn producer_outputs(
                 )),
             );
         }
-        return Ok(None);
+        return Ok(Made::Unread);
     };
     if held && state_id == previous_state_id {
-        return Ok(None);
+        return Ok(Made::Unread);
     }
     let Some((history, mut slots)) = chain else {
         losses.push(crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.note(format!(
             "{} has no complete unique output transition chain from state {previous_state_id} to state {state_id}.",
             producer.id
         )));
-        return Ok(None);
+        return Ok(Made::Unread);
     };
     if let Some(group) = &producer.group {
         slots = cadmpeg_f3d_native::records::feature::derived_base::derived_base_output_order(
@@ -449,16 +435,17 @@ fn producer_outputs(
         losses.push(
             crate::loss::F3dLossCode::FeatureOutputBodyUnbound
                 .note(format!("{} has {missing}{UNBOUND_SLOTS}", producer.id))
-                .about(&producer.id)
+                .with_entity(producer.id.as_str())
                 .with_tally(missing),
         );
     }
-    Ok(Some(ProducerOutputs {
+    let bodies = cadmpeg_ir::members::DistinctMembers::try_from(resolved)
+        .map_err(cadmpeg_core::CodecError::from)?;
+    Ok(Made::Changed {
+        bodies: bodies.as_slice().to_vec(),
         unbound,
         inactive: bound == 0 && !slots.is_empty(),
-        bodies: cadmpeg_ir::members::DistinctMembers::try_from(resolved)
-            .map_err(cadmpeg_core::CodecError::from)?,
-    }))
+    })
 }
 
 #[derive(Clone, Copy)]

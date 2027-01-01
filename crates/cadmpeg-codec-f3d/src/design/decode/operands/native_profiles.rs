@@ -3,6 +3,7 @@
 //! that no other loss gives.
 
 use super::face_sources::OperandHeaderIndex;
+use super::lost_references::LostReferences;
 use super::sketch_profiles::{
     composable_sketch_profiles, parse_sketch_profile, separate_sketch_profiles,
 };
@@ -52,11 +53,13 @@ pub(crate) struct MemberRecords<'a> {
     pub(crate) curves: &'a [DesignProfileCurveSelection],
     pub(crate) entities: &'a [DesignEntitySelectionOperand],
     pub(crate) placements: &'a [DesignSketchPlacement],
+    pub(crate) lost: &'a LostReferences,
 }
 
 #[derive(Debug, Default, PartialEq)]
 struct Members {
     faces: Vec<u32>,
+    cached: Vec<u32>,
     absent: Vec<u32>,
     open: Vec<u32>,
     curves: Vec<u32>,
@@ -96,7 +99,7 @@ pub(crate) fn charge_native_profiles<'e>(
                 stated = true;
             } else if groups.iter().any(|group| loss.is_about(&group.id)) {
                 loss.message = format!("{owner}: {}", loss.message);
-                loss.add_subject(&extrusion.feature);
+                loss.entity = Some(extrusion.feature.as_str().to_owned());
                 stated = true;
             }
         }
@@ -140,7 +143,7 @@ pub(crate) fn charge_native_profiles<'e>(
                 .note(format!(
                     "{owner} keeps its profile as a native pick: {reason}."
                 ))
-                .about(&extrusion.feature),
+                .with_entity(extrusion.feature.as_str()),
         );
     }
     losses.extend(unstated);
@@ -201,7 +204,7 @@ pub(crate) fn unstated_sweep_profile_losses(
                     .note(format!(
                         "Feature {feature} keeps its profile as a native pick: {reason}."
                     ))
-                    .about(&feature),
+                    .with_entity(feature.as_str()),
             );
         }
     }
@@ -295,7 +298,7 @@ pub(crate) fn charge_unheld_profiles(features: &[Feature], losses: &mut Vec<Loss
         unheld.push(F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
             "Feature {} keeps its profile as a native pick: the stored states before the feature do not hold one entity for each face that {members} select.",
             feature.id
-        )).about(&feature.id));
+        )).with_entity(feature.id.as_str()));
     }
     losses.extend(unheld);
 }
@@ -403,6 +406,7 @@ fn members(
             {
                 &mut members.faces
             }
+            Some(_) if records.lost.uses_cache(stream, record) => &mut members.cached,
             Some(face) if names_a_face(face) => &mut members.open,
             Some(_) => &mut members.absent,
             None if curve() => &mut members.curves,
@@ -448,6 +452,11 @@ impl Members {
                 &self.curves,
                 "its members",
                 " select Sketch curves that form no one selection",
+            ),
+            (
+                &self.cached,
+                "the design uses the geometry that it cached for its members",
+                "",
             ),
             (
                 &self.absent,

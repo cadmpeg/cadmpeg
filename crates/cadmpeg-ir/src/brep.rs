@@ -381,10 +381,16 @@ macro_rules! declare_topology {
 
         impl crate::schema::rewrite::typed::RewriteIdentities for Topology {
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
+                self.visit_typed_references(ctx, &mut |id, _| visitor(id))
+            }
+            fn visit_typed_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str, crate::schema::rewrite::typed::ReferenceKind) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
                 let _depth = ctx.enter_nested("nested topology references")?;
                 let mut local = std::collections::HashSet::new();
-                $(for entity in &self.$field {local.insert(entity.id.as_str());})*
-                $(self.$field.visit_identity_references(ctx, &mut |id| if local.contains(id) {Ok(())} else {visitor(id)})?;)*
+                $(for entity in &self.$field {local.insert((entity.id.as_str(), <$ty as crate::schema::EntitySchema>::KIND));})*
+                $(self.$field.visit_typed_references(ctx, &mut |id, kind| match kind {
+                    crate::schema::rewrite::typed::ReferenceKind::Arena(arena) if local.contains(&(id, arena)) => Ok(()),
+                    _ => visitor(id, kind),
+                })?;)*
                 Ok(())
             }
             fn rewrite_identities(self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self,cadmpeg_core::CodecError> {
@@ -441,9 +447,12 @@ macro_rules! declare_topology {
             where
                 D: Deserializer<'de>,
             {
-                let wire = TopologyReadWire::deserialize(deserializer)?;
-                Self::from_read_wire(wire, &mut |_, _, error| Err(error))
-                    .map_err(serde::de::Error::custom)
+                cadmpeg_core::absent_key::deserialize_admitted(
+                    deserializer,
+                    |wire: TopologyReadWire| {
+                        Self::from_read_wire(wire, &mut |_, _, error| Err(error))
+                    },
+                )
             }
 
             pub(crate) const READ_FIELDS: &'static [&'static str] = &[$(stringify!($field)),*];
@@ -516,9 +525,7 @@ macro_rules! declare_topology {
             where
                 D: Deserializer<'de>,
             {
-                let wire = TopologyReadWire::deserialize(deserializer)?;
-                Topology::from_read_wire(wire, &mut |_, _, error| Err(error))
-                    .map_err(serde::de::Error::custom)
+                Topology::deserialize_direct(deserializer)
             }
         }
         /// Every topology arena borrowed in canonical identity order.
@@ -532,10 +539,11 @@ macro_rules! declare_topology {
                 SortedTopology { $($field: sorted_model_value!(self, $field),)* }
             }
 
-            pub(crate) fn identities(&self) -> Vec<&str> {
-                let mut ids = Vec::new();
-                $(ids.extend(self.$field.iter().map(crate::schema::ArenaRecord::record_identity));)*
-                ids
+            /// The identity of each record, arena by arena.
+            #[doc(hidden)]
+            pub fn identities(&self) -> impl Iterator<Item = &str> {
+                std::iter::empty()
+                    $(.chain(self.$field.iter().map(crate::schema::ArenaRecord::record_identity)))*
             }
 
             #[doc(hidden)]
@@ -586,36 +594,58 @@ impl ProceduralCarrierError {
     }
 }
 
-/// Procedural construction identities mapped to their unique owning carrier.
-pub struct ProceduralOwners<'a, Id> {
-    owners: HashMap<&'a str, Option<&'a Id>, FastBuildHasher>,
+/// Procedural construction identities mapped to their unique owner. An owner
+/// is what the caller holds of a carrier: its identity, its record, or its
+/// place in a table.
+pub struct ProceduralOwners<'a, Owner> {
+    owners: HashMap<&'a str, Option<Owner>, FastBuildHasher>,
 }
 
-impl<'a, Id> ProceduralOwners<'a, Id> {
-    fn collect(carriers: impl Iterator<Item = (&'a str, &'a Id)>) -> Self {
+impl<'a, Owner: Copy> ProceduralOwners<'a, Owner> {
+    /// Collects the claims of carriers on constructions. A construction that
+    /// two claims name has no owner.
+    #[must_use]
+    pub fn from_claims(claims: impl IntoIterator<Item = (&'a str, Owner)>) -> Self {
         let mut owners = HashMap::default();
-        extend_unique(&mut owners, carriers);
+        extend_unique(&mut owners, claims);
         Self { owners }
     }
 
-    /// Returns the unique carrier that owns `construction`, absent when more
-    /// than one carrier claims it.
+    /// Returns the unique owner of `construction`, absent when no claim or
+    /// more than one claim names it.
     #[must_use]
-    pub fn get(&self, construction: &str) -> Option<&'a Id> {
+    pub fn get(&self, construction: &str) -> Option<Owner> {
         self.owners.get(construction).copied().flatten()
     }
 }
 
-impl<'a, Id> ProceduralOwners<'a, Id> {
+impl<'a, Id> ProceduralOwners<'a, &'a Id> {
     /// Returns the unique owning carrier of every construction that `carriers`
     /// names.
     #[must_use]
     pub fn of<C: procedural::ProceduralCarrier<Id = Id>>(carriers: &'a [C]) -> Self {
-        Self::collect(carriers.iter().filter_map(|carrier| {
+        Self::from_claims(carriers.iter().filter_map(|carrier| {
             let construction = carrier.procedural_construction()?;
             Some((C::construction_id_str(construction), carrier.id()))
         }))
     }
+}
+
+/// Every carrier that states each procedural construction as its own, in the
+/// order of `carriers`. A sound model lists one carrier for each construction.
+pub fn procedural_carriers<C: procedural::ProceduralCarrier>(
+    carriers: &[C],
+) -> HashMap<&str, Vec<&C>, FastBuildHasher> {
+    let mut by_construction = HashMap::<&str, Vec<&C>, FastBuildHasher>::default();
+    for carrier in carriers {
+        if let Some(construction) = carrier.procedural_construction() {
+            by_construction
+                .entry(C::construction_id_str(construction))
+                .or_default()
+                .push(carrier);
+        }
+    }
+    by_construction
 }
 
 impl Topology {
@@ -682,7 +712,7 @@ impl Topology {
     ///
     /// Each lookup equals [`Model::procedural_surface_owner`].
     #[must_use]
-    pub fn procedural_surface_owners(&self) -> ProceduralOwners<'_, SurfaceId> {
+    pub fn procedural_surface_owners(&self) -> ProceduralOwners<'_, &SurfaceId> {
         ProceduralOwners::of(&self.surfaces)
     }
 
@@ -690,7 +720,7 @@ impl Topology {
     ///
     /// Each lookup equals [`Model::procedural_curve_owner`].
     #[must_use]
-    pub fn procedural_curve_owners(&self) -> ProceduralOwners<'_, CurveId> {
+    pub fn procedural_curve_owners(&self) -> ProceduralOwners<'_, &CurveId> {
         ProceduralOwners::of(&self.curves)
     }
 
@@ -795,26 +825,6 @@ impl Topology {
         self.regions
             .iter()
             .filter(move |region| &region.body == body)
-    }
-
-    /// Total number of records across all 15 topology and carrier arenas.
-    #[must_use]
-    pub fn record_count(&self) -> usize {
-        self.bodies.len()
-            + self.regions.len()
-            + self.shells.len()
-            + self.faces.len()
-            + self.loops.len()
-            + self.coedges.len()
-            + self.edges.len()
-            + self.vertices.len()
-            + self.points.len()
-            + self.surfaces.len()
-            + self.curves.len()
-            + self.subds.len()
-            + self.pcurves.len()
-            + self.procedural_surfaces.len()
-            + self.procedural_curves.len()
     }
 
     /// Every shell's faces and every body's regions, derived from the parent

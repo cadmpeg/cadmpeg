@@ -107,26 +107,30 @@ impl Solid {
                 }
             }
         }
-        let sketch = read.sketches[0].id.clone();
-        let corners = [(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (2.0, 8.0)];
-        let ends = corners.iter().zip(corners.iter().cycle().skip(1));
-        read.sketch_constraints.clear();
-        read.sketch_entities = ends
-            .enumerate()
-            .map(|(index, (start, end))| {
-                SketchEntity::new(
-                    SketchEntityId::mint(format!("sldprt:model:sketch-entity#test:side{index}"))
-                        .unwrap(),
-                    sketch.clone(),
-                    SketchGeometry::try_from(Geometry::Line {
-                        start: Point2::new(start.0, start.1),
-                        end: Point2::new(end.0, end.1),
-                    })
-                    .unwrap(),
-                )
-            })
-            .collect();
+        square(read);
     }
+}
+
+fn square(read: &mut DesignRead) {
+    let sketch = read.sketches[0].id.clone();
+    let corners = [(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (2.0, 8.0)];
+    let ends = corners.iter().zip(corners.iter().cycle().skip(1));
+    read.sketch_constraints.clear();
+    read.sketch_entities = ends
+        .enumerate()
+        .map(|(index, (start, end))| {
+            SketchEntity::new(
+                SketchEntityId::mint(format!("sldprt:model:sketch-entity#test:side{index}"))
+                    .unwrap(),
+                sketch.clone(),
+                SketchGeometry::try_from(Geometry::Line {
+                    start: Point2::new(start.0, start.1),
+                    end: Point2::new(end.0, end.1),
+                })
+                .unwrap(),
+            )
+        })
+        .collect();
 }
 
 fn fixture_of(class: &str, keywords: &[u8]) -> (CadIr, crate::native::SldprtNative, DesignRead) {
@@ -194,7 +198,18 @@ fn boss_of(
     change: impl FnOnce(&mut Objects<'_>, &str, &mut DesignRead),
     name: impl FnOnce(&mut Topology) -> Vec<NativeIdentity<cadmpeg_ir::ids::FaceId>>,
 ) -> Boss {
-    let (mut ir, native, mut stated) = fixture_of(class, boss_keywords(dimensions).as_bytes());
+    let fixture = fixture_of(class, boss_keywords(dimensions).as_bytes());
+    boss_in(fixture, dimensions, solid, change, name)
+}
+
+fn boss_in(
+    fixture: (CadIr, crate::native::SldprtNative, DesignRead),
+    dimensions: &[(&'static str, &str)],
+    solid: Option<Solid>,
+    change: impl FnOnce(&mut Objects<'_>, &str, &mut DesignRead),
+    name: impl FnOnce(&mut Topology) -> Vec<NativeIdentity<cadmpeg_ir::ids::FaceId>>,
+) -> Boss {
+    let (mut ir, native, mut stated) = fixture;
     let record = native
         .feature_histories
         .iter()
@@ -600,7 +615,9 @@ fn an_extrude_to_a_face_that_no_vector_names_keeps_the_reference_of_its_lane() {
 #[test]
 fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly() {
     use crate::carchive::reader::{ComponentPath, ForeignEntity};
-    use cadmpeg_ir::design::selection::{PickContext, StepRef};
+    use cadmpeg_ir::design::selection::{PickContext, StepRef, Witness};
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::InlineSurface;
 
     let place = |instance: &str| {
         Some(std::sync::Arc::new(ComponentPath {
@@ -609,7 +626,7 @@ fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly(
             configuration: Some("Default".into()),
         }))
     };
-    let to_face = |target| {
+    let to_face = |target, plane: Option<PlaneSurface>| {
         ended(
             &[],
             Some(Termination::Face {
@@ -622,12 +639,19 @@ fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly(
                         target,
                         own: place("Belt-1"),
                     }),
+                    plane: plane.map(Box::new),
                 }),
                 identity: "face".into(),
             }),
         )
     };
-    let boss = to_face(place("Plate-2"));
+    let plane = PlaneSurface::try_new(
+        Point3::new(4.0, 5.0, 6.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let boss = to_face(place("Plate-2"), Some(plane));
     let Limit::ToGeometry { target, .. } = ends(&boss).1 else {
         panic!("a face limit: {:?}", boss.extrude.span);
     };
@@ -638,6 +662,13 @@ fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly(
         panic!("one face")
     };
     assert!(matches!(pick.target, PickTarget::Native { within: None }));
+    // The stored plane is a witness beside the native name.
+    assert!(pick.native.is_some());
+    let witness = Witness {
+        surface: Some(InlineSurface::Plane(plane)),
+        ..Witness::default()
+    };
+    assert_eq!(pick.witness, Some(witness));
     let Some(PickContext::InContext {
         assembly,
         own: Some(own),
@@ -666,7 +697,16 @@ fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly(
     assert!(boss.noted(SldprtLossCode::DesignInContextConfigurationAssumed));
     assert!(!boss.noted(SldprtLossCode::DesignOperandNative));
 
-    let boss = to_face(None);
+    let boss = to_face(place("Plate-2"), None);
+    let Limit::ToGeometry { target, .. } = ends(&boss).1 else {
+        panic!("a face limit: {:?}", boss.extrude.span);
+    };
+    let Picks::Named(picks) = &target.picks else {
+        panic!("a named face")
+    };
+    assert_eq!(picks.as_slice()[0].witness, None);
+
+    let boss = to_face(None, Some(plane));
     assert!(boss.unread("the face an extrude ends at"));
 }
 
@@ -1462,12 +1502,72 @@ fn an_extrude_up_to_the_point_of_the_origin_feature_ends_at_the_origin() {
     assert!(matches!(ends_at(&after, 106), PickTarget::Datum { .. }));
 }
 
+/// What an extrude up to the vertex `entity` picks.
+fn up_to(entity: crate::carchive::reader::WalkedEntity) -> PickTarget {
+    use cadmpeg_ir::design::construction::InputReference;
+    let boss = boss(&[("D1", "10")], None, |objects, record| {
+        let termination = Termination::ToVertex {
+            reference: "vertex".to_owned(),
+            point: None,
+            entity: Some(entity),
+            foreign: None,
+        };
+        let spec = end_spec(Some(termination), Some(false), None);
+        objects.end_specs.insert(record.to_owned(), spec);
+    });
+    let Some(Span::Between { end, .. }) = &boss.extrude.span else {
+        panic!("expected one side")
+    };
+    let Limit::ToPoint(point) = end.as_ref() else {
+        panic!("expected a point")
+    };
+    let Some(InputReference::Picks(selection)) = &point.inputs[0].reference else {
+        panic!("expected picks")
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("expected a named vertex")
+    };
+    picks.as_slice()[0].target.clone()
+}
+
+/// A silhouette is made by the feature of its face. Its role is the class of its component.
+#[test]
+fn a_silhouette_names_its_class_and_its_face() {
+    use crate::carchive::reader::WalkedEntity;
+    use cadmpeg_ir::design::names::{CodecName, GenerationRole, Generator, NameKind, TopoName};
+    for (class, expected) in [
+        ("moCompSilhEdge_c", NameKind::Curve),
+        ("moCompSilhVertex_c", NameKind::Vertex),
+    ] {
+        let silhouette = |source| WalkedEntity::Silhouette {
+            class: class.to_owned(),
+            face: Box::new(WalkedEntity::Face(vec![74, source, 7, 0, 3])),
+        };
+        let PickTarget::Entity(TopoName::Generated {
+            kind,
+            role: Some(GenerationRole::Other(role)),
+            generator: Some(Generator::Entity(face)),
+            ..
+        }) = up_to(silhouette(8))
+        else {
+            panic!("a silhouette of a face")
+        };
+        assert_eq!(kind, expected);
+        let class = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), class);
+        assert_eq!(Some(role), class);
+        assert_eq!(face.kind(), Some(NameKind::Face));
+        // No feature of the part has the number 999.
+        let PickTarget::Native { .. } = up_to(silhouette(999)) else {
+            panic!("no name")
+        };
+    }
+}
+
 /// A vertex by the identities of the edges that meet there, or as an end of an
 /// edge, is a vertex that the feature of the edge makes.
 #[test]
 fn an_extrude_up_to_a_vertex_of_an_edge_names_the_edge() {
     use crate::carchive::reader::{WalkedEntity, WalkedFaceHop};
-    use cadmpeg_ir::design::construction::InputReference;
     use cadmpeg_ir::design::names::{Generator, NameKind, TopoName};
 
     let hop = |class: &str, fid| WalkedFaceHop {
@@ -1481,35 +1581,13 @@ fn an_extrude_up_to_a_vertex_of_an_edge_names_the_edge() {
     let corner = |fid| WalkedEntity::Corner(vec![hop("moFromSktEntSurfIdRep_c", 8), edge(fid)]);
     let end = WalkedEntity::End(Box::new(WalkedEntity::Identity(Box::new(edge(8)))));
     for (entity, named) in [(corner(8), true), (end, true), (corner(999), false)] {
-        let boss = boss(&[("D1", "10")], None, |objects, record| {
-            let termination = Termination::ToVertex {
-                reference: "vertex".to_owned(),
-                point: None,
-                entity: Some(entity),
-                foreign: None,
-            };
-            let spec = end_spec(Some(termination), Some(false), None);
-            objects.end_specs.insert(record.to_owned(), spec);
-        });
-        let Some(Span::Between { end, .. }) = &boss.extrude.span else {
-            panic!("expected one side")
-        };
-        let Limit::ToPoint(point) = end.as_ref() else {
-            panic!("expected a point")
-        };
-        let Some(InputReference::Picks(selection)) = &point.inputs[0].reference else {
-            panic!("expected picks")
-        };
-        let Picks::Named(picks) = &selection.picks else {
-            panic!("expected a named vertex")
-        };
+        let target = up_to(entity);
         let of_edge = |name: &TopoName| {
             matches!(name, TopoName::Generated { kind: NameKind::Vertex, generator: Some(Generator::Entity(edge)), .. }
                 if edge.kind() == Some(NameKind::Edge))
         };
-        let target = &picks.as_slice()[0].target;
         assert_eq!(
-            matches!(target, PickTarget::Entity(name) if of_edge(name)),
+            matches!(&target, PickTarget::Entity(name) if of_edge(name)),
             named
         );
     }
@@ -1571,4 +1649,102 @@ fn an_extrude_picks_the_contour_that_its_profile_names() {
     assert_eq!(taken(1.0, Vec::new()), (vec![None], true));
     // A chain alone that names no curve of the sketch selects nothing.
     assert_eq!(taken(0.0, vec![vec![9999]]), (vec![None], true));
+}
+
+/// A boss with a draft `D3` whose dimension stores the point `foot` of the profile, in metres, and
+/// a wall that leans along +X there. The profile is the first `sides` lines of the square from
+/// (2, 2) to (8, 8), which run from its corner (2, 2) through (8, 2).
+fn drafted_at(foot: [f64; 3], sides: usize) -> Boss {
+    use crate::records::{FeatureInputName, FeatureInputScalar, FeatureInputScalarRole};
+    use crate::resolved_features::profiles::ExactProfiles;
+    use crate::resolved_features::setbacks::DraftPoints;
+
+    let dimensions = [("Depth", "10mm"), ("D3", "0.1rad")];
+    let (ir, mut native, mut read) = fixture(boss_keywords(&dimensions).as_bytes());
+    let boss = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .find(|record| record.name == "Boss")
+        .unwrap()
+        .id
+        .clone();
+    let lane = &mut native.feature_input_lanes[0];
+    lane.names.push(FeatureInputName {
+        id: "draft-name".into(),
+        parent: lane.id.clone(),
+        ordinal: 900,
+        offset: 0,
+        object_id: None,
+        value: "D3".into(),
+    });
+    lane.scalars.push(FeatureInputScalar {
+        id: "draft-scalar".into(),
+        parent: lane.id.clone(),
+        feature_ref: Some(boss),
+        ordinal: 900,
+        offset: 0,
+        object_id: Some(1783),
+        name: "draft-name".into(),
+        value: None,
+        role: FeatureInputScalarRole::Native,
+        operands: Vec::new(),
+        archive_class: None,
+        archive_object_id: None,
+    });
+    let mut exact = ExactProfiles::default();
+    let [x, y, z] = foot;
+    let points = DraftPoints {
+        name: "D3".into(),
+        object: 1783,
+        travel: [x, y, z + 0.001],
+        wall: [x + 0.001 * 0.1_f64.sin(), y, z + 0.001 * 0.1_f64.cos()],
+        profile: foot,
+    };
+    exact.draft_points.insert(lane.id.clone(), vec![points]);
+    let exact: &'static ExactProfiles = Box::leak(Box::new(exact));
+    square(&mut read);
+    read.sketch_entities.truncate(sides);
+    let boss = |objects: &mut Objects<'_>, record: &str, read: &mut DesignRead| {
+        objects.witnessed.exact_profiles = exact;
+        read.sketches[0].placement = SketchPlacement::try_resolved(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let blind = Some(Termination::Blind { depth_m: None });
+        let spec = end_spec(blind, Some(false), None);
+        objects.end_specs.insert(record.to_owned(), spec);
+    };
+    boss_in((ir, native, read), &dimensions, None, boss, |_| Vec::new())
+}
+
+#[test]
+fn the_points_of_a_draft_dimension_give_its_sense() {
+    let narrows = drafted_at([0.002, 0.005, 0.0], 4);
+    let draft = narrows.extrude.draft.as_ref().expect("a draft");
+    let angle = Dimension::Parameter(narrows.dimensions["D3"].clone());
+    assert_eq!(draft.end, Some(angle));
+    assert!(!narrows.noted(SldprtLossCode::DesignExtrudeDraftSenseUnread));
+
+    let widens = drafted_at([0.008, 0.005, 0.0], 4);
+    let draft = widens.extrude.draft.as_ref().expect("a draft");
+    let angle = Dimension::Negated(widens.dimensions["D3"].clone());
+    assert_eq!(draft.end, Some(angle));
+
+    for off in [[0.005, 0.002, 0.0], [0.0; 3]] {
+        let unread = drafted_at(off, 4);
+        assert_eq!(unread.extrude.draft, None);
+        assert!(unread.noted(SldprtLossCode::DesignExtrudeDraftSenseUnread));
+    }
+}
+
+/// `docs/cadir-v11.md` §6.3 states the sign of a draft by the outer loop of the profile, which an
+/// open profile does not have.
+#[test]
+fn the_points_of_a_draft_dimension_on_an_open_profile_give_no_sense() {
+    let open = drafted_at([0.008, 0.005, 0.0], 3);
+    assert_eq!(open.extrude.draft, None);
+    assert!(open.noted(SldprtLossCode::DesignExtrudeDraftSenseUnread));
 }

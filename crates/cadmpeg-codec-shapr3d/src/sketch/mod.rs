@@ -5,6 +5,7 @@
 mod constraints;
 mod curves;
 mod ids;
+pub(crate) use ids::json_id_key;
 mod legacy;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -593,8 +594,8 @@ fn read_construction_row(
     if let Some(elements) = value.get("elements").and_then(Value::as_array) {
         for element in elements {
             let id = element
-                .get("id")
-                .and_then(ids::json_id_key)
+                .as_object()
+                .and_then(|object| ids::field_id_key(object, "id"))
                 .or_else(|| ids::json_id_key(element));
             if let Some(id) = id {
                 acc.construction_ids.insert(id);
@@ -1374,9 +1375,15 @@ fn read_constraint_row(
         return Ok(());
     };
     let broken = row.get_bool("IsBroken").unwrap_or(false);
+    let mut notes = Vec::new();
     let result = acc.with_refs(ir, |refs| {
-        constraints::decode_constraint_row(refs, &raw_id, &value, broken)
+        constraints::decode_constraint_row(refs, &raw_id, &value, broken, &mut notes)
     });
+    losses.extend(
+        notes
+            .into_iter()
+            .map(|note| Shapr3dLossCode::SketchRowUnreadable.note(format!("{subject}: {note}"))),
+    );
     emit_constraint(&subject, result, ir, losses);
     Ok(())
 }

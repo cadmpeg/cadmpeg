@@ -19,6 +19,7 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{ConfigurationRef, Member, Position};
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
+use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, IdentityNamespace, OccurrenceId, ProductDefinitionId};
@@ -112,7 +113,10 @@ pub(super) fn project(
                         "The external cylinder and plane are assumed to be the threaded face and start plane",
                     _ => "Class-only feature operands remain unread",
                 };
-                losses.push(code.note(format!("{detail}: {}", record.id)));
+                losses.push(
+                    code.note(format!("{detail}: {}", record.id))
+                        .with_entity(record.id.as_str()),
+                );
             }
         }
     }
@@ -128,7 +132,7 @@ pub(super) fn project(
         })
         .collect::<Vec<_>>();
     losses.extend(
-        crate::loss::CreoLossCode::ExtrudeDirectionUnresolved.notes_naming(
+        crate::loss::CreoLossCode::ExtrudeDirectionUnresolved.notes_about(
             "Extrusion travel directions are unread; source feature records remain native",
             &unread_directions,
         ),
@@ -145,7 +149,7 @@ pub(super) fn project(
         })
         .collect::<Vec<_>>();
     losses.extend(
-        crate::loss::CreoLossCode::ExtrudeStartUnresolved.notes_naming(
+        crate::loss::CreoLossCode::ExtrudeStartUnresolved.notes_about(
             "Extrusion start relative to the profile is unread; source feature records remain native",
             &unread_starts,
         ),
@@ -162,11 +166,38 @@ pub(super) fn project(
         })
         .collect::<Vec<_>>();
     losses.extend(
-        crate::loss::CreoLossCode::ExtrudeExtentUnresolved.notes_naming(
+        crate::loss::CreoLossCode::ExtrudeExtentUnresolved.notes_about(
             "Extrusion termination is unread; source choices and dimensions remain native",
             &unread_extents,
         ),
     );
+    for feature in &ir.design.features {
+        let FeatureOperation::Sweep(sweep) = &feature.definition.operation else {
+            continue;
+        };
+        let (code, text) = match &sweep.path.picks {
+            Picks::Named(picks)
+                if picks
+                    .as_slice()
+                    .iter()
+                    .any(|pick| matches!(pick.target, PickTarget::Sketch(_))) =>
+            {
+                (
+                    crate::loss::CreoLossCode::FeatureSweepPathInferred,
+                    "The path of the sweep is assumed to be the sketch whose curves its reference list names, because the order of the curves is unread",
+                )
+            }
+            Picks::Named(_) => (
+                crate::loss::CreoLossCode::FeatureSweepPathInferred,
+                "The path of the sweep is assumed to be the sketch curves that its reference list names",
+            ),
+            Picks::Unread | Picks::Rule { .. } => (
+                crate::loss::CreoLossCode::FeatureSweepPathUnresolved,
+                "The path of the sweep is unread; its reference list names no one path of sketch curves",
+            ),
+        };
+        losses.extend(code.notes_about(text, &[feature.id.to_string()]));
+    }
     for record in &timeline {
         if let Operation::Hole(hole) = &record.operation {
             if matches!(
@@ -178,7 +209,7 @@ pub(super) fn project(
                 crate::decode::operation::HoleForm::Counterbore { .. }
             ) && hole.diameter.is_none())
             {
-                losses.push(crate::loss::CreoLossCode::FeatureHoleSectionUnresolved.note(format!("No single section states all sizes of this counterbore; the missing sizes stay unread: {}", record.id)));
+                losses.push(crate::loss::CreoLossCode::FeatureHoleSectionUnresolved.note(format!("No single section states all sizes of this counterbore; the missing sizes stay unread: {}", record.id)).with_entity(record.id.as_str()));
             }
             if let Some(code) = hole.depth_loss() {
                 let source = if code == crate::loss::CreoLossCode::FeatureHoleLengthInferred {
@@ -186,7 +217,10 @@ pub(super) fn project(
                 } else {
                     "The hole depth is measured on its generated surfaces; no stored depth is read"
                 };
-                losses.push(code.note(format!("{source}: {}", record.id)));
+                losses.push(
+                    code.note(format!("{source}: {}", record.id))
+                        .with_entity(record.id.as_str()),
+                );
             }
         }
     }
@@ -197,7 +231,7 @@ pub(super) fn project(
                 .filter(|record| holds(&record.operation))
                 .map(|record| record.id.to_string())
                 .collect::<Vec<_>>();
-            losses.extend(code.notes_naming(text, &named));
+            losses.extend(code.notes_about(text, &named));
         };
     name_records(
         crate::loss::CreoLossCode::FeatureFlangeOperandsUnresolved,
@@ -213,6 +247,21 @@ pub(super) fn project(
         crate::loss::CreoLossCode::FeatureWallOperandsUnresolved,
         "The material side, and each unresolved profile and thickness operand, of flat walls is unread",
         |operation| matches!(operation, Operation::Wall { .. }),
+    );
+    name_records(
+        crate::loss::CreoLossCode::FeatureSweepSectionConstantAssumed,
+        "The section of the sweep is assumed to stay constant along its path",
+        |operation| matches!(operation, Operation::Sweep(_)),
+    );
+    name_records(
+        crate::loss::CreoLossCode::FeatureSweepFormAssumed,
+        "Only the feature form states the sweep along a path; no name record states its recipe",
+        |operation| matches!(operation, Operation::Sweep(sweep) if sweep.form_only),
+    );
+    name_records(
+        crate::loss::CreoLossCode::FeatureSweepSolidInferred,
+        "The sweep is assumed to make a solid because it has a cap face at both ends",
+        |operation| matches!(operation, Operation::Sweep(sweep) if sweep.solid.is_some()),
     );
     name_records(
         crate::loss::CreoLossCode::FeatureHoleDirectionAssumed,
@@ -267,6 +316,7 @@ pub(super) fn mark_inferred(
         .filter(|record| match &record.operation {
             Operation::Extrude(extrude) => extrude.effect.is_inferred(),
             Operation::Revolve(revolve) => revolve.effect.is_inferred(),
+            Operation::Sweep(sweep) => sweep.effect.is_inferred(),
             _ => false,
         })
         .map(|record| &record.id)

@@ -677,14 +677,8 @@ fn pcurve_plane_carrier_status(
         ));
     };
     if dot(
-        <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(face_plane.normal)
-                .cross(cadmpeg_ir::math::Vector3::from(other_plane.normal)),
-        ),
-        <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(face_plane.normal)
-                .cross(cadmpeg_ir::math::Vector3::from(other_plane.normal)),
-        ),
+        crate::vecmath::cross(face_plane.normal, other_plane.normal),
+        crate::vecmath::cross(face_plane.normal, other_plane.normal),
     ) <= PCURVE_CARRIER_PARALLEL_EPS_SQUARED
     {
         return Ok(PcurveCarrierStatus::Unknown(
@@ -2048,11 +2042,13 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
         )?;
         if transferred.contains(&id) {
             losses.push(
-                crate::loss::CreoLossCode::CountFramedCurveCarrierUnverified.note(format!(
+                crate::loss::CreoLossCode::CountFramedCurveCarrierUnverified
+                    .note(format!(
                     "Curve {} at byte {} has a row that only a sample count frames; its carrier \
                      takes its placement from its incident surface charts alone",
                     record.curve_id, record.offset
-                )),
+                ))
+                    .with_entity(id.as_str()),
             );
         }
     }

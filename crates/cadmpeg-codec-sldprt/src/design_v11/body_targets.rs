@@ -65,12 +65,16 @@ pub(super) fn project(
             _ => continue,
         };
         if targets.is_some_and(resolve) {
-            notes.push(SldprtLossCode::DesignBodyTargetAssumed.note(format!(
+            notes.push(
+                SldprtLossCode::DesignBodyTargetAssumed
+                    .note(format!(
                 "{}: the target of the feature is not read. Assumed: the feature targets the one \
                  solid that the effects of the built steps and the number of solids in the file \
                  leave before it",
                 feature.id
-            )));
+            ))
+                    .with_entity(feature.id.as_str()),
+            );
             inferred.push((feature.id.clone(), field));
         }
     }

@@ -32,6 +32,7 @@ use super::{
     SYNCH_EDGE_REACH, SYNCH_EDGE_VALUES, SYNCH_EDGE_VALUES_AT, SYNCH_GROUP_HANDLE,
     SYNCH_GROUP_REACH, SYNCH_GROUP_VALUES, SYNCH_GROUP_VALUES_AT, V,
 };
+use crate::carchive::start_blocks::BLOCK_ANCHOR;
 
 pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     let me = reader
@@ -110,20 +111,23 @@ fn sketchextref_in_context(
     {
         // The in-context form of a cylinder: u16 `0`, u16 `1`, a context component, twelve zero
         // bytes, i32 `-1`, the box and the cylinder (eleven f64), seven zero bytes and u16 `3`.
-        let snapshot = reader.snapshot();
-        reader.skip(4);
-        let context = reader.ptr(None)?;
-        if let Some((values_at, end)) = in_context_cylinder_at(reader, reader.p) {
-            reader.p = values_at;
-            let values = f64s(reader, IN_CONTEXT_CYLINDER_VALUES)?;
-            reader.p = end;
-            return Ok(Some(V::map([
-                ("entry", V::from(entry.clone())),
-                ("context", V::from(context)),
-                ("values", values),
-            ])));
+        if let Some(found) = reader.form(|reader| {
+            reader.skip(4);
+            let context = reader.ptr(None)?;
+            if let Some((values_at, end)) = in_context_cylinder_at(reader, reader.p) {
+                reader.p = values_at;
+                let values = f64s(reader, IN_CONTEXT_CYLINDER_VALUES)?;
+                reader.p = end;
+                return Ok(Some(V::map([
+                    ("entry", V::from(entry.clone())),
+                    ("context", V::from(context)),
+                    ("values", values),
+                ])));
+            }
+            Ok(None)
+        })? {
+            return Ok(Some(found));
         }
-        reader.restore(snapshot);
     }
     if !reader.st.mate
         && me == "moSingleFaceRef_w"
@@ -132,95 +136,98 @@ fn sketchextref_in_context(
     {
         // The in-context form: u16 `0`, u16 `1` and a context component (with the component
         // transforms and the face's handle block).
-        let snapshot = reader.snapshot();
-        reader.skip(4);
-        let context = reader.ptr(None)?;
-        let box_at = if reader.zeros(reader.p, 12)
-            && off(reader.p, 12).is_some_and(|p| in_context_face_body_at(reader, p, 1))
-        {
-            reader.p.checked_add(12)
-        } else {
-            // Values and a version block between the context component and the box.
-            reader
-                .p
-                .checked_add(IN_CONTEXT_FACE_VALUES_REACH)
-                .and_then(|reach| {
-                    (reader.p..reach).find(|&q| {
-                        sub(q, 4).is_some_and(|p| reader.ffs(p, 4))
-                            && in_context_face_body_at(reader, q, 4)
-                    })
-                })
-        };
-        if let Some(box_at) = box_at {
-            // Twelve zero bytes (or values up to i32 `-1`) and the face's box, then u32 `1`, a
-            // compressed body of the face's feature and u16 `0`, two u32 and an optional solid
-            // body after u16 `0`.
-            let lead_len = sub_at(box_at, reader.p, "in-context face lead len")?;
-            let lead = V::Bytes(reader.slice(reader.p, lead_len).to_vec());
-            reader.p = box_at;
-            let frame = f64s(reader, 4)?;
+        if let Some(found) = reader.form(|reader| {
             reader.skip(4);
-            let body = blob(reader)?;
-            reader.expect_zeros(2, "in-context face u16 0 after the body")?;
-            let words = V::List(vec![V::from(reader.u32()?), V::from(reader.u32()?)]);
-            let solid = if reader.zeros(reader.p, 2)
-                && off(reader.p, 2)
-                    .is_some_and(|p| isclass(reader, p, &["moSolidRef_w"]).unwrap_or(false))
+            let context = reader.ptr(None)?;
+            let box_at = if reader.zeros(reader.p, 12)
+                && off(reader.p, 12).is_some_and(|p| in_context_face_body_at(reader, p, 1))
             {
-                // u16 `0`, then the solid body with its body selector and handle block.
-                reader.skip(2);
-                let solid = reader.ptr(None)?;
-                super::super::feature::body_selector(reader)?;
-                super::super::endspec::up_to_body_handle(reader)?;
-                let context_lead = if context_component_at(reader, reader.p, false) {
-                    Some(4)
-                } else {
-                    // The handle block can end with the form's u16 `0`.
-                    (sub(reader.p, 2).is_some_and(|p| context_component_at(reader, p, false)))
-                        .then_some(2)
-                };
-                if let Some(lead) = context_lead {
-                    // The body's own in-context form: its context component, zero bytes, u32 `1`
-                    // and a compressed body, then words up to the next object.
-                    reader.skip(lead);
-                    reader.ptr(None)?;
-                    if let Some(z) = (0..=IN_CONTEXT_BODY_LEAD).find(|&z| {
-                        (reader.zeros(reader.p, z) || in_context_body_ffs_lead(reader, z))
-                            && off(reader.p, z).is_some_and(|p| reader.eq(p, &[1, 0, 0, 0]))
-                            && reader
-                                .p
-                                .checked_add(z)
-                                .and_then(|p| p.checked_add(4))
-                                .is_some_and(|p| {
-                                    super::super::feature::isblob(reader, p).unwrap_or(false)
-                                })
-                    }) {
-                        reader.skip(at_off(z, 4, "in-context body skip")?);
-                        blob(reader)?;
-                    }
-                    if let Some(next) = reader
-                        .p
-                        .checked_add(IN_CONTEXT_TAIL_REACH)
-                        .and_then(|reach| (reader.p..reach).find(|&q| objat(reader, q)))
-                    {
-                        reader.jump(next)?;
-                    }
-                }
-                solid
+                reader.p.checked_add(12)
             } else {
-                Ptr::Null
+                // Values and a version block between the context component and the box.
+                reader
+                    .p
+                    .checked_add(IN_CONTEXT_FACE_VALUES_REACH)
+                    .and_then(|reach| {
+                        (reader.p..reach).find(|&q| {
+                            sub(q, 4).is_some_and(|p| reader.ffs(p, 4))
+                                && in_context_face_body_at(reader, q, 4)
+                        })
+                    })
             };
-            return Ok(Some(V::map([
-                ("entry", V::from(entry.clone())),
-                ("context", V::from(context)),
-                ("lead", lead),
-                ("frame", frame),
-                ("body", body),
-                ("words", words),
-                ("solid", V::from(solid)),
-            ])));
+            if let Some(box_at) = box_at {
+                // Twelve zero bytes (or values up to i32 `-1`) and the face's box, then u32 `1`, a
+                // compressed body of the face's feature and u16 `0`, two u32 and an optional solid
+                // body after u16 `0`.
+                let lead_len = sub_at(box_at, reader.p, "in-context face lead len")?;
+                let lead = V::Bytes(reader.slice(reader.p, lead_len).to_vec());
+                reader.p = box_at;
+                let frame = f64s(reader, 4)?;
+                reader.skip(4);
+                let body = blob(reader)?;
+                reader.expect_zeros(2, "in-context face u16 0 after the body")?;
+                let words = V::List(vec![V::from(reader.u32()?), V::from(reader.u32()?)]);
+                let solid = if reader.zeros(reader.p, 2)
+                    && off(reader.p, 2)
+                        .is_some_and(|p| isclass(reader, p, &["moSolidRef_w"]).unwrap_or(false))
+                {
+                    // u16 `0`, then the solid body with its body selector and handle block.
+                    reader.skip(2);
+                    let solid = reader.ptr(None)?;
+                    super::super::feature::body_selector(reader)?;
+                    super::super::endspec::up_to_body_handle(reader)?;
+                    let context_lead = if context_component_at(reader, reader.p, false) {
+                        Some(4)
+                    } else {
+                        // The handle block can end with the form's u16 `0`.
+                        (sub(reader.p, 2).is_some_and(|p| context_component_at(reader, p, false)))
+                            .then_some(2)
+                    };
+                    if let Some(lead) = context_lead {
+                        // The body's own in-context form: its context component, zero bytes, u32 `1`
+                        // and a compressed body, then words up to the next object.
+                        reader.skip(lead);
+                        reader.ptr(None)?;
+                        if let Some(z) = (0..=IN_CONTEXT_BODY_LEAD).find(|&z| {
+                            (reader.zeros(reader.p, z) || in_context_body_ffs_lead(reader, z))
+                                && off(reader.p, z).is_some_and(|p| reader.eq(p, &[1, 0, 0, 0]))
+                                && reader
+                                    .p
+                                    .checked_add(z)
+                                    .and_then(|p| p.checked_add(4))
+                                    .is_some_and(|p| {
+                                        super::super::feature::isblob(reader, p).unwrap_or(false)
+                                    })
+                        }) {
+                            reader.skip(at_off(z, 4, "in-context body skip")?);
+                            blob(reader)?;
+                        }
+                        if let Some(next) = reader
+                            .p
+                            .checked_add(IN_CONTEXT_TAIL_REACH)
+                            .and_then(|reach| (reader.p..reach).find(|&q| objat(reader, q)))
+                        {
+                            reader.jump(next)?;
+                        }
+                    }
+                    solid
+                } else {
+                    Ptr::Null
+                };
+                return Ok(Some(V::map([
+                    ("entry", V::from(entry.clone())),
+                    ("context", V::from(context)),
+                    ("lead", lead),
+                    ("frame", frame),
+                    ("body", body),
+                    ("words", words),
+                    ("solid", V::from(solid)),
+                ])));
+            }
+            Ok(None)
+        })? {
+            return Ok(Some(found));
         }
-        reader.restore(snapshot);
     }
     Ok(None)
 }
@@ -437,47 +444,46 @@ fn sketchextref_synch_and_curve(
     {
         // Words and further component objects, then the group's handle block with its four
         // values, u32 `1` and an identifier.
-        let snapshot = reader.snapshot();
-        let mut members = Vec::new();
-        let mut q = at;
-        let mut found = None;
-        let reach = at_off(at, SYNCH_GROUP_REACH, "synch group reach")?;
-        while q < reach {
-            if me == "moLoftSynchRef_c" && synch_group_handle_at(reader, q) {
-                found = Some(q);
-                break;
-            }
-            if let Some(end) = synch_group_box_end(reader, q) {
-                // The handle block with the box form: its values end the reference; the owner's
-                // block reads the words after them.
-                let word_len = sub_at(q, at, "synch group words")?;
-                let words = reader.slice(at, word_len).to_vec();
-                reader.p = end;
-                return Ok(Some(V::map([
-                    ("entry", V::from(entry.clone())),
-                    ("members", V::List(members)),
-                    ("words", V::Bytes(words)),
-                ])));
-            }
-            if objat(reader, q)
-                && reader
-                    .tagged_class_at(q)
-                    .is_some_and(|c| c.starts_with("moComp"))
-            {
-                reader.p = q;
-                let Ok(member) = reader.attempt(|r| r.ptr(None))? else {
+        if let Some(found) = reader.form(|reader| {
+            let mut members = Vec::new();
+            let mut q = at;
+            let mut found = None;
+            let reach = at_off(at, SYNCH_GROUP_REACH, "synch group reach")?;
+            while q < reach {
+                if me == "moLoftSynchRef_c" && synch_group_handle_at(reader, q) {
+                    found = Some(q);
                     break;
-                };
-                members.push(V::from(member));
-                q = reader.p;
-            } else {
-                q = at_off(q, 1, "synch group step")?;
+                }
+                if let Some(end) = synch_group_box_end(reader, q) {
+                    // The handle block with the box form: its values end the reference; the owner's
+                    // block reads the words after them.
+                    let word_len = sub_at(q, at, "synch group words")?;
+                    let words = reader.slice(at, word_len).to_vec();
+                    reader.p = end;
+                    return Ok(Some(V::map([
+                        ("entry", V::from(entry.clone())),
+                        ("members", V::List(members)),
+                        ("words", V::Bytes(words)),
+                    ])));
+                }
+                if objat(reader, q)
+                    && reader
+                        .tagged_class_at(q)
+                        .is_some_and(|c| c.starts_with("moComp"))
+                {
+                    reader.p = q;
+                    let Ok(member) = reader.attempt(|r| r.ptr(None))? else {
+                        break;
+                    };
+                    members.push(V::from(member));
+                    q = reader.p;
+                } else {
+                    q = at_off(q, 1, "synch group step")?;
+                }
             }
-        }
-        if found.is_none() {
-            reader.restore(snapshot);
-        }
-        if let Some(run) = found {
+            let Some(run) = found else {
+                return Ok(None);
+            };
             let word_len = sub_at(run, at, "synch group words")?;
             let words = reader.slice(at, word_len).to_vec();
             reader.p = at_off(run, 16, "synch group version")?;
@@ -487,14 +493,16 @@ fn sketchextref_synch_and_curve(
             reader.skip(4);
             let id = reader.u32()?;
             reader.p = at_off(run, SYNCH_GROUP_HANDLE, "synch group handle")?;
-            return Ok(Some(V::map([
+            Ok(Some(V::map([
                 ("entry", V::from(entry.clone())),
                 ("members", V::List(members)),
                 ("words", V::Bytes(words)),
                 ("version", V::from(version)),
                 ("point", point),
                 ("id", V::from(id)),
-            ])));
+            ])))
+        })? {
+            return Ok(Some(found));
         }
     }
     if me == "moGeneralCurveRef_w" && eclass == Some("moCompEdge_c") {
@@ -664,6 +672,17 @@ fn sketchextref_circle_and_mate(
     Ok(None)
 }
 
+/// Where the name of a silhouette vertex stands when it follows the version at `version` and ten
+/// zero bytes.
+pub(super) fn silhouette_vertex_name(reader: &Reader<'_>, version: usize) -> Option<usize> {
+    let zeros = version.checked_add(4)?;
+    let name = zeros.checked_add(SILHOUETTE_NAME_ZEROS)?;
+    (isver(reader, version)
+        && reader.zeros(zeros, SILHOUETTE_NAME_ZEROS)
+        && reader.eq(name, &STRING_MARKER))
+    .then_some(name)
+}
+
 fn sketchextref_silhouette(
     reader: &mut Reader<'_>,
     entry: &Ptr,
@@ -674,6 +693,8 @@ fn sketchextref_silhouette(
         && (1..=16).contains(&reader.pu32(at)?)
         && (1..=8).contains(&reader.pu32(at_off(at, 20, "silh vertex")?)?)
     {
+        let end = reader.pu32(at_off(at, 20, "silh vertex")?)?;
+        reader.note_silhouette(at, Some(end));
         reader.skip(4);
         let first = vec![V::from(reader.f64()?), V::from(reader.f64()?)];
         reader.skip(4);
@@ -712,6 +733,17 @@ fn sketchextref_silhouette(
         {
             // Two i32 `-12345` in place of three.
             reader.skip(12);
+            if let Some(name) = silhouette_vertex_name(reader, reader.p) {
+                // The version, ten zero bytes and the name, with no backed-up point.
+                reader.p = name;
+                let nm = V::Str(reader.cstring()?);
+                return Ok(Some(V::List(vec![
+                    V::from(entry.clone()),
+                    V::List(first),
+                    V::None,
+                    nm,
+                ])));
+            }
             version_tail(reader)?;
         } else {
             handle_run(reader)?;
@@ -727,6 +759,7 @@ fn sketchextref_silhouette(
         ])));
     }
     if eclass == Some("moCompSilhEdge_c") && (1..=16).contains(&reader.pu32(at)?) {
+        reader.note_silhouette(at, None);
         reader.skip(4);
         let first = vec![V::from(reader.f64()?), V::from(reader.f64()?)];
         // The low bytes of the block's first field, and of the context component's tag, can be
@@ -835,6 +868,34 @@ fn sketchextref_silhouette(
     Ok(None)
 }
 
+/// The identifier and the point of the end point reference whose handle block with two i32
+/// `-12345` stands at `block`: u32 `1`, u32 `0`, the identifier, twelve zero bytes, the run,
+/// u32 `0`, the version, eight zero bytes, the point (three f64), the fraction along the edge
+/// (an f64) and u32 `0`. The last two bytes of that u32 open the extrusion's block.
+fn end_point_two_sentinels(reader: &Reader<'_>, block: usize) -> Option<(usize, usize)> {
+    const RUN: usize = 8;
+    const POINT: usize = 24;
+    let id_at = block.checked_add(8)?;
+    let run_at = block.checked_add(END_POINT_RUN_AT)?;
+    let zero_at = run_at.checked_add(RUN)?;
+    let version_at = zero_at.checked_add(4)?;
+    let point_at = version_at.checked_add(12)?;
+    let fraction_at = point_at.checked_add(POINT)?;
+    let end = fraction_at.checked_add(12)?;
+    (reader.eq(block, &[1, 0, 0, 0, 0, 0, 0, 0])
+        && reader.zeros(id_at.checked_add(4)?, 12)
+        && reader.eq(run_at, &M12345[..RUN])
+        && reader.zeros(zero_at, 4)
+        && isver(reader, version_at)
+        && reader.zeros(version_at.checked_add(4)?, 8)
+        && reader
+            .pf64(fraction_at)
+            .is_ok_and(|fraction| (0.0..=1.0).contains(&fraction))
+        && reader.zeros(end.checked_sub(4)?, 4)
+        && reader.eq(end, &BLOCK_ANCHOR))
+    .then_some((id_at, point_at))
+}
+
 fn sketchextref_end_point_and_block(
     reader: &mut Reader<'_>,
     entry: &Ptr,
@@ -897,6 +958,24 @@ fn sketchextref_end_point_and_block(
             V::from(id),
             V::from(version),
         ])));
+    }
+    if me == "moEndPointRef_w" && zeros_ >= 2 {
+        if let Some((id_at, point_at)) = at
+            .checked_add(zeros_)
+            .and_then(|block| end_point_two_sentinels(reader, block))
+        {
+            let id = reader.pu32(id_at)?;
+            reader.p = point_at;
+            let pt = f64s(reader, 3)?;
+            let fr = reader.f64()?;
+            reader.expect_zeros(4, "end point u32 0")?;
+            return Ok(Some(V::List(vec![
+                V::from(entry.clone()),
+                pt,
+                V::from(fr),
+                V::from(id),
+            ])));
+        }
     }
     if reader.st.sk.byref()
         && reader.zeros(at, 62)
@@ -1117,6 +1196,27 @@ fn sketchextref_vertex(
     Ok(None)
 }
 
+/// Whether the box of a face's handle block starts at `box_at`: four f64, the first `-1`, u32 `0`
+/// and two u32, then the next object after no bytes, u16 `0`, or u16 `0` and a third u32.
+pub(super) fn face_box_at(reader: &Reader<'_>, box_at: usize) -> bool {
+    let object = |delta: usize| off(box_at, delta).is_some_and(|p| objat(reader, p));
+    let body = || {
+        off(box_at, FACE_BOX_TAIL).is_some_and(|p| {
+            matches!(
+                reader.back_ref_class(p),
+                Some("moSolidRef_w" | "moConstSurfRef_w")
+            )
+        })
+    };
+    // An object after those bytes and two more has its tag where the third u32 would stand.
+    let third_word = || object(FACE_BOX_TAIL + 4) && !object(FACE_BOX_TAIL + 2);
+    reader.pf64(box_at).is_ok_and(|v| v == -1.0)
+        && off(box_at, 32).is_some_and(|p| reader.zeros(p, 4))
+        && (object(FACE_BOX_TAIL - 2)
+            || (off(box_at, FACE_BOX_TAIL - 2).is_some_and(|p| reader.zeros(p, 2))
+                && (object(FACE_BOX_TAIL) || body() || third_word())))
+}
+
 fn sketchextref_face_and_body(
     reader: &mut Reader<'_>,
     entry: &Ptr,
@@ -1153,21 +1253,7 @@ fn sketchextref_face_and_body(
         ])));
     }
     if eclass == Some("moCompFace_c") {
-        let boxed = |box_at: usize| {
-            reader.pf64(box_at).is_ok_and(|v| v == -1.0)
-                && off(box_at, 32).is_some_and(|p| reader.zeros(p, 4))
-                && ((off(box_at, 44).is_some_and(|p| reader.zeros(p, 2))
-                    && off(box_at, FACE_BOX_TAIL).is_some_and(|p| {
-                        objat(reader, p)
-                            || matches!(
-                                reader.back_ref_class(p),
-                                Some("moSolidRef_w" | "moConstSurfRef_w")
-                            )
-                    }))
-                    || off(box_at, FACE_BOX_TAIL - 2).is_some_and(|p| objat(reader, p))
-                    || (off(box_at, 44).is_some_and(|p| reader.zeros(p, 2))
-                        && off(box_at, FACE_BOX_TAIL + 4).is_some_and(|p| objat(reader, p))))
-        };
+        let boxed = |box_at: usize| face_box_at(reader, box_at);
         let reach = at_off(at, FACE_HANDLE_REACH, "face handle reach")?;
         let three = reader
             .find(&M12345, at, reach)

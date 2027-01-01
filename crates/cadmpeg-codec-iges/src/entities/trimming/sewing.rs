@@ -26,7 +26,7 @@ use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::reversal::reverse_uses;
-use cadmpeg_ir::topology::shell_volume::{mean_chart_point, ShellVolume};
+use cadmpeg_ir::topology::shell_volume::{mean_and_spread, mean_chart_point, ShellVolume};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, Loop, LoopBoundary, LoopRing,
     PcurveUse, Point, Region, Sense, Shell, Vertex,
@@ -44,6 +44,7 @@ use track::{
     FaceCarrier, LiftedPart, Place, Polyline, Search, Step,
 };
 
+const CORNER_PARAMETER_RATIO: f64 = 1.0e-6;
 const MIN_SEW_TOLERANCE_MM: f64 = 1.0e-6;
 const EDGE_SAMPLES: usize = 12;
 const EDGE_SAMPLE_POINTS: usize = EDGE_SAMPLES + 1;
@@ -412,6 +413,75 @@ impl<'entry> SewingWorkspace<'entry> {
     }
 }
 
+/// A break of the tangent, or of the curvature, at a knot inside an edge.
+struct Kink {
+    parameter: f64,
+    point: FinitePoint3,
+    corner: bool,
+}
+
+fn edge_kinks(
+    edge: &Edge,
+    carrier_index: &ModelIndex<'_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<Vec<Kink>, CodecError> {
+    let mut kinks = Vec::new();
+    let (Some(curve_id), Some(range)) = (edge.curve(), edge.param_range()) else {
+        return Ok(kinks);
+    };
+    let [t0, t1] = range.get();
+    let Some(curve) = carrier_index.curves(curve_id.as_str(), StandardIndex) else {
+        return Ok(kinks);
+    };
+    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = curve.geometry.solved() else {
+        return Ok(kinks);
+    };
+    let degree = usize::try_from(nurbs.degree()).unwrap_or(0);
+    if degree == 0 {
+        return Ok(kinks);
+    }
+    let knots = nurbs.knots();
+    let eps_t = (t1 - t0) * EPS_KNOT_COMPARE;
+    let mut idx: usize = 0;
+    while let Some(&knot) = knots.get(idx) {
+        let mult = knots.get(idx..).map_or(1_usize, |rest| {
+            rest.iter().take_while(|&&k| k == knot).count()
+        });
+        if mult >= degree && knot > t0 + eps_t && knot < t1 - eps_t {
+            let dt = (t1 - t0).min(knot - t0).min(t1 - knot) * 1.0e-3;
+            if dt > 0.0 {
+                let p_left = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, knot - dt),
+                )?)?;
+                let p_mid = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, knot),
+                )?)?;
+                let p_right = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, knot + dt),
+                )?)?;
+                if let (Some(pl), Some(pm), Some(pr)) = (p_left, p_mid, p_right) {
+                    let v1 = pm.get().vector_from(pl.get());
+                    let v2 = pr.get().vector_from(pm.get());
+                    let n1 = v1.norm();
+                    let n2 = v2.norm();
+                    kinks.push(Kink {
+                        parameter: knot,
+                        point: pm,
+                        corner: n1 > 0.0
+                            && n2 > 0.0
+                            && v1.dot(v2) / (n1 * n2) < KINK_ANGLE_COS_THRESHOLD,
+                    });
+                }
+            }
+        }
+        let Some(next_idx) = idx.checked_add(mult) else {
+            break;
+        };
+        idx = next_idx;
+    }
+    Ok(kinks)
+}
+
 fn collect_c0_kink_points(
     ws: &SewingWorkspace<'_>,
     carrier_index: &ModelIndex<'_>,
@@ -427,56 +497,13 @@ fn collect_c0_kink_points(
         if !visited_curves.insert((curve_id.clone(), t0.to_bits(), t1.to_bits())) {
             continue;
         }
-        let Some(curve) = carrier_index.curves(curve_id.as_str(), StandardIndex) else {
-            continue;
-        };
-        let Some(SolvedCurveGeometry::Nurbs(nurbs)) = curve.geometry.solved() else {
-            continue;
-        };
-        let degree = usize::try_from(nurbs.degree()).unwrap_or(0);
-        if degree == 0 {
-            continue;
-        }
-        let knots = nurbs.knots();
-        let eps_t = (t1 - t0) * EPS_KNOT_COMPARE;
-        let mut idx: usize = 0;
-        while let Some(&knot) = knots.get(idx) {
-            let mult = knots.get(idx..).map_or(1_usize, |rest| {
-                rest.iter().take_while(|&&k| k == knot).count()
-            });
-            if mult >= degree && knot > t0 + eps_t && knot < t1 - eps_t {
-                let dt = (t1 - t0).min(knot - t0).min(t1 - knot) * 1.0e-3;
-                if dt > 0.0 {
-                    let p_left = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, knot - dt),
-                    )?)?;
-                    let p_mid = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, knot),
-                    )?)?;
-                    let p_right = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, knot + dt),
-                    )?)?;
-                    if let (Some(pl), Some(pm), Some(pr)) = (p_left, p_mid, p_right) {
-                        let v1 = pm.get().vector_from(pl.get());
-                        let v2 = pr.get().vector_from(pm.get());
-                        let n1 = v1.norm();
-                        let n2 = v2.norm();
-                        let is_closed = edge.ends.as_ref().is_some_and(|e| e.start == e.end);
-                        if is_closed
-                            || (n1 > 0.0
-                                && n2 > 0.0
-                                && v1.dot(v2) / (n1 * n2) < KINK_ANGLE_COS_THRESHOLD)
-                        {
-                            candidates.push(pm.get());
-                        }
-                    }
-                }
-            }
-            let Some(next_idx) = idx.checked_add(mult) else {
-                break;
-            };
-            idx = next_idx;
-        }
+        let is_closed = edge.ends.as_ref().is_some_and(|e| e.start == e.end);
+        candidates.extend(
+            edge_kinks(edge, carrier_index, ctx)?
+                .into_iter()
+                .filter(|kink| is_closed || kink.corner)
+                .map(|kink| kink.point.get()),
+        );
     }
     Ok(candidates)
 }
@@ -606,6 +633,25 @@ fn split_of_edge(
                 .any(|(_, existing)| existing.get().distance(point) <= sew_tol)
         {
             stops.push((place.parameter, place.point));
+        }
+    }
+    // A boundary that runs along a seam twice has several corners at one
+    // point, so a corner is a stop by its parameter.
+    if coedge.pcurves.is_empty() && matches!(track, EdgeTrack::Curve { .. }) {
+        if let Some([t0, t1]) = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
+        {
+            let near = (t1 - t0) * CORNER_PARAMETER_RATIO;
+            for kink in edge_kinks(edge, carrier_index, ctx)? {
+                if kink.corner
+                    && !stops
+                        .iter()
+                        .any(|(parameter, _)| (parameter - kink.parameter).abs() <= near)
+                {
+                    stops.push((kink.parameter, kink.point));
+                }
+            }
         }
     }
     if stops.is_empty() {
@@ -1233,21 +1279,13 @@ fn match_and_merge_edges(
                 max_tol = max_tol.max(tol.get());
             }
         }
-        let inv = 1.0 / count_to_f64(positions.len())?;
-        let centroid = Point3::new(
-            positions.iter().map(|p| p.x).sum::<f64>() * inv,
-            positions.iter().map(|p| p.y).sum::<f64>() * inv,
-            positions.iter().map(|p| p.z).sum::<f64>() * inv,
-        );
-        let max_dev = positions
-            .iter()
-            .map(|p| p.distance(centroid))
-            .fold(0.0_f64, f64::max);
+        let placed = mean_and_spread(&positions);
+        let max_dev = placed.map_or(0.0, |(_, spread)| spread);
         let final_tol = max_tol.max(max_dev + EPS_TOLERANCE_MARGIN_MM);
 
         let canonical_vid = v_ids[members[0]].clone();
         let canonical_pid = ws.vertices[&canonical_vid].point.clone();
-        if let Some(finite_centroid) = FinitePoint3::new(centroid) {
+        if let Some(finite_centroid) = placed.and_then(|(mean, _)| FinitePoint3::new(mean)) {
             if let Some(pt) = ws.points.get_mut(&canonical_pid) {
                 *pt = Point::new(canonical_pid.clone(), finite_centroid, None);
             }
@@ -1635,11 +1673,10 @@ fn orient_component(
         .map(|(place, &face)| (face, place))
         .collect();
     let pairs = coedges_by_edge.values().filter_map(|uses| {
-        let [(first, first_use), (second, second_use)] = uses.as_slice() else {
-            return None;
-        };
-        let apart = ws.coedges[first_use].sense == ws.coedges[second_use].sense;
-        Some((place[first], place[second], apart))
+        disjoint_set::opposed_pair(
+            uses.iter()
+                .map(|(face, coedge)| (place[face], ws.coedges[coedge].sense == Sense::Reversed)),
+        )
     });
     let flips = disjoint_set::flips(&vec![None; component.len()], pairs);
     for (&face, flipped) in component.iter().zip(flips.flipped) {

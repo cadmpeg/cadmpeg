@@ -66,6 +66,7 @@ use crate::slots::{is, is_double_class, named, profile_side, real_at, SIDE_BOTH}
 use crate::units::MM_PER_M;
 
 mod edge_run;
+pub(crate) mod hole_diameters;
 
 /// The native option of a hole that drills to both sides of its profile plane
 /// (§7.2).
@@ -455,26 +456,49 @@ fn positions(
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
+    notes: &mut Vec<String>,
 ) -> Result<Positions, String> {
     let profile = slot(object, end, PROFILE_AFTER_NAME_SHORT)?;
     let members = profile_members(cluster, types, profile)
         .ok_or_else(|| "its profile member list does not read".to_owned())?;
     let mut coordinates = Vec::new();
     let mut point_members = Vec::new();
+    let mut unread_positions = 0_usize;
     for id in members {
         let Some(member) = cluster.object_of_class(types, id, HOLE_2D_CLASS) else {
             continue;
         };
-        let x = real_at(&member, hole_2d::X, "hole position")? * MM_PER_M;
-        let y = real_at(&member, hole_2d::Y, "hole position")? * MM_PER_M;
+        let (Ok(raw_x), Ok(raw_y)) = (
+            real_at(&member, hole_2d::X, "hole position"),
+            real_at(&member, hole_2d::Y, "hole position"),
+        ) else {
+            unread_positions = unread_positions
+                .checked_add(1)
+                .ok_or_else(|| "the hole position count overflows".to_owned())?;
+            continue;
+        };
+        let x = raw_x * MM_PER_M;
+        let y = raw_y * MM_PER_M;
         if !x.is_finite() || !y.is_finite() {
-            return Err("a hole position is not finite".to_owned());
+            unread_positions = unread_positions
+                .checked_add(1)
+                .ok_or_else(|| "the hole position count overflows".to_owned())?;
+            continue;
         }
         coordinates.push((x, y));
         point_members.push(id);
     }
     if coordinates.is_empty() {
-        return Err("its profile holds no hole position".to_owned());
+        return Err(if unread_positions == 0 {
+            "its profile holds no hole position".to_owned()
+        } else {
+            format!("all {unread_positions} hole position(s) are unreadable or non-finite")
+        });
+    }
+    if unread_positions > 0 {
+        notes.push(format!(
+            "{unread_positions} hole position(s) are unreadable or non-finite"
+        ));
     }
     let points = profiles_selection(ir, cluster, types, owner, &[profile], true, "hole")?;
     let sketch = crate::sketches::stated_sketch(ir, owner, profile, "hole")?;
@@ -666,7 +690,9 @@ fn hole(
     end: usize,
     frame: &FrameValue,
 ) -> Result<Read, String> {
-    let positions = positions(ir, owner, cluster, types, object, end)?;
+    let mut unread_operands = Vec::new();
+    let notes = &mut unread_operands;
+    let positions = positions(ir, owner, cluster, types, object, end, notes)?;
     let prop = named_of_class(
         cluster,
         types,
@@ -676,8 +702,6 @@ fn hole(
     )?;
     let code = View::u32_le_at(prop.bytes, hole_prop_data::HOLE_TYPE)
         .ok_or_else(|| "the hole properties object is too short".to_owned())?;
-    let mut unread_operands = Vec::new();
-    let notes = &mut unread_operands;
     let threaded = View::u32_le_at(prop.bytes, hole_prop_data::THREADED) == Some(1);
     let assumed_thread = code == HOLE_SIMPLE
         && !threaded

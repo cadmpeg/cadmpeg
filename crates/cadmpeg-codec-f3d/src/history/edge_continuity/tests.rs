@@ -139,7 +139,12 @@ fn support_boundary_edges_split_into_tangent_and_undetermined_slots() {
         preceding_surface: None,
     };
     assert_eq!(
-        support_boundary_edge_continuities([&context], &topology).unwrap(),
+        support_boundary_edge_continuities(
+            [&context],
+            &topology,
+            &mut crate::history::topology_cache::TopologyQueryCache::default(),
+        )
+        .unwrap(),
         BoundaryEdgeContinuities {
             tangent: vec![TANGENT_EDGE],
             undetermined: vec![OPEN_EDGE],

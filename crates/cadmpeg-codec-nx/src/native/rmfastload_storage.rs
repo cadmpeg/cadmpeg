@@ -5,7 +5,7 @@
 
 use super::om::ClassDefinition;
 use crate::container::Container;
-use crate::layout::{rmfastload_header, rmfastload_prefix};
+use crate::layout::{om_section_prefix, om_section_words};
 use crate::om::rmfastload::{Storage, TerminalAtom};
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -77,15 +77,14 @@ impl StorageWire {
         let Some(terminal_start) = self.source_offset.checked_add(terminal) else {
             return false;
         };
-        let Some(header_end) = self
-            .header_source_offset
-            .checked_add(u64_from_index(rmfastload_header::LEN))
+        let Some(header_end) =
+            crate::om::checked_relocate(self.header_source_offset, om_section_words::LEN)
         else {
             return false;
         };
-        let Some(first_header_byte) = rmfastload_prefix::PLATFORM_LENGTH
+        let Some(first_header_byte) = om_section_prefix::PLATFORM_LENGTH
             .checked_add(8_usize)
-            .and_then(|offset| self.source_offset.checked_add(u64_from_index(offset)))
+            .and_then(|offset| crate::om::checked_relocate(self.source_offset, offset))
         else {
             return false;
         };
@@ -153,7 +152,7 @@ impl<'de> Deserialize<'de> for RmFastLoadStorage {
 }
 
 fn absolute(base: u64, at: usize) -> Result<u64, CodecError> {
-    base.checked_add(u64_from_index(at)).ok_or_else(|| {
+    crate::om::checked_relocate(base, at).ok_or_else(|| {
         CodecError::malformed(format_args!(
             "{} exceeds its local bound",
             "NX RMFastLoad source offset"

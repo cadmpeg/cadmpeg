@@ -146,7 +146,6 @@ pub(crate) enum MeshBrepError {
     InvalidTolerance,
     IndexOutOfRange { triangle: usize, index: u32 },
     NonFinitePosition { index: usize },
-    NonFinitePlacement,
     CoordinateTooLarge,
     Model(String),
     Internal(&'static str),
@@ -171,7 +170,6 @@ impl std::fmt::Display for MeshBrepError {
             Self::NonFinitePosition { index } => {
                 write!(f, "point {index} has a non-finite coordinate")
             }
-            Self::NonFinitePlacement => f.write_str("the placement of the body is not finite"),
             Self::CoordinateTooLarge => f.write_str("coordinate too large to weld"),
             Self::Model(message) => write!(f, "invalid B-rep entity: {message}"),
             Self::Internal(message) => write!(f, "internal mesh B-rep error: {message}"),
@@ -184,10 +182,9 @@ impl std::error::Error for MeshBrepError {}
 impl MeshBrepError {
     pub(crate) const fn cause(&self) -> Cause {
         match self {
-            Self::AllDegenerate
-            | Self::IndexOutOfRange { .. }
-            | Self::NonFinitePosition { .. }
-            | Self::NonFinitePlacement => Cause::Unreadable,
+            Self::AllDegenerate | Self::IndexOutOfRange { .. } | Self::NonFinitePosition { .. } => {
+                Cause::Unreadable
+            }
             Self::Empty
             | Self::Collapsed
             | Self::TooLarge

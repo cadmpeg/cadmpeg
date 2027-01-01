@@ -2,6 +2,7 @@
 //! Semantic PMI stored in the SWIFT GDT-analysis object graph.
 #![warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
+use cadmpeg_core::collections::insert_consistent_option;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use std::cell::Cell;
 use std::collections::btree_map::Entry;
@@ -33,9 +34,10 @@ use cadmpeg_ir::topology::{Body, Edge, Face, Vertex};
 
 use crate::brep::site::{Sequences, StreamSequences};
 use crate::container::ContainerScan;
-use crate::framed_string::{text_at, text_range};
+use crate::framed_string::text_at;
 use crate::records::FeatureHistory;
 use crate::sole::{sole, unanimous_by};
+use cadmpeg_core::mfc_string::text_range;
 
 const EPS_SWIFT_RENDERED_NOMINAL_E7: f64 = 1.0e-7;
 const EPS_SWIFT_APPROXIMATELY_EQUAL_E9: f64 = 1.0e-9;
@@ -218,19 +220,19 @@ fn sequence_targets(
         for &(sequence, attr) in &stream.faces {
             let face = faces.get(format!("sldprt:brep:face#{attr}{tail}").as_str());
             let target = face.map(|&face| PmiTarget::Face { face: face.clone() });
-            state_target(targets, sequence, target);
+            insert_consistent_option(targets, u64::from(sequence), target);
         }
         for &(sequence, attr) in &stream.edges {
             let edge = edges.get(format!("sldprt:brep:edge#{attr}{tail}").as_str());
             let target = edge.map(|&edge| PmiTarget::Edge { edge: edge.clone() });
-            state_target(targets, sequence, target);
+            insert_consistent_option(targets, u64::from(sequence), target);
         }
         for &(sequence, attr) in &stream.vertices {
             let vertex = vertices.get(format!("sldprt:brep:vertex#{attr}{tail}").as_str());
             let target = vertex.map(|&vertex| PmiTarget::Vertex {
                 vertex: vertex.clone(),
             });
-            state_target(targets, sequence, target);
+            insert_consistent_option(targets, u64::from(sequence), target);
         }
     };
     let mut targets = BTreeMap::new();
@@ -241,23 +243,6 @@ fn sequence_targets(
     state(&mut own, &sequences.active);
     targets.extend(own);
     targets
-}
-
-/// Two targets of one sequence number leave it without a target.
-fn state_target(
-    targets: &mut BTreeMap<u64, Option<PmiTarget>>,
-    sequence: u32,
-    target: Option<PmiTarget>,
-) {
-    match targets.entry(u64::from(sequence)) {
-        Entry::Vacant(entry) => {
-            entry.insert(target);
-        }
-        Entry::Occupied(mut entry) if *entry.get() != target => {
-            entry.insert(None);
-        }
-        Entry::Occupied(_) => {}
-    }
 }
 
 struct FeatureIndex<'a> {
@@ -2687,7 +2672,7 @@ fn rendered_nominal(
 fn rendered_projections(payload: &[u8]) -> (Vec<RenderedDimension>, Vec<SphericalDiameterDisplay>) {
     let mut dimensions = Vec::new();
     let mut spherical_diameters = Vec::new();
-    for offset in memchr::memmem::find_iter(payload, &crate::framed_string::MARKER) {
+    for offset in memchr::memmem::find_iter(payload, &cadmpeg_core::mfc_string::MARKER) {
         if text_range(payload, offset).is_none_or(|text| text.len() < 2) {
             continue;
         }
@@ -2717,8 +2702,8 @@ fn history_spherical_diameter_displays(
 }
 
 fn spherical_diameter_display_literals(text: &str) -> Vec<SphericalDiameterDisplay> {
-    use crate::history::literals::Mark;
-    Mark::marked_decimals(text, &[Mark::SphericalDiameter], false)
+    use crate::equation::Mark;
+    crate::history::literals::marked_decimals(text, &[Mark::SphericalDiameter], false)
         .map(|(_, token_start, parsed)| {
             let (value, decimal_places) =
                 parsed.map_or((None, None), |(value, places)| (Some(value), Some(places)));
@@ -2760,8 +2745,8 @@ fn display_value_normalizes_to(
 }
 
 fn rendered_dimension_literals(text: &str) -> Vec<RenderedDimension> {
-    use crate::history::literals::Mark;
-    Mark::marked_decimals(text, &[Mark::Diameter, Mark::Depth], true)
+    use crate::equation::Mark;
+    crate::history::literals::marked_decimals(text, &[Mark::Diameter, Mark::Depth], true)
         .filter_map(|(mark, _, parsed)| {
             let (value, decimal_places) = parsed?;
             let kind = match mark {

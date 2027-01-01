@@ -17,14 +17,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::TAU;
 
 use super::{
-    bind_one_extrude_profile_selection_indexed, sole_member_curve_indexed,
+    bind_one_extrude_profile_selection_indexed, sole_named_curve_indexed, spatial_curve_group,
     EntitySelectionPathResolution, ExtrudeBindInputs, ExtrudeProfileResolution,
     SketchCurveSelectionResolution,
 };
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::placement_vector;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
-use crate::design::sketch_curves::SketchCurveIndex;
+use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
 use crate::design::sketch_project::{close_profiles, planar_curve};
 use crate::design::sketches::{
     Sketch, SketchEntity, SketchFrame, SpatialSketchEntity, SpatialSketchGeometry,
@@ -32,9 +32,11 @@ use crate::design::sketches::{
 use crate::loss::F3dLossCode;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::feature::swept_selection::DesignSpatialProfilePiece;
 use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::design::regions::chains::loops;
@@ -42,6 +44,7 @@ use cadmpeg_ir::design::regions::{Arrangement, EPS_CUT_MM};
 use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, OrderedSelection, PickTarget, Picked, SketchRegion,
 };
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal};
@@ -68,9 +71,122 @@ struct Bound {
     ends: Option<[Point2; 2]>,
 }
 
+/// The stored rings of an Extrude over a spatial Sketch.
+struct Pick<'a> {
+    stream: &'a str,
+    sketch: SpatialSketchId,
+    placement: &'a DesignSketchPlacement,
+    /// The record index of the Sketch.
+    owner: u32,
+    /// The primary and the secondary identity of each ring entry. A secondary
+    /// identity of zero is none.
+    names: Vec<(u64, u64)>,
+    /// Whether curve selections of a profile group store the rings.
+    is_group: bool,
+}
+
+impl<'a> Pick<'a> {
+    fn of(
+        extrusion: &Extrusion<'a>,
+        resolution: &SketchCurveSelectionResolution<'a>,
+    ) -> Option<Self> {
+        let scope = extrusion.scope;
+        match &extrusion.profile {
+            ProfileRef::SpatialSketchSelection { sketch, .. } => {
+                let stream = native_stream(&scope.id)?;
+                Self::of_operand(stream, scope.extrude_profile()?, sketch, resolution)
+            }
+            ProfileRef::Planar(PlanarProfileRef::Native(native)) => {
+                let groups = resolution.groups.of_scope(scope).iter().copied();
+                let group = sole(groups.filter(|group| group.id == *native))?;
+                Self::of_group(native_stream(&group.id)?, group, resolution)
+            }
+            _ => None,
+        }
+    }
+
+    /// `None` for a selection of a text and for an operand without rings.
+    fn of_operand(
+        stream: &'a str,
+        operand: &DesignSketchProfileOperand,
+        sketch: &SpatialSketchId,
+        resolution: &SketchCurveSelectionResolution<'a>,
+    ) -> Option<Self> {
+        if operand.text_record_index.is_some() {
+            return None;
+        }
+        let placement = DesignSketchPlacement::sole_of_sketch(
+            resolution.paths.placements,
+            stream,
+            &operand.entity_id,
+        )
+        .filter(|placement| crate::record_ids::neutral_spatial_sketch_id(placement) == *sketch)?;
+        let selection = operand.planar_region_selection()?;
+        let parts = selection.atomic_regions.iter();
+        let names = selection
+            .regions
+            .iter()
+            .chain(parts.flat_map(|region| &region.loops))
+            .flat_map(|ring| &ring.members)
+            .map(|member| {
+                let secondary = member.curve_secondary_id.map_or(0, std::num::NonZero::get);
+                (
+                    u64::from(member.curve_primary_id.get()),
+                    u64::from(secondary),
+                )
+            })
+            .collect();
+        Some(Self {
+            stream,
+            sketch: sketch.clone(),
+            placement,
+            owner: u32::try_from(operand.entity_id.suffix()).ok()?,
+            names,
+            is_group: false,
+        })
+    }
+
+    fn of_group(
+        stream: &'a str,
+        group: &DesignConstructionOperandGroup,
+        resolution: &SketchCurveSelectionResolution<'a>,
+    ) -> Option<Self> {
+        let held = spatial_curve_group(group, resolution)?;
+        let regions = held.selections.iter().flat_map(|held| held.regions());
+        let names = regions
+            .flatten()
+            .flat_map(|ring| &ring.entries)
+            .map(|entry| (entry.primary_id, entry.secondary_id))
+            .collect();
+        Some(Self {
+            stream,
+            sketch: held.sketch.id.clone(),
+            placement: held.placement,
+            owner: held.owner,
+            names,
+            is_group: true,
+        })
+    }
+
+    /// The height along the normal of the Sketch plane at which the first curve
+    /// that the rings name lies. `None` where it lies in the Sketch plane.
+    /// [`InPlaneSketch::holds_every_curve`] refuses a curve at another height.
+    fn height(&self, index: &SketchCurveIndex<'_>, tolerance: f64) -> Option<f64> {
+        let mut curves = index.owner_curves(self.stream, self.owner).iter().copied();
+        let curve = curves.find(|curve| {
+            self.names
+                .iter()
+                .any(|(id, _)| *id == curve.primary_id.get())
+        })?;
+        let height = anchor(curve.geometry.as_ref()?)?.z;
+        (height.abs() > tolerance).then_some(height)
+    }
+}
+
 /// States the profile of each Extrude that is still a native pick within a
-/// spatial Sketch, where the stored rings name in-plane curves alone and the
-/// readings of a planar Sketch take their regions.
+/// spatial Sketch, where every curve of the stored rings that the Sketch holds
+/// lies in one plane along it and the readings of a planar Sketch take their
+/// regions.
 pub(super) fn bind(
     extrusions: &mut [Extrusion<'_>],
     inputs: &ExtrudeBindInputs<'_>,
@@ -80,68 +196,37 @@ pub(super) fn bind(
     let tolerance = inputs.resolution.linear_tolerance;
     let mut held = HashMap::<(SpatialSketchId, u64), Option<InPlaneSketch<'_>>>::new();
     for extrusion in extrusions {
-        let ProfileRef::SpatialSketchSelection { sketch, .. } = &extrusion.profile else {
+        let Some(pick) = Pick::of(extrusion, inputs.curve_resolution) else {
             continue;
         };
-        let scope = extrusion.scope;
-        let Some((operand, stream)) = scope.extrude_profile().zip(native_stream(&scope.id)) else {
-            continue;
-        };
-        if operand.text_record_index.is_some() {
-            continue;
-        }
-        let id = sketch.clone();
-        let height = named_height(stream, operand, index, tolerance).unwrap_or(0.0);
-        let read = match held.entry((id.clone(), height.to_bits())) {
+        let height = pick.height(index, tolerance).unwrap_or(0.0);
+        let read = match held.entry((pick.sketch.clone(), height.to_bits())) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(InPlaneSketch::read_indexed(
-                stream,
-                operand,
-                (&id, height),
-                inputs,
-                index,
-            )?),
+            Entry::Vacant(entry) => {
+                entry.insert(InPlaneSketch::read(&pick, height, inputs, index)?)
+            }
         };
         let Some(in_plane) = read else {
             continue;
         };
-        if !in_plane.holds_every_member_indexed(stream, operand, index) {
+        if !in_plane.holds_every_curve(&pick, index) {
             continue;
         }
-        in_plane.state(&id, extrusion, inputs, losses)?;
+        in_plane.state(&pick, extrusion, inputs, losses)?;
     }
     Ok(())
 }
 
 impl<'a> InPlaneSketch<'a> {
-    #[cfg(test)]
-    fn read(
-        stream: &str,
-        operand: &DesignSketchProfileOperand,
-        target: (&SpatialSketchId, f64),
-        inputs: &ExtrudeBindInputs<'a>,
-    ) -> Result<Option<Self>, CodecError> {
-        let index = SketchCurveIndex::with_owners(inputs.curve_resolution.paths.curve_identities);
-        Self::read_indexed(stream, operand, target, inputs, &index)
-    }
-
     /// The curves at `height` along the normal of the Sketch plane.
-    fn read_indexed(
-        stream: &str,
-        operand: &DesignSketchProfileOperand,
-        (spatial, height): (&SpatialSketchId, f64),
+    fn read(
+        pick: &Pick<'_>,
+        height: f64,
         inputs: &ExtrudeBindInputs<'a>,
         index: &SketchCurveIndex<'a>,
     ) -> Result<Option<Self>, CodecError> {
         let tolerance = inputs.resolution.linear_tolerance;
-        let Some(placement) = DesignSketchPlacement::sole_of_sketch(
-            inputs.curve_resolution.paths.placements,
-            stream,
-            &operand.entity_id,
-        )
-        .filter(|placement| crate::record_ids::neutral_spatial_sketch_id(placement) == *spatial) else {
-            return Ok(None);
-        };
+        let (spatial, placement) = (&pick.sketch, pick.placement);
         let Some(owner) = placement.owner_key() else {
             return Ok(None);
         };
@@ -198,57 +283,23 @@ impl<'a> InPlaneSketch<'a> {
         }))
     }
 
-    #[cfg(test)]
-    fn holds_every_member(
-        &self,
-        stream: &str,
-        operand: &DesignSketchProfileOperand,
-        identities: &[SketchCurveIdentity],
-    ) -> bool {
-        let index = SketchCurveIndex::with_owners(identities);
-        self.holds_every_member_indexed(stream, operand, &index)
-    }
-
-    /// Whether the operand stores rings and each of their members names an
-    /// in-plane curve.
-    fn holds_every_member_indexed(
-        &self,
-        stream: &str,
-        operand: &DesignSketchProfileOperand,
-        index: &SketchCurveIndex<'_>,
-    ) -> bool {
-        let Some(selection) = operand.planar_region_selection() else {
-            return false;
-        };
-        let Ok(owner) = u32::try_from(operand.entity_id.suffix()) else {
-            return false;
-        };
-        selection
-            .regions
-            .iter()
-            .chain(
-                selection
-                    .atomic_regions
-                    .iter()
-                    .flat_map(|region| &region.loops),
-            )
-            .flat_map(|ring| &ring.members)
-            .all(|member| {
-                sole_member_curve_indexed(
-                    stream,
-                    owner,
-                    member,
-                    &self.sketch,
-                    index,
-                    &self.entities,
-                )
-                .is_some()
-            })
+    /// Whether the rings name an in-plane curve, and no curve of the Sketch off
+    /// the plane. A curve that the Sketch does not hold counts as it does on a
+    /// planar Sketch.
+    fn holds_every_curve(&self, pick: &Pick<'_>, index: &SketchCurveIndex<'_>) -> bool {
+        let mut any = false;
+        pick.names.iter().all(|&(primary, secondary)| {
+            let name = |secondary| CurveName::of_entry(pick.stream, pick.owner, primary, secondary);
+            let held =
+                sole_named_curve_indexed(name(secondary), &self.sketch, index, &self.entities);
+            any |= held.is_some();
+            held.is_some() || index.named(name(0)).next().is_none()
+        }) && any
     }
 
     fn state(
         &self,
-        spatial: &SpatialSketchId,
+        pick: &Pick<'_>,
         extrusion: &mut Extrusion<'_>,
         inputs: &ExtrudeBindInputs<'_>,
         losses: &mut Vec<LossNote>,
@@ -258,7 +309,10 @@ impl<'a> InPlaneSketch<'a> {
         let selections = inputs.curve_resolution;
         let resolution = inputs.resolution;
         let mut planar = extrusion.clone();
-        planar.profile = ProfileRef::Planar(PlanarProfileRef::Sketch(self.sketch.id.clone()));
+        // The readings take the curve selections of a group from its native pick.
+        if !pick.is_group {
+            planar.profile = ProfileRef::Planar(PlanarProfileRef::Sketch(self.sketch.id.clone()));
+        }
         let mut notes = Vec::new();
         bind_one_extrude_profile_selection_indexed(
             &mut planar,
@@ -307,15 +361,16 @@ impl<'a> InPlaneSketch<'a> {
         else {
             return Ok(());
         };
-        let Ok(profile) = ProfileRef::spatial_sketch_pieces(spatial.clone(), pieces) else {
+        let Ok(profile) = ProfileRef::spatial_sketch_pieces(pick.sketch.clone(), pieces) else {
             return Ok(());
         };
         let feature = &extrusion.feature;
         losses.retain(|loss| loss.code != unresolved || !loss.is_about(feature));
+        notes.retain(|note| !losses.contains(note));
         losses.extend(notes);
         losses.push(F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
             "Feature {feature} selects regions between the curves of a spatial Sketch that lie on the Sketch plane; its stored selection names pieces of these curves, and no curve off the plane is read as a boundary (DR-780)."
-        )));
+        )).with_entity(feature.as_str()));
         resolution.profile_work.count_notes_of(&work);
         extrusion.profile = profile;
         extrusion.inferred = true;
@@ -428,21 +483,13 @@ impl<'a> InPlaneSketch<'a> {
     /// The pieces in the order of their loops. `None` where the open pieces do
     /// not close, or where more than two of them meet at one joint.
     fn pieces(&self, bounds: &[Bound], reach: f64) -> Option<Vec<DesignSpatialProfilePiece>> {
-        let mut joints = Vec::<Point2>::new();
-        let mut joint = |point: Point2| {
-            let near = |held: &Point2| (held.u - point.u).hypot(held.v - point.v) <= reach;
-            joints.iter().position(near).unwrap_or_else(|| {
-                let index = joints.len();
-                joints.push(point);
-                index
-            })
-        };
         let (open, closed): (Vec<_>, Vec<_>) =
             bounds.iter().partition(|bound| bound.ends.is_some());
-        let ends: Vec<[usize; 2]> = open
-            .iter()
-            .filter_map(|bound| bound.ends)
-            .map(|[start, end]| [joint(start), joint(end)])
+        let points = open.iter().filter_map(|bound| bound.ends).flatten();
+        let ends: Vec<[usize; 2]> = PointGrid::<_, 2>::of(reach, points)
+            .joints()
+            .chunks_exact(2)
+            .map(|ends| [ends[0], ends[1]])
             .collect();
         let found = loops(&ends);
         if !found.loose.is_empty() || !found.branched.is_empty() {
@@ -468,41 +515,6 @@ impl<'a> InPlaneSketch<'a> {
             interval,
         })
     }
-}
-
-/// The curves that the rings of the operand name, by their primary identities.
-fn named_curves(operand: &DesignSketchProfileOperand) -> BTreeSet<u64> {
-    operand
-        .planar_region_selection()
-        .into_iter()
-        .flat_map(|selection| {
-            let parts = selection.atomic_regions.iter();
-            let loops = parts.flat_map(|region| &region.loops);
-            selection.regions.iter().chain(loops)
-        })
-        .flat_map(|ring| &ring.members)
-        .map(|member| u64::from(member.curve_primary_id.get()))
-        .collect()
-}
-
-/// The height along the normal of the Sketch plane at which the first curve
-/// that the operand names lies. `None` where it lies in the Sketch plane.
-/// [`InPlaneSketch::holds_every_member`] refuses a curve at another height.
-fn named_height(
-    stream: &str,
-    operand: &DesignSketchProfileOperand,
-    index: &SketchCurveIndex<'_>,
-    tolerance: f64,
-) -> Option<f64> {
-    let named = named_curves(operand);
-    let owner = u32::try_from(operand.entity_id.suffix()).ok()?;
-    let curve = index
-        .owner_curves(stream, owner)
-        .iter()
-        .copied()
-        .find(|curve| named.contains(&curve.primary_id.get()))?;
-    let height = anchor(curve.geometry.as_ref()?)?.z;
-    (height.abs() > tolerance).then_some(height)
 }
 
 /// A point in the plane of `curve`, in the coordinates of the Sketch.

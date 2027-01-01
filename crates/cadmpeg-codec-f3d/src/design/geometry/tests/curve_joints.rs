@@ -3,6 +3,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
+use super::super::elliptical_arcs::EllipticalArcs;
 use super::super::{ArrangementMode, PointGrid};
 use super::*;
 use crate::design::test_support::sketch_with_loops;
@@ -52,7 +53,23 @@ fn face_count(entities: &[SketchEntity], work: &ProfileGeometryWork) -> Option<u
             work,
             ctx,
             PointGrid::new(TOLERANCE),
-            ArrangementMode::AllCurves,
+            (ArrangementMode::AllCurves, EllipticalArcs::Edges),
+        )
+    })
+    .unwrap()
+    .map(|faces| faces.len())
+}
+
+/// The number of faces when the crossings of the curves are nodes too.
+fn crossed_face_count(entities: &[SketchEntity]) -> Option<usize> {
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::curve_arrangement_faces(
+            &sketch_with_loops(sketch_id(), &[]),
+            entities,
+            TOLERANCE,
+            &local_profile_work(),
+            ctx,
+            true,
         )
     })
     .unwrap()
@@ -89,6 +106,28 @@ fn overlapping_arcs_of_one_circle_up_to_rounding_meet() {
             &quarter(center, radius),
             1.0e-6,
         ));
+    }
+}
+
+/// The line runs beside the top of the arc, or cuts a sliver off it there. The
+/// end of the arc and the cut are two nodes.
+#[test]
+fn a_line_that_cuts_a_sliver_off_an_arc_divides_the_area_beside_it() {
+    for height in [5.0e-9, -5.0e-9] {
+        for turn in [0.0, FRAC_PI_2, PI, -FRAC_PI_2] {
+            let (sin, cos) = turn.sin_cos();
+            let at = |u: f64, v: f64| (u * cos - v * sin, u * sin + v * cos);
+            let entities = [
+                line("bottom", at(-3.0, -2.0), at(3.0, -2.0)),
+                line("right", at(3.0, -2.0), at(3.0, 1.0)),
+                line("top", at(3.0, 1.0), at(-3.0, 1.0)),
+                line("left", at(-3.0, 1.0), at(-3.0, -2.0)),
+                line("middle", at(-3.0, height), at(3.0, height)),
+                arc("round", at(0.0, -1.0), 1.0, [FRAC_PI_2 + turn, PI + turn]),
+                line("post", at(-1.0, -1.0), at(-1.0, -2.0)),
+            ];
+            assert_eq!(crossed_face_count(&entities), Some(3), "{height} {turn}");
+        }
     }
 }
 
@@ -166,7 +205,7 @@ fn far_apart_curves_cost_no_pair_work() {
     let nodes = super::super::arrangement_intersection_nodes(
         &sketch_with_loops(sketch_id(), &[]),
         &entities,
-        false,
+        (false, EllipticalArcs::Edges),
         TOLERANCE,
         &work,
     );

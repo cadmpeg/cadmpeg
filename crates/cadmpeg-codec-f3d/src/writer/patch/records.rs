@@ -4,11 +4,13 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_ir::math::Vector3;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::typed_local_reference;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
 
 use super::edits::{member_offset, BodyMemberEdit, ByteEdit, HistoryEdits, SketchCurveEdit};
@@ -38,9 +40,7 @@ fn payload_at<'a>(
     len: usize,
     field: &str,
 ) -> Result<&'a mut [u8], CodecError> {
-    usize::try_from(offset)
-        .map_err(|_| cadmpeg_core::bytes::RangeError::AddressSpace)
-        .and_then(|start| cadmpeg_core::bytes::slot_mut(bytes, start, len))
+    cadmpeg_core::bytes::slot_mut_at(bytes, offset, len)
         .map_err(|_| CodecError::malformed(format_args!("{field} is outside its stream")))
 }
 
@@ -59,6 +59,8 @@ pub(super) fn patch_body_members(
     edits: &[BodyMemberEdit],
 ) -> Result<(), CodecError> {
     for edit in edits {
+        let is_typed = usize::try_from(edit.offset)
+            .is_ok_and(|offset| typed_local_reference(bytes, offset).is_some());
         let member = payload_at(bytes, edit.offset, 11, "design-body member")?;
         if member[0] != 1 {
             return Err(CodecError::malformed(format_args!(
@@ -66,8 +68,16 @@ pub(super) fn patch_body_members(
                 edit.offset
             )));
         }
+        if is_typed && edit.flags != 0 {
+            return Err(CodecError::malformed(format_args!(
+                "design-body-member at byte {} is a typed reference, which stores no flags",
+                edit.offset
+            )));
+        }
         member[1..9].copy_from_slice(&edit.entity_suffix.to_le_bytes());
-        member[9..].copy_from_slice(&edit.flags.to_le_bytes());
+        if !is_typed {
+            member[9..].copy_from_slice(&edit.flags.to_le_bytes());
+        }
     }
     Ok(())
 }
@@ -345,10 +355,7 @@ fn line_scalar_count(bytes: &[u8], values_at: usize) -> Result<usize, CodecError
         .seek(marker_at)
         .and_then(|()| Some([view.f64_le()?, view.f64_le()?, view.f64_le()?]));
     if let Some(normal) = full_normal {
-        let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
-        if normal.iter().all(|value| value.is_finite())
-            && (length - 1.0).abs() <= EPS_RECORDS_LINE_SCALAR_COUNT_E9
-        {
+        if Vector3::from(normal).is_unit_within(EPS_RECORDS_LINE_SCALAR_COUNT_E9) {
             return Ok(12);
         }
     }
@@ -376,25 +383,20 @@ fn patch_sketch_nurbs(
         .ok_or_else(|| CodecError::Malformed("sketch NURBS payload has no form".into()))?;
     let oob = || CodecError::Malformed("sketch NURBS arrays extend beyond BulkStream".into());
     let array_at = |prev: usize, len: usize| prev.checked_add(len)?.checked_add(12);
-    let fit_at = shift.checked_add(members.fit_tolerance).ok_or_else(oob)?;
-    let knots_at = array_at(shift, members.knots).ok_or_else(oob)?;
+    let knots_at = array_at(0, members.knots).ok_or_else(oob)?;
     let knots_len = knots.len().checked_mul(8).ok_or_else(oob)?;
     let weights_at = array_at(knots_at, knots_len).ok_or_else(oob)?;
     let weights_len = poles.weights().len().checked_mul(8).ok_or_else(oob)?;
     let points_at = array_at(weights_at, weights_len).ok_or_else(oob)?;
     let points_len = poles.point_count().checked_mul(24).ok_or_else(oob)?;
-    if points_at
-        .checked_add(points_len)
-        .is_none_or(|end| end > bytes.len())
-    {
-        return Err(oob());
-    }
-    cadmpeg_core::bytes::overwrite(bytes, fit_at, &(fit_tolerance / LEN_TO_MM).to_le_bytes())
-        .map_err(|_| oob())?;
-    write_le_f64s(bytes, knots_at, knots_len, knots.iter().copied(), oob)?;
-    write_le_f64s(bytes, weights_at, weights_len, poles.weights(), oob)?;
+    let block_len = points_at.checked_add(points_len).ok_or_else(oob)?;
+    let block = cadmpeg_core::bytes::slot_mut(bytes, shift, block_len).map_err(|_| oob())?;
+    let fit = (fit_tolerance / LEN_TO_MM).to_le_bytes();
+    cadmpeg_core::bytes::overwrite(block, members.fit_tolerance, &fit).map_err(|_| oob())?;
+    write_le_f64s(block, knots_at, knots_len, knots.iter().copied(), oob)?;
+    write_le_f64s(block, weights_at, weights_len, poles.weights(), oob)?;
     write_le_f64s(
-        bytes,
+        block,
         points_at,
         points_len,
         poles
@@ -420,8 +422,29 @@ fn write_le_f64s(
 
 #[cfg(test)]
 mod tests {
-    use super::patch_bytes_at;
+    use super::{patch_body_members, patch_bytes_at, BodyMemberEdit};
+    use crate::test_support::typed_reference_scopes::typed_reference;
     use cadmpeg_core::CodecError;
+
+    #[test]
+    fn a_typed_body_member_takes_another_target_and_no_flags() {
+        let member = |target| {
+            let mut bytes = Vec::new();
+            typed_reference(&mut bytes, target);
+            bytes
+        };
+        let edit = |flags| BodyMemberEdit {
+            offset: 0,
+            entity_suffix: 12,
+            flags,
+        };
+        let mut bytes = member(9);
+        patch_body_members(&mut bytes, &[edit(0)]).unwrap();
+        assert_eq!(bytes, member(12));
+        let error = patch_body_members(&mut bytes, &[edit(7)]).unwrap_err();
+        assert!(matches!(error, CodecError::Malformed(_)));
+        assert_eq!(bytes, member(12));
+    }
 
     #[test]
     fn patch_bytes_at_refuses_u64_max_without_panicking() {

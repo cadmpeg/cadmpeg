@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -21,11 +20,11 @@ use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint3;
-use cadmpeg_ir::scalar::{Angle, PositiveAngle};
+use cadmpeg_ir::scalar::{is_full_turn, Angle, PositiveAngle};
 use cadmpeg_ir::topology::parallel;
 
 use super::super::swept::Context;
-use super::super::typed::{counted_note, named, profile_differs, profile_unchecked};
+use super::super::typed::{profile_differs, profile_unchecked};
 use super::picks::{self, coincident};
 use super::sizes::ANGLE;
 use super::swept::{source_boolean, Profiles, SourceBoolean};
@@ -47,7 +46,7 @@ use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 const EPS_REVOLVE_ANGLE_RAD: f64 = 1e-9;
 
-type AxisPick = (FeatureId, Option<String>, Option<SketchEntityId>, usize);
+type AxisPick = (FeatureId, Option<SketchEntityId>, usize);
 
 #[derive(Default)]
 pub(super) struct Losses {
@@ -57,38 +56,38 @@ pub(super) struct Losses {
     off_segment: Vec<AxisPick>,
     unset: Vec<AxisPick>,
     derived: Vec<AxisPick>,
-    sense: Vec<(FeatureId, Option<String>)>,
-    off_plane: Vec<(FeatureId, Option<String>)>,
-    first_lines: Vec<(FeatureId, Option<String>)>,
-    both_ways: Vec<(FeatureId, Option<String>)>,
+    sense: Vec<FeatureId>,
+    off_plane: Vec<FeatureId>,
+    first_lines: Vec<FeatureId>,
+    both_ways: Vec<FeatureId>,
 }
 
 impl Losses {
     pub(super) fn notes(&self) -> Vec<LossNote> {
         let inferred = axis_lines(
             SldprtLossCode::DesignRevolveAxisLineInferred,
-            "pick, as their axis, the line of their profile sketch that lies on the axis their \
+            "picks, as its axis, the line of its profile sketch that lies on the axis its \
              record stores; the decoder does not read which entity the record's axis reference \
              names, and no one line on the axis has the ends of the segment the reference stores",
             &self.inferred,
         );
         let disagrees = axis_lines(
             SldprtLossCode::DesignRevolveAxisLineIndexDisagrees,
-            "pick, as their axis, the line of their profile sketch that lies on the axis their \
+            "picks, as its axis, the line of its profile sketch that lies on the axis its \
              record stores; the line that the axis reference names by its position among the \
              sketch's line records does not lie on that axis",
             &self.disagrees,
         );
         let off_segment = axis_lines(
             SldprtLossCode::DesignRevolveAxisLineIndexDisagrees,
-            "pick, as their axis, the line of their profile sketch that the axis reference names \
+            "picks, as its axis, the line of its profile sketch that the axis reference names \
              by its position among the sketch's line records; the ends of that line are not the \
              ends of the segment of the axis that the record stores",
             &self.off_segment,
         );
         let unset = axis_lines(
             SldprtLossCode::DesignRevolveAxisLineIndexDisagrees,
-            "pick, as their axis, the line of their profile sketch that the axis reference names \
+            "picks, as its axis, the line of its profile sketch that the axis reference names \
              by its position among the sketch's line records; the axis that the record stores, one \
              metre along x from the origin, is read as a value that was not set, as it lies \
              outside the plane of the sketch",
@@ -96,7 +95,7 @@ impl Losses {
         );
         let derived = axis_lines(
             SldprtLossCode::DesignRevolveAxisDerived,
-            "state, as their axis, a line of their profile sketch that lies on the axis the \
+            "states, as its axis, a line of its profile sketch that lies on the axis the \
              decoder derived from the sketch's origin, a principal axis of the sketch, the \
              profile's points or the solid's surfaces; the sketch's markers mark no construction \
              line as the axis",
@@ -112,92 +111,61 @@ impl Losses {
             "revolves",
             &self.profiles.unchecked.iter().collect::<Vec<_>>(),
         );
-        let sense = (!self.sense.is_empty()).then(|| {
-            SldprtLossCode::DesignRevolveSenseAssumed.note(format!(
-                "{} partial revolves turn about the axis direction their record stores, the \
-                 other way where the record's reverse byte is 1 (EV-25): {}",
-                self.sense.len(),
-                NamedCount::of(
-                    self.sense
-                        .iter()
-                        .map(|(feature, name)| named(feature, name.as_deref()))
-                ),
-            ))
-        });
-        let off_plane = (!self.off_plane.is_empty()).then(|| {
-            SldprtLossCode::FeatureRevolveAxisOffProfilePlane.note(format!(
-                "{} revolves state no axis, as the axis their record stores lies outside the \
-                 plane the decoder binds their profile sketch to (sldprt-open-items.md DI-85): {}",
-                self.off_plane.len(),
-                NamedCount::of(
-                    self.off_plane
-                        .iter()
-                        .map(|(feature, name)| named(feature, name.as_deref()))
-                ),
-            ))
-        });
-        let first_lines = (!self.first_lines.is_empty()).then(|| {
-            SldprtLossCode::DesignRevolveAxisFirstLineAssumed.note(format!(
-                "{} revolves hold references to different sketch lines; the first is read as \
-                 their axis (sldprt-open-items.md DI-86): {}",
-                self.first_lines.len(),
-                NamedCount::of(
-                    self.first_lines
-                        .iter()
-                        .map(|(feature, name)| named(feature, name.as_deref()))
-                ),
-            ))
-        });
-        let both_ways = (!self.both_ways.is_empty()).then(|| {
-            SldprtLossCode::DesignRevolveSecondAngleAssumed.note(format!(
-                "{} revolves state a second angle and no end condition; the decoder takes them \
-                 to turn both ways, by the second angle against the first: {}",
-                self.both_ways.len(),
-                NamedCount::of(
-                    self.both_ways
-                        .iter()
-                        .map(|(feature, name)| named(feature, name.as_deref()))
-                ),
-            ))
-        });
-        [
-            inferred,
-            disagrees,
-            off_segment,
-            unset,
-            derived,
-            differs,
-            unchecked,
-            sense,
-            off_plane,
-            first_lines,
-            both_ways,
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
+        let named = [
+            (
+                SldprtLossCode::DesignRevolveSenseAssumed,
+                "the partial revolve turns about the axis direction its record stores, the other \
+                 way where the record's reverse byte is 1 (EV-25)",
+                &self.sense,
+            ),
+            (
+                SldprtLossCode::FeatureRevolveAxisOffProfilePlane,
+                "the revolve states no axis, as the axis its record stores lies outside the plane \
+                 the decoder binds its profile sketch to (sldprt-open-items.md DI-85)",
+                &self.off_plane,
+            ),
+            (
+                SldprtLossCode::DesignRevolveAxisFirstLineAssumed,
+                "the revolve holds references to different sketch lines; the first is read as its \
+                 axis (sldprt-open-items.md DI-86)",
+                &self.first_lines,
+            ),
+            (
+                SldprtLossCode::DesignRevolveSecondAngleAssumed,
+                "the revolve states a second angle and no end condition; the decoder takes it to \
+                 turn both ways, by the second angle against the first",
+                &self.both_ways,
+            ),
+        ];
+        [inferred, disagrees, off_segment, unset, derived]
+            .into_iter()
+            .flatten()
+            .chain(differs)
+            .chain(unchecked)
+            .chain(
+                named
+                    .into_iter()
+                    .flat_map(|(code, text, features)| code.notes_about(features, text)),
+            )
+            .collect()
     }
 }
 
-fn axis_lines(code: SldprtLossCode, what: &str, revolves: &[AxisPick]) -> Option<LossNote> {
-    counted_note(
-        code,
-        revolves,
-        format_args!("revolves {what}"),
-        |(feature, name, line, among)| {
+fn axis_lines(code: SldprtLossCode, what: &str, revolves: &[AxisPick]) -> Vec<LossNote> {
+    revolves
+        .iter()
+        .map(|(feature, line, among)| {
+            let line = line
+                .as_ref()
+                .map_or("no line on the axis", SketchEntityId::as_str);
             let among = if *among > 1 {
                 format!(", one of {among} lines on the axis")
             } else {
                 String::new()
             };
-            format!(
-                "{} ({}{among})",
-                named(feature, name.as_deref()),
-                line.as_ref()
-                    .map_or("no line on the axis", SketchEntityId::as_str)
-            )
-        },
-    )
+            code.note_about(feature, format_args!("the revolve {what} ({line}{among})"))
+        })
+        .collect()
 }
 
 const MID_PLANE: u32 = 6;
@@ -211,7 +179,7 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     let input = objects.revolutions.inputs.get(&record.id);
     let stored = input.and_then(RevolutionInput::turned_axis);
     if stored.is_some() && input.is_some_and(|input| input.first_of_several) {
-        let revolve = (reader.feature.id.clone(), reader.feature.name.clone());
+        let revolve = reader.feature.id.clone();
         reader.out.revolves.first_lines.push(revolve);
     }
     let sensed = stored.is_some() && input.is_some_and(|input| input.sense.is_some());
@@ -267,7 +235,7 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         Some(reader.symmetric_turn())
     } else if (two_sided || unstated) && sensed {
         if unstated {
-            let revolve = (reader.feature.id.clone(), reader.feature.name.clone());
+            let revolve = reader.feature.id.clone();
             reader.out.revolves.both_ways.push(revolve);
         }
         let second = reader
@@ -311,7 +279,7 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 pub(in crate::design_v11) fn full_turn(angle: Option<PositiveAngle>) -> bool {
-    angle.is_some_and(|angle| (angle.get() - std::f64::consts::TAU).abs() <= EPS_REVOLVE_ANGLE_RAD)
+    angle.is_some_and(|angle| is_full_turn(angle.get(), EPS_REVOLVE_ANGLE_RAD))
 }
 
 fn side_angle(value: f64) -> Option<Angle> {
@@ -337,7 +305,7 @@ impl<'a> Reader<'a> {
                 return *end;
             }
         } else if let Some(zero) = self.zero_angle() {
-            let revolve = (self.feature.id.clone(), self.feature.name.clone());
+            let revolve = self.feature.id.clone();
             self.out.revolves.sense.push(revolve);
             self.inferred("definition.operation.value.span");
             return Limit::Amount(zero);
@@ -363,7 +331,7 @@ impl<'a> Reader<'a> {
                 self.unread("the sense of a partial turn");
                 return None;
             }
-            let revolve = (self.feature.id.clone(), self.feature.name.clone());
+            let revolve = self.feature.id.clone();
             self.out.revolves.sense.push(revolve);
             self.inferred("definition.operation.value.span");
         }
@@ -377,7 +345,7 @@ impl<'a> Reader<'a> {
             self.unread("the sense of a partial turn");
             return None;
         }
-        let revolve = (self.feature.id.clone(), self.feature.name.clone());
+        let revolve = self.feature.id.clone();
         self.out.revolves.sense.push(revolve);
         self.inferred("definition.operation.value.span");
         let face = self
@@ -481,15 +449,14 @@ impl<'a> Reader<'a> {
             let named = line.named.filter(|_| stored && unset).zip(sketch);
             let named = named.and_then(|(position, own)| line_record(own, position, context));
             if let Some(named) = named {
-                let (feature, name) = (self.feature.id.clone(), self.feature.name.clone());
-                let pick = (feature, name, Some(named.id.clone()), 1);
+                let pick = (self.feature.id.clone(), Some(named.id.clone()), 1);
                 self.out.revolves.unset.push(pick);
                 self.inferred("definition.operation.value.axis.inputs");
                 let named = PickTarget::SketchEntity(named.id.clone());
                 return Some(coincident(Self::picked(named)));
             }
             if stored {
-                let revolve = (self.feature.id.clone(), self.feature.name.clone());
+                let revolve = self.feature.id.clone();
                 self.out.revolves.off_plane.push(revolve);
             }
             return None;
@@ -507,7 +474,6 @@ impl<'a> Reader<'a> {
         let picked = read.or(first_spanning).or(chord).or(lines.first());
         let pick = (
             self.feature.id.clone(),
-            self.feature.name.clone(),
             picked.map(|on| on.line.id.clone()),
             lines.len(),
         );
@@ -615,10 +581,7 @@ fn on_axis<'a>(
         .iter()
         .filter(|entity| &entity.sketch == sketch)
         .filter_map(|entity| {
-            let curve = match &entity.definition {
-                EntityDefinition::Free(curve) => curve,
-                EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
-            };
+            let curve = entity.definition.solved_curve()?;
             let ends = line_on_axis(&frame, curve, line)?;
             let along = sub_vec(ends[1], ends[0]).dot(direction) > 0.0;
             Some(OnAxis {
@@ -798,10 +761,7 @@ fn profile_curves<'a>(sketch: &SketchId, context: &'a Context<'_>) -> Option<Vec
         .entities
         .iter()
         .filter(|entity| &entity.sketch == sketch && entity.construction != Some(true))
-        .map(|entity| match &entity.definition {
-            EntityDefinition::Free(curve) => Some(curve),
-            EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-        })
+        .map(|entity| entity.definition.solved_curve())
         .collect()
 }
 

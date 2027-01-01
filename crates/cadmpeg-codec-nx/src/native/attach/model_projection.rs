@@ -2,6 +2,7 @@
 //! Cross-section projection of `model` and `expressions` OM records onto
 //! `feature_history` operations.
 
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
@@ -27,6 +28,7 @@ use crate::om::model_objects::{
     point_feature_reference_index, resolve_unique_model, scan_om_sections, ExpressionObjectTable,
     ExtLinkTable, ModelObjectTable, OmSectionSpan, ResolvedSketch,
 };
+use crate::om::model_views::{first_layout_cache, model_views, ModelViews};
 
 use super::feature_projection::DatumProjection;
 
@@ -56,6 +58,8 @@ pub(super) struct ModelProjection {
     pub(super) thickens: BTreeMap<u64, ResolvedThicken>,
     pub(super) holes: BTreeMap<u64, ResolvedHole>,
     pub(super) patterns: BTreeMap<u64, ResolvedPattern>,
+    /// The views of each `model` section.
+    pub(super) views: Vec<ModelViews>,
 }
 
 impl ModelProjection {
@@ -93,12 +97,29 @@ impl ModelProjection {
             exp_tables_by_entry.insert(entry_offset, exp_tables);
         }
 
+        // The caches of the layouts have no object ID, so the first one ends the
+        // objects whose IDs are known.
+        for (entry, section) in &om_sections {
+            let table = entry.file_span().and_then(|(entry_offset, _)| {
+                let place = crate::om::checked_relocate(entry_offset, section.offset)?;
+                model_tables_by_entry
+                    .get_mut(&entry_offset)?
+                    .iter_mut()
+                    .find(|table| table.section_file_offset() == place)
+            });
+            if let Some(table) = table {
+                if let Some(cache) = first_layout_cache(table, &section.types) {
+                    table.set_first_cache(cache);
+                }
+            }
+        }
+
         for (entry, section) in om_sections {
             let Some((entry_offset, _)) = entry.file_span() else {
                 continue;
             };
             let Some(section_file_offset) =
-                entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(section.offset))
+                crate::om::checked_relocate(entry_offset, section.offset)
             else {
                 continue;
             };
@@ -111,6 +132,10 @@ impl ModelProjection {
             let Some(tables) = model_tables_by_entry.get(&entry_offset) else {
                 continue;
             };
+            let table = tables
+                .iter()
+                .find(|table| table.section_file_offset() == section_file_offset);
+            projection.views.extend(model_views(table, &section.types));
             let exp_tables = exp_tables_by_entry
                 .get(&entry_offset)
                 .map_or([].as_slice(), Vec::as_slice);
@@ -130,23 +155,16 @@ impl ModelProjection {
                 if record.label().value != "SKETCH" {
                     continue;
                 }
-                let Some(label_offset) = entry_offset.checked_add(
-                    cadmpeg_core::decode::u64_from_index(record.label().header.end_offset()),
-                ) else {
+                let Some(label_offset) =
+                    crate::om::checked_relocate(entry_offset, record.label().header.end_offset())
+                else {
                     continue;
                 };
                 if let Some((tol_csys_oid, sketch)) =
                     resolve_sketch(record, &ext_links, tables, length_scale, tolerances)
                 {
                     let mut note_owner = |oid: u32| {
-                        curve_oid_to_sketch
-                            .entry(oid)
-                            .and_modify(|existing| {
-                                if *existing != Some(label_offset) {
-                                    *existing = None;
-                                }
-                            })
-                            .or_insert(Some(label_offset));
+                        insert_consistent(&mut curve_oid_to_sketch, oid, label_offset);
                     };
                     note_owner(tol_csys_oid);
                     for entity in &sketch.entities {
@@ -162,9 +180,9 @@ impl ModelProjection {
 
             // Pass 2: resolve datums and feature constructions.
             for (_ordinal, record) in records {
-                let Some(label_offset) = entry_offset.checked_add(
-                    cadmpeg_core::decode::u64_from_index(record.label().header.end_offset()),
-                ) else {
+                let Some(label_offset) =
+                    crate::om::checked_relocate(entry_offset, record.label().header.end_offset())
+                else {
                     continue;
                 };
                 match record.label().value {

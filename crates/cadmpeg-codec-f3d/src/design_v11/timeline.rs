@@ -6,13 +6,17 @@
 //! record, else of the scope that the stream's authored order places at the
 //! item's position: an object's owned `Base Feature` scope takes the object's
 //! position, and a `JointOrigin` scope takes the position of the `Assemble`
-//! envelope bound to it. A linked scope that is no item and that repeats the
-//! operation of an item in another component is a member of its own before the
-//! item that follows it, with the name, the suppression and the rolled-back
-//! flag of the item that links it. An item with no such
-//! scope is a feature of the family its record type establishes, or a native
-//! feature named by that type. A timeline group item is no feature: each
-//! group is a folder over the run of its member items.
+//! envelope bound to it. A linked scope that states the operation of an item
+//! takes the position of that item, with the name, the suppression and the
+//! rolled-back flag of the item. Another linked scope that is no item and that
+//! repeats the operation of an item in another component is a member of its own
+//! before the item that follows it, with the name, the suppression and the
+//! rolled-back flag of the item that links it. A component-mirror item is one
+//! feature with the steps that it owns; where another scope takes its position,
+//! the first step that mirrors a component is that feature. An item with no
+//! such scope is a feature of the family its record type establishes, or a native feature named
+//! by that type. A timeline group item is no feature: each group is a folder
+//! over the run of its member items.
 //!
 //! The rolled-back flags of the items' scope tails place the rollback marker
 //! of a timeline before its first rolled-back item. A timeline whose items
@@ -31,7 +35,6 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::ids::IdentityKeyTail;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -120,6 +123,7 @@ impl Projected {
 pub(super) struct ItemRecords<'a> {
     pub(super) types: &'a [SegmentType],
     pub(super) removals: Option<&'a super::removed_occurrences::Options>,
+    pub(super) mirrors: Option<&'a super::component_mirror::Items<'a>>,
 }
 
 pub(super) fn project(
@@ -189,6 +193,8 @@ pub(super) fn project(
             let mut members = Vec::with_capacity(items.len());
             let mut rolled_back = Vec::with_capacity(items.len());
             let mut positions = HashMap::<u64, (usize, usize)>::new();
+            // The place of the steps of each component-mirror item.
+            let mut steps_at = HashMap::<u64, (usize, usize)>::new();
             let mut states = HashMap::<u64, (Option<Dimension<bool>>, Option<bool>)>::new();
             let mut before = None;
             let entries = order.entries(&items.iter().map(|item| item.value).collect::<Vec<_>>());
@@ -198,6 +204,27 @@ pub(super) fn project(
                 if matches!(entry, Entry::Item(_)) && item_types.is_group(record) {
                     continue;
                 }
+                let owner = item_records
+                    .mirrors
+                    .and_then(|mirrors| mirrors.of_record(stream, record));
+                if let Some(owner) = owner {
+                    let states_mirror = order.feature(owner.record()).is_some()
+                        && owner
+                            .scope()
+                            .is_some_and(|scope| u64::from(scope.record_index) == record);
+                    if states_mirror {
+                        steps_at.insert(owner.record(), (members.len(), members.len()));
+                    } else {
+                        if let Some(at) = steps_at.get(&owner.record()).copied() {
+                            positions.insert(record, at);
+                        }
+                        continue;
+                    }
+                }
+                let mirror = item_records
+                    .mirrors
+                    .filter(|_| order.feature(record).is_none())
+                    .and_then(|mirrors| mirrors.item(stream, record)?.scope());
                 let scope = order.scope(record);
                 let stored = match entry {
                     Entry::Follower(record) => order.features.get(&record).copied(),
@@ -222,6 +249,10 @@ pub(super) fn project(
                         ),
                     },
                 };
+                if let Some(step) = mirror {
+                    feature.native_ref = native_record_id(step.id.clone());
+                    feature.suppressed = step.stored_suppression().map(Dimension::Literal);
+                }
                 if let Some(tail) = tail {
                     losses.extend(crate::design::features::tail_flag_assumption_notes(
                         tail,
@@ -237,10 +268,17 @@ pub(super) fn project(
                 let mut after_marker = scope
                     .and_then(|scope| scope.tail_flags)
                     .or_else(|| tail.copied())
+                    .or_else(|| mirror?.tail_flags)
                     .map(|flags| flags.rolled_back);
                 match entry {
                     Entry::Item(record) => {
                         positions.insert(record, (members.len(), members.len()));
+                        if item_records
+                            .mirrors
+                            .is_some_and(|mirrors| mirrors.item(stream, record).is_some())
+                        {
+                            steps_at.insert(record, (members.len(), members.len()));
+                        }
                         states.insert(record, (feature.suppressed.clone(), after_marker));
                         before = Some(record);
                     }
@@ -347,31 +385,25 @@ fn folders(
 ) -> Vec<Folder> {
     let mut runs = Vec::new();
     for group in groups {
-        let placed = group
+        let mut placed = group
             .members
             .iter()
             .filter_map(|member| positions.get(&u64::from(*member)).copied())
             .collect::<Vec<_>>();
-        let (Some(first), Some(last)) = (
-            placed.iter().map(|(first, _)| *first).min(),
-            placed.iter().map(|(_, last)| *last).max(),
-        ) else {
-            continue;
-        };
-        let Some(held) = placed.iter().try_fold(0_usize, |acc, &(first, last)| {
-            let span = last.checked_sub(first)?.checked_add(1_usize)?;
-            acc.checked_add(span)
-        }) else {
+        placed.sort_unstable();
+        let (Some(&(first, _)), Some(&(_, last))) = (placed.first(), placed.last()) else {
             continue;
         };
         let (Ok(first), Ok(last)) = (u32::try_from(first), u32::try_from(last)) else {
             continue;
         };
-        if placed.len() != group.members.len()
-            || last
-                .checked_sub(first)
-                .and_then(|span| usize::try_from(span).ok())
-                != held.checked_sub(1_usize)
+        let complete = placed.len() == group.members.len();
+        // The steps of a component-mirror item have the place of the item.
+        placed.dedup();
+        if !complete
+            || placed
+                .windows(2)
+                .any(|pair| pair[0].1.checked_add(1_usize) != Some(pair[1].0))
         {
             losses.push(F3dLossCode::HistoryTimelineGroupUnread.note(format!(
                 "timeline {id}: the members of group {} are no run of its items; they stand in no folder",
@@ -578,7 +610,7 @@ fn unprojected_item(
             losses.push(
                 F3dLossCode::FeatureNativeValueOmitted
                     .note(format!("feature {id}: {reason}."))
-                    .about(&id),
+                    .with_entity(id.as_str()),
             );
         }
     }
@@ -644,10 +676,7 @@ fn derived_timeline_identity(
     record: Option<u64>,
 ) -> cadmpeg_ir::ids::Identity {
     let (namespace, encoded) = cadmpeg_f3d_native::ids::derived(source, namespace);
-    let encoded = IdentityKeyTail::percent_encode(&encoded);
-    let key = cadmpeg_ir::ids::IdentityKey::from(encoded.as_str().len())
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(&encoded);
+    let key = cadmpeg_f3d_native::ids::length_prefixed(&encoded);
     let key = match record {
         Some(record) => key.colon(record),
         None => key,

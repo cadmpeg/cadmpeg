@@ -150,6 +150,7 @@ pub(super) fn linked_direction_losses(
     scope: &str,
     directions: &[patterns::DesignRectangularPatternDirection],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    use crate::layout::circular_pattern_linked_axis_record as flagged;
     use crate::layout::circular_pattern_typed_linked_axis_record as typed_linked;
     use crate::layout::rectangular_pattern_direction_record as frame;
     use crate::layout::rectangular_pattern_linked_extent_direction_record as linked_extent;
@@ -164,6 +165,10 @@ pub(super) fn linked_direction_losses(
         let (links, typed) = match end.checked_sub(start)? {
             linked::LEN | linked_extent::LEN => (
                 [linked::SELECTION_LINK_ONE, linked::SELECTION_LINK_TWO],
+                false,
+            ),
+            flagged::LEN => (
+                [flagged::SELECTION_LINK_ONE, flagged::SELECTION_LINK_TWO],
                 false,
             ),
             typed_linked::LEN => (
@@ -242,7 +247,7 @@ pub(super) fn linked_axis_loss(
     Some(
         crate::loss::F3dLossCode::FeatureCircularPatternAxisLinksNative.note(format!(
             "scope {scope} retains the auxiliary selection links of axis record {axis_record} in its native bytes; they name records [{}].",
-            targets.join(", ")
+            targets.iter().collect::<crate::loss::named_records::NamedRecords>()
         )),
     )
 }
@@ -465,6 +470,7 @@ fn exact_pattern_direction_frame(
         ) if circular_axis && unflagged() => 1,
         (circular::LEN, circular::CONTROL_VALUE) if circular_axis => 0,
         (linked_circular::LEN, circular::CONTROL_VALUE) if circular_axis && unflagged() => 1,
+        (linked_circular::LEN, 7 | 8 | 10) if !circular_axis && unflagged() => 1,
         (compact::LEN | linked_extent::LEN, 1..) if circular_axis => 0,
         (
             frame::LEN | compact::LEN | compact_extent::LEN | linked::LEN | linked_extent::LEN,
@@ -472,7 +478,7 @@ fn exact_pattern_direction_frame(
         ) if !circular_axis => 0,
         _ => return None,
     };
-    let circular_links = circular_axis && length == linked_circular::LEN;
+    let circular_links = length == linked_circular::LEN;
     let compact_spacing = length == compact::LEN;
     let linked_unflagged = length == linked_extent::LEN;
     let linked_record = length == linked::LEN || linked_unflagged;

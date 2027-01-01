@@ -116,6 +116,7 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
             joints: Vec::new(),
             histories: std::collections::BTreeMap::new(),
             linear_tolerances: std::collections::HashMap::new(),
+            replaced: std::collections::BTreeMap::new(),
         }
         .merge(
             &mut ir,
@@ -137,6 +138,28 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
         }
         assert!(report.losses.contains(&other_loss));
     }
+}
+
+#[test]
+fn a_loss_of_a_member_names_its_feature_by_the_id_of_the_merged_document() {
+    use crate::loss::F3dLossCode;
+
+    let feature = "f3d:model:feature#1";
+    let mut losses = [F3dLossCode::FeatureDirectionFrameAssumed
+        .note(format!("feature {feature}: the frame is assumed."))
+        .with_entity(feature)
+        .about("f3d:design:scope#2")];
+    crate::f3z::merge::rescope_losses(
+        &mut losses,
+        |_| None,
+        |_| Ok(None),
+        |id| crate::f3z::merge::rescope_text(id, "member"),
+    )
+    .unwrap();
+    let merged = rescope(feature, "member").unwrap();
+    assert_eq!(losses[0].entity.as_deref(), Some(merged.as_str()));
+    assert!(losses[0].is_about(&merged));
+    assert!(losses[0].is_about("f3d:member@design:scope#2"));
 }
 
 #[test]
@@ -720,6 +743,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             joints: vec![root_joint],
             histories: std::collections::BTreeMap::new(),
             linear_tolerances: std::collections::HashMap::new(),
+            replaced: std::collections::BTreeMap::new(),
         };
         let merged = merger
             .merge(

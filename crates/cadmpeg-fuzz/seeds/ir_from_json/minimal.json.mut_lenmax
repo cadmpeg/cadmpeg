@@ -1,5 +1,5 @@
 {
-  "ir_version": "12",
+  "ir_version": "11",
   "fragment": false,
   "scope": {
     "model": true,
@@ -24,9 +24,10 @@
     "loops": [],
     "coedges": [],
     "edges": [],
-    "vertices": [],
+    "vertices"ÿÿÿÿ,
     "points": [],
-    "surfaces": []ÿÿÿÿ  "curves": [],
+    "surfaces": [],
+    "curves": [],
     "subds": [],
     "pcurves": [],
     "procedural_surfaces": [],
@@ -51,8 +52,7 @@
     "physics_scenes": [],
     "solver_settings": [],
     "declared_measures": [],
-    "point_clouds": [],
-    "saved_views": []
+    "point_clouds": []
   },
   "design": {
     "scopes": [],
@@ -72,12 +72,6 @@
     "arrangements": [],
     "publications": [],
     "evaluations": [],
-    "welds": [],
-    "cable_routes": [],
-    "motion_studies": [],
-    "motion_traces": [],
-    "contact_sets": [],
-    "configuration_rules": [],
     "names": []
   },
   "process": {

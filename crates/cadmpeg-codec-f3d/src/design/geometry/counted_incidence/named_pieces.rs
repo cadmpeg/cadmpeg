@@ -89,7 +89,10 @@ pub(in crate::design) fn loops_of_rings(
 /// longer lies on the ring. The pieces are adjacent when the curve has one
 /// entry. `None` when these choices close no loop or more than one, when a
 /// choice is not read, when a changed curve divides the area of the loop, or
-/// when every curve of a ring was changed.
+/// when every curve of a ring was changed. With more than
+/// [`MAX_CHANGED_RING_CHOICES`] choices, the one with every piece of today is
+/// tried alone: every other choice names a part of its edges, and a part of a
+/// closed loop closes none.
 pub(in crate::design) fn loops_of_changed_rings(
     rings: &[CountedMembers],
     sketch: &Sketch,
@@ -139,6 +142,9 @@ pub(in crate::design) fn loops_of_changed_rings(
             }
         }
         let Some(walk) = found else {
+            if choices.is_limited {
+                work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
+            }
             return Ok(None);
         };
         // The pick can be either part of a divided area.
@@ -203,7 +209,7 @@ fn same_walk(left: &[Edge<'_>], right: &[Edge<'_>], tolerance: f64) -> bool {
         })
 }
 
-/// The largest number of entry choices that are tried for one ring.
+/// The largest number of entry choices that are compared for one ring.
 // resource-cap: MAX_CHANGED_RING_CHOICES = 4
 pub(in crate::design::geometry) const MAX_CHANGED_RING_CHOICES: usize = 256;
 
@@ -212,19 +218,21 @@ pub(in crate::design::geometry) const MAX_CHANGED_RING_CHOICES: usize = 256;
 struct ChangedCurves {
     /// The entries of the other curves.
     kept: CountedMembers,
-    /// The entries that each changed curve can have. The first choice has none.
+    /// The entries that each changed curve can have.
     choices: Vec<Vec<CountedMembers>>,
     /// The number of combinations of these choices.
     count: usize,
+    /// Whether there are more than [`MAX_CHANGED_RING_CHOICES`] combinations.
+    /// `choices` then has every piece of each changed curve alone.
+    is_limited: bool,
     /// The middle of each piece of a changed curve that joins two points of
     /// the other curves, or that is a full circle.
     joining: Vec<Point2>,
 }
 
 impl ChangedCurves {
-    /// `None` when no curve or every curve was changed, when the entries of a
-    /// changed curve have different directions, or when there are more than
-    /// [`MAX_CHANGED_RING_CHOICES`] combinations.
+    /// `None` when no curve or every curve was changed, or when the entries of a
+    /// changed curve have different directions.
     fn of(
         ring: &[(SketchEntityUse, [u32; 2])],
         entities: &[SketchEntity],
@@ -255,8 +263,9 @@ impl ChangedCurves {
             return None;
         }
         let mut kept = ring.to_vec();
+        let mut named = Vec::new();
         let mut choices = Vec::new();
-        let mut count = 1_usize;
+        let mut count = Some(1_usize);
         for (curve, pieces) in changed {
             let entries = ring
                 .iter()
@@ -267,32 +276,34 @@ impl ChangedCurves {
             if further.iter().any(|other| other.reversed != entry.reversed) {
                 return None;
             }
-            let limit = MAX_CHANGED_RING_CHOICES.checked_div(count)?;
-            let sets = if further.is_empty() {
-                adjacent_pieces(pieces, limit)
-            } else {
-                sets_of_pieces(pieces, limit)
+            let members = |ordinals: Vec<u32>| {
+                ordinals
+                    .into_iter()
+                    .map(|ordinal| ((*entry).clone(), [ordinal, pieces]))
+                    .collect::<CountedMembers>()
             };
-            let Some(sets) = sets else {
-                work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
-                return None;
-            };
-            count = count.checked_mul(sets.len())?;
-            choices.push(
-                sets.into_iter()
-                    .map(|set| {
-                        set.into_iter()
-                            .map(|ordinal| ((*entry).clone(), [ordinal, pieces]))
-                            .collect::<CountedMembers>()
-                    })
-                    .collect::<Vec<_>>(),
-            );
+            named.push(vec![members((1..=pieces).collect())]);
+            let limit = count.and_then(|count| MAX_CHANGED_RING_CHOICES.checked_div(count));
+            let sets = limit.and_then(|limit| {
+                if further.is_empty() {
+                    adjacent_pieces(pieces, limit)
+                } else {
+                    sets_of_pieces(pieces, limit)
+                }
+            });
+            count = sets
+                .as_ref()
+                .zip(count)
+                .and_then(|(sets, count)| count.checked_mul(sets.len()));
+            choices.extend(sets.map(|sets| sets.into_iter().map(members).collect::<Vec<_>>()));
             kept.retain(|(use_, _)| &use_.entity != curve);
         }
+        let is_limited = count.is_none();
         Some(Self {
             kept,
-            choices,
-            count,
+            choices: if is_limited { named } else { choices },
+            count: count.unwrap_or(1),
+            is_limited,
             joining,
         })
     }
@@ -554,6 +565,39 @@ pub(in crate::design) fn members_of_whole_curves(
         }
     }
     Some(members)
+}
+
+/// The number of pieces into which the curves of `ring` cut each other, by their
+/// crossings, by near ends, and by contacts. `None` when a curve is not read.
+pub(in crate::design) fn piece_counts(
+    ring: &[(SketchEntityUse, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<Vec<(SketchEntityId, [u32; 3])>> {
+    if !ring
+        .len()
+        .checked_mul(ring.len())
+        .is_some_and(|count| work.arrangement.charge_by(count))
+    {
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
+        return None;
+    }
+    let curves = ring_curves(ring, entities, work)?;
+    curves
+        .iter()
+        .enumerate()
+        .map(|(index, (curve, _))| {
+            let count = |kind| {
+                let partition = pieces_among(&curves, index, kind, tolerance)?;
+                u32::try_from(partition.ranges.len()).ok()
+            };
+            let crossings = count(Cuts::Crossings)?;
+            let [near, contacts] =
+                [Cuts::Near, Cuts::Contacts].map(|kind| count(kind).unwrap_or(crossings));
+            Some((curve.id().clone(), [crossings, near, contacts]))
+        })
+        .collect()
 }
 
 /// A part of a curve that an entry of a ring names.
@@ -942,18 +986,21 @@ fn directed_loops(
     tolerance: f64,
 ) -> Option<Vec<Vec<Edge<'_>>>> {
     edges.reverse();
-    let mut nodes = PointGrid::<Point2, 2>::new(2.0 * tolerance);
+    let open = edges.iter().filter(|edge| !edge.closed);
+    let joints =
+        PointGrid::<Point2, 2>::of(2.0 * tolerance, open.flat_map(|edge| edge.ends)).joints();
+    let mut joints = joints.chunks_exact(2);
     let ends = edges
         .iter()
         .enumerate()
         .map(|(index, edge)| {
             if edge.closed {
-                [(true, index); 2]
-            } else {
-                edge.ends.map(|end| (false, nodes.weld(end)))
+                return Some([(true, index); 2]);
             }
+            let pair = joints.next()?;
+            Some([(false, pair[0]), (false, pair[1])])
         })
-        .collect::<Vec<_>>();
+        .collect::<Option<Vec<_>>>()?;
     let mut edges = edges.into_iter().map(Some).collect::<Vec<_>>();
     chains(&ends)
         .into_iter()

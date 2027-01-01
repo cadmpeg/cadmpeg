@@ -78,7 +78,7 @@ pub(crate) fn omitted_operands_loss<'o>(
             "feature {id}: the design operation does not state {}.",
             operands.join(", ")
         ))
-        .about(id)
+        .with_entity(id.as_str())
         .with_fields(operands)
 }
 
@@ -172,7 +172,7 @@ pub(in crate::design_v11) fn restate(
         if let Some(suffixes) = unnamed(&assumed) {
             losses.push(F3dLossCode::FeatureBaseFeatureStateBodyAssumed.note(format!(
                 "feature {id}: no body-map pair names {suffixes}; the state after the feature adds as many other bodies, which are read as its results (DR-4190)"
-            )));
+            )).with_entity(id.as_str()));
         }
         restated.base.insert(id, remaining);
     }
@@ -228,8 +228,7 @@ fn unnamed(suffixes: &BTreeSet<u64>) -> Option<String> {
             let several = several
                 .iter()
                 .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
+                .collect::<crate::loss::named_records::NamedRecords>();
             Some(format!(
                 "the body entity suffixes {several}, and no record states which body each of them selects"
             ))
@@ -369,8 +368,7 @@ pub(in crate::design_v11) fn suffixes(operation: &FeatureOperation) -> Option<Ve
         .iter()
         .map(|value| match value {
             NativeOption::Integer(Dimension::Literal(value)) => u64::try_from(*value).ok(),
-            NativeOption::Text(Dimension::Literal(value)) => value.as_str().parse().ok(),
-            _ => None,
+            other => other.literal_text()?.parse().ok(),
         })
         .collect()
 }

@@ -95,7 +95,7 @@ fn extrude(direction: [f64; 3], extent: ExtrudeExtent) -> Operation {
         travel: Travel::new(direction),
         extent: Some(extent),
         effect: Effect::Join,
-        solid: Some(true),
+        solid: Some(cadmpeg_ir::design::options::BodyForm::Solid),
     })
 }
 
@@ -342,7 +342,7 @@ fn hole_direction_requires_agreement_of_all_placements() {
 
 #[test]
 fn round_and_chamfer_with_unread_or_native_edges_are_partial() {
-    use crate::decode::operation::{Chamfer, Operand};
+    use crate::decode::operation::{Chamfer, ChamferSize, Operand};
     let round = project(Operation::Round(Round {
         edges: Operand::Unread,
         radius: Some(positive(2.0)),
@@ -350,9 +350,55 @@ fn round_and_chamfer_with_unread_or_native_edges_are_partial() {
     assert!(round.partial);
     let chamfer = project(Operation::Chamfer(Chamfer {
         edges: Operand::Native("creo:allfeatur:edgs#1".to_owned()),
-        distance: Some(positive(2.0)),
+        size: Some(ChamferSize::Distance(positive(2.0))),
+        reference: Operand::Unread,
     }));
     assert!(chamfer.partial);
+}
+
+#[test]
+fn a_two_value_chamfer_is_complete_only_with_its_reference_face() {
+    use crate::decode::operation::{Chamfer, ChamferSize, Operand};
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::dressup::ChamferSize as Stated;
+    let angle = cadmpeg_ir::scalar::InteriorAngle::new(0.5).expect("angle");
+    let literal = |value| Some(Dimension::Literal(positive(value)));
+    for (size, expected) in [
+        (
+            ChamferSize::Distances(positive(2.0), positive(3.0)),
+            Stated::Distances {
+                first: literal(2.0),
+                second: literal(3.0),
+            },
+        ),
+        (
+            ChamferSize::DistanceAngle(positive(2.0), angle),
+            Stated::DistanceAngle {
+                distance: literal(2.0),
+                angle: Some(Dimension::Literal(angle)),
+            },
+        ),
+    ] {
+        for (reference, known) in [(generated(7), true), (Operand::Unread, false)] {
+            let projected = project(Operation::Chamfer(Chamfer {
+                edges: Operand::Input {
+                    entities: vec![(
+                        cadmpeg_ir::design::ids::FeatureId::mint("creo:model:feature#4")
+                            .expect("feature"),
+                        12,
+                    )],
+                },
+                size: Some(size),
+                reference,
+            }));
+            assert_eq!(projected.partial, !known);
+            let FeatureOperation::Chamfer(chamfer) = projected.operation else {
+                panic!("chamfer");
+            };
+            assert_eq!(chamfer.sets[0].size.as_ref(), Some(&expected));
+            assert_eq!(chamfer.sets[0].reference.is_some(), known);
+        }
+    }
 }
 
 #[test]

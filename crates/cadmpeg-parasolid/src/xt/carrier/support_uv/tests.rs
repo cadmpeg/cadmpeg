@@ -584,7 +584,6 @@ fn a_coupled_blend_lane_admits_the_tolerance_of_its_spine_cache() {
                 &geometry_budget,
                 super::SupportUvLaneWork::default(),
             ),
-            cadmpeg_core::parallelism(),
             &mut BTreeMap::new(),
             (&mut BTreeMap::new(), &ledger),
         )
@@ -813,19 +812,21 @@ fn complete_within(
     let support_budget = WorkBudget::new(support_samples);
     let geometry_budget = GeometryWorkBudget::from_context(ctx, geometry_work);
     let ledger = super::CompletionLedger::default();
-    complete_support_uv_with_budget_and_endpoint_witnesses(
-        ir,
-        std::slice::from_ref(pending),
-        (&support_budget, &geometry_budget),
-        (&support_budget, &geometry_budget),
-        super::SupportUvCompletionScope {
-            raises: &ledger,
-            endpoint_witnesses: &mut BTreeMap::new(),
-            lane_work: super::SupportUvLaneWork::default(),
-            workers: 1,
-        },
-    )
-    .expect("completion stays within session limits");
+    geometry_budget
+        .with_workers(1, || {
+            complete_support_uv_with_budget_and_endpoint_witnesses(
+                ir,
+                std::slice::from_ref(pending),
+                (&support_budget, &geometry_budget),
+                (&support_budget, &geometry_budget),
+                super::SupportUvCompletionScope {
+                    raises: &ledger,
+                    endpoint_witnesses: &mut BTreeMap::new(),
+                    lane_work: super::SupportUvLaneWork::default(),
+                },
+            )
+        })
+        .expect("completion stays within session limits");
     (geometry_budget.consumed(), ledger)
 }
 
@@ -1118,7 +1119,6 @@ fn a_lane_reproduces_its_chart_within_the_modeller_linear_precision() {
                 raises: &ledger,
                 endpoint_witnesses: &mut BTreeMap::new(),
                 lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
-                workers: cadmpeg_core::parallelism(),
             },
         )
         .expect("completion stays within session limits");
@@ -1142,7 +1142,6 @@ fn invalidation_keeps_a_lane_within_modeller_linear_precision() {
                 raises: &ledger,
                 endpoint_witnesses: &mut BTreeMap::new(),
                 lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
-                workers: cadmpeg_core::parallelism(),
             },
         )
         .expect("completion stays within session limits");
@@ -1514,19 +1513,21 @@ fn nurbs_continuation_seed_refines_past_loose_chordal_tolerance() {
         let support_budget = WorkBudget::new(1_000);
         let budget = GeometryWorkBudget::from_context(ctx, 100_000);
         let ledger = super::CompletionLedger::default();
-        complete_support_uv_with_budget_and_endpoint_witnesses(
-            &mut ir,
-            &pending,
-            (&support_budget, &budget),
-            (&support_budget, &budget),
-            super::SupportUvCompletionScope {
-                raises: &ledger,
-                endpoint_witnesses: &mut BTreeMap::new(),
-                lane_work: super::SupportUvLaneWork::default(),
-                workers: 1,
-            },
-        )
-        .unwrap();
+        budget
+            .with_workers(1, || {
+                complete_support_uv_with_budget_and_endpoint_witnesses(
+                    &mut ir,
+                    &pending,
+                    (&support_budget, &budget),
+                    (&support_budget, &budget),
+                    super::SupportUvCompletionScope {
+                        raises: &ledger,
+                        endpoint_witnesses: &mut BTreeMap::new(),
+                        lane_work: super::SupportUvLaneWork::default(),
+                    },
+                )
+            })
+            .unwrap();
         let ProceduralCurveDefinition::Intersection { context, .. } =
             ir.geometry.procedural_curves[0].definition()
         else {

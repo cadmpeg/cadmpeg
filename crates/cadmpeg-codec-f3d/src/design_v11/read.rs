@@ -7,7 +7,7 @@
 
 use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::brep::Topology;
@@ -68,7 +68,7 @@ use cadmpeg_f3d_native::records::feature::combine::{
     DesignCombineOperation, DesignCombineToolEntity,
 };
 use cadmpeg_f3d_native::records::feature::derived_base::{
-    derived_base_groups, derived_base_owner, named_owner, partly_captured_owners,
+    derived_base_groups, named_owner, DerivedBaseGroup, NamedOwner,
 };
 use cadmpeg_f3d_native::records::feature::derived_context::{
     DesignDerivedContext, DesignDerivedContextScope,
@@ -209,6 +209,7 @@ pub(super) struct Index<'a> {
     curves: crate::design::sketch_curves::SketchCurveIndex<'a>,
     curves_by_record: FastMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
     points: HashMap<(&'a str, u64, u64), Option<&'a SketchPoint>>,
+    points_by_record: HashMap<(&'a str, u32), Option<&'a SketchPoint>>,
     origins: HashMap<&'a str, HashMap<u64, OriginEntity>>,
     component_origins: HashMap<&'a str, HashMap<String, HashMap<u64, OriginEntity>>>,
     root_component_uuids: HashMap<&'a str, String>,
@@ -226,13 +227,16 @@ pub(super) struct Index<'a> {
     inline_meshes: HashMap<(&'a str, u32), Option<&'a DesignInlineMesh>>,
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
-    derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
+    derived_bases: HashMap<(&'a str, u32), DerivedBaseGroup<'a>>,
     derived_contexts: super::derived_context::Contexts<'a>,
-    partly_captured: HashSet<(&'a str, u32)>,
     work_points: FastMap<FeatureId, FinitePoint3>,
+    /// The scopes of the work planes, work axes, and work points.
+    datums: FastMap<FeatureId, &'a DesignParameterScope>,
     history: &'a [Feature],
     records: &'a Records,
     scope_histories: ScopeHistories,
+    /// The component-mirror items that are one operation with their steps.
+    pub(super) mirrors: super::component_mirror::Items<'a>,
 }
 
 /// The order of the features in the containers of a design (cadir-v11.md
@@ -374,6 +378,9 @@ pub(super) struct Read<'a> {
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
     spatial_entity_ids: BTreeSet<&'a SpatialSketchEntityId>,
     pub(super) tolerances: cadmpeg_ir::units::Tolerances,
+    /// The Design assets of the documents in the container, in lowercase,
+    /// where each one is known.
+    pub(super) held_assets: Option<&'a BTreeSet<String>>,
 }
 
 pub(super) struct LimitReach {
@@ -389,6 +396,13 @@ pub(super) struct LimitReach {
 struct ToolReach {
     context: Option<PickContext>,
     stands: bool,
+}
+
+/// The component of a datum that a feature picks in another component.
+pub(super) struct DatumReach {
+    pub(super) context: Option<PickContext>,
+    /// Whether both components stand as the operand group stores them.
+    pub(super) stands: bool,
 }
 
 pub(super) struct ProfileReach {
@@ -610,6 +624,18 @@ impl<'a> Index<'a> {
         for groups in fillet_radius_groups.values_mut() {
             groups.sort_by_key(|group| group.group_ordinal);
         }
+        let mut scopes =
+            unique_index(records.design_parameter_scopes.iter().filter_map(|scope| {
+                Some(((native_stream(&scope.id)?, scope.record_index), scope))
+            }));
+        scopes.extend(
+            crate::design::features::operations(
+                &records.design_parameter_scopes,
+                records.order_records(),
+            )
+            .into_iter()
+            .map(|(item, operation)| (item, Some(operation))),
+        );
         let origin_summary = OriginSummaryIndex::new(&records.design_types);
         let origin_streams = records
             .design_parameter_scopes
@@ -647,9 +673,7 @@ impl<'a> Index<'a> {
                     ))
                 },
             )),
-            scopes: unique_index(records.design_parameter_scopes.iter().filter_map(|scope| {
-                Some(((native_stream(&scope.id)?, scope.record_index), scope))
-            })),
+            scopes,
             entity_scopes: EntityScopes::new(&records.design_parameter_scopes),
             groups,
             faces: unique_index(records.design_face_operands.iter().filter_map(|operand| {
@@ -736,6 +760,9 @@ impl<'a> Index<'a> {
                     point,
                 ))
             })),
+            points_by_record: unique_index(records.sketch_points.iter().filter_map(|point| {
+                Some(((native_stream(&point.id)?, point.record_index), point))
+            })),
             origins,
             component_origins,
             root_component_uuids: records
@@ -793,6 +820,7 @@ impl<'a> Index<'a> {
             history,
             records,
             scope_histories: scope_histories.clone(),
+            mirrors: super::component_mirror::Items::default(),
             body_rows: BodyRows::new(&records.design_body_bindings),
             meshes,
             partial_meshes,
@@ -808,9 +836,11 @@ impl<'a> Index<'a> {
                     image,
                 ))
             })),
-            derived_bases: derived_base_groups(&records.design_parameter_scopes),
+            derived_bases: derived_base_groups(
+                &records.design_parameter_scopes,
+                &records.design_body_bindings,
+            ),
             derived_contexts: super::derived_context::index(&records.design_derived_contexts),
-            partly_captured: partly_captured_owners(&records.design_parameter_scopes),
             work_points: records
                 .design_parameter_scopes
                 .iter()
@@ -824,6 +854,19 @@ impl<'a> Index<'a> {
                     let pt = crate::design::datum::position(stored)?;
                     Some((crate::record_ids::neutral_feature_id(scope), pt))
                 })
+                .collect(),
+            datums: records
+                .design_parameter_scopes
+                .iter()
+                .filter(|scope| {
+                    matches!(
+                        scope.kind(),
+                        DesignFeatureKind::WorkPlane
+                            | DesignFeatureKind::WorkAxis
+                            | DesignFeatureKind::WorkPoint
+                    )
+                })
+                .map(|scope| (crate::record_ids::neutral_feature_id(scope), scope))
                 .collect(),
         }
     }
@@ -900,6 +943,7 @@ impl<'a> Read<'a> {
                 .map(|entity| &entity.id)
                 .collect(),
             tolerances: cadmpeg_ir::units::Tolerances::default(),
+            held_assets: None,
             order: None,
         }
     }
@@ -1021,10 +1065,13 @@ impl<'a> Read<'a> {
     pub(super) fn derived_bases(
         &self,
         scope: &'a DesignParameterScope,
-    ) -> Option<&[&'a DesignParameterScope]> {
-        let key = (native_stream(&scope.id)?, derived_base_owner(scope)?);
+    ) -> Option<&DerivedBaseGroup<'a>> {
+        let Some(NamedOwner::Grouped(owner)) = named_owner(scope) else {
+            return None;
+        };
+        let key = (native_stream(&scope.id)?, owner);
         let group = self.index.derived_bases.get(&key)?;
-        let (first, rest) = group.split_first()?;
+        let (first, rest) = group.scopes.split_first()?;
         (first.id == scope.id
             && !rest.iter().any(|other| {
                 self.features
@@ -1039,47 +1086,30 @@ impl<'a> Read<'a> {
         &self,
         scope: &'a DesignParameterScope,
     ) -> Option<(&'a DesignDerivedContext, Vec<&'a DesignDerivedContextScope>)> {
-        let key = (native_stream(&scope.id)?, named_owner(scope)?);
+        let key = (
+            native_stream(&scope.id)?,
+            named_owner(scope)?.record_index(),
+        );
         let context = self.index.derived_contexts.get(&key)?;
         let led = context.scopes(
             self.derived_bases(scope)
-                .unwrap_or(&[scope])
+                .map_or(&[scope][..], |group| &group.scopes)
                 .iter()
                 .map(|scope| scope.record_index),
         )?;
         Some((context.record, led))
     }
 
-    pub(super) fn partly_captured(&self, scope: &'a DesignParameterScope) -> bool {
-        native_stream(&scope.id)
-            .zip(derived_base_owner(scope))
-            .is_some_and(|key| self.index.partly_captured.contains(&key))
-    }
-
-    pub(super) fn outputs_are(&self, scope: &DesignParameterScope, kind: BodyKind) -> bool {
-        scope.output_bodies.iter().all(|output| {
+    pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
+        if scope.output_bodies.is_empty() {
+            return BodyForm::of_kinds(scope.inserted_body_kind);
+        }
+        BodyForm::of_kinds(scope.output_bodies.iter().map(|output| {
             self.index
                 .bodies
                 .get(output)
-                .is_some_and(|body| body.kind == kind)
-        })
-    }
-
-    pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
-        let mut kinds = scope
-            .output_bodies
-            .iter()
-            .map(|output| self.index.bodies.get(output).map(|body| body.kind));
-        let kind = match kinds.next() {
-            Some(kind) => kind?,
-            None => scope.inserted_body_kind?,
-        };
-        kinds.all(|other| other == Some(kind)).then_some(())?;
-        match kind {
-            BodyKind::Solid => Some(BodyForm::Solid),
-            BodyKind::Sheet => Some(BodyForm::Sheet),
-            _ => None,
-        }
+                .map_or(BodyKind::General, |body| body.kind)
+        }))
     }
 
     pub(super) fn scope(
@@ -2030,8 +2060,10 @@ impl<'a> Read<'a> {
             .collect::<Vec<_>>();
         let context = |occurrence: &OccurrenceId| self.context(occurrence, component);
         losses.extend(combine_tools::refusal(feature, operation).or_else(|| {
-            let inserted = self.scope.inserted?;
-            inserted.state((feature, scope), operation, context, &mut picks)
+            match self.scope.inserted {
+                Some(inserted) => inserted.state((feature, scope), operation, context, &mut picks),
+                None => combine_tools::absent(feature, operation, &picks, self.held_assets),
+            }
         }));
         for (pick, tool) in picks.iter_mut().zip(operation.tools.iter()) {
             let entity = scope
@@ -2101,6 +2133,14 @@ impl<'a> Read<'a> {
         component: Option<&ProductDefinitionId>,
     ) -> Option<Picked> {
         self.path(occurrence, component).map(component_pick)
+    }
+
+    /// The component-mirror item that is one operation with its step `scope`.
+    pub(super) fn mirror_item(
+        &self,
+        scope: &DesignParameterScope,
+    ) -> Option<&'a super::component_mirror::Item<'a>> {
+        self.index.mirrors.of_step(scope)
     }
 
     /// The pick of the component `occurrence` in a feature of `component`, and
@@ -2217,6 +2257,19 @@ impl<'a> Read<'a> {
 
     pub(super) fn sketch_entity(&self, id: &str) -> Option<PickTarget> {
         self.sketch_entities.get(id)?.clone()
+    }
+
+    /// The sketch point at `record` of the Design stream that holds `scope`.
+    pub(super) fn sketch_point_record_target(
+        &self,
+        scope: &DesignParameterScope,
+        record: u32,
+    ) -> Option<PickTarget> {
+        let point = (*self
+            .index
+            .points_by_record
+            .get(&(native_stream(&scope.id)?, record))?)?;
+        self.sketch_entity(&point.id)
     }
 
     pub(super) fn sketch_curve_target(
@@ -2337,11 +2390,7 @@ impl<'a> Read<'a> {
 
     fn target(&self, scope: &'a DesignParameterScope, record: u32) -> Option<PickTarget> {
         let stream = native_stream(&scope.id)?;
-        if let Some(Some(selection)) =
-            self.index
-                .profile_curves
-                .get(&(stream, scope.record_index, record))
-        {
+        if let Some(selection) = Self::by_scope_record(scope, record, &self.index.profile_curves) {
             return self.within(stream, selection.owner_text.parse().ok()?);
         }
         let selection = self.entity(scope, record)?;
@@ -2452,10 +2501,7 @@ impl<'a> Read<'a> {
         axis: &AxisValue,
     ) -> Option<SketchEntityId> {
         let mut lines = self.planar_entities.iter().filter(|entity| {
-            let curve = match &entity.definition {
-                EntityDefinition::Free(curve) => Some(curve),
-                EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-            };
+            let curve = entity.definition.solved_curve();
             entity.sketch == *sketch
                 && curve
                     .filter(|curve| matches!(curve, PlanarCurve::Line { .. }))
@@ -2724,10 +2770,7 @@ impl<'a> Read<'a> {
                     .planar_entities
                     .iter()
                     .find(|entity| &entity.id == entity_id)?;
-                let curve = match &entity.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                }?;
+                let curve = entity.definition.solved_curve()?;
                 let PlanarCurve::Point(pt2) = curve else {
                     return None;
                 };
@@ -2736,10 +2779,7 @@ impl<'a> Read<'a> {
             }
             PickTarget::SpatialSketchEntity(entity_id) => {
                 let entity = self.spatial_entities_by_id.get(entity_id)?;
-                let curve = match &entity.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                }?;
+                let curve = entity.definition.solved_curve()?;
                 let SpatialCurve::Point(pt3) = curve else {
                     return None;
                 };
@@ -2769,10 +2809,7 @@ impl<'a> Read<'a> {
                     .planar_entities
                     .iter()
                     .find(|entity| &entity.id == id)?;
-                let curve = match &entity.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                }?;
+                let curve = entity.definition.solved_curve()?;
                 let PlanarCurve::Line { start, end } = curve else {
                     return None;
                 };
@@ -2918,6 +2955,74 @@ impl<'a> Read<'a> {
         component: Option<&ProductDefinitionId>,
     ) -> Option<PickContext> {
         self.component_context(self.datum_component(plane)?, component)
+    }
+
+    /// The component of `datum`, which the pick at `record` of `scope` names,
+    /// as seen from `component`, or from the definition of the scope. `None`
+    /// where the datum belongs to it, or where one of the two features has no
+    /// owner. The locators of the operand group tell several occurrences of a
+    /// component apart.
+    pub(super) fn datum_reach(
+        &self,
+        scope: &'a DesignParameterScope,
+        component: Option<&ProductDefinitionId>,
+        (datum, record): (&FeatureId, Option<u32>),
+    ) -> Option<DatumReach> {
+        let Scope {
+            definition,
+            places: held,
+            ..
+        } = self.scope;
+        let datum = *self.index.datums.get(datum)?;
+        let (held_by, scope_owner) = (datum.product_owner.as_ref()?, scope.product_owner.as_ref()?);
+        if held_by == scope_owner {
+            return None;
+        }
+        let own = component.unwrap_or(definition);
+        let Some(home) = self.owner_component(datum) else {
+            return Some(DatumReach {
+                context: None,
+                stands: false,
+            });
+        };
+        if home == own {
+            return None;
+        }
+        let stored = record.and_then(|record| {
+            let mut groups = self.groups(scope).iter();
+            let group = groups.find(|group| {
+                let mut members = group.members().iter();
+                members.any(|member| member.value == record)
+            })?;
+            let mut places = scope.operand_places.iter();
+            places.find(|places| places.group_record_index == group.record_index)
+        });
+        let named = stored.and_then(|places| {
+            let own_place = held.named_since(&places.own.keys, definition)?;
+            let target = held.named_since(&places.source.keys, definition)?;
+            (own_place.definition == own && target.definition == home)
+                .then_some((own_place, target))
+        });
+        let (context, present) = match named {
+            Some((own_place, target)) => (
+                Some(self.context_between(Some(own_place.path), target.path)),
+                own_place
+                    .placement
+                    .zip(target.placement)
+                    .and_then(|(own, target)| own.try_inverse_affine().ok()?.compose(target).ok()),
+            ),
+            None => (
+                self.component_context(home, component),
+                held.between(home, own, definition),
+            ),
+        };
+        let picked = stored.and_then(|places| places.source.placement_in(&places.own));
+        Some(DatumReach {
+            context,
+            stands: present
+                .zip(picked)
+                .is_some_and(|(present, picked)| agree(present, picked)),
+        })
     }
 
     /// The component that holds the construction entity of `plane`.
@@ -3130,7 +3235,7 @@ impl<'a> Read<'a> {
             return None;
         }
         let along = if plane.is_some() {
-            super::datum::work_plane(datum, &self.tolerances)?.normal
+            super::datum::component_plane(datum, &self.tolerances)?.normal
         } else {
             crate::design::datum::axis::direction(datum)?
         };
@@ -3261,7 +3366,7 @@ impl<'a> Read<'a> {
             .entity(scope, record)
             .filter(|selection| selection.secondary().is_none())?;
         if let Some(plane) = self.work_plane(scope, selection) {
-            return super::datum::work_plane(plane, &self.tolerances);
+            return super::datum::component_plane(plane, &self.tolerances);
         }
         let OriginEntity::Plane(ordinal) = self.origin_entity(scope, selection.primary_identity)?
         else {
@@ -3299,8 +3404,7 @@ impl<'a> Read<'a> {
         if self.names_face(scope, record) {
             return self.face_witness(scope, record);
         }
-        let key = (native_stream(&scope.id)?, scope.record_index, record);
-        let (recipe, slot) = (*self.index.edges.get(&key)?)?;
+        let (recipe, slot) = Self::by_scope_record(scope, record, &self.index.edges)?;
         let state = recipe.or(scope.previous_history_state_id())?;
         Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())
     }
@@ -3334,8 +3438,7 @@ impl<'a> Read<'a> {
         if let Some((slot, _)) = self.hole_start_face(scope, record) {
             return input(previous?, slot);
         }
-        let key = (native_stream(&scope.id)?, scope.record_index, record);
-        let (state, slot) = (*self.index.group_faces.get(&key)?)?;
+        let (state, slot) = Self::by_scope_record(scope, record, &self.index.group_faces)?;
         input(state, slot)
     }
 
@@ -3862,16 +3965,21 @@ impl<'a> Read<'a> {
     }
 
     fn has_one_component(&self, scope: &DesignParameterScope) -> bool {
+        if self.scope.spanned.len() != 1 {
+            return false;
+        }
+        let spaces = &self.index.records.design_component_naming_spaces;
         let stream = native_stream(&scope.id);
-        let mut components = self
-            .index
-            .records
-            .design_component_naming_spaces
+        let listed = spaces
             .iter()
-            .filter(|space| native_stream(&space.id) == stream)
-            .map(|space| space.component_record_index);
-        let first = components.next();
-        self.scope.spanned.len() == 1 && components.all(|component| Some(component) == first)
+            .any(|space| native_stream(&space.id) == stream);
+        !listed
+            || crate::history::scope_graph::sole_component(
+                spaces,
+                &self.index.records.design_types,
+                &scope.id,
+            )
+            .is_some()
     }
 
     fn profile_placement(
@@ -3919,10 +4027,7 @@ impl<'a> Read<'a> {
             .iter()
             .filter(|group| group.role() == DesignOperandRole::PROFILE)
             .flat_map(|group| group.members())
-            .map(|member| {
-                let key = (stream, scope.record_index, member.value);
-                *self.index.profile_curves.get(&key)?
-            })
+            .map(|member| Self::by_scope_record(scope, member.value, &self.index.profile_curves))
             .collect::<Option<Vec<_>>>()?;
         let first = selections.first()?;
         let owner = first.owner_text.parse::<u32>().ok()?;
@@ -4542,6 +4647,36 @@ mod tests {
                 read.line_direction(&pick),
                 Some(Vector3::new(0.0, 0.0, -1.0))
             );
+        });
+    }
+
+    #[test]
+    fn a_record_of_an_item_names_the_linked_scope_that_states_its_operation() {
+        use crate::design_v11::body::tests::{scope_at, Document, STREAM};
+        use crate::design_v11::tests::{tail_flags, timeline};
+        use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+
+        let mut item = scope_at(DesignFeatureKind::Extrude, 2);
+        item.linked_scopes = vec![2, 3];
+        item.tail_flags = Some(tail_flags([false; 2], true, false));
+        let mut operation = scope_at(DesignFeatureKind::Extrude, 3);
+        operation
+            .try_edit(|draft| {
+                draft.previous_history_state_id = Some(5);
+                draft.history_state_id = Some(6);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let named = operation.id.clone();
+        let later = scope_at(DesignFeatureKind::Mirror, 1);
+        let mut document = Document::new([later, item, operation]);
+        document.records.design_feature_timelines = vec![timeline(STREAM, 0, &[2, 1])];
+        with_read(&document, &BTreeSet::new(), |read| {
+            let later = &document.records.design_parameter_scopes[0];
+            for record in [2, 3] {
+                let scope = read.scope(later, record).expect("the scope of the record");
+                assert_eq!(scope.id, named, "{record}");
+            }
         });
     }
 

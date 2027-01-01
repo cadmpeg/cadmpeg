@@ -65,7 +65,7 @@ impl OmOperationStateStatus {
         source_entry: String,
         source_offset: u64,
     ) -> Option<Self> {
-        let end_offset = source_offset.checked_add(u64::try_from(body.byte_len()).ok()?)?;
+        let end_offset = crate::om::checked_relocate(source_offset, body.byte_len())?;
         let payload = match body.payload {
             StateStatusPayload::Plain => StateStatusPayload::Plain,
             StateStatusPayload::Linked {
@@ -208,7 +208,9 @@ impl Serialize for StateStatusPayload<String, Vec<u8>> {
 }
 impl<'de> Deserialize<'de> for StateStatusPayload<String, Vec<u8>> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::try_from(PayloadWire::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: PayloadWire| {
+            Self::try_from(wire)
+        })
     }
 }
 

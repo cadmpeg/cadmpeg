@@ -11,6 +11,7 @@ use crate::layout::{
     paramesh_collection_owner_backlink_prefix as collection_owner,
     paramesh_mesh_body_join_prefix as mesh_body, paramesh_scene_state as scene_state,
 };
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 use cadmpeg_test_support::bytes::push_lp;
 
 const COLLECTION: u32 = 100;
@@ -61,7 +62,7 @@ const TYPES: [(&str, &str, u32, &str); 20] = [
     ),
     (
         "EA90DA22-556C-4C61-89BB-20C2681B7A9D",
-        "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
+        DATA_MODEL_BASE_TYPE_GUID,
         7,
         "ParaMesh",
     ),
@@ -96,7 +97,7 @@ const TYPES: [(&str, &str, u32, &str); 20] = [
         "Fusion",
     ),
     (
-        "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
+        DATA_MODEL_BASE_TYPE_GUID,
         "98542EB9-A4F2-4137-A808-DBB5B3CD6159",
         1,
         "DataModel",
@@ -157,7 +158,7 @@ const TYPES: [(&str, &str, u32, &str); 20] = [
     ),
     (
         "A8D4060F-FDFA-4149-B877-5D651339221E",
-        "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
+        DATA_MODEL_BASE_TYPE_GUID,
         9,
         "Fusion",
     ),
@@ -181,6 +182,13 @@ pub(crate) enum BodyScene {
     State,
 }
 
+/// The bytes of a face-group scope between its indexed header and its fields.
+#[derive(Clone, Copy)]
+pub(crate) enum FaceGroupPrologue {
+    TenZeros,
+    Marked,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct MeshBodyCase {
     pub(crate) size: f32,
@@ -189,7 +197,7 @@ pub(crate) struct MeshBodyCase {
     pub(crate) scope: BodyScope,
     pub(crate) scene: BodyScene,
     pub(crate) wrapped: bool,
-    pub(crate) face_groups: bool,
+    pub(crate) face_groups: Option<FaceGroupPrologue>,
     pub(crate) reduced: Option<f32>,
     pub(crate) offset: f64,
 }
@@ -203,7 +211,7 @@ impl MeshBodyCase {
             scope: BodyScope::Import,
             scene: BodyScene::Node,
             wrapped: true,
-            face_groups: false,
+            face_groups: None,
             reduced: None,
             offset: 0.0,
         }
@@ -443,8 +451,22 @@ fn push_import_scope(stream: &mut Stream, bodies: &[u32]) {
     stream.push(SCOPE, IMPORT_SCOPE, &payload);
 }
 
-fn push_face_groups(stream: &mut Stream, index: u32, related: u32, source: u32) {
-    let mut payload = reference_after(10, BODY_OWNER);
+fn push_face_groups(
+    stream: &mut Stream,
+    index: u32,
+    related: u32,
+    source: u32,
+    prologue: FaceGroupPrologue,
+) {
+    let mut payload = match prologue {
+        FaceGroupPrologue::TenZeros => reference_after(10, BODY_OWNER),
+        FaceGroupPrologue::Marked => {
+            let mut payload = vec![0; 9];
+            payload.push(1);
+            payload.extend(reference_after(4, BODY_OWNER));
+            payload
+        }
+    };
     payload.extend(reference_after(1, BODY_OWNER));
     payload.extend_from_slice(&1_u32.to_le_bytes());
     push_marked_reference(&mut payload, related);
@@ -562,8 +584,8 @@ fn archive(
             push_marked_reference(&mut prefix, oldest);
             push_operation_scope(&mut stream, REDUCE, "MeshReduce", first + 12, prefix);
         }
-        if case.face_groups {
-            push_face_groups(&mut stream, first + 9, *first, first + 2);
+        if let Some(prologue) = case.face_groups {
+            push_face_groups(&mut stream, first + 9, *first, first + 2, prologue);
         }
     }
     let mut items = Vec::new();

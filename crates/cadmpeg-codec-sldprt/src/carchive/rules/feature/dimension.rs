@@ -9,10 +9,10 @@ use super::{
 use super::{DISPLAY_LEAD_MARKS, DISPLAY_PROBE};
 use crate::carchive::reader::{bad, Ptr, Reader, Res, V};
 use crate::carchive::rules::favhandle::view_block_end;
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::dimension_handle_end_before_5000 as end_before_5000;
 use crate::layout::display_object_lead as display_lead;
 use crate::layout::spatial_dim_handle_head as spatial_head;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 const DISPLAY_HEAD: usize = 151;
 
 /// The first `swVersion` whose display dimension writes [`DISPLAY_GAP`] bytes between its identifiers and its
@@ -848,8 +848,8 @@ pub(crate) fn displays(r: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::{dimhandle_tail, placement_with, skdimhandle, DIM_HANDLE_BARE_ZEROS};
-    use crate::framed_string::MARKER as STRING_MARKER;
     use crate::test_support::carchive::read_with;
+    use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
     #[test]
     fn placement_with_preserves_234_vs_262_when_both_markers_match() {

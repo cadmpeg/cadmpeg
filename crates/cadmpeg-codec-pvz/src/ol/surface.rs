@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::tessellation::{fan_indices, strip_indices, StripSwap};
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{index_from_u32, View};
@@ -476,23 +477,10 @@ fn triangles(
     }
     let first = mesh.triangles.len();
     let produced: Vec<[u32; 3]> = match record.tag {
-        tag if tag == u32::from(token::TESS_TRIANGLE_FAN) => indexes
-            .get(1..)
-            .unwrap_or_default()
-            .windows(2)
-            .map(|pair| [indexes[0], pair[0], pair[1]])
-            .collect(),
-        tag if tag == u32::from(token::TESS_TRIANGLE_STRIP) => indexes
-            .windows(3)
-            .enumerate()
-            .map(|(k, run)| {
-                if k % 2 == 0 {
-                    [run[0], run[1], run[2]]
-                } else {
-                    [run[1], run[0], run[2]]
-                }
-            })
-            .collect(),
+        tag if tag == u32::from(token::TESS_TRIANGLE_FAN) => fan_indices(indexes).collect(),
+        tag if tag == u32::from(token::TESS_TRIANGLE_STRIP) => {
+            strip_indices(indexes, StripSwap::Leading).collect()
+        }
         _ => {
             if indexes.len() % 3 != 0 {
                 return Err(CodecError::malformed(format_args!(

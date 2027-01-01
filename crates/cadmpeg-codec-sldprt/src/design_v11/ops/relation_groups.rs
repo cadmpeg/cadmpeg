@@ -11,9 +11,8 @@ use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::ops::shared::{RunSides, Spacing};
 use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, Operand, Planar, PlanarCurve, SketchPattern, SketchPatternAxis,
-    SketchPatternDirection, SketchPatternInstance, SketchPatternLayout, SketchPolygon,
-    SketchRelation,
+    Operand, Planar, PlanarCurve, SketchPattern, SketchPatternAxis, SketchPatternDirection,
+    SketchPatternInstance, SketchPatternLayout, SketchPolygon, SketchRelation,
 };
 use cadmpeg_ir::design::selection::{Anchor, PrincipalEntity, Selection};
 use cadmpeg_ir::design::stated_relation::Statement;
@@ -201,10 +200,7 @@ fn bound(
 
 pub(super) fn curve<'a>(context: &'a Context<'_>, id: &SketchEntityId) -> Option<&'a PlanarCurve> {
     let entity = context.entities.iter().find(|entity| &entity.id == id)?;
-    match &entity.definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }
+    entity.definition.solved_curve()
 }
 
 /// A point that a copy of `curve` has at the same place on it.
@@ -409,7 +405,7 @@ impl Reader<'_> {
 
     /// The point that `place` states, or the pick of the one outside the sketch.
     fn center(
-        &self,
+        &mut self,
         place: &RowPlace,
         read: &RowRelations,
         at: &Anchor,

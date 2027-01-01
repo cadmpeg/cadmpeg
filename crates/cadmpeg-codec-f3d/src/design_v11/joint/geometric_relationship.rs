@@ -214,12 +214,11 @@ pub(super) fn project_feature(
                 unvalued
                     .iter()
                     .map(u32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                    .collect::<crate::loss::named_records::NamedRecords>()
             )
         };
         return Err(format!(
-            "GeometricRelationship holds {} constraints; CADIR has no constraint-set operation{left_out}",
+            "GeometricRelationship holds {} constraints; CADIR v11 has no constraint-set operation{left_out}",
             relationship.constraints.len()
         ));
     }
@@ -354,7 +353,7 @@ pub(super) fn project_feature(
                 losses.push(F3dLossCode::AssemblyGeometricAngleSenseAssumed.note(format!(
                     "feature {} (scope {}): the angle is assumed to be measured from the pose in which the directions of the two operands are opposed{open}",
                     feature.id, scope.id
-                )));
+                )).with_entity(feature.id.as_str()));
             } else {
                 losses.push(F3dLossCode::AssemblyGeometricAlignmentNative.note(format!(
                     "feature {} (scope {}): Angle leaves alignment unset; the sense word {word} of the angular relation is unsettled",

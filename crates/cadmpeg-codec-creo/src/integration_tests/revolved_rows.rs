@@ -22,8 +22,8 @@ fn positional_revolved_rows_transfer_and_charge_only_the_short_extent_assumption
             payload.extend(body(envelope, FRAME, &suffix));
             payload.extend_from_slice(b"crv_array\0\xf8\0");
             let result = decode_prt(&build_prt("c", &[("VisibGeom", payload)]));
-            let geometry = &visible_surface(&result.ir().geometry.surfaces, 7).geometry;
-            match (kind, suffix.as_slice(), geometry) {
+            let surface = visible_surface(&result.ir().geometry.surfaces, 7);
+            match (kind, suffix.as_slice(), &surface.geometry) {
                 (0x25, _, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone))) => {
                     assert_eq!(<[f64; 3]>::from(cone.origin().get()), [4.0, -2.0, 3.0]);
                     assert_eq!(cone.half_angle().get(), 0.5);
@@ -44,7 +44,10 @@ fn positional_revolved_rows_transfer_and_charge_only_the_short_extent_assumption
                     .report()
                     .losses
                     .iter()
-                    .filter(|loss| loss.code == CreoLossCode::RevolvedRowExtentAssumed.kind())
+                    .filter(|loss| {
+                        loss.code == CreoLossCode::RevolvedRowExtentAssumed.kind()
+                            && loss.entity.as_deref() == Some(surface.id.as_str())
+                    })
                     .count(),
                 usize::from(shorten)
             );

@@ -19,7 +19,6 @@ use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
-use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
@@ -50,16 +49,7 @@ const Z: Vector3 = Vector3 {
 };
 
 fn tag(token: &str, face: i64) -> AsmHistoricalPersistentSubentityTag {
-    AsmHistoricalPersistentSubentityTag {
-        entity_kind: AsmHistoricalEntityKind::Face,
-        entity_ref: face,
-        selector: 1,
-        token: token.into(),
-        token_integer: 0,
-        design_references: vec![301].into(),
-        discriminator: 0,
-        ordinal: 0,
-    }
+    crate::test_support::history::face_name_tag(face, token, &[301])
 }
 
 fn state() -> AsmHistoricalTopology {
@@ -197,7 +187,7 @@ fn read_among(
             record_index: RECORD,
             name,
         }],
-        &[authored_timeline(STREAM, &[1, 2])],
+        crate::design::test_support::order_of(&[authored_timeline(STREAM, &[1, 2])]),
         &histories,
         scope_histories,
         &model_blobs
@@ -402,7 +392,7 @@ fn point_limit(bound: Option<&str>, tokens: &[&str], reference: i64) -> DesignDa
                 locus: DatumLocus::Unplaced,
             }),
         }],
-        &[authored_timeline(STREAM, &[1])],
+        crate::design::test_support::order_of(&[authored_timeline(STREAM, &[1])]),
         &histories,
         &scope_histories,
         &[],

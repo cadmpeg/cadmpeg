@@ -50,16 +50,7 @@ fn out_of_range() -> CodecError {
     CodecError::malformed("an F3D sketch-region tally leaves its range")
 }
 
-fn step_u64(value: u64, change: Change, by: u64) -> Result<u64, CodecError> {
-    match change {
-        Change::Add => value.checked_add(by),
-        Change::Remove => value.checked_sub(by),
-    }
-    .ok_or_else(out_of_range)
-}
-
-fn step_u32(value: u32, change: Change, by: u64) -> Result<u32, CodecError> {
-    let by = u32::try_from(by).map_err(|_| out_of_range())?;
+fn step(value: u64, change: Change, by: u64) -> Result<u64, CodecError> {
     match change {
         Change::Add => value.checked_add(by),
         Change::Remove => value.checked_sub(by),
@@ -101,14 +92,10 @@ impl Tally {
 
     fn changed(self, change: Change, delta: Self) -> Result<Self, CodecError> {
         Ok(Self {
-            wire_edges: step_u64(self.wire_edges, change, delta.wire_edges)?,
-            attributed_faces: step_u64(self.attributed_faces, change, delta.attributed_faces)?,
-            unlinked_loop_edges: step_u64(
-                self.unlinked_loop_edges,
-                change,
-                delta.unlinked_loop_edges,
-            )?,
-            loop_edges: step_u64(self.loop_edges, change, delta.loop_edges)?,
+            wire_edges: step(self.wire_edges, change, delta.wire_edges)?,
+            attributed_faces: step(self.attributed_faces, change, delta.attributed_faces)?,
+            unlinked_loop_edges: step(self.unlinked_loop_edges, change, delta.unlinked_loop_edges)?,
+            loop_edges: step(self.loop_edges, change, delta.loop_edges)?,
         })
     }
 
@@ -155,11 +142,11 @@ impl<T: Eq + Hash + Clone> Multiset<T> {
         match change {
             Change::Add => {
                 let count = self.0.entry(item.clone()).or_insert(0);
-                *count = step_u64(*count, change, 1)?;
+                *count = step(*count, change, 1)?;
             }
             Change::Remove => {
                 let count = self.0.get_mut(item).ok_or_else(out_of_range)?;
-                *count = step_u64(*count, change, 1)?;
+                *count = step(*count, change, 1)?;
                 if *count == 0 {
                     self.0.remove(item);
                 }
@@ -179,8 +166,8 @@ impl<T: Eq + Hash + Clone> Multiset<T> {
 
 #[derive(Clone, Copy, Default)]
 struct BodyTally {
-    region_count: u32,
-    failing_region_count: u32,
+    region_count: u64,
+    failing_region_count: u64,
 }
 
 impl BodyTally {
@@ -208,9 +195,9 @@ impl Bodies {
         verdict: Verdict,
     ) -> Result<(), CodecError> {
         let tally = self.tallies.entry(body.clone()).or_default();
-        tally.region_count = step_u32(tally.region_count, change, 1)?;
+        tally.region_count = step(tally.region_count, change, 1)?;
         if verdict == Verdict::Fails {
-            tally.failing_region_count = step_u32(tally.failing_region_count, change, 1)?;
+            tally.failing_region_count = step(tally.failing_region_count, change, 1)?;
         }
         let tally = *tally;
         self.settle(body, tally);
@@ -219,7 +206,7 @@ impl Bodies {
 
     fn count_failing(&mut self, body: &BodyId, change: Change, by: u64) -> Result<(), CodecError> {
         let tally = self.tallies.get_mut(body).ok_or_else(out_of_range)?;
-        tally.failing_region_count = step_u32(tally.failing_region_count, change, by)?;
+        tally.failing_region_count = step(tally.failing_region_count, change, by)?;
         let tally = *tally;
         self.settle(body, tally);
         Ok(())
@@ -394,7 +381,7 @@ impl Faces {
     fn attribute(&mut self, face: &FaceId, change: Change) -> Result<(), CodecError> {
         let node = self.nodes.entry(face.clone()).or_default();
         let before = node.attributes != 0;
-        node.attributes = step_u64(node.attributes, change, 1)?;
+        node.attributes = step(node.attributes, change, 1)?;
         if before != (node.attributes != 0) {
             for (shell, count) in node.shells.iter() {
                 self.shells
@@ -495,7 +482,7 @@ impl Edges {
     fn link(&mut self, edge: &EdgeId, change: Change) -> Result<(), CodecError> {
         let node = self.nodes.entry(edge.clone()).or_default();
         let before = node.links != 0;
-        node.links = step_u64(node.links, change, 1)?;
+        node.links = step(node.links, change, 1)?;
         if before != (node.links != 0) {
             // A link that appears takes the edge's coedges off the unlinked
             // count; the last one to go puts them back.
@@ -594,6 +581,46 @@ pub(crate) struct SketchRegionState<K> {
     graph: Edges,
 }
 
+fn remove_entry<K: Ord, R>(
+    rows: &mut BTreeMap<K, R>,
+    graph: &mut Edges,
+    key: &K,
+    apply: impl FnOnce(&mut Edges, &R, Change) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    match rows.remove(key) {
+        Some(row) => apply(graph, &row, Change::Remove),
+        None => Ok(()),
+    }
+}
+
+fn upsert_entry<K: Ord + Copy, R: PartialEq>(
+    rows: &mut BTreeMap<K, R>,
+    graph: &mut Edges,
+    key: K,
+    next: R,
+    apply: impl Fn(&mut Edges, &R, Change) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    if rows.get(&key) == Some(&next) {
+        return Ok(());
+    }
+    remove_entry(rows, graph, &key, &apply)?;
+    apply(graph, &next, Change::Add)?;
+    rows.insert(key, next);
+    Ok(())
+}
+
+fn apply_attribute(
+    graph: &mut Edges,
+    row: &AttributeRow,
+    change: Change,
+) -> Result<(), CodecError> {
+    match row {
+        AttributeRow::SketchEdge(edge) => graph.link(edge, change),
+        AttributeRow::Face(face) => graph.loops.faces.attribute(face, change),
+        AttributeRow::Inert => Ok(()),
+    }
+}
+
 impl<K: Ord + Copy> SketchRegionState<K> {
     pub(crate) fn new() -> Self {
         Self {
@@ -607,18 +634,6 @@ impl<K: Ord + Copy> SketchRegionState<K> {
         }
     }
 
-    fn faces_graph(&mut self) -> &mut Faces {
-        &mut self.graph.loops.faces
-    }
-
-    fn shells_graph(&mut self) -> &mut Shells {
-        &mut self.graph.loops.faces.shells
-    }
-
-    fn regions_graph(&mut self) -> &mut Regions {
-        &mut self.graph.loops.faces.shells.regions
-    }
-
     fn bodies_graph(&self) -> &Bodies {
         &self.graph.loops.faces.shells.regions.bodies
     }
@@ -628,23 +643,19 @@ impl<K: Ord + Copy> SketchRegionState<K> {
             id: row.id.clone(),
             body: row.body.clone(),
         };
-        if self.regions.get(&key) == Some(&next) {
-            return Ok(());
-        }
-        self.remove_region(key)?;
-        self.regions_graph()
-            .link(&next.id, &next.body, Change::Add)?;
-        self.regions.insert(key, next);
-        Ok(())
+        upsert_entry(
+            &mut self.regions,
+            &mut self.graph,
+            key,
+            next,
+            |graph, r, c| graph.loops.faces.shells.regions.link(&r.id, &r.body, c),
+        )
     }
 
     pub(crate) fn remove_region(&mut self, key: K) -> Result<(), CodecError> {
-        match self.regions.remove(&key) {
-            Some(row) => self
-                .regions_graph()
-                .link(&row.id, &row.body, Change::Remove),
-            None => Ok(()),
-        }
+        remove_entry(&mut self.regions, &mut self.graph, &key, |graph, r, c| {
+            graph.loops.faces.shells.regions.link(&r.id, &r.body, c)
+        })
     }
 
     pub(crate) fn upsert_shell(&mut self, key: K, row: &Shell) -> Result<(), CodecError> {
@@ -656,23 +667,19 @@ impl<K: Ord + Copy> SketchRegionState<K> {
                 ..Tally::ZERO
             },
         };
-        if self.shells.get(&key) == Some(&next) {
-            return Ok(());
-        }
-        self.remove_shell(key)?;
-        self.shells_graph()
-            .link(&next.id, &next.region, next.own, Change::Add)?;
-        self.shells.insert(key, next);
-        Ok(())
+        upsert_entry(
+            &mut self.shells,
+            &mut self.graph,
+            key,
+            next,
+            |graph, r, c| graph.loops.faces.shells.link(&r.id, &r.region, r.own, c),
+        )
     }
 
     pub(crate) fn remove_shell(&mut self, key: K) -> Result<(), CodecError> {
-        match self.shells.remove(&key) {
-            Some(row) => self
-                .shells_graph()
-                .link(&row.id, &row.region, row.own, Change::Remove),
-            None => Ok(()),
-        }
+        remove_entry(&mut self.shells, &mut self.graph, &key, |graph, r, c| {
+            graph.loops.faces.shells.link(&r.id, &r.region, r.own, c)
+        })
     }
 
     pub(crate) fn upsert_face(&mut self, key: K, row: &Face) -> Result<(), CodecError> {
@@ -680,21 +687,19 @@ impl<K: Ord + Copy> SketchRegionState<K> {
             id: row.id.clone(),
             shell: row.shell.clone(),
         };
-        if self.faces.get(&key) == Some(&next) {
-            return Ok(());
-        }
-        self.remove_face(key)?;
-        self.faces_graph()
-            .link(&next.id, &next.shell, Change::Add)?;
-        self.faces.insert(key, next);
-        Ok(())
+        upsert_entry(
+            &mut self.faces,
+            &mut self.graph,
+            key,
+            next,
+            |graph, r, c| graph.loops.faces.link(&r.id, &r.shell, c),
+        )
     }
 
     pub(crate) fn remove_face(&mut self, key: K) -> Result<(), CodecError> {
-        match self.faces.remove(&key) {
-            Some(row) => self.faces_graph().link(&row.id, &row.shell, Change::Remove),
-            None => Ok(()),
-        }
+        remove_entry(&mut self.faces, &mut self.graph, &key, |graph, r, c| {
+            graph.loops.faces.link(&r.id, &r.shell, c)
+        })
     }
 
     pub(crate) fn upsert_loop(&mut self, key: K, row: &Loop) -> Result<(), CodecError> {
@@ -702,20 +707,19 @@ impl<K: Ord + Copy> SketchRegionState<K> {
             id: row.id.clone(),
             face: row.face.clone(),
         };
-        if self.loops.get(&key) == Some(&next) {
-            return Ok(());
-        }
-        self.remove_loop(key)?;
-        self.graph.loops.link(&next.id, &next.face, Change::Add)?;
-        self.loops.insert(key, next);
-        Ok(())
+        upsert_entry(
+            &mut self.loops,
+            &mut self.graph,
+            key,
+            next,
+            |graph, r, c| graph.loops.link(&r.id, &r.face, c),
+        )
     }
 
     pub(crate) fn remove_loop(&mut self, key: K) -> Result<(), CodecError> {
-        match self.loops.remove(&key) {
-            Some(row) => self.graph.loops.link(&row.id, &row.face, Change::Remove),
-            None => Ok(()),
-        }
+        remove_entry(&mut self.loops, &mut self.graph, &key, |graph, r, c| {
+            graph.loops.link(&r.id, &r.face, c)
+        })
     }
 
     pub(crate) fn upsert_coedge(&mut self, key: K, row: &Coedge) -> Result<(), CodecError> {
@@ -723,23 +727,19 @@ impl<K: Ord + Copy> SketchRegionState<K> {
             owner_loop: row.owner_loop.clone(),
             edge: row.edge.clone(),
         };
-        if self.coedges.get(&key) == Some(&next) {
-            return Ok(());
-        }
-        self.remove_coedge(key)?;
-        self.graph
-            .coedge(&next.edge, &next.owner_loop, Change::Add)?;
-        self.coedges.insert(key, next);
-        Ok(())
+        upsert_entry(
+            &mut self.coedges,
+            &mut self.graph,
+            key,
+            next,
+            |graph, r, c| graph.coedge(&r.edge, &r.owner_loop, c),
+        )
     }
 
     pub(crate) fn remove_coedge(&mut self, key: K) -> Result<(), CodecError> {
-        match self.coedges.remove(&key) {
-            Some(row) => self
-                .graph
-                .coedge(&row.edge, &row.owner_loop, Change::Remove),
-            None => Ok(()),
-        }
+        remove_entry(&mut self.coedges, &mut self.graph, &key, |graph, r, c| {
+            graph.coedge(&r.edge, &r.owner_loop, c)
+        })
     }
 
     pub(crate) fn upsert_attribute(
@@ -748,28 +748,17 @@ impl<K: Ord + Copy> SketchRegionState<K> {
         row: &SourceAttribute,
     ) -> Result<(), CodecError> {
         let next = AttributeRow::of(row);
-        if self.attributes.get(&key) == Some(&next) {
-            return Ok(());
-        }
-        self.remove_attribute(key)?;
-        self.attribute(&next, Change::Add)?;
-        self.attributes.insert(key, next);
-        Ok(())
+        upsert_entry(
+            &mut self.attributes,
+            &mut self.graph,
+            key,
+            next,
+            apply_attribute,
+        )
     }
 
     pub(crate) fn remove_attribute(&mut self, key: K) -> Result<(), CodecError> {
-        match self.attributes.remove(&key) {
-            Some(row) => self.attribute(&row, Change::Remove),
-            None => Ok(()),
-        }
-    }
-
-    fn attribute(&mut self, row: &AttributeRow, change: Change) -> Result<(), CodecError> {
-        match row {
-            AttributeRow::SketchEdge(edge) => self.graph.link(edge, change),
-            AttributeRow::Face(face) => self.faces_graph().attribute(face, change),
-            AttributeRow::Inert => Ok(()),
-        }
+        remove_entry(&mut self.attributes, &mut self.graph, &key, apply_attribute)
     }
 
     /// Whether `body` holds at least one region and every one passes.

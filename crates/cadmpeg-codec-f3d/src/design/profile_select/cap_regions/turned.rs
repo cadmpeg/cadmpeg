@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read the profile of a Revolve from the new body that its full turn makes.
+//! Read the profile of a Revolve from the faces that its full turn makes.
 //!
 //! Each boundary piece of the profile that lies off the axis sweeps one face,
 //! and each face of the body is swept by one curve. In the half plane of the
@@ -8,30 +8,38 @@
 //! middle of its seam. The sense of a face gives the side of its trace that has
 //! material. The profile is the set of regions on one side of the axis whose
 //! outline equals the traces, when exactly one set does.
+//!
+//! A Join has no new face where its profile meets an older face. A plane across
+//! the axis that keeps its loops and gains one circle about the axis loses the
+//! disc in this circle, so the radius of the circle is a trace too. A region
+//! inside the older material changes no face, so each other region must lie
+//! outside a new face or across the axis.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::body_index::{inserted_bodies_kind, CompleteBodyIndex};
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCone, AsmHistoricalFaceSample, HistoricalFaceSurface,
+    AsmHistoricalCone, AsmHistoricalFaceSample, AsmHistoricalTopology, HistoricalFaceSurface,
 };
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::{point_chord_distance, PlanarSegment};
 use cadmpeg_ir::topology::BodyKind;
 
 use super::new_body::states_whole_pieces;
 use super::{
-    atomic_sketch_regions, boundary_use_carrier, boundary_use_samples, chosen_regions, distance,
+    atomic_regions_with, boundary_use_carrier, boundary_use_samples, chosen_regions, distance,
     parallel_vectors, refined_samples, HistoricalTopologyIndex, PlaneFrame, Sampled, Step,
     CURVE_SAMPLES, PARALLEL_CAP,
 };
+use crate::design::geometry::elliptical_arcs::EllipticalArcs;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
@@ -112,23 +120,45 @@ impl Tube {
 /// A face that does not turn about the axis.
 struct NotSwept;
 
-/// The faces of the bodies that a step makes, when it changes nothing else.
-struct NewBodies<'a> {
+/// One use of an edge by a face.
+#[derive(Clone, Copy, PartialEq)]
+struct EdgeUse {
+    edge: i64,
+    start: Point3,
+    /// A closed edge has none.
+    end: Option<Point3>,
+    middle: Option<Point3>,
+}
+
+/// Some faces of one state.
+struct StateFaces<'a> {
     index: HistoricalTopologyIndex<'a>,
     cones: KeyedRows<'a, AsmHistoricalCone>,
     samples: KeyedRows<'a, AsmHistoricalFaceSample>,
     faces: &'a [i64],
 }
 
-impl<'a> NewBodies<'a> {
-    fn of(step: &'a Step<'_>) -> Option<Self> {
+impl<'a> StateFaces<'a> {
+    fn new(topology: &'a AsmHistoricalTopology, faces: &'a [i64]) -> Self {
+        Self {
+            index: HistoricalTopologyIndex::new(topology),
+            cones: KeyedRows::new(&topology.surface_cones),
+            samples: KeyedRows::new(&topology.face_samples),
+            faces,
+        }
+    }
+
+    /// The faces of the bodies that a step makes, when it changes nothing else.
+    fn of_new_bodies(step: &'a Step<'_>) -> Option<Self> {
         let faces = &step.transition.topology.faces;
         if faces.inserted.is_empty() || !faces.deleted.is_empty() || !faces.updated.is_empty() {
             return None;
         }
         let before = step.before()?;
         let topology = &*step.after;
-        if inserted_bodies_kind(&before, topology) != Some(BodyKind::Solid) {
+        if inserted_bodies_kind(&before, topology)
+            != Some(cadmpeg_ir::design::options::BodyForm::Solid)
+        {
             return None;
         }
         let bodies = CompleteBodyIndex::new(topology);
@@ -140,23 +170,124 @@ impl<'a> NewBodies<'a> {
         }
         (owned.len() == faces.inserted.len()
             && faces.inserted.iter().all(|face| owned.contains(face)))
-        .then(|| Self {
-            index: HistoricalTopologyIndex::new(topology),
-            cones: KeyedRows::new(&topology.surface_cones),
-            samples: KeyedRows::new(&topology.face_samples),
-            faces: &faces.inserted,
+        .then(|| Self::new(topology, &faces.inserted))
+    }
+
+    /// The faces that a step adds to solid bodies of the state `before`, when it
+    /// deletes no face.
+    fn added_to(before: &AsmHistoricalTopology, step: &'a Step<'_>) -> Option<Self> {
+        let faces = &step.transition.topology.faces;
+        if faces.inserted.is_empty() || !faces.deleted.is_empty() {
+            return None;
+        }
+        let topology = &*step.after;
+        let bodies = CompleteBodyIndex::new(topology);
+        let mut open = faces.inserted.iter().copied().collect::<FastSet<_>>();
+        for body in &topology.bodies {
+            let Some(held) = bodies.sole_owner_body_faces(*body) else {
+                continue;
+            };
+            let count = open.len();
+            for face in &held {
+                open.remove(face);
+            }
+            if open.len() != count
+                && (!before.bodies.contains(body)
+                    || bodies.complete_solid_kind(*body) != Some(BodyKind::Solid))
+            {
+                return None;
+            }
+        }
+        open.is_empty()
+            .then(|| Self::new(topology, &faces.inserted))
+    }
+
+    /// The traces of the parts of older faces that the material of a Join covers.
+    /// `None` when the step changes an older face in another way than by one
+    /// circle about `axis` in a plane across it, or changes none.
+    fn contacts(
+        &self,
+        before: &AsmHistoricalTopology,
+        updated: &[i64],
+        axis: &Axis,
+        tolerance: f64,
+    ) -> Option<Vec<Trace>> {
+        let older = StateFaces::new(before, &[]);
+        let mut contacts = Vec::new();
+        for face in updated {
+            let held = older.rings(*face)?;
+            let rings = self.rings(*face)?;
+            if older.index.face_surface(*face).ok()?? != self.index.face_surface(*face).ok()??
+                || !held.iter().all(|ring| rings.contains(ring))
+            {
+                return None;
+            }
+            let mut gained = rings.iter().filter(|ring| !held.contains(ring));
+            match (gained.next(), gained.next()) {
+                (None, _) => {}
+                (Some(ring), None) if !held.is_empty() => {
+                    contacts.push(self.contact(*face, ring, axis, tolerance)?);
+                }
+                _ => return None,
+            }
+        }
+        (!contacts.is_empty()).then_some(contacts)
+    }
+
+    /// The trace of the disc in the circle `ring` that the plane `face` lost.
+    fn contact(&self, face: i64, ring: &[EdgeUse], axis: &Axis, tolerance: f64) -> Option<Trace> {
+        let [EdgeUse {
+            edge,
+            start,
+            end: None,
+            ..
+        }] = *ring
+        else {
+            return None;
+        };
+        let surface = self.index.face_surface(face).ok()??;
+        let plane = self.index.surface_plane(surface).ok()??;
+        let place = axis.place(start);
+        (place.v > tolerance
+            && axis.is_parallel(plane.normal)
+            && self.turns(edge, place, axis, tolerance)?)
+        .then(|| Trace::Line {
+            ends: [place, Point2::new(place.u, 0.0)],
+            outward: self.outward(face, axis).map(|[along, off]| [-along, -off]),
         })
     }
 
-    /// The edges of a face, one for each use.
-    fn edges(&self, face: i64) -> Option<Vec<i64>> {
-        let mut edges = Vec::new();
+    /// The edges of each loop of a face, one for each use.
+    fn loops(&self, face: i64) -> Option<Vec<Vec<i64>>> {
+        let mut loops = Vec::new();
         for loop_ in self.index.face_loops(face).ok()?? {
+            let mut edges = Vec::new();
             for coedge in self.index.loop_coedges(*loop_).ok()?? {
                 edges.push(self.index.points.boundaries().coedges.sole(*coedge)?.edge);
             }
+            loops.push(edges);
         }
-        Some(edges)
+        Some(loops)
+    }
+
+    fn edges(&self, face: i64) -> Option<Vec<i64>> {
+        Some(self.loops(face)?.concat())
+    }
+
+    fn rings(&self, face: i64) -> Option<Vec<Vec<EdgeUse>>> {
+        let edge_use = |edge| {
+            let (start, end) = self.ends(edge)?;
+            Some(EdgeUse {
+                edge,
+                start,
+                end,
+                middle: self.middle(edge),
+            })
+        };
+        self.loops(face)?
+            .into_iter()
+            .map(|edges| edges.into_iter().map(edge_use).collect::<Option<Vec<_>>>())
+            .collect()
     }
 
     /// The start and the end of an edge. A closed edge has one vertex.
@@ -178,6 +309,13 @@ impl<'a> NewBodies<'a> {
 
     fn middle(&self, edge: i64) -> Option<Point3> {
         Some(self.index.edge_samples.at_most_one(edge).ok()??.interior)
+    }
+
+    /// Whether the closed `edge` through `place` is a circle about `axis`.
+    fn turns(&self, edge: i64, place: Point2, axis: &Axis, tolerance: f64) -> Option<bool> {
+        let (origin, direction) = self.curve_axis(edge)?;
+        let middle = axis.place(self.middle(edge)?);
+        Some(axis.is_line(origin, direction, tolerance) && distance(place, middle) <= tolerance)
     }
 
     /// The common axis of the closed edges. `None` when two of them have
@@ -239,10 +377,7 @@ impl<'a> NewBodies<'a> {
                 tips.push(place);
                 continue;
             }
-            let (origin, direction) = self.curve_axis(edge)?;
-            let middle = axis.place(self.middle(edge)?);
-            if !axis.is_line(origin, direction, tolerance)
-                || distance(place, middle) > tolerance
+            if !self.turns(edge, place, axis, tolerance)?
                 || circles.iter().any(|(other, _)| *other == edge)
             {
                 return None;
@@ -387,11 +522,11 @@ impl FlatAxis {
     fn of(frame: &PlaneFrame, axis: &Axis, tolerance: f64) -> Option<Self> {
         let along = [axis.direction.dot(frame.u), axis.direction.dot(frame.v)];
         (frame.height(axis.origin).abs() <= tolerance
-            && (along[0].hypot(along[1]) - 1.0).abs() <= PARALLEL_CAP)
-            .then(|| Self {
-                origin: frame.project(axis.origin),
-                along,
-            })
+            && Vector3::new(along[0], along[1], 0.0).is_unit_within(PARALLEL_CAP))
+        .then(|| Self {
+            origin: frame.project(axis.origin),
+            along,
+        })
     }
 
     /// The place of a point along the axis, and its signed distance from it.
@@ -619,50 +754,6 @@ fn readings(pieces: &[Piece<'_>], traces: &[Trace], tolerance: f64) -> Option<Ve
     whole.then_some(readings)
 }
 
-/// The regions in groups in which the known pieces decide each region by one
-/// other. The last member stands for the outside, which is not selected.
-struct Groups {
-    /// The member that decides this one, and whether the two differ.
-    links: Vec<(usize, bool)>,
-    outside: usize,
-}
-
-impl Groups {
-    fn new(regions: usize) -> Self {
-        Self {
-            links: (0..=regions).map(|member| (member, false)).collect(),
-            outside: regions,
-        }
-    }
-
-    fn outside(&self) -> usize {
-        self.outside
-    }
-
-    fn root(&self, mut member: usize) -> (usize, bool) {
-        let mut differs = false;
-        loop {
-            let (next, step) = self.links[member];
-            if next == member {
-                return (member, differs);
-            }
-            differs ^= step;
-            member = next;
-        }
-    }
-
-    /// `None` when the members are known to be the other way round.
-    fn join(&mut self, a: usize, b: usize, differ: bool) -> Option<()> {
-        let ((root_a, from_a), (root_b, from_b)) = (self.root(a), self.root(b));
-        let across = from_a ^ from_b ^ differ;
-        if root_a == root_b {
-            return (!across).then_some(());
-        }
-        self.links[root_a] = (root_b, across);
-        Some(())
-    }
-}
-
 /// A piece of the outline, and whether the material lies to its left.
 type Bound<'a, 'p> = (&'p Piece<'a>, bool);
 
@@ -803,32 +894,35 @@ fn selected(
     let Some(readings) = readings(pieces, traces, tolerance) else {
         return Ok(None);
     };
-    let mut groups = Groups::new(regions);
-    let outside = groups.outside();
+    // The item after the regions stands for the outside, which is not selected.
+    let outside = regions;
+    let mut pairs = Vec::new();
     for (piece, reading) in pieces.iter().zip(&readings) {
         let (differ, material) = match reading {
             Reading::In(material) => (true, *material),
             Reading::Out => (false, None),
             Reading::OnAxis | Reading::Open => continue,
         };
-        let joined = match *piece.regions.as_slice() {
-            [] => (!differ).then_some(()),
-            [(region, _)] => groups.join(region, outside, differ),
-            [(a, _), (b, _)] => groups.join(a, b, differ),
-            _ => None,
-        };
-        let sided = material.is_none_or(|material| {
-            piece
-                .regions
-                .iter()
-                .all(|(region, left)| groups.join(*region, outside, *left == material).is_some())
-        });
-        if joined.is_none() || !sided {
-            return Ok(None);
+        match *piece.regions.as_slice() {
+            [] if !differ => {}
+            [(region, _)] => pairs.push((region, outside, differ)),
+            [(a, _), (b, _)] => pairs.push((a, b, differ)),
+            _ => return Ok(None),
+        }
+        if let Some(material) = material {
+            let sided = piece.regions.iter();
+            pairs.extend(sided.map(|(region, left)| (*region, outside, *left == material)));
         }
     }
-    let roots = (0..=regions)
-        .map(|region| groups.root(region))
+    let unseeded = (0..=outside).map(|_| None).collect::<Vec<_>>();
+    let flips = disjoint_set::flips(&unseeded, pairs);
+    if !flips.conflicts.is_empty() {
+        return Ok(None);
+    }
+    let roots = flips
+        .groups
+        .into_iter()
+        .zip(flips.flipped)
         .collect::<Vec<_>>();
     let known = roots[outside];
     let mut open = roots
@@ -891,6 +985,45 @@ fn selected(
 
 struct Undecided;
 
+/// Whether the faces of a Join decide each region that is not in `shown`. Such a
+/// region lies across the axis, or a new face divides it from the material of
+/// the step. A region beside one of the `contacts` alone can lie inside the older
+/// material, where a sweep changes nothing.
+fn others_are_out(
+    pieces: &[Piece<'_>],
+    regions: usize,
+    shown: &[usize],
+    contacts: &[Trace],
+    tolerance: f64,
+) -> bool {
+    let picked = shown.iter().copied().collect::<HashSet<_>>();
+    let mut decided = picked.clone();
+    let is_contact = |piece: &Piece<'_>| {
+        contacts.iter().any(|contact| match contact {
+            Trace::Line {
+                ends: [from, to], ..
+            } => piece
+                .points
+                .iter()
+                .all(|point| point_chord_distance(*point, (*from, *to)) <= tolerance),
+            Trace::Curve(_) => false,
+        })
+    };
+    for piece in pieces {
+        let across = piece.points.iter().any(|point| point.v < -tolerance);
+        let on_axis = piece.points.iter().all(|point| point.v.abs() <= tolerance);
+        let mut inside = piece
+            .regions
+            .iter()
+            .filter(|(region, _)| picked.contains(region));
+        let on_outline = inside.next().is_some() && inside.next().is_none();
+        if across || (on_outline && !on_axis && !is_contact(piece)) {
+            decided.extend(piece.regions.iter().map(|(region, _)| *region));
+        }
+    }
+    (0..regions).all(|region| decided.contains(&region))
+}
+
 /// The axis about which each face of the new bodies of a full turn turns.
 pub(in crate::design::profile_select) fn axis_of_new_bodies(
     resolution: ScopedExtrudeProfileResolution<'_>,
@@ -898,7 +1031,7 @@ pub(in crate::design::profile_select) fn axis_of_new_bodies(
 ) -> Option<AxisValue> {
     let step = Step::of(resolution.histories, state_ids)?;
     let tolerance = resolution.linear_tolerance;
-    let bodies = NewBodies::of(&step)?;
+    let bodies = StateFaces::of_new_bodies(&step)?;
     let axis = bodies.axis(tolerance)?;
     bodies.traces(&axis, tolerance)?;
     Some(AxisValue {
@@ -907,13 +1040,58 @@ pub(in crate::design::profile_select) fn axis_of_new_bodies(
     })
 }
 
+/// The traces of the faces that a step makes. After those of a Join come the
+/// traces of its contacts with older faces.
+struct StepTraces {
+    traces: Vec<Trace>,
+    /// The place of the first contact of a Join.
+    contacts: Option<usize>,
+}
+
+impl StepTraces {
+    fn of_new_bodies(step: &Step<'_>, axis: &Axis, tolerance: f64) -> Option<Self> {
+        Some(Self {
+            traces: StateFaces::of_new_bodies(step)?.traces(axis, tolerance)?,
+            contacts: None,
+        })
+    }
+
+    fn of_join(step: &Step<'_>, axis: &Axis, tolerance: f64) -> Option<Self> {
+        let before = step.before()?;
+        let added = StateFaces::added_to(&before, step)?;
+        let updated = &step.transition.topology.faces.updated;
+        let contacts = added.contacts(&before, updated, axis, tolerance)?;
+        let mut traces = added.traces(axis, tolerance)?;
+        let first = traces.len();
+        traces.extend(contacts);
+        Some(Self {
+            traces,
+            contacts: Some(first),
+        })
+    }
+
+    fn contacts(&self) -> Option<&[Trace]> {
+        self.traces.get(self.contacts?..)
+    }
+}
+
+/// How a full turn changes the bodies.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::design::profile_select) enum Turn {
+    NewBody,
+    Join,
+}
+
 /// The regions of `sketch` that a full turn about `axis` sweeps into the new
-/// bodies of the step.
+/// bodies of the step, or into the material that a Join adds. When the regions
+/// with the elliptical arcs of the Sketch as edges show nothing, the regions
+/// without them are read.
 pub(in crate::design::profile_select) fn turned_regions(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
     state_ids: (i64, i64),
     axis: &AxisValue,
+    turn: Turn,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let tolerance = resolution.linear_tolerance;
     let axis = Axis {
@@ -926,29 +1104,51 @@ pub(in crate::design::profile_select) fn turned_regions(
     let Some(step) = Step::of(resolution.histories, state_ids) else {
         return Ok(None);
     };
-    let Some(traces) = NewBodies::of(&step).and_then(|bodies| bodies.traces(&axis, tolerance))
-    else {
+    let traces = match turn {
+        Turn::NewBody => StepTraces::of_new_bodies(&step, &axis, tolerance),
+        Turn::Join => StepTraces::of_join(&step, &axis, tolerance),
+    };
+    let Some(traces) = traces else {
         return Ok(None);
     };
+    let show = |arcs| shown_with(arcs, sketch, resolution, &flat, &traces);
+    let outside =
+        EllipticalArcs::Outside.within(sketch, resolution.entities, resolution.profile_work);
+    Ok(match show(EllipticalArcs::Edges)? {
+        Ok(None) if outside == EllipticalArcs::Outside => show(outside)?.unwrap_or(None),
+        shown => shown.unwrap_or(None),
+    })
+}
+
+/// The regions that sweep `traces`, of the arrangement that `arcs` states.
+fn shown_with(
+    arcs: EllipticalArcs,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    flat: &FlatAxis,
+    step: &StepTraces,
+) -> Result<Result<Option<PlanarProfileRef>, Undecided>, CodecError> {
+    let tolerance = resolution.linear_tolerance;
     let work = resolution.profile_work.with_isolated_flags();
     let isolated = ScopedExtrudeProfileResolution {
         profile_work: &work,
         ..resolution
     };
-    let regions = atomic_sketch_regions(
+    let regions = atomic_regions_with(
         sketch,
         resolution.entities,
+        arcs,
         tolerance,
         &work,
         resolution.ctx,
     )?;
     resolution.profile_work.note_skips_of(&work);
     let Some(regions) = regions else {
-        return Ok(None);
+        return Ok(Ok(None));
     };
-    let sampled = refined_samples(sketch, isolated, &regions);
-    let Some(pieces) = pieces(&sampled, &flat, isolated)? else {
-        return Ok(None);
+    let sampled = refined_samples(sketch, isolated, (&regions[..], arcs));
+    let Some(pieces) = pieces(&sampled, flat, isolated)? else {
+        return Ok(Ok(None));
     };
     let mut shown = None;
     for mirrored in [false, true] {
@@ -956,12 +1156,20 @@ pub(in crate::design::profile_select) fn turned_regions(
             .iter()
             .map(|piece| piece.seen(mirrored))
             .collect::<Vec<_>>();
-        let selected = selected(&seen, sampled.len(), &traces, tolerance, &work);
+        let selected = selected(&seen, sampled.len(), &step.traces, tolerance, &work);
         resolution.profile_work.note_skips_of(&work);
         match selected {
             Ok(None) => {}
-            Ok(Some(regions)) if shown.is_none() => shown = Some(regions),
-            Ok(Some(_)) | Err(Undecided) => return Ok(None),
+            Ok(Some(regions)) if shown.is_none() => {
+                let certain = step.contacts().is_none_or(|contacts| {
+                    others_are_out(&seen, sampled.len(), &regions, contacts, tolerance)
+                });
+                if !certain {
+                    return Ok(Err(Undecided));
+                }
+                shown = Some(regions);
+            }
+            Ok(Some(_)) | Err(Undecided) => return Ok(Err(Undecided)),
         }
     }
     let Some(shown) = shown.filter(|shown: &Vec<usize>| {
@@ -970,21 +1178,25 @@ pub(in crate::design::profile_select) fn turned_regions(
                 .iter()
                 .any(|region| sampled[*region].region.encloses_island())
     }) else {
-        return Ok(None);
+        return Ok(Ok(None));
     };
     let Some(ResolvedProfileSelection::Regions(regions)) =
         chosen_regions(&sampled, &shown, tolerance, &work)
     else {
-        return Ok(None);
+        return Ok(Ok(None));
     };
     if !regions
         .iter()
         .all(|region: &SketchProfileRegion| states_whole_pieces(region, sketch, isolated))
     {
-        return Ok(None);
+        return Ok(Ok(None));
     }
     resolution.profile_work.note(work.assumed());
-    Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
+    Ok(Ok(PlanarProfileRef::sketch_regions(
+        sketch.id.clone(),
+        regions,
+    )
+    .ok()))
 }
 
 #[cfg(test)]

@@ -24,7 +24,7 @@ use crate::loss::MjcfLossCode;
 use crate::math::{self, Pose};
 use crate::parse::{MjcfCamera, MjcfCameraMode, MjcfInertial, MjcfModel, MjcfSite};
 
-const MM_PER_M: f64 = 1_000.0;
+const MM_PER_M: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 /// Default eye-to-target distance (metres) for cameras without a target body.
 const DEFAULT_CAMERA_TARGET_DIST_M: f64 = 1.0;
 /// Minimum eye-to-target distance (metres) accepted as non-degenerate.

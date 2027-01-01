@@ -4,8 +4,7 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::{
-    format_feature_history_id, try_visit_feature_history_operation_records,
-    unique_offset_data_block_id, DatumPlaneBlockLane, OperationStores,
+    collect_operation_records, unique_offset_data_block_id, DatumPlaneBlockLane, OperationStores,
 };
 use crate::container::Container;
 use crate::om::compact::CompactIndexAtom;
@@ -14,7 +13,7 @@ use crate::om::datum_plane_header::{
 };
 use crate::om::reference_index::PayloadIndexToken;
 use serde::{
-    ser::{SerializeSeq, SerializeStruct},
+    ser::{SerializeMap, SerializeSeq},
     Deserialize, Serialize,
 };
 
@@ -66,19 +65,19 @@ pub(in crate::native) fn feature_datum_plane_headers(
     stores: &OperationStores<'_>,
 ) -> Result<Vec<FeatureDatumPlaneHeader>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut headers = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        "datum-plane-header",
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let Some(header) =
                 datum_plane_header::datum_plane_payload_header(record.payload_view())
             else {
-                return Ok(());
+                return Ok(None);
             };
-            let Some(source_offset) = entry_offset.checked_add(
-                cadmpeg_core::decode::u64_from_index(record.payload_offset()),
-            ) else {
-                return Ok(());
+            let Some(source_offset) =
+                crate::om::checked_relocate(entry_offset, record.payload_offset())
+            else {
+                return Ok(None);
             };
             let parsed =
                 datum_plane_header::datum_plane_descriptor_reference_branch(record.payload_view())
@@ -90,14 +89,12 @@ pub(in crate::native) fn feature_datum_plane_headers(
             let branch = match parsed {
                 Some(frame) => {
                     let Some(frame) = frame.relocate(entry_offset) else {
-                        return Ok(());
+                        return Ok(None);
                     };
                     Some(frame)
                 }
                 None => None,
             };
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
             let branch = branch.map(|branch| {
                 let resolved = stores.unique(&operation_label).and_then(|input_prefix| {
                     branch.resolve(|index| {
@@ -108,15 +105,8 @@ pub(in crate::native) fn feature_datum_plane_headers(
                 });
                 resolved.map_or_else(|| Construction::Unresolved(branch), Construction::Resolved)
             });
-            let id = format_feature_history_id(
-                "datum-plane-header",
-                section_key,
-                operation_ordinal,
-                None,
-            );
             ctx.charge_entities(1, "NX datum-plane header")?;
-
-            headers.push(FeatureDatumPlaneHeader {
+            Ok(Some(FeatureDatumPlaneHeader {
                 id,
                 operation_label,
                 control: header.control,
@@ -125,11 +115,9 @@ pub(in crate::native) fn feature_datum_plane_headers(
                     branch_tag: header.branch_tag,
                     source_offset,
                 }),
-            });
-            Ok(())
+            }))
         },
-    )?;
-    Ok(headers)
+    )
 }
 
 #[derive(Deserialize)]
@@ -274,21 +262,24 @@ impl Serialize for FeatureDatumPlaneHeader {
             };
         let descriptor_columns = [descriptor];
         let has_objects = objects.iter().any(Option::is_some);
-        let mut fields = serializer.serialize_struct("HeaderWire", 14)?;
-        fields.serialize_field("id", &self.id)?;
-        fields.serialize_field("operation_label", &self.operation_label)?;
-        fields.serialize_field("control", &self.control)?;
-        fields.serialize_field("declared_count", &declared_count)?;
-        fields.serialize_field("branch_tag", &branch_tag)?;
+        let mut fields = serializer.serialize_map(None)?;
+        super::borrowed_wires::serialize_feature_header(
+            &mut fields,
+            &self.id,
+            &self.operation_label,
+        )?;
+        fields.serialize_entry("control", &self.control)?;
+        fields.serialize_entry("declared_count", &declared_count)?;
+        fields.serialize_entry("branch_tag", &branch_tag)?;
         if descriptor.is_some() {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "descriptor_indices",
                 &ColumnList {
                     columns: &descriptor_columns,
                     field: ColumnField::Value,
                 },
             )?;
-            fields.serialize_field(
+            fields.serialize_entry(
                 "raw_descriptor_indices",
                 &ColumnList {
                     columns: &descriptor_columns,
@@ -297,14 +288,14 @@ impl Serialize for FeatureDatumPlaneHeader {
             )?;
         }
         if has_objects {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "object_indices",
                 &ColumnList {
                     columns: &objects,
                     field: ColumnField::Value,
                 },
             )?;
-            fields.serialize_field(
+            fields.serialize_entry(
                 "raw_object_indices",
                 &ColumnList {
                     columns: &objects,
@@ -313,7 +304,7 @@ impl Serialize for FeatureDatumPlaneHeader {
             )?;
         }
         if descriptor.is_some_and(|column| column.block.is_some()) {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "descriptor_data_blocks",
                 &ColumnList {
                     columns: &descriptor_columns,
@@ -326,7 +317,7 @@ impl Serialize for FeatureDatumPlaneHeader {
             .flatten()
             .any(|column| column.block.is_some())
         {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "object_data_blocks",
                 &ColumnList {
                     columns: &objects,
@@ -335,7 +326,7 @@ impl Serialize for FeatureDatumPlaneHeader {
             )?;
         }
         if descriptor.is_some() {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "descriptor_source_offsets",
                 &ColumnList {
                     columns: &descriptor_columns,
@@ -344,7 +335,7 @@ impl Serialize for FeatureDatumPlaneHeader {
             )?;
         }
         if has_objects {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "object_source_offsets",
                 &ColumnList {
                     columns: &objects,
@@ -352,7 +343,7 @@ impl Serialize for FeatureDatumPlaneHeader {
                 },
             )?;
         }
-        fields.serialize_field("source_offset", &source_offset)?;
+        fields.serialize_entry("source_offset", &source_offset)?;
         fields.end()
     }
 }
@@ -379,115 +370,110 @@ fn wire_tokens<T>(
 
 impl<'de> Deserialize<'de> for FeatureDatumPlaneHeader {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = HeaderWire::deserialize(deserializer)?;
-        let descriptors = wire_tokens(
-            wire.descriptor_indices,
-            wire.raw_descriptor_indices,
-            &wire.descriptor_source_offsets,
-            "descriptor_indices",
-            CompactIndexAtom::from_wire,
-        )
-        .map_err(serde::de::Error::custom)?;
-        let objects = wire_tokens(
-            wire.object_indices,
-            wire.raw_object_indices,
-            &wire.object_source_offsets,
-            "object_indices",
-            PayloadIndexToken::from_wire,
-        )
-        .map_err(serde::de::Error::custom)?;
-        let branch = match (descriptors.as_slice(), objects.as_slice()) {
-            ([], []) => None,
-            ([descriptor], [object]) => Some(DatumPlaneBranch::Single {
-                form: SingleForm::from_header(wire.declared_count, wire.branch_tag).ok_or_else(
-                    || serde::de::Error::custom("declared_count/branch_tag: invalid single branch"),
-                )?,
-                descriptor: (*descriptor, ()),
-                object: (*object, ()),
-            }),
-            ([], [first, second]) => Some(DatumPlaneBranch::Double {
-                form: DoubleForm::from_header(wire.declared_count, wire.branch_tag).ok_or_else(
-                    || serde::de::Error::custom("declared_count/branch_tag: invalid double branch"),
-                )?,
-                objects: [(*first, ()), (*second, ())],
-            }),
-            _ => {
-                return Err(serde::de::Error::custom(
-                    "datum-plane references do not match declared_count/branch_tag",
-                ))
-            }
-        };
-        if wire.declared_count < 2 {
-            return Err(serde::de::Error::custom(
-                "declared_count: datum-plane header requires at least two",
-            ));
-        }
-        wire.source_offset
-            .checked_add(10)
-            .ok_or_else(|| serde::de::Error::custom("source_offset: header end overflows"))?;
-        let branch = branch
-            .map(|branch| {
-                let frame = DatumPlaneFrame::new(wire.source_offset, branch).ok_or_else(|| {
-                    serde::de::Error::custom("source_offset: construction end overflows")
-                })?;
-                if frame
-                    .descriptor()
-                    .map(|(_, (), offset)| offset)
-                    .into_iter()
-                    .ne(wire.descriptor_source_offsets)
-                {
-                    return Err(serde::de::Error::custom(
-                        "descriptor_source_offsets: not derived from construction frame",
-                    ));
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |wire: HeaderWire| -> Result<Self, String> {
+                let descriptors = wire_tokens(
+                    wire.descriptor_indices,
+                    wire.raw_descriptor_indices,
+                    &wire.descriptor_source_offsets,
+                    "descriptor_indices",
+                    CompactIndexAtom::from_wire,
+                )?;
+                let objects = wire_tokens(
+                    wire.object_indices,
+                    wire.raw_object_indices,
+                    &wire.object_source_offsets,
+                    "object_indices",
+                    PayloadIndexToken::from_wire,
+                )?;
+                let branch = match (descriptors.as_slice(), objects.as_slice()) {
+                    ([], []) => None,
+                    ([descriptor], [object]) => Some(DatumPlaneBranch::Single {
+                        form: SingleForm::from_header(wire.declared_count, wire.branch_tag)
+                            .ok_or("declared_count/branch_tag: invalid single branch")?,
+                        descriptor: (*descriptor, ()),
+                        object: (*object, ()),
+                    }),
+                    ([], [first, second]) => Some(DatumPlaneBranch::Double {
+                        form: DoubleForm::from_header(wire.declared_count, wire.branch_tag)
+                            .ok_or("declared_count/branch_tag: invalid double branch")?,
+                        objects: [(*first, ()), (*second, ())],
+                    }),
+                    _ => {
+                        return Err(
+                            "datum-plane references do not match declared_count/branch_tag".into(),
+                        );
+                    }
+                };
+                if wire.declared_count < 2 {
+                    return Err("declared_count: datum-plane header requires at least two".into());
                 }
-                if frame
-                    .objects()
-                    .map(|(_, (), offset)| offset)
-                    .ne(wire.object_source_offsets)
+                wire.source_offset
+                    .checked_add(10)
+                    .ok_or("source_offset: header end overflows")?;
+                let branch = branch
+                    .map(|branch| {
+                        let frame = DatumPlaneFrame::new(wire.source_offset, branch)
+                            .ok_or("source_offset: construction end overflows")?;
+                        if frame
+                            .descriptor()
+                            .map(|(_, (), offset)| offset)
+                            .into_iter()
+                            .ne(wire.descriptor_source_offsets)
+                        {
+                            return Err(
+                                "descriptor_source_offsets: not derived from construction frame",
+                            );
+                        }
+                        if frame
+                            .objects()
+                            .map(|(_, (), offset)| offset)
+                            .ne(wire.object_source_offsets)
+                        {
+                            return Err(
+                                "object_source_offsets: not derived from construction frame",
+                            );
+                        }
+                        Ok(frame)
+                    })
+                    .transpose()?;
+                let branch = if wire.descriptor_data_blocks.is_empty()
+                    && wire.object_data_blocks.is_empty()
                 {
-                    return Err(serde::de::Error::custom(
-                        "object_source_offsets: not derived from construction frame",
-                    ));
-                }
-                Ok(frame)
-            })
-            .transpose()?;
-        let branch = if wire.descriptor_data_blocks.is_empty() && wire.object_data_blocks.is_empty()
-        {
-            branch.map(Construction::Unresolved)
-        } else {
-            let Some(branch) = branch else {
-                return Err(serde::de::Error::custom(
-                    "data_blocks have no matching references",
-                ));
-            };
-            if wire.descriptor_data_blocks.len() != usize::from(branch.descriptor().is_some())
-                || wire.object_data_blocks.len() != branch.objects().count()
-            {
-                return Err(serde::de::Error::custom(
-                    "descriptor_data_blocks/object_data_blocks require complete branch resolution",
-                ));
-            }
-            let mut blocks = wire
-                .descriptor_data_blocks
-                .into_iter()
-                .chain(wire.object_data_blocks);
-            Some(Construction::Resolved(
-                branch.resolve(|_| blocks.next()).ok_or_else(|| {
-                    serde::de::Error::custom("data_blocks: incomplete branch resolution")
-                })?,
-            ))
-        };
-        Ok(Self {
-            id: wire.id,
-            operation_label: wire.operation_label,
-            control: wire.control,
-            construction: branch.unwrap_or(Construction::HeaderOnly {
-                declared_count: wire.declared_count,
-                branch_tag: wire.branch_tag,
-                source_offset: wire.source_offset,
-            }),
-        })
+                    branch.map(Construction::Unresolved)
+                } else {
+                    let Some(branch) = branch else {
+                        return Err("data_blocks have no matching references".into());
+                    };
+                    if wire.descriptor_data_blocks.len()
+                        != usize::from(branch.descriptor().is_some())
+                        || wire.object_data_blocks.len() != branch.objects().count()
+                    {
+                        return Err("descriptor_data_blocks/object_data_blocks require complete branch resolution".into());
+                    }
+                    let mut blocks = wire
+                        .descriptor_data_blocks
+                        .into_iter()
+                        .chain(wire.object_data_blocks);
+                    Some(Construction::Resolved(
+                        branch
+                            .resolve(|_| blocks.next())
+                            .ok_or("data_blocks: incomplete branch resolution")?,
+                    ))
+                };
+                Ok(Self {
+                    id: wire.id,
+                    operation_label: wire.operation_label,
+                    control: wire.control,
+                    construction: branch.unwrap_or(Construction::HeaderOnly {
+                        declared_count: wire.declared_count,
+                        branch_tag: wire.branch_tag,
+                        source_offset: wire.source_offset,
+                    }),
+                })
+            },
+        )
     }
 }
 

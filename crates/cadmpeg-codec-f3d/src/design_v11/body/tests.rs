@@ -36,6 +36,7 @@ use cadmpeg_ir::scalar::Fraction;
 
 mod circular_controls;
 pub(in crate::design_v11) mod circular_spacing;
+mod datum_contexts;
 mod mirror_origin_plane;
 pub(in crate::design_v11) mod mirror_plane_placement;
 mod named_delete_face;
@@ -430,6 +431,11 @@ impl Document {
             &self.ir.design.features,
         );
         index.body_tails = self.body_tails.clone();
+        index.mirrors = super::super::component_mirror::Items::new(
+            &self.records,
+            &self.definitions,
+            &self.occurrences,
+        );
         let mut read = Read::new(&index, &self.sketches, &ids, scope);
         if !self.ir.design.containers.is_empty() {
             read.order = Some(super::super::read::FeatureOrder::new(
@@ -483,7 +489,10 @@ impl Document {
             &mut features,
             &[],
             &BTreeMap::new(),
-            &self.records,
+            (
+                &self.records,
+                &super::super::component_mirror::Items::default(),
+            ),
             places,
             spanned,
         );
@@ -1434,6 +1443,7 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
         *slot = Some(DesignSweepScope {
             construction: Some(DesignSweepConstruction {
                 profile_scaling: None,
+                guide_faces: None,
                 operation: DesignExtrudeOperation::Join,
                 operation_offset: 0,
                 values: crate::test_support::reals([1.0, 0.0, 1.0, 0.0, 0.5, 0.0]).to_vec(),
@@ -1679,6 +1689,23 @@ pub(in crate::design_v11) fn edge_at(slot: i64, interior: FinitePoint3) -> Desig
         reversed: false,
         plain_edge: false,
     }
+}
+
+#[test]
+fn a_fillet_without_a_set_states_no_edge_set() {
+    let mut source = scope(DesignFeatureKind::Fillet);
+    source
+        .try_edit(|draft| {
+            draft.reference_members = ReferenceRun::located(Vec::new());
+            draft.reference_count_offset = draft.kind_offset - 12;
+        })
+        .unwrap();
+    let stated = Document::new([source]).stated();
+    assert!(matches!(
+        stated.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(stated.noted(F3dLossCode::FeatureNativeValueOmitted));
 }
 
 #[test]

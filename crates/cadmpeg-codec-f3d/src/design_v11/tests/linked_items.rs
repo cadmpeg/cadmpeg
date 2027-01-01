@@ -7,7 +7,7 @@ use super::*;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup;
 
-fn stated(
+pub(super) fn stated(
     kind: DesignFeatureKind,
     record: u32,
     states: Option<(i64, i64)>,
@@ -25,14 +25,14 @@ fn stated(
     scope
 }
 
-fn item(states: Option<(i64, i64)>, linked: &[u32]) -> DesignParameterScope {
+pub(super) fn item(states: Option<(i64, i64)>, linked: &[u32]) -> DesignParameterScope {
     let mut item = stated(DesignFeatureKind::Extrude, 10, states);
     item.display_name = Some("Pocket".to_owned());
     item.linked_scopes = [10].into_iter().chain(linked.iter().copied()).collect();
     item
 }
 
-fn records(features: &[Feature], scopes: &[DesignParameterScope]) -> Vec<u32> {
+pub(super) fn records(features: &[Feature], scopes: &[DesignParameterScope]) -> Vec<u32> {
     features
         .iter()
         .map(|feature| {
@@ -118,7 +118,10 @@ fn a_group_folder_holds_the_linked_scopes_of_its_items() {
     let timelines = [timeline(STREAM, 0, &[10, 20, 30])];
     let stored = crate::design::features::read(
         &scopes,
-        &crate::design::features::ordinals(&scopes, &timelines),
+        &crate::design::features::ordinals(
+            &scopes,
+            crate::design::test_support::order_of(&timelines),
+        ),
         &[],
         &mut Vec::new(),
     );
@@ -176,7 +179,7 @@ fn a_linked_scope_without_a_state_follows_an_item_without_one() {
         (DesignFeatureKind::SplitFace, None, None, &[10, 11]),
         (DesignFeatureKind::Extrude, None, Some((3, 4)), &[10]),
         (DesignFeatureKind::Extrude, Some((3, 4)), None, &[10]),
-        (DesignFeatureKind::JointOrigin, None, None, &[10]),
+        (DesignFeatureKind::JointOrigin, None, None, &[10, 11]),
     ] {
         let mut item = stated(kind.clone(), 10, item_states);
         item.linked_scopes = vec![10, 11];
@@ -233,7 +236,10 @@ fn scopes_of_an_item_that_change_one_history_out_of_order_are_parts_of_it() {
             .map(|(scope, history)| (scope.id.as_str(), history))
             .collect::<HashMap<_, _>>();
         let timelines = [timeline(STREAM, 0, &[10])];
-        let mut ordinals = crate::design::features::ordinals(&scopes, &timelines);
+        let mut ordinals = crate::design::features::ordinals(
+            &scopes,
+            crate::design::test_support::order_of(&timelines),
+        );
         crate::design::feature_project::linked_items::release_parts(
             &mut ordinals,
             &scopes,
@@ -268,7 +274,10 @@ fn a_configuration_cell_of_an_item_names_its_linked_features() {
     ];
     let [item, linked] = [0, 1].map(|at| crate::record_ids::neutral_feature_id(&scopes[at]));
     let timelines = [timeline(STREAM, 0, &[10])];
-    let ordinals = crate::design::features::ordinals(&scopes, &timelines);
+    let ordinals = crate::design::features::ordinals(
+        &scopes,
+        crate::design::test_support::order_of(&timelines),
+    );
     let features = crate::design::features::linked_features(&scopes, &ordinals);
     assert_eq!(
         features,
@@ -285,4 +294,18 @@ fn a_configuration_cell_of_an_item_names_its_linked_features() {
     assert!(loss.message.contains(linked.as_str()), "{}", loss.message);
     assert!(loss.message.contains("#narrow"), "{}", loss.message);
     assert!(!loss.message.contains("#wide"), "{}", loss.message);
+}
+
+#[test]
+fn a_group_listing_one_item_twice_is_not_a_run() {
+    let error = DesignTimelineGroup::try_new(
+        format!("{STREAM}:design-timeline-group#5"),
+        5,
+        40,
+        1,
+        vec![10, 10, 30],
+        "Dup".to_owned(),
+    )
+    .unwrap_err();
+    assert_eq!(error, "timeline group has an invalid ordinal or member run");
 }

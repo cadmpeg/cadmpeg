@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stable `Vectorworks` transfer-loss vocabulary.
 
-use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy};
+use cadmpeg_ir::report::loss::{
+    LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind,
+};
+use cadmpeg_ir::report::Severity;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("vwx");
 
@@ -9,6 +12,7 @@ cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VwxLossCode {
     ContainerNoncanonical,
+    TextReplaced,
     LayoutUnsupported,
     BodyUnreadable,
     BodyScanCapped,
@@ -17,6 +21,7 @@ pub(crate) enum VwxLossCode {
     RecordFieldsIncomplete,
     TextureFilterColorScaled,
     VisibilityGreyedReduced,
+    PaletteColorUnresolved,
     SymbolDefinitionMissing,
     ProductCycle,
     SolidBodyUnreadable,
@@ -55,6 +60,7 @@ impl VwxLossCode {
                 "container.noncanonical",
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
+            Self::TextReplaced => ("text.replaced", LossTaxonomy::MetadataNotTransferred),
             Self::LayoutUnsupported => {
                 ("layout.unsupported", LossTaxonomy::SourceDialectUnverified)
             }
@@ -76,6 +82,10 @@ impl VwxLossCode {
             Self::VisibilityGreyedReduced => (
                 "visibility.greyed-reduced",
                 LossTaxonomy::AttributesNotTransferred,
+            ),
+            Self::PaletteColorUnresolved => (
+                "appearance.palette-color-unresolved",
+                LossTaxonomy::AppearanceReduced,
             ),
             Self::SymbolDefinitionMissing => (
                 "symbol.definition-missing",
@@ -146,7 +156,10 @@ impl VwxLossCode {
 
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = self.descriptor();
-        LossNote::new(LossKind::namespaced(NAMESPACE, code, taxonomy), message)
+        // A recovered container deviation is malformed input (CADIR §3.2).
+        let floor = matches!(self, Self::ContainerNoncanonical).then_some(Severity::Warning);
+        let kind = NamespacedLossKind::new(NAMESPACE, code, taxonomy).with_strict_floor(floor);
+        LossNote::new(LossKind::from(kind), message)
     }
 
     #[cfg(test)]
@@ -166,6 +179,7 @@ mod tests {
     fn loss_codes_match_contract() {
         let expected = [
             (VwxLossCode::ContainerNoncanonical, "container.noncanonical"),
+            (VwxLossCode::TextReplaced, "text.replaced"),
             (VwxLossCode::LayoutUnsupported, "layout.unsupported"),
             (VwxLossCode::BodyUnreadable, "body.unreadable"),
             (VwxLossCode::BodyScanCapped, "body.scan-capped"),
@@ -182,6 +196,10 @@ mod tests {
             (
                 VwxLossCode::VisibilityGreyedReduced,
                 "visibility.greyed-reduced",
+            ),
+            (
+                VwxLossCode::PaletteColorUnresolved,
+                "appearance.palette-color-unresolved",
             ),
             (
                 VwxLossCode::SymbolDefinitionMissing,

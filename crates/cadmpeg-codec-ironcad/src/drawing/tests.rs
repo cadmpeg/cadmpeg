@@ -643,3 +643,28 @@ fn container_only_depth_and_corrupt_preview_behave_cleanly() {
             && loss.message.contains("`Preview`")
     }));
 }
+
+#[test]
+fn a_drawing_without_unit_entries_states_no_units_and_no_loss() {
+    let mut losses = Vec::new();
+    assert_eq!(super::drawing_units(&name("scene.ics"), &mut losses), None);
+    assert!(losses.is_empty());
+}
+
+#[test]
+fn the_name_of_a_drawing_unit_does_not_hide_its_loss() {
+    let entry = [
+        vec![0, 0],
+        0.1_f64.to_le_bytes().to_vec(),
+        name("holds no unit entry"),
+        name("dm"),
+        name("2,5"),
+    ]
+    .concat();
+    let mut losses = Vec::new();
+    assert_eq!(super::drawing_units(&entry, &mut losses), None);
+    assert_eq!(
+        losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+        [&IronCadLossCode::UnitsUnrecognized.note("").code]
+    );
+}

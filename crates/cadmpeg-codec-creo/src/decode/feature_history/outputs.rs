@@ -12,13 +12,14 @@ use crate::decode::sketch_transfer::recipe::{
     current_feature_operation, unique_feature_revolution_extent,
 };
 use crate::feature::schema::SchemaClass;
+use crate::uniqueness::all_equal;
 use cadmpeg_core::decode::exactly_one;
+use cadmpeg_core::decode::insert_unique;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId};
 use cadmpeg_ir::topology::owners::EntityOwners;
-use cadmpeg_ir::topology::BodyKind;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -103,13 +104,9 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
     ) -> bool {
         let mut duplicate = false;
         for (at, feature) in features.iter().enumerate().skip(start) {
-            positions
-                .entry(feature.id.as_str().to_owned())
-                .and_modify(|slot| {
-                    *slot = None;
-                    duplicate = true;
-                })
-                .or_insert(Some(at));
+            let id = feature.id.as_str().to_owned();
+            duplicate |= positions.contains_key(&id);
+            insert_unique(positions, id, at);
         }
         duplicate
     }
@@ -332,21 +329,26 @@ pub(in super::super) fn evaluated_sweep_body_kind(
     ir: &CadIr,
     family: &str,
     feature_id: u32,
-) -> Option<BodyKind> {
+) -> Option<cadmpeg_ir::design::options::BodyForm> {
     let prefix = match family {
         "extrusion" => "creo:feature:extrusion#",
         "revolution" => "creo:feature:revolution#",
         _ => return None,
     };
-    exactly_one(ir.geometry.bodies.iter().filter(|body| {
-        body.id
-            .as_str()
-            .strip_suffix(":body")
-            .is_some_and(|candidate| {
-                crate::identity::matches_numbered_identity(candidate, prefix, feature_id)
+    cadmpeg_ir::design::options::BodyForm::of_kinds(
+        ir.geometry
+            .bodies
+            .iter()
+            .filter(|body| {
+                body.id
+                    .as_str()
+                    .strip_suffix(":body")
+                    .is_some_and(|candidate| {
+                        crate::identity::matches_numbered_identity(candidate, prefix, feature_id)
+                    })
             })
-    }))
-    .map(|body| body.kind)
+            .map(|body| body.kind),
+    )
 }
 
 pub(in super::super) fn new_sheet_output_surface_id(
@@ -386,7 +388,7 @@ pub(in super::super) fn sweep_output_kind(
     ir: &CadIr,
     family: &str,
     feature_id: u32,
-) -> Option<BodyKind> {
+) -> Option<cadmpeg_ir::design::options::BodyForm> {
     evaluated_sweep_body_kind(ir, family, feature_id).or_else(|| {
         feature_is_sheet_extrusion(scan, feature_id).then_some(())?;
         new_sheet_output_surface_id(
@@ -394,17 +396,46 @@ pub(in super::super) fn sweep_output_kind(
             &scan.features.entity_tables,
             &scan.surfaces.rows,
         )
-        .map(|_| BodyKind::Sheet)
+        .map(|_| cadmpeg_ir::design::options::BodyForm::Sheet)
         .or_else(|| {
             current_feature_operation(&scan.features.operations, feature_id)
                 .filter(|operation| operation.kind.as_str() == "Surface")
-                .map(|_| BodyKind::Sheet)
+                .map(|_| cadmpeg_ir::design::options::BodyForm::Sheet)
         })
     })
 }
 
-pub(super) fn sweep_solid(output_kind: Option<BodyKind>) -> Option<bool> {
-    output_kind.map(|kind| kind == BodyKind::Solid)
+#[cfg(test)]
+mod evaluated_kind_tests {
+    use super::evaluated_sweep_body_kind;
+    use cadmpeg_ir::design::options::BodyForm;
+    use cadmpeg_ir::ids::BodyId;
+    use cadmpeg_ir::topology::{Body, BodyKind};
+    use cadmpeg_ir::CadIr;
+
+    fn body(id: &str, kind: BodyKind) -> Body {
+        Body::new(BodyId::mint(id).unwrap(), kind)
+    }
+
+    #[test]
+    fn evaluated_sweep_body_kind_accepts_multiple_solids_and_rejects_mixed() {
+        let mut ir = CadIr::empty();
+        ir.geometry
+            .bodies
+            .push(body("creo:feature:extrusion#7:body", BodyKind::Solid));
+        ir.geometry
+            .bodies
+            .push(body("creo:feature:extrusion#7:body", BodyKind::Solid));
+        assert_eq!(
+            evaluated_sweep_body_kind(&ir, "extrusion", 7),
+            Some(BodyForm::Solid)
+        );
+        ir.geometry.bodies[1].kind = BodyKind::Sheet;
+        assert_eq!(evaluated_sweep_body_kind(&ir, "extrusion", 7), None);
+        ir.geometry.bodies.truncate(1);
+        ir.geometry.bodies[0].kind = BodyKind::Wire;
+        assert_eq!(evaluated_sweep_body_kind(&ir, "extrusion", 7), None);
+    }
 }
 
 pub(super) struct CommaList<'a, T>(pub(super) &'a [T]);
@@ -605,15 +636,34 @@ pub(in super::super) fn schema_operation_kind(schema_class: SchemaClass) -> Opti
     }
 }
 
-pub(in super::super) fn feature_reference_name<'a>(
-    scan: &'a ContainerScan<'_>,
-    feature_id: u32,
-) -> Option<&'a [u8]> {
+fn feature_reference_name<'a>(scan: &'a ContainerScan<'_>, feature_id: u32) -> Option<&'a [u8]> {
     agreed_feature_record_ids(
         &scan.features.reference_names,
         feature_id,
         |record| record.feature_id,
         |record| record.name_bytes.as_slice(),
+    )
+}
+
+/// The name that labels the step of a feature.
+pub(in super::super) fn feature_display_name(
+    scan: &ContainerScan,
+    feature_id: u32,
+) -> Option<String> {
+    feature_reference_name(scan, feature_id).map(|name| String::from_utf8_lossy(name).into_owned())
+}
+
+/// The reference name that can choose the operation of a feature.
+pub(in super::super) fn operation_reference_name<'a>(
+    scan: &'a ContainerScan<'_>,
+    feature_id: u32,
+) -> Option<&'a [u8]> {
+    all_equal(
+        scan.features
+            .reference_names
+            .iter()
+            .filter(|record| record.feature_id == feature_id && record.selects_operation())
+            .map(|record| record.name_bytes.as_slice()),
     )
 }
 

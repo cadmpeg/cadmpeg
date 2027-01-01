@@ -58,7 +58,11 @@ fn profile<'a>(current: &DesignContourCurrentFrame, source: &Source<'a>) -> Opti
         })
         .collect::<Option<Vec<_>>>()?;
     let curves = source.read.planar_curves(&entities);
-    if curves.as_deref().and_then(chain::is_open) == Some(false) {
+    let tolerance = source.read.tolerances.linear.get();
+    let open = curves
+        .as_deref()
+        .and_then(|curves| chain::is_open(curves, tolerance));
+    if open == Some(false) {
         return None;
     }
     Some(Profile {
@@ -174,7 +178,8 @@ fn thickness(
         DesignFlangeSide::SideOne => (cadmpeg_core::nonblank_literal!("side_one"), WallSide::Right),
         DesignFlangeSide::SideTwo => (cadmpeg_core::nonblank_literal!("side_two"), WallSide::Left),
     };
-    let walks = curves.is_some_and(|curves| chain::wall_sides(curves).is_some());
+    let tolerance = source.read.tolerances.linear.get();
+    let walks = curves.is_some_and(|curves| chain::wall_sides(curves, tolerance).is_some());
     if !walks {
         keep_side(name, native_options);
         source.unstated("the side of the thickness");
@@ -211,10 +216,15 @@ pub(super) fn typed(
         cadmpeg_ir::codec_name!("f3d:contour_flange_operation"),
         NativeOption::Integer(Dimension::Literal(i64::from(stored.operation.value))),
     )]);
+    let sided_curves = if current.separate_picks && current.profile_curves.len() > 1 {
+        None
+    } else {
+        curves.as_deref()
+    };
     let thickness = thickness(
         stored,
         current.side,
-        curves.as_deref(),
+        sided_curves,
         &mut native_options,
         source,
     )?;

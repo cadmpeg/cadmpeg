@@ -32,17 +32,12 @@ fn dimension_ids(section: &FeatureDefinition) -> Option<Vec<u32>> {
     for expected in [last.external_id, last.internal_id, last.bitmask] {
         (psb::complete_compact(&mut view)? == expected).then_some(())?;
     }
-    if view.unread().first() == Some(&0xf6) {
-        view.skip(1)?;
-    }
+    psb::consume_if(&mut view, 0xf6)?;
     matches!(view.u8()?, 0xf2 | 0xf3).then_some(())?;
     (view.u8()? == 0xf7).then_some(())?;
     psb::complete_compact(&mut view)?;
-    if view.unread().first() == Some(&0) {
-        view.skip(1)?;
-    }
-    (view.u8()? == 0xf8).then_some(())?;
-    let declared = psb::complete_compact(&mut view)?;
+    psb::consume_if(&mut view, 0)?;
+    let declared = psb::array_count(&mut view, psb::complete_compact)?;
     let count = view.counted(u64::from(declared), 1)?.get();
     let mut ids = Vec::new();
     for _ in 0..count {
@@ -250,7 +245,7 @@ pub(in crate::decode) fn length(
             relations
                 .rows
                 .iter()
-                .filter(|row| row.dimension_id == dimension),
+                .filter(|row| row.dimension_ordinal() == Some(dimension)),
         )?;
         (relation.relation_type == 0 && relation.sign == 1).then_some(())?;
         let [[Some(first), Some(second), ..], ..] = relation.operand_vectors? else {
@@ -258,8 +253,8 @@ pub(in crate::decode) fn length(
         };
         (first != second).then_some([first, second])
     };
-    let depth_points = points(Some(0))?;
-    let length_points = points(Some(3))?;
+    let depth_points = points(0)?;
+    let length_points = points(3)?;
     (length_points
         .iter()
         .filter(|point| depth_points.contains(point))

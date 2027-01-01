@@ -116,3 +116,41 @@ fn mixed_ruled_rails_decode_and_evaluate_over_the_arc_interval() {
         }
     }
 }
+
+#[test]
+fn an_assumed_arc_bound_names_the_record_of_its_table() {
+    for (section, header, entity) in [
+        ("VisibGeom", &b""[..], "creo:visibgeom:ruled_rail#7:2"),
+        ("ND:0:NovisGeom:0", b"", "creo:novisgeom:surface#7"),
+        (
+            "ND:0:Xsections:0",
+            b"Sld_Xsections\0",
+            "creo:cross_section_geometry:surface_row#7",
+        ),
+    ] {
+        for inferred in [false, true] {
+            let arc = Rail::Arc {
+                center: [0.0, 0.0, 6.0],
+                radius: 2.0,
+                ends: [[2.0, 0.0, 6.0], [-2.0, 0.0, 6.0]],
+                bounds: [vec![0x12], vec![if inferred { 0x11 } else { 0x14 }]],
+                flip: 1,
+            };
+            let mut payload = header.to_vec();
+            payload.extend_from_slice(b"srf_array\0\xf8\x01");
+            payload.extend(surface_row(7, false, &[Rail::lower_line(1), arc]));
+            payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
+            let result = crate::test_support::decode_section(section, payload);
+            let assumed = crate::loss::CreoLossCode::RuledArcEndBoundAssumed.kind();
+            let named = result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code == assumed)
+                .map(|loss| loss.entity.as_deref())
+                .collect::<Vec<_>>();
+            let expected = inferred.then_some(Some(entity));
+            assert_eq!(named, expected.into_iter().collect::<Vec<_>>(), "{section}");
+        }
+    }
+}

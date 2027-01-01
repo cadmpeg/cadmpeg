@@ -585,6 +585,51 @@ fn two_targets_end_the_two_sides_in_the_order_of_their_references() {
 }
 
 #[test]
+fn a_two_sided_extrusion_without_a_first_target_runs_from_its_start_to_the_second() {
+    let code = F3dLossCode::FeatureExtrudeFirstTargetAbsentAssumed;
+    for (extent, absent, first_offset) in [
+        (DesignExtrudeExtent::TwoSidedToFaces, true, 0.0),
+        (DesignExtrudeExtent::TwoSidedToFaces, true, 3.0),
+        (DesignExtrudeExtent::TwoSidedToFaces, false, 0.0),
+        (DesignExtrudeExtent::TwoSidedToTargetsOptionZero, true, 3.0),
+        (DesignExtrudeExtent::TwoSidedToTargetsOptionTwo, true, 3.0),
+        (DesignExtrudeExtent::TwoSidedToTargetsOptionTwo, false, 0.0),
+    ] {
+        let form = Form {
+            operation: DesignExtrudeOperation::Cut,
+            start: DesignExtrudeStart::FromFace,
+            ..to(extent)
+        };
+        let mut stored = stored(form);
+        stored.extrude_first_target_absent = absent;
+        let groups = [
+            faces(1, 120, 121, DesignExtrudeFaceRole::Start),
+            end(2, 130, 131),
+        ];
+        let document = length(
+            with(extrusion(stored)).groups(groups),
+            "Side1Offset",
+            first_offset,
+        );
+        let stated = document.stated();
+        let Some(ExtrudeOrigin::Faces { faces, .. }) = &extrude(&stated).origin else {
+            panic!("expected start faces")
+        };
+        assert_eq!(names(faces), [121]);
+        assert_eq!(charged(&stated, code), absent);
+        assert_eq!(reversed(&stated), Some(absent));
+        assert_eq!(stated.lost("Side1Offset"), first_offset != 0.0);
+        let (start, end) = limits(&stated);
+        if absent {
+            assert_eq!(start, &Limit::AtOrigin);
+            assert_eq!(names(target(end).0), [131]);
+        } else {
+            assert_eq!((start, end), (&Limit::Unread, &Limit::Unread));
+        }
+    }
+}
+
+#[test]
 fn a_work_plane_target_and_start_are_planes() {
     let plane = work_plane(40);
     let form = Form {
@@ -1392,6 +1437,31 @@ fn a_start_that_the_records_do_not_settle_is_charged() {
 }
 
 #[test]
+fn a_boolean_without_a_start_group_starts_at_its_offset_along_the_travel() {
+    let one = DesignExtrudeExtent::OneSidedDistance;
+    let symmetric = DesignExtrudeExtent::SymmetricDistance;
+    for (extent, distance, offset) in [
+        (one, 8.0, parameter(0)),
+        (one, -8.0, negated(0)),
+        (symmetric, 8.0, parameter(0)),
+    ] {
+        let form = Form {
+            extent,
+            operation: DesignExtrudeOperation::Cut,
+            start: DesignExtrudeStart::FromFace,
+            ..DISTANCE
+        };
+        let bodies = group(1, 140, &[141], DesignOperandRole::BODIES_A);
+        let document = document(form).groups([bodies]);
+        let document = length(document, "ProfileOffset", 2.0);
+        let stated = length(document, "AlongDistance", distance).stated();
+        assert_eq!(extrude(&stated).origin, Some(ExtrudeOrigin::Offset(offset)));
+        assert!(stated.noted(F3dLossCode::FeatureExtrudeStartFaceAbsentAssumed));
+        assert!(!stated.lost("the start faces"));
+    }
+}
+
+#[test]
 fn a_taper_of_a_first_side_of_no_length_is_charged() {
     let code = F3dLossCode::FeatureExtrudeZeroSideTaperIgnored;
     for (distance, taper, ignored) in [(0.0, 0.1, true), (0.0, 0.0, false), (3.0, 0.1, false)] {
@@ -1697,6 +1767,7 @@ mod absent_limits;
 mod curve_selection_plane;
 mod cut_taper;
 mod direction_to_target;
+mod early_two_sided;
 mod face_extend;
 mod mixed_profile_walls;
 mod opaque_walls;

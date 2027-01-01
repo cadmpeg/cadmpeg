@@ -21,6 +21,7 @@ use crate::design_read::nodes::Node;
 use crate::records::classify;
 use crate::records::FeatureInputLane;
 use crate::sole::{same_ends, sole, unanimous};
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint2;
@@ -216,9 +217,8 @@ fn claimed_once<H>(
 fn claimed_hole_profiles(features: &[crate::records::Feature]) -> HashSet<String> {
     features
         .iter()
-        .filter_map(|feature| feature.properties.get("DissectableChildren"))
-        .flat_map(|children| children.split(','))
-        .map(str::trim)
+        .filter_map(crate::records::Feature::dissectable_children)
+        .flatten()
         .filter(|child| !child.is_empty())
         .map(str::to_owned)
         .collect()
@@ -488,7 +488,8 @@ pub(crate) fn enrich_history_cosmetic_thread_diameters(
             continue;
         };
         let value = format!(
-            "<MOD-DIAM>{}",
+            "{}{}",
+            crate::equation::Mark::Diameter.tokens()[0],
             crate::history::literals::LengthLiteral(diameter)
         );
         feature
@@ -663,12 +664,10 @@ fn drawn_profile_of_hole<'a>(
     features_by_source: &HashMap<u32, Option<&'a crate::records::Feature>>,
     history_features: &'a [crate::records::Feature],
 ) -> Option<(&'a crate::records::Feature, DrawnHole<'a>)> {
-    let children = hole.properties.get("DissectableChildren");
-    let drawn = children
+    let drawn = hole
+        .dissectable_children()
         .into_iter()
-        .flat_map(|children| children.split(','))
-        .map(str::trim)
-        .filter(|child| !child.is_empty())
+        .flatten()
         .filter_map(|child| {
             let record = FeatureSource::try_from(child)
                 .ok()
@@ -1537,7 +1536,11 @@ fn scoped_reference_support_frame(
     });
     let component = plane_index.profile_component_frame(context_start, start, end);
     let explicit = || -> Option<(Point3, Vector3, Vector3)> {
-        let (origin, normal, u_axis) = if let Some(cached) = cached_lane {
+        let stored =
+            super::reference_geometry::profile_absolute_plane_frame(payload, [start, end], classes);
+        let (origin, normal, u_axis) = if let Some(frame) = stored {
+            frame
+        } else if let Some(cached) = cached_lane {
             cached.explicit_frame(start, end)?
         } else {
             let object = payload.get(start..end)?;
@@ -1612,15 +1615,9 @@ pub(super) fn sketch_feature_frames_with_cache(
         feature: &str,
         frame: SupportFrame,
     ) {
-        if let Some(candidate) = candidates.get_mut(feature) {
-            if candidate.as_ref().is_some_and(|current| {
-                reference_plane_frame_key(&current.frame) != reference_plane_frame_key(&frame.frame)
-            }) {
-                *candidate = None;
-            }
-        } else {
-            candidates.insert(feature.to_owned(), Some(frame));
-        }
+        insert_agreeing(candidates, feature.to_owned(), frame, |current, next| {
+            reference_plane_frame_key(&current.frame) == reference_plane_frame_key(&next.frame)
+        });
     }
     fn unique(candidates: HashMap<String, Option<SupportFrame>>) -> HashMap<String, SupportFrame> {
         candidates

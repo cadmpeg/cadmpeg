@@ -38,6 +38,7 @@ use crate::records::{
 use crate::sole::{same_ends, sole, sole_in, unanimous_by};
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -1437,10 +1438,7 @@ fn compact_legacy_embedded_coordinate_roster<'a>(
         let mut has_code_two_point = false;
         let mut has_embedded_geometry = false;
         let last = owner_offset.checked_sub(LEGACY_SKETCH_MARKER.len())?;
-        for candidate in first..=last {
-            if !sketch_marker_prefix_at(payload, candidate) {
-                continue;
-            }
+        for candidate in sketch_marker_offsets(payload, first..last.checked_add(1)?) {
             let Some(coordinates) =
                 compact_legacy_coordinate_roster_coordinates(payload, candidate)
             else {
@@ -1725,13 +1723,19 @@ pub(super) fn inferred_point_coordinates_by_index(
         domains.insert(index, domain);
     }
     let mut result = HashMap::new();
-    let mut visited = HashSet::new();
-    for &seed in domains.keys() {
-        if visited.contains(&seed) {
-            continue;
-        }
-        let component = point_distance_component(seed, &neighbors);
-        visited.extend(component.iter().copied());
+    let mut members = neighbors.keys().copied().collect::<Vec<_>>();
+    members.sort_unstable();
+    let uses = members.iter().enumerate().flat_map(|(position, index)| {
+        let others = neighbors.get(index).into_iter().flatten();
+        std::iter::once(*index)
+            .chain(others.map(|(other, _)| *other))
+            .map(move |key| (position, key))
+    });
+    for component in disjoint_set::groups(&disjoint_set::labels(members.len(), uses)) {
+        let component = component
+            .into_iter()
+            .map(|position| members[position])
+            .collect::<Vec<_>>();
         let mut solved = Vec::new();
         for index in &component {
             if let Some([point]) = domains.get(index).map(Vec::as_slice) {
@@ -1761,26 +1765,6 @@ pub(super) fn inferred_point_coordinates_by_index(
 
 fn points_at_distance(first: [f64; 2], second: [f64; 2], distance: f64) -> bool {
     same_dimension_length((first[0] - second[0]).hypot(first[1] - second[1]), distance)
-}
-
-fn point_distance_component(seed: u32, neighbors: &HashMap<u32, Vec<(u32, f64)>>) -> Vec<u32> {
-    let mut reached = HashSet::new();
-    reached.insert(seed);
-    let mut component = Vec::new();
-    component.push(seed);
-    let mut next = 0_usize;
-    while let Some(index) = component.get(next).copied() {
-        let Some(following) = next.checked_add(1) else {
-            break;
-        };
-        next = following;
-        for (other, _) in neighbors.get(&index).into_iter().flatten() {
-            if reached.insert(*other) {
-                component.push(*other);
-            }
-        }
-    }
-    component
 }
 
 /// `None` where the search ran out of steps.

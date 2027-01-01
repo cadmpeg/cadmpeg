@@ -129,22 +129,21 @@ impl<F: PairForm> serde::Serialize for PairPosition<F> {
 
 impl<'de, F: PairForm> serde::Deserialize<'de> for PairPosition<F> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire =
-            PairPositionWire::<cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>>::deserialize(
-                deserializer,
-            )?;
-        Self::from_wire(
-            &wire.discriminator,
-            wire.payload_offset,
-            wire.value_payload_offsets,
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |wire: PairPositionWire<cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>>| {
+                Self::from_wire(
+                    &wire.discriminator,
+                    wire.payload_offset,
+                    wire.value_payload_offsets,
+                )
+            },
         )
-        .map_err(serde::de::Error::custom)
     }
 }
 impl<F: PairForm> PairPosition<F> {
     pub(crate) fn new(form: F, offset: u64) -> Option<Self> {
-        let first =
-            offset.checked_add(cadmpeg_core::decode::u64_from_index(form.prefix().len()))?;
+        let first = crate::om::checked_relocate(offset, form.prefix().len())?;
         let second = first.checked_add(form.second_delta())?;
         Some(Self {
             form,
@@ -162,11 +161,12 @@ impl<F: PairForm> PairPosition<F> {
             .copied()
             .find(|form| form.prefix() == discriminator)
             .ok_or("discriminator: unsupported scalar-pair framing")?;
-        let position =
-            Self::new(form, offset).ok_or("payload_offset: scalar-pair offsets overflow")?;
-        if position.value_offsets() != values {
-            return Err("value_payload_offsets: differ from scalar-pair framing".into());
-        }
+        let position = super::check_wire(
+            Self::new(form, offset),
+            |p| p.value_offsets() == values,
+            "payload_offset: scalar-pair offsets overflow",
+            "value_payload_offsets: differ from scalar-pair framing",
+        )?;
         Ok(position)
     }
     pub(crate) fn form(self) -> F {

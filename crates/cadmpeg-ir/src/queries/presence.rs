@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Which instances stand in the current product (CADIR v11 §8.1, Activation).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::design::selection::{PathStep, StepRef};
 use crate::document::CadIr;
@@ -9,7 +9,7 @@ use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::products::{decisive_path, InstanceState, Occurrence};
 
 /// Why an instance is out of the current product.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Absence {
     /// The rollback excludes the feature that creates the occurrence.
     RolledBack,
@@ -110,16 +110,16 @@ impl<'ir> Presence<'ir> {
     #[must_use]
     pub fn absent_parts(&self) -> AbsentParts<'ir> {
         let model = &self.ir.model;
-        let definitions: BTreeMap<_, _> = model
-            .product_definitions
-            .iter()
-            .map(|definition| (&definition.id, definition))
-            .collect();
-        let occurrences: BTreeMap<_, _> = model
-            .occurrences
-            .iter()
-            .map(|occurrence| (&occurrence.id, occurrence))
-            .collect();
+        let definitions = crate::queries::design::first_by(
+            &model.product_definitions,
+            |definition| &definition.id,
+            |_, definition| definition,
+        );
+        let occurrences = crate::queries::design::first_by(
+            &model.occurrences,
+            |occurrence| &occurrence.id,
+            |_, occurrence| occurrence,
+        );
         let children = |id: &ProductDefinitionId| {
             definitions
                 .get(id)

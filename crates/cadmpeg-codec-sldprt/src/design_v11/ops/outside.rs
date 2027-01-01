@@ -1,34 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The rows of the sketch relation tables that name entities outside their sketch.
 
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId};
-use cadmpeg_ir::design::names::{CodecName, GenerationRole, Generator, NameKind, TopoName};
+use cadmpeg_ir::design::names::{
+    CodecName, GenerationRole, Generator, NameKind, NativeName, NativeNameValue, TopoName,
+};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, Derivation, DerivationMode, Operand, Planar, PlanarCurve, SketchConstraint,
     SketchEntity, SketchOffset, SketchRelation, SketchSpace,
 };
-use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, Selection};
+use cadmpeg_ir::design::selection::{
+    Anchor, OrderedSelection, PickTarget, Picked, Selection, Witness,
+};
 use cadmpeg_ir::design::stated_relation::Statement;
 use cadmpeg_ir::eval::sketch_offset::EndFrames;
 use cadmpeg_ir::eval::{nurbs_pcurve_contains_point, SpanBasis};
+use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint2;
-use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, Length, UnitVector3};
 
 use super::super::swept::Context;
 use super::agreement::{agrees, Reach};
 use super::picks::TEMPORARY_AXIS_CLASS;
-use super::sizes::LENGTH;
+use super::sizes::{Value, LENGTH};
 use super::{Out, Reader};
-use crate::carchive::reader::{WalkedEntity, WalkedProjection};
+use crate::carchive::reader::{HeldCopy, SilhouettePlace, WalkedEntity, WalkedProjection};
 use crate::design_read::relations::{ArrayKind, RowRelations};
 use crate::resolved_features::relation_table::{
     EQUAL_CURVATURE, EQUAL_TANGENT, INTERSECTION, OFFSET_EDGE, SKETCH_OFFSET,
 };
+use crate::stored::NATIVE_TO_IR;
 
 /// The end of the id of the second relation of a coradial row.
 const EQUAL_TAIL: &str = "equal";
@@ -46,6 +55,9 @@ pub(super) const USE_EDGE: u32 = 32;
 
 /// The end of the id of the second relation of a point at an intersection.
 const SECOND_CURVE_TAIL: &str = "second";
+
+/// The largest distance of a copied point from the plane of its sketch, in metres.
+const EPS_COPY_HEIGHT: f64 = 1.0e-9;
 
 /// An operand of a row: an entity of its sketch, or what the row names outside it.
 #[derive(Debug, Clone)]
@@ -194,7 +206,7 @@ pub(in crate::design_v11) fn rows(
 
 /// The operand that `place` states. `None` where the design has no name for what lies outside.
 pub(super) fn place_operand(
-    reader: &Reader<'_>,
+    reader: &mut Reader<'_>,
     place: &Place,
     read: &RowRelations,
     at: &Anchor,
@@ -520,6 +532,61 @@ fn piece_of(piece: &PcurveNurbs, whole: &PcurveNurbs) -> bool {
     })
 }
 
+/// The native name `name` of a silhouette, with its place on its face.
+fn placed(name: Option<NativeName>, place: SilhouettePlace) -> Option<NativeName> {
+    let name = name?;
+    let text = match &name.value {
+        NativeNameValue::Text(text) => text.as_str().to_owned(),
+        NativeNameValue::Integers(words) => {
+            let words = words.iter().map(i64::to_string).collect::<Vec<_>>();
+            words.join(",")
+        }
+        NativeNameValue::Bytes(_) => return Some(name),
+    };
+    let [u, v] = place.parameters;
+    let end = place.end.map_or_else(String::new, |end| format!(",{end}"));
+    let text = NonBlankString::new(format!("{text};place={u},{v}{end}"))?;
+    Some(NativeName {
+        value: NativeNameValue::Text(text),
+        ..name
+    })
+}
+
+/// The geometry that `held` states in a sketch whose frame is `frame`.
+fn witness(frame: Option<&FrameValue>, held: &HeldCopy) -> Option<Witness> {
+    let place = |[u, v, w]: [f64; 3]| {
+        if w.abs() > EPS_COPY_HEIGHT {
+            return None;
+        }
+        let [u, v] = [u, v].map(|value| value * NATIVE_TO_IR);
+        FinitePoint3::new(frame?.model_point(Point2::new(u, v)))
+    };
+    let mut witness = Witness::default();
+    match *held {
+        HeldCopy::Point(point) => witness.point = Some(place(point)?),
+        HeldCopy::Line([start, end]) => witness.endpoints = Some([place(start)?, place(end)?]),
+        HeldCopy::Arc {
+            ends: [start, end],
+            center,
+        } => {
+            let [start, end, center] = [place(start)?, place(end)?, place(center)?];
+            let radius = start.get().vector_from(center.get()).norm();
+            let frame = frame?;
+            let (axis, across) = (*frame.z_axis.as_raw(), *frame.x_axis.as_raw());
+            let circle = CircleCurve::try_new(center.get(), axis, across, radius).ok()?;
+            witness.curves = vec![InlineCurve::Circle(circle)];
+            witness.endpoints = (start != end).then_some([start, end]);
+        }
+        HeldCopy::Axis { point, direction } => {
+            let [x, y, z] = point.map(|value| value * NATIVE_TO_IR);
+            witness.point = Some(FinitePoint3::new(Point3::new(x, y, z))?);
+            let [x, y, z] = direction;
+            witness.direction = Some(UnitVector3::normalized(Vector3::new(x, y, z))?);
+        }
+    }
+    Some(witness)
+}
+
 impl Reader<'_> {
     /// The offset of the second operand from the first, which is the older curve. The distance is
     /// the one that `measure` gives, bound to the dimension `size` where that has its value.
@@ -543,12 +610,16 @@ impl Reader<'_> {
             let near = (value.abs() - distance.abs()).abs() <= EPS_OFFSET_MM;
             Length::new(value).filter(|_| near)
         };
-        let sized = size.and_then(|size| self.named_size(size, &LENGTH, near));
+        let sized = size.and_then(|size| {
+            let Value(value) = self.value(size, &LENGTH, near)?;
+            let negative = value.is_some_and(|value| value.get() < 0.0);
+            Some((self.bind(size, &LENGTH, value)?, negative))
+        });
         let distance = match sized {
-            Some(Dimension::Parameter(parameter)) if distance < 0.0 => {
+            Some((Dimension::Parameter(parameter), negative)) if negative != (distance < 0.0) => {
                 Dimension::Negated(parameter)
             }
-            Some(bound @ Dimension::Parameter(_)) => bound,
+            Some((bound @ Dimension::Parameter(_), _)) => bound,
             _ => Dimension::Literal(Length::new(distance)?),
         };
         Some(SketchOffset {
@@ -559,10 +630,15 @@ impl Reader<'_> {
 
     /// The pick of what a record projected from outside its sketch names.
     pub(super) fn projected(
-        &self,
+        &mut self,
         projection: &WalkedProjection,
         read: &RowRelations,
     ) -> Option<Picked> {
+        if let Some(foreign) = &projection.foreign {
+            let witness = self.backed_up(projection);
+            let picked = self.foreign_copy(foreign, witness.is_some())?;
+            return Some(Picked { witness, ..picked });
+        }
         let entity = projection.entity.as_ref()?;
         match entity {
             WalkedEntity::SketchPoint { sketch, slot, .. } => self
@@ -593,9 +669,29 @@ impl Reader<'_> {
                 picked.native = face.native;
                 Some(picked)
             }
+            WalkedEntity::Axis(_) if projection.axis => self.entity(entity),
+            WalkedEntity::Axis(_) => None,
             _ if projection.axis => None,
+            WalkedEntity::Silhouette { .. } | WalkedEntity::FacetVertex { .. } => {
+                let mut picked = self.entity(entity)?;
+                let witness = self.backed_up(projection);
+                if let Some(place) = projection.place {
+                    picked.native = placed(picked.native, place);
+                }
+                if witness.is_none() {
+                    self.out.silhouettes.push(self.feature.id.clone());
+                }
+                Some(Picked { witness, ..picked })
+            }
             _ => self.entity(entity),
         }
+    }
+
+    /// The copy of its entity that a reference of this sketch keeps.
+    fn backed_up(&self, projection: &WalkedProjection) -> Option<Witness> {
+        let frame = self.context.sketch_of.get(&self.feature.id);
+        let frame = frame.and_then(|sketch| self.context.frames.get(sketch));
+        witness(frame, projection.held.as_ref()?)
     }
 
     /// The entity of the record at `slot` of the records of `kind` of the sketch `source`.
@@ -620,7 +716,7 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::scalar::{Angle, PositiveLength, UnitVector2};
+    use cadmpeg_ir::scalar::{Angle, FiniteVector3, PositiveLength, UnitVector2};
     use cadmpeg_test_support::ids::mint;
 
     fn entity(name: &str) -> SketchEntityId {
@@ -634,6 +730,84 @@ mod tests {
     fn model() -> Operand<Planar> {
         let pick = Picked::new(PickTarget::Native { within: None });
         Operand::Model(Box::new(Selection::one(Anchor::Input, pick)))
+    }
+
+    #[test]
+    fn a_silhouette_keeps_its_place_in_its_native_name() {
+        let text = |text: &str| NativeNameValue::Text(NonBlankString::new(text).unwrap());
+        for (value, end, expected) in [
+            (
+                NativeNameValue::Integers(vec![74, 7, 1]),
+                Some(2),
+                "74,7,1;place=1.5,-0.25,2",
+            ),
+            (
+                text("sldprt:identity"),
+                None,
+                "sldprt:identity;place=1.5,-0.25",
+            ),
+        ] {
+            let place = SilhouettePlace {
+                parameters: [1.5, -0.25],
+                end,
+            };
+            let codec = cadmpeg_ir::codec_id!("sldprt");
+            let name = placed(Some(NativeName { codec, value }), place).unwrap();
+            assert_eq!(name.value, text(expected));
+        }
+    }
+
+    #[test]
+    fn a_copy_lies_in_the_frame_of_its_sketch() {
+        let at = |x, y, z| Point3::new(x, y, z);
+        let frame = FrameValue::from_normal_and_u_axis(
+            FinitePoint3::new(at(5.0, 0.0, 0.0)).unwrap(),
+            FiniteVector3::new(Vector3::new(0.0, -1.0, 0.0)).unwrap(),
+            FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        )
+        .unwrap();
+        let near = |a: FinitePoint3, b: Point3| a.get().vector_from(b).norm() < 1.0e-9;
+        let [start, end] = [[0.002, 0.0, 0.0], [0.0, 0.002, 0.0]];
+
+        let point = witness(Some(&frame), &HeldCopy::Point(end)).unwrap();
+        assert!(near(point.point.unwrap(), at(5.0, 0.0, 2.0)));
+        assert!(point.endpoints.is_none() && point.curves.is_empty());
+
+        let line = witness(Some(&frame), &HeldCopy::Line([start, end])).unwrap();
+        let [first, last] = line.endpoints.unwrap();
+        assert!(near(first, at(7.0, 0.0, 0.0)) && near(last, at(5.0, 0.0, 2.0)));
+
+        let center = [0.0; 3];
+        let arc = |ends| witness(Some(&frame), &HeldCopy::Arc { ends, center }).unwrap();
+        for (held, open) in [(arc([start, end]), true), (arc([start, start]), false)] {
+            let [InlineCurve::Circle(circle)] = held.curves.as_slice() else {
+                panic!("a circle: {:?}", held.curves)
+            };
+            assert!((circle.radius().get() - 2.0).abs() < 1.0e-9);
+            // The arc runs from its first end to its second about the normal of the sketch.
+            assert!(
+                circle
+                    .frame()
+                    .axis()
+                    .as_raw()
+                    .dot(Vector3::new(0.0, -1.0, 0.0))
+                    > 0.999
+            );
+            assert_eq!(held.endpoints.is_some(), open);
+        }
+        // A temporary axis is in the frame of the part.
+        let axis = HeldCopy::Axis {
+            point: [0.001, 0.002, 0.003],
+            direction: [0.0, 1.0, 0.0],
+        };
+        for frame in [Some(&frame), None] {
+            let axis = witness(frame, &axis).unwrap();
+            assert!(near(axis.point.unwrap(), at(1.0, 2.0, 3.0)));
+            let along = *axis.direction.unwrap().as_raw();
+            assert!(along.dot(Vector3::new(0.0, 1.0, 0.0)) > 0.999);
+        }
+        // A point off the plane of the sketch is not in its frame.
+        assert!(witness(Some(&frame), &HeldCopy::Point([0.0, 0.0, 0.01])).is_none());
     }
 
     #[test]

@@ -167,17 +167,9 @@ impl Patcher<'_> {
         parameter: &'p DesignParameter,
     ) -> Option<(RecordPlace, &'p str)> {
         let name = parameter.name.as_ref()?.as_str();
-        let stated = self
-            .source
-            .parameters
-            .iter()
-            .find(|stated| stated.id == parameter.id)?;
-        let owner = self
-            .source
-            .nodes
-            .iter()
-            .find(|node| Some(&node.id) == stated.owner.as_ref())?;
-        let place = self.record(&owner.native_ref)?;
+        let stated = &self.source.parameters[*self.parameter_at.get(&parameter.id)?];
+        let owner = self.node_records.get(stated.owner.as_ref()?)?;
+        let place = self.record(owner)?;
         let record = &self.native.feature_histories[place.0].features[place.1];
         record
             .parameters
@@ -236,10 +228,9 @@ impl Patcher<'_> {
     }
 
     fn pmi_record(&self, parameter: &DesignParameter) -> bool {
-        self.source
-            .parameters
-            .iter()
-            .any(|stated| stated.id == parameter.id && stated.pmi.is_some())
+        self.parameter_at
+            .get(&parameter.id)
+            .is_some_and(|&at| self.source.parameters[at].pmi.is_some())
     }
 
     pub(super) fn parameter_text(
@@ -287,12 +278,8 @@ impl Patcher<'_> {
             self.write_value(before, value)?;
         }
         self.values.insert(parameter.id.clone());
-        if let Some(stated) = self
-            .source
-            .parameters
-            .iter_mut()
-            .find(|stated| stated.id == parameter.id)
-        {
+        if let Some(&at) = self.parameter_at.get(&parameter.id) {
+            let stated = &mut self.source.parameters[at];
             if let Some(Text::Literal(text) | Text::Source(text)) = text {
                 stated.expression = text;
             }
@@ -339,11 +326,9 @@ impl Patcher<'_> {
         )?;
         for (before, parameter) in driven {
             let value = self
-                .source
-                .parameters
-                .iter()
-                .find(|stated| stated.id == parameter.id)
-                .and_then(|stated| stated.value.clone())
+                .parameter_at
+                .get(&parameter.id)
+                .and_then(|&at| self.source.parameters[at].value.clone())
                 .filter(|value| {
                     let kind = parameter.kind.as_ref();
                     kind.is_none_or(|kind| has_kind(kind, value))
@@ -365,16 +350,14 @@ impl Patcher<'_> {
             .and_then(|name| NonBlankString::new(name.to_owned()))
             .ok_or("a stored history record has a name")?;
         let record = &self.native.feature_histories[history].features[at];
-        let old = record.name.clone();
         let renames = feature_input_renames(&self.native, record, &name)?;
         self.renames.extend(renames);
         name.as_str()
             .clone_into(&mut self.native.feature_histories[history].features[at].name);
-        self.rename_references(&feature.id, &old, name.as_str());
-        Ok(())
+        self.rename_references(&feature.id, name.as_str())
     }
 
-    fn rename_references(&mut self, feature: &FeatureId, old: &str, new: &str) {
+    fn rename_references(&mut self, feature: &FeatureId, new: &str) -> Result<(), Unwritable> {
         let stored = self.stored;
         let owner = ParameterOwner::Feature(feature.clone());
         let owned = stored
@@ -384,20 +367,26 @@ impl Patcher<'_> {
             .filter(|p| p.owner.as_ref() == Some(&owner))
             .map(|p| &p.id)
             .collect::<HashSet<_>>();
-        let parameters = self
-            .source
-            .parameters
+        let features = &stored.design.features;
+        let names = features.iter().filter_map(|stated| stated.name.as_deref());
+        let names = names.collect::<HashSet<_>>();
+        let old = features
             .iter()
-            .rev()
-            .map(|p| (&p.id, p))
-            .collect::<HashMap<_, _>>();
-        let nodes = self
-            .source
-            .nodes
-            .iter()
-            .rev()
-            .map(|n| (&n.id, n.native_ref.as_str()))
-            .collect::<HashMap<_, _>>();
+            .find(|stated| stated.id == *feature)
+            .and_then(|stated| stated.name.as_deref());
+        // A reference names its owner after an `@`: by the owner's own
+        // letters, else in another letter case where no feature has those
+        // letters.
+        let renamed = |reference: &str| {
+            let old = old?;
+            reference.match_indices('@').find_map(|(at, _)| {
+                let (base, owner_name) = reference.split_at(at);
+                let owner_name = owner_name.get(1..)?;
+                let folded = || owner_name.to_lowercase() == old.to_lowercase();
+                (owner_name == old || (!names.contains(owner_name) && folded()))
+                    .then(|| format!("{base}@{new}"))
+            })
+        };
         let mut records = HashMap::new();
         for (history, h) in self.native.feature_histories.iter().enumerate() {
             for (at, f) in h.features.iter().enumerate() {
@@ -405,9 +394,10 @@ impl Patcher<'_> {
             }
         }
         for (i, parameter) in stored.design.parameters.iter().enumerate() {
-            let Some(stated) = parameters.get(&parameter.id) else {
+            let Some(&stated) = self.parameter_at.get(&parameter.id) else {
                 continue;
             };
+            let stated = &self.source.parameters[stated];
             let Some(name) = parameter
                 .name
                 .as_ref()
@@ -418,8 +408,8 @@ impl Patcher<'_> {
             let Some(&(history, at)) = stated
                 .owner
                 .as_ref()
-                .and_then(|id| nodes.get(id))
-                .and_then(|id| records.get(*id))
+                .and_then(|id| self.node_records.get(id))
+                .and_then(|id| records.get(id))
             else {
                 continue;
             };
@@ -433,8 +423,8 @@ impl Patcher<'_> {
                     .get_mut(name)
                     .and_then(|properties| properties.get_mut("EquationId"));
                 if let Some(equation) = stated {
-                    if let Some(base) = equation.strip_suffix(&format!("@{old}")) {
-                        *equation = format!("{base}@{new}");
+                    if let Some(rewritten) = renamed(equation) {
+                        *equation = rewritten;
                     }
                 }
             }
@@ -449,11 +439,13 @@ impl Patcher<'_> {
                 .into_iter()
                 .flatten()
                 .filter_map(|name| {
-                    let renamed = format!("{}@{new}", name.text.strip_suffix(&format!("@{old}"))?);
-                    Some((name.text.into_owned(), renamed))
+                    let rewritten = renamed(&name.text)?;
+                    Some((name.text.into_owned(), rewritten))
                 })
                 .collect::<HashMap<_, _>>();
-            if let Some(rewritten) = rewrite_parameter_expression(text, &aliases) {
+            if let Some(rewritten) =
+                rewrite_parameter_expression(text, &aliases).map_err(|error| error.to_string())?
+            {
                 *text = rewritten;
             }
             let replayed = self.replayed.design.parameters.get_mut(i);
@@ -462,13 +454,16 @@ impl Patcher<'_> {
             {
                 for token in tokens {
                     if let ExpressionToken::Text(text) = token {
-                        if let Some(rewritten) = rewrite_parameter_expression(text, &aliases) {
+                        if let Some(rewritten) = rewrite_parameter_expression(text, &aliases)
+                            .map_err(|error| error.to_string())?
+                        {
                             *text = rewritten;
                         }
                     }
                 }
             }
         }
+        Ok(())
     }
 
     pub(super) fn write_suppressed(

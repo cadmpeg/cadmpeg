@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -3902,10 +3903,7 @@ pub(crate) fn losses(found: &BodyHistoryTails, definitions: &[ProductDefinition]
     if !found.tails.is_empty() {
         for (index, definition) in definitions.iter().enumerate() {
             for body in &definition.bodies {
-                let owner = owners.entry(body).or_insert(Some(index));
-                if *owner != Some(index) {
-                    *owner = None;
-                }
+                insert_consistent(&mut owners, body, index);
             }
         }
     }

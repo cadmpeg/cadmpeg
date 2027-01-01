@@ -103,7 +103,7 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
     angle: Option<PositiveAngle>,
 ) -> Option<RevolutionAxis> {
     let angle = angle?.get();
-    if (angle.abs() - std::f64::consts::TAU).abs() > EPS_FULL_TURN {
+    if !cadmpeg_ir::scalar::is_full_turn(angle, EPS_FULL_TURN) {
         return None;
     }
 

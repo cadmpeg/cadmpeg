@@ -22,6 +22,7 @@ use crate::records::{
 };
 use crate::sole::{sole, unanimous_by};
 use crate::stored::NATIVE_TO_IR;
+use cadmpeg_core::collections::insert_agreeing_option;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::feature::FeatureOperation as DesignOperation;
@@ -538,7 +539,8 @@ fn relation_display_parameter_value(
                 ParameterValue::Length(millimetres),
                 Some(DimensionDisplay::Diameter),
                 format!(
-                    "<MOD-DIAM>{}",
+                    "{}{}",
+                    crate::equation::Mark::Diameter.tokens()[0],
                     crate::history::literals::format_length_mm(millimetres)
                 ),
             )
@@ -587,16 +589,12 @@ fn owned_driving_scalars<'a>(
                     && scalar.value.is_some_and(|value| value.get() >= 0.0))
                 .then_some(RelationDriver { relation, scalar })
             })();
-            drivers
-                .entry(parameter.clone())
-                .and_modify(|previous| {
-                    if !matches!((*previous, candidate), (Some(first), Some(second))
-                        if first.scalar.id == second.scalar.id)
-                    {
-                        *previous = None;
-                    }
-                })
-                .or_insert(candidate);
+            insert_agreeing_option(
+                &mut drivers,
+                parameter.clone(),
+                candidate,
+                |first, second| first.scalar.id == second.scalar.id,
+            );
         }
     }
     drivers
@@ -695,7 +693,8 @@ pub(crate) fn type_display_relation_parameters(
                         })?;
                     parameter.expression = if family == FeatureInputRelationFamily::CircleDiameter {
                         format!(
-                            "<MOD-DIAM>{}",
+                            "{}{}",
+                            crate::equation::Mark::Diameter.tokens()[0],
                             crate::history::literals::format_length_mm(value)
                         )
                     } else {
@@ -719,7 +718,8 @@ pub(crate) fn type_display_relation_parameters(
                     })?;
                     parameter.expression = if family == FeatureInputRelationFamily::CircleDiameter {
                         format!(
-                            "<MOD-DIAM>{}",
+                            "{}{}",
+                            crate::equation::Mark::Diameter.tokens()[0],
                             crate::history::literals::format_length_mm(value)
                         )
                     } else {

@@ -43,6 +43,9 @@ impl<'de> Deserialize<'de> for RealBits {
     }
 }
 
+/// The bytes of one stored hvec value: eleven scalars.
+pub(crate) const HVEC_BYTES: usize = 88;
+
 /// One decoded field element of a status-framed instance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
@@ -61,6 +64,13 @@ pub enum FieldValue {
     Integer(u32),
     /// A non-null pointer target and its trailing status byte.
     Pointer {
+        /// Target node index.
+        target: NonZeroU32,
+        /// Status byte.
+        status: bool,
+    },
+    /// A tag: the index it names and its trailing status byte.
+    Tag {
         /// Target node index.
         target: NonZeroU32,
         /// Status byte.
@@ -89,6 +99,7 @@ impl FieldValue {
             Self::Word(_) => DataType::Word,
             Self::Integer(_) => DataType::Integer,
             Self::Pointer { .. } => DataType::Pointer,
+            Self::Tag { .. } => DataType::Tag,
             Self::RealBits(_) => DataType::Real,
             Self::IntervalBits(_) => DataType::Interval,
             Self::VectorBits(_) => DataType::Vector,
@@ -97,13 +108,13 @@ impl FieldValue {
         }
     }
 
-    /// Encoded byte length of the value, including a pointer's status byte.
+    /// Encoded byte length of the value, including the status byte of a pointer or tag.
     pub fn encoded_len(&self) -> u64 {
         match self {
             Self::Byte(_) | Self::Char(_) | Self::Logical(_) => 1,
             Self::Short(_) | Self::Word(_) => 2,
             Self::Integer(_) => 4,
-            Self::Pointer { target, .. } => {
+            Self::Pointer { target, .. } | Self::Tag { target, .. } => {
                 if target.get() <= 32_767 {
                     3
                 } else {
@@ -114,7 +125,7 @@ impl FieldValue {
             Self::IntervalBits(_) => 16,
             Self::VectorBits(_) => 24,
             Self::BoxBits(_) => 48,
-            Self::HvecBits(_) => 88,
+            Self::HvecBits(_) => cadmpeg_core::decode::u64_from_index(HVEC_BYTES),
         }
     }
 
@@ -132,13 +143,12 @@ impl FieldValue {
             DataType::Word => Self::Word(view.u16_be()?),
             DataType::Integer => Self::Integer(view.u32_be()?),
             DataType::Pointer => {
-                let target = NonZeroU32::new(positive(view)?.checked_add(1)?)?;
-                let status = match view.u8()? {
-                    0 => false,
-                    1 => true,
-                    _ => return None,
-                };
+                let (target, status) = status_reference(view)?;
                 Self::Pointer { target, status }
+            }
+            DataType::Tag => {
+                let (target, status) = status_reference(view)?;
+                Self::Tag { target, status }
             }
             DataType::Real => Self::RealBits(RealBits(view.u64_be()?)),
             DataType::Interval => Self::IntervalBits(real_bits(view)?),
@@ -147,6 +157,15 @@ impl FieldValue {
             DataType::Hvec => Self::HvecBits(real_bits(view)?),
             DataType::Unestablished(_) => return None,
         })
+    }
+}
+
+fn status_reference(view: &mut View<'_>) -> Option<(NonZeroU32, bool)> {
+    let target = NonZeroU32::new(positive(view)?.checked_add(1)?)?;
+    match view.u8()? {
+        0 => Some((target, false)),
+        1 => Some((target, true)),
+        _ => None,
     }
 }
 
@@ -211,13 +230,9 @@ fn skip_field_values(kind: DataType, count: usize, view: &mut View<'_>) -> Optio
             }
             Some(())
         }
-        DataType::Pointer => {
+        DataType::Pointer | DataType::Tag => {
             for _ in 0..count {
-                let target = positive(view)?.checked_add(1)?;
-                NonZeroU32::new(target)?;
-                if view.u8()? > 1 {
-                    return None;
-                }
+                status_reference(view)?;
             }
             Some(())
         }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Drop the selections whose stored profile normal is not known to hold in the
 //! component of their Extrude. The normal has the frame of the root component,
-//! and the B-rep states have the frame of the component.
+//! and the B-rep states have the frame of the component. An Extrude that stores
+//! the place of its component at the pick is compared with that place.
 
 use std::collections::BTreeSet;
 
@@ -13,6 +14,7 @@ use super::{SketchlessProfile, EPS_NORMAL};
 use crate::container::ContainerScan;
 use crate::design::decode::components::{decode_local_components, StreamComponents};
 use crate::design::decode::scopes::component_context::scope_components;
+use crate::design::extrusions::Extrusion;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
@@ -22,6 +24,7 @@ use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 pub(crate) struct Sources<'a> {
+    pub(crate) extrusions: &'a [Extrusion<'a>],
     pub(crate) scopes: &'a [DesignParameterScope],
     pub(crate) types: &'a [SegmentType],
     pub(crate) naming_spaces: &'a [DesignComponentNamingSpace],
@@ -33,11 +36,17 @@ pub(crate) fn drop_turned(
     selections: &mut Vec<SketchlessProfile>,
     sources: &Sources<'_>,
 ) -> Result<(), CodecError> {
-    let may_turn = |selection: &SketchlessProfile| {
-        sources.occurrences.iter().any(|occurrence| {
-            native_stream(&occurrence.id) == native_stream(&selection.scope_id)
-                && turns(occurrence, selection.normal)
+    let is_placed = |selection: &SketchlessProfile| {
+        sources.extrusions.iter().any(|extrusion| {
+            extrusion.scope.id == selection.scope_id && extrusion.profile_places.is_some()
         })
+    };
+    let may_turn = |selection: &SketchlessProfile| {
+        !is_placed(selection)
+            && sources.occurrences.iter().any(|occurrence| {
+                native_stream(&occurrence.id) == native_stream(&selection.scope_id)
+                    && turns(occurrence, selection.normal)
+            })
     };
     if !selections.iter().any(may_turn) {
         return Ok(());

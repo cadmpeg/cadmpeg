@@ -11,6 +11,7 @@ mod index_admission_tests;
 #[cfg(test)]
 mod segment_admission_tests;
 
+use cadmpeg_core::bytes::{take_at_checked, RangeError};
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::error::readable;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -1775,7 +1776,7 @@ pub(super) fn display_jt_indices(
                     return fail(unread, "invalid index row header offset");
                 }
                 let Some(row_source_offset) =
-                    source_offset.checked_add(cadmpeg_core::decode::u64_from_index(row_offset))
+                    crate::om::checked_relocate(source_offset, row_offset)
                 else {
                     return fail(unread, "index row source offset overflow");
                 };
@@ -1937,7 +1938,7 @@ pub(super) fn display_jt_documents(
             continue;
         };
         let Some(document_source_offset) =
-            stream_source_offset.checked_add(cadmpeg_core::decode::u64_from_index(document_start))
+            crate::om::checked_relocate(stream_source_offset, document_start)
         else {
             unread.note(&document_id, "document source offset overflow");
             continue;
@@ -1975,7 +1976,7 @@ pub(super) fn display_jt_documents(
                 continue 'docs;
             }
             let Some(entry_source_offset) =
-                document_source_offset.checked_add(cadmpeg_core::decode::u64_from_index(offset))
+                crate::om::checked_relocate(document_source_offset, offset)
             else {
                 unread.note(&document_id, "TOC entry source offset overflow");
                 continue 'docs;
@@ -2184,13 +2185,10 @@ pub(super) fn display_jt_shape_lod_elements(
                 unread.note(&segment.document, "unexpected shape LOD base type");
                 continue 'segments;
             }
-            let Some(source_offset) =
-                segment
-                    .source_offset
-                    .checked_add(24_u64)
-                    .and_then(|offset| {
-                        offset.checked_add(cadmpeg_core::decode::u64_from_index(element.offset))
-                    })
+            let Some(source_offset) = segment
+                .source_offset
+                .checked_add(24_u64)
+                .and_then(|offset| crate::om::checked_relocate(offset, element.offset))
             else {
                 unread.note(&segment.document, "shape LOD element offset overflow");
                 continue 'segments;
@@ -2402,16 +2400,20 @@ pub(super) fn display_jt_topology_packet_sequences(
                 }
                 None => decode_int32_cdp2(ctx, work_bound, remaining)?,
             };
-            let Some(packet_end) = cursor.checked_add(byte_len) else {
-                unread.note(&element.id, "topology packet range overflow");
-                continue 'lods;
-            };
-            let Some(packet) = representation.get(cursor..packet_end) else {
-                unread.note(&element.id, "topology packet out of bounds");
-                continue 'lods;
+            let packet_start = cursor;
+            let packet = match take_at_checked(representation, &mut cursor, byte_len) {
+                Ok(packet) => packet,
+                Err(RangeError::Overflow) => {
+                    unread.note(&element.id, "topology packet range overflow");
+                    continue 'lods;
+                }
+                Err(_) => {
+                    unread.note(&element.id, "topology packet out of bounds");
+                    continue 'lods;
+                }
             };
             let (Ok(byte_len), Ok(representation_offset)) =
-                (u32::try_from(byte_len), u32::try_from(cursor))
+                (u32::try_from(byte_len), u32::try_from(packet_start))
             else {
                 unread.note(&element.id, "topology packet length exceeds u32");
                 continue 'lods;
@@ -2437,7 +2439,6 @@ pub(super) fn display_jt_topology_packet_sequences(
                 representation_offset,
                 values,
             });
-            cursor = packet_end;
         }
         let Some(composite_hash) = View::u32_le_at(representation, cursor) else {
             unread.note(&element.id, "truncated topology composite hash");
@@ -3892,7 +3893,11 @@ fn jt_channel_kind(name: &str) -> Option<cadmpeg_ir::design::names::CodecName> {
 struct DisplayJtPath {
     placement: Transform,
     final_transform: bool,
+    ambient: [Option<UnitBinary32>; 4],
     diffuse: [Option<UnitBinary32>; 4],
+    specular: [Option<UnitBinary32>; 4],
+    emission: [Option<UnitBinary32>; 4],
+    shininess: Option<JtShininess>,
     override_vertex_colors: Option<bool>,
     final_material: bool,
     node_path: Vec<u32>,
@@ -3924,7 +3929,11 @@ fn accumulate_display_jt_material(
     path: &mut DisplayJtPath,
     attribute: &DisplayJtMaterialAttribute,
 ) {
+    const AMBIENT: u32 = 1 << 0;
     const LEGACY_DIFFUSE: u32 = 1 << 1;
+    const SPECULAR: u32 = 1 << 2;
+    const EMISSION: u32 = 1 << 3;
+    const SHININESS: u32 = 1 << 4;
     const OVERRIDE_VERTEX_COLORS: u32 = 1 << 5;
     const DIFFUSE_RGB: u32 = 1 << 7;
     const DIFFUSE_ALPHA: u32 = 1 << 8;
@@ -3940,6 +3949,22 @@ fn accumulate_display_jt_material(
         JtMaterialVersion::One => attribute.field_inhibit_flags & LEGACY_DIFFUSE != 0,
         JtMaterialVersion::Two(_) => attribute.field_inhibit_flags & DIFFUSE_ALPHA != 0,
     };
+    if matches!(attribute.version, JtMaterialVersion::One) {
+        for (flag, target, source) in [
+            (AMBIENT, &mut path.ambient, attribute.ambient),
+            (SPECULAR, &mut path.specular, attribute.specular),
+            (EMISSION, &mut path.emission, attribute.emission),
+        ] {
+            if attribute.field_inhibit_flags & flag == 0 {
+                for (slot, component) in target.iter_mut().zip(source) {
+                    *slot = Some(component);
+                }
+            }
+        }
+        if attribute.field_inhibit_flags & SHININESS == 0 {
+            path.shininess = Some(attribute.shininess);
+        }
+    }
     if !rgb_inhibited {
         for (target, component) in path.diffuse[..3].iter_mut().zip(attribute.diffuse) {
             *target = Some(component);
@@ -3952,6 +3977,30 @@ fn accumulate_display_jt_material(
         path.override_vertex_colors = Some(attribute.data_flags & 0x20 != 0);
     }
     path.final_material |= attribute.state_flags & 0x01 != 0;
+}
+
+fn display_jt_path_properties(
+    path: &DisplayJtPath,
+) -> std::collections::BTreeMap<cadmpeg_core::text::NonBlankString, FiniteReal> {
+    let mut properties = std::collections::BTreeMap::new();
+    for (channel, rgba) in [
+        ("ambient", path.ambient),
+        ("specular", path.specular),
+        ("emission", path.emission),
+    ] {
+        let components = rgba.map(|value| value.map(|v| f64::from(v.get())));
+        // discarded-value: channel names are non-blank constants and UnitBinary32 values are finite; absent slots are inhibited.
+        let _ =
+            cadmpeg_ir::appearance::Appearance::set_channel(&mut properties, channel, &components);
+    }
+    if let (Some(key), Some(real)) = (
+        cadmpeg_core::text::NonBlankString::new("shininess"),
+        path.shininess
+            .and_then(|v| FiniteReal::new(f64::from(v.get()))),
+    ) {
+        properties.insert(key, real);
+    }
+    properties
 }
 
 fn display_jt_path_color(path: &DisplayJtPath) -> Option<Color> {
@@ -4080,11 +4129,7 @@ fn first_by_key<'a, T, K: Eq + Hash>(
     records: &'a [T],
     key: impl Fn(&'a T) -> K,
 ) -> HashMap<K, &'a T> {
-    let mut map = HashMap::new();
-    for record in records {
-        map.entry(key(record)).or_insert(record);
-    }
-    map
+    cadmpeg_ir::queries::design::first_by(records, key, |_, record| record)
 }
 
 // Vertex arrays follow each other: coordinates, normals (binding 0x8), colors (0x30).
@@ -4193,7 +4238,11 @@ fn resolve_display_jt_node_paths(
         parent_states.push(DisplayJtPath {
             placement: Transform::identity(),
             final_transform: false,
+            ambient: [None; 4],
             diffuse: [None; 4],
+            specular: [None; 4],
+            emission: [None; 4],
+            shininess: None,
             override_vertex_colors: None,
             final_material: false,
             node_path: Vec::new(),
@@ -4242,18 +4291,23 @@ fn resolve_display_jt_node_paths(
     Ok(Some(results))
 }
 
-const MM_PER_METRE: f64 = 1000.0;
+const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 
 fn jt_point([x, y, z]: [FiniteBinary32; 3]) -> Option<FinitePoint3> {
     let millimetres = |metres: FiniteBinary32| f64::from(metres.get()) * MM_PER_METRE;
     FinitePoint3::new(Point3::new(millimetres(x), millimetres(y), millimetres(z)))
 }
 
+pub(super) type DisplayJtAppearance = (
+    Option<Color>,
+    std::collections::BTreeMap<cadmpeg_core::text::NonBlankString, FiniteReal>,
+);
+
 pub(super) fn display_jt_tessellations(
     ctx: &DecodeContext<'_>,
     inputs: &DisplayJtTessellationInputs<'_>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<(Tessellation, u64, Option<Color>)>, CodecError> {
+) -> Result<Vec<(Tessellation, u64, Option<DisplayJtAppearance>)>, CodecError> {
     let DisplayJtTessellationInputs {
         meshes,
         coordinates,
@@ -4270,6 +4324,16 @@ pub(super) fn display_jt_tessellations(
         compressed_elements,
         ..
     } = *inputs;
+    let v2_materials = inputs
+        .materials
+        .iter()
+        .filter(|material| matches!(material.version, JtMaterialVersion::Two(_)))
+        .count();
+    if v2_materials > 0 {
+        losses.push(crate::loss::NxLossCode::DisplayColorUnresolved.note(format!(
+            "{v2_materials} JT version-2 material attribute(s) keep only diffuse RGBA; non-diffuse inhibit bits and reflectivity remain open."
+        )));
+    }
     let coordinate_headers = first_by_key(coordinate_headers, |header| header.id.as_str());
     let coordinates = first_by_key(coordinates, |coordinates| coordinates.header.as_str());
     let shape_elements = first_by_key(shape_elements, |element| element.id.as_str());
@@ -4400,10 +4464,15 @@ pub(super) fn display_jt_tessellations(
         for path in paths {
             let placement = required!(PositiveReal::new(MM_PER_METRE)
                 .and_then(|scale| path.placement.scaled_translation(scale)));
-            let color = if color_array.is_none() || path.override_vertex_colors == Some(true) {
-                display_jt_path_color(&path)
-            } else {
-                None
+            let color = {
+                let diffuse = if color_array.is_none() || path.override_vertex_colors == Some(true)
+                {
+                    display_jt_path_color(&path)
+                } else {
+                    None
+                };
+                let properties = display_jt_path_properties(&path);
+                (diffuse.is_some() || !properties.is_empty()).then_some((diffuse, properties))
             };
             let instance_path = path.instance_path;
             let node_path = path

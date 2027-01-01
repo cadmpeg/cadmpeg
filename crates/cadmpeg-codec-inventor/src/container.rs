@@ -65,8 +65,6 @@ const FMTID_DESIGN_TRACKING: [u8; 16] = [
     0x0f, 0x3f, 0x85, 0x32, 0x44, 0x34, 0xd1, 0x11, 0x9e, 0x93, 0x00, 0x60, 0xb0, 0x3c, 0x1c, 0xa6,
 ];
 
-const REFERENCE_STREAM_READ_LIMIT: usize = 262_144;
-
 pub(crate) fn is_inventor_class(class: CompoundClassId) -> bool {
     matches!(
         class,
@@ -148,12 +146,28 @@ fn has_companion_corroboration(path: &str) -> bool {
         || has_presentation_path_marker(path)
 }
 
+/// A model file name that the search of a reference stream gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReferenceModel {
+    pub(crate) name: String,
+    /// Present if the bytes of the name allow another start or end. Each count
+    /// inside the name gives a shorter name: the number of first characters that
+    /// it leaves out.
+    pub(crate) doubt: Option<Vec<usize>>,
+}
+
 pub(crate) struct InventorContainer<'a> {
     pub(crate) snapshot: CompoundSnapshot<'a>,
     pub(crate) rse: RseInventory<'a>,
     pub(crate) property_sets: Vec<PropertySetDescriptor<'a>>,
     pub(crate) protein: ProteinState<'a>,
     pub(crate) ufrx: UfrxState<'a>,
+    /// The model file names that the reference streams of a drawing or a
+    /// presentation give. A name occurs once with each doubt and once without.
+    pub(crate) reference_models: Vec<ReferenceModel>,
+    /// A reference stream holds a model file extension whose name the search
+    /// does not give.
+    pub(crate) unread_reference_name: bool,
     pub(crate) streams: StreamLedger<'a>,
 }
 
@@ -179,17 +193,28 @@ impl<'a> InventorContainer<'a> {
         let protein = parse_protein(ctx, &snapshot, &mut streams)?;
         let ufrx = parse_ufrx(ctx, &snapshot, &mut streams, &rse.document_kind())?;
         let property_sets = property_set_inventory(ctx, &snapshot, &mut streams)?;
-        streams.inventory_rest(&snapshot, |entry, bytes| {
-            stream_part(entry, "compound-stream")(bytes)
-        })?;
-        Ok(Self {
+        let mut container = Self {
             snapshot,
             rse,
             property_sets,
             protein,
             ufrx,
+            reference_models: Vec::new(),
+            unread_reference_name: false,
             streams,
-        })
+        };
+        if matches!(
+            container.document_kind(),
+            DocumentKind::Drawing | DocumentKind::Presentation
+        ) {
+            container.read_reference_models(ctx)?;
+        }
+        container
+            .streams
+            .inventory_rest(&container.snapshot, |entry, bytes| {
+                stream_part(entry, "compound-stream")(bytes)
+            })?;
+        Ok(container)
     }
 
     pub(crate) fn document_kind(&self) -> DocumentKind {
@@ -273,39 +298,45 @@ impl<'a> InventorContainer<'a> {
         }
     }
 
-    /// Extracts deduplicated Inventor model filenames (`.ipt`, `.iam`, `.ipn`,
-    /// `.idw`) from dedicated OLE2 reference streams (`RSeStorage/RefdFiles/*`
-    /// or `RefdFiles` / `ModelReferences` / `References` streams).
-    pub(crate) fn referenced_stream_models(
-        &self,
-        ctx: &DecodeContext<'_>,
-    ) -> Result<Vec<String>, CodecError> {
+    /// Reads the Inventor model file names (`.ipt`, `.iam`, `.ipn`, `.idw`)
+    /// from the reference streams (`RSeStorage/RefdFiles/*`, and `RefdFiles`,
+    /// `ModelReferences` and `References` streams).
+    fn read_reference_models(&mut self, ctx: &DecodeContext<'a>) -> Result<(), CodecError> {
         let mut seen = BTreeSet::new();
-        let mut results = Vec::new();
+        let unread = &mut self.unread_reference_name;
         for entry in self.snapshot.entries() {
             let CompoundEntry::Stream(stream) = entry else {
                 continue;
             };
-            if !is_model_reference_stream(stream.path()) {
-                continue;
-            }
-            if stream.logical_size() == 0
-                || stream.logical_size()
-                    > cadmpeg_core::decode::u64_from_index(REFERENCE_STREAM_READ_LIMIT)
+            if !is_model_reference_stream(stream.path())
+                || self.streams.failure(stream.id()).is_some()
             {
                 continue;
             }
-            let Some(view) = cadmpeg_core::error::readable(self.snapshot.open(ctx, stream))? else {
-                continue;
-            };
-            for candidate in extract_model_filenames(view.window()) {
-                let key = candidate.to_ascii_lowercase();
-                if seen.insert(key) {
-                    results.push(candidate);
-                }
-            }
+            let models = self.streams.read(
+                ctx,
+                &self.snapshot,
+                stream,
+                stream_part(stream, "compound-stream"),
+                |view| {
+                    let mut models = Vec::new();
+                    for model in model_filenames(view.window()) {
+                        let Some(model) = model else {
+                            *unread = true;
+                            continue;
+                        };
+                        if seen.insert((model.name.to_ascii_lowercase(), model.doubt.clone())) {
+                            let name =
+                                ctx.retain_text(&model.name, "retain Inventor reference name")?;
+                            models.push(ReferenceModel { name, ..model });
+                        }
+                    }
+                    Ok(models)
+                },
+            )?;
+            self.reference_models.extend(models.into_iter().flatten());
         }
-        Ok(results)
+        Ok(())
     }
 
     pub(crate) fn give_ups(
@@ -345,60 +376,92 @@ fn is_model_reference_stream(path: &str) -> bool {
         || leaf.eq_ignore_ascii_case("References")
 }
 
-fn has_inventor_model_extension(value: &str) -> bool {
-    value.rsplit_once('.').is_some_and(|(stem, ext)| {
-        !stem.is_empty()
-            && (ext.eq_ignore_ascii_case("ipt")
-                || ext.eq_ignore_ascii_case("iam")
-                || ext.eq_ignore_ascii_case("ipn")
-                || ext.eq_ignore_ascii_case("idw"))
-    })
-}
-
 fn is_valid_path_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | '\\' | ':' | ' ' | '(' | ')')
 }
 
-fn extract_model_filenames(bytes: &[u8]) -> Vec<String> {
-    let mut found = Vec::new();
-    // 1. Scan NUL-separated or length-bounded UTF-16LE runs.
-    for alignment in [0_usize, 1] {
-        let mut units = Vec::new();
-        for pair in bytes.get(alignment..).unwrap_or(&[]).chunks_exact(2) {
-            let unit = u16::from(pair[0]) | (u16::from(pair[1]) << 8);
-            if let Some(ch) = char::from_u32(u32::from(unit)).filter(|ch| is_valid_path_char(*ch)) {
-                units.push(ch);
-            } else {
-                collect_model_candidate(&units, &mut found);
-                units.clear();
-            }
-        }
-        collect_model_candidate(&units, &mut found);
-    }
-    // 2. Scan ASCII / UTF-8 runs.
-    let mut ascii = Vec::new();
-    for &byte in bytes {
-        let ch = char::from(byte);
-        if byte.is_ascii() && is_valid_path_char(ch) {
-            ascii.push(ch);
-        } else {
-            collect_model_candidate(&ascii, &mut found);
-            ascii.clear();
-        }
-    }
-    collect_model_candidate(&ascii, &mut found);
-    found
+/// The model file names in the UTF-16LE text of `bytes` at each alignment,
+/// then those in its ASCII text. `None` is an extension whose name is not given.
+fn model_filenames(bytes: &[u8]) -> impl Iterator<Item = Option<ReferenceModel>> + '_ {
+    [0_usize, 1]
+        .into_iter()
+        .flat_map(move |alignment| {
+            let (pairs, _) = bytes.get(alignment..).unwrap_or(&[]).as_chunks::<2>();
+            names_in(pairs, |[low, high]| (*high == 0).then_some(*low))
+        })
+        .chain(names_in(bytes, |byte| Some(*byte)))
 }
 
-fn collect_model_candidate(chars: &[char], out: &mut Vec<String>) {
-    if chars.len() < 5 {
-        return;
-    }
-    let text: String = chars.iter().collect();
-    let trimmed = text.trim();
-    if has_inventor_model_extension(trimmed) {
-        out.push(trimmed.to_owned());
-    }
+/// The model file names in the runs of path characters in `units`. `latin` reads
+/// a unit below 256. A name has no doubt if no path can hold the units beside
+/// its run and no character of it counts the rest of the run.
+fn names_in<'a, T>(
+    units: &'a [T],
+    latin: impl Fn(&T) -> Option<u8> + Copy + 'a,
+) -> impl Iterator<Item = Option<ReferenceModel>> + 'a {
+    let read = move |unit: &T| {
+        latin(unit)
+            .map(char::from)
+            .filter(|ch| is_valid_path_char(*ch))
+    };
+    let fits_path =
+        move |unit: &T| latin(unit).is_none_or(|byte| byte >= b' ' && !b"\"*<>?|".contains(&byte));
+    let mut before = None;
+    units
+        .split_inclusive(move |unit| read(unit).is_none())
+        .filter_map(move |piece| {
+            let after = piece.last().filter(|unit| read(unit).is_none());
+            let cut_before = std::mem::replace(&mut before, after).is_some_and(fits_path);
+            if !piece.iter().any(|unit| latin(unit) == Some(b'.')) {
+                return None;
+            }
+            let text: String = piece.iter().filter_map(read).collect();
+            let name = text.trim_matches(' ');
+            let (mut is_name, mut unread) = (false, false);
+            for (start, _) in name.match_indices('.') {
+                let extension = name.get(start..).and_then(|rest| rest.split_at_checked(4));
+                let Some((extension, next)) = extension else {
+                    continue;
+                };
+                if is_model_extension(extension) && (start > 0 || cut_before) {
+                    is_name = next.is_empty() && start > 0;
+                    let number = next.strip_prefix(':').unwrap_or_default();
+                    let label = number.starts_with(|ch: char| ch.is_ascii_digit());
+                    unread |= !is_name && !label;
+                }
+            }
+            let model = is_name.then(|| {
+                let spaces = text.bytes().rev().take_while(|byte| *byte == b' ');
+                let nul = after.and_then(latin).filter(|byte| *byte == 0);
+                let tail = spaces.chain(nul).count();
+                let mut shorter: Vec<_> = name
+                    .bytes()
+                    .enumerate()
+                    .filter_map(|(index, count)| {
+                        let (_, rest) = name.split_at_checked(index.checked_add(1)?)?;
+                        let extra = usize::from(count).checked_sub(rest.len())?;
+                        let reading = rest.trim_start();
+                        (extra <= tail && reading.len() > 4)
+                            .then(|| name.len().checked_sub(reading.len()))?
+                    })
+                    .collect();
+                shorter.dedup();
+                let doubtful = cut_before || after.is_some_and(fits_path) || !shorter.is_empty();
+                ReferenceModel {
+                    name: name.to_owned(),
+                    doubt: doubtful.then_some(shorter),
+                }
+            });
+            Some([unread.then_some(None), model.map(Some)])
+        })
+        .flatten()
+        .flatten()
+}
+
+fn is_model_extension(text: &str) -> bool {
+    [".ipt", ".iam", ".ipn", ".idw"]
+        .iter()
+        .any(|known| text.eq_ignore_ascii_case(known))
 }
 
 pub(crate) fn deviation_losses(

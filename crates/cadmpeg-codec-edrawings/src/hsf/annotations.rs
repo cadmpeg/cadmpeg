@@ -138,12 +138,15 @@ struct Counters {
     non_rigid_text_matrices: usize,
     non_rigid_picture_matrices: usize,
     extra_matrices: usize,
+    palette_drops: usize,
     undecoded_texts: usize,
     other_config_dim_texts: usize,
     other_config_node_texts: usize,
     privacy_path_texts: usize,
     animation_texts: usize,
     config_name_texts: usize,
+    /// Instances whose non-finite matrix places no body perimeter curve.
+    unplaced_perimeters: usize,
 }
 
 struct Projector<'a, 'r> {
@@ -909,6 +912,11 @@ impl Projector<'_, '_> {
             collected.assumed_encoding,
             "assumed encoding count overflow",
         )?;
+        bump_by(
+            &mut self.counters.palette_drops,
+            collected.palette_drops,
+            "annotation palette drop count overflow",
+        )?;
         let plane_normal = collected.r_normal.or(normal_opt);
         let text_lines: Vec<String> = collected
             .texts
@@ -1074,13 +1082,15 @@ impl Projector<'_, '_> {
         claimed: &mut ClaimedSide,
     ) -> Result<(), CodecError> {
         let mut body_transforms: BTreeMap<u32, Vec<Transform>> = BTreeMap::new();
+        // The instances of each body that no transform places.
+        let mut unplaced: BTreeMap<u32, BTreeSet<usize>> = BTreeMap::new();
+        let mut uncurved = BTreeSet::new();
         if let Some(node_idx) = self.single_part_node {
             let Some(node) = structure.nodes.get(node_idx) else {
                 return Ok(());
             };
             let world_mm = match node.matrix {
-                None => Some(Transform::identity()),
-                Some(NodeMatrix::NotFinite) => None,
+                None | Some(NodeMatrix::NotFinite) => Some(Transform::identity()),
                 Some(NodeMatrix::Finite(matrix)) => PositiveReal::new(self.unit_scale)
                     .and_then(|scale| matrix.scaled_translation(scale))
                     .map(|stored| {
@@ -1104,7 +1114,6 @@ impl Projector<'_, '_> {
                 .iter()
                 .map(|occ| (&occ.id, occ.transform.unwrap_or_else(Transform::identity)))
                 .collect();
-            let mut blocked_bodies = BTreeSet::new();
             for (node_idx, node) in structure.nodes.iter().enumerate() {
                 if !node.is_instance {
                     continue;
@@ -1113,36 +1122,40 @@ impl Projector<'_, '_> {
                 let Some(&transform) = occ_transforms.get(&occ_id) else {
                     continue;
                 };
-                if matches!(node.matrix, Some(NodeMatrix::NotFinite)) {
-                    blocked_bodies.extend(node.body_path_ids.iter().copied());
-                    continue;
-                }
+                let not_finite = matches!(node.matrix, Some(NodeMatrix::NotFinite));
                 let mut seen_bodies = BTreeSet::new();
                 for &path_id in &node.body_path_ids {
-                    if seen_bodies.insert(path_id) {
+                    if !seen_bodies.insert(path_id) {
+                        continue;
+                    }
+                    if not_finite {
+                        unplaced.entry(path_id).or_default().insert(node_idx);
+                    } else {
                         body_transforms.entry(path_id).or_default().push(transform);
                     }
                 }
             }
-            body_transforms.retain(|path_id, _| !blocked_bodies.contains(path_id));
         }
-        if body_transforms.is_empty() {
+        if body_transforms.is_empty() && unplaced.is_empty() {
             return Ok(());
         }
         let mut batch = Vec::new();
         for body in &structure.bodies {
-            let Some(transforms) = body_transforms.get(&body.path_id) else {
+            let transforms = body_transforms.get(&body.path_id);
+            let skipped = unplaced.get(&body.path_id);
+            if transforms.is_none() && skipped.is_none() {
                 continue;
-            };
+            }
             let mut slots = Vec::new();
             collect_perimeter_slots(tree, body.seg_id, claimed, &mut slots);
             for slot_id in slots {
                 if !has_dim_curve_record(tree, slot_id) {
                     continue;
                 }
+                uncurved.extend(skipped.into_iter().flatten().copied());
                 let mut slot_geoms = Vec::new();
                 let mut all_ok = true;
-                for &transform in transforms {
+                for &transform in transforms.into_iter().flatten() {
                     match read_dim_curves(
                         self.ctx,
                         tree,
@@ -1162,6 +1175,7 @@ impl Projector<'_, '_> {
                 }
             }
         }
+        self.counters.unplaced_perimeters = uncurved.len();
         if !batch.is_empty() {
             // discarded-value: body perimeter curves belong to PresentationLayer("a_perim").
             let _ = self.push_layer_curves(ir, claimed, batch)?;
@@ -1646,6 +1660,12 @@ impl Projector<'_, '_> {
                 c.assumed_encoding
             )));
         }
+        if c.palette_drops > 0 {
+            losses.push(EdrawingsLossCode::AnnotationColourUnresolved.note(format!(
+                "{} indexed annotation text colour records referenced a missing or out-of-range colour map and were dropped",
+                c.palette_drops
+            )));
+        }
         if c.unattached_node_properties > 0 {
             losses.push(EdrawingsLossCode::PropertyNotTransferred.note(format!(
                 "{} node metadata properties had no emitted occurrence and were not attached to the root product",
@@ -1777,6 +1797,13 @@ impl Projector<'_, '_> {
             losses.push(EdrawingsLossCode::StructurePlacementIgnored.note(format!(
                 "{} extra non-identity modelling matrix(es) in annotation segment(s) were not applied",
                 c.extra_matrices
+            )));
+        }
+        if c.unplaced_perimeters > 0 {
+            losses.push(EdrawingsLossCode::StructurePlacementInvalid.note(format!(
+                "{} body instance(s) hold a non-finite placement; their a_perim curves are not \
+                 projected",
+                c.unplaced_perimeters
             )));
         }
         if c.extra_mass_configs > 0 || c.duplicate_massprops > 0 {
@@ -2053,22 +2080,23 @@ fn apply_dim_style(
     unit_scale: f64,
     state: &mut DimInherit,
     text_font: &mut DecodedFont,
-) -> bool {
+    palette_drops: &mut usize,
+) -> Result<bool, CodecError> {
     let mut dummy_line_rgb = None;
     match kind {
         RecordKind::TextFont(span) => {
             if let Some(Record::TextFont(font)) = tree.parse_record(span) {
                 apply_text_font(&font, version, unit_scale, text_font);
             }
-            true
+            Ok(true)
         }
         RecordKind::TextAlignment(byte) => {
             state.text_align = decode_alignment(byte);
-            true
+            Ok(true)
         }
         RecordKind::Colour { mask, rgb } => {
             apply_colour(mask, rgb, &mut dummy_line_rgb, &mut state.text_rgb);
-            true
+            Ok(true)
         }
         RecordKind::ColourMap(span) => {
             if let Some(Record::ColourMap {
@@ -2081,17 +2109,23 @@ fn apply_dim_style(
                     state.colour_map = Some(Rc::from(table));
                 }
             }
-            true
+            Ok(true)
         }
         RecordKind::ColourByIndex { mask, index } => {
-            if let Some(table) = state.colour_map.as_deref() {
-                if let Some(&rgb) = table.get(usize::from(index)) {
-                    apply_colour(mask, rgb, &mut dummy_line_rgb, &mut state.text_rgb);
+            match state
+                .colour_map
+                .as_deref()
+                .and_then(|table| table.get(usize::from(index)))
+            {
+                Some(&rgb) => apply_colour(mask, rgb, &mut dummy_line_rgb, &mut state.text_rgb),
+                None if super::drawings::colour_targets(mask).1 => {
+                    bump(palette_drops, "annotation palette drop count overflow")?;
                 }
+                None => {}
             }
-            true
+            Ok(true)
         }
-        _ => false,
+        _ => Ok(false),
     }
 }
 
@@ -2147,7 +2181,8 @@ fn collect_dim_subtree(
                 unit_scale,
                 &mut state,
                 &mut out.text_font,
-            )
+                &mut out.palette_drops,
+            )?
         {
             continue;
         }
@@ -2618,6 +2653,7 @@ struct DimCollect {
     undecoded_texts: usize,
     non_rigid_matrices: usize,
     extra_matrices: usize,
+    palette_drops: usize,
 }
 
 impl DimCollect {

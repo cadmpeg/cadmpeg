@@ -15,10 +15,9 @@ pub(crate) struct HistoryDraft {
 }
 
 /// The history that each scope reads, once no evidence is left to add.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct ScopeHistories {
     bound: HashMap<String, String>,
-    inferred: HashSet<String>,
 }
 
 impl HistoryDraft {
@@ -56,9 +55,10 @@ impl HistoryDraft {
             .extend(other.inferred.into_iter().filter(|scope| held(scope)));
     }
 
-    /// A derived base group is one feature: an inference in one of its scopes
-    /// is an inference of the scope that produces its bodies.
-    pub(crate) fn settle(self, producers: &[Producer<'_>]) -> ScopeHistories {
+    /// The histories, and the scopes whose history is inferred. A derived base
+    /// group is one feature: an inference in one of its scopes is an inference
+    /// of the scope that produces its bodies.
+    pub(crate) fn settle(self, producers: &[Producer<'_>]) -> (ScopeHistories, HashSet<String>) {
         let Self {
             bound,
             mut inferred,
@@ -69,23 +69,13 @@ impl HistoryDraft {
                 inferred.insert(producer.scope.id.clone());
             }
         }
-        ScopeHistories { bound, inferred }
-    }
-}
-
-impl Default for ScopeHistories {
-    fn default() -> Self {
-        HistoryDraft::default().settle(&[])
+        (ScopeHistories { bound }, inferred)
     }
 }
 
 impl ScopeHistories {
     pub(crate) fn of(&self, scope: &str) -> Option<&str> {
         self.bound.get(scope).map(String::as_str)
-    }
-
-    pub(crate) fn is_inferred(&self, scope: &str) -> bool {
-        self.inferred.contains(scope)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -97,7 +87,6 @@ impl ScopeHistories {
         self.bound
             .iter()
             .flat_map(|(scope, history)| [scope, history])
-            .chain(&self.inferred)
             .map(String::as_str)
     }
 
@@ -109,14 +98,12 @@ impl ScopeHistories {
                 .iter()
                 .map(|(scope, history)| (map(scope), map(history)))
                 .collect(),
-            inferred: self.inferred.iter().map(|scope| map(scope)).collect(),
         }
     }
 
     /// The histories of the documents of one archive.
     pub(crate) fn joined(mut self, member: Self) -> Self {
         self.bound.extend(member.bound);
-        self.inferred.extend(member.inferred);
         self
     }
 }
@@ -168,10 +155,11 @@ mod tests {
         let timelines = [timeline_in("f3d:Design/BulkStream.dat", &[50, 60])];
         let producers = stored_results::read(
             &scopes,
-            &timelines,
-            &ordinals(&scopes, &timelines),
+            crate::design::test_support::order_of(&timelines),
+            &ordinals(&scopes, crate::design::test_support::order_of(&timelines)),
             &BodyRows::new(&[]),
-        );
+        )
+        .producers;
         let produced = producers
             .iter()
             .map(|producer| producer.scope.record_index)
@@ -183,11 +171,9 @@ mod tests {
             draft.bind(&scope.id, "f3d:asm-history#1");
         }
         draft.infer(scopes[1].id.clone(), "f3d:asm-history#1".to_owned());
-        let settled = draft.settle(&producers);
+        let (settled, inferred) = draft.settle(&producers);
         assert_eq!(
-            scopes
-                .each_ref()
-                .map(|scope| settled.is_inferred(&scope.id)),
+            scopes.each_ref().map(|scope| inferred.contains(&scope.id)),
             [true, true, false, false]
         );
         assert!(scopes

@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -99,8 +96,6 @@
           "id": "ironcad:design:feature#0-1-sketch"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -323,8 +318,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -1872,7 +1866,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [
         {
@@ -3083,7 +3077,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": [
         {
@@ -3094,62 +3087,62 @@
             "kind": "shaded_list",
             "triangles": [
               [
-                0,
                 1,
-                2
+                2,
+                3
               ],
               [
-                2,
+                1,
                 3,
                 0
               ],
               [
-                6,
                 7,
-                4
+                4,
+                5
               ],
               [
-                4,
+                7,
                 5,
                 6
               ],
               [
-                10,
                 11,
-                8
+                8,
+                9
               ],
               [
-                8,
+                11,
                 9,
                 10
               ],
               [
-                12,
                 13,
-                14
+                14,
+                15
               ],
               [
-                14,
+                13,
                 15,
                 12
               ],
               [
-                18,
                 19,
-                16
+                16,
+                17
               ],
               [
-                16,
+                19,
                 17,
                 18
               ],
               [
-                22,
                 23,
-                20
+                20,
+                21
               ],
               [
-                20,
+                23,
                 21,
                 22
               ]
@@ -3684,7 +3677,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "f45803f3b589b1588adcf5dffc00a3d972465a79d3c0ec013946dcd7f5a3244d",
+    "content_digest": "6bf10e4933fbb3a62ced87ae843049781169b44c7475eae776128bb283cfb788",
     "decode_digest": "54e42f20aaf773ba32b0c5744ca3ce824e1e4c31c1a6adea80a36c25a5f3122e",
     "file_digests": {},
     "retained_records": {

@@ -1,26 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored evaluation and configuration state for `measure`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use anyhow::anyhow;
 use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId};
 use cadmpeg_ir::design::names::NameTable;
-use cadmpeg_ir::design::nested_override::NestedOverride;
-use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::design::refs::{ConfigurationRef, Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::products::relist;
 use cadmpeg_ir::queries::state_view::{ResolvedState, StateResolutionError};
 use cadmpeg_ir::queries::timeline::Timelines;
 use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::report::strictness::Strictness;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use serde::Serialize;
 
@@ -129,10 +125,10 @@ pub(super) fn select(
     limits: &ResourceLimits,
 ) -> Result<Option<MeasuredState>, ApplicationError> {
     let state = if let Some(request) = &history.evaluation {
-        Some(evaluation_state(loaded, request, limits)?)
+        Some(evaluation_state(loaded.ir_mut(), request, limits)?)
     } else if let Some(request) = &history.config {
         Some(configuration_state(
-            loaded,
+            loaded.ir_mut(),
             request,
             history.scope.as_deref(),
             limits,
@@ -166,47 +162,61 @@ pub(super) fn stale_current_warning(ir: &CadIr) -> Option<String> {
     })
 }
 
+/// What the measured instances leave out where the document does not state its
+/// current product in full.
+pub(super) fn unresolved_warning(ir: &CadIr) -> Option<String> {
+    let products = ir.current_products();
+    let (at, error) = products.unresolved.first()?;
+    let at: Vec<&str> = at.iter().map(|id| id.as_str()).collect();
+    let below = match at.as_slice() {
+        [] => String::new(),
+        at => format!(" below {}", at.join(" > ")),
+    };
+    Some(format!(
+        "warning: the current product does not resolve in full{below}: {error}; the instances \
+         show the values that do"
+    ))
+}
+
 fn evaluation_state(
-    loaded: &mut LoadedDocument,
+    ir: &mut CadIr,
     request: &str,
     limits: &ResourceLimits,
 ) -> Result<MeasuredState, ApplicationError> {
-    let (id, scope, configuration, status, position) = {
-        let chosen =
-            select_evaluation(&loaded.ir, "--evaluation", request).map_err(anyhow::Error::msg)?;
-        let position = chosen.of.state().map(position_text);
+    let (id, scope, configuration, status, at) = {
+        let chosen = select_evaluation(ir, "--evaluation", request).map_err(anyhow::Error::msg)?;
         (
             chosen.id.clone(),
             chosen.scope.clone(),
             chosen.configuration.clone(),
-            StateStatus(Some(chosen.status)),
-            position,
+            chosen.status,
+            chosen.of.clone(),
         )
     };
-    let resolved = loaded
-        .ir
+    let resolved = ir
         .resolved_evaluation_state(&id, limits)
         .map_err(resolution_error)?;
-    let document_bodies = loaded.ir.geometry.bodies.len();
-    let poses = resolved.poses().clone();
-    install_only(&mut loaded.ir, &scope, resolved);
-    for container in &mut loaded.ir.design.containers {
+    let document_bodies = ir.geometry.bodies.len();
+    let position = at.state().map(position_text);
+    let at = match at {
+        Evaluated::State(at) => at,
+        Evaluated::Tool(feature) => Position::After(Member::Feature(feature)),
+    };
+    let current = current_state(&resolved, at, status);
+    install_only(ir, &scope, resolved);
+    for container in &mut ir.design.containers {
         if let Container::Ordered { rollback, .. } = container {
             *rollback = None;
         }
     }
-    let state_bodies = loaded.ir.geometry.bodies.len();
-    if let Some(config) = &configuration {
-        materialize_occurrences(&mut loaded.ir, &scope, config)?;
-        apply_poses(&mut loaded.ir, &poses);
-        loaded.ir.finalize();
-    }
+    let state_bodies = ir.geometry.bodies.len();
+    make_current(ir, &scope, configuration.as_ref(), Some(current));
     Ok(MeasuredState {
         kind: StateKind::Evaluation,
         id: id.as_str().to_owned(),
         scope: scope.as_str().to_owned(),
         position,
-        status,
+        status: StateStatus(Some(status)),
         dropped: (state_bodies < document_bodies).then_some((document_bodies, state_bodies)),
     })
 }
@@ -217,47 +227,36 @@ struct ScopeView {
     positions: BTreeSet<Position>,
 }
 
-struct InstalledFallback {
-    status: EvaluationStatus,
-    poses: BTreeMap<OccurrencePath, Transform>,
-}
-
 fn configuration_state(
-    loaded: &mut LoadedDocument,
+    ir: &mut CadIr,
     request: &str,
     scope_request: Option<&str>,
     limits: &ResourceLimits,
 ) -> Result<MeasuredState, ApplicationError> {
     let (scope, config) =
-        resolve_configuration(&loaded.ir, request, scope_request).map_err(anyhow::Error::msg)?;
-    let view = scope_view(&loaded.ir, &scope, &config)?;
+        resolve_configuration(ir, request, scope_request).map_err(anyhow::Error::msg)?;
+    let view = scope_view(ir, &scope, &config)?;
     let mut no_match_at_current = false;
     if !view.already_active {
-        no_match_at_current =
-            !has_evaluation_at_current(&loaded.ir, &scope, &config, &view.positions);
-        Editor::new(&mut loaded.ir, &Strictness::default())
+        no_match_at_current = !has_evaluation_at_current(ir, &scope, &config, &view.positions);
+        Editor::new(ir, &Strictness::default())
             .map_err(edit_error)?
             .set_active_configuration(&scope, &config)
             .map_err(edit_error)?;
     }
     let fallback = if view.current_empty {
-        install_stored_fallback(loaded, &scope, &config, limits)?
+        install_stored_fallback(ir, &scope, &config, limits)?
     } else if no_match_at_current {
-        install_terminal_fallback(loaded, &scope, &config, &view.positions, limits)?
+        install_terminal_fallback(ir, &scope, &config, &view.positions, limits)?
     } else {
         None
     };
-    materialize_occurrences(&mut loaded.ir, &scope, &config)?;
-    if let Some(fallback) = &fallback {
-        apply_poses(&mut loaded.ir, &fallback.poses);
-    } else {
-        apply_current_poses(&mut loaded.ir, &scope)?;
-    }
-    loaded.ir.finalize();
-    let status = match &fallback {
-        Some(fallback) => Some(fallback.status),
+    let status = fallback.as_ref().map(|current| current.status);
+    make_current(ir, &scope, Some(&config), fallback);
+    let status = match status {
+        Some(status) => Some(status),
         None if view.current_empty => None,
-        None => scope_record(&loaded.ir, &scope)?
+        None => scope_record(ir, &scope)?
             .current
             .iter()
             .map(|current| current.status)
@@ -330,42 +329,35 @@ fn has_evaluation_at_current(
 }
 
 fn install_terminal_fallback(
-    loaded: &mut LoadedDocument,
+    ir: &mut CadIr,
     scope: &ProductDefinitionId,
     config: &ConfigurationId,
     current_positions: &BTreeSet<Position>,
     limits: &ResourceLimits,
-) -> Result<Option<InstalledFallback>, ApplicationError> {
-    let Some(terminal) = configured_terminal_position(&loaded.ir, scope, config)? else {
+) -> Result<Option<CurrentState>, ApplicationError> {
+    let Some(terminal) = configured_terminal_position(ir, scope, config)? else {
         return Ok(None);
     };
     if current_positions.contains(&terminal) {
         return Ok(None);
     }
-    let matching = loaded
-        .ir
+    let of = Evaluated::State(terminal.clone());
+    let matching = ir
         .design
-        .evaluations
-        .iter()
-        .find(|evaluation| {
-            evaluation.scope == *scope
-                && evaluation.configuration.as_ref() == Some(config)
-                && evaluation.of == Evaluated::State(terminal.clone())
-                && evaluation.content.is_some()
-        })
+        .evaluation_of(Some(scope), Some(config), &of)
+        .filter(|evaluation| evaluation.content.is_some())
         .map(|evaluation| (evaluation.id.clone(), evaluation.status));
     let Some((id, status)) = matching else {
         return Ok(None);
     };
-    let resolved = loaded
-        .ir
+    let resolved = ir
         .resolved_evaluation_state(&id, limits)
         .map_err(resolution_error)?;
-    let poses = resolved.poses().clone();
-    let leaving = bodies_of_only(&loaded.ir, scope);
-    loaded.ir.retire_bodies(&leaving).map_err(edit_error)?;
-    install_state(&mut loaded.ir, scope, resolved);
-    Ok(Some(InstalledFallback { status, poses }))
+    let current = current_state(&resolved, terminal, status);
+    let leaving = bodies_of_only(ir, scope);
+    ir.retire_bodies(&leaving).map_err(edit_error)?;
+    ir.install_state(scope, resolved);
+    Ok(Some(current))
 }
 
 fn configured_terminal_position(
@@ -406,19 +398,19 @@ fn bodies_of_only(ir: &CadIr, scope: &ProductDefinitionId) -> BTreeSet<BodyId> {
 }
 
 fn install_stored_fallback(
-    loaded: &mut LoadedDocument,
+    ir: &mut CadIr,
     scope: &ProductDefinitionId,
     config: &ConfigurationId,
     limits: &ResourceLimits,
-) -> Result<Option<InstalledFallback>, ApplicationError> {
-    let stored = stored_states(&loaded.ir, scope, config);
-    let (id, status) = match stored.as_slice() {
+) -> Result<Option<CurrentState>, ApplicationError> {
+    let stored = stored_states(ir, scope, config);
+    let (id, at, status) = match stored.as_slice() {
         [] => return Ok(None),
-        [(id, status)] => (id, *status),
+        [(id, at, status)] => (id, at.clone(), *status),
         stored => {
             let listed = stored
                 .iter()
-                .map(|(id, _)| id.as_str())
+                .map(|(id, ..)| id.as_str())
                 .collect::<Vec<_>>()
                 .join(", ");
             return Err(anyhow!(
@@ -427,13 +419,12 @@ fn install_stored_fallback(
             .into());
         }
     };
-    let resolved = loaded
-        .ir
+    let resolved = ir
         .resolved_evaluation_state(id, limits)
         .map_err(resolution_error)?;
-    let poses = resolved.poses().clone();
-    install_state(&mut loaded.ir, scope, resolved);
-    Ok(Some(InstalledFallback { status, poses }))
+    let current = current_state(&resolved, at, status);
+    ir.install_state(scope, resolved);
+    Ok(Some(current))
 }
 
 fn measured_configuration(
@@ -455,7 +446,7 @@ fn stored_states(
     ir: &CadIr,
     scope: &ProductDefinitionId,
     config: &ConfigurationId,
-) -> Vec<(EvaluationId, EvaluationStatus)> {
+) -> Vec<(EvaluationId, Position, EvaluationStatus)> {
     ir.design
         .evaluations
         .iter()
@@ -463,14 +454,16 @@ fn stored_states(
             &evaluation.scope == scope
                 && evaluation.configuration.as_ref() == Some(config)
                 && evaluation.content.is_some()
-                && matches!(&evaluation.of, Evaluated::State(_))
         })
-        .map(|evaluation| (evaluation.id.clone(), evaluation.status))
+        .filter_map(|evaluation| {
+            let at = evaluation.of.state()?.clone();
+            Some((evaluation.id.clone(), at, evaluation.status))
+        })
         .collect()
 }
 
 fn reject_current(loaded: &LoadedDocument) -> Result<(), ApplicationError> {
-    for scope in &loaded.ir.design.scopes {
+    for scope in &loaded.ir().design.scopes {
         for current in &scope.current {
             if current.status != EvaluationStatus::Current {
                 let message = format!(
@@ -535,110 +528,100 @@ fn install_only(ir: &mut CadIr, scope: &ProductDefinitionId, state: ResolvedStat
     }
     ir.geometry = Topology::default();
     ir.design.names = NameTable::default();
-    let poses = state.poses().clone();
-    install_state(ir, scope, state);
-    apply_poses(ir, &poses);
+    ir.install_state(scope, state);
+}
+
+/// `state` as the current state of its scope.
+fn current_state(state: &ResolvedState, at: Position, status: EvaluationStatus) -> CurrentState {
+    let bodies = state.records().bodies.iter();
+    CurrentState {
+        bodies: bodies.map(|body| body.id.clone()).collect(),
+        poses: state.poses().clone(),
+        ..CurrentState::new(at, status)
+    }
+}
+
+/// Makes `configuration` the one that applies to each instance of `scope`,
+/// also where an occurrence selects another one, and `current` the one
+/// current state of the scope.
+fn make_current(
+    ir: &mut CadIr,
+    scope: &ProductDefinitionId,
+    configuration: Option<&ConfigurationId>,
+    current: Option<CurrentState>,
+) {
+    let design = &mut ir.design;
+    let record = design
+        .scopes
+        .iter_mut()
+        .find(|candidate| &candidate.definition == scope);
+    if let Some(record) = record {
+        record.active_configuration = configuration.cloned();
+        if let Some(current) = current {
+            record.current = vec![current];
+        }
+    }
+    if let Some(configuration) = configuration {
+        let of_scope: BTreeSet<ConfigurationId> = design
+            .configurations
+            .iter()
+            .filter(|candidate| &candidate.scope == scope)
+            .map(|candidate| candidate.id.clone())
+            .collect();
+        let scopes = design.scopes.iter_mut();
+        let stated = scopes
+            .flat_map(|scope| scope.occurrences.values_mut())
+            .map(|occurrence| &mut occurrence.configuration);
+        let configurations = design.configurations.iter_mut();
+        let arrangements = design.arrangements.iter_mut();
+        let overrides = configurations
+            .map(|configuration| &mut configuration.overrides)
+            .chain(arrangements.map(|arrangement| &mut arrangement.overrides))
+            .flat_map(|overrides| overrides.occurrences.values_mut())
+            .map(|occurrence| &mut occurrence.configuration);
+        for selected in stated.chain(overrides).flatten() {
+            if matches!(selected, ConfigurationRef::Local(id) if of_scope.contains(id)) {
+                *selected = ConfigurationRef::Local(configuration.clone());
+            }
+        }
+    }
     ir.finalize();
 }
 
-fn install_state(ir: &mut CadIr, scope: &ProductDefinitionId, state: ResolvedState) {
-    let members = state.members().clone();
-    ir.install_state(scope, state);
-    let members: Vec<_> = members.iter().collect();
-    relist(
-        &mut ir.model.product_definitions,
-        |definition| &mut definition.occurrences,
-        &members,
-    );
-}
+#[cfg(all(test, feature = "fcstd"))]
+mod tests {
+    use super::*;
 
-fn materialize_occurrences(
-    ir: &mut CadIr,
-    scope: &ProductDefinitionId,
-    config: &ConfigurationId,
-) -> Result<(), ApplicationError> {
-    let states = ir
-        .configured_occurrence_states(scope, config)
-        .map_err(edit_error)?;
-    let mut occurrences: BTreeMap<_, _> = ir
-        .model
-        .occurrences
-        .iter_mut()
-        .rev()
-        .map(|o| (o.id.clone(), o))
-        .collect();
-    for (id, state) in states {
-        let Some(occurrence) = occurrences.get_mut(&id) else {
-            continue;
+    /// The document of a measured state is not the one its decode returned.
+    #[test]
+    fn a_measured_state_ends_what_the_decode_found_of_the_document() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/freecad_fcstd/fixtures/design_history.FCStd");
+        let mut loaded = crate::loader::load_artifact(
+            &cadmpeg_registry::InputCatalog::with_builtins(),
+            &path,
+            &cadmpeg_ir::codec::DecodeOptions::default(),
+            None,
+        )
+        .expect("load the FreeCAD design-history fixture");
+        assert!(loaded.encode_input().is_unedited());
+        let evaluation = loaded
+            .ir()
+            .design
+            .evaluations
+            .iter()
+            .find(|evaluation| evaluation.content.is_some())
+            .map(|evaluation| evaluation.id.as_str().to_owned());
+        assert!(evaluation.is_some());
+        let history = HistoryArgs {
+            evaluation,
+            config: None,
+            scope: None,
+            reject_stale: false,
         };
-        occurrence.transform = state.transform;
-        occurrence.suppressed = state.suppressed;
-        occurrence.visible = state.visible;
-        occurrence.prototype = state.prototype;
-        occurrence.overrides = state.nested;
-    }
-    Ok(())
-}
-
-fn apply_current_poses(
-    ir: &mut CadIr,
-    scope: &ProductDefinitionId,
-) -> Result<(), ApplicationError> {
-    let poses = {
-        let record = scope_record(ir, scope)?;
-        let mut poses = BTreeMap::new();
-        for current in &record.current {
-            for (path, transform) in &current.poses {
-                poses.insert(path.clone(), *transform);
-            }
-        }
-        poses
-    };
-    apply_poses(ir, &poses);
-    Ok(())
-}
-
-fn apply_poses(ir: &mut CadIr, poses: &BTreeMap<OccurrencePath, Transform>) {
-    let mut occurrences: BTreeMap<_, _> = ir
-        .model
-        .occurrences
-        .iter_mut()
-        .rev()
-        .map(|o| (o.id.clone(), o))
-        .collect();
-    let mut overrides = BTreeMap::new();
-    for (path, transform) in poses {
-        let Some((first, rest)) = path.0.split_first() else {
-            continue;
-        };
-        let StepRef::Occurrence(id) = &first.occurrence else {
-            continue;
-        };
-        let Some(occurrence) = occurrences.get_mut(id) else {
-            continue;
-        };
-        if rest.is_empty() {
-            occurrence.transform = Some(*transform);
-            continue;
-        }
-        let nested = OccurrencePath(rest.to_vec());
-        let positions = overrides.entry(id).or_insert_with(|| {
-            occurrence
-                .overrides
-                .iter()
-                .enumerate()
-                .rev()
-                .map(|(at, e)| (e.path.clone(), at))
-                .collect::<BTreeMap<_, _>>()
-        });
-        if let Some(&at) = positions.get(&nested) {
-            occurrence.overrides[at].transform = Some(*transform);
-        } else {
-            positions.insert(nested.clone(), occurrence.overrides.len());
-            occurrence.overrides.push(NestedOverride {
-                transform: Some(*transform),
-                ..NestedOverride::new(nested)
-            });
-        }
+        select(&mut loaded, &history, &ResourceLimits::desktop())
+            .expect("select the state")
+            .expect("a state");
+        assert!(!loaded.encode_input().is_unedited());
     }
 }

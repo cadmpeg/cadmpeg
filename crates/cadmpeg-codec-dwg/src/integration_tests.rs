@@ -996,7 +996,7 @@ fn block_and_layout_tessellations_media_and_pmi_get_owners_at_birth() {
     )
     .unwrap();
     crate::entities::notes::emit_notes(&db, &display_only, &mut ir, &mut losses);
-    crate::looks::bind_all_appearances(&db, &display_only, &mut ir);
+    crate::looks::bind_all_appearances(&db, &display_only, &mut ir, &mut losses);
     ir.model
         .pmi
         .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
@@ -1138,4 +1138,43 @@ fn preview_over_retained_budget_reports_loss_instead_of_dropping_silently() {
         "losses: {losses:?}"
     );
     ctx.finish_session().unwrap();
+}
+
+#[test]
+fn a_preview_image_without_its_signature_is_reported() {
+    let mut bytes = build_r13_dwg(*b"AC1015", true, false);
+    let block = bytes
+        .windows(16)
+        .position(|window| window == crate::metadata::PREVIEW_START_SENTINEL)
+        .expect("preview block");
+    // The sentinel, the size, the count and one entry come before the image.
+    bytes[block + 16 + 4 + 1 + 9] = 0;
+    let decoded = DwgCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("decode");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| DwgLossCode::MetadataUnreadable.matches(loss)));
+}
+
+#[test]
+fn text_with_an_unpaired_surrogate_is_reported() {
+    let replaced = |bytes: &[u8]| {
+        let code = crate::loss::DwgLossCode::TextReplaced.note("").code;
+        let decoded = DwgCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .unwrap();
+        let losses = &decoded.report().losses;
+        losses.iter().filter(|loss| loss.code == code).count()
+    };
+    let classes = build_db_dwg(*b"AC1032", 4, Some(1), DbFault::UnpairedClassName);
+    assert_eq!(replaced(&classes), 1);
+    let summary = build_r2004_dwg(&R2004FixtureSpec {
+        title: "Bracket \u{e000}",
+        ..R2004FixtureSpec::default()
+    });
+    assert_eq!(replaced(&summary), 1);
+    assert_eq!(replaced(&build_r2004_dwg(&R2004FixtureSpec::default())), 0);
 }
