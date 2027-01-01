@@ -84,6 +84,43 @@ pub(super) fn group() -> DesignConstructionOperandGroup {
     .unwrap()
 }
 
+/// A Loft scope whose section list names the groups `sections` of the scope.
+/// An unclosed second entry fills the list to the two that a Loft needs.
+pub(super) fn loft_of(
+    record_index: u32,
+    sections: &[u32],
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
+    use self::coincident_losses::STREAM;
+    use cadmpeg_f3d_native::records::feature::{
+        path_features::DesignLoftConstruction,
+        scope::{DesignExtrudeOperation, DesignParameterScope, DesignScopePayload},
+    };
+    const UNCLOSED: u32 = 1_000_000;
+    let mut scope = DesignParameterScope::try_empty(
+        &format!("{STREAM}:scope#{record_index}"),
+        DesignScopePayload::Loft(Some(DesignLoftConstruction {
+            operation: DesignExtrudeOperation::NewBody,
+            operation_offset: 29,
+            reference_target: None,
+            section_records: sections
+                .iter()
+                .chain(&[UNCLOSED])
+                .map(|group| group - 1)
+                .collect(),
+            rail_groups: Vec::new(),
+            closed_flag: None,
+            solid_flag: None,
+            merge_flag: None,
+            first_condition: None,
+            last_condition: None,
+        })),
+        record_index,
+    )
+    .unwrap();
+    scope.unclosed_construction_operand_groups = vec![UNCLOSED];
+    scope
+}
+
 fn operand(
     record_index: u32,
     ordinal: u32,

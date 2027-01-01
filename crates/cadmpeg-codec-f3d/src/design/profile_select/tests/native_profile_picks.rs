@@ -15,7 +15,6 @@ use crate::record_ids::neutral_sketch_id;
 use crate::test_support::stream_sketch_curve;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::ids::{native_stream, neutral_sketch_curve_id};
-use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_f3d_native::records::topology::construction::{
@@ -195,12 +194,11 @@ fn bind_loft_with(
 ) {
     let (archive, headers, entities, sketches) = operands(count, rings, incidence);
     let mut groups = (0..count).map(section).collect::<Vec<_>>();
-    let scopes = [DesignParameterScope::try_empty(
-        &format!("{STREAM}:scope#7"),
-        DesignScopePayload::Loft(None),
-        7,
-    )
-    .unwrap()];
+    let records = groups
+        .iter()
+        .map(|group| group.record_index)
+        .collect::<Vec<_>>();
+    let scopes = [super::loft_of(7, &records)];
     let resolution = SketchProfileResolution {
         entities: &entities,
         ..sketches.resolution()

@@ -150,7 +150,8 @@ fn bind(case: &Case, counted: bool) -> (BoundSketchSelections, Vec<SketchEntityI
             operation: case.operation,
             operation_offset: 29,
             reference_target: None,
-            section_records: vec![9],
+            // The group of record 9, and one unclosed entry.
+            section_records: vec![8, 999],
             rail_groups: Vec::new(),
             closed_flag: None,
             solid_flag: case
@@ -161,6 +162,7 @@ fn bind(case: &Case, counted: bool) -> (BoundSketchSelections, Vec<SketchEntityI
             last_condition: None,
         });
     }
+    scope.unclosed_construction_operand_groups = vec![1000];
     let mut state = linked_state(2, Some(1));
     let mut added = plane_faces(&case.after);
     add_body(&mut added, case.closed);

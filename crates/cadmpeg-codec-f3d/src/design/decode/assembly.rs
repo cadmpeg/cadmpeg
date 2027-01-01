@@ -191,9 +191,7 @@ pub(super) fn exact_legacy_as_built_421_solved_frame(
         bytes,
         frame_start.checked_add(frame_length)?,
         frame_record_index,
-    )
-    .as_deref()
-        != Some(generation.frame_paired_class_tag())
+    ) != Some(generation.frame_paired_class_tag())
     {
         return None;
     }

@@ -31,22 +31,13 @@ use cadmpeg_ir::scalar::Length;
 
 const TEXT_RECORD: u32 = 77;
 
-fn loft_scope() -> DesignParameterScope {
-    DesignParameterScope::try_empty(
-        &format!("{STREAM}:scope#7"),
-        DesignScopePayload::Loft(None),
-        7,
-    )
-    .unwrap()
-}
-
 fn bind_loft(
     archive: &[u8],
     headers: &[DesignRecordHeader],
     resolution: &SketchProfileResolution<'_>,
 ) -> (ProfileRef, bool) {
     let mut groups = [profile_group(7, 9, 100)];
-    let scope = loft_scope();
+    let scope = super::loft_of(7, &[9]);
     let bound = with_scan(archive, |scan| {
         bind_loft_and_revolve_sketch_selections(
             &cadmpeg_core::decode::test_support::service_decode_context(),

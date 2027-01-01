@@ -113,14 +113,7 @@ fn each_loft_that_reads_a_coincident_edge_has_one_loss_with_its_id() {
         profile_group(8, 29, 502),
     ];
     let selections = groups.each_ref().map(half_disc);
-    let scopes = [7, 8].map(|record| {
-        DesignParameterScope::try_empty(
-            &format!("{STREAM}:scope#{record}"),
-            DesignScopePayload::Loft(None),
-            record,
-        )
-        .unwrap()
-    });
+    let scopes = [super::loft_of(7, &[9, 19]), super::loft_of(8, &[29])];
     let resolution = SketchProfileResolution {
         paths: EntitySelectionPathResolution {
             profile_curves: &selections,
@@ -384,12 +377,7 @@ fn a_revolve_of_selected_curves_reports_the_coincident_direction_that_it_assumes
 fn a_loft_section_of_a_ring_reports_the_coincident_direction_that_it_assumes() {
     let (placements, sketches, sketch_entities, curves) = sketch_of(rectangle_with_a_twin_side());
     let (archive, _, headers, entities) = fixture_with_member_ring(&[1, 2, 3, 4, 5], [0, 1, 1]);
-    let scope = DesignParameterScope::try_empty(
-        &format!("{STREAM}:scope#7"),
-        DesignScopePayload::Loft(None),
-        7,
-    )
-    .unwrap();
+    let scope = super::loft_of(7, &[9]);
     let resolution = SketchProfileResolution {
         entities: &entities,
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &sketch_entities)
