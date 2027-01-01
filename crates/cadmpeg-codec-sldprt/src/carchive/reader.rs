@@ -1011,11 +1011,11 @@ pub(crate) struct WalkedProjection {
 }
 
 /// The place of a silhouette on its face: the parameters of the surface of the face in the middle
-/// of the silhouette, and the number of the end that a vertex is at.
+/// of the silhouette, and for a vertex the number of the end that it is at.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SilhouettePlace {
     pub(crate) parameters: [f64; 2],
-    pub(crate) end: u32,
+    pub(crate) end: Option<u32>,
 }
 
 /// The copy of an entity, in metres. A point, a line and an arc are in the frame of the sketch
@@ -1684,7 +1684,7 @@ pub(crate) struct Reader<'b> {
     /// Where the seven values of each temporary axis start.
     axes: Vec<usize>,
     /// Where the place of each silhouette on its face starts.
-    silhouettes: Vec<usize>,
+    silhouettes: Vec<(usize, Option<u32>)>,
     pub(crate) names: LayeredMap<usize, String>,
     pub(crate) marks: Vec<MarkOwner>,
     /// Whether a jump took map indices for objects that no rule read.
@@ -3667,18 +3667,18 @@ impl<'b> Reader<'b> {
     }
 
     /// Keep that the place of a silhouette on its face starts at `at`.
-    pub(crate) fn note_silhouette(&mut self, at: usize) {
-        self.silhouettes.push(at);
+    pub(crate) fn note_silhouette(&mut self, at: usize, end: Option<u32>) {
+        self.silhouettes.push((at, end));
     }
 
     fn silhouette_place(&self, span: &std::ops::Range<usize>) -> Option<SilhouettePlace> {
-        let at = self.silhouettes.iter().rev().find(|at| span.contains(at))?;
+        let mut noted = self.silhouettes.iter().rev();
+        let &(at, end) = noted.find(|(at, _)| span.contains(at))?;
         let first = at.checked_add(size_of::<u32>())?;
         let second = first.checked_add(size_of::<f64>())?;
-        let end = second.checked_add(size_of::<f64>())?;
         Some(SilhouettePlace {
             parameters: [self.pf64(first).ok()?, self.pf64(second).ok()?],
-            end: self.pu32(end).ok()?,
+            end,
         })
     }
 

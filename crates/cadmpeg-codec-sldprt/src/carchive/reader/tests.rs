@@ -821,15 +821,18 @@ fn the_place_of_a_silhouette_follows_its_first_word() {
             .iter()
             .flat_map(|value| value.to_le_bytes()),
     );
-    bytes.extend(2_u32.to_le_bytes());
+    // The word after the values of an edge belongs to its handle block.
+    bytes.extend(7_u32.to_le_bytes());
     crate::test_support::carchive::read_with(&bytes, None, |reader| {
         assert_eq!(reader.silhouette_place(&(0..bytes.len())), None);
-        reader.note_silhouette(0);
-        let place = SilhouettePlace {
-            parameters: [1.5, 0.025],
-            end: 2,
-        };
-        assert_eq!(reader.silhouette_place(&(0..bytes.len())), Some(place));
+        for end in [None, Some(2)] {
+            reader.note_silhouette(0, end);
+            let place = SilhouettePlace {
+                parameters: [1.5, 0.025],
+                end,
+            };
+            assert_eq!(reader.silhouette_place(&(0..bytes.len())), Some(place));
+        }
         assert_eq!(reader.silhouette_place(&(1..bytes.len())), None);
     });
 }

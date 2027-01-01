@@ -544,7 +544,8 @@ fn placed(name: Option<NativeName>, place: SilhouettePlace) -> Option<NativeName
         NativeNameValue::Bytes(_) => return Some(name),
     };
     let [u, v] = place.parameters;
-    let text = NonBlankString::new(format!("{text};place={u},{v},{}", place.end))?;
+    let end = place.end.map_or_else(String::new, |end| format!(",{end}"));
+    let text = NonBlankString::new(format!("{text};place={u},{v}{end}"))?;
     Some(NativeName {
         value: NativeNameValue::Text(text),
         ..name
@@ -733,18 +734,23 @@ mod tests {
 
     #[test]
     fn a_silhouette_keeps_its_place_in_its_native_name() {
-        let place = SilhouettePlace {
-            parameters: [1.5, -0.25],
-            end: 2,
-        };
         let text = |text: &str| NativeNameValue::Text(NonBlankString::new(text).unwrap());
-        for (value, expected) in [
+        for (value, end, expected) in [
             (
                 NativeNameValue::Integers(vec![74, 7, 1]),
+                Some(2),
                 "74,7,1;place=1.5,-0.25,2",
             ),
-            (text("sldprt:identity"), "sldprt:identity;place=1.5,-0.25,2"),
+            (
+                text("sldprt:identity"),
+                None,
+                "sldprt:identity;place=1.5,-0.25",
+            ),
         ] {
+            let place = SilhouettePlace {
+                parameters: [1.5, -0.25],
+                end,
+            };
             let codec = cadmpeg_ir::codec_id!("sldprt");
             let name = placed(Some(NativeName { codec, value }), place).unwrap();
             assert_eq!(name.value, text(expected));
