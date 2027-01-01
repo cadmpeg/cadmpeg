@@ -2279,6 +2279,11 @@ let mut groups=matching_groups();
                 operand.resolved_face_slots = vec![face];
             }
         }
+        withdrawals.losses.extend(super::draft_neutral::bind(
+            operand,
+            transition,
+            operand_groups,
+        ));
     }
     if operand.resolved_face_slots.is_empty() {
         if let Some(candidates) = legacy_face_candidates {
