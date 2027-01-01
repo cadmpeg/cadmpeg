@@ -249,6 +249,7 @@ fn only_a_line_pcurve_that_runs_past_its_knots_has_a_derived_geometry() {
         brep.annotation_records
             .iter()
             .find(|record| record.id.as_str() == pcurve.as_str())
+            .and_then(|record| record.source.as_ref())
             .expect("the pcurve record has a provenance")
             .derived_fields
             .clone()

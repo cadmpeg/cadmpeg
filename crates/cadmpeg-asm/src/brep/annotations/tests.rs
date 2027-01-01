@@ -2,6 +2,7 @@
 
 use super::{
     emit_annotation_records_dense, emit_unknown_annotation_records_dense, AnnotationDenseInputs,
+    AnnotationRecord, AnnotationSource,
 };
 use crate::brep::dense::{
     IdCache, ReachableBits, RecordTableView, NONE_POS, R_COMPUTED_EDGE_RANGE, R_CURVE_FORWARD_USE,
@@ -11,6 +12,13 @@ use crate::brep::{AsmBrep, Carriers};
 use crate::fast_hash::FastSet;
 use crate::sab::Record;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
+
+fn source(record: &AnnotationRecord) -> &AnnotationSource {
+    record
+        .source
+        .as_ref()
+        .expect("the source stores the record")
+}
 
 fn emit(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -90,7 +98,7 @@ fn every_annotation_copy_of_the_stream_name_is_charged() {
     assert!(out
         .annotation_records
         .iter()
-        .all(|annotation| annotation.stream == stream));
+        .all(|annotation| source(annotation).stream == stream));
 
     let mut policy = DecodePolicy::service();
     policy.limits.max_retained_bytes = cadmpeg_core::decode::u64_from_index(SOURCES * STREAM / 2);
@@ -132,11 +140,12 @@ fn synthetic_annotations_use_record_keys_independent_of_id_text() {
         .annotation_records
         .iter()
         .map(|record| {
+            let source = source(record);
             (
                 record.id.as_str(),
-                record.offset,
-                record.tag.as_str(),
-                record.stream.as_str(),
+                source.offset,
+                source.tag.as_str(),
+                source.stream.as_str(),
             )
         })
         .collect();
@@ -213,17 +222,23 @@ fn a_computed_range_and_a_computed_shape_state_derived_fields() {
     let fields: Vec<_> = out
         .annotation_records
         .iter()
-        .map(|record| (record.id.as_str(), record.derived_fields.as_slice()))
+        .map(|record| {
+            let fields = record
+                .source
+                .as_ref()
+                .map(|source| &source.derived_fields[..]);
+            (record.id.as_str(), fields)
+        })
         .collect();
     assert_eq!(
         fields,
         [
-            ("f3d:brep:entity#0", &["carrier.param_range"][..]),
-            ("f3d:brep:entity#1", &[]),
-            ("f3d:brep:entity#2", &["geometry"]),
-            ("f3d:brep:entity#3:reversed", &["geometry"]),
-            ("f3d:brep:entity#3", &["geometry"]),
-            ("f3d:brep:entity#4", &[]),
+            ("f3d:brep:entity#0", Some(&["carrier.param_range"][..])),
+            ("f3d:brep:entity#1", Some(&[])),
+            ("f3d:brep:entity#2", Some(&["geometry"])),
+            ("f3d:brep:entity#3:reversed", None),
+            ("f3d:brep:entity#3", Some(&["geometry"])),
+            ("f3d:brep:entity#4", Some(&[])),
         ]
     );
 }
@@ -293,11 +308,12 @@ fn an_inspection_builds_and_charges_only_the_annotations_of_unknown_records() {
             .annotation_records
             .iter()
             .map(|annotation| {
+                let source = source(annotation);
                 (
                     annotation.id.as_str().to_owned(),
-                    annotation.offset,
-                    annotation.tag.as_str().to_owned(),
-                    annotation.stream.clone(),
+                    source.offset,
+                    source.tag.as_str().to_owned(),
+                    source.stream.clone(),
                 )
             })
             .collect::<Vec<_>>();
@@ -316,7 +332,7 @@ fn an_inspection_builds_and_charges_only_the_annotations_of_unknown_records() {
 
 #[test]
 fn parallel_lcp_sorted_annotate_matches_direct_and_preserves_last_wins_and_derived_fields() {
-    use super::{annotate, annotate_direct, AnnotationRecord, AnnotationTag};
+    use super::{annotate, annotate_direct, AnnotationTag};
     use cadmpeg_ir::annotations::AnnotationBuilder;
     use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::StreamName;
@@ -342,13 +358,15 @@ fn parallel_lcp_sorted_annotate_matches_direct_and_preserves_last_wins_and_deriv
         };
         records.push(AnnotationRecord {
             id,
-            stream: stream.to_owned(),
-            offset: u64::try_from(i * 10).unwrap(),
-            tag: AnnotationTag::Record(format!("straight_{i}")),
-            derived_fields,
+            source: (i % 19 != 0).then(|| AnnotationSource {
+                stream: stream.to_owned(),
+                offset: u64::try_from(i * 10).unwrap(),
+                tag: AnnotationTag::Record(format!("straight_{i}")),
+                derived_fields,
+            }),
         });
     }
-    // Append duplicate IDs later in input order with new offsets/tags and additional derived fields.
+    // Append duplicate IDs later in input order with new offsets/tags and additional marks.
     for i in (0..100).step_by(2) {
         let id = CurveId::mint(format!(
             "f3d:brep/BREP.00000000-0000-0000-0000-000000000000.smbh/brep:curve#{i:06}"
@@ -357,10 +375,12 @@ fn parallel_lcp_sorted_annotate_matches_direct_and_preserves_last_wins_and_deriv
         .into();
         records.push(AnnotationRecord {
             id,
-            stream: "BREP.override.smbh".to_owned(),
-            offset: u64::try_from(900_000 + i).unwrap(),
-            tag: AnnotationTag::ProceduralCurve,
-            derived_fields: vec!["carrier.param_range"],
+            source: (i % 10 != 0).then(|| AnnotationSource {
+                stream: "BREP.override.smbh".to_owned(),
+                offset: u64::try_from(900_000 + i).unwrap(),
+                tag: AnnotationTag::ProceduralCurve,
+                derived_fields: vec!["carrier.param_range"],
+            }),
         });
     }
 

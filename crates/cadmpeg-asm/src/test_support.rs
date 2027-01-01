@@ -11,6 +11,8 @@ pub mod tokens;
 pub(crate) mod variable_blend;
 
 #[cfg(test)]
+use crate::sab::{Record, Token};
+#[cfg(test)]
 use crate::stream_error::{StreamError, StreamFailure};
 #[cfg(test)]
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -23,6 +25,69 @@ pub(crate) fn with_service_context<T>(
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())?;
     Ok(use_context(&ctx))
+}
+
+/// A quarter circle that the record states only as a parameter line on a
+/// cylinder.
+#[cfg(test)]
+pub(crate) fn cacheless_par_int_cur_record(index: usize) -> Record {
+    sab::record(
+        index,
+        "intcurve-curve",
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::False,
+            Token::SubtypeOpen,
+            Token::Ident("par_int_cur".into()),
+            Token::Long(22800),
+            Token::Enum(2),
+            Token::True,
+            Token::Double(0.0),
+            Token::True,
+            Token::Double(std::f64::consts::FRAC_PI_2),
+            Token::Enum(1),
+            Token::Ident("cone".into()),
+            Token::Position([0.0, 0.0, 0.0]),
+            Token::Vector3([0.0, 0.0, 1.0]),
+            Token::Vector3([1.0, 0.0, 0.0]),
+            Token::Double(1.0),
+            Token::False,
+            Token::False,
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(1.0),
+            Token::False,
+            Token::False,
+            Token::False,
+            Token::False,
+            Token::False,
+            Token::Ident("null_surface".into()),
+            Token::Ident("nubs".into()),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(std::f64::consts::FRAC_PI_2),
+            Token::Long(1),
+            Token::Double(2.0),
+            Token::Double(0.0),
+            Token::Double(2.0),
+            Token::Double(std::f64::consts::FRAC_PI_2),
+            Token::Ident("nullbs".into()),
+            Token::False,
+            Token::False,
+            Token::Long(0),
+            Token::Long(0),
+            Token::Long(0),
+            Token::Long(0),
+            Token::True,
+            Token::False,
+            Token::SubtypeClose,
+        ],
+    )
 }
 
 #[cfg(test)]
