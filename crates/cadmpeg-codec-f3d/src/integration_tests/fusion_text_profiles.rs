@@ -84,8 +84,12 @@ fn an_extrude_of_a_flipped_text_picks_the_text_with_its_mirror() {
         assert_eq!(content["horizontal"]["kind"], "start", "{content}");
         assert_eq!(content["vertical"]["kind"], "end", "{content}");
         assert!(unresolved.is_empty(), "{unresolved:?}");
-        let style = F3dLossCode::SketchTextStyleUnprojected.kind();
-        assert!(result.report().losses.iter().all(|loss| loss.code != style));
+        let native = F3dLossCode::DesignSketchEntityNative.kind();
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code != native));
     }
 }
 

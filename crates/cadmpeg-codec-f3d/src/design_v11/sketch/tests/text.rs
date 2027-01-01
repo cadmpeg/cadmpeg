@@ -251,3 +251,89 @@ fn a_flipped_text_without_an_alignment_ends_at_its_anchor_with_a_loss() {
         stands_at(&lowered, [0.0, 0.0]);
     }
 }
+
+#[test]
+fn a_text_states_its_content_where_the_parameter_of_its_content_owner_holds_it() {
+    const CONTENT_OWNER: u32 = 53;
+    let text_parameter = |key: &str, value: crate::design::parameters::Value| Parameter {
+        value,
+        ..super::super::super::tests::parameter(key, Some(OWNER), "'quoted'", "", 0.0)
+    };
+    let held = |text: &str| crate::design::parameters::Value::Text(text.to_owned());
+    let number = crate::design::parameters::Value::Number {
+        value: cadmpeg_ir::scalar::FiniteReal::new(8.0).unwrap(),
+        unit: None,
+    };
+    let read = |stated: &[Parameter], owner: u32| {
+        let mut text = fixture("synthetic-text-0");
+        text.id = format!("{STREAM}:sketch-text#20");
+        text.text = "8".to_owned();
+        let SketchTextLayout::TextexTag {
+            second_reference, ..
+        } = &mut text.layout
+        else {
+            panic!("a textex_tag text")
+        };
+        *second_reference = Some(CONTENT_OWNER);
+        let mut model = model();
+        model.entities = vec![drawn("text", Some(SketchGeometry::Text(Box::new(text))))];
+        model.constraints = Vec::new();
+        let places = stated
+            .iter()
+            .map(|parameter| {
+                let place = OwnerPlace {
+                    list: (STREAM.to_owned(), 20),
+                    ordinal: 0,
+                    owner_index: owner,
+                    evaluated: cadmpeg_ir::scalar::FiniteReal::new(0.0).unwrap(),
+                };
+                (parameter.record.clone(), place)
+            })
+            .collect();
+        let records = super::super::Records::new(&model, stated, &places, &mut Vec::new());
+        let unordered = BTreeSet::new();
+        let mut scope = scope(&model, &unordered, &[]);
+        scope.records = &records;
+        let mut out = super::super::Sketches::default();
+        let mut losses = Vec::new();
+        super::super::project(
+            &scope,
+            &mut [unresolved_sketch(OWNER)],
+            &mut out,
+            &mut losses,
+        )
+        .unwrap();
+        let charged = |code| names(&losses, code, &entity("text"));
+        let row = out.entities.iter().find(|e| e.id == eid("text")).unwrap();
+        let EntityDefinition::Defined { form, .. } = &row.definition else {
+            panic!("a defined text")
+        };
+        match form.as_ref() {
+            EntityForm::Text(text) => {
+                assert!(charged(F3dLossCode::SketchTextStyleUnprojected));
+                Some(text.text.content.as_str().to_owned())
+            }
+            _ => {
+                assert!(charged(F3dLossCode::DesignSketchEntityNative));
+                None
+            }
+        }
+    };
+    let own = text_parameter("content", held("8"));
+    assert_eq!(
+        read(std::slice::from_ref(&own), CONTENT_OWNER).as_deref(),
+        Some("8")
+    );
+    assert_eq!(read(std::slice::from_ref(&own), CONTENT_OWNER + 1), None);
+    assert_eq!(read(&[], CONTENT_OWNER), None);
+    assert_eq!(
+        read(&[text_parameter("content", held("9"))], CONTENT_OWNER),
+        None
+    );
+    assert_eq!(
+        read(&[text_parameter("content", number)], CONTENT_OWNER),
+        None
+    );
+    let twin = text_parameter("twin", held("8"));
+    assert_eq!(read(&[own, twin], CONTENT_OWNER), None);
+}

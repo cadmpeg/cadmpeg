@@ -178,6 +178,9 @@ impl<'a> Layouts<'a> {
         if matches!(layout, Some(TextLayout::Path { .. })) {
             native_fields.push("per-glyph placements");
         }
+        if content_owner(stored).is_some() {
+            native_fields.push("the parameter of its content");
+        }
         if !native_fields.is_empty() {
             losses.push(F3dLossCode::SketchTextStyleUnprojected.note(format!(
                 "sketch text {id} retains {} as native data",
@@ -229,16 +232,28 @@ fn turned_over_start(
     ))
 }
 
-fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
-    let height = match stored.layout {
+/// The owner record of the parameter that drives the content of `stored`.
+fn content_owner(stored: &Record) -> Option<u32> {
+    match stored.layout {
         SketchTextLayout::TextexTag {
-            second_reference: Some(index),
-            ..
-        } => {
-            return Err(format!(
-                "has content driven by the parameter of owner record {index}"
-            ))
+            second_reference, ..
+        } => second_reference,
+        SketchTextLayout::TxtTag { .. } => None,
+    }
+}
+
+fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
+    if let Some(owner) = content_owner(stored) {
+        let parameter = native_stream(&stored.id)
+            .and_then(|stream| scope.records.owned_by(stream, owner))
+            .ok_or_else(|| {
+                format!("names the content owner {owner}, which owns no single parameter")
+            })?;
+        if scope.records.stored_text(parameter) != Some(stored.text.as_str()) {
+            return Err(format!("has other content than {parameter}"));
         }
+    }
+    let height = match stored.layout {
         SketchTextLayout::TextexTag {
             first_reference: Some(index),
             ..
