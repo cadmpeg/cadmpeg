@@ -9273,7 +9273,7 @@ anchor = "the u32 code-unit count of a 36-code-unit LP-UTF16 role GUID"
 name = "grouped_recipe_reference_prefix"
 kind = "byte"
 section = "3.1"
-anchor = "A grouped selector-bearing prefix stores ten zero bytes, `u32 1`, a `u32 N` with `N >= 4`, and exactly `N` groups."
+anchor = "A grouped selector-bearing prefix stores ten zero bytes, `u32 1`, a positive `u32 N`, and exactly `N` groups."
 size = 18
 note = "Offsets are relative to the recipe prefix. N variable-length counted operand groups and one final u32 zero or closing table follow this fixed header."
 
@@ -9296,7 +9296,7 @@ name = "group_count"
 offset = 14
 type = "u32"
 source = "spec"
-anchor = "a `u32 N` with `N >= 4`, and exactly `N` groups"
+anchor = "a positive `u32 N`, and exactly `N` groups"
 
 [[record]]
 name = "combine_standard_operation_prefix"
