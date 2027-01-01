@@ -254,6 +254,10 @@ pub(crate) enum CreoLossCode {
     SectionIncidenceMissing => ("section.incidence-missing", Warning, FeatureHistoryRetained),
     SectionRelationJoinMissing => ("section.relation-join-missing", Warning, FeatureHistoryRetained),
     SectionIncidenceNative => ("section.incidence-native", Warning, FeatureHistoryRetained),
+    /// A relation of an inactive incidence supplies a section coordinate.
+    SectionInactiveRelationAssumed => ("section.inactive-relation-assumed", Warning, FeatureHistoryRetained),
+    /// Other section rows contradict a line direction or the line of a section reference.
+    SectionLineEvidenceContradiction => ("section.line-evidence-contradiction", Warning, FeatureHistoryRetained),
     SectionRelationNative => ("section.relation-native", Warning, FeatureHistoryRetained),
     SectionFrameUnresolved => ("section.frame-unresolved", Warning, FeatureHistoryRetained),
     SectionOwnerInferred => ("section.owner-inferred", Warning, FeatureHistoryRetained),
@@ -577,6 +581,8 @@ mod tests {
                 "section.incidence-missing",
                 "section.relation-join-missing",
                 "section.incidence-native",
+                "section.inactive-relation-assumed",
+                "section.line-evidence-contradiction",
                 "section.relation-native",
                 "section.frame-unresolved",
                 "section.owner-inferred",
