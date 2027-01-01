@@ -9,6 +9,7 @@
 //! reports [`XtProjectIssue`] facts; the host maps each fact to its own loss
 //! code and message.
 
+use crate::precision::MM_PER_METRE;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
@@ -38,6 +39,7 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::scalar::{FinitePoint3, IncreasingParameterInterval};
 use cadmpeg_ir::topology::edge_balance::{Boundaries, SenseUses};
+use cadmpeg_ir::topology::owners::curves_of_edges;
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex,
@@ -51,7 +53,7 @@ type Membership<K> = std::collections::HashSet<K, cadmpeg_ir::identity_hash::Fas
 
 use super::carrier::geometry_work::GeometryWorkBudget;
 use super::carrier::pcurves::{
-    attach_tolerant_edge_intersections_with_budget, check_fin_endpoints_with_workers,
+    attach_tolerant_edge_intersections_with_budget, check_fin_endpoints,
     complete_exact_boundary_intersection_pcurves_with_budget,
     complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget,
     ordered_parameter_range, pcurve_closes_on_ring,
@@ -143,7 +145,6 @@ pub(crate) struct TopologyBudgets<'inputs> {
     pub(crate) adaptive_geometry: &'inputs GeometryWorkBudget<'inputs>,
     pub(crate) completion_geometry: &'inputs GeometryWorkBudget<'inputs>,
     pub(crate) fin_pcurve_check: &'inputs GeometryWorkBudget<'inputs>,
-    pub(crate) workers: usize,
 }
 
 pub(crate) struct TopologyLosses<'losses> {
@@ -221,7 +222,6 @@ pub(crate) fn emit_topology(
         adaptive_geometry: adaptive_geometry_budget,
         completion_geometry: completion_geometry_budget,
         fin_pcurve_check: fin_pcurve_check_budget,
-        workers: topology_workers,
     } = topology_budgets;
 
     let &TopologyStream {
@@ -1498,7 +1498,7 @@ pub(crate) fn emit_topology(
         });
     }
     let nurbs_ranges = ctx.try_map_ordered_with(
-        Schedule::at_once(topology_workers).when(range_jobs.len() >= 4),
+        Schedule::at_once(completion_geometry_budget.workers()).when(range_jobs.len() >= 4),
         &range_jobs,
         |ctx, job| match ir.geometry.curves[job.curve_index].geometry.solved() {
             Some(SolvedCurveGeometry::Nurbs(nurbs)) => vertex_range_nurbs(
@@ -1613,12 +1613,10 @@ pub(crate) fn emit_topology(
             edges_against_source.insert(xmt);
         }
     }
-    let mut edge_curves_by_id: Lookup<EdgeId, CurveId> = Lookup::default();
-    for edge in &ir.geometry.edges {
-        if let Some(curve) = edge.curve() {
-            edge_curves_by_id.insert(edge.id.clone(), curve.clone());
-        }
-    }
+    let edge_curves_by_id: Lookup<EdgeId, CurveId> = curves_of_edges(&ir.geometry.edges)
+        .into_iter()
+        .map(|(edge, curve)| (edge.clone(), curve.clone()))
+        .collect();
     let mut faces: BTreeMap<u32, FaceId> = BTreeMap::new();
     let mut face_surfaces_by_xmt: Lookup<u32, &SurfaceId> = Lookup::default();
     let mut pending_faces: Vec<PendingFace> = Vec::new();
@@ -1891,12 +1889,7 @@ pub(crate) fn emit_topology(
                 Some((*fin_xmt, edge, support, carrier, parameter_range))
             })
             .collect();
-        let checks = check_fin_endpoints_with_workers(
-            &index,
-            &tasks,
-            fin_pcurve_check_budget,
-            topology_workers,
-        )?;
+        let checks = { check_fin_endpoints(&index, &tasks, fin_pcurve_check_budget) }?;
         let mut valid_pcurve_fins: Membership<u32> = Membership::default();
         for ((fin_xmt, edge, support, carrier, parameter_range), check) in
             tasks.into_iter().zip(checks)
@@ -2410,7 +2403,7 @@ pub(crate) fn emit_topology(
         completion_geometry_budget,
     )?;
     if host.derive_intersection_lanes {
-        completion_geometry_budget.with_workers(topology_workers, || {
+        {
             complete_exact_boundary_intersection_pcurves_with_budget(
                 ir,
                 annotations,
@@ -2418,7 +2411,7 @@ pub(crate) fn emit_topology(
                 exact_transfer_budget,
                 completion_geometry_budget,
             )
-        })?;
+        }?;
     }
     intersection_index.complete_new_pcurves_from_stream(ir, intersection_starts.pcurves);
 
@@ -2972,7 +2965,7 @@ pub(crate) fn curve_tag(
 /// positive exactly when the metre value is and scaling does not overflow,
 /// and the negative missing-tolerance sentinel is refused by its sign.
 pub(crate) fn decoded_tolerance(value: f64) -> Option<cadmpeg_ir::scalar::PositiveLength> {
-    cadmpeg_ir::scalar::PositiveLength::new(value * 1000.0)
+    cadmpeg_ir::scalar::PositiveLength::new(value * MM_PER_METRE)
 }
 
 pub(crate) struct ClosedEdge<'inputs> {
@@ -3326,7 +3319,7 @@ impl RingTrimPoints {
         if first > last {
             points.reverse();
         }
-        let null = crate::records::fields::NULL_REAL * 1000.0;
+        let null = crate::records::fields::NULL_REAL * MM_PER_METRE;
         if points.as_flattened().contains(&null) {
             return None;
         }
@@ -3395,7 +3388,7 @@ pub(crate) fn canonical_trim_range(geometry: &CurveGeometry, raw: [f64; 2]) -> O
 fn canonical_trim_range_solved(solved: &SolvedCurveGeometry, raw: [f64; 2]) -> Option<[f64; 2]> {
     match solved {
         SolvedCurveGeometry::Line(_) => {
-            let range = [raw[0] * 1000.0, raw[1] * 1000.0];
+            let range = [raw[0] * MM_PER_METRE, raw[1] * MM_PER_METRE];
             range.into_iter().all(f64::is_finite).then_some(range)
         }
         SolvedCurveGeometry::Nurbs(nurbs) => clamped_to_domain(

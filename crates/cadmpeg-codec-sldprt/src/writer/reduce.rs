@@ -6,6 +6,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -680,15 +681,12 @@ pub(super) fn restated_carriers(writable: &WritableModel<'_>) -> impl Iterator<I
 /// vertices, each with the record that is missing.
 fn dangling_references(geometry: &cadmpeg_ir::brep::Topology) -> Vec<(&str, String)> {
     let records = TopologyRecords::new(geometry);
-    let loop_faces = geometry
+    let faces = geometry
         .faces
         .iter()
-        .flat_map(|face| {
-            face.loops
-                .stated()
-                .map(move |loop_| (loop_.as_str(), face.id.as_str()))
-        })
-        .collect::<HashMap<_, _>>();
+        .map(|face| (&face.id, face.id.as_str()))
+        .collect();
+    let loop_faces = loops_from_faces(&faces, &geometry.loops);
     let mut dangling = Vec::new();
     let mut missing = |face, present: bool, role: &str, target: &str| {
         if !present {
@@ -744,7 +742,7 @@ fn dangling_references(geometry: &cadmpeg_ir::brep::Topology) -> Vec<(&str, Stri
         }
     }
     for coedge in &geometry.coedges {
-        let Some(&face) = loop_faces.get(coedge.owner_loop.as_str()) else {
+        let Some(&face) = loop_faces.get(&coedge.owner_loop) else {
             continue;
         };
         let next = coedge.radial_next.as_str();

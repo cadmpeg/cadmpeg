@@ -117,10 +117,11 @@ fn body_orientation_cell(orientation: &BodyOrientation) -> &'static str {
     }
 }
 
-const FACE_HEADER: [&str; 30] = [
+const FACE_HEADER: [&str; 31] = [
     "face",
     "space",
     "occurrence",
+    "unstated_placement",
     "body",
     "surface",
     "kind",
@@ -150,10 +151,11 @@ const FACE_HEADER: [&str; 30] = [
     "caveats",
 ];
 
-const BODY_HEADER: [&str; 50] = [
+const BODY_HEADER: [&str; 51] = [
     "body",
     "space",
     "occurrence",
+    "unstated_placement",
     "name",
     "kind",
     "faces",
@@ -203,10 +205,11 @@ const BODY_HEADER: [&str; 50] = [
     "caveats",
 ];
 
-const EDGE_HEADER: [&str; 19] = [
+const EDGE_HEADER: [&str; 20] = [
     "edge",
     "space",
     "occurrence",
+    "unstated_placement",
     "kind",
     "length_mm",
     "radius_mm",
@@ -225,10 +228,11 @@ const EDGE_HEADER: [&str; 19] = [
     "unavailable",
 ];
 
-const SURFACE_HEADER: [&str; 14] = [
+const SURFACE_HEADER: [&str; 15] = [
     "surface",
     "space",
     "occurrence",
+    "unstated_placement",
     "kind",
     "radius_mm",
     "diameter_mm",
@@ -242,25 +246,46 @@ const SURFACE_HEADER: [&str; 14] = [
     "unavailable",
 ];
 
-fn space_cells(placement: &RowPlacement) -> [String; 2] {
-    match placement {
-        RowPlacement::Model {} => ["model".to_owned(), String::new()],
-        RowPlacement::Occurrence { occurrence } => ["occurrence".to_owned(), occurrence.clone()],
-        RowPlacement::Instance { chain } => ["instance".to_owned(), chain.join(" > ")],
-        RowPlacement::Stored {} => ["stored".to_owned(), String::new()],
-    }
+fn space_cells(placement: &RowPlacement) -> [String; 3] {
+    let (space, occurrence, unstated) = match placement {
+        RowPlacement::Model {} => ("model", String::new(), None),
+        RowPlacement::Occurrence { occurrence } => ("occurrence", occurrence.clone(), None),
+        RowPlacement::Instance {
+            chain,
+            unstated_placement,
+        } => ("instance", chain.join(" > "), unstated_placement.as_deref()),
+        RowPlacement::Stored {} => ("stored", String::new(), None),
+    };
+    let unstated = unstated.unwrap_or_default().to_owned();
+    [space.to_owned(), occurrence, unstated]
 }
 
 fn chain_text(out: &mut impl Write, placement: &RowPlacement) -> io::Result<()> {
-    if let RowPlacement::Instance { chain } = placement {
+    if let RowPlacement::Instance {
+        chain,
+        unstated_placement,
+    } = placement
+    {
         let label = if chain.is_empty() {
             "(root)".to_owned()
         } else {
             chain.join(" > ")
         };
         line(out, "chain", &label)?;
+        unstated_text(out, unstated_placement.as_slice())?;
     }
     Ok(())
+}
+
+fn unstated_text(out: &mut impl Write, occurrences: &[String]) -> io::Result<()> {
+    if occurrences.is_empty() {
+        return Ok(());
+    }
+    let note = format!(
+        "not stated for {}; measured at the origin of the owner",
+        occurrences.join(", ")
+    );
+    line(out, "placement", &note)
 }
 
 fn carrier_cells(parameters: &CarrierParameters) -> [String; 5] {
@@ -1016,6 +1041,7 @@ fn occurrence_text(out: &mut impl Write, occurrence: &OccurrenceMeasures) -> io:
     if let Some(rows) = occurrence.transform() {
         line(out, "transform", &transform_text(rows))?;
     }
+    unstated_text(out, occurrence.unstated_placements())?;
     line(out, "bodies", &occurrence.bodies().join(", "))?;
     for descendant in occurrence.descendants() {
         let placement = descendant

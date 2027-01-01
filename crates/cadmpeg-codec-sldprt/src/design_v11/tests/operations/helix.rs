@@ -178,6 +178,7 @@ fn the_words_of_a_helix_give_its_frame_where_no_curve_fits() {
     use crate::carchive::reader::HelixWords;
     use crate::loss::SldprtLossCode;
     use crate::resolved_features::profiles::ExactProfiles;
+    use crate::resolved_features::scalars::FeatureObjects;
     use cadmpeg_ir::design::options::Hand;
     use cadmpeg_ir::math::Vector3;
 
@@ -192,19 +193,35 @@ fn the_words_of_a_helix_give_its_frame_where_no_curve_fits() {
     </Keywords>"#,
         &[
             ("moProfileFeature_c", "Sketch1", 8),
-            ("moHelix_c", "Coil", 9),
             ("moExtrusion_c", "Boss", 7),
+            ("moHelix_c", "Coil", 9),
         ],
     );
     let (ir, read) = super::super::state_zero::read_fixture_for(ir);
-    let native = crate::test_support::native::sldprt_native(&ir);
-    let lane = &native.feature_input_lanes[0];
-    for (along_normal, clockwise, hand) in [
-        (true, true, Hand::Left),
-        (true, false, Hand::Right),
-        (false, true, Hand::Right),
-        (false, false, Hand::Left),
+    let mut native = crate::test_support::native::sldprt_native(&ir);
+    let bent = [0.0, 1.0, 4.0, 9.0, 16.0, 25.0, 36.0].map(|height| [height, 0.0, height * height]);
+    let bent = crate::test_support::parasolid::construction_curve::stream(&bent);
+    let curve = crate::parasolid::control_vertices::construction_curve(&bent);
+    assert!(curve.unwrap().is_some());
+    for (stores_a_curve, along_normal, clockwise, hand) in [
+        (false, true, true, Hand::Left),
+        (false, true, false, Hand::Right),
+        (false, false, true, Hand::Right),
+        (false, false, false, Hand::Left),
+        (true, true, true, Hand::Left),
     ] {
+        if stores_a_curve {
+            let lane = &mut native.feature_input_lanes[0];
+            let mut payload = lane.native_payload.to_vec();
+            payload.extend(&bent);
+            lane.native_payload = payload.into();
+        }
+        let lane = &native.feature_input_lanes[0];
+        let histories = &native.feature_histories;
+        let mut records = histories.iter().flat_map(|history| &history.features);
+        let coil = records.find(|record| record.name == "Coil").unwrap();
+        let object = FeatureObjects::new(histories, lane).span(coil).unwrap();
+        assert_eq!(lane.native_payload[object].ends_with(&bent), stores_a_curve);
         let words = HelixWords {
             feature: 9,
             along_normal,
@@ -231,7 +248,8 @@ fn the_words_of_a_helix_give_its_frame_where_no_curve_fits() {
         assert_eq!(Vector3::from(frame.z_axis), Vector3::new(0.0, sense, 0.0));
         assert!((Vector3::from(frame.y_axis).z + 1.0).abs() < 1.0e-12);
         let assumed = SldprtLossCode::DesignHelixFrameAssumed.kind();
-        assert!(typed.operations.iter().any(|note| note.code == assumed));
+        let named = typed.operations.iter().find(|note| note.code == assumed);
+        assert_eq!(named.unwrap().entity.as_deref(), Some(feature.id.as_str()));
         let mut notes = typed.operations.iter();
         assert!(!notes.any(|note| note.message.contains("the frame of a helix")));
     }

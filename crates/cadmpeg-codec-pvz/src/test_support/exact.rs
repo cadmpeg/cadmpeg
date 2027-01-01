@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Code-built exact-geometry stream payloads (specification §8).
 
+use super::ol::tlv;
 use crate::layout::token;
 use cadmpeg_ir::math::array::{add, sub};
 use cadmpeg_test_support::polyhedron::cross;
@@ -87,10 +88,7 @@ impl Stream {
     }
 
     pub(crate) fn record(&mut self, tag: impl Into<u32>, payload: &[u8]) -> &mut Self {
-        self.bytes.extend_from_slice(&tag.into().to_le_bytes());
-        let length = u32::try_from(payload.len()).expect("record length");
-        self.bytes.extend_from_slice(&length.to_le_bytes());
-        self.bytes.extend_from_slice(payload);
+        self.bytes.extend_from_slice(&tlv(tag.into(), payload));
         self
     }
 
@@ -256,31 +254,22 @@ impl Stream {
         let mut cursor = cadmpeg_core::decode::View::over_retained(&self.bytes);
         let mut seen = 0_usize;
         let mut found = None;
-        while !cursor.is_empty() {
+        loop {
             let at = cursor.position();
-            let tag = cursor.req_u32_le().expect("record tag");
-            let length = usize::try_from(cursor.req_u32_le().expect("record length"))
-                .expect("record length fits an index");
-            let body = cursor.req_take_child(length).expect("record payload");
-            if tag == wanted {
+            let Some(record) = crate::tlv::next(&mut cursor).expect("record") else {
+                break;
+            };
+            if record.tag == wanted {
                 if seen == index {
-                    found = Some((at, body.start(), body.end()));
+                    found = Some((at, record.payload.end()));
                     break;
                 }
                 seen = seen.checked_add(1).expect("record count");
             }
         }
-        if let Some((at, payload, end)) = found {
-            let stated = u32::try_from(replacement.len()).expect("record length");
-            let length_at = at.checked_add(4).expect("length offset");
+        if let Some((at, end)) = found {
             self.bytes
-                .get_mut(length_at..payload)
-                .expect("record length bytes")
-                .copy_from_slice(&stated.to_le_bytes());
-            let tail = self.bytes.split_off(end);
-            self.bytes.truncate(payload);
-            self.bytes.extend_from_slice(replacement);
-            self.bytes.extend(tail);
+                .splice(at..end, super::ol::tlv(wanted, replacement));
             return self;
         }
         panic!("the stream has {seen} records of tag {wanted:#x}, not more than {index}");

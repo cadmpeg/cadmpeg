@@ -57,6 +57,16 @@ impl Color {
         }
     }
 
+    /// The color with alpha `a`. When only `a` is outside the unit interval, the
+    /// opaque color and `true`: a wrong alpha does not cost the red, green and
+    /// blue.
+    pub fn with_alpha_or_opaque(r: f64, g: f64, b: f64, a: f64) -> Option<(Self, bool)> {
+        match Self::new(r, g, b, a) {
+            Some(color) => Some((color, false)),
+            None => Self::new(r, g, b, 1.0).map(|color| (color, true)),
+        }
+    }
+
     /// Construct RGBA from admitted binary32 unit fractions.
     #[must_use]
     pub fn from_unit_binary32(components: [UnitBinary32; 4]) -> Self {
@@ -1946,6 +1956,23 @@ mod tests {
             "members": [{"kind": "face", "id": face}],
         });
         assert!(json::from_value::<super::Shell>(wire).is_err());
+    }
+
+    #[test]
+    fn only_a_wrong_alpha_keeps_the_color_as_opaque() {
+        use super::Color;
+
+        assert_eq!(
+            Color::with_alpha_or_opaque(0.1, 0.2, 0.3, 0.5),
+            Color::new(0.1, 0.2, 0.3, 0.5).map(|color| (color, false))
+        );
+        for alpha in [1.2, -0.1, f64::NAN] {
+            assert_eq!(
+                Color::with_alpha_or_opaque(0.1, 0.2, 0.3, alpha),
+                Color::new(0.1, 0.2, 0.3, 1.0).map(|color| (color, true))
+            );
+        }
+        assert_eq!(Color::with_alpha_or_opaque(1.2, 0.2, 0.3, 0.5), None);
     }
 
     #[test]

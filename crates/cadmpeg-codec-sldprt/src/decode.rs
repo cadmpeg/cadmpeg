@@ -672,6 +672,11 @@ fn decode_result(
     if let Some(source_image) = source_image {
         source_fidelity.retain_unknown_records("source", [source_image])?;
     }
+    if ctx.replaced_text() {
+        body.losses.push(SldprtLossCode::MetadataTextReplaced.note(
+            "a stored string holds a UTF-16 code unit that does not decode; U+FFFD stands for it",
+        ));
+    }
     let given_up = retention.take_given_up();
     retention.apply(&mut source_fidelity)?;
     GivenUpPart::commit_all(
@@ -4690,7 +4695,7 @@ fn source_meta(
             header.description.clone(),
         );
     }
-    add_preview_metadata(scan, &mut attributes);
+    add_preview_metadata(scan, &mut attributes, losses);
     add_solidworks_xml_metadata(scan, &mut attributes, losses)?;
     Ok(SourceMeta::classified(
         classification.layers().clone(),
@@ -4701,17 +4706,23 @@ fn source_meta(
 fn add_preview_metadata(
     scan: &ContainerScan,
     attributes: &mut BTreeMap<cadmpeg_core::text::NonBlankString, String>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     let mut png_index: usize = 0;
     let mut bmp_index: usize = 0;
+    let mut unreadable = |kind: &str| {
+        losses.push(SldprtLossCode::MetadataPreviewUnreadable.note(format!(
+            "A stored {kind} preview header does not read; its dimensions are not stated."
+        )));
+    };
     for section in scan.sections() {
         let payload = section.payload();
         match container::payload_family(payload) {
             container::PayloadFamily::PngPreview => {
-                let Some([width, height]) = cadmpeg_core::image::png_size(payload) else {
-                    continue;
-                };
-                let Some(fields) = payload.get(24..29) else {
+                let (Some([width, height]), Some(fields)) =
+                    (cadmpeg_core::image::png_size(payload), payload.get(24..29))
+                else {
+                    unreadable("PNG");
                     continue;
                 };
                 let key = |field: &str| {
@@ -4732,6 +4743,7 @@ fn add_preview_metadata(
                 let (Some(width), Some(height)) =
                     (View::i32_le_at(payload, 8), View::i32_le_at(payload, 12))
                 else {
+                    unreadable("BMP");
                     continue;
                 };
                 let (Some(planes), Some(bits_per_pixel), Some(compression)) = (
@@ -4739,6 +4751,7 @@ fn add_preview_metadata(
                     View::u16_le_at(payload, 18),
                     View::u32_le_at(payload, 20),
                 ) else {
+                    unreadable("BMP");
                     continue;
                 };
                 let key = |field: &str| {
