@@ -67,6 +67,7 @@ mod blend_spine;
 pub(crate) mod body_history_tail;
 pub(crate) mod body_producers;
 pub(crate) mod body_recipe_operands;
+pub(crate) mod body_recipe_sources;
 pub(crate) mod brep_source;
 mod cache;
 pub(crate) mod chamfer_blends;

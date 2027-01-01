@@ -41,6 +41,21 @@ fn source_pair_preserves_wide_body_references_and_checks_location_arithmetic() {
     assert!(!source.frame_holds(1000, 1444));
 }
 
+#[test]
+fn a_zero_body_marker_takes_the_place_of_the_body_run() {
+    let mut bytes = vec![0; 80];
+    bytes[7] = 60;
+    bytes[20] = 1;
+    assert!(super::states_no_body(&bytes));
+    for (at, value) in [(12, 1), (19, 1), (20, 2), (22, 1)] {
+        let mut other = bytes.clone();
+        other[at] = value;
+        assert!(!super::states_no_body(&other), "{at}");
+    }
+    assert!(!super::states_no_body(&bytes[..24]));
+    assert!(!super::states_no_body(&source_frame()));
+}
+
 fn mixed_frame(bodies: &[(u64, bool)], typed_owner: bool) -> Vec<u8> {
     let mut bytes = vec![0; 19];
     bytes.push(1);

@@ -485,6 +485,8 @@ pub(super) struct ProjectedRelations {
     /// The sketch curves that are projections of an element of another
     /// document (§5.5).
     pub(super) external_projections: usize,
+    /// The relations that use a projected spline, which is read as polynomial.
+    pub(super) polynomial_operands: usize,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
     pub(super) derived: BTreeMap<SketchEntityId, Derivation>,
@@ -670,6 +672,7 @@ fn project_points(
                 .is_some_and(|(u, v)| points_fit(kind, (u - target.u, v - target.v)))
             {
                 let entity = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
+                projected::count_spline(rctx, &target.operand)?;
                 let (a, b) = if proxy_first {
                     (target.operand, Operand::Entity(entity))
                 } else {

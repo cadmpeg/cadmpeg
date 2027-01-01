@@ -575,13 +575,23 @@ pub(crate) struct WalkedFaceReference {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedSweep {
     pub(crate) name: String,
-    pub(crate) section: Option<u32>,
+    pub(crate) section: WalkedSweepSection,
     pub(crate) path: Option<u32>,
     pub(crate) chain: Option<Vec<u32>>,
     /// Whether the path has a contour chooser or a chain, so that it can be a part of its sketch.
     pub(crate) partial: bool,
     pub(crate) options: Option<WalkedSweepOptions>,
     pub(crate) curve: WalkedSweepCurve,
+}
+
+/// What a sweep moves along its path.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum WalkedSweepSection {
+    Unread,
+    /// The sketch or the curve whose feature has this number.
+    Source(u32),
+    /// A face, where its component names one.
+    Face(Option<WalkedEntity>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -811,6 +821,17 @@ pub(crate) enum WalkedEntity {
     Contour(GuideContour),
     /// The members of an entity group.
     Group(Vec<WalkedEntity>),
+    /// A silhouette edge of `face`, or a vertex at an end of one, by the class of its component.
+    Silhouette {
+        class: String,
+        face: Box<WalkedEntity>,
+    },
+    /// A vertex of a facet of the mesh that a feature holds: the number of the feature, and the
+    /// words that name the vertex there.
+    FacetVertex {
+        feature: u32,
+        words: Vec<u32>,
+    },
 }
 
 /// What a record of an `sgSketch` object states.
@@ -989,16 +1010,21 @@ pub(crate) struct WalkedProjection {
     /// Whether the record names the temporary axis of the entity.
     pub(crate) axis: bool,
     pub(crate) entity: Option<WalkedEntity>,
-    /// The entity of another document that the record names.
-    pub(crate) copied: Option<WalkedCopy>,
+    /// The entity of another document that the record names: the class of the component, and the
+    /// identities that it holds.
+    pub(crate) foreign: Option<Box<ForeignVertex>>,
+    /// The copy of the geometry of the entity that the reference keeps.
+    pub(crate) held: Option<HeldCopy>,
+    /// The place of a silhouette on its face.
+    pub(crate) place: Option<SilhouettePlace>,
 }
 
-/// An entity of another document, and the copy of its geometry that the reference keeps.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct WalkedCopy {
-    /// The class of the component, and the identities that it holds.
-    pub(crate) component: ForeignVertex,
-    pub(crate) held: Option<HeldCopy>,
+/// The place of a silhouette on its face: the parameters of the surface of the face in the middle
+/// of the silhouette, and for a vertex the number of the end that it is at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SilhouettePlace {
+    pub(crate) parameters: [f64; 2],
+    pub(crate) end: Option<u32>,
 }
 
 /// The copy of an entity, in metres. A point, a line and an arc are in the frame of the sketch
@@ -1251,6 +1277,12 @@ const HANDLE_RUN: [u8; 12] = [
     0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
 ];
 const HELD_LINE_REACH: usize = 64;
+const SILHOUETTE_CLASSES: [&str; 2] = ["moCompSilhEdge_c", "moCompSilhVertex_c"];
+/// The words of a facet vertex from its time stamp to the last one that differs between vertices.
+const FACET_VERTEX_WORDS: usize = 7;
+const POINT_CLASS: &str = "moCompRefPoint_c";
+/// The class of a component that names the axis that a feature turns about.
+const TURNED_CLASS: &str = "moCompBodyFeature_c";
 /// The end of the names of the classes that hold a copy of the geometry of an entity.
 const COPY_SUFFIX: &str = "BackedUpData_c";
 const POINT_COPY_CLASS: &str = "moPointBackedUpData_c";
@@ -1642,7 +1674,7 @@ pub(crate) struct Reader<'b> {
     profile_names: Vec<(usize, String)>,
     pub(crate) reused_profiles: Vec<(String, String)>,
     /// The curves of sketches that components name, by where each component starts.
-    sketch_curves: LayeredMap<usize, WalkedEntity>,
+    sketch_references: LayeredMap<usize, WalkedEntity>,
     /// The end and the members of each group of entities, without members where one is unread.
     pub(crate) group_reads: Vec<(usize, Vec<WalkedEntity>)>,
     pub(crate) fillet_lists: Vec<WalkedList>,
@@ -1660,6 +1692,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) contexts: Vec<WalkedContext>,
     /// Where the seven values of each temporary axis start.
     axes: Vec<usize>,
+    /// Where the place of each silhouette on its face starts.
+    silhouettes: Vec<(usize, Option<u32>)>,
     pub(crate) names: LayeredMap<usize, String>,
     pub(crate) marks: Vec<MarkOwner>,
     /// Whether a jump took map indices for objects that no rule read.
@@ -1863,7 +1897,7 @@ snapshot_fields! {
         feature_numbers: LayeredMap<usize, u32>,
         entities: LayeredMap<usize, Option<WalkedEntity>>,
         references: LayeredMap<usize, usize>,
-        sketch_curves: LayeredMap<usize, WalkedEntity>,
+        sketch_references: LayeredMap<usize, WalkedEntity>,
         plane_face_refs: LayeredMap<usize, Vec<usize>>,
         scoped_face_refs: LayeredMap<usize, Vec<usize>>,
         strings: LayeredMap<usize, String>,
@@ -1943,6 +1977,7 @@ snapshot_fields! {
         start_types,
         contexts,
         axes,
+        silhouettes,
         marks,
         hole_scopes,
         made_bodies,
@@ -2055,7 +2090,7 @@ impl<'b> Reader<'b> {
             shared_sketches: Vec::new(),
             profile_names: Vec::new(),
             reused_profiles: Vec::new(),
-            sketch_curves: LayeredMap::default(),
+            sketch_references: LayeredMap::default(),
             group_reads: Vec::new(),
             fillet_lists: Vec::new(),
             edge_radii: Vec::new(),
@@ -2069,6 +2104,7 @@ impl<'b> Reader<'b> {
             start_types: Vec::new(),
             contexts: Vec::new(),
             axes: Vec::new(),
+            silhouettes: Vec::new(),
             fr_ids: LayeredMap::default(),
             active_face_refs: Vec::new(),
             names: LayeredMap::default(),
@@ -3045,6 +3081,8 @@ impl<'b> Reader<'b> {
             }
             self.entities.insert(at, entity.clone());
             self.entity_reads.push((self.p, entity));
+        } else if let Some(entity) = self.sketch_reference(&class, at, &value) {
+            self.sketch_references.insert(at, entity);
         }
         if REFERENCE_CLASSES.contains(&&*class) {
             self.references.insert(at, self.p);
@@ -3094,6 +3132,32 @@ impl<'b> Reader<'b> {
             return None;
         }
         self.curve(at, feature)
+    }
+
+    /// What a component of `class`, read from `at` on, names, where only a reference of a sketch
+    /// reads it.
+    fn sketch_reference(&self, class: &str, at: usize, value: &V) -> Option<WalkedEntity> {
+        let named = [SILHOUETTE_CLASSES.as_slice(), &[POINT_CLASS, TURNED_CLASS]];
+        if !named.iter().any(|classes| classes.contains(&class)) || self.in_context(at) {
+            return None;
+        }
+        let feature = || u32::try_from(value.get("fid").as_int()?).ok();
+        match class {
+            POINT_CLASS => feature().map(WalkedEntity::Datum),
+            TURNED_CLASS => feature().map(WalkedEntity::Axis),
+            _ => {
+                // The first identity is that of the face, and those after it are of the faces at
+                // the ends of the silhouette.
+                let mut hops = self.face_hops(at..self.p);
+                let hop = hops.next()?;
+                let listed = hop.list().map(WalkedEntity::Face);
+                let face = listed.unwrap_or_else(|| WalkedEntity::Identity(Box::new(hop.clone())));
+                Some(WalkedEntity::Silhouette {
+                    class: class.to_owned(),
+                    face: Box::new(face),
+                })
+            }
+        }
     }
 
     fn entity(&self, class: &str, at: usize, value: &V) -> Option<WalkedEntity> {
@@ -3538,8 +3602,24 @@ impl<'b> Reader<'b> {
                 slot,
                 held: None,
             };
-            self.sketch_curves.insert(at, point.clone());
+            self.sketch_references.insert(at, point.clone());
             self.entities.insert(at, Some(point));
+        }
+    }
+
+    /// Keep the words from here on that name the facet vertex whose component is being read.
+    pub(crate) fn note_facet_vertex(&mut self) {
+        let Some(&(_, at)) = self.open.last() else {
+            return;
+        };
+        let word = |index: usize| {
+            let offset = index.checked_mul(size_of::<u32>())?;
+            self.pu32(self.p.checked_add(offset)?).ok()
+        };
+        let words = (1..=FACET_VERTEX_WORDS).map(word).collect();
+        if let (Some(feature), Some(words), false) = (word(0), words, self.in_context(at)) {
+            let vertex = WalkedEntity::FacetVertex { feature, words };
+            self.sketch_references.insert(at, vertex);
         }
     }
 
@@ -3552,7 +3632,7 @@ impl<'b> Reader<'b> {
                 handle: handle.to_owned(),
                 slot,
             };
-            self.sketch_curves.insert(at, curve);
+            self.sketch_references.insert(at, curve);
         }
     }
 
@@ -3566,20 +3646,45 @@ impl<'b> Reader<'b> {
             .pointed_at(reference_at, pointer)
             .and_then(|at| self.trace.iter().rev().find(|object| object.at == at));
         let axis = reference.is_some_and(|object| &*object.class == "moTempAxisRef_w");
-        let copied = reference.and_then(|reference| self.copied(reference));
+        let foreign = reference.and_then(|reference| self.foreign(reference));
+        let foreign = foreign.map(Box::new);
+        let span = reference.and_then(|reference| {
+            let end = *self.ends.get(&reference.at)?;
+            Some(reference.at..end)
+        });
+        let held = span.clone().and_then(|span| self.held_copy(span));
+        let place = span.and_then(|span| self.silhouette_place(&span));
         let entity = reference
-            .filter(|_| copied.is_none())
+            .filter(|_| foreign.is_none())
             .map(|object| object.body)
             .and_then(|at| {
-                let curve = || self.sketch_curves.get(&at).cloned();
+                let curve = || self.sketch_references.get(&at).cloned();
                 self.component(at).or_else(curve)
             });
         self.projections.push(WalkedProjection {
             at,
             axis,
             entity,
-            copied,
+            foreign,
+            held,
+            place,
         });
+    }
+
+    /// Keep that the place of a silhouette on its face starts at `at`.
+    pub(crate) fn note_silhouette(&mut self, at: usize, end: Option<u32>) {
+        self.silhouettes.push((at, end));
+    }
+
+    fn silhouette_place(&self, span: &std::ops::Range<usize>) -> Option<SilhouettePlace> {
+        let mut noted = self.silhouettes.iter().rev();
+        let &(at, end) = noted.find(|(at, _)| span.contains(at))?;
+        let first = at.checked_add(size_of::<u32>())?;
+        let second = first.checked_add(size_of::<f64>())?;
+        Some(SilhouettePlace {
+            parameters: [self.pf64(first).ok()?, self.pf64(second).ok()?],
+            end,
+        })
     }
 
     /// Keep that the values of a temporary axis start here.
@@ -3588,7 +3693,7 @@ impl<'b> Reader<'b> {
     }
 
     /// The entity of another document that `reference` names through a context component.
-    fn copied(&self, reference: &Trace) -> Option<WalkedCopy> {
+    fn foreign(&self, reference: &Trace) -> Option<ForeignVertex> {
         let span = reference.at..*self.ends.get(&reference.at)?;
         let place = |own| {
             let mut contexts = self.contexts.iter();
@@ -3601,7 +3706,7 @@ impl<'b> Reader<'b> {
         let component = component
             .take_while(|object| object.at >= reference.at)
             .find(|object| object.at == reference.body)?;
-        let lists = match self.sketch_curves.get(&component.at) {
+        let lists = match self.sketch_references.get(&component.at) {
             Some(WalkedEntity::SketchCurve { sketch, slot, .. }) => {
                 vec![vec![*sketch, u32::from(*slot)]]
             }
@@ -3611,16 +3716,13 @@ impl<'b> Reader<'b> {
             }
             _ => self.lists_in(span.clone()).unwrap_or_default(),
         };
-        Some(WalkedCopy {
-            component: ForeignVertex {
-                class: component.class.to_string(),
-                lists,
-                place: ForeignEntity {
-                    target,
-                    own: place(true),
-                },
+        Some(ForeignVertex {
+            class: component.class.to_string(),
+            lists,
+            place: ForeignEntity {
+                target,
+                own: place(true),
             },
-            held: self.held_copy(span),
         })
     }
 
@@ -4553,7 +4655,7 @@ mod glyph_outline_tests {
         let res = r.attempt(|r| {
             r.mark();
             r.end_direction = Some([1.0, 0.0, 0.0]);
-            r.sketch_curves.insert(
+            r.sketch_references.insert(
                 0,
                 super::WalkedEntity::SketchCurve {
                     sketch: 1,
@@ -4566,7 +4668,7 @@ mod glyph_outline_tests {
         });
         assert!(matches!(res.unwrap(), Err(super::Stop::Bad(_))));
         assert!(r.checkpoints.is_empty());
-        assert!(r.sketch_curves.is_empty());
+        assert!(r.sketch_references.is_empty());
         assert_eq!(r.last_tag, None);
         assert_eq!(r.end_direction, None);
     }

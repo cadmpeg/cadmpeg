@@ -26,17 +26,23 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::sketch_measure::Straight;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FinitePoint2, FinitePoint3, PositiveLength, UnitVector3};
 
+use super::{point_position, PointKind};
 use crate::feature_list::{ListedIndex, CSYS_CLASS};
+use crate::layout::embedded_spline_2d;
 use crate::layout::topology_proxy::MARKER_VALUE;
 use crate::placement::placement;
 use crate::proxy::monikers::is_read_variant;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, TypeTable};
 use crate::reference_planes;
+use crate::sketches::current_members::curve_ends;
+use crate::sketches::spline_record::spline_body;
 use crate::sketches::{increasing, CLOCKWISE, COUNTERCLOCKWISE};
 use crate::slots::{typed_one_slot, unit_axis};
 use crate::units::MM_PER_M;
@@ -61,7 +67,7 @@ const PROFILE_SET_PROXY_HEADER: ProxyHeader = [0x04, 0x41, 0x06];
 const PIERCE_PROXY_HEADER: ProxyHeader = [0x0E, 0x20, 0x00];
 const REF_PLANE_PROXY_HEADER: ProxyHeader = [0x04, 0x48, 0x00];
 /// Further headers of proxies that embed the source of a projected curve.
-const LINK_PROXY_HEADERS: [ProxyHeader; 8] = [
+const LINK_PROXY_HEADERS: [ProxyHeader; 11] = [
     [0x02, 0x46, 0x02],
     [0x02, 0x42, 0x00],
     [0x02, 0x42, 0xFF],
@@ -70,10 +76,13 @@ const LINK_PROXY_HEADERS: [ProxyHeader; 8] = [
     [0x04, 0x48, 0x02],
     [0x04, 0x48, 0x03],
     [0x0B, 0x07, 0x00],
+    [0x0B, 0x03, 0x00],
+    [0x0B, 0x05, 0x00],
+    [0x0B, 0x09, 0x00],
 ];
 
 /// The tags of the proxies that hold a projected curve.
-const TAGS: [ProxyHeader; 10] = [
+const TAGS: [ProxyHeader; 13] = [
     [0x02, 0x42, 0x02],
     [0x02, 0x43, 0x02],
     [0x02, 0x46, 0x02],
@@ -84,6 +93,9 @@ const TAGS: [ProxyHeader; 10] = [
     [0x04, 0x49, 0x02],
     [0x04, 0x49, 0x00],
     [0x0B, 0x07, 0x00],
+    [0x0B, 0x03, 0x00],
+    [0x0B, 0x05, 0x00],
+    [0x0B, 0x09, 0x00],
 ];
 
 /// The same tags as older saves store them, with another fifth byte.
@@ -414,7 +426,6 @@ fn find_marker_after(bytes: &[u8], marker: &[u8]) -> MarkerHit {
     found.map_or(MarkerHit::None, MarkerHit::One)
 }
 
-#[derive(Clone, Copy)]
 pub(super) enum ProjectedCurve2d {
     Line {
         start: (f64, f64),
@@ -431,6 +442,7 @@ pub(super) enum ProjectedCurve2d {
         end: Angle,
         cw: bool,
     },
+    Spline(PcurveNurbs),
     Point {
         coords: (f64, f64),
     },
@@ -447,27 +459,30 @@ fn is_projected_curve_header(header: ProxyHeader, allow_offset_headers: bool) ->
                 || LINK_PROXY_HEADERS.contains(&header)))
 }
 
-fn curve_markers(bytes: &[u8]) -> [MarkerHit; 4] {
+/// The markers of a line, a circle, an arc, a point and a spline in `bytes`.
+fn curve_markers(bytes: &[u8]) -> [MarkerHit; 5] {
     [
         find_marker_after(bytes, &G2D_LINE_MARKER),
         find_marker_after(bytes, &G2D_CIRCLE_MARKER),
         find_marker_after(bytes, &G2D_ARC_MARKER),
         find_marker_after(bytes, &G2D_POINT_MARKER),
+        find_marker_after(bytes, &embedded_spline_2d::MARKER_VALUE),
     ]
 }
 
-/// The one line, circle or arc that a proxy holds in sketch coordinates.
+/// The one line, circle, arc or spline that a proxy holds in sketch coordinates.
 fn embedded_curve_2d(bytes: &[u8]) -> Option<ProjectedCurve2d> {
-    let [line, circle, arc, point] = curve_markers(bytes);
-    match (line, circle, arc, point) {
-        (MarkerHit::One(at), MarkerHit::None, MarkerHit::None, MarkerHit::None) => {
+    use MarkerHit as Hit;
+
+    match curve_markers(bytes) {
+        [Hit::One(at), Hit::None, Hit::None, Hit::None, Hit::None] => {
             let [u0, v0, u1, v1] = View::finite_f64s_le_at::<4>(bytes, at)?;
             let start = (u0 * MM_PER_M, v0 * MM_PER_M);
             let end = (u1 * MM_PER_M, v1 * MM_PER_M);
             ((end.0 - start.0).hypot(end.1 - start.1) > EPS_LINE_LEN_MM)
                 .then_some(ProjectedCurve2d::Line { start, end })
         }
-        (MarkerHit::None, MarkerHit::One(at), MarkerHit::None, MarkerHit::None) => {
+        [Hit::None, Hit::One(at), Hit::None, Hit::None, Hit::None] => {
             let [cu, cv, r] = View::finite_f64s_le_at::<3>(bytes, at)?;
             let radius = r * MM_PER_M;
             (radius.is_finite() && radius > EPS_ORIGIN_MM).then_some(ProjectedCurve2d::Circle {
@@ -475,7 +490,7 @@ fn embedded_curve_2d(bytes: &[u8]) -> Option<ProjectedCurve2d> {
                 radius,
             })
         }
-        (MarkerHit::None, MarkerHit::None, MarkerHit::One(at), MarkerHit::None) => {
+        [Hit::None, Hit::None, Hit::One(at), Hit::None, Hit::None] => {
             let [cu, cv, r] = View::finite_f64s_le_at::<3>(bytes, at)?;
             let radius = r * MM_PER_M;
             if !radius.is_finite() || radius <= EPS_ORIGIN_MM {
@@ -498,6 +513,9 @@ fn embedded_curve_2d(bytes: &[u8]) -> Option<ProjectedCurve2d> {
                 end,
                 cw,
             })
+        }
+        [Hit::None, Hit::None, Hit::None, Hit::None, Hit::One(at)] => {
+            spline_body(bytes.get(at..)?).map(ProjectedCurve2d::Spline)
         }
         _ => None,
     }
@@ -560,7 +578,7 @@ fn projected_curve_2d(bytes: &[u8], allow_offset_headers: bool) -> Option<Projec
     if header != PIERCE_PROXY_HEADER {
         return None;
     }
-    let [MarkerHit::None, MarkerHit::None, MarkerHit::None, MarkerHit::One(at)] =
+    let [MarkerHit::None, MarkerHit::None, MarkerHit::None, MarkerHit::One(at), _] =
         curve_markers(bytes)
     else {
         return None;
@@ -645,6 +663,32 @@ fn circle_witness(
     })
 }
 
+/// The witness of a spline. It states the ends that the first and the last pole
+/// give, and none for a spline that these poles do not bound.
+fn spline_witness(frame: &FrameValue, curve: &PlanarCurve) -> Option<Witness> {
+    let PlanarCurve::Nurbs(spline) = curve else {
+        return None;
+    };
+    let in_model = |(u, v)| world_point_from_sketch(frame, (u, v));
+    let poles = spline
+        .pole_rows()
+        .raw_points()
+        .into_iter()
+        .map(|pole| in_model((pole.u, pole.v)))
+        .collect::<Option<Vec<_>>>()?;
+    let knots = spline.knots().clone();
+    let model = NurbsCurve::from_lanes(spline.degree(), knots, poles, None, false).ok()?;
+    let endpoints = match curve_ends(curve).ok().flatten() {
+        Some([start, end]) => Some([in_model(start)?, in_model(end)?]),
+        None => None,
+    };
+    Some(Witness {
+        endpoints,
+        curves: vec![InlineCurve::Nurbs(model)],
+        ..Witness::default()
+    })
+}
+
 pub(super) struct ProjectedOffsetCurve {
     pub(super) curve: PlanarCurve,
     pub(super) source: OrderedSelection,
@@ -724,6 +768,11 @@ pub(super) fn curve_operand(
                 source: native_selection(witness),
             })
         }
+        ProjectedCurve2d::Spline(spline) => {
+            let curve = PlanarCurve::Nurbs(spline);
+            let source = native_selection(spline_witness(frame, &curve)?);
+            Some(ProjectedOffsetCurve { curve, source })
+        }
         ProjectedCurve2d::Point { .. } => None,
     }
 }
@@ -738,7 +787,7 @@ fn profile_set_point_2d(
     cluster.object_of_class(types, set_id, PROFILE_SET_CLASS)?;
     cluster.object_of_class(types, profile_id, PROFILE_CLASS)?;
     match curve_markers(bytes) {
-        [MarkerHit::None, MarkerHit::None, MarkerHit::None, MarkerHit::One(at)] => {
+        [MarkerHit::None, MarkerHit::None, MarkerHit::None, MarkerHit::One(at), _] => {
             let [u, v] = View::finite_f64s_le_at::<2>(bytes, at)?;
             Some((u * MM_PER_M, v * MM_PER_M))
         }
@@ -830,6 +879,23 @@ pub(super) fn point_operand(
                 _ => return None,
             };
             let mut witness = circle_witness(frame, center, radius, Some([a0, a1]))?;
+            witness.point = Some(world_point_from_sketch(frame, (u, v))?);
+            Some(OriginPoint {
+                u,
+                v,
+                operand: model_operand(witness),
+            })
+        }
+        ProjectedCurve2d::Spline(spline) => {
+            let kind = match selector {
+                super::SEL_START => PointKind::Start,
+                super::SEL_END => PointKind::End,
+                super::SEL_MIDPOINT => PointKind::Midpoint,
+                _ => return None,
+            };
+            let curve = PlanarCurve::Nurbs(spline);
+            let (u, v) = point_position(&curve, kind)?;
+            let mut witness = spline_witness(frame, &curve)?;
             witness.point = Some(world_point_from_sketch(frame, (u, v))?);
             Some(OriginPoint {
                 u,
