@@ -6,6 +6,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::ExternalDocument;
 
 use crate::test_support::{boxed, document, faceted, within, SIDES};
@@ -85,4 +86,28 @@ fn a_face_that_needs_more_vertices_is_coarse() {
     };
     assert!(!coarse(200_000));
     assert!(coarse(16));
+}
+
+#[test]
+fn a_component_without_a_placement_is_written_at_the_origin_of_its_owner() {
+    let definition = |name: &str| {
+        ProductDefinitionId::mint(format!("test:model:product-definition#{name}"))
+            .expect("a definition id")
+    };
+    let occurrence = OccurrenceId::mint("test:model:occurrence#part").expect("an occurrence id");
+    let mut ir = faceted(&document(boxed(&SIDES)));
+    let mut root = ProductDefinition::root(definition("root"), ExternalDocument::default());
+    root.occurrences = vec![occurrence.clone()];
+    let mut part = ProductDefinition::new(definition("part"), Storage::Embedded);
+    part.bodies = (ir.geometry.bodies.iter())
+        .map(|body| body.id.clone())
+        .collect();
+    ir.model.product_definitions = vec![root, part];
+    let mut placed = Occurrence::new(occurrence, definition("part"), None);
+    placed.transform = None;
+    ir.model.occurrences = vec![placed];
+    assert!(write_reports(&ir, MeshLossCode::WriterPlacementAssumed));
+    assert!(!write_reports(&ir, MeshLossCode::WriterPlacementUnresolved));
+    ir.model.occurrences[0].transform = Some(Transform::identity());
+    assert!(!write_reports(&ir, MeshLossCode::WriterPlacementAssumed));
 }

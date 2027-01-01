@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The placed triangle meshes of a document.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, FaceId, ProductDefinitionId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::queries::placed::{placed_instances, Visited};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::{Body, BodyKind};
@@ -226,6 +228,62 @@ fn definition_name(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
         .and_then(|definition| definition.label.clone().or(definition.source_name.clone()))
 }
 
+/// Records with the placement of each of their instances.
+type At<'ir, Id> = Vec<(&'ir Id, Transform)>;
+
+/// The instances of the bodies and of the definitions in the current state of
+/// `ir`, with a loss for each place that the document does not state.
+fn placements<'ir>(
+    ir: &'ir CadIr,
+    losses: &mut Vec<LossNote>,
+) -> (At<'ir, BodyId>, At<'ir, ProductDefinitionId>) {
+    let mut definitions = Vec::new();
+    let mut unresolved = Vec::new();
+    let mut unstated = BTreeSet::new();
+    let instances = placed_instances(ir, &mut |visited| match visited {
+        Visited::Placed(placed) => {
+            unstated.extend(placed.placement.unstated());
+            if placed.held {
+                definitions.push((placed.definition, placed.placement.or_from_origins()));
+            }
+        }
+        Visited::Unresolved { error, .. } => unresolved.push(error.to_string()),
+        Visited::Absent { .. } => {}
+    });
+    for error in unresolved {
+        losses.push(MeshLossCode::WriterPlacementUnresolved.note(format!(
+            "a part of the current state does not resolve and is not written: {error}"
+        )));
+    }
+    match instances {
+        Ok(instances) => {
+            for occurrence in unstated {
+                losses.push(MeshLossCode::WriterPlacementAssumed.note(format!(
+                    "{occurrence} states no placement and is written at the origin of its owner"
+                )));
+            }
+            let bodies = (instances.iter())
+                .map(|instance| (instance.body, instance.placement.or_from_origins()))
+                .collect();
+            (bodies, definitions)
+        }
+        Err(failure) => {
+            losses.push(MeshLossCode::WriterPlacementUnresolved.note(format!(
+                "{}; each body is written once, without the placement of an occurrence",
+                failure.refusal.message()
+            )));
+            let bodies = (ir.geometry.bodies.iter())
+                .map(|body| (&body.id, Transform::identity()))
+                .collect();
+            let roots = (ir.model.product_definitions.iter())
+                .filter(|definition| definition.is_root())
+                .map(|definition| (&definition.id, Transform::identity()))
+                .collect();
+            (bodies, roots)
+        }
+    }
+}
+
 /// The meshes that `ir` shows, each in the space of the document.
 ///
 /// A body is meshed from its exact faces. A body without exact faces, or with
@@ -234,30 +292,8 @@ fn definition_name(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
 /// the document shows nothing else.
 pub(crate) fn collect(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Collected, CodecError> {
     let mut losses = Vec::new();
-    let placements = match cadmpeg_ir::queries::placed::placements(ir) {
-        Ok(placements) => placements,
-        Err(reason) => {
-            losses.push(MeshLossCode::WriterPlacementUnresolved.note(format!(
-                "{}; each body is written once, without the placement of an occurrence",
-                reason.message()
-            )));
-            cadmpeg_ir::queries::placed::Placements {
-                bodies: ir
-                    .geometry
-                    .bodies
-                    .iter()
-                    .map(|body| (body.id.clone(), Transform::identity()))
-                    .collect(),
-                definitions: ir
-                    .model
-                    .product_definitions
-                    .iter()
-                    .filter(|definition| definition.is_root())
-                    .map(|definition| (definition.id.clone(), Transform::identity()))
-                    .collect(),
-            }
-        }
-    };
+    let (bodies_at, definitions_at) = placements(ir, &mut losses);
+    let display = DisplayIndex::of(ir);
     let index = ModelIndex::new_model_only(ir);
     let mut tessellator =
         Tessellator::new(ir, Options::default()).within(EvaluationAdmission::Write(ctx));
@@ -293,11 +329,11 @@ pub(crate) fn collect(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Collected, 
     let mut local: BTreeMap<&BodyId, Mesh> = BTreeMap::new();
     let mut meshes = Vec::new();
     let lost = || CodecError::InvalidInput("a placement leaves the finite range".to_owned());
-    for (id, placement) in &placements.bodies {
+    for (id, placement) in &bodies_at {
         let Some((id, body)) = bodies.get_key_value(id) else {
             continue;
         };
-        if body.visible == Some(false) {
+        if !display.is_shown(*id) {
             continue;
         }
         if !local.contains_key(*id) {
@@ -337,7 +373,7 @@ pub(crate) fn collect(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Collected, 
     let place = |stock: &BTreeMap<&ProductDefinitionId, Vec<&Tessellation>>,
                  meshes: &mut Vec<Mesh>|
      -> Result<(), CodecError> {
-        for (definition, placement) in &placements.definitions {
+        for (definition, placement) in &definitions_at {
             for tessellation in stock.get(definition).into_iter().flatten() {
                 let name = match &tessellation.of {
                     Meshed::Definition {

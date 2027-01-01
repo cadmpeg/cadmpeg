@@ -29,6 +29,8 @@ pub enum MeshLossCode {
     WriterMeshOpen,
     /// The occurrences do not resolve to placements.
     WriterPlacementUnresolved,
+    /// An occurrence states no placement.
+    WriterPlacementAssumed,
 }
 }
 
@@ -67,6 +69,10 @@ impl MeshLossCode {
             Self::WriterMeshOpen => ("writer.mesh-open", LossTaxonomy::GeometryAgreementSampled),
             Self::WriterPlacementUnresolved => (
                 "writer.placement-unresolved",
+                LossTaxonomy::AssemblyPlacementsNotTransferred,
+            ),
+            Self::WriterPlacementAssumed => (
+                "writer.placement-assumed",
                 LossTaxonomy::AssemblyPlacementsNotTransferred,
             ),
         }
