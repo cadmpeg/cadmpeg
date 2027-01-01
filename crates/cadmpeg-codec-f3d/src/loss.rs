@@ -710,6 +710,8 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeShapeTargetOrdinalAssumed => ("feature.extrude-shape-target-ordinal-assumed", Warning, FeatureHistoryRetained),
     FeatureExtrudeOpaqueDistanceWordAssumed => ("feature.extrude-opaque-distance-word-assumed", Warning, FeatureHistoryRetained),
     FeatureExtrudeStartFaceAbsentAssumed => ("feature.extrude-start-face-absent-assumed", Warning, FeatureHistoryRetained),
+    /// The first of two sides that end at faces names no target group (DR-360).
+    FeatureExtrudeFirstTargetAbsentAssumed => ("feature.extrude-first-target-absent-assumed", Warning, FeatureHistoryRetained),
     /// An Extrude starts in the plane through the vertex or the sketch point
     /// that its start group selects (DR-480).
     FeatureExtrudeStartPointAssumed => ("feature.extrude-start-point-assumed", Warning, FeatureHistoryRetained),
@@ -1791,6 +1793,7 @@ mod tests {
                 "feature.extrude-shape-target-ordinal-assumed",
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
+                "feature.extrude-first-target-absent-assumed",
                 "feature.extrude-start-point-assumed",
                 "feature.extrude-start-offset-direction-assumed",
                 "feature.extrude-direction-by-caps-assumed",
