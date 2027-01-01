@@ -215,7 +215,8 @@ pub(super) fn extrude(
         span.as_ref(),
         &measures,
         sides,
-        origin == Some(ExtrudeOrigin::ProfilePlane),
+        origin == Some(ExtrudeOrigin::ProfilePlane)
+            || sides == Sides::One && starts_parallel(origin.as_ref(), prologue, &faces, source),
         &mut native_options,
         source,
     );
@@ -1020,6 +1021,26 @@ fn starts_at_an_offset(
         }
 }
 
+fn starts_parallel(
+    origin: Option<&ExtrudeOrigin>,
+    prologue: DesignExtrudePrologue,
+    faces: &LimitGroups<'_>,
+    source: &Source<'_>,
+) -> bool {
+    match (origin, &faces.start[..]) {
+        (Some(ExtrudeOrigin::Offset(_)), _) => true,
+        (Some(ExtrudeOrigin::Plane(_) | ExtrudeOrigin::Faces { .. }), [group]) => {
+            facing(group, source)
+                .or_else(|| target_side::facing(group, prologue, source))
+                .is_some_and(|(outward, normal)| {
+                    crate::design::face_resolve::parallel_vectors(outward, normal, EPS_PARALLEL)
+                        .is_some()
+                })
+        }
+        _ => false,
+    }
+}
+
 fn origin(
     prologue: DesignExtrudePrologue,
     measures: &Measures,
@@ -1417,7 +1438,7 @@ fn draft(
     span: Option<&Span<Length>>,
     measures: &Measures,
     sides: Sides,
-    from_profile: bool,
+    from_origin: bool,
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> Option<ExtrudeDraft> {
@@ -1434,7 +1455,7 @@ fn draft(
     if ends.is_none() {
         source.unstated("the taper");
     }
-    if let Some([end, start]) = ends.filter(|_| from_profile) {
+    if let Some([end, start]) = ends.filter(|_| from_origin) {
         let angle = |taper: Option<&Measure>| taper.and_then(|taper| taper.angle(-1.0));
         return ExtrudeDraft::for_span(
             span,
