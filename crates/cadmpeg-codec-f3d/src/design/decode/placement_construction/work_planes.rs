@@ -500,7 +500,7 @@ fn decode_constructed_plane_entities(
                 Some(PlaneBody::Scope {
                     scope_record_index,
                     display_name,
-                    frame,
+                    frame: plane_frame,
                 }) => {
                     out.push(ConstructedPlaneEntity {
                         entry_name: entry.name.clone(),
@@ -508,7 +508,7 @@ fn decode_constructed_plane_entities(
                         version,
                         scope_record_index,
                         display_name,
-                        frame,
+                        frame: plane_frame,
                     });
                 }
                 Some(PlaneBody::NullScope {
