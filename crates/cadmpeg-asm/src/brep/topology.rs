@@ -800,6 +800,7 @@ fn keep_recovered_curve(
         surface_geo,
         procedural_surface_defs,
         curve_geo,
+        computed_shapes,
         ..
     } = carriers;
     let recovery = inputs.reader().keep_recovered_curve_with_blends(
@@ -822,6 +823,7 @@ fn keep_recovered_curve(
         }
         Recovery::Exact => {}
     }
+    computed_shapes.insert(index);
     reach.mark_curve(pos);
     Ok(())
 }

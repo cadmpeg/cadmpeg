@@ -40,7 +40,7 @@ pub(crate) fn bind(
     if places.is_empty() {
         return Ok(found);
     }
-    let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
+    let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.order);
     for extrusion in extrusions {
         let scope = extrusion.scope;
         let Some((group, places)) = placed_group(extrusion, places, inputs.groups) else {

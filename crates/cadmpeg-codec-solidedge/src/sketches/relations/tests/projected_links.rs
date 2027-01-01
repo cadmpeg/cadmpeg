@@ -7,6 +7,8 @@ use crate::loss::SolidEdgeLossCode;
 use cadmpeg_ir::design::ops::sketch::{DerivationMode, EntityDefinition, EntityForm};
 use cadmpeg_ir::design::selection::Picks;
 
+mod external_sources;
+
 const OFFSET: &str = "CLSID_JOffsetCns2d";
 const LINK: &str = "LinkCns";
 const LINK_2D: &str = "CLSID_JLinkCns2d";

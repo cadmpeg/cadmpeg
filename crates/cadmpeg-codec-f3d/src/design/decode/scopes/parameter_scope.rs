@@ -59,9 +59,8 @@ use super::fixed_parameters::exact_fixed_fillet_parameters;
 use super::full_round::full_round_list;
 use super::hole::exact_hole_construction;
 use super::path_feature::{
-    exact_path_feature_construction, loft_lists_loss, loft_version_losses,
+    exact_path_feature_construction, loft_lists_loss, loft_settings_loss, loft_version_losses,
     marker_one_revolve_assumed_length, referenced_revolve_reference_loss,
-    three_flag_loft_settings_loss,
 };
 use super::pattern::exact_circular_pattern_construction_with_owners;
 use super::pattern::exact_rectangular_pattern_construction;
@@ -1360,7 +1359,7 @@ fn decode_header_chunk(
                 value,
             ) = &construction
             {
-                losses.extend(three_flag_loft_settings_loss(bytes, &scope, value));
+                losses.extend(loft_settings_loss(bytes, &scope, value));
                 losses.extend(loft_lists_loss(&scope, value));
                 let type_version = class_types
                     .get(&scope.class_tag.code())

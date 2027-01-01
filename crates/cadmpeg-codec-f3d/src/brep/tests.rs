@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{body_link_groups, persistent_subentity_tags, tracked_pick, Brep};
-use cadmpeg_asm::brep::annotations::AnnotationRecord;
+use cadmpeg_asm::brep::annotations::{AnnotationRecord, AnnotationSource, AnnotationTag};
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_core::serde_erase::json;
@@ -247,10 +247,12 @@ fn brep_qualification_rewrites_owned_ids_and_cross_references() {
             }],
             annotation_records: vec![AnnotationRecord {
                 id: cadmpeg_ir::ids::Identity::new("f3d:brep:entity#1").unwrap(),
-                stream: "asset/BREP.source.smbh".into(),
-                offset: 10,
-                tag: cadmpeg_asm::brep::annotations::AnnotationTag::Record("body".into()),
-                derived_fields: Vec::new(),
+                source: Some(AnnotationSource {
+                    stream: "asset/BREP.source.smbh".into(),
+                    offset: 10,
+                    tag: AnnotationTag::Record("body".into()),
+                    derived_fields: Vec::new(),
+                }),
             }],
             ..AsmBrep::default()
         },

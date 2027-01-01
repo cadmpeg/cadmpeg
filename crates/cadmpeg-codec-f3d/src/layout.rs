@@ -2919,6 +2919,50 @@ pub(crate) mod three_flag_standard_loft_operation_prefix {
     pub(crate) const NULL_REFERENCE: usize = 32;
 }
 
+/// Byte offsets for the `two_flag_loft_operation_prefix` record.
+///
+/// Spec §3.1. Record length 32 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed header. The Loft scope body starts at offset 32.
+/// ```
+pub(crate) mod two_flag_loft_operation_prefix {
+    /// Offset of `flags` (`bytes[2]`). Spec §3.1.
+    pub(crate) const FLAGS: usize = 25;
+    /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const OPERATION: usize = 27;
+    /// Offset of `null_reference` (`u8`). Spec §3.1.
+    pub(crate) const NULL_REFERENCE: usize = 31;
+}
+
+/// Byte offsets for the `one_flag_loft_operation_prefix` record.
+///
+/// Spec §3.1. Record length 31 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed header. The Loft scope body starts at offset 31.
+/// ```
+pub(crate) mod one_flag_loft_operation_prefix {
+    /// Offset of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG: usize = 25;
+    /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const OPERATION: usize = 26;
+    /// Offset of `null_reference` (`u8`). Spec §3.1.
+    pub(crate) const NULL_REFERENCE: usize = 30;
+}
+
+/// Byte offsets for the `loft_scope_body_short_end` record.
+///
+/// Spec §3.1. Record length 4 B.
+///
+/// ```text
+/// Offsets are relative to the first byte of an end condition of the Loft scope body in the two-flag and one-flag forms. Two nullable references follow.
+/// ```
+pub(crate) mod loft_scope_body_short_end {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 4;
+}
+
 /// Byte offsets for the `compact_sweep_prologue` record.
 ///
 /// Spec §3.1. Record length 26 B.
