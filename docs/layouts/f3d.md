@@ -4440,12 +4440,13 @@ Offsets are relative to the primary indexed header. The LP-UTF16 scope kind payl
 
 Spec §3.1 · layout: byte offsets · size: 11 B
 
-Offsets are relative to the byte after the two parallel 15-byte body-entry runs. The class-420 and class-452 compact forms use repeat marker 1; the class-444 form uses repeat marker 0.
+Offsets are relative to the byte after the two parallel 15-byte body-entry runs. The class-420 and class-452 compact forms use repeat marker 1; the class-444 form uses repeat marker 0. These forms store 0 in the null-reference flag. A class pair without its own envelope row stores 0 or 1 there; flag 1 occurs with repeat marker 0.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 1 | `count_marker` | `u8` | little | spec | stores `0x01`, five zero bytes, `0x01`, and u32 `N` in the eleven-byte count field |
-| 1 | 5 | `zero_run_5` | `bytes[5]` | little | spec | five zero bytes |
+| 1 | 4 | `zero_run_4` | `bytes[4]` | little | spec | four zero bytes, a flag byte `1`, a zero byte, and u32 `N` selects the same envelope |
+| 5 | 1 | `null_reference_flag` | `u8` | little | spec | four zero bytes, a flag byte `1`, a zero byte, and u32 `N` selects the same envelope |
 | 6 | 1 | `repeat_marker` | `u8` | little | spec | stores `0x01`, five zero bytes, `0x01`, and u32 `N` in the eleven-byte count field |
 | 7 | 4 | `body_count` | `u32` | little | spec | and u32 `N` in the eleven-byte count field |
 

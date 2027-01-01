@@ -529,16 +529,25 @@ fn a_compact_count_field_can_set_the_flag_of_its_null_reference() {
             draft.feature_ordinal_offset = 237;
         })
         .unwrap();
-    let read = |flag: u8, repeat: u8| {
+    let read = |scope: &DesignParameterScope, flag: u8, repeat: u8| {
         let bytes = compact_count_frame(flag, repeat);
-        let read = super::exact_base_feature_construction(&bytes, &scope)?;
+        let read = super::exact_base_feature_construction(&bytes, scope)?;
         Some((
             read.body_entity_suffixes().collect::<Vec<_>>(),
             read.null_reference_flag_offset(),
         ))
     };
-    assert_eq!(read(0, 0), Some((vec![61], None)));
-    assert_eq!(read(1, 0), Some((vec![61], Some(59))));
-    assert_eq!(read(2, 0), None);
-    assert_eq!(read(1, 1), None);
+    assert_eq!(read(&scope, 0, 0), Some((vec![61], None)));
+    assert_eq!(read(&scope, 1, 0), Some((vec![61], Some(59))));
+    assert_eq!(read(&scope, 2, 0), None);
+    assert_eq!(read(&scope, 1, 1), None);
+
+    scope
+        .try_edit(|draft| {
+            draft.class_tag = "360".to_owned().try_into().unwrap();
+            draft.paired_class_tag = "258".to_owned().try_into().unwrap();
+        })
+        .unwrap();
+    assert_eq!(read(&scope, 0, 0), Some((vec![61], None)));
+    assert_eq!(read(&scope, 1, 0), None);
 }
