@@ -3834,11 +3834,11 @@ enum ChainLimit {
     EmptyOnly,
 }
 
+/// Whether a transition changes no body. It can set tags on faces and edges.
 fn is_empty_transition(
     transition: &cadmpeg_f3d_native::history_records::AsmHistoricalTransition,
 ) -> bool {
-    transition.rows == cadmpeg_f3d_native::history_records::AsmHistoricalRowsDelta::default()
-        && topology_delta_keeps_entities(&transition.topology)
+    transition.rows.changes_tags_alone() && topology_delta_keeps_entities(&transition.topology)
 }
 
 /// Walk parent states from `end_state` back to `previous_state_id` under
