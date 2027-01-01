@@ -1200,6 +1200,7 @@ fn bind_one_extrude_profile_selection_indexed(
             SketchCurveIndex::with_owners_for_slice(curve_resolution.paths.curve_identities)
         }),
     };
+    let was_inferred = *inferred;
     let assumptions = resolution.profile_work.assumptions();
     let assumed_before_feature = resolution.profile_work.assumed();
     let inferred_before_feature = resolution.profile_work.inferred_counts();
@@ -2178,23 +2179,6 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
-        if matches!(
-            &*profile,
-            ProfileRef::Planar(
-                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
-            )
-        ) {
-            if let Some(selected) = own_ring_profile(
-                scope,
-                false,
-                curve_resolution,
-                &resolution,
-                own_rings::Coincident::Assumed,
-                curves(),
-            )? {
-                *profile = ProfileRef::Planar(selected);
-            }
-        }
         let unstated = |profile: &ProfileRef| match (profile, planar_source) {
             (ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }), Some(sketch)) => {
                 regions.iter().any(|region| match region {
@@ -2216,15 +2200,50 @@ fn bind_one_extrude_profile_selection_indexed(
             }
             _ => false,
         };
-        let mut has_unstated = unstated(profile);
-        let needs_cap = has_unstated
-            || (!transition_refused
-                && matches!(
-                    &*profile,
-                    ProfileRef::Planar(
-                        PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
-                    )
-                ));
+        // Regions whose boundaries run along parts of pieces state no profile, so
+        // the readings below are tried in their place.
+        let mut unread_regions = None;
+        if let Some(sketch) = planar_source.filter(|_| unstated(profile)) {
+            let native =
+                PlanarProfileRef::sketch_selection(sketch.id.clone(), vec![scope.id.clone()])
+                    .unwrap_or_else(|_| PlanarProfileRef::Native(scope.id.clone()));
+            unread_regions = Some(std::mem::replace(profile, ProfileRef::Planar(native)));
+            *inferred = was_inferred;
+            transition_loss = None;
+            absent_curves_read = false;
+            resolution
+                .profile_work
+                .set_inferred_counts(inferred_before_feature);
+            resolution.profile_work.set_assumed(assumed_before_feature);
+            let lost_member = crate::loss::F3dLossCode::FeatureProfileMemberReferenceLost.kind();
+            let charged = losses.split_off(charged_from);
+            losses.extend(charged.into_iter().filter(|loss| loss.code == lost_member));
+        }
+
+        if matches!(
+            &*profile,
+            ProfileRef::Planar(
+                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+            )
+        ) {
+            if let Some(selected) = own_ring_profile(
+                scope,
+                false,
+                curve_resolution,
+                &resolution,
+                own_rings::Coincident::Assumed,
+                curves(),
+            )? {
+                *profile = ProfileRef::Planar(selected);
+            }
+        }
+        let needs_cap = (unread_regions.is_some() || !transition_refused)
+            && matches!(
+                &*profile,
+                ProfileRef::Planar(
+                    PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+                )
+            );
         let stays_native = |profile: &ProfileRef| {
             !picks_text
                 && matches!(
@@ -2300,16 +2319,18 @@ fn bind_one_extrude_profile_selection_indexed(
                                 })
                             })
                     {
-                        resolution
-                            .profile_work
-                            .set_inferred_counts(inferred_before_feature);
-                        resolution.profile_work.set_assumed(assumed_before_feature);
-                        resolution.profile_work.assume(assumptions);
-                        *profile = ProfileRef::Planar(selected);
-                        *inferred = true;
-                        transition_loss = None;
-                        has_unstated = unstated(profile);
-                        if !has_unstated {
+                        let selected = ProfileRef::Planar(selected);
+                        if unstated(&selected) {
+                            unread_regions = Some(selected);
+                        } else {
+                            resolution
+                                .profile_work
+                                .set_inferred_counts(inferred_before_feature);
+                            resolution.profile_work.set_assumed(assumed_before_feature);
+                            resolution.profile_work.assume(assumptions);
+                            *profile = selected;
+                            *inferred = true;
+                            transition_loss = None;
                             losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
                                 format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
                             ).with_entity(feature_id.as_str()));
@@ -2338,7 +2359,6 @@ fn bind_one_extrude_profile_selection_indexed(
             )? {
                 *profile = ProfileRef::Planar(selected);
                 *inferred = true;
-                has_unstated = unstated(profile);
                 losses.push(crate::loss::F3dLossCode::FeatureProfilePartsOutlineAssumed.note(
                     format!("Feature {feature_id} takes its profile from the stored outline of its picked parts; the stored rings of a part state no area in the Sketch, and each curve that the outline does not name lies between parts or along a cut into one (DR-4294).")
                 ).with_entity(feature_id.as_str()));
@@ -2410,7 +2430,7 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
-        losses.extend(transition_loss.filter(|_| !has_unstated));
+        losses.extend(transition_loss);
 
         if !picks_text
             && matches!(
@@ -2594,7 +2614,6 @@ fn bind_one_extrude_profile_selection_indexed(
         }
         if let Some(absent) = absent_curves.filter(|_| {
             !absent_curves_read
-                && !has_unstated
                 && matches!(
                     &*profile,
                     ProfileRef::Planar(
@@ -2629,6 +2648,19 @@ fn bind_one_extrude_profile_selection_indexed(
             }
             _ => None,
         };
+        let unread_regions = unread_regions.filter(|_| {
+            matches!(
+                &*profile,
+                ProfileRef::Planar(
+                    PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+                )
+            )
+        });
+        let has_unstated = unread_regions.is_some();
+        if let Some(regions) = unread_regions {
+            *profile = regions;
+            *inferred = true;
+        }
         let reason = native_profile_reason(
             profile,
             scope,
