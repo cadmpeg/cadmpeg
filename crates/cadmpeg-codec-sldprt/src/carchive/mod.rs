@@ -89,6 +89,8 @@ pub(crate) struct Walk {
     pub(crate) sketch_profiles: Vec<SketchProfile>,
     pub(crate) sketch_planes: Vec<reader::SketchPlanePointer>,
     pub(crate) texts: Vec<reader::WalkedText>,
+    /// The text font of the detailing settings.
+    pub(crate) document_text: Option<reader::DocumentText>,
     pub(crate) sweeps: Vec<reader::WalkedSweep>,
     /// The lofts read whose guide curves are contours of sketches.
     pub(crate) guides: Vec<reader::WalkedGuides>,
@@ -532,6 +534,7 @@ fn finish(
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
         sketch_planes: r.sketch_planes,
         texts: r.texts,
+        document_text: r.document_text,
         sweeps: r.sweeps,
         guides: r.guides,
         selections: r.selections,

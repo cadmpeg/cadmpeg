@@ -17,11 +17,11 @@ use super::relations::native_name;
 use super::Sketches;
 use crate::design_read::sketches::{SketchText as Stored, SketchTextPath, SketchTextSize};
 
-const NO_FORMAT: &str = "the text has no character format of its own and takes the \
-                                    document's";
+const NO_FORMAT: &str = "neither the text nor the detailing settings of the document state a \
+                                    character format";
 const BLANK_FONT: &str = "the character format names a blank font";
-const POINT_SIZED: &str =
-    "the character format states a point size, kept as `sldprt:text_point_size`";
+/// The cap height of one point of a point size: 1/96 inch.
+const MILLIMETRES_PER_POINT: f64 = 25.4 / 96.0;
 const SIZE_UNREAD: &str =
     "the character format's size is neither a positive cap height nor a point size";
 
@@ -86,8 +86,7 @@ pub(super) fn restate(stored: &Stored, path: Option<TextLayout<Planar>>, out: &m
                         cadmpeg_ir::codec_name!("sldprt:text_point_size"),
                         NativeOption::Integer(Dimension::Literal(i64::from(points.get()))),
                     );
-                    unstyled(POINT_SIZED);
-                    None
+                    Length::new(f64::from(points.get()) * MILLIMETRES_PER_POINT)
                 }
                 SketchTextSize::Unread => {
                     unstyled(SIZE_UNREAD);
@@ -319,6 +318,28 @@ mod tests {
                 FinitePoint2::new(characters[0]).unwrap()
             ))
         );
+    }
+
+    /// `docs/formats/sldprt.md`, "Sketch objects": a point is 1/96 inch of cap height.
+    #[test]
+    fn a_point_size_is_a_cap_height_and_a_native_option() {
+        let anchor = Some(Point2::new(1.0, 2.0));
+        let stored = stored(SketchTextSize::Points(18.try_into().unwrap()), anchor);
+        let mut out = Sketches::default();
+        restate(&stored, None, &mut out);
+        assert_eq!(out.unstyled_texts, []);
+        let EntityDefinition::Defined { form, .. } = &out.entities[0].definition else {
+            panic!("a text")
+        };
+        let EntityForm::Text(text) = &**form else {
+            panic!("a text")
+        };
+        let Some(Dimension::Literal(height)) = &text.text.height else {
+            panic!("a cap height")
+        };
+        assert!((height.get() - 4.7625).abs() < 1e-9);
+        let size = cadmpeg_ir::codec_name!("sldprt:text_point_size");
+        assert!(out.entities[0].native_options.contains_key(&size));
     }
 
     fn cap_height(millimetres: f64) -> SketchTextSize {

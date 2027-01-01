@@ -4,8 +4,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::super::reader::{bad, Reader, Res, Stop, V};
+use super::super::reader::{bad, DocumentText, Reader, Res, Stop, TextSize, V};
 use super::feature::{f64s, feature, isblob, isclass, named, objat, skip_counted_ptrs};
+use super::sketch::POINT_SIZED;
 use crate::declaration::{declaration_at, Declaration};
 use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
 
@@ -774,6 +775,37 @@ const UNIT_VALUE_AT: usize = 8;
 const UNIT_VALUE_MIN: f64 = 1.0e-12;
 const UNIT_VALUE_MAX: f64 = 1.0e12;
 
+/// The text font of the detailing settings that end at `end`: the first string that the eight slots
+/// of a character format follow.
+fn document_text(r: &mut Reader<'_>, end: usize) -> Res<Option<DocumentText>> {
+    let found = (r.p..end).find_map(|at| {
+        let slots = r.cstring_end(at).filter(|&slots| slots < end)?;
+        let mut values = [0.0; 8];
+        for (value, offset) in values.iter_mut().zip((0..).step_by(8)) {
+            *value = r.pf64(slots.checked_add(offset)?).ok()?;
+        }
+        let [height, _, _, _, width, _, _, last] = values;
+        if width != 1.0 || last != 1.0 {
+            return None;
+        }
+        let size = if height == POINT_SIZED {
+            TextSize::Points(r.pu32(slots.checked_add(8)?).ok()?)
+        } else if height > 0.0 && height < 1.0 {
+            TextSize::CapHeight(height)
+        } else {
+            return None;
+        };
+        Some((at, size))
+    });
+    let Some((at, size)) = found else {
+        return Ok(None);
+    };
+    let back = std::mem::replace(&mut r.p, at);
+    let font = r.cstring();
+    r.p = back;
+    Ok(Some(DocumentText { font: font?, size }))
+}
+
 /// `moRelMgr_c`: the relations, a u16, the detailing settings and the
 /// parameter list, which ends where the environment folder is declared. A unit
 /// object in the settings opens with a small nonzero u32 kind, and its value is zero or has a
@@ -795,6 +827,7 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
     let Some(end) = declared_end.or_else(stored_end) else {
         return Err(bad("relation manager: no environment folder"));
     };
+    r.document_text = document_text(r, end)?;
     let mut objects = 0_u32;
     while r.p.checked_add(1).is_some_and(|next| next < end) {
         let at = r.p;
@@ -1582,6 +1615,41 @@ mod tests {
         ] {
             read_with(bytes, Some(10_000), |r| {
                 assert_eq!(visual_body(r), Err(Stop::End(0)), "{bytes:?}");
+            });
+        }
+    }
+
+    #[test]
+    fn the_document_font_is_the_first_string_with_the_slots_of_a_format() {
+        use crate::carchive::reader::{DocumentText, TextSize};
+
+        let name = |text: &str| {
+            let mut bytes = vec![0xff, 0xfe, 0xff, u8::try_from(text.len()).unwrap()];
+            bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+            bytes
+        };
+        let slots = |height: f64, points: u32| {
+            let mut bytes = height.to_le_bytes().to_vec();
+            bytes.extend(u64::from(points).to_le_bytes());
+            for value in [0.0, 0.001, 1.0, 0.0, 0.0, 1.0_f64] {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes
+        };
+        for (height, points, size) in [
+            (0.0035, 0, TextSize::CapHeight(0.0035)),
+            (-1.0, 12, TextSize::Points(12)),
+        ] {
+            let mut bytes = [name("unit"), vec![0; 90], name("Font A")].concat();
+            bytes.extend(slots(height, points));
+            bytes.extend(name("Font B"));
+            bytes.extend(slots(0.001, 0));
+            read_with(&bytes, None, |r| {
+                let font = "Font A".to_owned();
+                let found = super::document_text(r, bytes.len()).unwrap();
+                assert_eq!(found, Some(DocumentText { font, size }));
+                assert_eq!(r.p, 0);
+                assert_eq!(super::document_text(r, 80).unwrap(), None);
             });
         }
     }

@@ -135,6 +135,8 @@ impl NodePositions {
 pub(crate) struct ExactProfiles {
     /// What the walk of each `Config-N` stream reads, by its lane.
     pub(crate) config_walks: HashMap<String, Option<Walk>>,
+    /// The text font of the detailing settings, where each `Config-N` stream states the same one.
+    pub(crate) document_text: Option<crate::carchive::reader::DocumentText>,
     /// What the walk of the stream of each lane reads.
     pub(crate) walks: HashMap<String, Walk>,
     /// The parameters of `Contents/Config-N` outside the feature objects, each with its length.
@@ -2027,7 +2029,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             }
             sketch_entities.extend(entities);
             place_walked_texts(
-                walked_texts,
+                (walked_texts, document_text(input_lanes.context)),
                 lane,
                 start..end,
                 (&sketch_id, native_feature.source_value()),
@@ -2550,6 +2552,12 @@ fn walked_texts<'a>(
         .map_or(&[], |exact| exact.slice(&lane.id, |walk| &walk.texts))
 }
 
+fn document_text<'a>(
+    context: super::lane_cache::CachedLaneContext<'_, 'a>,
+) -> Option<&'a crate::carchive::reader::DocumentText> {
+    context.exact?.document_text.as_ref()
+}
+
 fn walked_text_id(lane: &FeatureInputLane, at: usize) -> Option<SketchEntityId> {
     let lane_key = lane.key();
     SketchEntityId::mint(format!(
@@ -2595,7 +2603,10 @@ fn text_path(
 }
 
 fn place_walked_texts(
-    walked: &[crate::carchive::reader::WalkedText],
+    (walked, document): (
+        &[crate::carchive::reader::WalkedText],
+        Option<&crate::carchive::reader::DocumentText>,
+    ),
     lane: &FeatureInputLane,
     span: std::ops::Range<usize>,
     (sketch, feature): (&SketchId, Option<u32>),
@@ -2609,8 +2620,10 @@ fn place_walked_texts(
         if texts.iter().any(|placed| placed.id == id) {
             continue;
         }
-        let format = text.format.as_ref().map(|format| {
-            let size = match format.size {
+        let own = text.format.as_ref().map(|own| (&own.font, own.size));
+        let format = own.or_else(|| document.map(|font| (&font.font, font.size)));
+        let format = format.map(|(font, size)| {
+            let size = match size {
                 crate::carchive::reader::TextSize::CapHeight(metres) => {
                     cadmpeg_ir::scalar::PositiveLength::new(metres * NATIVE_TO_IR)
                         .map_or(SketchTextSize::Unread, SketchTextSize::CapHeight)
@@ -2620,7 +2633,7 @@ fn place_walked_texts(
                         .map_or(SketchTextSize::Unread, SketchTextSize::Points)
                 }
             };
-            (format.font.clone(), size)
+            (font.clone(), size)
         });
         let [x, y, _] = text.position;
         let anchor = (!text.on_path).then_some([x, y]).and_then(project);
@@ -3115,7 +3128,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             empty_sketch(sketch_id.clone(), native_feature, lane, frame, inward);
                         let transform = sketch_frame_marker_transform(&sketch, QUANTUM);
                         place_walked_texts(
-                            walked_texts,
+                            (walked_texts, document_text(cached_context)),
                             lane,
                             start..end,
                             (&sketch_id, native_feature.source_value()),
@@ -4149,7 +4162,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             }
             sketch_entities.extend(projected);
             place_walked_texts(
-                walked_texts,
+                (walked_texts, document_text(cached_context)),
                 lane,
                 start..end,
                 (&sketch_id, native_feature.source_value()),
@@ -6064,7 +6077,15 @@ mod detached_legacy_sketch_tests {
             walked(20, TextSize::CapHeight(0.004), false),
             walked(30, TextSize::Points(0), true),
             walked(40, TextSize::CapHeight(-2.0), false),
+            WalkedText {
+                format: None,
+                ..walked(41, TextSize::Points(0), false)
+            },
         ];
+        exact.document_text = Some(crate::carchive::reader::DocumentText {
+            font: "Font B".to_owned(),
+            size: TextSize::Points(18),
+        });
         let neutral_feature = sketch_node("synthetic:test:id#neutral", "label", "feature");
         let mut features = vec![neutral_feature];
         let mut sketches = Vec::new();
@@ -6103,9 +6124,11 @@ mod detached_legacy_sketch_tests {
         assert_eq!(sketches.len(), 1);
         assert_eq!(sketches[0].id, sketch);
         let id = |at: usize| format!("sldprt:model:sketch-entity#markers:1:text:{at}");
-        let [placed, on_path, unread] = texts.as_slice() else {
-            panic!("three placed texts: {texts:#?}")
+        let [placed, on_path, unread, plain] = texts.as_slice() else {
+            panic!("four placed texts: {texts:#?}")
         };
+        let points = SketchTextSize::Points(18.try_into().unwrap());
+        assert_eq!(plain.format, Some(("Font B".to_owned(), points)));
         assert_eq!(placed.id.as_str(), id(20));
         assert_eq!(placed.sketch, sketch);
         assert_eq!(placed.content, "Label A");

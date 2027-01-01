@@ -617,6 +617,12 @@ pub(crate) fn walk_config_lanes(
     patterns: &mut WalkedPatterns,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut walks = std::mem::take(&mut exact.config_walks);
+    let mut fonts = Vec::new();
+    let mut note_font = |walk: &crate::carchive::Walk| {
+        let font = walk.document_text.as_ref();
+        fonts.extend(font.filter(|font| !fonts.contains(*font)).cloned());
+    };
+    walks.values().flatten().for_each(&mut note_font);
     for lane in lanes {
         let walk = if let Some(walk) = walks.remove(&lane.id) {
             walk
@@ -628,9 +634,11 @@ pub(crate) fn walk_config_lanes(
         let Some(mut walk) = walk else {
             continue;
         };
+        note_font(&walk);
         patterns.insert(lane.id.clone(), std::mem::take(&mut walk.pattern_seeds));
         exact.walks.insert(lane.id.clone(), walk);
     }
+    exact.document_text = crate::sole::sole(fonts);
     Ok(())
 }
 
