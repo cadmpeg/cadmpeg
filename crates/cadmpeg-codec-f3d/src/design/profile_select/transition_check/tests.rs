@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{compare, lies_on, shows_part_of, Checked, Stored};
+use super::{compare, lies_on, shows_part_of, Checked, ShownBy, Stored};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ExtrudeProfileResolution, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
@@ -82,7 +82,7 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
 }
 
 fn check(shown: &PlanarProfileRef, stored: Stored) -> Checked {
-    with_circles(|sketch, resolution| compare(shown, stored, sketch, resolution))
+    with_circles(|sketch, resolution| compare((shown, ShownBy::Faces), stored, sketch, resolution))
 }
 
 fn with_circles<T>(
@@ -470,7 +470,7 @@ fn a_second_curve_along_an_outline_curve_states_its_side_too() {
             ..stored(&all, &all, &[], false)
         };
         let checked = with_curves(&entities, Vec::new(), |sketch, resolution| {
-            compare(&shown, rings, sketch, resolution)
+            compare((&shown, ShownBy::Faces), rings, sketch, resolution)
         });
         assert_eq!(
             matches!(checked, Checked::Assumed(_)),
