@@ -10,8 +10,9 @@ use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::profile_select::face_profile_sets::disputed;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history::deleted_named_face::search_exhausted;
+use crate::history::extrude_target::cached_profile::{withdraw, FaceSources};
 use crate::history::extrude_target::tests::state;
-use crate::history::face_operand_history::bind_face_operand_history_candidates;
+use crate::history::face_operand_history::{bind_face_operand_history_candidates, UnnamedFaces};
 use crate::history::face_recipe::boundary_search_exhausted;
 use crate::history::limit_face::bound_face_loss;
 use crate::loss::F3dLossCode;
@@ -20,8 +21,10 @@ use crate::test_support::history::{
     authored_timeline, bounded_face_member, copied_body, drafted_histories, linked_state,
     operand_group_wire,
 };
+use crate::test_support::lost_reference_records::lost_selection;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
@@ -265,6 +268,54 @@ fn a_face_of_the_other_component_replaces_one_of_the_history_of_the_extrude() {
         let native = PlanarProfileRef::Native(GROUP.into());
         let expected = if replaced { native } else { own };
         assert_eq!(profile, ProfileRef::Planar(expected));
+    }
+}
+
+#[test]
+fn a_member_that_uses_cached_geometry_keeps_its_face_of_the_other_component() {
+    for (order, named) in [(AUTHORED, 1), ([EXTRUDE_RECORD, SOURCE_RECORD], 0)] {
+        let mut operands = [operand()];
+        operands[0].resolved_face_slots = vec![500];
+        operands[0].resolved_active_face = None;
+        let member = operands[0].id.clone();
+        let lost = lost_selection(
+            native_stream(&member).unwrap(),
+            operands[0].record_index(),
+            "ENTITY_REFERENCE_LOST_USE_CACHE",
+        );
+        let own = PlanarProfileRef::historical_faces(1, vec![500], vec![GROUP.into()]).unwrap();
+        let native = PlanarProfileRef::Native(GROUP.into());
+        let scope = source_scope(EXTRUDE_RECORD, 2);
+        let end = TravelEnd::Distance {
+            length: 5.0,
+            drafted: false,
+        };
+        let mut extrusion = extrusion(
+            &scope,
+            ProfileRef::Planar(own),
+            travel(DesignExtrudeOperation::NewBody, TravelSides::One(end)),
+        );
+        let mut losses = own_history_losses(GROUP, &member);
+        withdraw(
+            std::slice::from_mut(&mut extrusion),
+            &mut operands,
+            &[profile_group(&[operand()])],
+            &FaceSources {
+                lost: &lost,
+                unnamed: &UnnamedFaces::default(),
+            },
+            &mut losses,
+        );
+        assert_eq!(extrusion.profile, ProfileRef::Planar(native.clone()));
+        assert!(losses.is_empty() && operands[0].resolved_face_slots.is_empty());
+
+        let histories = [other_component(), own_component(5.0)];
+        let profile = (native.clone(), false);
+        let (faces, profile) = run_in(&histories, profile, &mut operands, order, &mut losses);
+        let slots = faces.iter().map(|(_, face)| face.face.slot);
+        assert_eq!(slots.collect::<Vec<_>>(), vec![100; named]);
+        assert_eq!(profile, ProfileRef::Planar(native));
+        assert!(losses.is_empty());
     }
 }
 
