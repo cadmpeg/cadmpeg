@@ -104,6 +104,7 @@ mod fusion_reverse_normal;
 mod fusion_revolve_root_sketch;
 mod fusion_rib_web_curves;
 mod fusion_rigid_as_built;
+mod fusion_scope_outputs;
 mod fusion_section_edges;
 mod fusion_sheet_metal_convert;
 mod fusion_sheet_metal_rule;
