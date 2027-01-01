@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::component_item::can_change_bodies;
 use super::scope::DesignParameterScope;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::entity_header::DesignFeatureTimeline;
@@ -65,29 +66,39 @@ impl DesignDerivedBaseSource {
     }
 }
 
-pub fn derived_base_owner(scope: &DesignParameterScope) -> Option<u32> {
-    scope
-        .derived_base_owner
-        .map(|owner| owner.record_index.value)
-        .or_else(|| {
-            let source = scope.derived_base_source.as_ref()?;
-            let stated =
-                scope.history_state_id().is_some() && scope.previous_history_state_id().is_some();
-            stated
-                .then(|| u32::try_from(source.owner_record.value).ok())
-                .flatten()
-        })
+/// The timeline item that a derived base scope names as its owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamedOwner {
+    /// The scope is a candidate for the group of this owner.
+    Grouped(u32),
+    /// The scope names this owner and is no candidate for its group: it has the
+    /// run form, or it is a source pair without both history states.
+    Ungrouped(u32),
 }
 
-pub fn named_owner(scope: &DesignParameterScope) -> Option<u32> {
+impl NamedOwner {
+    pub fn record_index(self) -> u32 {
+        let (Self::Grouped(owner) | Self::Ungrouped(owner)) = self;
+        owner
+    }
+}
+
+/// The owner that `scope` names. `None` only where it names none.
+pub fn named_owner(scope: &DesignParameterScope) -> Option<NamedOwner> {
     if let Some(owner) = &scope.derived_base_owner {
-        return Some(owner.record_index.value);
+        return Some(NamedOwner::Grouped(owner.record_index.value));
     }
     if let Some(run) = &scope.derived_base_run {
-        return Some(run.owner.value);
+        return Some(NamedOwner::Ungrouped(run.owner.value));
     }
     let source = scope.derived_base_source.as_ref()?;
-    u32::try_from(source.owner_record.value).ok()
+    let owner = u32::try_from(source.owner_record.value).ok()?;
+    let stated = scope.history_state_id().is_some() && scope.previous_history_state_id().is_some();
+    Some(if stated {
+        NamedOwner::Grouped(owner)
+    } else {
+        NamedOwner::Ungrouped(owner)
+    })
 }
 
 pub fn derived_base_owners<'a>(
@@ -95,7 +106,10 @@ pub fn derived_base_owners<'a>(
 ) -> HashSet<(&'a str, u32)> {
     scopes
         .into_iter()
-        .filter_map(|scope| crate::ids::native_stream(&scope.id).zip(named_owner(scope)))
+        .filter_map(|scope| {
+            crate::ids::native_stream(&scope.id)
+                .zip(named_owner(scope).map(NamedOwner::record_index))
+        })
         .collect()
 }
 
@@ -351,18 +365,17 @@ pub fn derived_base_groups<'a>(
     bodies: &[DesignBodyBinding],
 ) -> HashMap<(&'a str, u32), DerivedBaseGroup<'a>> {
     let mut groups = HashMap::<_, DerivedBaseGroup<'_>>::new();
-    let mut ownerless = Vec::new();
+    let mut ungrouped = Vec::new();
     for scope in scopes.into_iter().filter(|scope| is_derived_base(scope)) {
         let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
-        let Some(owner) = derived_base_owner(scope) else {
-            ownerless.push((stream, scope));
-            continue;
-        };
-        groups
-            .entry((stream, owner))
-            .or_default()
-            .scopes
-            .push(scope);
+        match named_owner(scope) {
+            Some(NamedOwner::Grouped(owner)) => groups
+                .entry((stream, owner))
+                .or_default()
+                .scopes
+                .push(scope),
+            named => ungrouped.push((stream, named.map(NamedOwner::record_index), scope)),
+        }
     }
     let wanted = groups
         .iter()
@@ -376,7 +389,7 @@ pub fn derived_base_groups<'a>(
         })
         .collect::<HashSet<_>>();
     let holds = history_holds(&wanted, bodies);
-    groups.retain(|&(stream, _), group| {
+    groups.retain(|&(stream, owner), group| {
         group.scopes.sort_by_key(|scope| scope.record_index);
         if group.is_of_source_pairs() {
             group.leave_out(|_, source| {
@@ -405,8 +418,10 @@ pub fn derived_base_groups<'a>(
         let (Some(first), Some(last)) = (group.first(), group.last()) else {
             return false;
         };
-        let adjoined = ownerless.iter().any(|&(other_stream, other)| {
+        let adjoined = ungrouped.iter().any(|&(other_stream, named, other)| {
             other_stream == stream
+                && named.is_none_or(|named| named == owner)
+                && can_change_bodies(other)
                 && ((other.previous_history_state_id().is_some()
                     && other.previous_history_state_id() == last.history_state_id())
                     || (other.history_state_id().is_some()
@@ -422,7 +437,9 @@ pub fn derived_base_group<'a>(
     scopes: &'a [DesignParameterScope],
     bodies: &[DesignBodyBinding],
 ) -> Option<Vec<&'a DesignParameterScope>> {
-    let owner = derived_base_owner(scope)?;
+    let Some(NamedOwner::Grouped(owner)) = named_owner(scope) else {
+        return None;
+    };
     let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
     derived_base_groups(scopes, bodies)
         .remove(&(stream, owner))
@@ -475,7 +492,7 @@ pub fn projected_derived_base_group<
     let group = derived_base_group(scope, scopes, bodies)?;
     let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
     let (first, rest) = group.split_first()?;
-    let owner = derived_base_owner(scope)?;
+    let owner = named_owner(scope)?.record_index();
     (first.record_index == scope.record_index
         && timeline_items.contains(&(stream, u64::from(owner)))
         && ordinals.contains_key(&(stream, scope.record_index))

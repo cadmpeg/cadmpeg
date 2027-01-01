@@ -136,7 +136,7 @@ Decoders return `DecodeReport`, which contains `DecodeTransfer` (tagged as `cont
 
 Encoders return `ExportReport`, which records the format ID, `target`, entity census, losses, notes, and `write_path`. The CLI reports the path the encoder took. The format lists below describe current capabilities, not a guarantee for every input or dialect:
 
-- `verbatim_replay`: unchanged retained source bytes (F3D, SLDPRT, IGES, SolidCraft).
+- `verbatim_replay`: unchanged retained source bytes (F3D, SLDPRT, IGES, SolidCraft, FreeCAD).
 - `patched`: retained source patched in place (F3D, SLDPRT, FreeCAD, SolidCraft).
 - `synthesized`: generated from neutral IR (F3D, SLDPRT, FreeCAD, IGES, CADIR, STEP, Rhino, SolidCraft, USD, XT).
 
@@ -193,7 +193,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-codec-edrawings` | SolidWorks eDrawings `.eprt`/`.easm` ZIP/HSF inspection and faceted B-rep decode. |
 | `cadmpeg-codec-f3d` | Autodesk Fusion `.f3d`/`.f3z` decode, parallel member composition, patching, and synthesis. |
 | `cadmpeg-f3d-native` | Internal Autodesk Fusion `.f3d` native record, construction-history, identifier, byte-reading, and arena serialization types for `cadmpeg-codec-f3d`. |
-| `cadmpeg-codec-freecad` | FreeCAD `.FCStd` decode, retained-document patching, and schema-4 synthesis of bodies, product structure, and supported parametric histories. |
+| `cadmpeg-codec-freecad` | FreeCAD `.FCStd` decode, replay, retained-document patching, and schema-4 synthesis of bodies, product structure, and supported parametric histories. |
 | `cadmpeg-codec-gltf` | glTF 2.0 `.gltf`/`.glb` decode. |
 | `cadmpeg-codec-iges` | IGES Fixed/Compressed ASCII and Binary decode, replay, and Fixed ASCII writing. |
 | `cadmpeg-codec-inventor` | Autodesk Inventor `.ipt`/`.iam` CFB/RSe, ASM/ACIS body, assembly, and design decode. |

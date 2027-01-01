@@ -117,11 +117,14 @@ fn inferred(stated: &Stated) -> Option<&str> {
 }
 
 fn projected(mut document: Document, scope_histories: &ScopeHistories) -> Document {
-    crate::history::feature_outputs::state_inserted_body_kinds(
-        &mut document.records.design_parameter_scopes,
+    let kinds = crate::history::feature_outputs::inserted_body_kinds(
+        &document.records.design_parameter_scopes,
         &document.records.histories,
         scope_histories,
     );
+    for scope in &mut document.records.design_parameter_scopes {
+        scope.inserted_body_kind = kinds.get(&scope.id).copied();
+    }
     crate::history::discard_projection_caches(&mut document.records.histories);
     document
 }

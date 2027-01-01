@@ -1017,6 +1017,7 @@ modules = [
     "src/design/v11/states/key.rs",
     "src/drawing_content/svg.rs",
     "src/element_map.rs",
+    "src/framing.rs",
     "src/gui/plan.rs",
     "src/gui/property_value.rs",
     "src/gui/shape_appearance.rs",
