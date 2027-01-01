@@ -55,7 +55,9 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, HolePositions, RoundSide};
 use cadmpeg_ir::design::ops::shared::{Limit, Locus, PatternLayout, Span};
-use cadmpeg_ir::design::ops::sheet_metal::{BendSet, FlangeHeight, Rip, RipPath, SheetMetalKind};
+use cadmpeg_ir::design::ops::sheet_metal::{
+    BendSet, FlangeHeight, FlangeWidth, Rip, RipPath, SheetMetalKind,
+};
 use cadmpeg_ir::design::ops::sketch::{Planar, Spatial};
 use cadmpeg_ir::design::ops::surface::{
     CircleMode, FaceReference, ImplicitSection, LineMode, PatchBounds, PatchEdge,
@@ -5584,6 +5586,13 @@ impl FeatureWalker<'_, '_> {
                                 "kind.value.height.value.target",
                                 target,
                                 ExpectedKind::Any,
+                            );
+                        }
+                        if let Some(FlangeWidth::FromReference { from, .. }) = &mut flange.width {
+                            self.construction(
+                                "kind.value.width.value.from",
+                                from,
+                                ExpectedKind::Edge,
                             );
                         }
                     }

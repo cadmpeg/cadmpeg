@@ -2,7 +2,9 @@
 
 use super::DesignEdgeFlangeOperation;
 use crate::layout::edge_flange_full_edge_wrapper as full_edge_wrapper;
+use crate::layout::edge_flange_symmetric_wrapper as symmetric_wrapper;
 use crate::layout::edge_flange_two_offset_wrapper as two_offset_wrapper;
+use crate::layout::edge_flange_two_side_wrapper as two_side_wrapper;
 use crate::records::identity::Located;
 use cadmpeg_ir::scalar::PositiveReal;
 use serde::{Deserialize, Serialize};
@@ -190,11 +192,7 @@ impl DesignReferenceEdgeFlange {
                     .into_iter()
                     .flatten()
                     .all(|field| scope.names_record(field.value))
-                    && match edge.wrapper_member_count.as_ref().map(|count| count.value) {
-                        None | Some(two_offset_wrapper::MEMBER_COUNT_VALUE) => true,
-                        Some(full_edge_wrapper::MEMBER_COUNT_VALUE) => edge.is_unbounded(),
-                        Some(_) => false,
-                    }
+                    && (edge.wrapper_member_count.is_none() || edge.span().is_some())
             })
             && self.results.iter().enumerate().all(|(ordinal, result)| {
                 result
@@ -260,19 +258,43 @@ pub struct DesignReferenceFlangeEdge {
     )]
     pub second_boundary: Option<Located<u32>>,
 }
-impl DesignReferenceFlangeEdge {
-    fn is_unbounded(&self) -> bool {
-        self.first_owner.is_none()
-            && self.second_owner.is_none()
-            && self.first_boundary.is_none()
-            && self.second_boundary.is_none()
-    }
 
-    pub fn spans_full_edge(&self) -> bool {
-        self.wrapper_member_count
-            .as_ref()
-            .is_some_and(|count| count.value == full_edge_wrapper::MEMBER_COUNT_VALUE)
-            && self.is_unbounded()
+/// The part of its edge that a wall of a flange takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesignFlangeEdgeSpan {
+    FullEdge,
+    /// The owner of the distance from the middle of the edge to each side.
+    Symmetric(u32),
+    /// The owners of the distances from the middle of the edge to the side at
+    /// its start and to the side at its end.
+    TwoSides([u32; 2]),
+    /// Two boundaries with their offsets.
+    Bounded,
+}
+
+impl DesignReferenceFlangeEdge {
+    /// The part of the edge that its wrapper states. `None` where no wrapper
+    /// is read, or where its references are not those of its member count.
+    pub fn span(&self) -> Option<DesignFlangeEdgeSpan> {
+        let count = self.wrapper_member_count.as_ref()?.value;
+        if count == two_offset_wrapper::MEMBER_COUNT_VALUE {
+            return Some(DesignFlangeEdgeSpan::Bounded);
+        }
+        if self.first_boundary.is_some() || self.second_boundary.is_some() {
+            return None;
+        }
+        match (count, self.first_owner.as_ref(), self.second_owner.as_ref()) {
+            (full_edge_wrapper::MEMBER_COUNT_VALUE, None, None) => {
+                Some(DesignFlangeEdgeSpan::FullEdge)
+            }
+            (symmetric_wrapper::MEMBER_COUNT_VALUE, Some(owner), None) => {
+                Some(DesignFlangeEdgeSpan::Symmetric(owner.value))
+            }
+            (two_side_wrapper::MEMBER_COUNT_VALUE, Some(first), Some(second)) => {
+                Some(DesignFlangeEdgeSpan::TwoSides([first.value, second.value]))
+            }
+            _ => None,
+        }
     }
 }
 cadmpeg_core::named_optional_field!(deserialize_wrapper, Located<u32>, "wrapper");

@@ -11432,6 +11432,20 @@ pub(crate) mod edge_flange_reference_side_v7 {
     pub(crate) const RADIUS_CONTROL_CODE_VALUE: u32 = 0x0000_0002;
 }
 
+/// Byte offsets for the `edge_flange_reference_side_v3` record.
+///
+/// Spec §3.1. Record length 14 B.
+///
+/// ```text
+/// Offsets are relative to the reference-side discriminator. The result count follows this block.
+/// ```
+pub(crate) mod edge_flange_reference_side_v3 {
+    /// Offset of `side_zero` (`bytes[2]`). Spec §3.1.
+    pub(crate) const SIDE_ZERO: usize = 4;
+    /// Offset of `radius_control` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const RADIUS_CONTROL: usize = 6;
+}
+
 /// Byte offsets for the `edge_flange_reference_groups_short` record.
 ///
 /// Spec §3.1. Record length 12 B.
@@ -11464,10 +11478,6 @@ pub(crate) mod edge_flange_reference_groups_wide {
 /// Offsets are relative to the indexed header with compact local references. Null and inline-type reference widths shift following fields.
 /// ```
 pub(crate) mod edge_flange_two_offset_wrapper {
-    /// Offset of `zero_prefix` (`bytes[13]`). Spec §3.1.
-    pub(crate) const ZERO_PREFIX: usize = 11;
-    /// Offset of `member_count` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const MEMBER_COUNT: usize = 24;
     /// Stated value of `member_count` (`u32`). Spec §3.1.
     pub(crate) const MEMBER_COUNT_VALUE: u32 = 0x0000_0005;
     /// Stated value of `control` (`u32`). Spec §3.1.
@@ -11488,6 +11498,38 @@ pub(crate) mod edge_flange_full_edge_wrapper {
     pub(crate) const MEMBER_COUNT_VALUE: u32 = 0x0000_0001;
     /// Stated value of `control` (`u32`). Spec §3.1.
     pub(crate) const CONTROL_VALUE: u32 = 0x0000_0000;
+}
+
+/// Byte offsets for the `edge_flange_symmetric_wrapper` record.
+///
+/// Spec §3.1. Record length 82 B.
+///
+/// ```text
+/// Offsets are relative to the indexed header with compact local references. An inline-type reference width shifts the following fields.
+/// ```
+pub(crate) mod edge_flange_symmetric_wrapper {
+    /// Offset of `zero_prefix` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_PREFIX: usize = 11;
+    /// Offset of `symmetric_owner` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SYMMETRIC_OWNER: usize = 21;
+    /// Stated value of `member_count` (`u32`). Spec §3.1.
+    pub(crate) const MEMBER_COUNT_VALUE: u32 = 0x0000_0002;
+    /// Stated value of `control` (`u32`). Spec §3.1.
+    pub(crate) const CONTROL_VALUE: u32 = 0x0000_0001;
+}
+
+/// Byte offsets for the `edge_flange_two_side_wrapper` record.
+///
+/// Spec §3.1. Record length 92 B.
+///
+/// ```text
+/// Offsets are relative to the indexed header with compact local references. An inline-type reference width shifts the following fields.
+/// ```
+pub(crate) mod edge_flange_two_side_wrapper {
+    /// Stated value of `member_count` (`u32`). Spec §3.1.
+    pub(crate) const MEMBER_COUNT_VALUE: u32 = 0x0000_0003;
+    /// Stated value of `control` (`u32`). Spec §3.1.
+    pub(crate) const CONTROL_VALUE: u32 = 0x0000_0001;
 }
 
 /// Byte offsets for the `edge_flange_v7_prefix` record.

@@ -51070,6 +51070,37 @@ anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper us
 value = 2
 
 [[record]]
+name = "edge_flange_reference_side_v3"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+size = 14
+note = "Offsets are relative to the reference-side discriminator. The result count follows this block."
+
+[[record.field]]
+name = "reference_side"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+value = 4
+
+[[record.field]]
+name = "side_zero"
+offset = 4
+type = "bytes[2]"
+source = "spec"
+anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+
+[[record.field]]
+name = "radius_control"
+offset = 6
+type = "f64"
+source = "spec"
+anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+
+[[record]]
 name = "edge_flange_reference_groups_short"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs"
 kind = "byte"
@@ -51297,6 +51328,205 @@ offset = 62
 type = "bytes[11]"
 source = "spec"
 anchor = "The full-edge wrapper has the same type and version"
+
+[[record]]
+name = "edge_flange_symmetric_wrapper"
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs", "crates/cadmpeg-f3d-native/src/records/feature/sheet_metal/edge.rs"]
+kind = "byte"
+section = "3.1"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+size = 82
+note = "Offsets are relative to the indexed header with compact local references. An inline-type reference width shifts the following fields."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "zero_prefix"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "symmetric_owner"
+offset = 21
+type = "bytes[11]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "null_side_owners"
+offset = 32
+type = "bytes[2]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "member_count"
+offset = 34
+type = "u32"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+value = 2
+
+[[record.field]]
+name = "control"
+offset = 38
+type = "u32"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+value = 1
+
+[[record.field]]
+name = "main_group"
+offset = 42
+type = "bytes[11]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "null_bounds"
+offset = 53
+type = "bytes[4]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "padding"
+offset = 57
+type = "bytes[2]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "nested"
+offset = 59
+type = "bytes[11]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "closing_zero"
+offset = 70
+type = "u8"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+value = 0
+
+[[record.field]]
+name = "owner_scope"
+offset = 71
+type = "bytes[11]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record]]
+name = "edge_flange_two_side_wrapper"
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs", "crates/cadmpeg-f3d-native/src/records/feature/sheet_metal/edge.rs"]
+kind = "byte"
+section = "3.1"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+size = 92
+note = "Offsets are relative to the indexed header with compact local references. An inline-type reference width shifts the following fields."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "zero_prefix"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "null_symmetric_owner"
+offset = 21
+type = "bytes[1]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "first_side_owner"
+offset = 22
+type = "bytes[11]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "second_side_owner"
+offset = 33
+type = "bytes[11]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "member_count"
+offset = 44
+type = "u32"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+value = 3
+
+[[record.field]]
+name = "control"
+offset = 48
+type = "u32"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+value = 1
+
+[[record.field]]
+name = "main_group"
+offset = 52
+type = "bytes[11]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "null_bounds"
+offset = 63
+type = "bytes[4]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "padding"
+offset = 67
+type = "bytes[2]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "nested"
+offset = 69
+type = "bytes[11]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+
+[[record.field]]
+name = "closing_zero"
+offset = 80
+type = "u8"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
+value = 0
+
+[[record.field]]
+name = "owner_scope"
+offset = 81
+type = "bytes[11]"
+source = "spec"
+anchor = "The symmetric wrapper and the two-side wrapper have the same type and version"
 
 [[record]]
 name = "edge_flange_v7_prefix"
