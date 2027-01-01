@@ -8,6 +8,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
+mod axis_angles;
 mod older_forms;
 
 pub(super) fn charges(result: &DecodeResult, code: SolidEdgeLossCode) -> bool {
@@ -363,7 +364,7 @@ fn dimension_refusals_keep_curves_and_structured_losses() {
         ),
         (
             dim_body(3, 144, &[(200, 0)], FRAC_PI_2, 466),
-            SolidEdgeLossCode::SketchRelationsUnread,
+            SolidEdgeLossCode::SketchRelationDisagrees,
         ),
         (
             dim_body(3, 144, &[(200, 0), (200, 0)], FRAC_PI_2, 466),

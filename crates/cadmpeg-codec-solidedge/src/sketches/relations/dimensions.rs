@@ -12,6 +12,7 @@ use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure, SketchRelation,
 };
 use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight, Tolerance};
 use cadmpeg_ir::scalar::{Angle, Length};
 
@@ -143,6 +144,11 @@ const NO_LAYOUT: &str = "unsupported record layout";
 const NO_POINT: &str = "unsupported keypoint selector";
 const NOT_AN_OPERAND: &str = "reference line is not an operand";
 const NOT_A_LINE: &str = "reference operand is not a line";
+const ANGLE_COUNT: &str = "unsupported angle operand count";
+const ANGLE_RANGE: &str = "angle value outside zero to a full turn";
+const ANGLE_OPERAND: &str = "angle operand is not a line";
+const ANGLE_FORM: &str = "angle with one operand in a record form without a known axis bit";
+const ANGLE_REFERENCE: &str = "angle with one operand and an unknown reference word";
 
 const KIND_LINEAR: u8 = 1;
 const KIND_RADIUS: u8 = 2;
@@ -156,6 +162,9 @@ const DIM_AXIS_HORIZ: u8 = 0x00;
 const DIM_AXIS_ALIGNED: u8 = 0x01;
 const DIM_AXIS_VERT: u8 = 0x04;
 const DIM_RADIAL_DIFF_BIT: u8 = 0x80;
+/// Set when an angle with one operand is from the y axis of the sketch, clear
+/// when it is from the x axis.
+const ANGLE_FROM_Y: u8 = 0x04;
 
 const EPS_DIM_MM: f64 = 1e-3;
 const EPS_ANG_RAD: f64 = 1e-4;
@@ -174,6 +183,8 @@ struct ParsedDim {
     operands: Vec<OperandEntry>,
     value: f64,
     driving: bool,
+    /// The word before the value, when it is not zero.
+    reference_word: Option<u32>,
     reference_line: Option<u32>,
     /// The reference word of a record in which its meaning is an assumption.
     assumed_reference: Option<u32>,
@@ -322,6 +333,7 @@ fn read_form(
         operands,
         value,
         driving: flag(sketch_dim_header::STATE),
+        reference_word: reference,
         reference_line,
         assumed_reference,
         projected: to_proxy,
@@ -933,19 +945,68 @@ fn project_radial(
     Ok(MemberOutcome::Emitted)
 }
 
-/// The line `entity` of an angle, its operand, and whether it is of a proxy with
-/// the tag of an older save.
-fn angle_line(
-    rctx: &RelationCtx<'_, '_>,
-    entity: u32,
-) -> Result<(Straight, Operand<Planar>, bool), MemberOutcome> {
+/// A side of an angle.
+struct AngleSide {
+    line: Straight,
+    operand: Operand<Planar>,
+    /// Whether it is of a proxy with the tag of an older save.
+    older_tag: bool,
+}
+
+fn angle_line(rctx: &RelationCtx<'_, '_>, entity: u32) -> Result<AngleSide, MemberOutcome> {
     let Some((id, curve)) = rctx.sketch.curves.get(&entity) else {
         return to_projected::whole_line(rctx, entity);
     };
     let Some(line) = saved_line(curve) else {
-        return Err(MemberOutcome::Unread("unsupported operand type"));
+        return Err(MemberOutcome::Unread(ANGLE_OPERAND));
     };
-    Ok((line, Operand::Entity(id.clone()), false))
+    Ok(AngleSide {
+        line,
+        operand: Operand::Entity(id.clone()),
+        older_tag: false,
+    })
+}
+
+/// The sketch axis from which `dim`, an angle with one operand, measures (§5.5).
+fn angle_axis(dim: &ParsedDim) -> Result<AngleSide, MemberOutcome> {
+    if dim.form.reference_line == ReferenceLine::None {
+        return Err(MemberOutcome::Unread(ANGLE_FORM));
+    }
+    if dim.reference_word.is_some() {
+        return Err(MemberOutcome::Unread(ANGLE_REFERENCE));
+    }
+    let axis = if dim.orientation & ANGLE_FROM_Y == 0 {
+        PrincipalEntity::XAxis
+    } else {
+        PrincipalEntity::YAxis
+    };
+    let Some(Shape::Line(line)) = Shape::of_frame(axis) else {
+        return Err(MemberOutcome::Unread(ANGLE_OPERAND));
+    };
+    Ok(AngleSide {
+        line,
+        operand: Operand::Frame(axis),
+        older_tag: false,
+    })
+}
+
+fn angle_sides(
+    rctx: &RelationCtx<'_, '_>,
+    dim: &ParsedDim,
+) -> Result<[AngleSide; 2], MemberOutcome> {
+    let in_range = dim.value > 0.0 && dim.value < TAU;
+    match dim.operands.as_slice() {
+        [_] | [_, _] if !in_range => Err(MemberOutcome::Unread(ANGLE_RANGE)),
+        [line] => Ok([angle_axis(dim)?, angle_line(rctx, line.entity)?]),
+        [first, second] if first.entity == second.entity => {
+            Err(MemberOutcome::Unread("self-referencing angle"))
+        }
+        [first, second] => Ok([
+            angle_line(rctx, first.entity)?,
+            angle_line(rctx, second.entity)?,
+        ]),
+        _ => Err(MemberOutcome::Unread(ANGLE_COUNT)),
+    }
 }
 
 fn project_angle(
@@ -953,19 +1014,15 @@ fn project_angle(
     member: u32,
     dim: &ParsedDim,
 ) -> Result<MemberOutcome, CodecError> {
-    if dim.operands.len() != 2 || dim.value <= 0.0 || dim.value >= TAU {
-        return Ok(MemberOutcome::Unread("unsupported operand count"));
-    }
-    let (op0, op1) = (&dim.operands[0], &dim.operands[1]);
-    if op0.entity == op1.entity {
-        return Ok(MemberOutcome::Unread("self-referencing angle"));
-    }
-    let ((l0, a, older_0), (l1, b, older_1)) =
-        match (angle_line(rctx, op0.entity), angle_line(rctx, op1.entity)) {
-            (Ok(first), Ok(second)) => (first, second),
-            (Err(outcome), _) | (_, Err(outcome)) => return Ok(outcome),
-        };
-    if !l0.at_angle(l1, dim.value, &SavedGeometry).holds() {
+    let [first, second] = match angle_sides(rctx, dim) {
+        Ok(sides) => sides,
+        Err(outcome) => return Ok(outcome),
+    };
+    if !first
+        .line
+        .at_angle(second.line, dim.value, &SavedGeometry)
+        .holds()
+    {
         return Ok(MemberOutcome::Disagrees(
             "stored angle disagrees with line angle",
         ));
@@ -973,15 +1030,16 @@ fn project_angle(
     let Some(angle) = Angle::new(dim.value) else {
         return Ok(MemberOutcome::Unread("invalid dimension value"));
     };
+    let older_tag = first.older_tag || second.older_tag;
     rctx.emit(
         constraint_id(rctx.source_profile, member),
         "project Solid Edge sketch angular dimension",
         SketchRelation::Angle {
-            between: AngleOperands::Between([a, b]),
+            between: AngleOperands::Between([first.operand, second.operand]),
             sector: None,
             value: Dimension::Literal(angle),
         },
     )?;
-    projected::count_tag(rctx, older_0 || older_1)?;
+    projected::count_tag(rctx, older_tag)?;
     Ok(MemberOutcome::Emitted)
 }

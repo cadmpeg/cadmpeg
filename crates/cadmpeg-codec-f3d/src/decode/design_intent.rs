@@ -1773,6 +1773,9 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     let recipe_records = &design.design_dimension_recipe_records;
     let asm_histories_mut = &mut design.asm_histories;
 
+    let lost_members =
+        crate::design::decode::operands::lost_references::LostReferences::read(scan)?;
+
     let (tail_res, sketch_result) = cadmpeg_f3d_native::scoped::join(
         cadmpeg_core::parallelism() > 1,
         || -> Result<_, CodecError> {
@@ -1798,6 +1801,16 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 edge_operands_ref,
                 edge_identities_ref,
                 &fillet_bindings.replaced_edges,
+                &mut pre_group_losses,
+            );
+            crate::history::tied_members::complete_by_members(
+                &mut edge_groups.treatments,
+                edge_operands_ref,
+                edge_identities_ref,
+                |group, record| {
+                    cadmpeg_f3d_native::ids::native_stream(&group.id)
+                        .is_some_and(|stream| lost_members.selects_nothing(stream, record))
+                },
                 &mut pre_group_losses,
             );
             let edge_groups = edge_groups.into_groups();
@@ -2566,14 +2579,16 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             scope_histories: &scope_histories,
         },
     )?);
+    let inserted_kinds = crate::history::feature_outputs::inserted_body_kinds(
+        &design.design_parameter_scopes,
+        &design.asm_histories,
+        &scope_histories,
+        &bound_outputs.made,
+    );
     design.outputs = ScopeOutputs {
         made: bound_outputs.made,
         inferred,
-        inserted_kinds: crate::history::feature_outputs::inserted_body_kinds(
-            &design.design_parameter_scopes,
-            &design.asm_histories,
-            &scope_histories,
-        ),
+        inserted_kinds,
     };
     if matches!(geometry.path, DesignPath::Geometry) {
         crate::history::discard_projection_caches(&mut design.asm_histories);
