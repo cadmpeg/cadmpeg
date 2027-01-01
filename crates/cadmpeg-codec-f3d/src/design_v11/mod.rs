@@ -544,17 +544,11 @@ pub(crate) fn project(
             Some((feature.id.clone(), owner))
         })
         .chain(mirrors.iter().filter_map(|item| {
-            let mut found = item.mirrors().iter().map(|step| {
-                owning_definition(
-                    &ir.model.product_definitions,
-                    &records.design_component_naming_spaces,
-                    step,
-                )
-            });
-            let owner = found.next()??;
-            found
-                .all(|other| other.as_ref() == Some(&owner))
-                .then(|| (item.feature(), owner))
+            let owner = item.owner(
+                &ir.model.product_definitions,
+                &records.design_component_naming_spaces,
+            )?;
+            Some((item.feature(), owner))
         }))
         .collect::<HashMap<_, _>>();
     let unstated = unstated_components(scope_records);

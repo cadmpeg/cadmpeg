@@ -150,59 +150,66 @@ fn an_item_states_each_seed_and_its_result_in_one_mirror() {
     }
 }
 
-/// The occurrences `lost` and `foreign` are not part of the design.
+/// The occurrence `foreign` is not part of the design.
 #[test]
-fn an_item_states_the_steps_that_are_read() {
-    for (unread, operand) in [
-        ((Some("lost"), "d"), "the mirrored component"),
-        ((Some("c"), "foreign"), "a placed component"),
-    ] {
-        for first in [true, false] {
-            let (seed, result) = unread;
-            let mut steps = vec![step(50, Some("a"), "b", 8.0), step(51, seed, result, 8.0)];
-            if first {
-                steps = vec![step(50, seed, result, 8.0), step(51, Some("a"), "b", 8.0)];
-            }
-            let stated = document(steps, &[ITEM, 50, 51]).stated();
-            assert!(stated.lost(operand), "{operand} {first}");
-            let FeatureOperation::MirrorComponents(mirror) = stated.operation else {
-                panic!("expected a component mirror")
-            };
-            let [seed] = picks(&mirror.seeds) else {
-                panic!("expected one seed")
-            };
-            let Some(PickContext::Occurrence(path)) = &seed.context else {
-                panic!("a seed names an occurrence")
-            };
-            let named = super::super::body::tests::occurrence;
-            assert_eq!(
-                path.0.last().unwrap().occurrence,
-                StepRef::Occurrence(named("a"))
-            );
-            let [result] = mirror.results.as_slice() else {
-                panic!("expected one result")
-            };
-            assert_eq!(result.occurrence, named("b"));
-            assert!(mirror.plane.resolved.is_some());
-        }
+fn an_item_states_the_steps_whose_copies_are_read() {
+    for first in [true, false] {
+        let unread = |record| step(record, Some("c"), "foreign", 8.0);
+        let read = |record| step(record, Some("a"), "b", 8.0);
+        let steps = if first {
+            vec![unread(50), read(51)]
+        } else {
+            vec![read(50), unread(51)]
+        };
+        let stated = document(steps, &[ITEM, 50, 51]).stated();
+        assert!(stated.lost("a placed component"), "{first}");
+        assert_mirrors_a_to_b(stated.operation);
     }
 }
 
-#[test]
-fn an_item_without_a_seed_that_has_a_path_places_each_copy() {
-    let steps = vec![
-        step(50, Some("gone"), "b", 8.0),
-        step(51, Some("lost"), "d", 8.0),
-    ];
-    let stated = document(steps, &[ITEM, 50, 51]).stated();
-    assert!(stated.lost("the mirrored component"));
-    let FeatureOperation::PlaceSet(set) = stated.operation else {
-        panic!("expected a place set")
+fn assert_mirrors_a_to_b(operation: FeatureOperation) {
+    let named = super::super::body::tests::occurrence;
+    let FeatureOperation::MirrorComponents(mirror) = operation else {
+        panic!("expected a component mirror")
+    };
+    let [seed] = picks(&mirror.seeds) else {
+        panic!("expected one seed")
+    };
+    let Some(PickContext::Occurrence(path)) = &seed.context else {
+        panic!("a seed names an occurrence")
     };
     assert_eq!(
-        set.occurrences,
-        ["b", "d"].map(super::super::body::tests::occurrence)
+        path.0.last().unwrap().occurrence,
+        StepRef::Occurrence(named("a"))
     );
+    let [result] = mirror.results.as_slice() else {
+        panic!("expected one result")
+    };
+    assert_eq!(result.occurrence, named("b"));
+    assert!(mirror.plane.resolved.is_some());
+}
+
+/// The occurrence `lost` is not part of the design. Its copy `d` keeps a feature
+/// that names it.
+#[test]
+fn a_seed_without_a_path_leaves_each_step_a_feature() {
+    let lost = |record| step(record, Some("lost"), "d", 8.0);
+    let read = |record| step(record, Some("a"), "b", 8.0);
+
+    let before = document(vec![lost(50), read(51)], &[ITEM, 50, 51]);
+    assert!(!grouped(&before));
+    let stated = before.stated();
+    assert!(stated.lost("the mirrored component"));
+    let FeatureOperation::Place(place) = stated.operation else {
+        panic!("expected a placement")
+    };
+    assert_eq!(place.occurrence, super::super::body::tests::occurrence("d"));
+
+    let after = document(vec![read(50), lost(51)], &[ITEM, 50, 51]);
+    assert!(!grouped(&after));
+    let stated = after.stated();
+    assert!(!stated.lost("the mirrored component"));
+    assert_mirrors_a_to_b(stated.operation);
 }
 
 #[test]

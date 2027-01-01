@@ -729,8 +729,9 @@ fn mirrored(
 
 /// The mirror that a component-mirror item states with its steps, or that one
 /// step states whose item is no operation of its own: each result is the
-/// opposite-hand copy of the seed at the same position. A step whose seed or
-/// result is not read gives neither.
+/// opposite-hand copy of the seed at the same position. A step whose result is
+/// not read gives neither. A seed that is not read leaves no mirror, and each
+/// copy is a placement.
 fn mirror(source: &mut Source<'_>, source_settings: &NativeOptions) -> Option<FeatureOperation> {
     const SEED: &str = "the mirrored component";
     const PLANE: &str = "the mirror plane";
@@ -742,7 +743,7 @@ fn mirror(source: &mut Source<'_>, source_settings: &NativeOptions) -> Option<Fe
     let mut seeds = Vec::with_capacity(steps.len());
     let mut results = Vec::with_capacity(steps.len());
     let mut planes = Vec::with_capacity(steps.len());
-    let (mut seed_unread, mut result_unread) = (false, false);
+    let mut result_unread = false;
     for scope in steps {
         let Some((construction, step, seed_occurrence, result)) =
             mirrored(scope).filter(|(.., result)| source.read.places_occurrence(result))
@@ -755,15 +756,12 @@ fn mirror(source: &mut Source<'_>, source_settings: &NativeOptions) -> Option<Fe
                 .read
                 .held_component(&step.seed_path, seed_occurrence, source.component)
         else {
-            seed_unread = true;
-            continue;
+            source.unread.push(SEED);
+            return None;
         };
         planes.push(StepPlane::read(step, construction, holder, source));
         seeds.push(seed);
         results.push(MirrorResult::new(result.clone()));
-    }
-    if seed_unread {
-        source.unread.push(SEED);
     }
     if seeds.is_empty() {
         return None;

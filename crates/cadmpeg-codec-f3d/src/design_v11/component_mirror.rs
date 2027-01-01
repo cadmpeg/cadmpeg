@@ -12,14 +12,18 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 
+use super::joint::Places;
 use super::records::Records;
 use super::timeline::item_feature_id;
+use super::{owning_definition, root_definition, scope_definition};
+use crate::tree::operand_keys::OperandKeys;
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::configuration::table::ConfiguredValue;
 use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentMirrorStep, DesignDerivedInstanceConstruction, DesignPlacedOccurrences,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopeTailFlags};
+use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
 
 /// A component-mirror item that is one operation with its steps.
 #[derive(Clone)]
@@ -84,6 +88,45 @@ impl<'a> Item<'a> {
 
     pub(super) fn mirrors(&self) -> &[&'a DesignParameterScope] {
         &self.mirrors
+    }
+
+    /// The one component that owns the steps that place a mirror image.
+    pub(super) fn owner(
+        &self,
+        definitions: &[ProductDefinition],
+        naming_spaces: &[DesignComponentNamingSpace],
+    ) -> Option<ProductDefinitionId> {
+        let mut found = self
+            .mirrors
+            .iter()
+            .map(|step| owning_definition(definitions, naming_spaces, step));
+        let owner = found.next()??;
+        found
+            .all(|other| other.as_ref() == Some(&owner))
+            .then_some(owner)
+    }
+
+    /// Whether each seed has a path from the component of the item and from its
+    /// document.
+    fn reaches_seeds(
+        &self,
+        records: &Records,
+        definitions: &[ProductDefinition],
+        places: &Places<'_>,
+    ) -> bool {
+        let document = scope_definition(definitions, document_prefix(self.stream))
+            .unwrap_or_else(|| root_definition(definitions));
+        let owner = self
+            .owner(definitions, &records.design_component_naming_spaces)
+            .unwrap_or_else(|| document.clone());
+        self.mirrors
+            .iter()
+            .filter_map(|step| step.placed_occurrences.as_ref()?.mirror_seed.as_ref())
+            .all(|seed| {
+                [&owner, &document]
+                    .into_iter()
+                    .all(|from| places.path(seed, from).is_some())
+            })
     }
 
     /// The occurrences that the steps place, in timeline order.
@@ -190,7 +233,8 @@ fn is_nested(step: &DesignParameterScope, mirrors: &[&DesignParameterScope]) -> 
 /// The component-mirror items of a design that are one operation each. An item
 /// is none of them where a step is not read, does not follow the item in the
 /// timeline, or has a state of its own, where a configuration cell names a
-/// step, or where the results do not hold each nested copy.
+/// step, where a seed has no path, or where the results do not hold each nested
+/// copy.
 #[derive(Clone, Default)]
 pub(super) struct Items<'a> {
     mirrored: Vec<Item<'a>>,
@@ -225,6 +269,7 @@ impl<'a> Items<'a> {
         }
         let configured = configured(records);
         let tree = Tree::new(definitions, occurrences);
+        let places = Places::new(definitions, occurrences, &OperandKeys::new(&[], &[], &[]));
         for timeline in &records.design_feature_timelines {
             let Some(stream) = native_stream(timeline.id()) else {
                 continue;
@@ -253,8 +298,10 @@ impl<'a> Items<'a> {
                 {
                     continue;
                 }
-                let Some(item) = Item::of(key, timeline.item_tail(item.value), steps)
-                    .filter(|item| tree.holds(item))
+                let Some(item) =
+                    Item::of(key, timeline.item_tail(item.value), steps).filter(|item| {
+                        tree.holds(item) && item.reaches_seeds(records, definitions, &places)
+                    })
                 else {
                     continue;
                 };
