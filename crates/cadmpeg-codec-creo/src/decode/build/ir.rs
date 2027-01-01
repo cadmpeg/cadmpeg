@@ -825,7 +825,7 @@ pub(in super::super) fn build_ir(
         &brep_diagnostics,
         &mut source_carriers,
     )?);
-    let blend_losses = super::design_v11::blends::settle(scan, &mut source_carriers);
+    let blend_losses = super::design_v11::blends::settle(scan, &ir, &mut source_carriers)?;
     let mut design_losses = Vec::new();
     let definition = crate::decode::root_definition(ctx, &mut ir)?.id.clone();
     super::super::appearance::transfer(
