@@ -4,13 +4,10 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::selection::{Picks, Propagation};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::Exactness;
 
 use super::super::body::{propagated, Source};
 use super::Group;
-use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudePrologue};
 
 /// The faces that end an extrusion at a face.
@@ -40,8 +37,7 @@ pub(super) fn state(
     word: u32,
     target: Option<&Group>,
     span: &mut Span<Length>,
-    source: &mut Source<'_>,
-    losses: &mut Vec<LossNote>,
+    source: &Source<'_>,
 ) -> bool {
     let (Some(DesignExtrudeExtent::OneSidedToFace), Some(option)) =
         (prologue.extent(), FaceExtend::new(word))
@@ -60,12 +56,8 @@ pub(super) fn state(
     if !selects_a_face || !matches!(target.picks, Picks::Named(_)) {
         return false;
     }
-    let faces = match option {
-        FaceExtend::SelectedFace => {
-            *extend = Some(Dimension::Literal(true));
-            source.mark("value.span.end.value.extend", Exactness::Inferred);
-            "the selected face alone, extended past its bounds"
-        }
+    match option {
+        FaceExtend::SelectedFace => *extend = Some(Dimension::Literal(true)),
         FaceExtend::AdjoiningFaces => {
             *target = propagated(
                 target.clone(),
@@ -75,17 +67,7 @@ pub(super) fn state(
                     gap: None,
                 },
             );
-            source.mark("value.span.end.value.target.picks", Exactness::Inferred);
-            "the selected face and the faces that adjoin it"
         }
-    };
-    losses.push(
-        F3dLossCode::FeatureExtrudeFaceExtendAssumed
-            .note(format!(
-                "Extrude {} assumes that face-extend option {word} ends it at {faces} (DR-4774).",
-                source.feature
-            ))
-            .with_entity(source.feature.as_str()),
-    );
+    }
     true
 }

@@ -55,6 +55,7 @@ fn an_extrude_to_a_vertex_behind_its_sketch_ends_at_the_vertex() {
     }
     let pick = &end["value"]["inputs"][0]["reference"]["value"]["picks"]["value"][0];
     assert_eq!(pick["resolved"][0]["kind"], "vertex", "{pick}");
+    assert!(extrude["native_options"]["f3d:extent_word"].is_null());
 }
 
 fn extrude(bytes: &[u8], name: &str) -> serde_json::Value {

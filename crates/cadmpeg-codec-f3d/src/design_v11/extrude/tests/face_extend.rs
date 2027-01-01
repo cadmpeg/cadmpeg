@@ -4,6 +4,7 @@
 use cadmpeg_ir::design::selection::{Propagation, RuleTerm, SelectionRule};
 
 use super::*;
+use cadmpeg_f3d_native::records::feature::datum_input::DesignDatumInput;
 
 const ONE_SIDED: DesignExtrudeExtent = DesignExtrudeExtent::OneSidedToFace;
 
@@ -28,37 +29,23 @@ fn with_word(mut document: Document, word: u32) -> Document {
     document
 }
 
-/// The target of the end, its `extend`, the kept option and the messages of
-/// the assumption.
-fn read(
-    document: &Document,
-) -> (
-    SetSelection,
-    Option<Dimension<bool>>,
-    Option<NativeOption>,
-    Vec<String>,
-) {
+/// The target of the end, its `extend` and the kept option.
+fn read(document: &Document) -> (SetSelection, Option<Dimension<bool>>, Option<NativeOption>) {
     let stated = document.stated();
     let Limit::ToGeometry { target, extend, .. } = limits(&stated).1 else {
         panic!("expected a target")
     };
-    let messages = stated
-        .losses
-        .iter()
-        .filter(|loss| loss.code == F3dLossCode::FeatureExtrudeFaceExtendAssumed.kind())
-        .map(|loss| loss.message.clone())
-        .collect();
     let option = extrude(&stated)
         .native_options
         .get(&cadmpeg_ir::codec_name!("f3d:extent_word"))
         .cloned();
-    (target.clone(), extend.clone(), option, messages)
+    (target.clone(), extend.clone(), option)
 }
 
 /// `document` states no choice, and keeps `word` as an option.
 #[track_caller]
 fn keeps(document: &Document, word: i64) {
-    let (target, extend, option, messages) = read(document);
+    let (target, extend, option) = read(document);
     let chained = matches!(&target.picks, Picks::Rule { terms, .. }
         if terms.iter().any(|term| term.propagation.is_some()));
     assert!(!chained);
@@ -67,24 +54,19 @@ fn keeps(document: &Document, word: i64) {
         option,
         Some(NativeOption::Integer(Dimension::Literal(word)))
     );
-    assert!(messages.is_empty(), "{messages:?}");
 }
 
 #[test]
 fn option_one_extends_the_selected_face() {
-    let (target, extend, option, messages) = read(&to_face(ONE_SIDED, 1));
+    let (target, extend, option) = read(&to_face(ONE_SIDED, 1));
     assert_eq!(names(&target), vec![121]);
     assert_eq!(extend, Some(Dimension::Literal(true)));
     assert_eq!(option, None);
-    let [message] = messages.as_slice() else {
-        panic!("expected one message: {messages:?}")
-    };
-    assert!(message.contains("option 1") && message.contains("alone"));
 }
 
 #[test]
 fn option_two_takes_the_faces_that_adjoin_the_selected_face() {
-    let (target, extend, option, messages) = read(&to_face(ONE_SIDED, 2));
+    let (target, extend, option) = read(&to_face(ONE_SIDED, 2));
     let Picks::Rule {
         terms,
         excluded,
@@ -110,31 +92,35 @@ fn option_two_takes_the_faces_that_adjoin_the_selected_face() {
     let (selected, ..) = read(&to_face(ONE_SIDED, 1));
     assert_eq!(seeds.as_slice(), picks(&selected));
     assert_eq!((extend, option), (None, None));
-    let [message] = messages.as_slice() else {
-        panic!("expected one message: {messages:?}")
-    };
-    assert!(message.contains("option 2") && message.contains("adjoin"));
 }
 
 #[test]
-fn the_read_choice_is_marked_as_inferred() {
+fn the_read_choice_is_exact() {
     for (word, field) in [
         (1, "value.span.end.value.extend"),
         (2, "value.span.end.value.target.picks"),
-        (0, ""),
     ] {
-        let marked = to_face(ONE_SIDED, word)
-            .stated()
-            .marks
-            .into_iter()
-            .filter(|mark| mark.exactness == Exactness::Inferred)
-            .map(|mark| mark.field)
-            .collect::<Vec<_>>();
-        assert_eq!(
-            marked.iter().any(|mark| mark == field),
-            word != 0,
-            "{marked:?}"
-        );
+        let marks = to_face(ONE_SIDED, word).stated().marks;
+        assert!(marks.iter().all(|mark| mark.field != field), "{word}");
+    }
+}
+
+#[test]
+fn a_target_point_has_no_face_that_the_option_selects() {
+    for word in [0, 1, 2] {
+        let mut document = to_face(ONE_SIDED, word);
+        document.records.design_face_operands.clear();
+        document.records.design_parameter_scopes[0].datum_inputs = vec![DesignDatumInput {
+            record_index: 121,
+            entity: None,
+            point_native_id: None,
+            position: Some(FinitePoint3::new(Point3::new(30.0, -20.0, 8.0)).unwrap()),
+        }];
+        let stated = document.stated();
+        assert!(matches!(limits(&stated).1, Limit::ToPoint(_)), "{word}");
+        assert!(!extrude(&stated)
+            .native_options
+            .contains_key(&cadmpeg_ir::codec_name!("f3d:extent_word")));
     }
 }
 
@@ -146,7 +132,6 @@ fn the_offset_of_the_target_stays_beside_the_option() {
             panic!("expected a target")
         };
         assert_eq!(offset, &Some(LimitOffset::Distance(parameter(0))));
-        assert!(stated.noted(F3dLossCode::FeatureExtrudeFaceExtendAssumed));
     }
 }
 

@@ -196,11 +196,9 @@ pub(super) fn extrude(
     unused(prologue, &measures, &faces, source);
     at_target::state(stored, last, at_body, &mut span, &faces, source, losses);
     if let Some(span) = &mut span {
-        let at_point = |group: &&Group| limit_point::read(group, source).is_some();
-        if ends_at_geometry(span) || faces.ends.iter().any(at_point) {
+        if ends_at_geometry(span) {
             match extent_word(prologue) {
-                Some(word)
-                    if face_extend::state(prologue, word, faces.end(), span, source, losses) => {}
+                Some(word) if face_extend::state(prologue, word, faces.end(), span, source) => {}
                 Some(word) => {
                     native_options.insert(
                         cadmpeg_ir::codec_name!("f3d:extent_word"),
@@ -739,7 +737,7 @@ fn ends_at_geometry(span: &Span<Length>) -> bool {
     };
     [start, end]
         .iter()
-        .any(|limit| matches!(***limit, Limit::ToGeometry { .. } | Limit::ToPoint(_)))
+        .any(|limit| matches!(***limit, Limit::ToGeometry { .. }))
 }
 
 fn extent_word(prologue: DesignExtrudePrologue) -> Option<u32> {
