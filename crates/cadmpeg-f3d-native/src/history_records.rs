@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::records::feature::scope_layout::sole;
+use crate::records::topology::body_recipe::DesignBodyLink;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::parallel;
@@ -1578,6 +1579,9 @@ pub struct AsmHistoricalBodyDesignLink {
     /// The group of the link states a length other than that of its Design id.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub length_assumed: bool,
+    /// The links of the body before this one, in the order of their ordinals.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<DesignBodyLink>,
 }
 
 /// Stable axis-bearing curve carrier value in one historical B-rep state.

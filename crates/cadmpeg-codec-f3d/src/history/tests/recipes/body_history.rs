@@ -273,6 +273,7 @@ fn charged_sole_body_case(
                     design_id: design_id.to_owned(),
                     design_reference: 8,
                     length_assumed,
+                    earlier: Vec::new(),
                 },
             )
             .into_iter()
@@ -384,6 +385,7 @@ fn an_operand_refused_the_only_body_takes_no_slot_from_its_recipe_identity() {
                 design_id: design_id.into(),
                 design_reference: 8,
                 length_assumed: false,
+                earlier: Vec::new(),
             },
         ]
         .into(),
@@ -484,6 +486,7 @@ fn identity_slots(
                 design_id: design_id.into(),
                 design_reference: 8,
                 length_assumed: false,
+                earlier: Vec::new(),
             },
         ]
         .into(),
@@ -571,6 +574,7 @@ fn identity_slots(
                 design_id: "2036".into(),
                 design_reference: 8,
                 length_assumed: false,
+                earlier: Vec::new(),
             },
         ]
         .into();
@@ -766,6 +770,7 @@ fn charged_case(
                     design_id: "308".into(),
                     design_reference,
                     length_assumed: false,
+                    earlier: Vec::new(),
                 }
             })
             .collect(),
@@ -866,6 +871,15 @@ fn the_last_design_link_of_a_body_can_store_a_longer_design_id_than_its_first() 
             .map(|link| (link.body, link.design_id.as_str(), link.design_reference))
             .collect::<Vec<_>>(),
         [(4, "1092", 7)]
+    );
+    assert_eq!(
+        topology.body_design_links[0].earlier,
+        [
+            cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyLink {
+                design_id: "307".into(),
+                design_reference: 8,
+            }
+        ]
     );
 }
 

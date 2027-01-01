@@ -104,6 +104,7 @@ fn a_body_link_in_the_history_of_the_candidate_faces_proves_that_history() {
             design_id: "2036".into(),
             design_reference: 8,
             length_assumed,
+            earlier: Vec::new(),
         }]
     };
     let charged = |first: &[_], second: &[_]| {

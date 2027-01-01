@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bind_combine_tools, tool_occurrence_losses, ComponentSources};
+use crate::history::recipe_chains::tests as recipe_chains;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
@@ -22,7 +23,8 @@ use cadmpeg_f3d_native::records::recipes::{
     ConstructionRecipeSelector, DesignComponentBodyContext, DesignComponentNamingSpace,
 };
 use cadmpeg_f3d_native::records::topology::body_recipe::{
-    DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignComponentBody, DesignOperandOwner,
+    DesignBodyLink, DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignComponentBody,
+    DesignOperandOwner,
 };
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -75,6 +77,7 @@ fn history(source: &str, states: &[(i64, Links<'_>)]) -> AsmHistory {
                                     design_id: design_id.into(),
                                     design_reference,
                                     length_assumed: false,
+                                    earlier: Vec::new(),
                                 }
                             })
                             .collect(),
@@ -343,6 +346,7 @@ fn a_tool_of_another_component_selects_the_body_whose_last_link_its_recipe_store
             brep_source: "b.smbh".into(),
             slot: 5,
             named_by_node: false,
+            named_by_chain: false,
         })
     );
 }
@@ -410,6 +414,7 @@ fn bound_in_two_documents(slots: [i64; 2], finalized: bool) -> [DesignBodyRecipe
             brep_source: "b.smbh".into(),
             slot: slots[1],
             named_by_node: false,
+            named_by_chain: false,
         });
     }
     bind_combine_tools(
@@ -506,6 +511,15 @@ const TARGET_GROUP: u32 = 104;
 /// The tool and the target of a `Split`. The tool has the context `tool` and the
 /// target the context `target`.
 fn split(tool: &str, target: &str, links: Links<'_>) -> [DesignBodyRecipeOperand; 2] {
+    let b = history("b", &[(7, links), (6, links)]);
+    split_with(operand(TOOL, 1, tool, 1), target, b)
+}
+
+fn split_with(
+    tool: DesignBodyRecipeOperand,
+    target: &str,
+    b: AsmHistory,
+) -> [DesignBodyRecipeOperand; 2] {
     let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#100"),
         DesignFeatureKind::Split,
@@ -524,7 +538,7 @@ fn split(tool: &str, target: &str, links: Links<'_>) -> [DesignBodyRecipeOperand
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let mut operands = [operand(TOOL, 1, tool, 1), operand(TARGET, 3, target, 1)];
+    let mut operands = [tool, operand(TARGET, 3, target, 1)];
     for (operand, group_record_index) in operands.iter_mut().zip([TOOL_GROUP, TARGET_GROUP]) {
         operand.owner = DesignOperandOwner::Group {
             group_record_index,
@@ -538,7 +552,7 @@ fn split(tool: &str, target: &str, links: Links<'_>) -> [DesignBodyRecipeOperand
         sources(&components()),
         &[
             history("a", &[(2, &[(1, "301", 7)]), (1, &[(1, "301", 7)])]),
-            history("b", &[(7, links), (6, links)]),
+            b,
         ],
         &mut Vec::new(),
     );
@@ -672,6 +686,7 @@ fn in_b(slot: i64, named_by_node: bool) -> DesignComponentBody {
         brep_source: "b.smbh".into(),
         slot,
         named_by_node,
+        named_by_chain: false,
     }
 }
 
@@ -745,4 +760,112 @@ fn a_node_that_shares_its_body_with_another_operand_binds_nothing() {
             "{nodes:?}"
         );
     }
+}
+
+fn by_chain(slot: i64) -> DesignComponentBody {
+    DesignComponentBody {
+        named_by_chain: true,
+        ..in_b(slot, false)
+    }
+}
+
+/// A tool of the component of the history `b` whose recipe stores the links
+/// 1090:1, 1091:2 and 1092:7.
+fn chained_tool() -> DesignBodyRecipeOperand {
+    let mut tool = operand(TOOL, 3, CONTEXTS[1], 1);
+    tool.earlier_links = [("1090", 1), ("1091", 2)]
+        .map(|(design_id, design_reference)| DesignBodyLink {
+            design_id: design_id.into(),
+            design_reference,
+        })
+        .into();
+    tool
+}
+
+const TWO_LAST_LINKS: recipe_chains::Bodies<'_> = &[
+    (5, &[("1090", 1), ("1091", 2), ("1092", 7)]),
+    (6, &[("1090", 1), ("1091", 2), ("1092", 8), ("1092", 7)]),
+];
+const EDITED: recipe_chains::Bodies<'_> = &[
+    (5, &[("1090", 1), ("1093", 3)]),
+    (6, &[("1090", 1), ("1091", 2), ("1093", 3)]),
+];
+
+#[test]
+fn a_tool_whose_last_link_names_no_single_body_takes_the_body_of_all_its_links() {
+    for (bodies, slot_of_tool) in [(TWO_LAST_LINKS, 5), (EDITED, 6)] {
+        let mut scope = combine();
+        let DesignScopePayloadMut::Combine(slot) = scope.payload_mut() else {
+            panic!("Combine payload");
+        };
+        let tools = &mut slot.operation.as_mut().unwrap().tools;
+        let mut further = tools.first.clone();
+        further.record_index = SECOND_TOOL;
+        tools.additional.push(further);
+        let recipes = [
+            recipe(TARGET, "301", 7),
+            recipe(TOOL, "1092", 7),
+            recipe(SECOND_TOOL, "1093", 8),
+        ];
+        let histories = [
+            history("a", &[(2, &[(1, "1092", 7)]), (1, &[(1, "301", 7)])]),
+            recipe_chains::history("b", &[bodies]),
+        ];
+        let mut operands = [
+            operand(TARGET, 1, CONTEXTS[0], 1),
+            chained_tool(),
+            operand(SECOND_TOOL, 5, CONTEXTS[1], 1),
+        ];
+        bind_combine_tools(
+            &mut operands,
+            &recipes,
+            &[scope],
+            sources(&components()),
+            &histories,
+            &mut Vec::new(),
+        );
+        let [_, tool, second] = operands;
+        assert_eq!(tool.component_body, Some(by_chain(slot_of_tool)));
+        assert_eq!(tool.resolved_body_slot, None);
+        assert_eq!(second.component_body, None);
+    }
+}
+
+#[test]
+fn two_tools_that_share_a_body_by_their_links_take_none() {
+    let mut scope = combine();
+    let DesignScopePayloadMut::Combine(slot) = scope.payload_mut() else {
+        panic!("Combine payload");
+    };
+    let tools = &mut slot.operation.as_mut().unwrap().tools;
+    let mut further = tools.first.clone();
+    further.record_index = SECOND_TOOL;
+    tools.additional.push(further);
+    let mut second = operand(SECOND_TOOL, 5, CONTEXTS[1], 1);
+    second.earlier_links = chained_tool().earlier_links;
+    let mut operands = [operand(TARGET, 1, CONTEXTS[0], 1), chained_tool(), second];
+    bind_combine_tools(
+        &mut operands,
+        &[
+            recipe(TARGET, "301", 7),
+            recipe(TOOL, "1092", 7),
+            recipe(SECOND_TOOL, "1092", 7),
+        ],
+        &[scope],
+        sources(&components()),
+        &[
+            history("a", &[(2, &[(1, "1092", 7)]), (1, &[(1, "301", 7)])]),
+            recipe_chains::history("b", &[TWO_LAST_LINKS]),
+        ],
+        &mut Vec::new(),
+    );
+    assert!(operands.iter().all(|tool| tool.component_body.is_none()));
+}
+
+#[test]
+fn a_split_tool_takes_the_body_of_all_its_links() {
+    let b = recipe_chains::history("b", &[EDITED]);
+    let [tool, _] = split_with(chained_tool(), CONTEXTS[0], b);
+    assert_eq!(tool.component_body, Some(by_chain(6)));
+    assert_eq!(tool.resolved_body_slot, None);
 }

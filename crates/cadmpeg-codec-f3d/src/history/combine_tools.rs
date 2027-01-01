@@ -8,6 +8,7 @@ use super::body_recipe_operands::{
 };
 use super::brep_source::{entity_slot, historical_brep_source, is_history_of_blob};
 use super::linked_states::inferred_history_losses;
+use super::recipe_chains::named_body;
 use super::{finalized_documents, projection_was_finalized};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
@@ -114,7 +115,11 @@ pub(crate) fn bind_combine_tools(
                 let links = links.get_or_init(|| LastBodyLinks::new(histories));
                 let linked = other
                     .history(document_prefix(&operand.id), histories)
-                    .and_then(|history| linked_body(links, histories, history, operand, &recipes));
+                    .and_then(|history| {
+                        linked_body(links, histories, history, operand, &recipes).or_else(|| {
+                            Some((chained_body(&histories[history], operand, &recipes)?, None))
+                        })
+                    });
                 if let Some((body, assumed)) = linked {
                     charged.extend(assumed.map(|loss| (position, loss)));
                     separated.push((position, Some(body)));
@@ -162,6 +167,7 @@ pub(crate) fn bind_combine_tools(
                             .is_none_or(|link| !links_other_bodies(history, link, body.slot))
                     })
                 });
+                let body = body.or_else(|| chained_body(&histories[history?], operand, &recipes));
                 separated.push((position, body));
                 elsewhere.push(position);
             } else if let Some(slot) = operand.resolved_body_slot {
@@ -181,7 +187,7 @@ pub(crate) fn bind_combine_tools(
                 }
             }
         }
-        release_shared_nodes(&mut separated[of_scope..]);
+        release_shared_bodies(&mut separated[of_scope..]);
     }
     let copies = copies_of_tools(operands, &elsewhere, &recipes);
     separated.extend(copies.into_iter().map(|position| (position, None)));
@@ -255,6 +261,7 @@ fn linked_body(
         brep_source: historical_brep_source(&histories[history].id)?.to_owned(),
         slot: linked.body,
         named_by_node: false,
+        named_by_chain: false,
     };
     let assumed = linked
         .length_assumed
@@ -278,6 +285,29 @@ fn node_body(
         brep_source: historical_brep_source(&history.id)?.to_owned(),
         slot: entity_slot(row.body.as_ref()?.as_str())?,
         named_by_node: true,
+        named_by_chain: false,
+    })
+}
+
+/// The body of `history` that all Design links of the recipe of `operand` name
+/// together.
+fn chained_body(
+    history: &AsmHistory,
+    operand: &DesignBodyRecipeOperand,
+    recipes: &FastMap<&str, Option<&ConstructionRecipe>>,
+) -> Option<DesignComponentBody> {
+    let last = design_link(operand, recipes)?;
+    let links = operand
+        .earlier_links
+        .iter()
+        .map(|link| (link.design_id.as_str(), link.design_reference))
+        .chain([last])
+        .collect::<Vec<_>>();
+    Some(DesignComponentBody {
+        brep_source: historical_brep_source(&history.id)?.to_owned(),
+        slot: named_body(history, &links)?,
+        named_by_node: false,
+        named_by_chain: true,
     })
 }
 
@@ -320,18 +350,22 @@ fn names_shared_body(
             > 1
 }
 
-/// Leaves a tool without a body where its node names the body that the recipe of
-/// another tool of the same `Combine` names.
-fn release_shared_nodes(tools: &mut [(usize, Option<DesignComponentBody>)]) {
-    let by_recipe = tools
+/// Leaves a tool without a body where its node or the chain of its links names
+/// the body of another tool of the same `Combine`.
+fn release_shared_bodies(tools: &mut [(usize, Option<DesignComponentBody>)]) {
+    let named = tools
         .iter()
         .filter_map(|(_, body)| body.as_ref())
-        .filter(|body| !body.named_by_node)
         .map(|body| (body.brep_source.clone(), body.slot))
-        .collect::<HashSet<_>>();
+        .collect::<Vec<_>>();
     for (_, body) in tools {
         if body.as_ref().is_some_and(|body| {
-            body.named_by_node && by_recipe.contains(&(body.brep_source.clone(), body.slot))
+            (body.named_by_node || body.named_by_chain)
+                && named
+                    .iter()
+                    .filter(|(source, slot)| (source, *slot) == (&body.brep_source, body.slot))
+                    .count()
+                    > 1
         }) {
             *body = None;
         }
