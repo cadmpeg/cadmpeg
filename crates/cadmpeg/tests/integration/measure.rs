@@ -581,10 +581,11 @@ fn surface_rows_hold_carrier_parameters_only() {
     assert_eq!(lines[0].join("\t"), SURFACE_HEADER);
     assert_eq!(lines.len(), 3);
     assert_eq!(
-        &lines[1][..7],
+        &lines[1][..8],
         [
             "step:data:surface#16",
             "model",
+            "",
             "",
             "",
             "cylinder",
@@ -592,16 +593,16 @@ fn surface_rows_hold_carrier_parameters_only() {
             "20"
         ]
     );
-    assert_eq!(lines[1][10], "identity");
-    assert_eq!(lines[1][12], "step:data:face#46");
+    assert_eq!(lines[1][11], "identity");
+    assert_eq!(lines[1][13], "step:data:face#46");
     assert_eq!(
-        &lines[2][..6],
-        ["step:data:surface#18", "model", "", "", "plane", ""]
+        &lines[2][..7],
+        ["step:data:surface#18", "model", "", "", "", "plane", ""]
     );
-    assert_eq!(lines[2][12], "step:data:face#63");
+    assert_eq!(lines[2][13], "step:data:face#63");
     for row in &lines[1..] {
         assert_eq!(row.len(), lines[0].len());
-        assert_eq!(row[13], "measured");
+        assert_eq!(row[14], "measured");
     }
 
     cadmpeg()
