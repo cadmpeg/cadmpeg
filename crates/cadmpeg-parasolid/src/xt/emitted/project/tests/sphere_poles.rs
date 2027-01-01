@@ -25,12 +25,17 @@ use crate::xt::identity::XtScopeRole;
 /// circles and the edge #3 without a curve, which runs from the last of
 /// `corners` to the first.
 fn three_circles_and_one_bare_edge(corners: [Point3; 4]) -> ProjectedBrep {
+    bare_edge_ring("pole", corners)
+}
+
+/// The same face with its records in `scope`.
+fn bare_edge_ring(scope: &str, corners: [Point3; 4]) -> ProjectedBrep {
     let up = Vector3::new(0.0, 0.0, 1.0);
     let across = Vector3::new(1.0, 0.0, 0.0);
     let origin = Point3::new(0.0, 0.0, 0.0);
-    let surface = SurfaceId::mint("test:pole:surface#1").unwrap();
-    let face = FaceId::mint("test:pole:face#1").unwrap();
-    let owner_loop = LoopId::mint("test:pole:loop#1").unwrap();
+    let surface = SurfaceId::mint(format!("test:{scope}:surface#1")).unwrap();
+    let face = FaceId::mint(format!("test:{scope}:face#1")).unwrap();
+    let owner_loop = LoopId::mint(format!("test:{scope}:loop#1")).unwrap();
     let mut out = ProjectedBrep::default();
     out.surfaces.push(Surface::new(
         surface.clone(),
@@ -38,16 +43,16 @@ fn three_circles_and_one_bare_edge(corners: [Point3; 4]) -> ProjectedBrep {
             SphereSurface::try_new(origin, up, across, 2.0).unwrap(),
         )),
     ));
-    let vertex = |index: usize| VertexId::mint(format!("test:pole:vertex#{index}")).unwrap();
-    let coedge = |index: usize| CoedgeId::mint(format!("test:pole:coedge#{index}")).unwrap();
+    let vertex = |index: usize| VertexId::mint(format!("test:{scope}:vertex#{index}")).unwrap();
+    let coedge = |index: usize| CoedgeId::mint(format!("test:{scope}:coedge#{index}")).unwrap();
     for (index, corner) in corners.into_iter().enumerate() {
-        let point = PointId::mint(format!("test:pole:point#{index}")).unwrap();
+        let point = PointId::mint(format!("test:{scope}:point#{index}")).unwrap();
         let position = FinitePoint3::new(corner).unwrap();
         out.points.push(Point::new(point.clone(), position, None));
         out.vertices.push(Vertex::new(vertex(index), point));
-        let edge = EdgeId::mint(format!("test:pole:edge#{index}")).unwrap();
+        let edge = EdgeId::mint(format!("test:{scope}:edge#{index}")).unwrap();
         let curve = (index < 3).then(|| {
-            let curve = CurveId::mint(format!("test:pole:curve#{index}")).unwrap();
+            let curve = CurveId::mint(format!("test:{scope}:curve#{index}")).unwrap();
             out.curves.push(Curve::new(
                 curve.clone(),
                 CurveGeometry::Solved(SolvedCurveGeometry::Circle(
@@ -77,13 +82,26 @@ fn three_circles_and_one_bare_edge(corners: [Point3; 4]) -> ProjectedBrep {
     });
     out.faces.push(Face::new(
         face,
-        ShellId::mint("test:pole:shell#1").unwrap(),
+        ShellId::mint(format!("test:{scope}:shell#1")).unwrap(),
         surface,
         Sense::Forward,
         FaceLoops::Unspecified {
             loops: vec![owner_loop],
         },
     ));
+    out
+}
+
+/// A face of the same sphere in `scope` with a ring of three circles through the pole.
+fn ring_through_pole(scope: &str) -> ProjectedBrep {
+    let pole = Point3::new(0.0, 0.0, 2.0);
+    let mut out = bare_edge_ring(scope, [pole, EQUATOR[0], EQUATOR[1], pole]);
+    out.edges.truncate(3);
+    out.coedges.truncate(3);
+    let [first, last] = [0, 2].map(|index| out.vertices[index].id.clone());
+    out.edges[2].ends = Some(EdgeEnds::new(last, first));
+    let ring = out.coedges.iter().map(|coedge| coedge.id.clone()).collect();
+    out.loops[0].boundary = LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap());
     out
 }
 
@@ -191,35 +209,63 @@ fn an_edge_that_two_sphere_faces_share_collapses_once() {
     assert_eq!(degenerate_points(&brep), [pole]);
 }
 
+fn seam_ids(brep: &ProjectedBrep) -> Vec<CurveId> {
+    synthesize_sphere_seams(
+        BrepArenas::of(brep),
+        SphereSeamInputs {
+            policy: &DerivedPassPolicy,
+            scope_role: XtScopeRole::Stream(0),
+            edge_key_prefix: "sphere-seam:",
+            face_key_prefix: "sphere-seam-face:",
+            label: "derived_sphere_seam",
+        },
+    )
+    .unwrap()
+    .steps
+    .into_iter()
+    .filter_map(|step| match step {
+        SeamStep::Curve(curve) => Some(curve.id),
+        _ => None,
+    })
+    .collect::<Vec<_>>()
+}
+
 #[test]
 fn a_seam_keeps_its_id_when_another_face_precedes_its_face() {
-    let seam_ids = |brep: &ProjectedBrep| {
-        synthesize_sphere_seams(
-            BrepArenas::of(brep),
-            SphereSeamInputs {
-                policy: &DerivedPassPolicy,
-                scope_role: XtScopeRole::Stream(0),
-                edge_key_prefix: "sphere-seam:",
-                face_key_prefix: "sphere-seam-face:",
-                label: "derived_sphere_seam",
-            },
-        )
-        .unwrap()
-        .steps
-        .into_iter()
-        .filter_map(|step| match step {
-            SeamStep::Curve(curve) => Some(curve.id),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-    };
     let pole = Point3::new(0.0, 0.0, 2.0);
-    let mut brep = three_circles_and_one_bare_edge([pole, EQUATOR[0], EQUATOR[1], pole]);
-    let alone = seam_ids(&brep);
-    assert_eq!(alone.len(), 1);
-    let mut other = brep.faces[0].clone();
-    other.id = FaceId::mint("test:pole:face#2").unwrap();
-    other.loops = FaceLoops::Unspecified { loops: Vec::new() };
-    brep.faces.insert(0, other);
-    assert_eq!(seam_ids(&brep), alone);
+    for mut brep in [
+        bare_edge_ring("pole", [pole, EQUATOR[0], EQUATOR[1], pole]),
+        ring_through_pole("pole"),
+    ] {
+        let alone = seam_ids(&brep);
+        assert_eq!(alone.len(), 1);
+        let mut other = brep.faces[0].clone();
+        other.id = FaceId::mint("test:pole:face#2").unwrap();
+        other.loops = FaceLoops::Unspecified { loops: Vec::new() };
+        brep.faces.insert(0, other);
+        assert_eq!(seam_ids(&brep), alone);
+    }
+}
+
+#[test]
+fn the_seams_of_two_faces_with_one_key_in_two_scopes_have_two_ids() {
+    let pole = Point3::new(0.0, 0.0, 2.0);
+    let bare = |scope: &str| bare_edge_ring(scope, [pole, EQUATOR[0], EQUATOR[1], pole]);
+    for [mut brep, other] in [
+        ["first", "second"].map(bare),
+        ["first", "second"].map(ring_through_pole),
+    ] {
+        brep.surfaces.extend(other.surfaces);
+        brep.points.extend(other.points);
+        brep.vertices.extend(other.vertices);
+        brep.curves.extend(other.curves);
+        brep.edges.extend(other.edges);
+        brep.coedges.extend(other.coedges);
+        brep.loops.extend(other.loops);
+        brep.faces.extend(other.faces);
+        let [first, second] = &seam_ids(&brep)[..] else {
+            panic!("one seam for each face");
+        };
+        assert_ne!(first, second);
+    }
 }

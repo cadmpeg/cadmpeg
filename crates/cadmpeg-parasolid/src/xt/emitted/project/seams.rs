@@ -11,7 +11,7 @@ use super::{
 
 use cadmpeg_ir::geometry::periods::pole_travel;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
-use cadmpeg_ir::ids::PcurveId;
+use cadmpeg_ir::ids::{IdentityKey, PcurveId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::band_seam::BandSeam;
@@ -411,7 +411,8 @@ pub fn synthesize_band_seams(
         let Ok(line) = cadmpeg_ir::geometry::analytic::LineCurve::try_new(pa, direction) else {
             continue;
         };
-        let suffix = format!("{}{}", inputs.key_prefix, face_id.key());
+        let suffix = scoped_key(face_id.as_str(), face_id.key());
+        let suffix = format!("{}{}", inputs.key_prefix, suffix.as_str());
         let curve_id: CurveId = mint(
             inputs.policy,
             inputs.scope_role,
@@ -708,6 +709,13 @@ pub struct SphereSeams {
     pub steps: Vec<SeamStep>,
 }
 
+/// The key of a record derived from the one record `id`, whose key is `key`: the scope of `id`,
+/// then its key. Records of two streams of one site can have the same key.
+pub(crate) fn scoped_key(id: &str, key: IdentityKey) -> IdentityKey {
+    let scope = id.split(':').nth(1).unwrap_or_default();
+    IdentityKey::encode_key_text(scope).colon(key)
+}
+
 /// Synthesize the degenerate seam curve and pole seam of sphere faces.
 ///
 /// A four-coedge sphere face with three circle edges and one curve-less edge
@@ -847,11 +855,9 @@ pub fn synthesize_sphere_seams(
         let Ok(degenerate) = cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(point) else {
             continue;
         };
-        let key = format!(
-            "{}{}",
-            inputs.edge_key_prefix,
-            edges_local[edge_index].id.key()
-        );
+        let edge = &edges_local[edge_index].id;
+        let key = scoped_key(edge.as_str(), edge.key());
+        let key = format!("{}{}", inputs.edge_key_prefix, key.as_str());
         let curve_id: CurveId = mint(
             inputs.policy,
             inputs.scope_role,
@@ -1033,7 +1039,8 @@ pub fn synthesize_sphere_seams(
         else {
             continue;
         };
-        let key = format!("{}{}", inputs.face_key_prefix, face.key());
+        let key = scoped_key(face.as_str(), face.key());
+        let key = format!("{}{}", inputs.face_key_prefix, key.as_str());
         let curve_id: CurveId = mint(
             inputs.policy,
             inputs.scope_role,
