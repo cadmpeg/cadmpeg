@@ -1970,7 +1970,13 @@ fn shown_by(
         let point = sample_point(sampled, region, outline, tolerance);
         let (inside, outside) = probes(point, outline, &uses, tolerance);
         for point in outside {
-            if matches!(change.over(point, tolerance).ok()?, Some(Over::Changed(_))) {
+            let is_changed = matches!(change.over(point, tolerance).ok()?, Some(Over::Changed(_)));
+            // A sliver between two regions gives each of them a side of its own.
+            if is_changed
+                && !outlines
+                    .iter()
+                    .any(|outline| carrier_pieces_contain(&outline.segments(), point, tolerance))
+            {
                 return None;
             }
         }
