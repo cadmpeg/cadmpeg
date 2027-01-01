@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! IR → STEP Part 21 builder.
 
+use cadmpeg_ir::topology::owners::{curves_of_edges, loops_from_faces};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::Write;
@@ -1596,17 +1597,12 @@ impl<'a> Builder<'a> {
             cadmpeg_core::parallelism() > 1 && geom.faces.len() + geom.edges.len() >= 512;
 
         let build_coedge_maps = || {
-            let mut loop_faces =
-                FastMap::with_capacity_and_hasher(geom.loops.len(), FastBuildHasher::default());
-            for face in &geom.faces {
-                for loop_id in face.loops.stated() {
-                    loop_faces.insert(loop_id.as_str(), face);
-                }
-            }
+            let faces = geom.faces.iter().map(|face| (&face.id, face)).collect();
+            let loop_faces = loops_from_faces(&faces, &geom.loops);
             let mut coedge_faces =
                 FastMap::with_capacity_and_hasher(geom.coedges.len(), FastBuildHasher::default());
             for loop_ in &geom.loops {
-                let Some(face) = loop_faces.get(loop_.id.as_str()).copied() else {
+                let Some(face) = loop_faces.get(&loop_.id).copied() else {
                     continue;
                 };
                 for coedge in loop_.coedges() {
@@ -2266,12 +2262,9 @@ impl<'a> Builder<'a> {
         if self.unwritten_geometry_carriers.is_empty() {
             return;
         }
-        let edge_curves: FastMap<&str, &str> = self
-            .ir
-            .geometry
-            .edges
-            .iter()
-            .filter_map(|edge| Some((edge.id.as_str(), edge.carrier.curve()?.as_str())))
+        let edge_curves: FastMap<&str, &str> = curves_of_edges(&self.ir.geometry.edges)
+            .into_iter()
+            .map(|(edge, curve)| (edge.as_str(), curve.as_str()))
             .collect();
         let used_surfaces = self.used_surfaces();
         let curve_written = |curve: &str| {

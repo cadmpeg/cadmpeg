@@ -362,6 +362,26 @@ fn mate_quantity_losses_name_enabled_and_unknown_parameter_ids() {
 }
 
 #[test]
+fn a_mate_with_an_unread_suppression_keeps_its_joint() {
+    let mut definition = definition();
+    let mut feature = mate("nativeMate", "REVOLUTE");
+    feature["suppressed"] = json!("yes");
+    definition["rootAssembly"]["features"] = json!([feature]);
+    let (model, report) = read(definition);
+    let joints = joint_features(&model.ir);
+    assert_eq!(joints.len(), 1);
+    assert_eq!(
+        joints[0].suppressed,
+        Some(cadmpeg_ir::design::dimension::Dimension::Literal(false))
+    );
+    assert!(loss(
+        &report,
+        "onshape/assembly.record-unsupported",
+        Charge::Any
+    ));
+}
+
+#[test]
 fn depth_limit_preserves_the_reference_at_the_last_supported_level() {
     let assembly = |ordinal: usize| json!({"id":format!("sub-{ordinal}"),"name":format!("sub-{ordinal}"),"type":"Assembly","documentId":"document","elementId":format!("nested-{ordinal}"),"configuration":"default"});
     let mut definition = definition();

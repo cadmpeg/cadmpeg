@@ -2752,7 +2752,10 @@ fn build_once(
         document["occurrences"] = json!(assembly.occurrence_records);
     }
     if !assembly.hidden_occurrences.is_empty() {
-        document["visibility"] = json!({"hidden_occurrences": assembly.hidden_occurrences});
+        document["visibility"]["hidden_occurrences"] = json!(assembly.hidden_occurrences);
+    }
+    if !appearances.hidden_bodies.is_empty() {
+        document["visibility"]["hidden_bodies"] = json!(appearances.hidden_bodies);
     }
     if !body_components.is_empty() {
         document["body_components"] = json!(body_components);

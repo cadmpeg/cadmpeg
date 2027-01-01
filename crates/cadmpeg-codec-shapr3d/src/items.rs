@@ -18,7 +18,7 @@ use cadmpeg_ir::ExternalDocument;
 use serde_json::Value as JsonValue;
 
 use crate::loss::Shapr3dLossCode;
-use crate::material::{MaterialColor, MaterialTable};
+use crate::material::{MaterialColor, MaterialRow, MaterialTable};
 use crate::names::{
     is_identity_mat4, mat4_meters_to_transform, CallTable, HistoryNameTable, ReplayResult,
     IDENTITY_MAT4,
@@ -88,6 +88,8 @@ pub(crate) struct WorkspaceItems {
     pub(crate) imported_face_colors: BTreeMap<(i64, i64), MaterialColor>,
     pub(crate) folders: Vec<FolderRecord>,
     pub(crate) units: Option<DocumentUnit>,
+    /// A stored unit setting is there and does not read.
+    pub(crate) units_unread: bool,
     pub(crate) has_unrecognized_calls: bool,
     pub(crate) shared_partitions: usize,
     pub(crate) shared_instances: usize,
@@ -123,6 +125,9 @@ pub(crate) fn read_workspace_items_with_history(
 ) -> Result<WorkspaceItems, CodecError> {
     let mut items = WorkspaceItems {
         units: parse_document_units(settings),
+        units_unread: settings
+            .get("UISerialization")
+            .is_some_and(|raw| !raw.is_empty() && serde_json::from_str::<JsonValue>(raw).is_err()),
         ..WorkspaceItems::default()
     };
 
@@ -249,15 +254,17 @@ fn read_history_metadata(
                 continue;
             };
             if let Some((body_id, face_id)) = names.unwrap_import_face_name(anchor_target) {
-                if let Some(mat) = materials.get(mat_id) {
-                    if mat.color == MaterialColor::DefinitionRequired {
-                        checked_inc(&mut items.unresolved_material_definitions)?;
+                match materials.get(mat_id) {
+                    Some(MaterialRow::Read(mat)) => {
+                        if mat.color == MaterialColor::DefinitionRequired {
+                            checked_inc(&mut items.unresolved_material_definitions)?;
+                        }
+                        items
+                            .imported_face_colors
+                            .insert((body_id, face_id), mat.color);
                     }
-                    items
-                        .imported_face_colors
-                        .insert((body_id, face_id), mat.color);
-                } else {
-                    checked_inc(&mut items.missing_face_materials)?;
+                    Some(MaterialRow::Undecoded) => {}
+                    None => checked_inc(&mut items.missing_face_materials)?,
                 }
             } else {
                 checked_inc(&mut items.unresolved_native_face_materials)?;
@@ -314,13 +321,15 @@ fn read_history_metadata(
                     .and_then(|mid| folder_by_meta.get(&mid).cloned());
                 if let Some((_, mat_id)) = meta_rows.material {
                     item.material_instance_id = Some(mat_id);
-                    if let Some(mat) = materials.get(mat_id) {
-                        if mat.color == MaterialColor::DefinitionRequired {
-                            checked_inc(&mut items.unresolved_material_definitions)?;
+                    match materials.get(mat_id) {
+                        Some(MaterialRow::Read(mat)) => {
+                            if mat.color == MaterialColor::DefinitionRequired {
+                                checked_inc(&mut items.unresolved_material_definitions)?;
+                            }
+                            item.color = Some(mat.color);
                         }
-                        item.color = Some(mat.color);
-                    } else {
-                        checked_inc(&mut items.missing_body_materials)?;
+                        Some(MaterialRow::Undecoded) => {}
+                        None => checked_inc(&mut items.missing_body_materials)?,
                     }
                 }
                 if item.name.is_none() {
@@ -535,10 +544,8 @@ fn read_json_folder_table(
                     let Some(ty) = el.get("type").and_then(JsonValue::as_i64) else {
                         continue;
                     };
-                    let id = match el.get("id") {
-                        Some(JsonValue::String(s)) => s.clone(),
-                        Some(JsonValue::Number(n)) => n.to_string(),
-                        _ => continue,
+                    let Some(id) = el.get("id").and_then(crate::sketch::json_id_key) else {
+                        continue;
                     };
                     children.push((id, ty));
                 }
@@ -790,6 +797,14 @@ pub(crate) fn apply_to_ir(
         });
     }
 
+    if items.units_unread {
+        losses.push(
+            Shapr3dLossCode::DocumentUnitsUnreadable.note(
+                "Settings.UISerialization does not read; the document states no display unit",
+            ),
+        );
+    }
+
     // Attach display units onto the existing root product definition when present.
     if let Some(existing_root) = ir.model.product_definitions.first_mut() {
         if let Some(unit) = items.units {
@@ -933,7 +948,7 @@ mod tests {
 
     fn read_items(db: &SqliteDb<'_>, settings: &BTreeMap<String, String>) -> WorkspaceItems {
         let names = HistoryNameTable::load(db).unwrap();
-        let calls = names::read_calls(db).unwrap();
+        let calls = crate::history::read_calls(db).unwrap();
         let replay = names::replay_instances(&calls, &names).unwrap();
         read_workspace_items_with_history(db, settings, &names, &calls, &replay).unwrap()
     }
@@ -1259,6 +1274,49 @@ mod tests {
                 "missing expected loss {code:?}"
             );
         }
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn a_unit_setting_that_does_not_read_is_reported() {
+        let database = sqlite_db_with_tables(&[]);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, root) = DecodeContext::from_root_bytes(&database, &arena, &policy).unwrap();
+        let db = SqliteDb::open(root, &ctx).unwrap();
+        let settings = BTreeMap::from([("UISerialization".to_owned(), "not JSON".to_owned())]);
+        let items = read_items(&db, &settings);
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let mut losses = Vec::new();
+        apply_to_ir(&items, &[], &mut ir, &mut losses).unwrap();
+        assert!(losses
+            .iter()
+            .any(|note| Shapr3dLossCode::DocumentUnitsUnreadable.matches(note)));
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn an_undecodable_material_row_is_not_a_missing_row() {
+        use crate::material::MaterialTable;
+
+        let database = sqlite_db_with_tables(&[TableData {
+            name: "MaterialInstances",
+            sql: "CREATE TABLE MaterialInstances(InstanceID INTEGER, DefinitionID INTEGER, Properties BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(7), Field::Int(1), Field::Blob(b"{}")])],
+        }]);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, root) = DecodeContext::from_root_bytes(&database, &arena, &policy).unwrap();
+        let db = SqliteDb::open(root, &ctx).unwrap();
+        let materials = MaterialTable::load(&db).unwrap();
+
+        assert!(matches!(
+            materials.get(7),
+            Some(crate::material::MaterialRow::Undecoded)
+        ));
+        assert!(materials.get(8).is_none());
+        assert_eq!(materials.unparsed_instances(), 1);
         ctx.finish_session().unwrap();
     }
 

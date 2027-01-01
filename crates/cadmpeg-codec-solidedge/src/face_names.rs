@@ -5,6 +5,7 @@
 //! §7.6 and §12.1).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::carrier::{definition_key, ptr};
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -83,10 +84,6 @@ impl BodyNames {
             self.by_moniker.entry(pair).or_default().extend(faces);
         }
     }
-}
-
-fn ptr(node: Node<'_>, field: &str) -> Option<u32> {
-    node.pointer(field).filter(|index| *index > 1)
 }
 
 fn for_chain(
@@ -266,15 +263,8 @@ pub(crate) fn read_partition(nodes: &Nodes<'_>, stream: u32, link_features: bool
     }
     let mut def_kinds: FastMap<u32, AttrKind> = FastMap::default();
     for definition in def_nodes {
-        let Some(key) = ptr(definition, "identifier").and_then(|id| nodes.get(&id).copied()) else {
-            continue;
-        };
-        if key.kind() != kind::ATT_DEF_ID {
-            continue;
-        }
-        let Some(kind) = key
-            .chars("string")
-            .and_then(|name| classify_attr_def(&name))
+        let Some(kind) =
+            definition_key(nodes, definition.index()).and_then(|name| classify_attr_def(&name))
         else {
             continue;
         };

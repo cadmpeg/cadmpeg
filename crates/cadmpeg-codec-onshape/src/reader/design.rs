@@ -932,6 +932,14 @@ pub(super) fn project<'a>(
         "Onshape design parameters",
     )?;
     ir.design.parameters.extend(parameters);
+    notes.extend(
+        cadmpeg_ir::design::ops::sheet_metal::refuse_k_factors_outside_sheet(
+            &mut ir.design.sheet_metal_rules,
+            &ir.design.parameters,
+        )
+        .into_iter()
+        .map(|refused| OnshapeLossCode::SheetMetalControlsAssumed.note(refused)),
+    );
     for parameter in texts {
         note(
             notes,

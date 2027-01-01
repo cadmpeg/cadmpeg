@@ -117,11 +117,13 @@ fn resolve_color_table_entry(
         )));
         return None;
     }
-    Some([
-        c.r.clamp(0.0, 1.0),
-        c.g.clamp(0.0, 1.0),
-        c.b.clamp(0.0, 1.0),
-    ])
+    let stored = [c.r, c.g, c.b];
+    if stored.iter().any(|v| !(0.0..=1.0).contains(v)) {
+        losses.push(PrcLossCode::ColorOutOfRange.note(format!(
+            "{label} color entry {idx} holds a channel outside 0 to 1, which is clamped"
+        )));
+    }
+    Some(stored.map(|v| v.clamp(0.0, 1.0)))
 }
 
 fn resolve_generic_material(
@@ -159,13 +161,19 @@ fn resolve_generic_material(
         || mat.diffuse_alpha != 0.0
         || mat.emissive_alpha != 0.0
         || mat.specular_alpha != 0.0;
-    let clamp_alpha = |v: f64| {
-        if v.is_finite() {
-            v.clamp(0.0, 1.0)
-        } else {
-            1.0
-        }
-    };
+    let stored_alphas = [
+        mat.ambient_alpha,
+        mat.diffuse_alpha,
+        mat.emissive_alpha,
+        mat.specular_alpha,
+    ];
+    if stored_alphas.iter().any(|v| !(0.0..=1.0).contains(v)) {
+        losses.push(PrcLossCode::ColorOutOfRange.note(format!(
+            "{label} holds an alpha outside 0 to 1, which is read as opaque"
+        )));
+    }
+    let [ambient_alpha, diffuse_alpha, emissive_alpha, specular_alpha] =
+        stored_alphas.map(|v| if (0.0..=1.0).contains(&v) { v } else { 1.0 });
     let name = (!mat.base.base.name.trim().is_empty()).then(|| mat.base.base.name.clone());
     ResolvedMaterial {
         name,
@@ -174,10 +182,10 @@ fn resolve_generic_material(
         emissive,
         specular,
         shininess,
-        ambient_alpha: clamp_alpha(mat.ambient_alpha),
-        diffuse_alpha: clamp_alpha(mat.diffuse_alpha),
-        emissive_alpha: clamp_alpha(mat.emissive_alpha),
-        specular_alpha: clamp_alpha(mat.specular_alpha),
+        ambient_alpha,
+        diffuse_alpha,
+        emissive_alpha,
+        specular_alpha,
         alphas_given,
     }
 }

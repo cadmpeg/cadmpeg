@@ -212,6 +212,19 @@ impl Vector3 {
         )
     }
 
+    /// Whether the length differs from one by at most `tolerance`.
+    #[must_use]
+    pub fn is_unit_within(&self, tolerance: f64) -> bool {
+        (self.norm() - 1.0).abs() <= tolerance
+    }
+
+    /// Whether the vector and `other` have lengths within `unit` of one and a
+    /// dot product of at most `square`.
+    #[must_use]
+    pub fn is_orthonormal_with(&self, other: Vector3, unit: f64, square: f64) -> bool {
+        self.is_unit_within(unit) && other.is_unit_within(unit) && self.dot(other).abs() <= square
+    }
+
     /// Vector scaled by a factor.
     #[inline]
     #[must_use]

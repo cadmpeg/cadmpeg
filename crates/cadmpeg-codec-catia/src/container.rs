@@ -243,24 +243,14 @@ fn preview_image_status(data: &[u8], outer: Option<&InnerDir>) -> (Option<Previe
     )
 }
 
-/// Decode the unique document-level summary information from the outer
-/// directory's `CATPropertySets` streams. Repeated identical summaries collapse
-/// to one value; conflicting summaries yield `None`.
+/// Decode the document-level summary information from the outer directory's
+/// `CATPropertySets` streams, in directory order.
 pub(crate) fn summary_information(
     data: &[u8],
     outer: Option<&InnerDir>,
 ) -> Option<property_sets::SummaryInformation> {
-    summary_information_status(data, outer).0
-}
-
-fn summary_information_status(
-    data: &[u8],
-    outer: Option<&InnerDir>,
-) -> (Option<property_sets::SummaryInformation>, bool) {
-    let Some(outer) = outer else {
-        return (None, false);
-    };
-    let mut summaries = Vec::new();
+    let outer = outer?;
+    let mut summary: Option<property_sets::SummaryInformation> = None;
     for descriptor in outer
         .descriptors
         .iter()
@@ -269,17 +259,14 @@ fn summary_information_status(
         let Some((bytes, _)) = descriptor_bytes(data, descriptor, outer.inner) else {
             continue;
         };
-        if let Some(summary) = property_sets::parse_summary(&bytes) {
-            if !summaries.contains(&summary) {
-                summaries.push(summary);
+        if let Some(later) = property_sets::parse_summary(&bytes) {
+            match &mut summary {
+                Some(summary) => summary.merge(later),
+                None => summary = Some(later),
             }
         }
     }
-    if summaries.len() == 1 {
-        (Some(summaries.remove(0)), false)
-    } else {
-        (None, summaries.len() > 1)
-    }
+    summary
 }
 
 struct StorageProperties {
@@ -332,14 +319,14 @@ fn storage_properties_in_segments(data: &[u8], segments: &[FinjplSegment]) -> St
             }
         }
     }
-    let document_name = match identities.as_slice() {
-        [name] if !name.is_empty() => Some(name.clone()),
-        _ => None,
-    };
+    // An empty name states no save-time name.
+    let mut stated = identities.into_iter().filter(|name| !name.is_empty());
+    let document_name = stated.next();
+    let document_name_ambiguous = stated.any(|name| Some(&name) != document_name.as_ref());
     StorageProperties {
         external_references,
         document_name,
-        document_name_ambiguous: identities.len() > 1,
+        document_name_ambiguous,
     }
 }
 
@@ -875,7 +862,6 @@ pub(crate) struct Census {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScanNote {
     PreviewUnreadable,
-    SummaryAmbiguous,
     DocumentNameAmbiguous,
     NestedStoreBounded,
     OuterStreamAmbiguous(usize),
@@ -2284,7 +2270,7 @@ pub(crate) fn scan_bytes<'a>(
         None => Vec::new(),
     };
     let (preview, preview_unreadable) = preview_image_status(&data, outer.as_ref());
-    let (summary, summary_ambiguous) = summary_information_status(&data, outer.as_ref());
+    let summary = summary_information(&data, outer.as_ref());
     let outer_stream_ambiguities = outer_stream_ambiguities(ctx, &data, outer.as_ref())?;
     let (outer_container_inventory, preloaded_data) = match outer.as_ref() {
         Some(outer) => outer_container_inventory_charged(Some(ctx), &data, outer)?,
@@ -2324,9 +2310,6 @@ pub(crate) fn scan_bytes<'a>(
     let mut scan_notes = Vec::new();
     if preview_unreadable {
         scan_notes.push(ScanNote::PreviewUnreadable);
-    }
-    if summary_ambiguous {
-        scan_notes.push(ScanNote::SummaryAmbiguous);
     }
     if storage.document_name_ambiguous {
         scan_notes.push(ScanNote::DocumentNameAmbiguous);
