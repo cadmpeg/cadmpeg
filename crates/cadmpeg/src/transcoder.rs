@@ -582,7 +582,7 @@ pub(crate) fn prepare_opened<'a>(
     let format = target.selection.format;
     if format != Format::Cadir
         && document
-            .ir
+            .ir()
             .source
             .as_ref()
             .is_some_and(|source| source.format() != format.name().as_str())

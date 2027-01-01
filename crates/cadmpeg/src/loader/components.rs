@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{DecodeBody, DecodeOptions, Decoded};
+use cadmpeg_ir::codec::{DecodeBody, DecodeOptions, DecodeResult, Decoded};
 use cadmpeg_ir::design::nested_override::RepresentationRef;
 use cadmpeg_ir::ids::{component, is_valid_identity, ProductDefinitionId};
 use cadmpeg_ir::products::{ProductDefinition, Storage};
@@ -29,11 +29,11 @@ use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::source_fidelity::Moved;
-use cadmpeg_ir::{CadIr, ExternalDocument, SourceMeta};
+use cadmpeg_ir::{CadIr, ExternalDocument, SourceFidelity, SourceMeta};
 use cadmpeg_registry::InputCatalog;
 
 use super::DigestReaders;
-use crate::application::document::{LoadOrigin, LoadedDocument};
+use crate::application::document::{Content, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal};
 
 /// The id of a `File` definition between its format and its key.
@@ -93,6 +93,9 @@ fn read_kind() -> LossKind {
     .into()
 }
 
+/// A definition of the assembly with the component file that it names.
+type Component = (ProductDefinitionId, PathBuf, Box<DecodeResult>);
+
 struct Expansion<'a> {
     catalog: &'a InputCatalog,
     options: &'a DecodeOptions,
@@ -118,18 +121,19 @@ pub(crate) fn place(
     options: &DecodeOptions,
     document: &mut LoadedDocument,
 ) -> Result<(), ApplicationError> {
-    if !matches!(document.origin, LoadOrigin::Decoded { .. }) {
+    let input_bytes = document.input_bytes;
+    let Content::Decoded { result, .. } = &mut document.content else {
         return Ok(());
-    }
+    };
     let mut expansion = Expansion {
         catalog,
         options,
         open: vec![canonical(path)],
         files: 0,
-        bytes: document.input_bytes,
+        bytes: input_bytes,
         documents: BTreeMap::new(),
     };
-    expansion.place(document)
+    expansion.place(result)
 }
 
 fn canonical(path: &Path) -> PathBuf {
@@ -137,16 +141,17 @@ fn canonical(path: &Path) -> PathBuf {
 }
 
 impl Expansion<'_> {
-    fn place(&mut self, document: &mut LoadedDocument) -> Result<(), ApplicationError> {
+    fn place(&mut self, document: &mut DecodeResult) -> Result<(), ApplicationError> {
         let resolved = document
-            .ir
+            .ir()
             .source
             .as_ref()
             .is_none_or(|source| RESOLVED_BY_DECODER.contains(&source.format()));
         if resolved {
             return Ok(());
         }
-        let is_creo = (document.ir.source.as_ref()).is_some_and(|source| source.format() == "creo");
+        let is_creo =
+            (document.ir().source.as_ref()).is_some_and(|source| source.format() == "creo");
         let mut unread = Vec::new();
         let mut read = Vec::new();
         let mut shared = Vec::new();
@@ -214,9 +219,7 @@ impl Expansion<'_> {
         insert_all(document, components)?;
         let missing = !unread.is_empty();
         unread.extend(not_shown(document));
-        let LoadOrigin::Decoded { report, .. } = &mut document.origin else {
-            return Ok(());
-        };
+        let report = document.report_mut();
         if !read.is_empty() {
             report.losses.push(
                 LossNote::new(
@@ -274,7 +277,7 @@ impl Expansion<'_> {
     fn component(
         &mut self,
         file: &Path,
-    ) -> Result<Result<(PathBuf, Box<LoadedDocument>), String>, ApplicationError> {
+    ) -> Result<Result<(PathBuf, Box<DecodeResult>), String>, ApplicationError> {
         let file = file.to_owned();
         if self.open.contains(&file) {
             return Ok(Err("the file contains itself".to_owned()));
@@ -291,8 +294,8 @@ impl Expansion<'_> {
             None,
             DigestReaders::None,
         );
-        let mut document = match loaded {
-            Ok(document) => Box::new(document),
+        let document = match loaded {
+            Ok(document) => document,
             Err(error)
                 if matches!(
                     error.refusal(),
@@ -303,35 +306,34 @@ impl Expansion<'_> {
             }
             Err(error) => return Ok(Err(format!("does not decode: {error}"))),
         };
-        if !matches!(document.origin, LoadOrigin::Decoded { .. }) {
+        let input_bytes = document.input_bytes;
+        let Content::Decoded { mut result, .. } = document.content else {
             return Ok(Err("is not a CAD file".to_owned()));
-        }
-        let bytes = self.bytes.checked_add(document.input_bytes);
+        };
+        let bytes = self.bytes.checked_add(input_bytes);
         let limit = self.options.policy.limits.max_input_bytes;
         let Some(bytes) = bytes.filter(|bytes| *bytes <= limit) else {
             return Ok(Err("the input size limit is reached".to_owned()));
         };
         self.bytes = bytes;
         self.open.push(file.clone());
-        let placed = self.place(&mut document);
+        let placed = self.place(&mut result);
         self.open.pop();
         placed?;
-        Ok(Ok((file, document)))
+        Ok(Ok((file, result)))
     }
 }
 
 /// The external definitions that an occurrence shows at a stated place.
-fn wanted(
-    document: &LoadedDocument,
-) -> Vec<(ProductDefinitionId, Option<String>, ExternalDocument)> {
+fn wanted(document: &DecodeResult) -> Vec<(ProductDefinitionId, Option<String>, ExternalDocument)> {
     let mut placed = BTreeMap::new();
-    for occurrence in &document.ir.model.occurrences {
+    for occurrence in &document.ir().model.occurrences {
         if occurrence.suppressed != Some(true) {
             *placed.entry(&occurrence.prototype).or_insert(true) &= occurrence.transform.is_some();
         }
     }
     document
-        .ir
+        .ir()
         .model
         .product_definitions
         .iter()
@@ -348,10 +350,10 @@ fn wanted(
 }
 
 /// The external definitions of `document` that [`wanted`] leaves out, and why.
-fn not_shown(document: &LoadedDocument) -> Vec<String> {
+fn not_shown(document: &DecodeResult) -> Vec<String> {
     let wanted: BTreeSet<_> = wanted(document).into_iter().map(|(id, ..)| id).collect();
     document
-        .ir
+        .ir()
         .model
         .product_definitions
         .iter()
@@ -606,19 +608,12 @@ fn qualified(id: &str, key: &str) -> Option<String> {
 
 /// Applies `identity` to every id that `document` holds, and `stream` to every
 /// stream name.
-fn rescoped(
-    mut document: LoadedDocument,
+fn rescope(
+    document: &mut DecodeResult,
     identity: Moved<'_>,
     stream: Moved<'_>,
-) -> Result<LoadedDocument, CodecError> {
-    let LoadOrigin::Decoded {
-        selection,
-        mut report,
-        fidelity,
-    } = document.origin
-    else {
-        return Err(CodecError::malformed("a component file is not a CAD file"));
-    };
+) -> Result<(), CodecError> {
+    let (ir, report, fidelity) = document.parts_mut();
     let mut body = DecodeBody::new(DecodeTransfer::at(
         report.depth(),
         report.geometry_transferred(),
@@ -628,29 +623,23 @@ fn rescoped(
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let left = SourceFidelity::new(fidelity.decode_digest.clone());
     let moved = Decoded {
-        ir: document.ir,
+        ir: std::mem::replace(ir, CadIr::empty()),
         body,
-        source_fidelity: *fidelity,
+        source_fidelity: std::mem::replace(fidelity, left),
     }
     .rescoped(&ctx, identity, stream)?;
     report.losses = moved.body.losses;
     report.transfer_ledger = moved.body.transfer_ledger;
-    document.ir = moved.ir;
-    document.origin = LoadOrigin::Decoded {
-        selection,
-        report,
-        fidelity: Box::new(moved.source_fidelity),
-    };
-    Ok(document)
+    *ir = moved.ir;
+    *fidelity = moved.source_fidelity;
+    Ok(())
 }
 
-fn insert_all(
-    document: &mut LoadedDocument,
-    components: Vec<(ProductDefinitionId, PathBuf, Box<LoadedDocument>)>,
-) -> Result<(), CodecError> {
+fn insert_all(document: &mut DecodeResult, components: Vec<Component>) -> Result<(), CodecError> {
     let Some(format) = document
-        .ir
+        .ir()
         .source
         .as_ref()
         .map(|source| source.format().to_owned())
@@ -664,36 +653,31 @@ fn insert_all(
         .enumerate()
         .map(|(at, (id, ..))| (id.as_str().to_owned(), file_definition(&format, &key(at))))
         .collect();
-    let input_bytes = document.input_bytes;
-    let whole = std::mem::replace(
-        document,
-        LoadedDocument::neutral(CadIr::empty(), input_bytes),
-    );
-    *document = rescoped(whole, &|text| ids.get(text).cloned(), &|_| None)?;
+    rescope(document, &|text| ids.get(text).cloned(), &|_| None)?;
     for (at, (id, file, component)) in components.into_iter().enumerate() {
         let id = ProductDefinitionId::mint(&ids[id.as_str()]).map_err(CodecError::malformed)?;
         insert(document, *component, &id, &file, &key(at))?;
     }
+    let ir = document.ir_mut();
     // An assembly can state features of its own, such as in Solid Edge, also
     // where the conversion does not ask for the design.
-    if !document.ir.scope().design {
-        document.ir.design = cadmpeg_ir::document::Design::default();
+    if !ir.scope().design {
+        ir.design = cadmpeg_ir::document::Design::default();
     }
-    document.ir.finalize();
-    drop(document.take_rendering());
-    document.bounds_clean = false;
+    ir.finalize();
     Ok(())
 }
 
 fn insert(
-    document: &mut LoadedDocument,
-    mut child: LoadedDocument,
+    document: &mut DecodeResult,
+    mut child: DecodeResult,
     id: &ProductDefinitionId,
     file: &Path,
     key: &str,
 ) -> Result<(), CodecError> {
-    let source = child.ir.source.clone();
-    let definitions = &mut document.ir.model.product_definitions;
+    let ir = document.ir_mut();
+    let source = child.ir().source.clone();
+    let definitions = &mut ir.model.product_definitions;
     let Some(at) = definitions
         .iter()
         .position(|definition| definition.id == *id)
@@ -701,7 +685,7 @@ fn insert(
         return Err(CodecError::malformed("a component has no definition"));
     };
     let Some(root) = child
-        .ir
+        .ir_mut()
         .model
         .product_definitions
         .iter_mut()
@@ -720,25 +704,25 @@ fn insert(
         .map(|representation| representation.name.to_string())
         .collect();
     let root = root.id.as_str().to_owned();
-    for occurrence in &mut document.ir.model.occurrences {
+    for occurrence in &mut ir.model.occurrences {
         let missing = matches!(&occurrence.representation,
             Some(RepresentationRef::Named(name)) if !names.contains(&name.to_string()));
         if occurrence.prototype == *id && missing {
             occurrence.representation = None;
         }
     }
-    let linear = child.ir.tolerances.linear;
-    if linear.get() > document.ir.tolerances.linear.get() {
-        document.ir.tolerances.linear = linear;
+    let linear = child.ir().tolerances.linear;
+    if linear.get() > ir.tolerances.linear.get() {
+        ir.tolerances.linear = linear;
     }
-    let held = child.ir.scope();
-    let mut scope = document.ir.scope();
+    let held = child.ir().scope();
+    let mut scope = ir.scope();
     scope.design |= held.design;
     scope.process |= held.process;
-    document.ir.set_scope(scope);
+    ir.set_scope(scope);
     let format = id.as_str().split(':').next().unwrap_or_default();
-    let child = rescoped(
-        child,
+    rescope(
+        &mut child,
         &|text| {
             if text == root {
                 return Some(id.as_str().to_owned());
@@ -754,25 +738,14 @@ fn insert(
             )
         },
     )?;
-    let (
-        LoadOrigin::Decoded {
-            report, fidelity, ..
-        },
-        LoadOrigin::Decoded {
-            report: child_report,
-            fidelity: child_fidelity,
-            ..
-        },
-    ) = (&mut document.origin, child.origin)
-    else {
-        return Err(CodecError::malformed("an assembly was not decoded"));
-    };
+    let (child_ir, child_report, child_fidelity) = child.into_parts();
+    let (ir, report, fidelity) = document.parts_mut();
     let body = Decoded {
-        ir: child.ir,
+        ir: child_ir,
         body: child_report.into_body(),
-        source_fidelity: *child_fidelity,
+        source_fidelity: child_fidelity,
     }
-    .append_to(&mut document.ir, fidelity, Some(id))?;
+    .append_to(ir, fidelity, Some(id))?;
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     report.append_component(&name, body)
 }

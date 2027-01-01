@@ -817,6 +817,19 @@ impl DecodeResult {
         self.unchanged.as_ref()
     }
 
+    /// Borrow the report for an addition of the caller, which leaves the
+    /// document as the decode returned it.
+    pub fn report_mut(&mut self) -> &mut DecodeReport {
+        &mut self.report
+    }
+
+    /// Borrow every part for a change, with the effect of [`Self::ir_mut`] on
+    /// what the decode found of the document.
+    pub fn parts_mut(&mut self) -> (&mut CadIr, &mut DecodeReport, &mut SourceFidelity) {
+        self.unchanged = None;
+        (&mut self.ir, &mut self.report, &mut self.source_fidelity)
+    }
+
     /// Borrow the transfer report.
     pub fn report(&self) -> &DecodeReport {
         &self.report
