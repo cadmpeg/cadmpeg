@@ -319,7 +319,7 @@ pub(crate) fn project(
     let history = ctx.depth() < DecodeDepth::Design || ctx.wants(Product::ModelingHistory);
     let timelines = &records.design_feature_timelines;
     let scope_records = records.design_parameter_scopes.as_slice();
-    let mut ordinals = features::ordinals(scope_records, timelines);
+    let mut ordinals = features::ordinals(scope_records, records.order_records());
     for histories in walk
         .map(|walk| walk.scope_histories)
         .into_iter()
@@ -732,7 +732,7 @@ pub(crate) fn project(
             && cadmpeg_f3d_native::ids::native_stream(binding.id())
                 .is_some_and(|stream| cadmpeg_f3d_native::ids::document_prefix(stream).is_empty())
     });
-    let operations = features::operations(scope_records, timelines);
+    let operations = features::operations(scope_records, records.order_records());
     let mut root = None;
     let mut member_scopes = Vec::new();
     let mut unwalked = Vec::new();
@@ -1031,6 +1031,14 @@ pub(crate) fn project(
         losses,
     );
     ir.design.sheet_metal_rules = sheet_metal::rules(ctx, records, &definitions, losses)?;
+    losses.extend(
+        cadmpeg_ir::design::ops::sheet_metal::refuse_k_factors_outside_sheet(
+            &mut ir.design.sheet_metal_rules,
+            &ir.design.parameters,
+        )
+        .into_iter()
+        .map(|refused| F3dLossCode::SheetMetalRuleControlsNative.note(refused)),
+    );
     thread::unowned(&ir.design.features, scope_records, losses);
     native_values::project(&mut ir.design.features, &ir.design.parameters, losses);
     let reported = incomplete
@@ -1387,10 +1395,8 @@ fn unlinked_derive_tails(
 
 impl<'a> StateTailsIndex<'a> {
     pub(crate) fn new(records: &'a Records) -> Self {
-        let derived = derived_base_result_scopes(
-            &records.design_parameter_scopes,
-            &records.design_feature_timelines,
-        );
+        let derived =
+            derived_base_result_scopes(&records.design_parameter_scopes, records.order_records());
         let mut entries = Vec::with_capacity(records.design_parameter_scopes.len());
         let mut threads_by_hole: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>> =
             HashMap::default();
@@ -1439,7 +1445,7 @@ impl<'a> StateTailsIndex<'a> {
             timelines: &records.design_feature_timelines,
             operations: features::operations(
                 &records.design_parameter_scopes,
-                &records.design_feature_timelines,
+                records.order_records(),
             ),
         }
     }

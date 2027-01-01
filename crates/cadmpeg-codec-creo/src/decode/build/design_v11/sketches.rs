@@ -47,7 +47,9 @@ use super::names::Names;
 use super::options;
 use crate::container::ContainerScan;
 use crate::decode::feature_record::FeatureRecord;
-use crate::decode::operation::{Extrude, FillBoundary, MirrorCopy, Operation, Profile, Revolve};
+use crate::decode::operation::{
+    Extrude, FillBoundary, MirrorCopy, Operation, Profile, Revolve, Sweep,
+};
 use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::section::{Section, SectionCurve, SectionGeometry};
 use crate::decode::sketch_ids::{
@@ -228,6 +230,7 @@ fn profile<'a>(operation: &Operation, sections: &'a [Section]) -> Option<&'a Sec
         Operation::Extrude(Extrude { profile, .. })
         | Operation::Revolve(Revolve { profile, .. })
         | Operation::MirrorCopy(MirrorCopy { profile, .. })
+        | Operation::Sweep(Sweep { profile, .. })
         | Operation::Wall { profile, .. } => match profile {
             Profile::Sketch(sketch) => (Some(sketch), None),
             Profile::Native(native) => (None, Some(native)),

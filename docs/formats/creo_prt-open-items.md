@@ -1042,9 +1042,9 @@ a fallback.
 
 ### SP-11. `relat_ptr` operand-vector roles
 
-**Question.** Which remaining type-specific tuple shapes and selectors have transferable reference or scalar roles? Which field names the dimension of a type-five or type-six radius relation, and does a type-zero sign-zero row with dimension ordinal 0 name a dimension?
+**Question.** Which remaining type-specific tuple shapes and selectors have transferable reference or scalar roles? Which field names the dimension of a type-five or type-six radius relation?
 
-**Known.** The three tuples use relation-type-specific namespaces. Point keys, order-table internal identifiers, radius keys, selectors, nulls, and scalar coefficients are distinct roles. Complete source tuples remain native data. Only independently joined slots supply object references; joined `skamp_ptr` items supply entity and sense operands separately. The arc's radius key, read as a `dimtab_ptr` ordinal, does not name the dimension of a type-five or type-six relation: in one corpus section the dimension at that ordinal stores 2.116, while the type-14 relation on the same radius key and the solved trim arc both state 6.852. A type-zero relation with sign zero and dimension ordinal 0 repeats across many point pairs of one section, and stored coordinates refute that dimension for some pairs.
+**Known.** The three tuples use relation-type-specific namespaces. Point keys, order-table internal identifiers, radius keys, selectors, nulls, and scalar coefficients are distinct roles. Complete source tuples remain native data. Only independently joined slots supply object references; joined `skamp_ptr` items supply entity and sense operands separately. The arc's radius key, read as a `dimtab_ptr` ordinal, does not name the dimension of a type-five or type-six relation: in one corpus section the dimension at that ordinal stores 2.116, while the type-14 relation on the same radius key and the solved trim arc both state 6.852. A type-zero relation with sign zero states an equality and names no dimension, with every operand-vector form.
 
 **Need.** Obtain complete tuple productions with independently bounded point, order, radius, and incidence joins for each unresolved shape. Preserve scalar coefficients and selector values without treating them as object indices. For radius relations, save one arc with a driving radius dimension, then change only the radius value and then only the dimension order, and compare `dimtab_ptr`, the relation tuples, and the `var_arr` radius rows.
 
@@ -1106,7 +1106,9 @@ point-key, relation, and dimension namespaces. Missing local `segtab` geometry
 does not prove an external binding. A counted class reference is not a
 model-item identifier. The section location frame is a separate projection
 input. A row declaration can continue after `flip_flag` with a
-`save_entity_ptr(line)` object. A six-integer prefix and a declared row count
+saved line, which has two known forms: one with six integers before it and one
+with seven. Rows with another saved entity, and rows of labelled placements,
+have no known line. A six-integer prefix and a declared row count
 do not certify that complete declaration or its replay binding.
 
 **Need.** Establish the selected row-class declaration, field order, complete
@@ -1238,8 +1240,10 @@ vectors.
 
 **Known.** A `created_features` row binds its `feat_id`, `ft_type`, and `icon_name`. A group event can contain distinct child recipes with distinct owners. Class 916 removes material and class 917 adds material; neither class selects extrusion versus revolution. An incompatible creation recipe does not define current form, Boolean effect, or regeneration ancestry. Current parent tables and prototype references remain independent of creation history. Display names, previous-feature identifiers, and pattern membership do not select the current recipe.
 
-A class-917 row can store a feature form other than the linear and
-rotational forms. An owned section can contain a complete section-location
+Feature form `4` with the recipe name `featvarswp` is a sweep along a path
+(`creo_prt.md` §6). No field is known that states the role of the curves in the
+reference list of the sweep, a constant or variable section, the body form, or
+the orientation of the section along the path. An owned section can contain a complete section-location
 frame while another section of the same feature has no such frame. The frame
 places that section; it does not select a sweep family or an end condition.
 An operation-state record can also retain a material display name without a
@@ -1257,7 +1261,9 @@ features with surviving faces. A stored suppression flag for other features
 remains unread. Save the same feature active, suppressed, resumed,
 and deleted. Compare its operation-state records with current `AllFeatur`
 rows and definition ownership to distinguish retained history from an active
-feature. These saves must establish the current family and operands without
+feature. Save the path sweep with another path, with a section dimension that a
+`trajpar` relation drives, and as a surface with capped ends. Compare the
+reference lists, the feature rows, and the section definitions. These saves must establish the current family and operands without
 selecting a section or a history state by order.
 
 ### SP-39. Complete outer-entry ownership for simple-drilled dimensions

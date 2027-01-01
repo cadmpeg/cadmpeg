@@ -12,6 +12,7 @@ pub(super) mod link;
 pub(super) mod mirror_copies;
 pub(super) mod named;
 pub(super) mod outputs;
+pub(super) mod path_sweep;
 pub(super) mod revolution;
 pub(super) mod round;
 pub(super) mod selections;

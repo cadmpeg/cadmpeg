@@ -565,10 +565,11 @@ Older type declarations use `PartObject`, `GrouFeatureObject`,
 `CLSID_JMConstruction` and `CLSID_JMKeyPointExtent` layouts under
 `feature.legacy-operands-assumed`.
 `ProfileSet Object`, `Profile Object`, `Profile2d Object`, `Line Object`, `Circle Object`,
-`Arc Object`, `Hole2d Object`, `ReferenceAxisObject` and
-`Rectangular Pattern Object` use `CLSID_JProfileSet`, `CLSID_JProfile`, `CLSID_JProfile2d`,
+`Arc Object`, `Hole2d Object`, `Point Object`, `BspCurve Object`,
+`ReferenceAxisObject` and `Rectangular Pattern Object` use `CLSID_JProfileSet`, `CLSID_JProfile`, `CLSID_JProfile2d`,
 `CLSID_JLine2d`, `CLSID_JCircle2d`, `CLSID_JArc2d`,
-`CLSID_JHole2d`, `CLSID_JMRefAxis` and `CLSID_JPattern2d` layouts under
+`CLSID_JHole2d`, `CLSID_JPoint2d`, `CLSID_JBspCurve2d`, `CLSID_JMRefAxis` and
+`CLSID_JPattern2d` layouts under
 that assumption. The decoder charges the code when an object of one of
 these classes is in the features, assembly patterns or drawing dimensions
 that it reads, with or without a `PartObject` declaration.
@@ -1012,7 +1013,7 @@ less by whole turns, so that it is below the end angle.
 
 For `CLSID_JLine2d`, `CLSID_JCircle2d` and `CLSID_JArc2d`, the role word
 `0x80000016` marks construction geometry and `0x80000018` marks a construction
-centerline.
+centerline. Any other role word marks neither.
 
 A member of class `Elliptical Arc Object` or `CLSID_JEllipArc2d` is an arc of
 an ellipse, in an object of 71 bytes. Lengths are in the profile frame:
@@ -1258,8 +1259,9 @@ read.
 A profile member list holds curve objects alongside keypoint, constraint and
 dimension objects. Each keypoint selector names a point of a curve in its
 stored coordinates: `0x1` selects the stored start, `0x2` selects the stored
-end, `0x4` selects the centre (or the point itself for `CLSID_JHole2d`), and
-`0x20` selects the midpoint of a line, arc or bounded elliptical arc. For a
+end, `0x4` selects the centre (or the point itself for `CLSID_JHole2d`),
+`0x20` selects the midpoint of a line, arc or bounded elliptical arc, and
+`0x40` selects a `CLSID_JPoint2d` itself. For a
 clockwise arc or elliptical arc (direction `0`, §5.2), `0x1` maps to the
 canonical counterclockwise end and `0x2` maps to the canonical start.
 
@@ -1403,7 +1405,7 @@ the other keypoint selectors. The point number of a hole position is an
 assumption from the point indices of the dimension operands below. The decoder
 also assumes these point numbers:
 
-- `0` with `0x4` for a `CLSID_JPoint2d` member
+- `0` with `0x4` or `0x40` for a `CLSID_JPoint2d` member
 - the numbers of a circular arc for an elliptical arc
 - `0` with `0x1` for the start and `1` with `0x2` for the end of a spline
 
@@ -1450,6 +1452,7 @@ number and not by a selector. The number gives this selector:
 | line | start (`0x1`) | end (`0x2`) | midpoint (`0x20`) |
 | arc | centre (`0x4`) | stored start (`0x1`) | stored end (`0x2`) |
 | circle, `CLSID_JHole2d` | centre (`0x4`) | | |
+| `CLSID_JPoint2d` | the point (`0x40`) | | |
 
 A shared-point or alignment record of 26 or 30 bytes stores:
 
@@ -1579,7 +1582,7 @@ with its projected curve. When every pair matches its destination curve within t
 at zero offset, the derivation mode is `Project`. When every pair has the same
 non-zero distance along its projected source normal, on either side, the
 derivation mode is `Offset` with the signed distance of each pair. Mixed source
-kinds, conflicting derivations on one curve and non-matching geometry stay
+classes, conflicting derivations on one curve and non-matching geometry stay
 unread or disagree.
 
 With source kind `1` and a zero distance, the sketch curve lies on the line or
@@ -1594,6 +1597,30 @@ sketch curve on another line or circle is counted in
 `sketch.relation-disagrees`, and so is a sketch curve with other ends on its
 projected curve when the record states a distance other than zero. With another
 source kind, a proxy pair at distance zero with other ends stays unread.
+
+A sketch in the context of an assembly can include an edge of another part. The
+source identifier of the pair then names a `CLSID_JExtRefObject` (§6.2), and the
+result is a line, a circle or an arc of the sketch. The record has source kind
+`1` and the distance zero, and holds one or more pairs. This states that each
+result curve is the projection of its source. The external object holds none of
+the embedded 2D markers above. The meaning of its stored geometry is not known
+(DR-6416).
+
+The decoder states each result curve as a derived curve with the mode `Project`
+and keeps the saved curve. The source is a native pick for the element of the
+other document. The text name of the pick is the class name
+`CLSID_JExtRefObject`, one space and the decimal object identifier. The pick has
+no witness. The saved curve is not compared with its source, and the decoder
+charges `sketch.external-projection-unchecked` with the count of these curves.
+The decoder does not read the document or the occurrence of the source.
+
+A record with an external source stays unread when its source kind is not `1`,
+when its distance is not zero, when another source of the record is a sketch
+curve, a proxy or an absent object, or when a result is absent from the sketch
+or is not a line, a circle or an arc. A record of source kind `1` whose source
+objects are all absent stays unread also. The first record that states a
+derivation of a curve applies, and a later record for the same curve stays
+unread.
 
 A `LinkCns` or `CLSID_JLinkCns2d` object has 26 or 30 bytes and links one
 projected curve to one sketch curve at distance zero:

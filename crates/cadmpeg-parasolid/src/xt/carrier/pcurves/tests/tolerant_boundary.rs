@@ -102,7 +102,7 @@ fn param_range_exactness(annotations: &AnnotationBuilder, edge_id: &EdgeId) -> O
         .annotations()
         .exactness()
         .get(&cadmpeg_ir::annotations::AnnotationKey::from(edge_id))
-        .and_then(|note| note.fields().get("param_range"))
+        .and_then(|note| note.fields().get("carrier.param_range"))
         .copied()
 }
 

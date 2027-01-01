@@ -201,7 +201,7 @@ fn apply(input: &mut Input) -> Vec<LossNote> {
 }
 
 fn read(input: &mut Input) -> (Vec<LossNote>, HashMap<String, SweepPath>) {
-    let mut losses = Vec::new();
+    let mut assumed = SweepAssumptions::default();
     let paths = sweeps(
         &input.nodes,
         std::slice::from_ref(&input.history),
@@ -211,10 +211,10 @@ fn read(input: &mut Input) -> (Vec<LossNote>, HashMap<String, SweepPath>) {
             entities: &mut input.entities,
             spatial_entities: &mut input.spatial_entities,
         },
-        &mut losses,
+        &mut assumed,
         &|_| None,
     );
-    (losses, paths)
+    (assumed.into_notes().collect(), paths)
 }
 
 #[test]
@@ -242,7 +242,7 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
     };
     let point = sketch.point(2).unwrap();
     other.native_payload[point + 82..point + 90].copy_from_slice(&0.010f64.to_le_bytes());
-    let mut losses = Vec::new();
+    let mut assumed = SweepAssumptions::default();
     let paths = sweeps(
         &input.nodes,
         &[input.history],
@@ -252,7 +252,7 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
             entities: &mut input.entities,
             spatial_entities: &mut input.spatial_entities,
         },
-        &mut losses,
+        &mut assumed,
         &|_| None,
     );
     assert!(input.spatial_entities.is_empty());
@@ -301,7 +301,7 @@ fn a_configuration_path_that_differs_in_its_last_digits_is_the_same_path() {
         let at = sketch.point(2).unwrap() + 82;
         let stored = cadmpeg_core::decode::View::f64_le_at(&other.native_payload, at).unwrap();
         other.native_payload[at..at + 8].copy_from_slice(&(stored + 1.0e-14).to_le_bytes());
-        let mut losses = Vec::new();
+        let mut assumed = SweepAssumptions::default();
         let paths = sweeps(
             &input.nodes,
             &[input.history],
@@ -311,7 +311,7 @@ fn a_configuration_path_that_differs_in_its_last_digits_is_the_same_path() {
                 entities: &mut input.entities,
                 spatial_entities: &mut input.spatial_entities,
             },
-            &mut losses,
+            &mut assumed,
             &|_| None,
         );
         assert!(matches!(

@@ -114,6 +114,7 @@ pub(super) fn operation(
         Operation::StoredGeometry => native("stored_geometry", options)?,
         Operation::Extrude(extrude) => swept::extrude(extrude, &record.id, stated, options),
         Operation::Revolve(revolve) => swept::revolve(revolve, &record.id, stated, options),
+        Operation::Sweep(sweep) => swept::sweep(sweep, &record.id, stated, options),
         Operation::Hole(hole) => dressup::hole(hole, &record.id, stated, options)?,
         Operation::Round(round) => dressup::round(round, &record.id, stated, options),
         Operation::Chamfer(chamfer) => dressup::chamfer(chamfer, &record.id, stated, options),

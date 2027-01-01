@@ -14,7 +14,7 @@ use crate::datum::plane_frames::StoredPlane;
 use crate::datum::DatumPlaneRecord;
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{
-    Extrude, FillBoundary, MirrorCopy, Operation, PlaneFrame, Profile, Revolve,
+    Extrude, FillBoundary, MirrorCopy, Operation, PlaneFrame, Profile, Revolve, Sweep,
 };
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::feature::definitions::copies::FeatureCopy;
@@ -223,6 +223,7 @@ fn profile(operation: &Operation) -> Profile {
     match operation {
         Operation::Extrude(Extrude { profile, .. })
         | Operation::Revolve(Revolve { profile, .. })
+        | Operation::Sweep(Sweep { profile, .. })
         | Operation::Wall { profile, .. } => profile.clone(),
         Operation::Fill(FillBoundary::Sketch(sketch)) => Profile::Sketch(sketch.clone()),
         _ => Profile::Unread,

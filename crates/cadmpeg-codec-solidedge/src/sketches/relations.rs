@@ -51,6 +51,8 @@ pub(super) const SEL_START: u32 = 0x1;
 pub(super) const SEL_END: u32 = 0x2;
 pub(super) const SEL_CENTER: u32 = 0x4;
 pub(super) const SEL_MIDPOINT: u32 = 0x20;
+/// The selector of a sketch point itself.
+pub(super) const SEL_POINT: u32 = 0x40;
 
 /// The reason for a shorter record whose relation the saved geometry does not
 /// decide.
@@ -144,6 +146,8 @@ pub(super) struct SketchContext {
     pub(super) curves: BTreeMap<u32, (SketchEntityId, PlanarCurve)>,
     pub(super) construction: BTreeSet<u32>,
     pub(super) cw_arcs: BTreeSet<u32>,
+    /// The members that are sketch points and not hole positions.
+    pub(super) points: BTreeSet<u32>,
     pub(super) members: Vec<(u32, u32)>,
     pub(super) extra_unread: Vec<u32>,
 }
@@ -224,7 +228,9 @@ impl Keypoints {
         let (curve_id, curve) = sketch.curves.get(&member)?;
         if let PlanarCurve::Point(point) = curve {
             let p = point.get();
-            return (selector == SEL_CENTER).then(|| PointPlan::Existing {
+            let named = selector == SEL_CENTER
+                || (selector == SEL_POINT && sketch.points.contains(&member));
+            return named.then(|| PointPlan::Existing {
                 id: curve_id.clone(),
                 coords: Some((p.u, p.v)),
             });
@@ -389,22 +395,7 @@ pub(super) fn project(
     listed_index: &ListedIndex<'_>,
     sketches: &[SketchContext],
 ) -> Result<ProjectedRelations, CodecError> {
-    let mut out = ProjectedRelations {
-        entities: Vec::new(),
-        constraints: Vec::new(),
-        derived: BTreeMap::new(),
-        unread: BTreeMap::new(),
-        disagrees: BTreeMap::new(),
-        assumed_fixed_points: 0,
-        assumed_states: 0,
-        assumed_points: 0,
-        assumed_kinds: 0,
-        assumed_references: 0,
-        projections_with_other_ends: BTreeSet::new(),
-        assumed_proxy_tags: 0,
-        assumed_projected_operands: 0,
-        hole_diameters: Vec::new(),
-    };
+    let mut out = ProjectedRelations::default();
     for sketch in sketches {
         for &member_id in &sketch.extra_unread {
             let class = cluster
@@ -471,6 +462,7 @@ pub(super) fn project(
     Ok(out)
 }
 
+#[derive(Default)]
 pub(super) struct ProjectedRelations {
     /// Fix relations whose point number is read by an assumption (§5.5).
     pub(super) assumed_fixed_points: usize,
@@ -488,6 +480,9 @@ pub(super) struct ProjectedRelations {
     pub(super) assumed_proxy_tags: usize,
     /// The relations that use a projected curve by assumption (§5.5).
     pub(super) assumed_projected_operands: usize,
+    /// The sketch curves that are projections of an element of another
+    /// document (§5.5).
+    pub(super) external_projections: usize,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
     pub(super) derived: BTreeMap<SketchEntityId, Derivation>,

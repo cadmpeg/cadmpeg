@@ -921,6 +921,10 @@ that gate.
   `creo/feature.reference-names-differ`. A list that breaks off before its stored
   count emits `creo/reference.list-incomplete`. A section step without a feature
   identifier stays unnamed.
+- A class-`916` or class-`917` feature of form `4` transfers as a sweep of its
+  section along the sketch curves that its reference list names. The role of the
+  curves, the constant section, and the solid result are assumptions with their
+  own loss codes. The orientation of the section along the path is unread.
 - Positional `MdlRefInfo` conics require exactly one complete twelve-slot
   local-system prefix immediately before the trailing compound record;
   incomplete or competing frame boundaries remain unresolved.
@@ -953,7 +957,14 @@ that gate.
   or an independent active unary or line-incidence proof supplies the held
   coordinate; selected unique ordinary endpoint rows are also admitted.
   Duplicate or unresolved-orientation rows remain unresolved.
-- Signed type-zero linear dimensions select their measured coordinate from a
+- Type-zero relations supply section coordinates along the axis that their `b`
+  vector states, with their stored sign. A relation of an inactive incidence
+  completes only an open coordinate and charges
+  `section.inactive-relation-assumed`.
+- Reference rows of positional placements supply the held coordinate of the
+  line that they join, and a zero direction component supplies the held axis.
+  Contradicted line evidence charges `section.line-evidence-contradiction`.
+- Type-zero dimension constraints select their measured coordinate from a
   unique spanning line, or from one equal endpoint coordinate on uniquely
   incident section entities when no segment spans the pair. Standalone type-1
   point rows supply whole-point loci for this proof. Type-12 bounded curves,

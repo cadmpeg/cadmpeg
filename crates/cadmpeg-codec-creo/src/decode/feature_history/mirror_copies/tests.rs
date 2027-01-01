@@ -3,6 +3,7 @@
 use super::*;
 use crate::axis::Axis;
 use crate::datum::DatumPlane;
+use crate::decode::operation::Effect;
 use crate::feature::definitions::{FeatureParameterFrame, FeatureParameterFrameKind};
 use crate::surface::{PlaneEnvelope, PlaneEnvelopeRecord, PositionalFrame};
 use crate::test_support::{blank_definition, empty_container_scan, surface_row};
@@ -148,6 +149,22 @@ fn a_copy_whose_faces_are_the_image_of_its_source_is_a_mirror_step() {
         EPS_REFLECTION
     ));
     assert_assumed(&losses);
+}
+
+#[test]
+fn a_mirrored_sweep_keeps_its_profile() {
+    let sweep = Operation::Sweep(Sweep {
+        profile: Profile::Native("section".to_owned()),
+        path: None,
+        effect: Effect::Join,
+        solid: None,
+        form_only: false,
+    });
+    let (operation, _) = stated(&mirrored_scan(), ORDER, &sweep);
+    assert_eq!(
+        mirror(&operation).profile,
+        Profile::Native("section".to_owned())
+    );
 }
 
 #[test]

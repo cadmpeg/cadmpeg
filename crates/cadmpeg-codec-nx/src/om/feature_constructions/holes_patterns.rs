@@ -159,7 +159,7 @@ pub(crate) fn parse_hole_construction(
 
     let direct_placement = if all_scalars {
         let dir_vec = Vector3::new(pos_scalars[3], pos_scalars[4], pos_scalars[5]);
-        if (dir_vec.dot(dir_vec).sqrt() - 1.0).abs() <= ORTHONORMAL_TOLERANCE {
+        if dir_vec.is_unit_within(ORTHONORMAL_TOLERANCE) {
             let origin = FinitePoint3::new(Point3::new(
                 pos_scalars[0] * length_scale,
                 pos_scalars[1] * length_scale,

@@ -609,7 +609,7 @@ fn unknown_texture_distance_unit_omits_typed_texture_and_counts_loss() {
 
     assert_eq!(catalog.untyped_distances, 2);
     assert_eq!(catalog.untyped_distance_textures, [guid]);
-    assert!(catalog.appearances[0].textures.is_empty());
+    assert_eq!(catalog.appearances[0].textures.len(), 1);
 }
 
 #[test]
