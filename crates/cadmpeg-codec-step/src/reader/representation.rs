@@ -334,7 +334,8 @@ struct Cycles {
 struct TreeNode {
     root: u64,
     parent: u64,
-    depth: usize,
+    /// The position in the walk, which reaches a parent before its children.
+    order: usize,
 }
 
 impl Cycles {
@@ -355,20 +356,21 @@ impl Cycles {
                 TreeNode {
                     root,
                     parent: root,
-                    depth: 0,
+                    order: nodes.len(),
                 },
             );
-            let mut pending = vec![(root, 1)];
-            while let Some((parent, depth)) = pending.pop() {
+            let mut pending = vec![root];
+            while let Some(parent) = pending.pop() {
                 for &(link, next) in &adjacent[&parent] {
+                    let order = nodes.len();
                     if let std::collections::btree_map::Entry::Vacant(slot) = nodes.entry(next) {
                         slot.insert(TreeNode {
                             root,
                             parent,
-                            depth,
+                            order,
                         });
                         tree_links.insert(link);
-                        pending.push((next, depth.saturating_add(1)));
+                        pending.push(next);
                     }
                 }
             }
@@ -389,7 +391,7 @@ impl Cycles {
     fn close(&mut self, first: u64, second: u64) {
         let (mut first, mut second) = (self.class(first), self.class(second));
         while first != second {
-            if self.nodes[&first].depth < self.nodes[&second].depth {
+            if self.nodes[&first].order < self.nodes[&second].order {
                 std::mem::swap(&mut first, &mut second);
             }
             let parent = self.nodes[&first].parent;
