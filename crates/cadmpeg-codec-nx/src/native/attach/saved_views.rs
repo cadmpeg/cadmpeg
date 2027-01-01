@@ -60,9 +60,12 @@ pub(super) fn attach(
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     let mut saved = Vec::new();
     let mut cut = Vec::new();
+    let mut uncut = Vec::new();
     for (view, camera) in placed.into_iter().flatten() {
         if view.kind == ViewKind::Section {
             cut.push(view.name.as_str());
+        } else {
+            uncut.push(view.name.as_str());
         }
         ctx.charge_entities(1, "NX saved view")?;
         ctx.retain_bytes(u64_from_index(view.name.len()), "NX saved view name")?;
@@ -83,6 +86,19 @@ pub(super) fn attach(
             "The cutting planes of {} NX section view(s) are not transferred; their cameras are: {}.",
             cut.len(),
             cut.join(", ")
+        )));
+    }
+    if !uncut.is_empty() {
+        losses.push(NxLossCode::ViewSectionAbsentAssumed.note(format!(
+            "{} NX view(s) have no cutting plane by assumption; the field that states one is not known: {}.",
+            uncut.len(),
+            uncut.join(", ")
+        )));
+    }
+    if !saved.is_empty() {
+        losses.push(NxLossCode::ViewProjectionAssumed.note(format!(
+            "The {} NX saved view(s) have a parallel projection by assumption; the field that states a perspective projection is not known.",
+            saved.len()
         )));
     }
     if !saved.is_empty() && matches!(unit, PartLengthUnit::Undeclared | PartLengthUnit::Mixed) {
@@ -181,7 +197,9 @@ mod tests {
             complete: true,
         };
         let (ir, losses) = attached(section, PartLengthUnit::Inch);
-        assert!(losses.is_empty());
+        assert_eq!(charges(&losses, NxLossCode::ViewProjectionAssumed), 1);
+        assert_eq!(charges(&losses, NxLossCode::ViewSectionAbsentAssumed), 1);
+        assert_eq!(losses.len(), 2);
         let [front, flat] = ir.model.saved_views.as_slice() else {
             panic!("two views");
         };
@@ -217,6 +235,22 @@ mod tests {
         // The rest of the list, the unread records, and the sheet.
         assert_eq!(charges(&losses, NxLossCode::ViewNotTransferred), 3);
         assert_eq!(charges(&losses, NxLossCode::ViewSectionNotTransferred), 1);
+        assert_eq!(charges(&losses, NxLossCode::ViewSectionAbsentAssumed), 1);
+        assert_eq!(charges(&losses, NxLossCode::ViewProjectionAssumed), 1);
         assert_eq!(charges(&losses, NxLossCode::ViewLengthUnitAssumed), 1);
+    }
+
+    #[test]
+    fn a_section_view_is_not_assumed_to_be_uncut() {
+        let section = ModelViews {
+            views: vec![view(1, "Cut", ViewKind::Section)],
+            unread: 0,
+            complete: true,
+        };
+        let (ir, losses) = attached(section, PartLengthUnit::Inch);
+        assert_eq!(ir.model.saved_views.len(), 1);
+        assert_eq!(charges(&losses, NxLossCode::ViewSectionNotTransferred), 1);
+        assert_eq!(charges(&losses, NxLossCode::ViewProjectionAssumed), 1);
+        assert_eq!(losses.len(), 2);
     }
 }

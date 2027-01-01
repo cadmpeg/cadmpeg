@@ -152,6 +152,12 @@ cadmpeg_ir::loss_codes! {
     ViewNotTransferred => ("view.not-transferred", Warning, ObjectRecordsUntransferred),
     /// The camera of a section view transferred without its cutting plane.
     ViewSectionNotTransferred => ("view.section-not-transferred", Warning, ObjectRecordsUntransferred),
+    /// A view has a parallel camera, because the field that states a perspective
+    /// projection is not known.
+    ViewProjectionAssumed => ("view.projection-assumed", Warning, DecodeDiagnostic),
+    /// A view of subtype 7 has no cutting plane, because the field that states
+    /// one is not known.
+    ViewSectionAbsentAssumed => ("view.section-absent-assumed", Warning, DecodeDiagnostic),
     ViewLengthUnitAssumed => ("view.length-unit-assumed", Warning, DecodeDiagnostic),
     StoredStateUnread => ("history.stored-state-unread", Warning, FeatureHistoryRetained),
     }
@@ -452,6 +458,8 @@ mod tests {
                 "history.name-merged-from-groups",
                 "view.not-transferred",
                 "view.section-not-transferred",
+                "view.projection-assumed",
+                "view.section-absent-assumed",
                 "view.length-unit-assumed",
                 "history.stored-state-unread",
             ]

@@ -767,7 +767,9 @@ these records by one.
 
 **Question.** Which fields state the cutting plane of a view, and which field states a perspective projection?
 
-**Known.** `siemens_nx.md` §7.1 "After its head, a view holds a number with the line font and width" gives the fields up to the scale. An optional layer mask and an embedded object of the kind of the view follow: `UGS::VIEW_canned`, `UGS::VIEW_modeling`, or, for subtype 17, `UGS::PMI::LightweightSectionView`. The embedded object starts with a `UGS::VIEW_parametric`, which holds six reals and a `UGS::VIEW_perspective_relative`. That object holds a distance, one byte, and two reals. The distance is zero, or that from the target to the eye of the camera object to which the view refers, and the byte is zero. A view of subtype 7 can be cut too.
+**Known.** `siemens_nx.md` §7.1 "After its head, a view holds a number with the line font and width" gives the fields up to the scale. An optional layer mask and an embedded object of the kind of the view follow: `UGS::VIEW_canned`, `UGS::VIEW_modeling`, or, for subtype 17, `UGS::PMI::LightweightSectionView`. The embedded object starts with a `UGS::VIEW_parametric`, which holds six reals and a `UGS::VIEW_perspective_relative`. That object holds a distance, one byte, and two reals. The distance is zero, or that from the target to the eye of the camera object to which the view refers, and the byte is zero.
+
+The decoder makes two assumptions. Each transferred view has a parallel camera, because its box has the same width at each depth, and the decoder charges `view.projection-assumed`. A view of subtype 7 has no cutting plane, and the decoder charges `view.section-absent-assumed`; such a view can be cut too. A view of subtype 17 is cut, and `view.section-not-transferred` records its plane.
 
 **Need.** Save a part with one section view. Move the plane, turn it, and set the view to perspective, with one change for each save. Compare the view object and the objects to which it refers.
 

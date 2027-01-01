@@ -20,7 +20,7 @@ pub(crate) struct StateTaggedValue(TokenBytes);
 impl StateTaggedValue {
     pub(crate) fn read_at(bytes: &[u8], at: usize) -> Option<Self> {
         let token = match bytes.get(at..)? {
-            [marker @ 0xa0..=0xaf, a, b, ..] => TokenBytes::Short([*marker, *a, *b]),
+            [marker @ 0xa0..=0xbf, a, b, ..] => TokenBytes::Short([*marker, *a, *b]),
             [marker @ 0xc0..=0xdf, a, b, c, ..] => TokenBytes::Medium([*marker, *a, *b, *c]),
             [marker @ (0xe0 | 0xff), a, b, c, d, ..] => TokenBytes::Wide([*marker, *a, *b, *c, *d]),
             _ => return None,
@@ -49,7 +49,13 @@ impl StateTaggedValue {
     pub(crate) fn value(self) -> u32 {
         match self.0 {
             TokenBytes::Short([marker, a, b]) => {
-                (u32::from(marker & 0x1f) << 16) | (u32::from(a) << 8) | u32::from(b)
+                // `b0..bf` state the numbers from -2^20.
+                let high = if marker < 0xb0 {
+                    u32::from(marker & 0x0f)
+                } else {
+                    u32::from(marker) | 0xfff0
+                };
+                (high << 16) | (u32::from(a) << 8) | u32::from(b)
             }
             TokenBytes::Medium([marker, a, b, c]) => {
                 // `d0..df` state the numbers from -2^28.
@@ -113,6 +119,8 @@ mod tests {
     fn tagged_wire_preserves_width_marker_and_value() {
         for json in [
             r#"{"value_marker":175,"value":1048575,"raw_value":"afffff"}"#,
+            r#"{"value_marker":176,"value":4293918721,"raw_value":"b00001"}"#,
+            r#"{"value_marker":191,"value":4294967295,"raw_value":"bfffff"}"#,
             r#"{"value_marker":223,"value":4294967295,"raw_value":"dfffffff"}"#,
             r#"{"value_marker":224,"value":4294967295,"raw_value":"e0ffffffff"}"#,
             r#"{"value_marker":255,"value":4294967295,"raw_value":"ffffffffff"}"#,
@@ -137,8 +145,8 @@ mod tests {
                 "raw_value",
             ),
             (
-                r#"{"value_marker":176,"value":0,"raw_value":"b00000"}"#,
-                "raw_value",
+                r#"{"value_marker":176,"value":1048577,"raw_value":"b00001"}"#,
+                "value",
             ),
             (
                 r#"{"value_marker":225,"value":0,"raw_value":"e100000000"}"#,

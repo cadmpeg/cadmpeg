@@ -61,6 +61,12 @@ fn each_view_picture_of_a_part_has_a_view() {
     let losses = &result.report().losses;
     assert!(charged_kind(losses, &NxLossCode::ViewNotTransferred.kind()).is_empty());
     assert!(charged_kind(losses, &NxLossCode::ViewLengthUnitAssumed.kind()).is_empty());
+    for assumed in [
+        NxLossCode::ViewProjectionAssumed,
+        NxLossCode::ViewSectionAbsentAssumed,
+    ] {
+        assert_eq!(charged_kind(losses, &assumed.kind()).len(), 1);
+    }
 }
 
 #[test]
