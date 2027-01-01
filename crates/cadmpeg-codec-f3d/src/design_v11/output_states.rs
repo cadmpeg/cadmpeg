@@ -122,8 +122,12 @@ fn inserted_outputs(
     parameters: &DesignParameterScope,
     scope_histories: &ScopeHistories,
 ) -> Vec<BodyId> {
-    let group = derived_base_group(parameters, &records.design_parameter_scopes)
-        .unwrap_or_else(|| vec![parameters]);
+    let group = derived_base_group(
+        parameters,
+        &records.design_parameter_scopes,
+        &records.design_body_bindings,
+    )
+    .unwrap_or_else(|| vec![parameters]);
     let inserted = group
         .into_iter()
         .filter_map(|scope| {

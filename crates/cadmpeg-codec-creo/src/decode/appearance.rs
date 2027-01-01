@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -417,12 +418,9 @@ fn element_rows(
             )));
             break;
         };
-        owners
-            .entry(row.owner)
-            .and_modify(|value: &mut Option<Element>| {
-                *value = value.filter(|previous| previous.indices == row.indices);
-            })
-            .or_insert(Some(row));
+        insert_agreeing(&mut owners, row.owner, row, |previous, next| {
+            previous.indices == next.indices
+        });
     }
     owners
 }
@@ -519,11 +517,6 @@ pub(super) fn transfer(
             unmatched.push(owner);
             continue;
         };
-        if owner.is_none() {
-            losses.push(CreoLossCode::AppearancePartOwnerAssumed.note(
-                "The undefined element identifier is assumed to select the part definition.",
-            ));
-        }
         let appearance = if let Some(id) = appearances.get(&index) {
             id.clone()
         } else {
@@ -573,6 +566,16 @@ pub(super) fn transfer(
             &cadmpeg_ir::identity_namespace!("creo", "appearance", "element"),
             owner.map_or_else(|| "part".to_owned(), |value| value.to_string()),
         )?;
+        if owner.is_none() {
+            losses.push(
+                CreoLossCode::AppearancePartOwnerAssumed
+                    .note(format!(
+                        "The undefined element identifier is assumed to select the part \
+                         definition: {id}"
+                    ))
+                    .with_entity(id.as_str()),
+            );
+        }
         ctx.charge_entities(1, "Creo appearance binding")?;
         super::native::annotate(
             annotations,

@@ -44,8 +44,8 @@ fn a_record_names_the_bodies_that_a_decode_without_history_reads() {
     let made = |bindings: &[_]| {
         let stored = stored_results::read(
             &scopes,
-            &timelines,
-            &ordinals(&scopes, &timelines),
+            crate::design::test_support::order_of(&timelines),
+            &ordinals(&scopes, crate::design::test_support::order_of(&timelines)),
             &BodyRows::new(bindings),
         );
         MadeBodies::named(stored).of(&scopes[0].id).clone()

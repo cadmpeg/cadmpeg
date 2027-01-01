@@ -7,14 +7,16 @@
 //! attribute of its XML root. [`id`] pins one registry row per
 //! [`Generation`], and the match is exhaustive, so a new generation cannot be
 //! added without a row. A structure member that declares no known generation
-//! is `pvz:unknown`, admitted on the residual path and charged
-//! [`PvzLossCode::SourceDialectUnverified`].
+//! is `pvz:unknown`, charged [`PvzLossCode::SourceDialectUnverified`]: another
+//! four-digit declaration is read with the `0305` grammar, and a member without
+//! one is admitted on the residual path.
 //!
 //! The `.ol` signature is a property of each geometry member, not of the
 //! package. Inspection reports it per member.
 
 use cadmpeg_core::decode::View;
-use cadmpeg_core::dialect::{DialectId, DialectMatch};
+use cadmpeg_core::dialect::{DialectId, DialectMatch, Grammar};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::PvzLossCode;
@@ -39,8 +41,27 @@ const fn id(generation: Generation) -> DialectId {
     }
 }
 
+fn declared_key(form: Form) -> NonBlankString {
+    match form {
+        Form::Binary => cadmpeg_core::nonblank_const!(DECLARED_PVS_SIGNATURE),
+        Form::Xml => cadmpeg_core::nonblank_const!(DECLARED_PVS_XML_VERSION),
+    }
+}
+
 pub(crate) fn classify(structure: View<'_>) -> (DialectMatch, Option<LossNote>) {
     let Some(declared) = pvs::declared(structure) else {
+        if let Some((form, text)) = pvs::unknown_declaration(structure) {
+            let matched =
+                DialectMatch::unverified(PVZ_UNKNOWN, Grammar::of(&id(Generation::Pvs0305)))
+                    .with_declared_entry(declared_key(form), text);
+            return (
+                matched,
+                Some(PvzLossCode::SourceDialectUnverified.note(format!(
+                    "the .pvs structure member declares {text}; it was read with the PVS0305 \
+                     grammar"
+                ))),
+            );
+        }
         return (
             DialectMatch::residual(PVZ_UNKNOWN),
             Some(PvzLossCode::SourceDialectUnverified.note(
@@ -49,12 +70,8 @@ pub(crate) fn classify(structure: View<'_>) -> (DialectMatch, Option<LossNote>) 
             )),
         );
     };
-    let key = match declared.form {
-        Form::Binary => cadmpeg_core::nonblank_const!(DECLARED_PVS_SIGNATURE),
-        Form::Xml => cadmpeg_core::nonblank_const!(DECLARED_PVS_XML_VERSION),
-    };
-    let matched =
-        DialectMatch::admitted(id(declared.generation)).with_declared_entry(key, declared.text());
+    let matched = DialectMatch::admitted(id(declared.generation))
+        .with_declared_entry(declared_key(declared.form), declared.text());
     (matched, None)
 }
 
@@ -89,6 +106,30 @@ mod tests {
                     .map(|(key, value)| (key.as_str(), value.as_str()))
                     .collect::<Vec<_>>(),
                 [("pvs_xml_version", version)]
+            );
+        }
+    }
+
+    #[test]
+    fn a_later_signature_is_read_unverified_with_the_latest_grammar() {
+        for (member, key, declared) in [
+            (&b"PV-PVS0306\0body"[..], "pvs_signature", "PV-PVS0306"),
+            (
+                b"<PV_FILE type=\"PVS\" version=\"0306\"></PV_FILE>",
+                "pvs_xml_version",
+                "0306",
+            ),
+        ] {
+            let (matched, loss) = classify(View::over_retained(member));
+            assert!(loss.is_some());
+            assert!(matches!(matched.admission(), Admission::Unverified { .. }));
+            assert_eq!(
+                matched
+                    .declared()
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str()))
+                    .collect::<Vec<_>>(),
+                [(key, declared)]
             );
         }
     }

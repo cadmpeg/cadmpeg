@@ -87,6 +87,11 @@ pub fn is_recipe(data: &SegmentTypeData) -> bool {
     has_type(data, RECIPE_GUID, SELECTION_BASE, &[2, 3])
 }
 
+/// Whether `data` is the recipe-selection type of one of its three versions.
+pub fn is_recipe_of_any_version(data: &SegmentTypeData) -> bool {
+    has_type(data, RECIPE_GUID, SELECTION_BASE, &[1, 2, 3])
+}
+
 pub struct PipeIndex<'a> {
     types: HashMap<(&'a str, u32), Option<&'a SegmentType>>,
     classes: HashMap<(&'a str, u32), &'a SegmentType>,

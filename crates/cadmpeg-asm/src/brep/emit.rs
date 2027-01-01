@@ -173,10 +173,10 @@ use super::attributes::{
 };
 use super::dense::{
     IdCache, ReachableBits, RecordKind, RecordTableView, VisitedMarks, FLAG_EMPTY_HEAD,
-    FLAG_IS_DELIMITER, NONE_POS, R_COEDGE, R_CURVE, R_CURVE_FORWARD_USE, R_CURVE_REVERSED_USE,
-    R_EDGE, R_EMITTED_ATTR, R_EMITTED_BODY, R_EMITTED_ENTITY, R_EMITTED_PROC_CURVE,
-    R_EMITTED_PROC_SURF, R_EMITTED_SHELL, R_EMITTED_UNKNOWN, R_FACE, R_INWARD_NORMAL,
-    R_KEPT_TRANSFORM, R_LOOP, R_PCURVE, R_PCURVE_INTCURVE, R_POINT, R_RANGED_EDGE, R_SURFACE,
+    FLAG_IS_DELIMITER, NONE_POS, R_COEDGE, R_COMPUTED_EDGE_RANGE, R_CURVE, R_CURVE_FORWARD_USE,
+    R_CURVE_REVERSED_USE, R_EDGE, R_EMITTED_ATTR, R_EMITTED_BODY, R_EMITTED_ENTITY,
+    R_EMITTED_PROC_CURVE, R_EMITTED_PROC_SURF, R_EMITTED_SHELL, R_EMITTED_UNKNOWN, R_FACE,
+    R_INWARD_NORMAL, R_KEPT_TRANSFORM, R_LOOP, R_PCURVE, R_PCURVE_INTCURVE, R_POINT, R_SURFACE,
     R_UNDECODED_CARRIER, R_UNKNOWN_SURFACE, R_VERTEX,
 };
 use super::entity;
@@ -4388,7 +4388,7 @@ pub(super) fn emit_edges_dense(
         let curve_record = curve
             .and_then(|c| view.pos_of(c))
             .map(|c_pos| (view.kinds[c_pos], records[c_pos].as_ref()));
-        let param_range = entity::edge_chart_range(r, curve_record);
+        let range = entity::edge_chart_range(r, curve_record);
         let edge_id = EdgeId::from(id_cache.for_pos(canon, i));
         let record_index = entity::native_index(r)?;
         if let Some(curve_ref) = r.ref_at(8) {
@@ -4451,8 +4451,8 @@ pub(super) fn emit_edges_dense(
         } else {
             None
         };
-        if param_range.is_some() {
-            reach.insert(canon, R_RANGED_EDGE);
+        if range.is_some_and(|range| range.computed) {
+            reach.insert(canon, R_COMPUTED_EDGE_RANGE);
         }
         out.edges.push(Edge {
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
@@ -4462,7 +4462,7 @@ pub(super) fn emit_edges_dense(
             tolerance,
             ..Edge::new(
                 edge_id.clone(),
-                cadmpeg_ir::topology::EdgeCarrier::new(curve, param_range)
+                cadmpeg_ir::topology::EdgeCarrier::new(curve, range.map(|range| range.ends))
                     .map_err(cadmpeg_core::CodecError::malformed)?,
             )
         });

@@ -413,3 +413,26 @@ fn a_body_stream_in_the_carrier_form_is_read() {
         .iter()
         .any(|loss| loss.code == SldprtLossCode::GeometryParasolidNotTransferred.kind()));
 }
+
+#[test]
+fn a_preview_whose_header_does_not_read_is_reported() {
+    let mut source = outer_header();
+    source.extend(make_block(0x10, "PreviewPNG", b"\x89PNG\r\n\x1a\n\0\0"));
+    source.extend(make_block(
+        0x20,
+        "Contents/Config-0-Partition",
+        &parasolid_with_body(
+            "partition body",
+            "SCH_SW_33103_11000",
+            &triangle_sheet(&[owned_triangle(0, 700, 0.0)]).stream_body(),
+        ),
+    ));
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .expect("decode the preview fixture");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "metadata.preview-unreadable"));
+}

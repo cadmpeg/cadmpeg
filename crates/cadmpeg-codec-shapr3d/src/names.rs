@@ -20,8 +20,6 @@ use crate::sqlite::{ScanOutcome, SqliteDb};
 const MAX_DEDUP_PASSES: usize = 64;
 // resource-cap: MAX_WRAP_DEPTH = 1
 const MAX_WRAP_DEPTH: usize = 32;
-// resource-cap: MAX_TREE_DEPTH = 1
-const MAX_TREE_DEPTH: usize = 256;
 
 const NAME_REF_KEYS: &[&str] = &[
     "sourceTopologyNames",
@@ -242,13 +240,16 @@ impl HistoryNameTable {
         let row = self.rows.get(&candidate)?;
         let qualifier = row.data.get("qualifier").and_then(JsonValue::as_i64);
         if row.kind == 0 && (qualifier == Some(BODY_QUALIFIER)) == of_body {
-            let [src] = row.data.get("sourceTopologyNames")?.as_array()?.as_slice() else {
-                return None;
-            };
-            candidate = self.canonical(src.as_i64()?);
+            candidate = self.import_source(&row.data)?;
         }
         let target = self.rows.get(&candidate)?;
         (target.kind == 11).then_some((candidate, &target.data))
+    }
+
+    /// The canonical `Type 11` name that is the one source of a name with `data`.
+    pub(crate) fn import_source(&self, data: &JsonValue) -> Option<i64> {
+        let source = self.canonical(single_source(data)?);
+        (self.rows.get(&source)?.kind == 11).then_some(source)
     }
 
     /// Return `(canonical_type11_id, imported_body_id)` when `name_id` identifies an
@@ -329,15 +330,7 @@ impl HistoryNameTable {
             let Some(row) = self.get(*id) else {
                 continue;
             };
-            let Some([src]) = row
-                .data
-                .get("sourceTopologyNames")
-                .and_then(JsonValue::as_array)
-                .map(Vec::as_slice)
-            else {
-                continue;
-            };
-            let Some(src_id) = src.as_i64() else {
+            let Some(src_id) = single_source(&row.data) else {
                 continue;
             };
             let targets = self.resolve_body_targets(src_id);
@@ -582,143 +575,28 @@ impl ReplayResult {
     }
 }
 
-type StepOrder = (Vec<i64>, BTreeMap<i64, String>, bool);
-
-struct TreeNodeRow {
-    node_type: i64,
-    children: Vec<i64>,
-    op_name: Option<String>,
+/// The steps of the history tree in display order, as the call table is ranked.
+pub(crate) struct StepOrder {
+    pub(crate) order: Vec<i64>,
+    pub(crate) ops: BTreeMap<i64, String>,
+    pub(crate) scan_capped: bool,
 }
 
-/// Read `HistoryTreeNodes` step traversal order and operation names
-/// (supporting both JSON and `MessagePack` encodings).
-pub(crate) fn read_step_order(db: &SqliteDb<'_>) -> Result<StepOrder, CodecError> {
-    let mut order = Vec::new();
-    let mut ops = BTreeMap::new();
-    if !db.has_table("HistoryTreeNodes") {
-        return Ok((order, ops, false));
-    }
-    let mut nodes: BTreeMap<i64, TreeNodeRow> = BTreeMap::new();
-    let mut root_id = None;
-    let outcome = db.scan_table("HistoryTreeNodes", |row| {
-        let Some(node_id) = row.get_i64("HistoryTreeNodeID") else {
-            return Ok(());
-        };
-        let Some(node_type) = row.get_i64("HistoryTreeNodeType") else {
-            return Ok(());
-        };
-        let Some(bytes) = row.get_bytes("Properties") else {
-            return Ok(());
-        };
-        let (children, op_name) = parse_tree_node(node_type, bytes);
-        if node_type == 0 {
-            root_id = Some(node_id);
-        }
-        nodes.insert(
-            node_id,
-            TreeNodeRow {
-                node_type,
-                children,
-                op_name,
-            },
-        );
-        Ok(())
-    })?;
-
-    if let Some(root) = root_id {
-        let mut stack = vec![(root, 0_usize)];
-        let mut seen = BTreeSet::new();
-        while let Some((node_id, depth)) = stack.pop() {
-            if depth > MAX_TREE_DEPTH || !seen.insert(node_id) {
-                continue;
-            }
-            let Some(node) = nodes.get(&node_id) else {
-                continue;
-            };
-            match node.node_type {
-                0 | 7 => {
-                    for &child in node.children.iter().rev() {
-                        if let Some(next_depth) = depth.checked_add(1) {
-                            stack.push((child, next_depth));
-                        }
-                    }
-                }
-                2 => {
-                    order.push(node_id);
-                    if let Some(op) = &node.op_name {
-                        ops.insert(node_id, op.clone());
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok((order, ops, outcome == ScanOutcome::Capped))
-}
-
-fn parse_tree_node(node_type: i64, bytes: &[u8]) -> (Vec<i64>, Option<String>) {
-    let trimmed = bytes.iter().copied().find(|b| !b.is_ascii_whitespace());
-    if trimmed == Some(b'{') {
-        let Ok(text) = std::str::from_utf8(bytes) else {
-            return (Vec::new(), None);
-        };
-        let Ok(json) = serde_json::from_str::<JsonValue>(text) else {
-            return (Vec::new(), None);
-        };
-        let children = json_i64_list(json.get("children"));
-        let op = json
-            .get("functionName")
-            .and_then(JsonValue::as_str)
-            .map(str::to_owned);
-        return (children, op);
-    }
-    let Ok(value) = msgpack::decode(bytes) else {
-        return (Vec::new(), None);
+/// The one `sourceTopologyNames` entry of a name that has exactly one.
+pub(crate) fn single_source(data: &JsonValue) -> Option<i64> {
+    let [source] = data.get("sourceTopologyNames")?.as_array()?.as_slice() else {
+        return None;
     };
-    let Some(items) = value.as_array() else {
-        return (Vec::new(), None);
-    };
-    match node_type {
-        0 | 7 => {
-            if let Some(slot) = match items {
-                [only] => Some(only),
-                [first, second] if first.as_str().is_some() => Some(second),
-                _ => None,
-            } {
-                if let Some(child_arr) = slot.as_array() {
-                    let ids: Vec<i64> = child_arr.iter().filter_map(MsgPackValue::as_i64).collect();
-                    if ids.len() == child_arr.len() {
-                        return (ids, None);
-                    }
-                }
-            }
-            let mut fallback = None;
-            for item in items {
-                if let Some(child_arr) = item.as_array() {
-                    let ids: Vec<i64> = child_arr.iter().filter_map(MsgPackValue::as_i64).collect();
-                    if ids.len() == child_arr.len() {
-                        if !ids.is_empty() {
-                            return (ids, None);
-                        }
-                        if fallback.is_none() {
-                            fallback = Some(ids);
-                        }
-                    }
-                }
-            }
-            (fallback.unwrap_or_default(), None)
-        }
-        2 => {
-            let op = items.iter().filter_map(MsgPackValue::as_str).nth(1);
-            (Vec::new(), op.map(str::to_owned))
-        }
-        _ => (Vec::new(), None),
-    }
+    source.as_i64()
 }
 
 /// Read `PersistedCalls` or `ModelerEffects` in history-step DFS order.
-pub(crate) fn read_calls(db: &SqliteDb<'_>) -> Result<CallTable, CodecError> {
-    let (step_order, step_ops, mut scan_capped) = read_step_order(db)?;
+pub(crate) fn read_calls(db: &SqliteDb<'_>, steps: StepOrder) -> Result<CallTable, CodecError> {
+    let StepOrder {
+        order: step_order,
+        ops: step_ops,
+        mut scan_capped,
+    } = steps;
     let rank: HashMap<i64, usize> = step_order
         .iter()
         .enumerate()
@@ -1540,10 +1418,12 @@ pub(crate) fn rigid_mat4_from_msgpack(value: &MsgPackValue) -> Option<[f64; 16]>
 
 #[cfg(test)]
 mod tests {
-    use super::{read_calls, replay_instances, CallKind, HistoryNameTable};
+    use super::{replay_instances, CallKind, HistoryNameTable};
+    use crate::history::{read_calls, tree::HistoryTree};
     use crate::sqlite::SqliteDb;
     use crate::test_support::{sqlite_db_with_tables, Field, TableData};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use std::collections::BTreeMap;
 
     fn mp_bytes(build: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
         let mut out = Vec::new();
@@ -1624,6 +1504,21 @@ mod tests {
 
     #[test]
     fn replays_modeler_effects_and_filters_deleted_partitions() {
+        replay_an_import_and_a_delete(
+            r#"{"functionName":"MaterializeImportedBodies","stepName":"Import"}"#,
+        );
+    }
+
+    #[test]
+    fn a_damaged_step_beside_a_sound_one_keeps_its_call_records() {
+        replay_an_import_and_a_delete(
+            r#"{"functionName":"MaterializeImportedBodies","stepName":"Import","parameters":[]}"#,
+        );
+    }
+
+    /// Replays an import step `import` and a Delete step that states no
+    /// parameters.
+    fn replay_an_import_and_a_delete(import: &str) {
         let key_del = mp_bytes(|b| {
             crate::msgpack::test_encode::write_array_len(b, 2);
             crate::msgpack::test_encode::write_i64(b, 20);
@@ -1673,7 +1568,7 @@ mod tests {
                 without_rowid: false,
                 rows: vec![
                     (1, vec![Field::Int(1), Field::Int(0), Field::Text(r#"{"children":[10,20]}"#)]),
-                    (10, vec![Field::Int(10), Field::Int(2), Field::Text(r#"{"functionName":"MaterializeImportedBodies","stepName":"Import"}"#)]),
+                    (10, vec![Field::Int(10), Field::Int(2), Field::Text(import)]),
                     (20, vec![Field::Int(20), Field::Int(2), Field::Text(r#"{"functionName":"Delete","stepName":"Delete"}"#)]),
                 ],
             },
@@ -1960,7 +1855,7 @@ mod tests {
     #[test]
     fn replays_mixed_slot_counts_non_rigid_moves_revivals_pc3_order_and_skips_unranked() {
         use super::{
-            read_step_order, CallCreated, CallForked, CallKey, CallRecord, CallTable, CallTouched,
+            CallCreated, CallForked, CallKey, CallRecord, CallTable, CallTouched,
             LegacyEffectEntry, PlacementOp, TouchState,
         };
 
@@ -2210,8 +2105,11 @@ mod tests {
         let (ctx, root) =
             DecodeContext::from_root_bytes(&db_bytes, &arena, &DecodePolicy::default()).unwrap();
         let db = SqliteDb::open(root, &ctx).unwrap();
-        let (order, _, _) = read_step_order(&db).unwrap();
-        assert_eq!(order, vec![10]);
+        let tree = HistoryTree::load(&db, &BTreeMap::new()).unwrap().unwrap();
+        assert_eq!(
+            tree.steps.iter().map(|step| step.id).collect::<Vec<_>>(),
+            [10]
+        );
         let loaded = read_calls(&db).unwrap();
         assert_eq!(loaded.records.len(), 1);
         assert_eq!(loaded.records[0].key.node_id, 10);

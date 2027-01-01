@@ -9,9 +9,10 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind,
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_ir::ExternalDocument;
+use cadmpeg_test_support::product_state::{self, documents, occurrence, Extent};
 
 use crate::reason::{Category, UnavailableReason};
-use crate::report::RowPlacement;
+use crate::report::{MeasureReport, RowPlacement};
 use crate::select::Selection;
 use crate::session::MeasureError;
 use crate::test_support::builders::{assert_measured, cuboid, try_measure, TEST_ABSOLUTE_FLOOR};
@@ -30,6 +31,14 @@ fn definition(id: ProductDefinitionId, bodies: Vec<cadmpeg_ir::ids::BodyId>) -> 
     def.kind = Some(ProductDefinitionKind::Part);
     def.bodies = bodies;
     def
+}
+
+/// An instance whose placement the document states.
+fn at_chain(chain: &[OccurrenceId]) -> RowPlacement {
+    RowPlacement::Instance {
+        chain: chain.iter().map(|id| id.as_str().to_owned()).collect(),
+        unstated_placement: None,
+    }
 }
 
 fn assert_point(quantity: &Quantity<crate::value::Point>, expected: [f64; 3], scale: f64) {
@@ -153,12 +162,7 @@ fn reports_every_placed_instance_with_chain_and_totals() {
     let first = &report.bodies()[0];
     assert_eq!(
         *first.placement(),
-        RowPlacement::Instance {
-            chain: vec![
-                occ_id("owner_a").as_str().to_owned(),
-                occ_id("insert_a").as_str().to_owned(),
-            ],
-        }
+        at_chain(&[occ_id("owner_a"), occ_id("insert_a")])
     );
     assert_measured(first.area().as_ref().unwrap(), 1400.0, 1400.0);
     assert_measured(first.volume().as_ref().unwrap(), 3000.0, 3000.0);
@@ -168,12 +172,7 @@ fn reports_every_placed_instance_with_chain_and_totals() {
     let second = &report.bodies()[1];
     assert_eq!(
         *second.placement(),
-        RowPlacement::Instance {
-            chain: vec![
-                occ_id("owner_b").as_str().to_owned(),
-                occ_id("insert_b").as_str().to_owned(),
-            ],
-        }
+        at_chain(&[occ_id("owner_b"), occ_id("insert_b")])
     );
     assert_measured(second.area().as_ref().unwrap(), 1400.0, 1400.0);
     assert_measured(second.volume().as_ref().unwrap(), 3000.0, 3000.0);
@@ -216,10 +215,7 @@ fn single_part_without_occurrences_matches_model_space() {
     )
     .unwrap();
     assert_eq!(instances.bodies().len(), 1);
-    assert_eq!(
-        *instances.bodies()[0].placement(),
-        RowPlacement::Instance { chain: Vec::new() }
-    );
+    assert_eq!(*instances.bodies()[0].placement(), at_chain(&[]));
     assert_measured(
         instances.bodies()[0].volume().as_ref().unwrap(),
         model.bodies()[0]
@@ -365,21 +361,11 @@ fn instances_support_face_level_and_body_filter() {
     assert_eq!(*faces.document().faces(), 12);
     assert_eq!(
         *faces.faces()[0].placement(),
-        RowPlacement::Instance {
-            chain: vec![
-                occ_id("owner_a").as_str().to_owned(),
-                occ_id("insert_a").as_str().to_owned(),
-            ],
-        }
+        at_chain(&[occ_id("owner_a"), occ_id("insert_a")])
     );
     assert_eq!(
         *faces.faces()[6].placement(),
-        RowPlacement::Instance {
-            chain: vec![
-                occ_id("owner_b").as_str().to_owned(),
-                occ_id("insert_b").as_str().to_owned(),
-            ],
-        }
+        at_chain(&[occ_id("owner_b"), occ_id("insert_b")])
     );
 
     let body_id = ir.geometry.bodies[0].id.clone();
@@ -393,4 +379,96 @@ fn instances_support_face_level_and_body_filter() {
     )
     .unwrap();
     assert_eq!(filtered.bodies().len(), 2);
+}
+
+/// The box and the visibility of each body row, as the documents state them.
+fn extents(report: &MeasureReport) -> Vec<Extent> {
+    let rows = report.bodies().iter().map(|body| {
+        let bbox = body.bbox().measured().expect("a measured box").value();
+        let corners = [bbox.min.get(), bbox.max.get()].map(|corner| [corner.x, corner.y, corner.z]);
+        Extent::of(corners, body.visible() == &Some(true))
+    });
+    let mut extents: Vec<_> = rows.collect();
+    extents.sort_unstable();
+    extents
+}
+
+fn unstated_placements(report: &MeasureReport) -> Vec<Option<&str>> {
+    let rows = report.bodies().iter().map(|body| match body.placement() {
+        RowPlacement::Instance {
+            unstated_placement, ..
+        } => unstated_placement.as_deref(),
+        other => panic!("{other:?} is no instance"),
+    });
+    rows.collect()
+}
+
+#[test]
+fn the_instances_are_the_product_the_document_states() {
+    for stated in documents() {
+        let selection = Selection {
+            instances: true,
+            ..Selection::default()
+        };
+        let report = try_measure(&stated.ir, &selection).expect("measured");
+        if stated.name == "an unstated placement" {
+            let arm = occurrence("arm-1");
+            let arm = Some(arm.as_str());
+            assert_eq!(unstated_placements(&report), [arm, arm, None]);
+            continue;
+        }
+        let expected = product_state::extents(&stated.current);
+        assert_eq!(extents(&report), expected, "{}", stated.name);
+        let unstated = unstated_placements(&report);
+        assert!(unstated.iter().all(Option::is_none), "{}", stated.name);
+    }
+}
+
+/// `--occurrence` measures the instance that it names, whether or not it is in
+/// the product.
+#[test]
+fn an_occurrence_is_measured_where_the_current_state_has_it() {
+    for (name, path, placed_x, height) in [
+        (
+            "moved by the active configuration",
+            &["tall-1"][..],
+            540.0,
+            20.0,
+        ),
+        (
+            "swapped by the active configuration",
+            &["tall-1"],
+            40.0,
+            30.0,
+        ),
+        (
+            "suppressed by the active configuration",
+            &["tall-1"],
+            40.0,
+            20.0,
+        ),
+        ("a current pose", &["tall-1"], 0.0, 20.0),
+        ("a nested override", &["arm-2", "arm.tall"], 240.0, 20.0),
+    ] {
+        let mut documents = documents().into_iter();
+        let stated = documents.find(|stated| stated.name == name);
+        let stated = stated.expect("the document");
+        let ids: Vec<_> = path.iter().map(|key| occurrence(key)).collect();
+        let (last, above) = ids.split_last().expect("a path");
+        let selection = Selection {
+            occurrence: Some(last.clone()),
+            occurrence_above: above.to_vec(),
+            ..Selection::default()
+        };
+        let report = try_measure(&stated.ir, &selection).expect("measured");
+        let [body] = report.bodies().as_slice() else {
+            panic!("one body: {name}");
+        };
+        let bbox = body.bbox().measured().expect("a measured box").value();
+        let (low, high) = (bbox.min.get(), bbox.max.get());
+        assert!((low.x - placed_x).abs() < 1e-6, "{name}: {}", low.x);
+        assert!((high.z - low.z - height).abs() < 1e-6, "{name}");
+        let block = report.occurrence().as_ref().expect("the occurrence");
+        assert!(block.unstated_placements().is_empty(), "{name}");
+    }
 }

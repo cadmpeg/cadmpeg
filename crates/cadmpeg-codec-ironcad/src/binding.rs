@@ -91,7 +91,9 @@ pub(crate) fn bind(
         );
         bucket.push(at);
     }
-    if let Some(structural) = bind_structural(records, &scene, results, assemblies, &ending, &ids) {
+    if let Some(structural) =
+        bind_structural(records, &scene, &index, results, assemblies, &ending, &ids)
+    {
         return structural;
     }
     let mut taken = HashMap::new();
@@ -156,6 +158,7 @@ pub(crate) fn bind(
 fn bind_structural(
     records: &[SceneRecord],
     scene: &[&SceneObject],
+    index: &Index<'_>,
     results: &[ResultSpan],
     assemblies: &[Assembly],
     ending: &HashMap<u64, Vec<usize>>,
@@ -179,12 +182,9 @@ fn bind_structural(
             Role::Assembly => ObjectKind::Assembly,
         };
         let mut matched: Option<(usize, Place)> = None;
-        for (at, object) in scene.iter().enumerate() {
-            if used_scene[at]
-                || object.kind != expected_kind
-                || object.id != id
-                || object.name != record.name
-            {
+        for &at in index.by_id.get(&id).map_or(&[][..], Vec::as_slice) {
+            let object = scene[at];
+            if used_scene[at] || object.kind != expected_kind || object.name != record.name {
                 continue;
             }
             let place = match expected_kind {

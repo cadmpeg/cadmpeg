@@ -3,6 +3,7 @@
 //! operations stated from theirs, and what their dimensions state of the
 //! parameters they bind.
 
+use cadmpeg_core::collections::insert_consistent;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -61,6 +62,7 @@ pub(super) struct Typed<'a> {
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
     pub(super) corner_breaks: break_corner::Stated,
     pub(super) flange_edges: BTreeMap<FeatureId, Vec<Picked>>,
+    pub(super) hem_edges: BTreeMap<FeatureId, Vec<Picked>>,
     pub(super) external: Vec<ProductDefinition>,
 }
 
@@ -262,6 +264,14 @@ pub(super) fn project<'a>(
         deleted: &sketches.deleted,
         slots: &stated.row_relations.slots,
         stored: &sketches.stored,
+        frames: stated
+            .sketches
+            .iter()
+            .filter_map(|sketch| {
+                let frame = sketch::curves::frame(sketch.placement)?;
+                Some((sketch.id.clone(), frame))
+            })
+            .collect(),
         surfaces: &scope.geometry.surfaces,
         faces: &scope.geometry.faces,
         last_body: scope
@@ -311,6 +321,12 @@ pub(super) fn project<'a>(
     operations.bound.extend(walls);
     let corner_breaks = ops::break_corners(&timeline.features, &context, &mut operations);
     let flange_edges = ops::flange_edges(&timeline.features, &context, &mut operations);
+    let hem_edges = ops::hem_edges(
+        &timeline.features,
+        &context,
+        scope.sheet.hems,
+        &mut operations,
+    );
     let mut rows = ops::outside::rows(
         &timeline.features,
         &context,
@@ -412,14 +428,7 @@ pub(super) fn project<'a>(
         .map(|(parameter, quantity)| (parameter, ValueKind::Quantity(*quantity)));
     let kinds = operations.bound.iter();
     for (parameter, kind) in quantities.chain(kinds.map(|(id, kind)| (id, kind.clone()))) {
-        bound
-            .entry(parameter.clone())
-            .and_modify(|known| {
-                if known.as_ref() != Some(&kind) {
-                    *known = None;
-                }
-            })
-            .or_insert(Some(kind));
+        insert_consistent(&mut bound, parameter.clone(), kind);
     }
     for (parameter, kind) in configured_kinds {
         bound.entry(parameter).or_insert(Some(kind));
@@ -528,6 +537,7 @@ pub(super) fn project<'a>(
         inferred: operations.inferred,
         corner_breaks,
         flange_edges,
+        hem_edges,
         external: external.into_values().collect(),
     })
 }

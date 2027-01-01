@@ -12,7 +12,9 @@
 //! severity from the code so the two cannot drift apart across sites, and it
 //! leaves only the per-instance message to the caller.
 //!
+use std::collections::HashSet;
 use std::fmt::Display;
+use std::hash::Hash;
 
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::report::{
@@ -44,6 +46,10 @@ pub(crate) enum SldprtLossCode {
     MetadataDefaultValueUnsupported => ("metadata.default-value-unsupported", Warning, AttributesNotTransferred),
     MetadataSummaryUnsupported => ("metadata.summary-unsupported", Warning, AttributesNotTransferred),
     MetadataMassPropertiesNotCompared => ("metadata.mass-properties-not-compared", Warning, AttributesNotTransferred),
+    /// A stored preview image has a header that does not read.
+    MetadataPreviewUnreadable => ("metadata.preview-unreadable", Warning, AttributesNotTransferred),
+    /// A stored string holds a code unit that does not decode.
+    MetadataTextReplaced => ("metadata.text-replaced", Warning, AttributesNotTransferred),
     MetadataConfigurationPropertyOwnerAmbiguous => ("metadata.configuration-property-owner-ambiguous", Warning, AttributesNotTransferred),
     MetadataConfigurationPropertyCarrierUnsupported => ("metadata.configuration-property-carrier-unsupported", Warning, AttributesNotTransferred),
     MetadataConfigurationPropertyAliasAmbiguous => ("metadata.configuration-property-alias-ambiguous", Warning, AttributesNotTransferred),
@@ -196,6 +202,10 @@ pub(crate) enum SldprtLossCode {
     /// The archive walk reads a length, angle, scaler or integer parameter
     /// that the scan of the named scalars does not take.
     FeatureInputParameterWithoutScalar => ("feature.input-parameter-without-scalar", Warning, FeatureHistoryRetained),
+    /// The archive walk reads a parameter that belongs to no feature: the
+    /// unnamed second size of a circle that another dimension of its sketch
+    /// sizes.
+    FeatureInputParameterUnowned => ("feature.input-parameter-unowned", Info, DecodeDiagnostic),
     FeatureInputClassMapUnreconciled => ("feature.input-class-map-unreconciled", Warning, FeatureHistoryRetained),
     FeatureInputMapCountUnstated => ("feature.input-map-count-unstated", Warning, FeatureHistoryRetained),
     /// The file states no `swVersion` that selects the object layouts of a
@@ -413,6 +423,9 @@ pub(crate) enum SldprtLossCode {
     AssemblyMateValueUnread => ("assembly.mate-value-unread", Warning, AssemblyPlacementsNotTransferred),
     AssemblyComponentsExternal => ("assembly.components-external", Info, AssemblyComponentsExternal),
     AssemblyVirtualComponentsNotTransferred => ("assembly.virtual-components-not-transferred", Warning, AssemblyComponentsExternal),
+    /// The bodies of a component after the cuts of the assembly are stored by
+    /// a key that no decoded record names, so they join no occurrence.
+    AssemblyCutComponentsNotPlaced => ("assembly.cut-components-not-placed", Warning, AssemblyComponentsExternal),
     AssemblyPlacementUnresolved => ("assembly.placement-unresolved", Error, AssemblyPlacementsNotTransferred),
     AssemblyComponentStateUnread => ("assembly.component-state-unread", Warning, AssemblyPlacementsNotTransferred),
     AssemblyComponentDocumentUnread => ("assembly.component-document-unread", Error, AssemblyPlacementsNotTransferred),
@@ -698,6 +711,8 @@ pub(crate) enum SldprtLossCode {
     DrawingModelsExternal => ("drawing.models-external", Info, AssemblyComponentsExternal),
     /// A `.slddrw` drawing sheet states no readable width and height.
     DrawingSheetSizeUnread => ("drawing.sheet-size-unread", Warning, DecodeDiagnostic),
+    /// A sheet preview image section holds no PNG.
+    DrawingSheetImageUnreadable => ("drawing.sheet-image-unreadable", Warning, DecodeDiagnostic),
 }
 }
 
@@ -733,14 +748,16 @@ impl SldprtLossCode {
         self.note(format!("{record}: {text}")).with_entity(record)
     }
 
-    /// One note about each of `records`.
-    pub(crate) fn notes_about<'a, R: Display + 'a, I: IntoIterator<Item = &'a R>>(
+    /// One note about each of `records`, however often `records` holds it.
+    pub(crate) fn notes_about<'a, R: Display + Eq + Hash + 'a, I: IntoIterator<Item = &'a R>>(
         self,
         records: I,
         text: &'a str,
     ) -> impl Iterator<Item = LossNote> + use<'a, R, I> {
+        let mut noted = HashSet::new();
         records
             .into_iter()
+            .filter(move |record| noted.insert(*record))
             .map(move |record| self.note_about(record, text))
     }
 }
@@ -763,6 +780,15 @@ mod tests {
     use cadmpeg_ir::report::Severity;
 
     use super::SldprtLossCode;
+
+    #[test]
+    fn a_record_that_a_list_holds_twice_gets_one_note() {
+        let entities: Vec<_> = SldprtLossCode::DesignInContextCopyUnread
+            .notes_about(&["a", "b", "a"], "text")
+            .map(|note| note.entity)
+            .collect();
+        assert_eq!(entities, [Some("a".to_owned()), Some("b".to_owned())]);
+    }
 
     #[test]
     fn code_strings_are_pinned() {
@@ -790,6 +816,8 @@ mod tests {
                 "metadata.default-value-unsupported",
                 "metadata.summary-unsupported",
                 "metadata.mass-properties-not-compared",
+                "metadata.preview-unreadable",
+                "metadata.text-replaced",
                 "metadata.configuration-property-owner-ambiguous",
                 "metadata.configuration-property-carrier-unsupported",
                 "metadata.configuration-property-alias-ambiguous",
@@ -904,6 +932,7 @@ mod tests {
                 "feature.input-support-face-retained",
                 "feature.input-archive-walk-stopped",
                 "feature.input-parameter-without-scalar",
+                "feature.input-parameter-unowned",
                 "feature.input-class-map-unreconciled",
                 "feature.input-map-count-unstated",
                 "feature.input-archive-version-unstated",
@@ -1077,6 +1106,7 @@ mod tests {
                 "assembly.mate-value-unread",
                 "assembly.components-external",
                 "assembly.virtual-components-not-transferred",
+                "assembly.cut-components-not-placed",
                 "assembly.placement-unresolved",
                 "assembly.component-state-unread",
                 "assembly.component-document-unread",
@@ -1250,6 +1280,7 @@ mod tests {
                 "drawing.views-not-transferred",
                 "drawing.models-external",
                 "drawing.sheet-size-unread",
+                "drawing.sheet-image-unreadable",
             ]
         );
     }

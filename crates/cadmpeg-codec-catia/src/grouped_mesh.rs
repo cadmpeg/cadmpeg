@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A display mesh with one triangle group for each stored packet.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet};
 
+use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh, TessellationTriangleGroup};
+use cadmpeg_ir::tessellation::{
+    Tessellation, TessellationMesh, TessellationTriangleGroup, UsedVertices,
+};
 
 pub(crate) struct MeshPacket<'a> {
     pub(crate) ordinal: usize,
@@ -16,7 +19,7 @@ pub(crate) struct MeshPacket<'a> {
 
 pub(crate) struct GroupedMesh {
     pub(crate) tessellation: Tessellation,
-    pub(crate) vertex_of: BTreeMap<u32, u32>,
+    pub(crate) vertex_of: UsedVertices,
 }
 
 pub(crate) fn oriented(triangles: &[[u32; 3]]) -> bool {
@@ -27,7 +30,7 @@ pub(crate) fn oriented(triangles: &[[u32; 3]]) -> bool {
         .all(|side| sides.insert(side))
 }
 
-fn has_three_corners([a, b, c]: &[u32; 3]) -> bool {
+pub(crate) fn has_three_corners([a, b, c]: &[u32; 3]) -> bool {
     a != b && b != c && a != c
 }
 
@@ -46,10 +49,13 @@ pub(crate) fn grouped_mesh(
         .collect();
     let kept = kept(&rows);
     rows.extend(kept);
-    let mut vertex_of = BTreeMap::new();
+    let table_rows = rows
+        .last()
+        .map_or(Some(0), |&row| index_from_u32(row).checked_add(1))?;
+    let mut vertex_of =
+        UsedVertices::in_table_order(table_rows, rows.iter().map(|&row| index_from_u32(row)))?;
     let mut positions = Vec::new();
     for row in rows {
-        vertex_of.insert(row, u32::try_from(positions.len()).ok()?);
         let [x, y, z] = point(row)?;
         positions.push(Point3::new(x, y, z));
     }
@@ -59,7 +65,7 @@ pub(crate) fn grouped_mesh(
         let start = u32::try_from(triangles.len()).ok()?;
         for triangle in packet.triangles {
             if has_three_corners(triangle) {
-                triangles.push(triangle.map(|row| vertex_of[&row]));
+                triangles.push(vertex_of.triangle(triangle.map(index_from_u32))?);
             }
         }
         let end = u32::try_from(triangles.len()).ok()?;

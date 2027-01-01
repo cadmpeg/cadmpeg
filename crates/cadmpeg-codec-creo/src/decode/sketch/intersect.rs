@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
+use cadmpeg_core::decode::insert_unique_with;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -109,10 +110,9 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
         } else {
             None
         };
-        trim_entity_segments
-            .entry(entity.external_id)
-            .and_modify(|entry| *entry = None)
-            .or_insert(external_id);
+        insert_unique_with(&mut trim_entity_segments, entity.external_id, || {
+            external_id
+        });
         let Some(external_id) = external_id else {
             continue;
         };

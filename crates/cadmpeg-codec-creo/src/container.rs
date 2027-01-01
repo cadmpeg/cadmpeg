@@ -25,6 +25,7 @@ use cadmpeg_core::bytes::find_from as find;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::ids::Identity;
 
 use crate::assembly;
 use crate::compress::{expand_lzw_section, SectionExpansionLoss, UNIX_COMPRESS_MAGIC};
@@ -341,7 +342,7 @@ impl UnitHeapConflict {
             self.name,
             self.name_mm,
             self.scale_metres,
-            self.scale_metres * 1000.0
+            self.scale_metres * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get()
         )
     }
 }
@@ -1762,6 +1763,35 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
     Ok((per_section, all_records))
 }
 
+/// Charges each ruled rail whose end bound is assumed. `holder` gives the record that holds rail 1
+/// or 2 of a row, which depends on the table of `records`.
+fn charge_assumed_arc_bounds(
+    records: &[SurfaceParameterRecord],
+    holder: impl Fn(u32, usize) -> Result<Identity, CodecError>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
+    for record in records {
+        let Some(frame) = record.ruled_arc_z_frame() else {
+            continue;
+        };
+        for (rail, index) in [frame.first, frame.second].iter().zip([1, 2]) {
+            if rail.arc_z().is_some_and(|arc| arc.end_bound_assumed) {
+                let id = holder(record.surface_id, index)?;
+                losses.push(
+                    crate::loss::CreoLossCode::RuledArcEndBoundAssumed
+                        .note(format!(
+                            "Rail {index} of surface {} assumes t1 = t0 + pi from opposite \
+                             endpoints and token 11: {id}",
+                            record.surface_id
+                        ))
+                        .with_entity(id.as_str()),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 fn loop_array_scan(sections: &[ScannedSection<'_>]) -> LoopArrayScan {
     let mut frames = Vec::new();
     let mut records = Vec::new();
@@ -2986,7 +3016,7 @@ pub(crate) fn scan_bytes<'a>(
         .and_then(crate::double_xar::DoubleXarSlot::value)
         .filter(|metres| metres.is_finite() && *metres > 0.0);
     let unit_heap_scale_mm = unit_heap_scale_metres
-        .map(|metres| metres * 1000.0)
+        .map(|metres| metres * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get())
         .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0);
     let mut heap_conflict = None;
     let unit_heap_scale = match (unit_heap_name_mm, unit_heap_scale_mm) {
@@ -2996,7 +3026,9 @@ pub(crate) fn scan_bytes<'a>(
                 heap_conflict = Some(UnitHeapConflict {
                     name: unit_heap_name.unwrap_or_default(),
                     name_mm,
-                    scale_metres: unit_heap_scale_metres.unwrap_or(scale_mm / 1000.0),
+                    scale_metres: unit_heap_scale_metres.unwrap_or(
+                        scale_mm / cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get(),
+                    ),
                 });
             }
             Some(scale_mm)
@@ -3269,6 +3301,13 @@ pub(crate) fn scan_bytes<'a>(
             &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
+    charge_assumed_arc_bounds(
+        &nonvisible_surface_parameters,
+        |surface_id, _| {
+            crate::identity::compose_checked(&crate::identity::NOVISGEOM_SURFACE, surface_id)
+        },
+        &mut local_work_cap_losses,
+    )?;
     let mut surface_contours = Vec::new();
     let (model_params_per_section, surface_parameters) =
         surface_parameters_and_contours_for_section_rows(
@@ -3280,6 +3319,11 @@ pub(crate) fn scan_bytes<'a>(
             &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
+    charge_assumed_arc_bounds(
+        &surface_parameters,
+        |surface_id, rail| Ok(crate::identity::ruled_rail(surface_id, rail)?.into()),
+        &mut local_work_cap_losses,
+    )?;
     let mut cross_section_surface_contours = Vec::new();
     let (cross_params_per_section, cross_section_surface_parameters) =
         surface_parameters_and_contours_for_section_rows(
@@ -3291,6 +3335,16 @@ pub(crate) fn scan_bytes<'a>(
             &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
+    charge_assumed_arc_bounds(
+        &cross_section_surface_parameters,
+        |surface_id, _| {
+            crate::identity::compose_checked(
+                &cadmpeg_ir::identity_namespace!("creo", "cross_section_geometry", "surface_row"),
+                surface_id,
+            )
+        },
+        &mut local_work_cap_losses,
+    )?;
     unresolved_contour_chains.finish(&mut local_work_cap_losses);
     let tabulated_cylinder_curve_replays = collect_section_records(
         model_geometry_sections.iter(),

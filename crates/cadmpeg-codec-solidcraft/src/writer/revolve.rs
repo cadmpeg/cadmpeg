@@ -4,7 +4,8 @@
 use super::lower::Lineage;
 use crate::history::{self, PROFILE_ON_AXIS_MM};
 use cadmpeg_core::{json, CodecError};
-use cadmpeg_ir::design::construction::InputReference;
+use cadmpeg_ir::design::construction::{kinds, Construction, InputReference};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::Revolve;
@@ -90,10 +91,140 @@ fn turns_from_normal(
     Ok(history::turns_from_normal(&ranges))
 }
 
+struct LoweredAxis {
+    record: Value,
+    origin: Point3,
+    direction: Vector3,
+}
+
+/// The axis at its stored value. That value states the final direction, after
+/// the reversal of an input and the later steps.
+fn stored_axis(construction: &Construction<kinds::Axis>) -> Option<LoweredAxis> {
+    let axis = construction.resolved.as_ref()?;
+    let origin = axis.origin.get();
+    let direction = Vector3::from(axis.direction);
+    Some(LoweredAxis {
+        record: json!({
+            "type": "line",
+            "origin": [origin.x, origin.y, origin.z],
+            "dir": [direction.x, direction.y, direction.z],
+        }),
+        origin,
+        direction,
+    })
+}
+
+/// The axis by the one element that its input picks. `flipped` states that the
+/// later steps reverse it.
+fn picked_axis(
+    ir: &CadIr,
+    lineage: &Lineage,
+    sketch: &Sketch,
+    construction: &Construction<kinds::Axis>,
+    flipped: bool,
+) -> Result<LoweredAxis, CodecError> {
+    let [input] = construction.inputs.as_slice() else {
+        return Err(refuse("has unsupported axis construction"));
+    };
+    if input.value.is_some() {
+        return Err(refuse("has unsupported axis input"));
+    }
+    let Some(InputReference::Picks(selection)) = &input.reference else {
+        return Err(refuse("has unsupported axis reference"));
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        return Err(refuse("has unsupported axis selection"));
+    };
+    let [pick] = picks.as_slice() else {
+        return Err(refuse("has unsupported axis selection"));
+    };
+    let (record, origin, direction) = match &pick.target {
+        PickTarget::Principal {
+            entity,
+            container: None,
+        } => {
+            let (name, dir) = match entity {
+                PrincipalEntity::XAxis => ("X", Vector3::new(1.0, 0.0, 0.0)),
+                PrincipalEntity::YAxis => ("Y", Vector3::new(0.0, 1.0, 0.0)),
+                PrincipalEntity::ZAxis => ("Z", Vector3::new(0.0, 0.0, 1.0)),
+                _ => return Err(refuse("has unsupported axis")),
+            };
+            (
+                json!({"type":"world", "axis": name}),
+                Point3::new(0.0, 0.0, 0.0),
+                dir,
+            )
+        }
+        PickTarget::SketchFrame {
+            sketch: axis_sketch,
+            entity,
+        } if *axis_sketch == sketch.id => {
+            let f = frame(sketch)?;
+            let (name, dir) = match entity {
+                PrincipalEntity::XAxis => ("x", Vector3::from(f.x_axis)),
+                PrincipalEntity::YAxis => ("y", Vector3::from(f.y_axis)),
+                _ => return Err(refuse("has unsupported axis")),
+            };
+            (
+                json!({"type":"sketch_axis", "axis": name}),
+                f.origin.get(),
+                dir,
+            )
+        }
+        PickTarget::SketchEntity(entity) => {
+            let entity_data = ir
+                .design
+                .sketch_entities
+                .iter()
+                .find(|item| &item.id == entity)
+                .ok_or_else(|| refuse("axis entity is missing"))?;
+            let axis_sketch = ir
+                .design
+                .sketches
+                .iter()
+                .find(|item| item.id == entity_data.sketch)
+                .ok_or_else(|| refuse("axis sketch is missing"))?;
+            let axis_sketch_id = lineage
+                .features
+                .get(&axis_sketch.owner)
+                .ok_or_else(|| refuse("axis sketch has not been written"))?;
+            let curve = lineage
+                .sketches
+                .get(&axis_sketch.id)
+                .and_then(|map| map.0.get(entity))
+                .and_then(|entry| entry.curve_id.as_ref())
+                .ok_or_else(|| refuse("axis curve has not been written"))?;
+            let geometry = entity_data.definition.solved_curve();
+            let Some([a, b]) = geometry.and_then(super::sketch::line_points) else {
+                return Err(refuse("axis curve is not a line"));
+            };
+            let f = frame(axis_sketch)?;
+            let origin = world_point(f, a);
+            let dir = world_point(f, b)
+                .vector_from(origin)
+                .unit()
+                .ok_or_else(|| refuse("axis line is degenerate"))?;
+            (
+                json!({"type":"sketch_line", "curve":curve, "sketch":axis_sketch_id}),
+                origin,
+                dir,
+            )
+        }
+        _ => return Err(refuse("has unsupported axis")),
+    };
+    let reversed = flipped ^ input.reversed.unwrap_or(false);
+    Ok(LoweredAxis {
+        record,
+        origin,
+        direction: direction.scale(if reversed { -1.0 } else { 1.0 }),
+    })
+}
+
 pub(super) fn record(
     ir: &CadIr,
     lineage: &Lineage,
     revolve: &Revolve,
+    feature: &FeatureId,
     id: u64,
     name: &str,
     suppressed: bool,
@@ -104,119 +235,22 @@ pub(super) fn record(
     let (sketch, sketch_id, profiles) =
         super::extrude::profile(ir, lineage, &revolve.profile, revolve.loops)?;
     let construction = revolve.axis.as_ref().ok_or_else(|| refuse("has no axis"))?;
-    let mut reversed = super::planes::literal_flip(&construction.after)
+    let flipped = super::planes::literal_flip(&construction.after)
         .ok_or_else(|| refuse("has unsupported axis steps"))?;
-    let (axis, axis_origin, axis_dir) = if let [input] = construction.inputs.as_slice() {
-        if input.value.is_some() {
-            return Err(refuse("has unsupported axis input"));
-        }
-        reversed ^= input.reversed.unwrap_or(false);
-        let Some(InputReference::Picks(selection)) = &input.reference else {
-            return Err(refuse("has unsupported axis reference"));
-        };
-        let Picks::Named(picks) = &selection.picks else {
-            return Err(refuse("has unsupported axis selection"));
-        };
-        let [pick] = picks.as_slice() else {
-            return Err(refuse("has unsupported axis selection"));
-        };
-        match &pick.target {
-            PickTarget::Principal {
-                entity,
-                container: None,
-            } => {
-                let (name, dir) = match entity {
-                    PrincipalEntity::XAxis => ("X", Vector3::new(1.0, 0.0, 0.0)),
-                    PrincipalEntity::YAxis => ("Y", Vector3::new(0.0, 1.0, 0.0)),
-                    PrincipalEntity::ZAxis => ("Z", Vector3::new(0.0, 0.0, 1.0)),
-                    _ => return Err(refuse("has unsupported axis")),
-                };
-                (
-                    json!({"type":"world", "axis": name}),
-                    Point3::new(0.0, 0.0, 0.0),
-                    dir,
-                )
-            }
-            PickTarget::SketchFrame {
-                sketch: axis_sketch,
-                entity,
-            } if *axis_sketch == sketch.id => {
-                let f = frame(sketch)?;
-                let (name, dir) = match entity {
-                    PrincipalEntity::XAxis => ("x", Vector3::from(f.x_axis)),
-                    PrincipalEntity::YAxis => ("y", Vector3::from(f.y_axis)),
-                    _ => return Err(refuse("has unsupported axis")),
-                };
-                (
-                    json!({"type":"sketch_axis", "axis": name}),
-                    f.origin.get(),
-                    dir,
-                )
-            }
-            PickTarget::SketchEntity(entity) => {
-                let entity_data = ir
-                    .design
-                    .sketch_entities
-                    .iter()
-                    .find(|item| &item.id == entity)
-                    .ok_or_else(|| refuse("axis entity is missing"))?;
-                let axis_sketch = ir
-                    .design
-                    .sketches
-                    .iter()
-                    .find(|item| item.id == entity_data.sketch)
-                    .ok_or_else(|| refuse("axis sketch is missing"))?;
-                let axis_sketch_id = lineage
-                    .features
-                    .get(&axis_sketch.owner)
-                    .ok_or_else(|| refuse("axis sketch has not been written"))?;
-                let curve = lineage
-                    .sketches
-                    .get(&axis_sketch.id)
-                    .and_then(|map| map.0.get(entity))
-                    .and_then(|entry| entry.curve_id.as_ref())
-                    .ok_or_else(|| refuse("axis curve has not been written"))?;
-                let geometry = entity_data.definition.solved_curve();
-                let Some([a, b]) = geometry.and_then(super::sketch::line_points) else {
-                    return Err(refuse("axis curve is not a line"));
-                };
-                let f = frame(axis_sketch)?;
-                let origin = world_point(f, a);
-                let dir = world_point(f, b)
-                    .vector_from(origin)
-                    .unit()
-                    .ok_or_else(|| refuse("axis line is degenerate"))?;
-                (
-                    json!({"type":"sketch_line", "curve":curve, "sketch":axis_sketch_id}),
-                    origin,
-                    dir,
-                )
-            }
-            _ => return Err(refuse("has unsupported axis")),
-        }
-    } else if construction.inputs.is_empty() {
-        let axis = construction
-            .resolved
-            .as_ref()
-            .ok_or_else(|| refuse("axis is unresolved"))?;
-        let p = axis.origin.get();
-        let d = cadmpeg_ir::math::Vector3::from(axis.direction);
-        reversed = false;
-        (
-            json!({"type":"line", "origin":[p.x,p.y,p.z], "dir":[d.x,d.y,d.z]}),
-            p,
-            d,
-        )
+    let (axis, severed) = if construction.inputs.is_empty() {
+        let axis = stored_axis(construction).ok_or_else(|| refuse("axis is unresolved"))?;
+        (axis, false)
     } else {
-        return Err(refuse("has unsupported axis construction"));
+        match picked_axis(ir, lineage, sketch, construction, flipped) {
+            Ok(axis) => (axis, false),
+            Err(reason) => {
+                let stored = stored_axis(construction);
+                let stored = stored.filter(|_| construction.resolved_in.is_empty());
+                (stored.ok_or(reason)?, true)
+            }
+        }
     };
-    let sign_reversed = turns_from_normal(
-        ir,
-        sketch,
-        revolve,
-        axis_origin,
-        axis_dir.scale(if reversed { -1.0 } else { 1.0 }),
-    )?;
+    let sign_reversed = turns_from_normal(ir, sketch, revolve, axis.origin, axis.direction)?;
     let negative_sense = |value| {
         let turn = ir.dimension_value(value).ok().flatten().map(Angle::get);
         if turn.is_some_and(|turn| turn < 0.0) {
@@ -234,7 +268,7 @@ pub(super) fn record(
             }
         })
     };
-    let mut result = json!({"id":id,"name":name,"suppressed":suppressed,"type":"revolve","sketch":sketch_id,"profiles":profiles,"axis":axis,"operation":super::extrude::operation(revolve.output.boolean.as_ref())?});
+    let mut result = json!({"id":id,"name":name,"suppressed":suppressed,"type":"revolve","sketch":sketch_id,"profiles":profiles,"axis":axis.record,"operation":super::extrude::operation(revolve.output.boolean.as_ref())?});
     let check_turn = |value, sides: f64| {
         let turn = ir.dimension_value(value).ok().flatten().map(Angle::get);
         if turn.is_some_and(|turn| history::stated_turn(sides * turn).is_none()) {
@@ -295,16 +329,29 @@ pub(super) fn record(
         _ => return Err(refuse("has unsupported span")),
     }
     super::extrude::set_targets(&mut result, lineage, revolve.output.boolean.as_ref())?;
+    if severed {
+        lineage.losses.borrow_mut().push(
+            crate::loss::SolidcraftLossCode::WriterRevolveAxisBaked.note(format!(
+                "revolve {feature} keeps its stored axis; the link to the {} is not written",
+                construction.link_names().join(", the ")
+            )),
+        );
+    }
     Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::design::construction::{AxisValue, Construction};
+    use crate::loss::SolidcraftLossCode;
+    use cadmpeg_ir::design::construction::{AxisValue, ConstructionInput, PostStep};
+    use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::FeatureOperation;
-    use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
+    use cadmpeg_ir::design::ids::ConfigurationId;
+    use cadmpeg_ir::design::names::{NameKind, TopoName};
+    use cadmpeg_ir::design::selection::{Anchor, BoundaryUse, Selection, SketchRegion};
     use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+    use cadmpeg_test_support::design;
 
     /// A revolve of a rectangle about a free line, with its sketch written.
     fn lowered_revolve() -> (
@@ -366,10 +413,181 @@ mod tests {
         (doc, ir, lowered.lineage, rev)
     }
 
+    fn lower(ir: &CadIr, lineage: &Lineage, revolve: &Revolve) -> Result<Value, CodecError> {
+        let feature = design::feature_id("Rev1");
+        record(ir, lineage, revolve, &feature, 2, "Rev1", false)
+    }
+
+    fn on(target: PickTarget) -> ConstructionInput {
+        ConstructionInput::coincident(design::picked(target))
+    }
+
+    fn edge() -> ConstructionInput {
+        on(PickTarget::Entity(TopoName::Generated {
+            kind: NameKind::Edge,
+            feature: design::feature_id("Block"),
+            role: None,
+            generator: None,
+            index: None,
+        }))
+    }
+
+    fn principal(entity: PrincipalEntity) -> ConstructionInput {
+        on(PickTarget::Principal {
+            entity,
+            container: None,
+        })
+    }
+
+    /// The line along +Y through (`x`, 7, 0).
+    fn along_y(x: f64) -> AxisValue {
+        AxisValue {
+            origin: FinitePoint3::new(Point3::new(x, 7.0, 0.0)).unwrap(),
+            direction: UnitVector3::Y_AXIS,
+        }
+    }
+
+    fn axis_reports(lineage: &Lineage) -> Vec<String> {
+        let baked = SolidcraftLossCode::WriterRevolveAxisBaked.kind();
+        let losses = lineage.losses.borrow();
+        let baked = losses.iter().filter(|loss| loss.code == baked);
+        baked.map(|loss| loss.message.clone()).collect()
+    }
+
+    #[test]
+    fn an_axis_input_without_a_form_keeps_the_stored_line() {
+        let (_, mut ir, lineage, mut rev) = lowered_revolve();
+        let mut unwritten = ir.design.sketches[0].clone();
+        let mut line = ir
+            .design
+            .sketch_entities
+            .iter()
+            .find(|entity| {
+                let geometry = entity.definition.solved_curve();
+                geometry
+                    .and_then(super::super::sketch::line_points)
+                    .is_some()
+            })
+            .unwrap()
+            .clone();
+        unwritten.id = design::sketch_id("Unwritten");
+        unwritten.owner = design::feature_id("Unwritten");
+        line.id = design::entity_id("Unwritten");
+        line.sketch = unwritten.id.clone();
+        let unwritten_line = on(PickTarget::SketchEntity(line.id.clone()));
+        ir.design.sketches.push(unwritten);
+        ir.design.sketch_entities.push(line);
+
+        rev.axis = Some(Construction::new(Vec::new(), Some(along_y(0.0))));
+        let free = lower(&ir, &lineage, &rev).unwrap();
+        assert!(axis_reports(&lineage).is_empty());
+        let turned = ConstructionInput {
+            reversed: Some(true),
+            ..edge()
+        };
+        let planes = [PrincipalEntity::XyPlane, PrincipalEntity::YzPlane].map(principal);
+        let unread = ConstructionInput {
+            reference: Some(InputReference::Picks(Selection::new(
+                Anchor::Input,
+                Picks::Unread,
+            ))),
+            ..ConstructionInput::new()
+        };
+        let datum = on(PickTarget::Datum {
+            feature: design::feature_id("Axis"),
+            part: None,
+        });
+        let cases = [
+            ("a model edge", vec![edge()]),
+            ("an unread input", vec![unread]),
+            ("a datum axis", vec![datum]),
+            ("a reversed model edge", vec![turned]),
+            ("two planes", planes.to_vec()),
+            ("a line of an unwritten sketch", vec![unwritten_line]),
+            (
+                "a missing sketch entity",
+                vec![on(PickTarget::SketchEntity(design::entity_id("Missing")))],
+            ),
+        ];
+        for (case, inputs) in cases {
+            for after in [Vec::new(), vec![PostStep::Flip(Dimension::Literal(true))]] {
+                let axis: Construction<kinds::Axis> = Construction {
+                    after,
+                    ..Construction::new(inputs.clone(), Some(along_y(0.0)))
+                };
+                lineage.losses.borrow_mut().clear();
+                rev.axis = Some(axis.clone());
+                let written = lower(&ir, &lineage, &rev).unwrap();
+                assert_eq!(
+                    written["axis"],
+                    json!({"type": "line", "origin": [0.0, 7.0, 0.0], "dir": [0.0, 1.0, 0.0]}),
+                    "{case}"
+                );
+                assert_eq!(written["angle"], free["angle"], "{case}");
+                let reports = axis_reports(&lineage);
+                assert_eq!(reports.len(), 1, "{case}");
+                assert!(reports[0].contains(design::feature_id("Rev1").as_str()));
+
+                lineage.losses.borrow_mut().clear();
+                let other = ConfigurationId::mint("synthetic:test:configuration#other").unwrap();
+                let mut configured = axis.clone();
+                configured.resolved_in.insert(other, along_y(1.0));
+                let unresolved = Construction {
+                    resolved: None,
+                    ..axis
+                };
+                for refused in [unresolved, configured] {
+                    rev.axis = Some(refused);
+                    let written = lower(&ir, &lineage, &rev);
+                    assert!(
+                        matches!(written, Err(CodecError::NotImplemented(_))),
+                        "{case}: {written:?}"
+                    );
+                }
+                assert!(axis_reports(&lineage).is_empty(), "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_axis_input_with_a_form_is_written_by_its_link() {
+        let (_, ir, lineage, mut rev) = lowered_revolve();
+        let sketch = ir.design.sketches[0].id.clone();
+        let left = ir
+            .design
+            .sketch_entities
+            .iter()
+            .find(|entity| {
+                let geometry = entity.definition.solved_curve();
+                geometry
+                    .and_then(super::super::sketch::line_points)
+                    .is_some_and(|ends| ends.iter().all(|end| end[0] == 2.0))
+            })
+            .unwrap();
+        let frame_axis = PickTarget::SketchFrame {
+            sketch,
+            entity: PrincipalEntity::YAxis,
+        };
+        for (kind, input, x) in [
+            (
+                "sketch_line",
+                on(PickTarget::SketchEntity(left.id.clone())),
+                2.0,
+            ),
+            ("sketch_axis", on(frame_axis), 0.0),
+            ("world", principal(PrincipalEntity::YAxis), 0.0),
+        ] {
+            rev.axis = Some(Construction::new(vec![input], Some(along_y(x))));
+            let written = lower(&ir, &lineage, &rev).unwrap();
+            assert_eq!(written["axis"]["type"], kind);
+            assert!(axis_reports(&lineage).is_empty(), "{kind}");
+        }
+    }
+
     #[test]
     fn free_line_axis_round_trips() {
         let (doc, ir, lineage, rev) = lowered_revolve();
-        let written = record(&ir, &lineage, &rev, 2, "Rev1", false).unwrap();
+        let written = lower(&ir, &lineage, &rev).unwrap();
         assert_eq!(written["axis"]["type"], "line");
         let mut round_trip_doc = doc.clone();
         round_trip_doc["features"][1] = written;
@@ -386,7 +604,6 @@ mod tests {
 
     #[test]
     fn an_angle_that_the_reader_refuses_is_not_written() {
-        use cadmpeg_ir::design::dimension::Dimension;
         let (_, ir, lineage, rev) = lowered_revolve();
         let turn = |degrees: f64| {
             Limit::Amount(Dimension::Literal(
@@ -402,7 +619,7 @@ mod tests {
         ] {
             let mut rev = rev.clone();
             rev.span = Some(span);
-            let written = record(&ir, &lineage, &rev, 2, "Rev1", false);
+            let written = lower(&ir, &lineage, &rev);
             assert!(
                 matches!(written, Err(CodecError::NotImplemented(_))),
                 "{:?}: {written:?}",
@@ -439,7 +656,7 @@ mod tests {
                 ..SketchRegion::new()
             },
         });
-        let written = record(&ir, &lineage, &rev, 2, "Rev1", false);
+        let written = lower(&ir, &lineage, &rev);
         assert!(
             matches!(&written, Err(CodecError::NotImplemented(reason)) if reason.contains("loop nesting")),
             "{written:?}"

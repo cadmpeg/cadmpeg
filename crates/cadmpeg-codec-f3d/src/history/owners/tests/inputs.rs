@@ -234,11 +234,11 @@ fn the_features_of_one_unbound_component_share_its_stored_frame_group() {
     for (foreign, listed) in [(false, false), (true, false), (false, true)] {
         let (mut document, sketch, group) = sketch_of_an_unbound_component();
         document.extrude(25, &sketch);
-        document.scope(25).output_bodies.clear();
+        document.outputs(25).clear();
         if foreign {
             let body = body("foreign");
             document.definitions[0].bodies.push(body.clone());
-            document.scope(25).output_bodies.push(body);
+            document.outputs(25).push(body);
         }
         let part = document.definitions[0].id.clone();
         if listed {
