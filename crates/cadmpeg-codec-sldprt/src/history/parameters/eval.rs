@@ -6,7 +6,8 @@ use crate::equation::{self, Function, Tree};
 use crate::history::literals::{parse_dimension_display_length, parse_parameter_literal};
 use crate::sole::sole;
 use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i64, truncate_f64_to_u32};
-use cadmpeg_core::{decode::DecodeContext, CodecError};
+use cadmpeg_core::decode::{DecodeContext, ResourceDimension};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::expr::{AddOp, MulOp};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
@@ -37,11 +38,23 @@ impl<'a> Equation<'a> {
     ) -> Result<Option<ParameterValue>, CodecError> {
         match self {
             Self::Literal(value) => Ok(Some(value.clone())),
-            Self::Tree(tree) => match evaluate(ctx, tree, length_unit, &read) {
-                Ok(value) => Ok(Some(value)),
-                Err(Failure::NoValue) => Ok(None),
-                Err(Failure::Resource(error)) => Err(error),
-            },
+            Self::Tree(tree) => {
+                let outcome = ctx.run_part(|| match evaluate(ctx, tree, length_unit, &read) {
+                    Ok(value) => Ok(Some(value)),
+                    Err(Failure::NoValue) => Ok(None),
+                    Err(Failure::Resource(error)) => Err(error),
+                })?;
+                match outcome {
+                    // A tree past the recursion limit has no value; the limit is no fault of
+                    // the other equations.
+                    Err(CodecError::ResourceLimit(limit))
+                        if limit.dimension == ResourceDimension::RecursionDepth =>
+                    {
+                        Ok(None)
+                    }
+                    outcome => outcome,
+                }
+            }
             Self::Unread => Ok(None),
         }
     }
@@ -541,5 +554,19 @@ mod tests {
             };
             assert!((sum.get() - std::f64::consts::PI).abs() < 1.0e-12);
         }
+    }
+
+    #[test]
+    fn a_formula_past_the_recursion_limit_has_no_value_and_costs_no_other() {
+        let mut policy = cadmpeg_core::decode::DecodePolicy::desktop();
+        policy.limits.max_recursion_depth = 2;
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _root) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
+                .expect("context");
+        let deep = super::Equation::read("=- - - - 1").value(&ctx, None, |_| None);
+        assert_eq!(deep.expect("no refusal"), None);
+        let plain = super::Equation::read("=1 + 1").value(&ctx, None, |_| None);
+        assert!(plain.expect("the session goes on").is_some());
     }
 }
