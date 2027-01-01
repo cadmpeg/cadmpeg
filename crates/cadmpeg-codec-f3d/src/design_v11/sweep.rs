@@ -64,7 +64,14 @@ fn rail_alone(operation: DesignExtrudeOperation, source: &Source<'_>) -> bool {
 fn extent(along: Lane, against: Lane, source: &Source<'_>) -> PathExtent {
     let fraction = |(value, record): Lane| {
         let value = value.get();
-        Some(source.owned(Fraction::new(value)?, value, Quantity::REAL, record))
+        if let Some(fraction) = Fraction::new(value) {
+            return Some(source.owned(fraction, value, Quantity::REAL, record));
+        }
+        // No literal states an end past the path. A parameter does.
+        match source.linked((), value, Quantity::REAL, record) {
+            Dimension::Parameter(id) if value > 1.0 => Some(Dimension::Parameter(id)),
+            _ => None,
+        }
     };
     PathExtent {
         along: fraction(along),
