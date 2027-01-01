@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
-use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 
 /// Six zero bytes and the u32 values `1` and `3` before the operand count. The
 /// zero bytes end the ten that open a prefix, or the last reference to the
@@ -33,12 +33,7 @@ struct ClosingTable {
 
 /// Offset of the own Design reference of the recipe whose family name starts
 /// at `name_at`. The recipe record starts at or after `floor`.
-pub(super) fn offset(
-    bytes: &[u8],
-    floor: usize,
-    name_at: usize,
-    kind: ConstructionRecipeKind,
-) -> Option<usize> {
+pub(super) fn offset(bytes: &[u8], floor: usize, name_at: usize) -> Option<usize> {
     let prefix = || bytes.get(floor..name_at.checked_sub(size_of::<u32>())?);
     let before_table = || {
         closing_table(prefix()?)?
@@ -46,10 +41,7 @@ pub(super) fn offset(
             .checked_sub(FROM_LAST_REFERENCE)?
             .checked_add(floor)
     };
-    let grouped = || {
-        kind == ConstructionRecipeKind::Face
-            && prefix().is_some_and(super::dimension_frames::ends_with_plain_grouped_prefix)
-    };
+    let grouped = || prefix().is_some_and(super::dimension_frames::ends_with_plain_grouped_prefix);
     before_table().or_else(|| {
         name_at.checked_sub(if grouped() {
             FROM_GROUPED_OWN_REFERENCE_TO_NAME

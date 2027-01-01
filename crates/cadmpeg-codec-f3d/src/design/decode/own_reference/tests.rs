@@ -96,7 +96,7 @@ fn the_references_to_the_recipes_of_adjacent_faces_precede_the_operands() {
 
 /// The names of a grouped prefix have no discriminator.
 #[test]
-fn the_own_reference_of_a_simple_face_recipe_is_the_last_one_of_its_groups() {
+fn the_own_reference_of_a_grouped_prefix_is_the_last_one_of_its_groups() {
     let mut runs = Vec::new();
     for count in [0, 2u32] {
         runs.extend_from_slice(&count.to_le_bytes());
@@ -113,10 +113,13 @@ fn the_own_reference_of_a_simple_face_recipe_is_the_last_one_of_its_groups() {
         grouped_recipe_prefix(&[&[("5", &[504])], &[("77", &[505, 506])]], &[]),
         adjacent,
     ];
-    assert_eq!(
-        own_references("face_recipe_data", &prefixes),
-        [501, -503, 504, 506, 507]
-    );
+    for family in FAMILIES {
+        assert_eq!(
+            own_references(family, &prefixes),
+            [501, -503, 504, 506, 507],
+            "{family}"
+        );
+    }
 }
 
 /// A name without a reference and the count and the length after it have the

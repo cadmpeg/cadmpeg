@@ -412,7 +412,7 @@ pub(super) fn decode_stream(
                         .checked_add(8)
                         .and_then(|at| ascii_id_at(bytes, at))
                 });
-            let record_index_at = own_reference::offset(bytes, previous_end, offset, kind);
+            let record_index_at = own_reference::offset(bytes, previous_end, offset);
             previous_end = name_end;
             let design = parsed_design_id
                 .map(|(value, design_id_at)| -> Result<_, CodecError> {
