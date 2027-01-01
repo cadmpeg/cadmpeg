@@ -2,7 +2,7 @@
 //! The width that the edge wrappers of a flange state.
 
 use super::*;
-use cadmpeg_ir::design::construction::{InputReference, Relation, ScalarDimension};
+use cadmpeg_ir::design::construction::{InputReference, Relation};
 
 const MITER: &str = "the miter between adjacent walls";
 
@@ -133,11 +133,8 @@ fn a_two_sided_flange_states_its_distances_from_the_middle_of_its_edge() {
         let [input] = from.inputs.as_slice() else {
             panic!("expected one input")
         };
-        assert_eq!(input.role.as_ref().unwrap().relation, Relation::AtParameter);
-        assert_eq!(
-            input.value,
-            Some(ScalarDimension::Ratio(Dimension::Literal(FiniteReal::HALF)))
-        );
+        assert_eq!(input.role.as_ref().unwrap().relation, Relation::Midway);
+        assert_eq!(input.value, None);
         let Some(InputReference::Picks(edge)) = &input.reference else {
             panic!("expected the edge")
         };

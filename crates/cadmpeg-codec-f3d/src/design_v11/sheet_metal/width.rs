@@ -2,16 +2,14 @@
 //! The width of an edge flange whose sides lie at distances from the middle of
 //! the selected edge.
 
-use cadmpeg_ir::design::construction::{
-    Construction, ConstructionInput, Relation, ScalarDimension, Subject,
-};
+use cadmpeg_ir::design::construction::{Construction, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sheet_metal::FlangeWidth;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, Length, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint3, Length, PositiveLength};
 
 use super::MM_PER_CM;
 use crate::design_v11::body::{self, Source};
@@ -160,13 +158,10 @@ fn on_one_edge(
             f64::midpoint(start.z, end.z),
         ))
     });
-    let input = ConstructionInput {
-        value: Some(ScalarDimension::Ratio(Dimension::Literal(FiniteReal::HALF))),
-        ..body::input(
-            selections::selection(vec![edge]).ok()?,
-            Some((Subject::Whole, Relation::AtParameter)),
-        )
-    };
+    let input = body::input(
+        selections::selection(vec![edge]).ok()?,
+        Some((Subject::Whole, Relation::Midway)),
+    );
     let offset = match first.stated.clone() {
         Dimension::Literal(length) => Dimension::Literal(length.negated()),
         Dimension::Parameter(parameter) => Dimension::Negated(parameter),

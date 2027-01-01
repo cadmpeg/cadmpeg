@@ -48,7 +48,8 @@ fn a_two_sided_flange_is_measured_from_the_middle_of_its_edge() {
             pick_records(&edge["reference"]["value"]),
             [[u64::from(EDGE_MEMBER)]]
         );
-        assert!((scalar(&ir, &edge["value"]["value"]) - 0.5).abs() < 1e-9);
+        assert_eq!(edge["role"]["relation"]["kind"], "midway", "{edge}");
+        assert!(edge["value"].is_null(), "{edge}");
         assert_eq!(stated["offset"]["kind"], "negated", "{stated}");
         assert!((scalar(&ir, &stated["offset"]) + sides[0]).abs() < 1e-9);
         assert!((scalar(&ir, &stated["width"]) - width).abs() < 1e-9);
