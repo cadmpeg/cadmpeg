@@ -39,12 +39,12 @@ use cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags;
 use super::consumed::{PlannedWants, RankedWant};
 use super::steps::{step, Current, Stepper, Versions};
 use super::{
-    attach_bound, bind, body_starts, bridged, contest, creates, held, history_owners, holding,
-    inferred_features, inherited_bodies, linked, mark_current, mark_removals, marked, omitted,
-    parts, placed, plan, project, resolve, role, stopped, tails_assumed, targets, unresolved,
-    unstated, unstated_starts, wants, BlobSource, CarryStop, Chain, Consumed, Entry, History,
-    HistoryBlob, Kind, Marks, Moves, Plan, Planned, PoseGap, Reach, Reader, Role, Rule, Scope,
-    ScopeCurrentView, StateOf, Tail, Tails, Walk,
+    attach_bound, bind, body_starts, bridged, contest, creates, held, hidden_body_owners,
+    history_owners, holding, inferred_features, inherited_bodies, linked, mark_current,
+    mark_removals, marked, omitted, parts, placed, plan, project, resolve, role, stopped,
+    tails_assumed, targets, unresolved, unstated, unstated_starts, wants, BlobSource, CarryStop,
+    Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves, Plan, Planned, PoseGap,
+    Reach, Reader, Role, Rule, Scope, ScopeCurrentView, StateOf, Tail, Tails, Walk,
 };
 
 mod consumed_owners;
@@ -692,6 +692,7 @@ fn run_stopping(
     let current_view = ScopeCurrentView::from_resolved(&current);
     let held = vec![design.scope.bodies.clone(); histories.len()];
     let owners = history_owners(&held, current_view.owners());
+    let owners = hidden_body_owners(&held, owners, consumed);
     let stops = Stopping {
         ctx: &ctx,
         ir: &design.ir,

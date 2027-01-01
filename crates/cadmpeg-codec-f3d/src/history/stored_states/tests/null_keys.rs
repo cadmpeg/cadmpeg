@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The bodies of a history head that store a null body key.
+//! The bodies of a history head that store a null body key or no region.
 
 use super::*;
 
@@ -95,4 +95,41 @@ fn a_body_that_stores_a_key_in_an_earlier_state_is_apart_from_the_working_bodies
         assert_eq!((found.len(), found), (1, null));
         assert!(empty.is_empty());
     }
+}
+
+#[test]
+fn a_body_whose_faces_are_all_deleted_is_in_no_state() {
+    use crate::test_support::tokens_fixture::{t_end, t_ident, t_long, t_ref};
+
+    let mut bytes = crate::history::tests::budgets::geometry_history(true);
+    let (filled, wanted) = head_bodies_and_states(&bytes);
+    let mut empty = Vec::new();
+    t_ident(&mut empty, "body");
+    t_ref(&mut empty, -1);
+    t_long(&mut empty, 2);
+    for _ in 0..4 {
+        t_ref(&mut empty, -1);
+    }
+    t_end(&mut empty);
+    let mark = b"\x0d\x0bdelta_state";
+    let history = bytes
+        .windows(mark.len())
+        .position(|window| window == mark)
+        .expect("the history");
+    bytes.splice(history..history, empty);
+    assert_eq!(head_bodies_and_states(&bytes).0.len(), filled.len() + 1);
+    crate::test_support::with_decode_context(|ctx| {
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        let (_, states) = read_unnamed(ctx, &bytes, &wanted, &reader).expect("history read");
+        let held = states
+            .0
+            .iter()
+            .map(|(want, state)| {
+                let state = state.as_ref().unwrap_or_else(|reason| panic!("{reason}"));
+                let bodies = state.records.bodies.iter().map(|body| body.id.clone());
+                (want.state, bodies.collect::<BTreeSet<_>>())
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(held, [(2, filled), (1, BTreeSet::new())]);
+    });
 }
