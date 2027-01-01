@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::exact_assembly_operand_path;
+use crate::design::decode::meta::StreamTypes;
+use crate::test_support::indexed_header;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPathLink;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 const GUID: &str = "11111111-1111-1111-1111-111111111111";
 fn path_link() -> DesignAssemblyOperandPathLink {
     DesignAssemblyOperandPathLink {
@@ -69,4 +72,57 @@ fn occurrence_lists_keep_their_lengths_through_the_wire_form() {
     let read: cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath =
         json::from_value(wire).unwrap();
     assert_eq!(read, path);
+}
+
+/// A locator of record 64, its path record 65 and its wrapper of record 66,
+/// for the scope of record 7. The wrapper holds `byte` after its zero run.
+fn envelope_bytes(byte: u8) -> Vec<u8> {
+    fn reference(bytes: &mut Vec<u8>, record: u32) {
+        bytes.push(1);
+        bytes.extend_from_slice(&record.to_le_bytes());
+        bytes.extend_from_slice(&[0; 6]);
+    }
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"304", 64);
+    bytes.extend_from_slice(&[0; 10]);
+    reference(&mut bytes, 9);
+    bytes.push(0);
+    for ordinal in 0..16 {
+        let value = if ordinal % 5 == 0 { 1.0_f64 } else { 0.0 };
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.push(0);
+    reference(&mut bytes, 7);
+    reference(&mut bytes, 66);
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend(identity_qualified_path_bytes(*b"366", true));
+    indexed_header(&mut bytes, *b"382", 66);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.push(byte);
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    reference(&mut bytes, 65);
+    indexed_header(&mut bytes, *b"300", 67);
+    bytes
+}
+
+#[test]
+fn an_assembly_path_wrapper_may_hold_zero_or_one_after_its_zero_run() {
+    let scope =
+        DesignParameterScope::try_empty("stream:scope#7", DesignScopePayload::Loft(None), 7)
+            .unwrap();
+    let read = |byte| {
+        super::exact_assembly_operand_path_envelope(
+            &envelope_bytes(byte),
+            &scope,
+            &StreamTypes::default(),
+            64,
+            0,
+            0,
+            |_, _| Some(()),
+        )
+    };
+    assert!(read(1).is_some());
+    assert!(read(0).is_some());
+    assert!(read(2).is_none());
 }
