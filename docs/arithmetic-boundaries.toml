@@ -1970,6 +1970,7 @@ modules = [
     "src/sketches/relations/operands.rs",
     "src/sketches/relations/origin_proxy.rs",
     "src/sketches/relations/projected.rs",
+    "src/sketches/spline_record.rs",
     "src/slots.rs",
     "src/sp_curve.rs",
     "src/spatial_sketch.rs",
