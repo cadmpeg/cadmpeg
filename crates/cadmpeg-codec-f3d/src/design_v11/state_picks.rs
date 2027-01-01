@@ -1358,6 +1358,8 @@ enum ExpectedKind {
     Face,
     Edge,
     FaceOrBody,
+    /// A face, or every face of a selected whole body.
+    FaceOrBodyFaces,
     Any,
 }
 
@@ -1400,9 +1402,11 @@ struct GroupSelected {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct BodyRecipeSlots {
+struct BodyRecipeSlots<'a> {
     body: Option<i64>,
     face: Option<i64>,
+    /// The faces of `body` in the input state.
+    body_faces: &'a [i64],
 }
 
 struct AssumedDerivationSlot<'a> {
@@ -1551,7 +1555,7 @@ impl<'a> DerivationSources<'a> {
 struct OperandSlots<'a> {
     datum_inputs: HashMap<OperandKey<'a>, &'a DesignDatumEntity>,
     datum_face_candidates: FastMap<OperandKey<'a>, Option<Vec<DatumSlot<'a>>>>,
-    bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
+    bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots<'a>>>,
     disputed_bodies: FastSet<OperandKey<'a>>,
     component_bodies: HashMap<OperandKey<'a>, Option<&'a DesignComponentBody>>,
     component_faces: HashMap<OperandKey<'a>, (&'a str, &'a DesignInputEntity)>,
@@ -1592,6 +1596,7 @@ impl<'a> OperandSlots<'a> {
                     BodyRecipeSlots {
                         body: operand.resolved_body_slot,
                         face: operand.resolved_face_slot,
+                        body_faces: &operand.resolved_body_face_slots,
                     },
                 ))
             },
@@ -2211,6 +2216,21 @@ impl<'a> OperandSlots<'a> {
             ExpectedKind::FaceOrBody => self
                 .resolve(key, ExpectedKind::Face)
                 .or_else(|| self.resolve(key, ExpectedKind::Body)),
+            ExpectedKind::FaceOrBodyFaces => {
+                if let Some(found) = self.resolve(key, ExpectedKind::Face) {
+                    return Some(found);
+                }
+                if let Some(Some(BodyRecipeSlots {
+                    body: Some(_),
+                    body_faces,
+                    ..
+                })) = self.bodies.get(&key)
+                {
+                    return (!body_faces.is_empty() && !self.disputed_bodies.contains(&key))
+                        .then(|| (EntityKind::Face, body_faces.to_vec(), false));
+                }
+                None
+            }
             ExpectedKind::Any => {
                 if let Some(Some((slots, inferred))) = self.faces.get(&key) {
                     return Some((EntityKind::Face, slots.clone(), *inferred));
@@ -2221,7 +2241,7 @@ impl<'a> OperandSlots<'a> {
                 if let Some(Some((slots, inferred))) = self.vertices.get(&key) {
                     return Some((EntityKind::Vertex, slots.clone(), *inferred));
                 }
-                if let Some(Some(BodyRecipeSlots { body, face })) = self.bodies.get(&key) {
+                if let Some(Some(BodyRecipeSlots { body, face, .. })) = self.bodies.get(&key) {
                     if let (None, Some(face_slot)) = (body, face) {
                         return Some((EntityKind::Face, vec![*face_slot], false));
                     }
@@ -4386,7 +4406,9 @@ impl FeatureWalker<'_, '_> {
                 (expected, kind),
                 (ExpectedKind::Any, _)
                     | (
-                        ExpectedKind::Face | ExpectedKind::FaceOrBody,
+                        ExpectedKind::Face
+                            | ExpectedKind::FaceOrBody
+                            | ExpectedKind::FaceOrBodyFaces,
                         EntityKind::Face
                     )
                     | (ExpectedKind::Edge, EntityKind::Edge)
@@ -5343,7 +5365,7 @@ impl FeatureWalker<'_, '_> {
                 self.native_options(&mut draft.native_options);
             }
             FeatureOperation::Thicken(thicken) => {
-                self.selection("faces", &mut thicken.faces, ExpectedKind::Face);
+                self.selection("faces", &mut thicken.faces, ExpectedKind::FaceOrBodyFaces);
                 if let Some(boolean) = &mut thicken.boolean {
                     self.boolean("boolean", boolean);
                 }
