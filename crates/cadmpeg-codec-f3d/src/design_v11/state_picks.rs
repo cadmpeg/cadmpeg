@@ -47,7 +47,9 @@ use cadmpeg_f3d_native::records::topology::construction::{
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::anchored::AnchoredStates;
-use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionKind, InputReference};
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, ConstructionKind, InputReference, PlaneValue,
+};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, ParameterId};
@@ -175,6 +177,15 @@ pub(crate) fn resolve_scopes(
             FastMap::default()
         },
         derivations,
+        input_planes: records
+            .design_parameter_scopes
+            .iter()
+            .filter_map(|scope| {
+                scope.work_plane_frame()?.work_plane_component_transform?;
+                let plane = super::datum::work_plane(scope, &ir.tolerances)?;
+                Some(((native_stream(&scope.id)?, scope.record_index), plane))
+            })
+            .collect(),
         linear_tolerance: ir.tolerances.linear.get(),
         angular_tolerance: ir.tolerances.angular.get(),
     };
@@ -414,6 +425,9 @@ struct DocumentTables<'a> {
     groups_by_scope: ScopeGroups<'a>,
     derivations: DerivationSources<'a>,
     occurrence_breps: OccurrenceBreps<'a>,
+    /// The planes of the `WorkPlane` scopes whose inputs are in another
+    /// component, in that component.
+    input_planes: FastMap<(&'a str, u32), PlaneValue>,
     linear_tolerance: f64,
     angular_tolerance: f64,
 }
@@ -598,6 +612,7 @@ fn walk_feature_in_scope(
         assumed_decal_target: std::cell::Cell::new(false),
         ranked_decal_target: std::cell::Cell::new(false),
         offset_parent: OffsetParentState::Unchanged,
+        input_plane: env.document.input_planes.get(&(stream, scope_record_index)),
         linear_tolerance: env.document.linear_tolerance,
         angular_tolerance: env.document.angular_tolerance,
         parameters: env.parameters,
@@ -3417,6 +3432,20 @@ enum DatumPicks {
     DecalTarget,
 }
 
+/// The witness plane of `parent`, which stands relative to `input` as the
+/// result stands relative to `own`.
+fn own_parent(parent: &Picked, input: &PlaneValue, own: &PlaneValue) -> Option<Witness> {
+    let Some(InlineSurface::Plane(surface)) = &parent.witness.as_ref()?.surface else {
+        return None;
+    };
+    let distance = input
+        .origin
+        .get()
+        .vector_from(surface.origin().get())
+        .dot(*input.normal.as_raw());
+    super::datum::offset_parent_witness(own, distance)
+}
+
 struct FeatureWalker<'a, 'b> {
     states: &'a ScopeStates<'b>,
     slots: &'a OperandSlots<'a>,
@@ -3450,6 +3479,9 @@ struct FeatureWalker<'a, 'b> {
     assumed_decal_target: std::cell::Cell<bool>,
     ranked_decal_target: std::cell::Cell<bool>,
     offset_parent: OffsetParentState,
+    /// The plane of a `WorkPlane` in the component of its inputs, where that
+    /// is another component.
+    input_plane: Option<&'a PlaneValue>,
     linear_tolerance: f64,
     angular_tolerance: f64,
     parameters: &'a HashMap<&'a ParameterId, f64>,
@@ -4675,6 +4707,7 @@ impl FeatureWalker<'_, '_> {
         plane: &mut cadmpeg_ir::design::construction::Construction<
             cadmpeg_ir::design::construction::kinds::Plane,
         >,
+        own: Option<&PlaneValue>,
     ) -> bool {
         use cadmpeg_ir::design::construction::{
             InputReference, Relation, ScalarDimension, Subject,
@@ -4742,6 +4775,9 @@ impl FeatureWalker<'_, '_> {
             self.changed = true;
         } else {
             updated[0].native = None;
+            if let Some(witness) = own.and_then(|own| own_parent(&updated[0], &solved, own)) {
+                updated[0].witness = Some(witness);
+            }
         }
         if let Ok(rebuilt) = Members::new(updated) {
             *members = rebuilt;
@@ -5640,12 +5676,19 @@ impl FeatureWalker<'_, '_> {
             FeatureOperation::Datum(datum) => {
                 match &mut datum.element {
                     DatumElement::Plane(plane) => {
-                        if !self.try_resolve_offset_plane_parent(plane) {
+                        let own = self
+                            .input_plane
+                            .filter(|_| plane.resolved.is_some())
+                            .and_then(|input| plane.resolved.replace(input.clone()));
+                        if !self.try_resolve_offset_plane_parent(plane, own.as_ref()) {
                             self.settle_faces(plane, Self::plane_fits);
                             self.construction("element.value", plane, ExpectedKind::Any);
                             if self.is_midway(plane) {
                                 self.proven_roles.insert(self.feature.clone());
                             }
+                        }
+                        if own.is_some() {
+                            plane.resolved = own;
                         }
                     }
                     DatumElement::Axis(axis) => {

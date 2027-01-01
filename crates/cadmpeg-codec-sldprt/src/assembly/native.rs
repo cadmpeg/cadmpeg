@@ -45,6 +45,7 @@ pub(super) struct NativeAssembly {
     /// component tree states or a shape record names. Such an instance can be
     /// suppressed, or belong to another configuration.
     states_own_shape: bool,
+    user_components: Vec<super::component_bodies::UserComponent>,
     /// Whether the document names a shape that no instance is found for.
     unplaced_shape: bool,
     /// The names of the instances that the document's own models place.
@@ -159,6 +160,13 @@ impl NativeAssembly {
     /// in the active configuration or in another one, suppressed or not.
     pub(super) fn state_own_shape(&mut self) {
         self.states_own_shape = true;
+    }
+
+    pub(super) fn set_user_components(
+        &mut self,
+        components: Vec<super::component_bodies::UserComponent>,
+    ) {
+        self.user_components = components;
     }
 
     /// The flexible parts that the root model places, with their names.
@@ -293,6 +301,8 @@ impl NativeAssembly {
             root_instances: self.root_instances,
             mirrors: Vec::new(),
             keeps_design: false,
+            user_components: self.user_components,
+            changed_components: Vec::new(),
         }
     }
 

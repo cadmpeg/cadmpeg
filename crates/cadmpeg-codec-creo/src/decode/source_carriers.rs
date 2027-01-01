@@ -1432,7 +1432,11 @@ mod tests {
             }),
             Operation::Chamfer(Chamfer {
                 edges: crate::decode::operation::Edges::Unread,
-                distance: Some(length(unit)),
+                size: Some(crate::decode::operation::ChamferSize::Distances(
+                    length(unit),
+                    length(unit),
+                )),
+                reference: Faces::Unread,
             }),
             Operation::Shell {
                 removed: Faces::Unread,

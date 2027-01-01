@@ -9,11 +9,11 @@ use cadmpeg_ir::design::selection::Picks;
 
 mod external_sources;
 
-const OFFSET: &str = "CLSID_JOffsetCns2d";
-const LINK: &str = "LinkCns";
-const LINK_2D: &str = "CLSID_JLinkCns2d";
+pub(super) const OFFSET: &str = "CLSID_JOffsetCns2d";
+pub(super) const LINK: &str = "LinkCns";
+pub(super) const LINK_2D: &str = "CLSID_JLinkCns2d";
 const PROXY_HEADER: [u8; 5] = [0xC8, 0x02, 0x93, 0x46, 0x02];
-const LINE_MARKER: [u8; 19] = [
+pub(super) const LINE_MARKER: [u8; 19] = [
     0x02, 0xC0, 0x13, 0x4E, 0x2D, 0xD1, 0xD3, 0xCD, 0x11, 0x8A, 0xEA, 0x08, 0x00, 0x36, 0x01, 0xB4,
     0x4A, 0x00, 0x00,
 ];
@@ -26,19 +26,19 @@ const CIRCLE_MARKER: [u8; 19] = [
     0x4A, 0x00, 0x00,
 ];
 /// The length without pairs and the offset of the first pair of each form.
-const OFFSET_FORMS: [(usize, usize); 3] = [(42, 40), (40, 40), (36, 36)];
+pub(super) const OFFSET_FORMS: [(usize, usize); 3] = [(42, 40), (40, 40), (36, 36)];
 
-type Member = (u32, &'static str, Vec<u8>);
+pub(super) type Member = (u32, &'static str, Vec<u8>);
 
 /// What a sketch curve states about its source.
 #[derive(Debug, PartialEq)]
-enum Stated {
+pub(super) enum Stated {
     Project,
     Offset(f64),
     Free,
 }
 
-fn count(result: &DecodeResult, code: SolidEdgeLossCode) -> usize {
+pub(super) fn count(result: &DecodeResult, code: SolidEdgeLossCode) -> usize {
     result
         .report()
         .losses
@@ -48,7 +48,7 @@ fn count(result: &DecodeResult, code: SolidEdgeLossCode) -> usize {
 }
 
 /// The counts of unread, disagreeing and other-ends losses.
-fn losses(result: &DecodeResult) -> [usize; 3] {
+pub(super) fn losses(result: &DecodeResult) -> [usize; 3] {
     [
         SolidEdgeLossCode::SketchRelationsUnread,
         SolidEdgeLossCode::SketchRelationDisagrees,
@@ -57,7 +57,7 @@ fn losses(result: &DecodeResult) -> [usize; 3] {
     .map(|code| count(result, code))
 }
 
-fn stated(result: &DecodeResult, member: u32) -> Stated {
+pub(super) fn stated(result: &DecodeResult, member: u32) -> Stated {
     let suffix = format!("#{member}");
     let entity = result
         .ir()
@@ -151,7 +151,7 @@ fn circle_proxy(id: u32) -> Member {
     )
 }
 
-fn line(id: u32, [x0, y0, x1, y1]: [f64; 4]) -> Member {
+pub(super) fn line(id: u32, [x0, y0, x1, y1]: [f64; 4]) -> Member {
     (id, "CLSID_JLine2d", line_body(x0, y0, x1, y1))
 }
 
@@ -163,7 +163,7 @@ fn arc(id: u32, radius: f64, start: f64, end: f64) -> Member {
     )
 }
 
-fn offset_record(
+pub(super) fn offset_record(
     (bare_len, first_pair): (usize, usize),
     pairs: &[(u32, u32)],
     distance: f64,
@@ -180,7 +180,7 @@ fn offset_record(
     body
 }
 
-fn link_record(len: usize, source: u32, result: u32, kind: u32) -> Vec<u8> {
+pub(super) fn link_record(len: usize, source: u32, result: u32, kind: u32) -> Vec<u8> {
     let mut body = vec![0_u8; len - 8];
     put_u32(&mut body, 8, source);
     put_u32(&mut body, 12, result);
@@ -189,7 +189,7 @@ fn link_record(len: usize, source: u32, result: u32, kind: u32) -> Vec<u8> {
 }
 
 /// The sketch of `curves` with one relation record as member 300.
-fn sketch(
+pub(super) fn sketch(
     curves: Vec<Member>,
     proxies: Vec<Member>,
     class: &'static str,
@@ -206,7 +206,7 @@ fn sketch(
 }
 
 /// Three lines, 20 mm long, at y = 0, 10 and 20 mm.
-fn row(index: u32) -> [f64; 4] {
+pub(super) fn row(index: u32) -> [f64; 4] {
     let y = 0.01 * f64::from(index);
     [0.0, y, 0.02, y]
 }
@@ -585,7 +585,7 @@ fn a_second_projection_of_one_curve_is_unread() {
 }
 
 /// The proxy 400 with the tag `header` that holds the line `row(0)`.
-fn tagged_line(header: [u8; 5]) -> Member {
+pub(super) fn tagged_line(header: [u8; 5]) -> Member {
     let body = make_g2d_proxy(header, &LINE_MARKER, &row(0), None);
     (400, "CLSID_JMTopologyProxy", body)
 }
