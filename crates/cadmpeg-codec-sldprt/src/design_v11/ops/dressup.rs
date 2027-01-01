@@ -832,7 +832,8 @@ fn chamfered_edges<'a>(
 ) -> (SetSelection, Option<Vec<Stored<'a>>>) {
     let named = stored.is_some_and(|(stored, _)| {
         let mut edges = stored.edges.iter();
-        edges.all(|edge| reader.bounded(edge).is_some())
+        let context = reader.context;
+        context.holds_named(|| edges.all(|edge| reader.bounded(edge).is_some()))
     });
     if !named {
         let lists = fillet_lists(reader);
