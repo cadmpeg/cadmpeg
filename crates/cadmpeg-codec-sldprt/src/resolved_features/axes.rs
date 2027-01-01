@@ -134,11 +134,15 @@ fn is_handle(payload: &[u8], at: usize) -> bool {
         == Some(HANDLE.as_slice())
 }
 
-/// Where the tail of the line block whose first handle word stands at `start`
-/// begins, and the tail: two or three handle words that another handle word of
+/// Where the handle words of the line block at `start` end, where its tail
+/// begins, and the tail. The block is two or three handle words that another handle word of
 /// the object does not precede, a zero u32, a version number, and zero bytes or
 /// the versioned prefix.
-fn line_block_tail(payload: &[u8], object_start: usize, start: usize) -> Option<(usize, LineTail)> {
+fn line_block_tail(
+    payload: &[u8],
+    object_start: usize,
+    start: usize,
+) -> Option<(usize, usize, LineTail)> {
     const GAPS: std::ops::RangeInclusive<usize> = 8..=40;
     let follows_handle = || {
         let previous = start.checked_sub(HANDLE.len());
@@ -185,7 +189,7 @@ fn line_block_tail(payload: &[u8], object_start: usize, start: usize) -> Option<
         if !(zero_gap || versioned_gap) {
             return None;
         }
-        Some((tail, line_reference_tail(payload, tail)?))
+        Some((handles_end, tail, line_reference_tail(payload, tail)?))
     })
 }
 
@@ -235,7 +239,7 @@ pub(super) fn line_blocks(
     };
     let payload = &payload[..end];
     let block = |start: usize| {
-        let (tail, line) = line_block_tail(payload, object_start, start)?;
+        let (_, tail, line) = line_block_tail(payload, object_start, start)?;
         let declaration = start.checked_sub(temporary_axis::HANDLES);
         let after = tail.checked_add(record_tail::LEN)?;
         if declaration.is_some_and(|at| declares_temporary_axis(payload, at))
@@ -439,7 +443,7 @@ fn revolution_line_reference_inputs(
     };
     let mut references = Vec::new();
     for start in object_start..payload.len() {
-        let Some((tail, line)) = line_block_tail(payload, object_start, start) else {
+        let Some((handles_end, tail, line)) = line_block_tail(payload, object_start, start) else {
             continue;
         };
         let own = own_source(start);
@@ -472,17 +476,8 @@ fn revolution_line_reference_inputs(
             continue;
         }
         let versioned = || {
-            let handles = (0_usize..3)
-                .take_while(|index| {
-                    index
-                        .checked_mul(4)
-                        .and_then(|offset| start.checked_add(offset))
-                        .is_some_and(|at| is_handle(payload, at))
-                })
-                .count();
-            handles
-                .checked_mul(4)
-                .and_then(|offset| start.checked_add(offset)?.checked_add(versioned::VERSION))
+            handles_end
+                .checked_add(versioned::VERSION)
                 .and_then(word)
                 .is_some_and(|word| word != 0)
         };
