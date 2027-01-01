@@ -13,7 +13,7 @@ use crate::design_v11::records::Records;
 use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
 use cadmpeg_f3d_native::records::feature::derived_base::{
-    derived_base_groups, is_derived_base, named_owner, timeline_items,
+    derived_base_groups, is_derived_base, named_owner, timeline_items, NamedOwner,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
@@ -103,6 +103,7 @@ impl<'a> Items<'a> {
             let is_linked = linked.contains(&own);
             let derived = is_derived_base(scope);
             let named = named_owner(scope)
+                .map(NamedOwner::record_index)
                 .filter(|owner| derived && items.contains(&(stream, u64::from(*owner))));
             if scope.component_unread && named.is_none() && !is_linked {
                 unread.insert((stream, false));

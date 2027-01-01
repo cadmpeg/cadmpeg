@@ -195,6 +195,10 @@ enum First<'a> {
     /// It is in the source-pair form too, with this result body, and the
     /// second scope names this source body. No scope repeats its owner.
     SourcePair { result: u64, second_source: u64 },
+    /// It is in the source-pair form too and names another owner. It stores no
+    /// current history state, and its preceding one has the number of the
+    /// current one of the second scope.
+    OfAnotherOwner,
 }
 
 /// The Mirror with its second scope in the source-pair form, whose result body
@@ -210,6 +214,9 @@ fn with_a_source_pair(first: &First<'_>) -> DecodeResult {
     const RESULT_CONTAINER_LIST: usize = 100_175;
     const EXTRUDE_BODY_RUNS: usize = 84_198;
     const EXTRUDE_NODE: u64 = 703;
+    const HISTORY_STATE: usize = 508;
+    const PREVIOUS_HISTORY_STATE: usize = 587;
+    const SECOND_STATE: u32 = 3;
 
     let archive = with_member(
         include_bytes!("../../../../corpus/f3d/mirror_two_components.f3d"),
@@ -223,7 +230,7 @@ fn with_a_source_pair(first: &First<'_>) -> DecodeResult {
             };
             let ownerless = match *first {
                 First::Mirror { ownerless } => ownerless,
-                First::SourcePair { .. } => &[&FIRST, &SECOND],
+                First::SourcePair { .. } | First::OfAnotherOwner => &[&FIRST, &SECOND],
             };
             for scope in ownerless {
                 replace(
@@ -258,6 +265,24 @@ fn with_a_source_pair(first: &First<'_>) -> DecodeResult {
                     );
                     second_source = source;
                     pairs.push((&FIRST, SOURCE_BODY, result));
+                }
+                First::OfAnotherOwner => {
+                    replace(
+                        FIRST.start + source_pair::OWNER_RECORD - 1,
+                        &local(OWNER),
+                        &local(NO_COMPONENT),
+                    );
+                    for (at, stored, state) in [
+                        (HISTORY_STATE, SECOND_STATE, u32::MAX),
+                        (PREVIOUS_HISTORY_STATE, 2, SECOND_STATE),
+                    ] {
+                        replace(
+                            FIRST.start + at,
+                            &stored.to_le_bytes(),
+                            &state.to_le_bytes(),
+                        );
+                    }
+                    pairs.push((&FIRST, SOURCE_BODY, FIRST_RESULT_BODY));
                 }
             }
             pairs.push((&SECOND, second_source, RESULT_BODY));
@@ -454,4 +479,20 @@ fn the_group_beside_a_body_without_a_row_reports_the_assumption() {
         panic!("one assumption: {assumed:#?}");
     };
     assert!(loss.is_about(&feature.id), "{loss:#?}");
+}
+
+#[test]
+fn a_scope_of_another_owner_does_not_take_the_feature_of_a_source_pair_scope() {
+    let result = with_a_source_pair(&First::OfAnotherOwner);
+    let native = f3d_native(result.ir());
+    let states = |scope: &Scope| {
+        native
+            .design_parameter_scopes
+            .iter()
+            .find(|found| found.record_index == scope.record)
+            .map(|found| (found.previous_history_state_id(), found.history_state_id()))
+    };
+    assert_eq!(states(&FIRST), Some((Some(3), None)));
+    assert_eq!(states(&SECOND), Some((Some(2), Some(3))));
+    derived_base(result.ir(), &SECOND);
 }

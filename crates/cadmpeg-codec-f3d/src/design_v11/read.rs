@@ -68,7 +68,7 @@ use cadmpeg_f3d_native::records::feature::combine::{
     DesignCombineOperation, DesignCombineToolEntity,
 };
 use cadmpeg_f3d_native::records::feature::derived_base::{
-    derived_base_groups, derived_base_owner, named_owner, DerivedBaseGroup,
+    derived_base_groups, named_owner, DerivedBaseGroup, NamedOwner,
 };
 use cadmpeg_f3d_native::records::feature::derived_context::{
     DesignDerivedContext, DesignDerivedContextScope,
@@ -1037,7 +1037,10 @@ impl<'a> Read<'a> {
         &self,
         scope: &'a DesignParameterScope,
     ) -> Option<&DerivedBaseGroup<'a>> {
-        let key = (native_stream(&scope.id)?, derived_base_owner(scope)?);
+        let Some(NamedOwner::Grouped(owner)) = named_owner(scope) else {
+            return None;
+        };
+        let key = (native_stream(&scope.id)?, owner);
         let group = self.index.derived_bases.get(&key)?;
         let (first, rest) = group.scopes.split_first()?;
         (first.id == scope.id
@@ -1054,7 +1057,10 @@ impl<'a> Read<'a> {
         &self,
         scope: &'a DesignParameterScope,
     ) -> Option<(&'a DesignDerivedContext, Vec<&'a DesignDerivedContextScope>)> {
-        let key = (native_stream(&scope.id)?, named_owner(scope)?);
+        let key = (
+            native_stream(&scope.id)?,
+            named_owner(scope)?.record_index(),
+        );
         let context = self.index.derived_contexts.get(&key)?;
         let led = context.scopes(
             self.derived_bases(scope)
