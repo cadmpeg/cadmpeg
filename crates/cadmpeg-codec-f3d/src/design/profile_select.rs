@@ -635,7 +635,7 @@ fn changed_material_profile(
             .extrude_profile()
             .filter(|operand| operand.planar_region_selection().is_some());
         let shown_by = if shown.uses_names() {
-            ShownBy::Faces
+            ShownBy::MaterialAndNames
         } else {
             ShownBy::Material
         };
