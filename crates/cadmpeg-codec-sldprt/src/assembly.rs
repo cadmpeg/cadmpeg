@@ -108,7 +108,7 @@ pub(crate) struct ComponentSites {
     /// The documents of the placed virtual components.
     pub(crate) documents: BTreeSet<String>,
     /// The changed bodies that a component shows. `None` where the document
-    /// places no component, so that it reads these sections as its own.
+    /// places no component, so that it joins none of these sections.
     pub(crate) changed: Option<BTreeSet<String>>,
 }
 

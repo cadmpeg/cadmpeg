@@ -1042,9 +1042,9 @@ a fallback.
 
 ### SP-11. `relat_ptr` operand-vector roles
 
-**Question.** Which remaining type-specific tuple shapes and selectors have transferable reference or scalar roles? Which field names the dimension of a type-five or type-six radius relation, and does a type-zero sign-zero row with dimension ordinal 0 name a dimension?
+**Question.** Which remaining type-specific tuple shapes and selectors have transferable reference or scalar roles? Which field names the dimension of a type-five or type-six radius relation?
 
-**Known.** The three tuples use relation-type-specific namespaces. Point keys, order-table internal identifiers, radius keys, selectors, nulls, and scalar coefficients are distinct roles. Complete source tuples remain native data. Only independently joined slots supply object references; joined `skamp_ptr` items supply entity and sense operands separately. The arc's radius key, read as a `dimtab_ptr` ordinal, does not name the dimension of a type-five or type-six relation: in one corpus section the dimension at that ordinal stores 2.116, while the type-14 relation on the same radius key and the solved trim arc both state 6.852. A type-zero relation with sign zero and dimension ordinal 0 repeats across many point pairs of one section, and stored coordinates refute that dimension for some pairs.
+**Known.** The three tuples use relation-type-specific namespaces. Point keys, order-table internal identifiers, radius keys, selectors, nulls, and scalar coefficients are distinct roles. Complete source tuples remain native data. Only independently joined slots supply object references; joined `skamp_ptr` items supply entity and sense operands separately. The arc's radius key, read as a `dimtab_ptr` ordinal, does not name the dimension of a type-five or type-six relation: in one corpus section the dimension at that ordinal stores 2.116, while the type-14 relation on the same radius key and the solved trim arc both state 6.852. A type-zero relation with sign zero states an equality and names no dimension, with every operand-vector form.
 
 **Need.** Obtain complete tuple productions with independently bounded point, order, radius, and incidence joins for each unresolved shape. Preserve scalar coefficients and selector values without treating them as object indices. For radius relations, save one arc with a driving radius dimension, then change only the radius value and then only the dimension order, and compare `dimtab_ptr`, the relation tuples, and the `var_arr` radius rows.
 
@@ -1106,7 +1106,9 @@ point-key, relation, and dimension namespaces. Missing local `segtab` geometry
 does not prove an external binding. A counted class reference is not a
 model-item identifier. The section location frame is a separate projection
 input. A row declaration can continue after `flip_flag` with a
-`save_entity_ptr(line)` object. A six-integer prefix and a declared row count
+saved line, which has two known forms: one with six integers before it and one
+with seven. Rows with another saved entity, and rows of labelled placements,
+have no known line. A six-integer prefix and a declared row count
 do not certify that complete declaration or its replay binding.
 
 **Need.** Establish the selected row-class declaration, field order, complete

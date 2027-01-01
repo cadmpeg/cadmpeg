@@ -137,10 +137,7 @@ fn assert_left_out(decoded: &DecodeResult) {
     assert!(stated(decoded).is_empty());
     assert!(body_ids(decoded).is_empty());
     assert!(root(decoded).bodies.is_empty());
-    assert!(has(
-        decoded,
-        SldprtLossCode::AssemblyComponentBodiesNotTransferred
-    ));
+    assert!(has(decoded, SldprtLossCode::AssemblyCutComponentsNotPlaced));
 }
 
 #[test]
@@ -164,7 +161,7 @@ fn a_cut_part_shows_the_bodies_of_its_section_and_the_root_owns_none() {
     ));
     assert!(!has(
         &decoded,
-        SldprtLossCode::AssemblyComponentBodiesNotTransferred
+        SldprtLossCode::AssemblyCutComponentsNotPlaced
     ));
 }
 
@@ -218,13 +215,13 @@ fn an_element_whose_section_the_document_does_not_hold_is_no_loss() {
     assert_eq!(stated(&decoded), [(path(&["4"]), body_ids(&decoded))]);
     assert!(!has(
         &decoded,
-        SldprtLossCode::AssemblyComponentBodiesNotTransferred
+        SldprtLossCode::AssemblyCutComponentsNotPlaced
     ));
     let without = decode(&tree, &[]);
     assert!(stated(&without).is_empty());
     assert!(!has(
         &without,
-        SldprtLossCode::AssemblyComponentBodiesNotTransferred
+        SldprtLossCode::AssemblyCutComponentsNotPlaced
     ));
 }
 
@@ -253,7 +250,7 @@ fn a_section_of_an_inactive_configuration_is_left_out_as_a_configuration() {
     ));
     assert!(!has(
         &decoded,
-        SldprtLossCode::AssemblyComponentBodiesNotTransferred
+        SldprtLossCode::AssemblyCutComponentsNotPlaced
     ));
 }
 
@@ -347,13 +344,28 @@ fn a_section_without_a_decoded_body_leaves_the_component_its_part() {
 }
 
 #[test]
-fn a_document_that_places_no_component_keeps_the_bodies_in_its_root() {
+fn a_document_that_places_no_component_leaves_the_sections_out() {
     let tree = tree_with(&listed(&[element("Pin-4@Default", &[FIRST])]), "");
-    let decoded = decode(&tree, &[(FIRST, partition(&triangle_body()))]);
-    let bodies = body_ids(&decoded);
-    assert_eq!(bodies.len(), 1);
-    assert_eq!(root(&decoded).bodies, bodies);
-    assert!(stated(&decoded).is_empty());
+    assert_left_out(&decode(&tree, &[(FIRST, partition(&triangle_body()))]));
+}
+
+#[test]
+fn a_section_of_another_name_form_is_reported_beside_a_joined_one() {
+    let tree = two_pins(&[element("Pin-4@Default", &[FIRST])]);
+    let sections = [
+        (FIRST, partition(&triangle_body())),
+        (
+            "Config-0_caBodyPartition_1",
+            partition(&tilted_triangle_body()),
+        ),
+    ];
+    let decoded = decode(&tree, &sections);
+    assert_eq!(stated(&decoded), [(path(&["4"]), body_ids(&decoded))]);
+    assert_eq!(body_ids(&decoded).len(), 1);
+    assert!(has(
+        &decoded,
+        SldprtLossCode::AssemblyCutComponentsNotPlaced
+    ));
 }
 
 #[test]
@@ -396,7 +408,7 @@ fn a_component_whose_only_section_the_document_does_not_hold_is_unchanged() {
     assert_eq!(stated(&decoded), [(path(&["4"]), body_ids(&decoded))]);
     assert!(!has(
         &decoded,
-        SldprtLossCode::AssemblyComponentBodiesNotTransferred
+        SldprtLossCode::AssemblyCutComponentsNotPlaced
     ));
 }
 

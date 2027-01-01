@@ -330,6 +330,31 @@ fn light_type_tokens_leave_later_history_reachable() {
 }
 
 #[test]
+fn a_loss_names_the_feature_of_its_history_record_and_else_the_record() {
+    let result = decoded_history(
+        br#"<Keywords Name="Part">
+            <Feature Name="Light" Type="Spot5" id="91"/>
+            <Feature Name="Skin" Type="Localized" id="92"/>
+        </Keywords>"#,
+        &[("moRefSurface_c", "Skin", 92)],
+    );
+    let losses = &result.report().losses;
+    let entity = |code| noted(losses, code).unwrap().entity.as_deref();
+    let skin = design::feature(result.ir(), "Skin");
+    assert_eq!(
+        entity(SldprtLossCode::FeatureImportedSurfaceAssumed),
+        Some(skin.id.as_str())
+    );
+    let native = crate::test_support::native::sldprt_native(result.ir());
+    let mut records = native.feature_histories.iter().flat_map(|h| &h.features);
+    let light = records.find(|record| record.name == "Light").unwrap();
+    assert_eq!(
+        entity(SldprtLossCode::FeatureSceneRoleAssumed),
+        Some(light.id.as_str())
+    );
+}
+
+#[test]
 fn a_saved_body_is_a_linked_stored_feature() {
     let result = decoded_history(
         br#"<Keywords Name="Part"><Feature Name="Stock1" id="11"/></Keywords>"#,

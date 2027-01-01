@@ -1804,6 +1804,16 @@ impl<'a> ActiveParasolidSite<'a> {
     }
 }
 
+/// Whether `name` names the partition of the bodies of one component after the
+/// features of the assembly cut them (spec §11.12).
+pub(crate) fn is_cut_component_section(name: &str) -> bool {
+    name.replace('\\', "/")
+        .rsplit('/')
+        .next()
+        .and_then(|leaf| leaf.split_once("_caBodyPartition_"))
+        .is_some_and(|(configuration, _)| configuration.starts_with("Config-"))
+}
+
 pub(crate) fn is_stock_bodies_section(name: &str) -> bool {
     is_configuration_stream(name, "-stockbodies")
 }
@@ -1890,7 +1900,7 @@ pub(crate) fn select_active_parasolid_site<'a>(
 }
 
 fn is_admissible_body_section(name: &str) -> bool {
-    is_admissible_body_section_for(name, false) && component_body_section(name).is_none()
+    is_admissible_body_section_for(name, false)
 }
 
 pub(crate) fn is_admissible_body_section_for(name: &str, allow_deltas: bool) -> bool {
@@ -1898,6 +1908,7 @@ pub(crate) fn is_admissible_body_section_for(name: &str, allow_deltas: bool) -> 
         && (allow_deltas || !contains_ascii_case_insensitive(name, "deltas"))
         && !contains_ascii_case_insensitive(name, "resolvedfeatures")
         && !is_stock_bodies_section(name)
+        && !is_cut_component_section(name)
         && virtual_component_key(name).is_none()
 }
 

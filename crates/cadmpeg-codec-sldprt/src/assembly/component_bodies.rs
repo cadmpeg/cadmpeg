@@ -189,8 +189,8 @@ impl<'a> Sections<'a> {
     }
 
     /// Joins the sections of the active configuration to the placed parts of
-    /// `projection`, and reports each section that is not joined. A document
-    /// that places no component keeps the sections as its own.
+    /// `projection`, and reports each section that is not joined. The
+    /// sections of a document that places no component are reported with its streams.
     pub(super) fn resolve(self, active: Option<usize>, projection: &mut AssemblyProjection) {
         let components = std::mem::take(&mut projection.user_components);
         if self.stored.is_empty() || projection.occurrences.is_empty() {
@@ -287,7 +287,7 @@ impl<'a> Sections<'a> {
         projection.changed_components = changed;
         let reasons = unjoined.reasons();
         if !reasons.is_empty() {
-            let loss = SldprtLossCode::AssemblyComponentBodiesNotTransferred.note(format!(
+            let loss = SldprtLossCode::AssemblyCutComponentsNotPlaced.note(format!(
                 "{} section(s) of component bodies that the assembly changed are not \
                  transferred: {}. Their components keep the bodies of the part document.",
                 unjoined.total(),
@@ -371,14 +371,13 @@ impl AssemblyProjection {
             stated.push(component.name.as_str());
         }
         if !bodiless.is_empty() {
-            self.losses.push(
-                SldprtLossCode::AssemblyComponentBodiesNotTransferred.note(format!(
+            self.losses
+                .push(SldprtLossCode::AssemblyCutComponentsNotPlaced.note(format!(
                     "{} section(s) of component bodies that the assembly changed give no decoded \
                      body. Their components keep the bodies of the part document: {}.",
                     bodiless.len(),
                     named(&bodiless)
-                )),
-            );
+                )));
         }
         if !stated.is_empty() {
             self.losses.push(

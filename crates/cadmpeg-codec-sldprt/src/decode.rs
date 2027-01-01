@@ -312,11 +312,27 @@ fn decode_scan_with_workers(
         return Ok((decoded, DesignRead::default()));
     }
 
-    let mut streams = active_body_streams(&scan);
-    if placed.changed.is_some() {
-        streams.retain(|stream| !is_component_body(stream));
-    }
+    let streams = active_body_streams(&scan);
     let mut fallback_losses = Vec::new();
+    // The assembly reports the sections whose names it reads where it places components.
+    let cut = scan
+        .sections()
+        .filter(|section| {
+            section.name().is_some_and(|name| {
+                container::is_cut_component_section(name)
+                    && (placed.changed.is_none()
+                        || container::component_body_section(name).is_none())
+            })
+        })
+        .map(container::Section::site_key)
+        .collect::<BTreeSet<_>>()
+        .len();
+    if cut > 0 {
+        fallback_losses.push(SldprtLossCode::AssemblyCutComponentsNotPlaced.note(format!(
+            "features of the assembly change {cut} component(s), and the file does not state \
+             which; each keeps the shape of its part file."
+        )));
+    }
     let (decoded, overlapped) = if streams.is_empty() && placed.is_empty() {
         (None, None)
     } else {
@@ -388,20 +404,17 @@ fn decode_scan_with_workers(
     retention.give_up(given_up);
     let mut report = match report {
         Some(report) => report,
-        None => {
-            let mut report = build_container_report(
-                ctx,
-                &scan,
-                &classification,
-                container::notes(&scan),
-                ir.model.tessellations.len(),
-                parasolid_owner_unread,
-                site_given_up,
-            )?;
-            report.losses.append(&mut fallback_losses);
-            report
-        }
+        None => build_container_report(
+            ctx,
+            &scan,
+            &classification,
+            container::notes(&scan),
+            ir.model.tessellations.len(),
+            parasolid_owner_unread,
+            site_given_up,
+        )?,
     };
+    report.losses.append(&mut fallback_losses);
     report.losses.append(&mut pmi_losses);
     append_tessellation_losses(&ir, &mut report);
     append_mesh_body_losses(&ir, &native, &mut report);
@@ -416,6 +429,7 @@ fn decode_scan_with_workers(
     }
     if ctx.wants(Product::ModelingHistory) {
         design_losses(ctx, &ir, &read, &mut report, Some(&native))?;
+        name_timeline_features(&ir, &mut report.losses);
     }
     let decoded = decode_result(
         ctx,
@@ -427,6 +441,20 @@ fn decode_scan_with_workers(
         retention,
     )?;
     Ok((decoded, read))
+}
+
+/// Makes a loss about a history record that the timeline holds as a feature name that feature.
+/// A record without a feature keeps its own id.
+fn name_timeline_features(ir: &CadIr, losses: &mut [cadmpeg_ir::report::loss::LossNote]) {
+    let features = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| Some((feature.native_ref.as_ref()?.as_str(), feature.id.as_str())))
+        .collect::<HashMap<_, _>>();
+    for loss in losses {
+        loss.map_subjects(|id| features.get(id).copied().unwrap_or(id).to_owned());
+    }
 }
 
 struct BuiltIr {
@@ -1469,12 +1497,20 @@ fn annotation_target<'a>(
 }
 
 fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSite<'a>> {
+    body_streams(scan, |name| {
+        container::is_admissible_body_section_for(name, true)
+            && !container::is_embedded_document(name)
+    })
+}
+
+/// The body streams of the sections whose names `admits` accepts.
+fn body_streams<'a>(
+    scan: &'a ContainerScan<'_>,
+    admits: impl Fn(&str) -> bool,
+) -> Vec<ActiveParasolidSite<'a>> {
     let mut streams = Vec::new();
     for section in scan.sections() {
-        let name = section.name().unwrap_or("");
-        if !container::is_admissible_body_section_for(name, true)
-            || crate::container::is_embedded_document(name)
-        {
+        if !admits(section.name().unwrap_or("")) {
             continue;
         }
         for stream in section.ps_streams() {
@@ -2452,13 +2488,6 @@ fn merge_virtual_component_bodies(
     Ok(())
 }
 
-fn is_component_body(stream: &ActiveParasolidSite<'_>) -> bool {
-    stream
-        .section
-        .name()
-        .is_some_and(|name| container::component_body_section(name).is_some())
-}
-
 /// Add the bodies that the assembly changed in its components (spec §11.12),
 /// each qualified by the site key of its section. Returns the header that the
 /// sections agree on.
@@ -2472,8 +2501,10 @@ fn merge_changed_component_bodies(
     let Some(changed) = placed.changed.as_ref().filter(|sites| !sites.is_empty()) else {
         return Ok(None);
     };
-    let mut streams = active_body_streams(scan);
-    streams.retain(|stream| is_component_body(stream) && changed.contains(&stream.site_key()));
+    let mut streams = body_streams(scan, |name| {
+        container::component_body_section(name).is_some()
+    });
+    streams.retain(|stream| changed.contains(&stream.site_key()));
     ctx.charge_entities(
         u64_from_index(streams.len()),
         "admit SLDPRT component body streams",

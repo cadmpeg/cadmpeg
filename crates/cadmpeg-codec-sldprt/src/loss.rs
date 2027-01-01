@@ -12,7 +12,9 @@
 //! severity from the code so the two cannot drift apart across sites, and it
 //! leaves only the per-instance message to the caller.
 //!
+use std::collections::HashSet;
 use std::fmt::Display;
+use std::hash::Hash;
 
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::report::{
@@ -417,6 +419,9 @@ pub(crate) enum SldprtLossCode {
     AssemblyMateValueUnread => ("assembly.mate-value-unread", Warning, AssemblyPlacementsNotTransferred),
     AssemblyComponentsExternal => ("assembly.components-external", Info, AssemblyComponentsExternal),
     AssemblyVirtualComponentsNotTransferred => ("assembly.virtual-components-not-transferred", Warning, AssemblyComponentsExternal),
+    /// The bodies of a component after the cuts of the assembly are stored in
+    /// a section that is not joined to one placed component.
+    AssemblyCutComponentsNotPlaced => ("assembly.cut-components-not-placed", Warning, AssemblyComponentsExternal),
     AssemblyPlacementUnresolved => ("assembly.placement-unresolved", Error, AssemblyPlacementsNotTransferred),
     AssemblyComponentStateUnread => ("assembly.component-state-unread", Warning, AssemblyPlacementsNotTransferred),
     AssemblyComponentDocumentUnread => ("assembly.component-document-unread", Error, AssemblyPlacementsNotTransferred),
@@ -426,9 +431,6 @@ pub(crate) enum SldprtLossCode {
     /// The assembly gives a flexible part a shape of its own, which is not
     /// transferred; the occurrence keeps the shape of the part document.
     AssemblyFlexiblePartShapeNotTransferred => ("assembly.flexible-part-shape-not-transferred", Error, AssemblyPlacementsNotTransferred),
-    /// The assembly stores a component body that it changed, and the section
-    /// is not joined to one placed component.
-    AssemblyComponentBodiesNotTransferred => ("assembly.component-bodies-not-transferred", Error, GeometryNotTransferred),
     /// A component shows the solids that the assembly changed, and an unchanged
     /// solid or a surface body of its part is not stated for it.
     AssemblyComponentSurfaceBodiesUnstated => ("assembly.component-surface-bodies-unstated", Warning, GeometryNotTransferred),
@@ -745,14 +747,16 @@ impl SldprtLossCode {
         self.note(format!("{record}: {text}")).with_entity(record)
     }
 
-    /// One note about each of `records`.
-    pub(crate) fn notes_about<'a, R: Display + 'a, I: IntoIterator<Item = &'a R>>(
+    /// One note about each of `records`, however often `records` holds it.
+    pub(crate) fn notes_about<'a, R: Display + Eq + Hash + 'a, I: IntoIterator<Item = &'a R>>(
         self,
         records: I,
         text: &'a str,
     ) -> impl Iterator<Item = LossNote> + use<'a, R, I> {
+        let mut noted = HashSet::new();
         records
             .into_iter()
+            .filter(move |record| noted.insert(*record))
             .map(move |record| self.note_about(record, text))
     }
 }
@@ -775,6 +779,15 @@ mod tests {
     use cadmpeg_ir::report::Severity;
 
     use super::SldprtLossCode;
+
+    #[test]
+    fn a_record_that_a_list_holds_twice_gets_one_note() {
+        let entities: Vec<_> = SldprtLossCode::DesignInContextCopyUnread
+            .notes_about(&["a", "b", "a"], "text")
+            .map(|note| note.entity)
+            .collect();
+        assert_eq!(entities, [Some("a".to_owned()), Some("b".to_owned())]);
+    }
 
     #[test]
     fn code_strings_are_pinned() {
@@ -1091,6 +1104,7 @@ mod tests {
                 "assembly.mate-value-unread",
                 "assembly.components-external",
                 "assembly.virtual-components-not-transferred",
+                "assembly.cut-components-not-placed",
                 "assembly.placement-unresolved",
                 "assembly.component-state-unread",
                 "assembly.component-document-unread",
@@ -1098,7 +1112,6 @@ mod tests {
                 "assembly.configurations-not-transferred",
                 "assembly.flexible-placements-not-transferred",
                 "assembly.flexible-part-shape-not-transferred",
-                "assembly.component-bodies-not-transferred",
                 "assembly.component-surface-bodies-unstated",
                 "assembly.nested-visibility-not-transferred",
                 "assembly.embedded-documents-not-transferred",

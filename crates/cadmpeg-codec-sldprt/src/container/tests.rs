@@ -1329,6 +1329,19 @@ fn scrub_invalid_codepage_control_leaves_set_unchecked() {
 }
 
 #[test]
+fn the_bodies_of_a_component_that_the_assembly_cuts_have_a_section_name() {
+    for name in [
+        "Attachments/Config-0_caBodyPartition_000000015B8ED660",
+        "Attachments\\Config-12_caBodyPartition_00000009C7D40CC0",
+    ] {
+        assert!(container::is_cut_component_section(name), "{name}");
+    }
+    for name in ["Contents/Config-0-Partition", "Attachments/caBodyPartition"] {
+        assert!(!container::is_cut_component_section(name), "{name}");
+    }
+}
+
+#[test]
 fn a_truncated_wrapped_compound_header_is_given_up() {
     let mut wrapper = crate::parasolid::WRAPPED_PAYLOAD_MAGIC.to_vec();
     wrapper.extend_from_slice(&[0x04, 0x00, 0x00, 0x00]);
