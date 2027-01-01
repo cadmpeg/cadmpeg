@@ -112,6 +112,10 @@ pub(crate) fn face_group_role_admitted(
         }
         Some(Fam::SheetMetalRip) => role == DesignOperandRole::BODIES_B,
         Some(Fam::SurfaceTrim) => role == DesignOperandRole::ROLE_0X9,
+        Some(Fam::Sweep) => {
+            role == DesignOperandRole::ROLE_0X5
+                && scope.sweep_guide_faces() == Some(group.record_index)
+        }
         Some(Fam::Thread) => {
             role == DesignOperandRole::ROLE_0X10
                 && scope

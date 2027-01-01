@@ -310,23 +310,30 @@ fn a_member_scope_keeps_evaluations_when_an_owned_body_has_no_stored_state() {
         .unwrap();
     let current = scope.current.clone();
     let unproduced = scope.unproduced.clone();
-    let mut body = ir
+    let held = ir
         .geometry
         .bodies
         .iter()
         .find(|body| current.iter().any(|state| state.bodies.contains(&body.id)))
         .unwrap()
         .clone();
-    body.id = cadmpeg_ir::ids::BodyId::mint("f3d:part.f3d@brep:body#silent").unwrap();
-    let silent = body.id.clone();
-    ir.geometry.bodies.push(body);
+    let silent = (10..30)
+        .map(|body| {
+            cadmpeg_ir::ids::BodyId::mint(format!("f3d:part.f3d@brep:body#silent{body}")).unwrap()
+        })
+        .collect::<Vec<_>>();
+    ir.geometry.bodies.extend(silent.iter().map(|id| {
+        let mut body = held.clone();
+        body.id = id.clone();
+        body
+    }));
     ir.model
         .product_definitions
         .iter_mut()
         .find(|owner| owner.id == definition)
         .unwrap()
         .bodies
-        .push(silent.clone());
+        .extend(silent.iter().cloned());
     crate::design_v11::mark_incomplete_scopes(&mut ir, &mut losses);
     let scope = ir
         .design
@@ -340,11 +347,15 @@ fn a_member_scope_keeps_evaluations_when_an_owned_body_has_no_stored_state() {
     );
     assert_eq!(scope.current, current);
     assert_eq!(scope.unproduced, unproduced);
-    assert!(!scope.unproduced.contains(&silent));
+    assert!(silent.iter().all(|body| !scope.unproduced.contains(body)));
     assert_eq!(ir.design.evaluations, evaluations);
-    assert!(losses
+    let loss = losses
         .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::HistoryStatesUnread.kind()));
+        .find(|loss| loss.code == crate::loss::F3dLossCode::HistoryStatesUnread.kind())
+        .expect("the unstated states");
+    for body in &silent {
+        assert!(loss.message.contains(body.as_str()), "{}", loss.message);
+    }
     let findings = cadmpeg_check::validate::validate_neutral(&ir)
         .unwrap()
         .findings;

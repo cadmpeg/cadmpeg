@@ -27,6 +27,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 
 use super::body::{input, Source, MM_PER_CM};
+use super::component_mirror::{Item, Items};
 use super::joint::Places;
 use super::read::named;
 use super::records::Records;
@@ -35,7 +36,7 @@ use crate::design::features::{composed_name_loss, stored_name};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::assembly_features::{
-    DesignDerivedInstanceConstruction, DesignPlacedOccurrences,
+    DesignComponentMirrorStep, DesignDerivedInstanceConstruction,
 };
 use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
     DesignOccurrenceTransferIntent, DesignOccurrenceTransferMode,
@@ -49,11 +50,14 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::ops::assembly::PlacementBase;
 
+/// The operand of an occurrence that the scope of the feature does not place.
+const PLACED: &str = "a placed component";
+
 pub(super) fn creations(
     features: &mut [Feature],
     containers: &[Container],
     items: &BTreeMap<FeatureId, (String, u64)>,
-    records: &Records,
+    (records, mirrors): (&Records, &Items<'_>),
     places: &Places<'_>,
     spanned: &BTreeSet<ProductDefinitionId>,
 ) -> HashMap<FeatureId, OccurrenceId> {
@@ -112,7 +116,9 @@ pub(super) fn creations(
         else {
             continue;
         };
-        if let Some(placed) = &scope.placed_occurrences {
+        if let Some(item) = mirrors.of_step(scope) {
+            existing.extend(item.placed().occurrences);
+        } else if let Some(placed) = &scope.placed_occurrences {
             existing.extend(placed.occurrences.iter().skip(seed_count(scope)).cloned());
         }
     }
@@ -541,7 +547,20 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
             source_settings: NativeOptions::new(),
         });
     }
-    let Some(placed) = source.scope.placed_occurrences.as_ref() else {
+    let source_settings = NativeOptions::from([(
+        cadmpeg_ir::codec_name!("f3d:item_kind"),
+        NativeOption::Text(Dimension::Literal(NonBlankString::new(
+            source.scope.kind_name(),
+        )?)),
+    )]);
+    if let Some(mirror) = mirror(source, &source_settings) {
+        return Some(mirror);
+    }
+    let mirrored = source.read.mirror_item(source.scope).map(Item::placed);
+    let Some(placed) = mirrored
+        .as_ref()
+        .or(source.scope.placed_occurrences.as_ref())
+    else {
         return unjoined_copy(source);
     };
     let occurrences = placed
@@ -551,21 +570,11 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
         .cloned()
         .collect::<Vec<_>>();
     if occurrences.len() != placed.occurrences.len() {
-        const COMPONENT: &str = "a placed component";
         if occurrences.is_empty() {
-            source.unread.push(COMPONENT);
+            source.unread.push(PLACED);
         } else {
-            source.unstated(COMPONENT);
+            source.unstated(PLACED);
         }
-    }
-    let source_settings = NativeOptions::from([(
-        cadmpeg_ir::codec_name!("f3d:item_kind"),
-        NativeOption::Text(Dimension::Literal(NonBlankString::new(
-            source.scope.kind_name(),
-        )?)),
-    )]);
-    if let Some(mirror) = mirror(source, placed, &source_settings) {
-        return Some(mirror);
     }
     Some(match occurrences.as_slice() {
         [] => {
@@ -615,60 +624,162 @@ const EPS_MIRRORED_ORIGIN_MM: f64 = 1.0e-5;
 /// and the reflection of the axis of its seed.
 const EPS_MIRRORED_AXIS: f64 = 1.0e-6;
 
-/// The mirror that a step of a component-mirror item states: its result is
-/// the opposite-hand copy of one seed.
-fn mirror(
-    source: &mut Source<'_>,
-    placed: &DesignPlacedOccurrences,
-    source_settings: &NativeOptions,
-) -> Option<FeatureOperation> {
-    const SEED: &str = "the mirrored component";
-    const PLANE: &str = "the mirror plane";
-    let scope = source.scope;
-    let construction = scope.derived_instance_construction()?;
-    let step = construction.component_mirror.as_ref()?;
-    let [result] = placed.occurrences.as_slice() else {
-        return None;
-    };
-    if !placed.complete() || !source.read.places_occurrence(result) {
-        return None;
+/// The plane that one step of a component mirror gives, in the component of
+/// the feature.
+struct StepPlane {
+    plane: PlaneValue,
+    /// The component that contains the seed is placed in that of the feature.
+    moved: bool,
+    /// The axes of the seed and of its copy confirm the plane.
+    confirmed: bool,
+}
+
+impl StepPlane {
+    fn read(
+        step: &DesignComponentMirrorStep,
+        construction: &DesignDerivedInstanceConstruction,
+        holder: Option<Transform>,
+        source: &Source<'_>,
+    ) -> Option<Self> {
+        let framed = step
+            .plane
+            .as_ref()
+            .and_then(|plane| Frame::from(plane.placement).plane(&source.read.tolerances))
+            .filter(|plane| mirrors(construction, plane))?;
+        let confirmed = turns(construction, &framed);
+        Some(Self {
+            plane: super::pattern_layouts::placed(framed, Some(holder?))?,
+            moved: holder != Some(Transform::identity()),
+            confirmed,
+        })
     }
-    let seed_occurrence = placed.mirror_seed.as_ref()?;
-    let Some((seed, holder)) =
-        source
-            .read
-            .held_component(&step.seed_path, seed_occurrence, source.component)
-    else {
-        source.unread.push(SEED);
-        return None;
-    };
-    let framed = step
-        .plane
-        .as_ref()
-        .and_then(|plane| Frame::from(plane.placement).plane(&source.read.tolerances))
-        .filter(|plane| mirrors(construction, plane));
-    let moved = holder != Some(Transform::identity());
-    let confirmed = framed
-        .as_ref()
-        .is_some_and(|plane| turns(construction, plane));
-    let resolved = framed
-        .zip(holder)
-        .and_then(|(plane, holder)| super::pattern_layouts::placed(plane, Some(holder)));
-    if step.plane.is_some() && resolved.is_none() {
-        source.unstated("the position of the mirror plane");
+
+    /// Whether both planes hold the same points.
+    fn agrees(&self, other: &Self) -> bool {
+        let [at, to] = [self, other].map(|step| step.plane.origin.get());
+        let [normal, turned] = [self, other].map(|step| *step.plane.normal.as_raw());
+        let along = Vector3::new(to.x - at.x, to.y - at.y, to.z - at.z).dot(normal);
+        let same = Vector3::new(
+            turned.x - normal.x,
+            turned.y - normal.y,
+            turned.z - normal.z,
+        );
+        let reversed = Vector3::new(
+            turned.x + normal.x,
+            turned.y + normal.y,
+            turned.z + normal.z,
+        );
+        along.abs() <= EPS_MIRRORED_ORIGIN_MM
+            && same.norm().min(reversed.norm()) <= EPS_MIRRORED_AXIS
     }
-    if resolved.is_some() && moved {
+}
+
+/// The one plane of the steps that give `planes`, and the losses of its
+/// assumptions. A plane that the axes confirm and that lies in the component
+/// of the feature stands before another one.
+fn mirror_plane(planes: Vec<Option<StepPlane>>, source: &mut Source<'_>) -> Option<PlaneValue> {
+    let steps = planes.len();
+    let mut read = planes.into_iter().flatten().collect::<Vec<_>>();
+    let partial = read.len() != steps;
+    read.sort_by_key(|step| (step.moved, !step.confirmed));
+    let mut read = read.into_iter();
+    let best = read.next()?;
+    if best.moved {
         source.assume(
             F3dLossCode::FeatureMirrorPlaneFrameAssumed,
             "the frame of the mirror plane is read in the component that contains the mirrored component, and the placement of that component takes it into the component of the feature (DR-4625)",
         );
-    } else if resolved.is_some() && !confirmed {
+    } else if !best.confirmed {
         source.assume(
             F3dLossCode::FeatureMirrorPlaneFrameAssumed,
             "the axes of the mirrored component and of its copy do not confirm the mirror plane; its frame is read in the component that contains the mirrored component (DR-4625)",
         );
     }
-    let pick = step.plane.as_ref().map(|plane| {
+    if partial || read.any(|step| !best.agrees(&step)) {
+        source.assume(
+            F3dLossCode::FeatureMirrorPlaneFrameAssumed,
+            "the placements of the mirrored components and of their copies do not all give one mirror plane; the plane that one of them gives is stated (DR-4625)",
+        );
+    }
+    Some(best.plane)
+}
+
+/// The parts of a step that places one mirror image: its construction, its
+/// mirror, the occurrence of its seed, and that of its result.
+fn mirrored(
+    scope: &DesignParameterScope,
+) -> Option<(
+    &DesignDerivedInstanceConstruction,
+    &DesignComponentMirrorStep,
+    &OccurrenceId,
+    &OccurrenceId,
+)> {
+    let construction = scope.derived_instance_construction()?;
+    let placed = scope.placed_occurrences.as_ref()?;
+    let [result] = placed.occurrences.as_slice() else {
+        return None;
+    };
+    placed.complete().then_some((
+        construction,
+        construction.component_mirror.as_ref()?,
+        placed.mirror_seed.as_ref()?,
+        result,
+    ))
+}
+
+/// The mirror that a component-mirror item states with its steps, or that one
+/// step states whose item is no operation of its own: each result is the
+/// opposite-hand copy of the seed at the same position. A step whose result is
+/// not read gives neither. A seed that is not read leaves no mirror, and each
+/// copy is a placement.
+fn mirror(source: &mut Source<'_>, source_settings: &NativeOptions) -> Option<FeatureOperation> {
+    const SEED: &str = "the mirrored component";
+    const PLANE: &str = "the mirror plane";
+    let scope = source.scope;
+    let steps = source
+        .read
+        .mirror_item(scope)
+        .map_or_else(|| vec![scope], |item| item.mirrors().to_vec());
+    let mut seeds = Vec::with_capacity(steps.len());
+    let mut results = Vec::with_capacity(steps.len());
+    let mut planes = Vec::with_capacity(steps.len());
+    let mut result_unread = false;
+    for scope in steps {
+        let Some((construction, step, seed_occurrence, result)) =
+            mirrored(scope).filter(|(.., result)| source.read.places_occurrence(result))
+        else {
+            result_unread = true;
+            continue;
+        };
+        let Some((seed, holder)) =
+            source
+                .read
+                .held_component(&step.seed_path, seed_occurrence, source.component)
+        else {
+            source.unread.push(SEED);
+            return None;
+        };
+        planes.push(StepPlane::read(step, construction, holder, source));
+        seeds.push(seed);
+        results.push(MirrorResult::new(result.clone()));
+    }
+    if seeds.is_empty() {
+        return None;
+    }
+    if result_unread {
+        source.unstated(PLACED);
+    }
+    let stored = scope
+        .derived_instance_construction()?
+        .component_mirror
+        .as_ref()?
+        .plane
+        .as_ref();
+    let resolved = mirror_plane(planes, source);
+    if stored.is_some() && resolved.is_none() {
+        source.unstated("the position of the mirror plane");
+    }
+    let pick = stored.map(|plane| {
         let record = plane.selection_record_index;
         plane
             .identity
@@ -690,10 +801,10 @@ fn mirror(
     let selection = source.selection(pick.into_iter().collect(), PLANE);
     Some(FeatureOperation::MirrorComponents(Box::new(
         MirrorComponents {
-            results: vec![MirrorResult::new(result.clone())],
+            results,
             source_settings: source_settings.clone(),
             ..MirrorComponents::new(
-                source.selection(vec![seed], SEED),
+                source.selection(seeds, SEED),
                 Construction::new(
                     vec![input(
                         selection,
@@ -847,4 +958,4 @@ pub(super) fn pattern(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
