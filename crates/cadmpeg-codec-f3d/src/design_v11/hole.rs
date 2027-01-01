@@ -472,6 +472,7 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
                 None | Some(StartFaceEvidence::Stated) => None,
                 Some(StartFaceEvidence::Placement) => Some("its start face is the one plane face of its input state that holds its positions and faces against its drilling direction; its face selection has no resolved historical face, and its transition does not state the face"),
                 Some(StartFaceEvidence::ReplacedFace) => Some("its start face is the one plane face of its input state that holds its positions, faces against its drilling direction, and is replaced by its transition with a face on the same surface; its face selection has no resolved historical face"),
+                Some(StartFaceEvidence::Named) => Some("its start face is the one plane face of its input state that repeats every name of its face selection, or the one of several such faces on a body that its transition changes; its face selection has no resolved historical face"),
             };
             if let Some(note) = note {
                 source.assume(F3dLossCode::HoleStartFaceAssumed, note);

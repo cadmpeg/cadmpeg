@@ -2541,7 +2541,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         },
     ));
     losses.extend(selection_work.losses());
-    crate::history::binding_histories::bind_tail_history_sweep(
+    losses.extend(crate::history::binding_histories::bind_tail_history_sweep(
         ctx,
         crate::history::binding_histories::TailHistoryInputs {
             trim_operations: &mut design.design_surface_trim_operations,
@@ -2554,7 +2554,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             histories: &design.asm_histories,
             scope_histories: &scope_histories,
         },
-    )?;
+    )?);
     crate::history::feature_outputs::state_inserted_body_kinds(
         &mut design.design_parameter_scopes,
         &design.asm_histories,

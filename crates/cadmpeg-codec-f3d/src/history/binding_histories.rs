@@ -6,13 +6,15 @@
 use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
 use std::collections::hash_map::Entry;
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{BudgetExhausted, DecodeContext};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::archive::KEEP_MATERIALIZED_MAX_STATES;
 use cadmpeg_f3d_native::history_records::chain::checkpoint_spacing;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
+use cadmpeg_ir::report::loss::LossNote;
 
 pub(super) struct ScopeStates {
     pub(super) history: usize,
@@ -1129,7 +1131,7 @@ pub(crate) struct TailHistoryInputs<'a> {
 pub(crate) fn bind_tail_history_sweep(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     inputs: TailHistoryInputs<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
+) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
     bind_tail_history_sweep_workers(cadmpeg_core::parallelism(), ctx, inputs)
 }
 
@@ -1137,11 +1139,12 @@ fn bind_tail_history_sweep_workers(
     workers: usize,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     inputs: TailHistoryInputs<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
+) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
     enum TailJob {
         Trim(super::trim_pieces::TrimPieceJob),
         Silhouette(super::silhouette_cut::SilhouetteCutJob),
         DirectHole(super::input_states::PlacementPlaneJob),
+        NamedStart(super::input_states::named_start::NamedStartJob),
         PlacementFace(super::input_states::PlacementPlaneJob),
         InputState(super::input_states::InputStateJob),
     }
@@ -1154,6 +1157,11 @@ fn bind_tail_history_sweep_workers(
             usize,
             cadmpeg_f3d_native::records::feature::hole::DesignPlacementFace,
         )>,
+        named_starts: Vec<(
+            usize,
+            cadmpeg_f3d_native::records::feature::hole::DesignPlacementFace,
+        )>,
+        exhausted_starts: Vec<usize>,
         placement_faces: Vec<(
             usize,
             cadmpeg_f3d_native::records::feature::hole::DesignPlacementFace,
@@ -1188,6 +1196,12 @@ fn bind_tail_history_sweep_workers(
         histories,
         scope_histories,
     );
+    let named_start_jobs = super::input_states::named_start::prepare(
+        scopes,
+        face_operands,
+        histories,
+        scope_histories,
+    );
     let silhouette_jobs =
         super::silhouette_cut::prepare_silhouette_cuts(scopes, histories, scope_histories);
     let placement_jobs =
@@ -1213,6 +1227,7 @@ fn bind_tail_history_sweep_workers(
     if let Some(cap) = trim_jobs
         .len()
         .checked_add(direct_hole_jobs.len())
+        .and_then(|n| n.checked_add(named_start_jobs.len()))
         .and_then(|n| n.checked_add(silhouette_jobs.len()))
         .and_then(|n| n.checked_add(placement_jobs.len()))
         .and_then(|n| n.checked_add(input_jobs.len()))
@@ -1228,6 +1243,9 @@ fn bind_tail_history_sweep_workers(
     for (h, s, job) in direct_hole_jobs {
         fused_jobs.push((h, s, TailJob::DirectHole(job)));
     }
+    for (h, s, job) in named_start_jobs {
+        fused_jobs.push((h, s, TailJob::NamedStart(job)));
+    }
     for (h, s, job) in placement_jobs {
         fused_jobs.push((h, s, TailJob::PlacementFace(job)));
     }
@@ -1235,6 +1253,7 @@ fn bind_tail_history_sweep_workers(
         fused_jobs.push((h, s, TailJob::InputState(job)));
     }
 
+    let operands: &[DesignFaceOperand] = face_operands;
     let batches = visit_histories_with_topology_workers(
         workers,
         histories,
@@ -1251,6 +1270,16 @@ fn bind_tail_history_sweep_workers(
                     TailJob::Trim(job) => trim_group.push(job),
                     TailJob::Silhouette(job) => silhouette_group.push(job),
                     TailJob::DirectHole(job) => direct_hole_group.push(job),
+                    TailJob::NamedStart(job) => {
+                        let start =
+                            super::input_states::named_start::visit(all, topology, operands, &job);
+                        match start {
+                            Ok(face) => out
+                                .named_starts
+                                .extend(face.map(|face| (job.target_index, face))),
+                            Err(BudgetExhausted) => out.exhausted_starts.push(job.target_index),
+                        }
+                    }
                     TailJob::PlacementFace(job) => placement_group.push(job),
                     TailJob::InputState(job) => input_group.push(job),
                 }
@@ -1345,20 +1374,33 @@ fn bind_tail_history_sweep_workers(
     let mut trim_outcomes = Vec::new();
     let mut silhouette_outcomes = Vec::new();
     let mut direct_hole_outcomes = Vec::new();
+    let mut named_start_outcomes = Vec::new();
+    let mut exhausted_starts = Vec::new();
     let mut placement_outcomes = Vec::new();
     let mut input_outcomes = Vec::new();
     for batch in batches {
         trim_outcomes.extend(batch.trims);
         silhouette_outcomes.extend(batch.silhouettes);
         direct_hole_outcomes.extend(batch.direct_holes);
+        named_start_outcomes.extend(batch.named_starts);
+        exhausted_starts.extend(batch.exhausted_starts);
         placement_outcomes.extend(batch.placement_faces);
         input_outcomes.extend(batch.input_states);
     }
 
     super::trim_pieces::finish_trim_pieces(trim_outcomes, trim_operations);
-    super::input_states::apply_placement_faces(direct_hole_outcomes, face_operands, |operand| {
-        Some(&mut operand.placement_face)
-    });
+    super::input_states::apply_placement_faces(
+        named_start_outcomes.into_iter().chain(direct_hole_outcomes),
+        face_operands,
+        |operand| Some(&mut operand.placement_face),
+    );
+    let operands: &[DesignFaceOperand] = face_operands;
+    let losses = exhausted_starts
+        .into_iter()
+        .filter_map(|position| operands.get(position))
+        .filter(|operand| operand.placement_face.is_none())
+        .map(super::deleted_named_face::work_exceeded)
+        .collect();
     super::silhouette_cut::finish_silhouette_cuts(silhouette_outcomes, scopes);
     super::input_states::apply_placement_faces(placement_outcomes, scopes, |scope| {
         scope
@@ -1402,7 +1444,7 @@ fn bind_tail_history_sweep_workers(
             ctx,
         )?;
     }
-    Ok(())
+    Ok(losses)
 }
 
 #[cfg(test)]

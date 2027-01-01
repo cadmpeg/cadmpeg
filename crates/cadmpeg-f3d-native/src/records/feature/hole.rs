@@ -731,7 +731,8 @@ pub struct DesignHoleFaceSelection {
     pub next_byte_offset: u64,
 }
 
-/// The face of the state before a Hole that its stored placement selects.
+/// The face of the state before a Hole that its stored placement or the names of
+/// its face selection select.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignPlacementFace {
@@ -743,6 +744,9 @@ pub struct DesignPlacementFace {
     /// surface.
     #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
     pub replaced: bool,
+    /// Whether the names of the face selection give the face.
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub named: bool,
 }
 
 /// What states the start face of a Hole.
@@ -754,12 +758,15 @@ pub enum StartFaceEvidence {
     Placement,
     /// The stored placement, on a face that the transition replaces.
     ReplacedFace,
+    /// The names of the face selection, which selects no face by itself.
+    Named,
 }
 
 impl DesignPlacementFace {
     pub fn evidence(self) -> StartFaceEvidence {
         match self {
             Self { drilled: true, .. } => StartFaceEvidence::Stated,
+            Self { named: true, .. } => StartFaceEvidence::Named,
             Self { replaced: true, .. } => StartFaceEvidence::ReplacedFace,
             Self { .. } => StartFaceEvidence::Placement,
         }

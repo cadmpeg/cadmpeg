@@ -3366,9 +3366,9 @@ impl<'a> Read<'a> {
                 &self.index.scope_histories,
             );
         }
-        let (selected, placed) =
+        let (selected, slot, evidence) =
             crate::history::input_states::direct_hole_start_face(scope, self.index.face_operands)?;
-        (selected == record).then_some((placed.slot, placed.evidence()))
+        (selected == record).then_some((slot, evidence))
     }
 
     pub(super) fn face_plane(

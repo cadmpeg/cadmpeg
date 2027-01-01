@@ -1546,6 +1546,7 @@ const PLACED: DesignPlacementFace = DesignPlacementFace {
     slot: 3,
     drilled: false,
     replaced: false,
+    named: false,
 };
 
 fn selecting_document(placement: Option<DesignPlacementFace>) -> Document {
@@ -1593,6 +1594,12 @@ fn a_start_face_that_only_the_placement_selects_is_noted() {
     })
     .unwrap();
     assert_ne!(updated, replaced);
+    let named = note(DesignPlacementFace {
+        named: true,
+        ..PLACED
+    })
+    .unwrap();
+    assert!(named != updated && named != replaced);
     let unplaced = selecting_document(None).stated();
     assert!(!unplaced.noted(F3dLossCode::HoleStartFaceAssumed));
 }
