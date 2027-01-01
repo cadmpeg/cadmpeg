@@ -135,6 +135,14 @@ fn derived(
 }
 
 #[test]
+fn a_derived_base_whose_frame_states_no_body_results_in_none() {
+    let mut scope = derived(20, (6, 6), None);
+    assert_eq!(results(&scope, &[]), None);
+    scope.derived_base_without_bodies = true;
+    assert_eq!(results(&scope, &[]), Some(Vec::new()));
+}
+
+#[test]
 fn a_released_scope_is_no_producer_and_keeps_the_bodies_that_its_record_names() {
     let mut item = derived(20, (8, 9), None);
     item.linked_scopes = vec![20, 22];

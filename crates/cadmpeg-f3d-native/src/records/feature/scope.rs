@@ -1356,6 +1356,10 @@ pub struct DesignParameterScope {
     /// field names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derived_base_run: Option<super::derived_base::DesignDerivedBaseRun>,
+    /// A derived base frame that states no result body, in a scope that
+    /// changes no history state.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub derived_base_without_bodies: bool,
     /// The timeline item that creates the component of the scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component_item: Option<super::component_item::DesignComponentItem>,
@@ -2053,6 +2057,9 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_derived_base_run"
     )]
     derived_base_run: Option<super::derived_base::DesignDerivedBaseRun>,
+    /// Whether a derived base frame states no result body.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    derived_base_without_bodies: bool,
     /// The timeline item that creates the component of the scope.
     #[serde(
         default,
@@ -3548,6 +3555,13 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             ));
         }
         admitted.derived_base_run = wire.derived_base_run;
+        if wire.derived_base_without_bodies && !super::derived_base::can_state_no_bodies(&admitted)
+        {
+            return Err(DesignParameterScopePayloadError(
+                "derived_base_without_bodies disagrees with scope".into(),
+            ));
+        }
+        admitted.derived_base_without_bodies = wire.derived_base_without_bodies;
         if wire
             .component_item
             .is_some_and(|item| !item.frame_holds(admitted.paired_byte_offset()))
@@ -3983,6 +3997,7 @@ impl DesignParameterScope {
             derived_base_owner: None,
             derived_base_source: None,
             derived_base_run: None,
+            derived_base_without_bodies: false,
             component_item: None,
             component_unread: false,
             paired_class_tag: draft.paired_class_tag,

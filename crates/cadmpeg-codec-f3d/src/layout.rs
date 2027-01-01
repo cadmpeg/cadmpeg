@@ -9746,6 +9746,26 @@ pub(crate) mod base_feature_act_aspect_entry_prefix {
     pub(crate) const UNSTATED: [(usize, usize); 2] = [(0, 11), (21, 4)];
 }
 
+/// Byte offsets for the `derived_base_zero_body_prefix` record.
+///
+/// Spec §3.1. Record length 25 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed header of a derived base scope.
+/// ```
+pub(crate) mod derived_base_zero_body_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 25;
+    /// Offset of `zero_run` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `zero_body_marker` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_BODY_MARKER: usize = 20;
+    /// Stated value of `zero_body_marker` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_BODY_MARKER_VALUE: u8 = 1;
+    /// Offset of `zero_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ZERO_COUNT: usize = 21;
+}
+
 /// Byte offsets for the `component_record_with_item` record.
 ///
 /// Spec §3.1. Record length 88 B.

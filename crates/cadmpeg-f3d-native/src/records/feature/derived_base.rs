@@ -88,6 +88,18 @@ pub fn derived_base_owners<'a>(
         .collect()
 }
 
+/// Whether `scope` is a derived base that names no result body and changes no
+/// history state.
+pub fn can_state_no_bodies(scope: &super::scope::DesignParameterScope) -> bool {
+    is_derived_base(scope)
+        && scope.derived_base_source.is_none()
+        && scope.derived_base_run.is_none()
+        && scope
+            .derived_base_owner
+            .is_none_or(|owner| owner.result_body.is_none())
+        && !super::component_item::can_change_bodies(scope)
+}
+
 fn current_source_pair(scope: &super::scope::DesignParameterScope) -> bool {
     scope.derived_base_owner.is_none()
         && scope

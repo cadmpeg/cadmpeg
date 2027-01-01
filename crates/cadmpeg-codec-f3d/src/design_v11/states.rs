@@ -1563,6 +1563,9 @@ pub(super) enum Role {
     Delete,
     /// A geometry item that was never computed ([`Tail::uncomputed`]).
     Uncomputed,
+    /// A geometry item that adds no body and stores one identity as its state
+    /// and as the state before it, which no one history is found for.
+    Unchanged,
 }
 
 impl Role {
@@ -1579,7 +1582,7 @@ impl Role {
         self == Role::Assembly
             || matches!(
                 self,
-                Role::Move | Role::Removal | Role::Outside | Role::Uncomputed
+                Role::Move | Role::Removal | Role::Outside | Role::Uncomputed | Role::Unchanged
             ) && *kind == Kind::NoState
             || matches!(kind, Kind::Owned { .. })
     }
@@ -2966,10 +2969,31 @@ fn holding(
         emitted
             .iter()
             .filter(|planned| entries[planned.entry].moves == Moves::Holds)
+            .filter(|planned| entries[planned.entry].role != Role::Unchanged)
             .filter(|planned| !proof.is_unchanged_at(planned.entry))
             .map(|planned| entries[planned.entry].feature.as_str()),
         "features ",
         " store no history state: the state after each is taken to be the state that each history holds at it, as such an item changes no history.",
+    )
+}
+
+fn holding_one_identity(
+    definition: &ProductDefinitionId,
+    entries: &[Entry<'_>],
+    emitted: &[Planned],
+    proof: &unchanged::Proof<'_, '_>,
+) -> Option<LossNote> {
+    scope_features_loss(
+        definition,
+        F3dLossCode::HistoryStateHeld,
+        emitted
+            .iter()
+            .filter(|planned| entries[planned.entry].moves == Moves::Holds)
+            .filter(|planned| entries[planned.entry].role == Role::Unchanged)
+            .filter(|planned| !proof.is_unchanged_at(planned.entry))
+            .map(|planned| entries[planned.entry].feature.as_str()),
+        "features ",
+        " add no body and store one identity as the state after them and the state before them, and no one history is found for it: the state after each is taken to be the state that each history holds at it, as such an item changes no history.",
     )
 }
 
@@ -3114,7 +3138,7 @@ impl PoseGap {
                     matches!(entry.moves, Moves::Yes | Moves::Holds)
                         && !entry.stateless
                         && !entry.creates
-                        && entry.role != Role::Uncomputed
+                        && !matches!(entry.role, Role::Uncomputed | Role::Unchanged)
                 })
                 .map(item)
                 .collect(),
@@ -4663,17 +4687,18 @@ impl<'r> Reader<'r, '_> {
         let pose_gap = PoseGap::new(&scope.definition, &entries, &planned[..emitted]);
         self.losses.extend(pose_gap.loss(|_| false));
         *self.pose_gap = Some(pose_gap);
-        self.losses.extend(holding(
-            &scope.definition,
+        let proof = unchanged::Proof::new(
             &entries,
-            &planned[..emitted],
-            &unchanged::Proof::new(
-                &entries,
-                &histories,
-                &inferred,
-                (self.tails, &self.evidence),
-            ),
-        ));
+            &histories,
+            &inferred,
+            (self.tails, &self.evidence),
+        );
+        let emitted_items = &planned[..emitted];
+        let losses = [
+            holding(&scope.definition, &entries, emitted_items, &proof),
+            holding_one_identity(&scope.definition, &entries, emitted_items, &proof),
+        ];
+        self.losses.extend(losses.into_iter().flatten());
         self.losses.extend(removals_unread(
             &scope.definition,
             &entries,
@@ -4745,6 +4770,22 @@ impl<'r> Reader<'r, '_> {
             })
     }
 
+    /// Whether `feature` is stored geometry that holds no body and no mesh.
+    fn adds_nothing(&self, feature: &FeatureId, configuration: Option<&ConfigurationId>) -> bool {
+        self.ir
+            .feature_definition_in(feature, configuration)
+            .is_ok_and(|definition| {
+                matches!(
+                    &definition.operation,
+                    FeatureOperation::Stored {
+                        bodies: Some(bodies),
+                        tessellations,
+                        ..
+                    } if bodies.is_empty() && tessellations.is_empty()
+                )
+            })
+    }
+
     fn entry(
         &self,
         member: &'r Member,
@@ -4769,6 +4810,15 @@ impl<'r> Reader<'r, '_> {
             {
                 Role::Uncomputed
             }
+            Role::Geometry
+                if !histories.is_empty()
+                    && tail.is_some_and(|tail| {
+                        tail.state.is_some() && tail.state == tail.previous
+                    })
+                    && self.adds_nothing(feature, configuration) =>
+            {
+                Role::Unchanged
+            }
             role => role,
         };
         let stateless = stateless || role == Role::Inert;
@@ -4788,7 +4838,14 @@ impl<'r> Reader<'r, '_> {
                     "its scope tail flags state {state} as holding no current result"
                 ))
             }
-            Some((tail, Some(state))) => bind(histories, &tail, state),
+            Some((tail, Some(state))) => {
+                let kind = bind(histories, &tail, state);
+                if role == Role::Unchanged && kind.unplaced() {
+                    Kind::NoState
+                } else {
+                    kind
+                }
+            }
         };
         let owned = self.owned.get(stream, *record).filter(|_| !stateless);
         let kind = match owned {
