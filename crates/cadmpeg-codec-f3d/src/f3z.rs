@@ -1211,7 +1211,6 @@ fn finalize_result(
             &ir.design.features,
             &mut body.losses,
         )?;
-        crate::design_v11::failed_steps::mark(&records.failed_steps, &mut ir.design);
     } else if root.is_some() {
         let records = match projected.loaded_records.take() {
             Some(loaded) => loaded,

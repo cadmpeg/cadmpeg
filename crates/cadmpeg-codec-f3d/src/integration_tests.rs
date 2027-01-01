@@ -33,7 +33,6 @@ mod external_placement;
 mod extrude_through_all;
 mod f30_placements;
 mod face_appearances;
-mod failed_feature_states;
 mod feature_input_geometry;
 mod fillet_set_laws;
 mod flange_heights;

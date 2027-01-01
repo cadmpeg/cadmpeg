@@ -45,7 +45,6 @@ mod draft;
 mod emboss;
 pub(crate) mod exactness;
 mod extrude;
-pub(crate) mod failed_steps;
 mod gaps;
 mod grounded;
 mod hole;
@@ -1207,7 +1206,6 @@ pub(crate) fn project(
                 &ir.design.features,
                 losses,
             )?;
-            failed_steps::mark(&records.failed_steps, &mut ir.design);
         }
         mark_incomplete_scopes(ir, losses);
     }

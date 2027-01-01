@@ -803,7 +803,7 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
         })
     };
     table_losses.extend(read_losses);
-    parameter_edits.stale_losses(baseline.ir(), target, &mut table_losses);
+    parameter_edits.stale_losses(target, &mut table_losses);
     if let Some(tables) = tables {
         table_losses.extend(tables.losses);
     }

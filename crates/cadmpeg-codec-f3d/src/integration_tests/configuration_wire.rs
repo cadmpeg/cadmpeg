@@ -288,10 +288,7 @@ fn saved(ir: &CadIr) -> CadIr {
     CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back")
 }
 
-pub(super) fn written_with_losses(
-    ir: &CadIr,
-    sidecar: &SourceFidelity,
-) -> (DecodeResult, Vec<LossNote>) {
+fn written_with_losses(ir: &CadIr, sidecar: &SourceFidelity) -> (DecodeResult, Vec<LossNote>) {
     let (report, bytes) = written_on(ir, Some(sidecar), &["verbatim_replay", "patched"]);
     (decode(&bytes), report.losses)
 }

@@ -123,32 +123,13 @@ pub(super) fn is_following_tail_marker(
     target >= after && status_references(bytes, records, target).is_some()
 }
 
-/// The target and the inline type GUID of each reference of a status record.
-type StatusReferences<'a> = Vec<(u64, Option<&'a str>)>;
-
-/// The references of the complete status record at `start`.
+/// The targets and the inline type GUIDs of the references of the complete
+/// status record at `start`.
 pub(super) fn status_references<'a>(
     bytes: &'a [u8],
     records: &IndexedRecordOffsets,
     start: usize,
-) -> Option<StatusReferences<'a>> {
-    read_status(bytes, records, start).map(|(references, _)| references)
-}
-
-/// The word of the complete status record at `start`.
-pub(super) fn status_word(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
-    start: usize,
-) -> Option<u32> {
-    read_status(bytes, records, start).map(|(_, word)| word)
-}
-
-fn read_status<'a>(
-    bytes: &'a [u8],
-    records: &IndexedRecordOffsets,
-    start: usize,
-) -> Option<(StatusReferences<'a>, u32)> {
+) -> Option<Vec<(u64, Option<&'a str>)>> {
     let body = start.checked_add(indexed_header::LEN)?;
     let frame = bytes.get(start..records.next_offset(body)?)?;
     if frame.get(status_record::ZERO_RUN_9..status_record::PROPERTY_BLOCK)? != [0; 9] {
@@ -161,8 +142,8 @@ fn read_status<'a>(
     for _ in 0..count {
         references.push(take_reference(frame, &mut at)?.into_local()?);
     }
-    let word = View::u32_le_at(frame, at)?;
-    (at.checked_add(size_of::<u32>()) == Some(frame.len())).then_some((references, word))
+    View::u32_le_at(frame, at)?;
+    (at.checked_add(size_of::<u32>()) == Some(frame.len())).then_some(references)
 }
 
 /// Distance from the operand record at `start` to its nested record.

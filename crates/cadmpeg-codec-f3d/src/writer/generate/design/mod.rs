@@ -1548,7 +1548,7 @@ fn states(target: &CadIr, restated: &BTreeSet<&EvaluationId>) -> Vec<LossNote> {
     let mut losses = Vec::new();
     losses.extend(ListedExportLoss::EvaluationStale.note(
         "F3D",
-        "stores no stale mark, and the writer writes no failure mark: it writes these current states as current bodies and writes no evaluation",
+        "stores no stale or failure mark: it writes these current states as current bodies and writes no evaluation",
         stale,
     ));
     losses.extend(named_loss(
