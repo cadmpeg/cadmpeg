@@ -8,7 +8,7 @@ use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{
     CompoundClassId, CompoundEntry, CompoundPaths, CompoundSnapshot, CompoundStreamId,
 };
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 
@@ -325,8 +325,11 @@ impl<'a> InventorContainer<'a> {
                             continue;
                         };
                         if seen.insert((model.name.to_ascii_lowercase(), model.doubt.clone())) {
-                            let name =
-                                ctx.retain_text(&model.name, "retain Inventor reference name")?;
+                            let operation = "retain Inventor reference name";
+                            for reading in model.doubt.iter().flatten() {
+                                ctx.retain_bytes(u64_from_index(reading.len()), operation)?;
+                            }
+                            let name = ctx.retain_text(&model.name, operation)?;
                             models.push(ReferenceModel { name, ..model });
                         }
                     }

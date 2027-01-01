@@ -5,11 +5,15 @@
 
 use cadmpeg_container::compound::CompoundClassId;
 use cadmpeg_container::property_set::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, InspectOptions};
+use cadmpeg_core::decode::{
+    DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, InspectOptions, ResourceDimension,
+};
 use cadmpeg_core::dialect::Admission;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::DecodeFailure;
 use cadmpeg_test_support::bytes::push_fields;
 
 use crate::container::{
@@ -346,6 +350,39 @@ fn the_note_of_an_assumed_reference_name_holds_the_stored_name() {
     assert_eq!(models, [format!("1{stored}")]);
     assert_eq!((assumed.len(), unread), (1, 0));
     assert!(assumed[0].contains(&stored), "{assumed:?}");
+}
+
+/// A name has 131 characters. In the crafted names, each character whose
+/// position allows it equals the number of characters after it, so a name has
+/// more than 5000 bytes of readings.
+#[test]
+fn the_readings_of_reference_names_are_charged_as_retained_bytes() {
+    let crafted: String = (5..=122_u8)
+        .rev()
+        .map(|rest| match char::from(rest) {
+            ch if ch.is_ascii_alphanumeric() || r"_-./\: ()".contains(ch) => ch,
+            _ => 'a',
+        })
+        .collect();
+    let plain = "_".repeat(crafted.len());
+    let decode = |stem: &str| {
+        let names: Vec<String> = (0..300).map(|n| format!("{n:07}x{stem}a.ipt")).collect();
+        let refs = names.join("\0").into_bytes();
+        let mut options = DecodeOptions::default();
+        options.policy.limits.max_retained_bytes = 1 << 20;
+        InventorCodec.decode(
+            &mut std::io::Cursor::new(&idw_with(31, refs, Vec::new())),
+            &options,
+        )
+    };
+    let decoded = decode(&plain).expect("the names fit the limit");
+    assert_eq!(external_paths(&decoded).len(), 300);
+    assert!(matches!(
+        decode(&crafted),
+        Err(DecodeFailure::Codec(CodecError::ResourceLimit(limit)))
+            if limit.dimension == ResourceDimension::RetainedBytes
+                && limit.operation == "retain Inventor reference name"
+    ));
 }
 
 /// The u32 value 50 after the text is `2` and a NUL unit, and the value 58 is `:`.
