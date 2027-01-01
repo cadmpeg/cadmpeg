@@ -115,11 +115,12 @@ pub(crate) fn bind_combine_tools(
                 let linked = other
                     .history(document_prefix(&operand.id), histories)
                     .and_then(|history| linked_body(links, histories, history, operand, &recipes));
-                if let Some((body, assumed)) = linked {
+                let body = linked.map(|(body, assumed)| {
                     charged.extend(assumed.map(|loss| (position, loss)));
-                    separated.push((position, Some(body)));
-                    elsewhere.push(position);
-                }
+                    body
+                });
+                separated.push((position, body));
+                elsewhere.push(position);
             }
             continue;
         };

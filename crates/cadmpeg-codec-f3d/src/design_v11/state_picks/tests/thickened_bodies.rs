@@ -90,6 +90,16 @@ fn a_thickened_whole_body_resolves_to_its_faces_of_the_input_state() {
 }
 
 #[test]
+fn a_thickened_operand_that_names_one_face_resolves_to_this_face() {
+    let mut operand = whole_body(&[11, 12]);
+    operand.resolved_face_slot = Some(12);
+    assert_eq!(
+        thickened(operand),
+        Some(vec![EntityRef::Face(FaceId::mint(HELD[1]).unwrap())])
+    );
+}
+
+#[test]
 fn a_thickened_body_with_an_absent_face_or_two_candidates_stays_native() {
     assert_eq!(thickened(whole_body(&[11, 14])), None);
     assert_eq!(thickened(whole_body(&[])), None);
