@@ -58,6 +58,7 @@ use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
+mod no_body;
 mod retention;
 
 use crate::ascii_case::contains_ascii_case_insensitive;
@@ -84,6 +85,9 @@ struct DecodedBrep {
     given_up_partitions: BTreeSet<usize>,
     /// Whether the decode read each body that the sites store.
     bodies_complete: bool,
+    /// Whether the active configuration's body section states that the part
+    /// has no body.
+    no_body_stated: bool,
     solves: ReplaySolves,
 }
 
@@ -182,7 +186,8 @@ fn decode_scanned(
     let part = assembly
         .as_ref()
         .is_none_or(crate::assembly::AssemblyProjection::keeps_design);
-    let (mut decoded, read) = decode_scan(ctx, token, scan, &placed_virtual, part)?;
+    let is_assembly = assembly.is_some();
+    let (mut decoded, read) = decode_scan(ctx, token, scan, &placed_virtual, part, is_assembly)?;
     let without_history = part && !ctx.wants(Product::ModelingHistory);
     // The components below give the root every body that no definition has.
     let part_bodies = without_history
@@ -237,6 +242,7 @@ fn decode_scan(
     scan: ScannedPart<'_, '_>,
     placed_virtual: &BTreeSet<String>,
     part: bool,
+    is_assembly: bool,
 ) -> Result<(Decoded, DesignRead), CodecError> {
     decode_scan_with_workers(
         ctx,
@@ -244,6 +250,7 @@ fn decode_scan(
         scan,
         placed_virtual,
         part,
+        is_assembly,
         cadmpeg_core::parallelism(),
     )
 }
@@ -254,6 +261,7 @@ fn decode_scan_with_workers(
     mut scan: ScannedPart<'_, '_>,
     placed_virtual: &BTreeSet<String>,
     part: bool,
+    is_assembly: bool,
     max_workers: usize,
 ) -> Result<(Decoded, DesignRead), CodecError> {
     let decode_digest = Sha256Digest::digest(scan.source_image);
@@ -304,6 +312,22 @@ fn decode_scan_with_workers(
 
     let streams = active_body_streams(&scan);
     let mut fallback_losses = Vec::new();
+    let cut = scan
+        .sections()
+        .filter(|section| {
+            section
+                .name()
+                .is_some_and(container::is_cut_component_section)
+        })
+        .map(container::Section::site_key)
+        .collect::<BTreeSet<_>>()
+        .len();
+    if cut > 0 {
+        fallback_losses.push(SldprtLossCode::AssemblyCutComponentsNotPlaced.note(format!(
+            "features of the assembly change {cut} component(s), and the file does not state \
+             which; each keeps the shape of its part file."
+        )));
+    }
     let (decoded, overlapped) = if streams.is_empty() && placed_virtual.is_empty() {
         (None, None)
     } else {
@@ -348,6 +372,10 @@ fn decode_scan_with_workers(
         && streams
             .iter()
             .any(|stream| contains_ascii_case_insensitive(&stream.header.description, "deltas"));
+    let no_body_stated = !is_assembly
+        && decoded
+            .as_ref()
+            .is_some_and(|(decoded, _)| decoded.no_body_stated);
     let (decoded, report) = decoded.unzip();
     let BuiltIr {
         ir,
@@ -371,23 +399,23 @@ fn decode_scan_with_workers(
     retention.give_up(given_up);
     let mut report = match report {
         Some(report) => report,
-        None => {
-            let mut report = build_container_report(
-                ctx,
-                &scan,
-                &classification,
-                container::notes(&scan),
-                ir.model.tessellations.len(),
-                parasolid_owner_unread,
-                site_given_up,
-            )?;
-            report.losses.append(&mut fallback_losses);
-            report
-        }
+        None => build_container_report(
+            ctx,
+            &scan,
+            &classification,
+            container::notes(&scan),
+            ir.model.tessellations.len(),
+            parasolid_owner_unread,
+            site_given_up,
+        )?,
     };
+    report.losses.append(&mut fallback_losses);
     report.losses.append(&mut pmi_losses);
     append_tessellation_losses(&ir, &mut report);
     append_mesh_body_losses(&ir, &native, &mut report);
+    if no_body_stated {
+        append_no_body_note(&ir, &mut report);
+    }
     if skipped_deltas {
         report.omit(Product::StoredStates);
     }
@@ -396,6 +424,7 @@ fn decode_scan_with_workers(
     }
     if ctx.wants(Product::ModelingHistory) {
         design_losses(ctx, &ir, &read, &mut report, Some(&native))?;
+        name_timeline_features(&ir, &mut report.losses);
     }
     let decoded = decode_result(
         ctx,
@@ -407,6 +436,20 @@ fn decode_scan_with_workers(
         retention,
     )?;
     Ok((decoded, read))
+}
+
+/// Makes a loss about a history record that the timeline holds as a feature name that feature.
+/// A record without a feature keeps its own id.
+fn name_timeline_features(ir: &CadIr, losses: &mut [cadmpeg_ir::report::loss::LossNote]) {
+    let features = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| Some((feature.native_ref.as_ref()?.as_str(), feature.id.as_str())))
+        .collect::<HashMap<_, _>>();
+    for loss in losses {
+        loss.map_subjects(|id| features.get(id).copied().unwrap_or(id).to_owned());
+    }
 }
 
 struct BuiltIr {
@@ -579,6 +622,17 @@ fn append_mesh_body_losses(
     }
 }
 
+fn append_no_body_note(ir: &CadIr, report: &mut DecodeBody) {
+    let mesh_body = SldprtLossCode::GeometryMeshBodyNotTransferred.kind();
+    if ir.geometry.bodies.is_empty() && report.losses.iter().all(|loss| loss.code != mesh_body) {
+        report
+            .losses
+            .push(SldprtLossCode::GeometryNoBodyStated.note(
+            "The body section of the active configuration was read to its end and holds no body.",
+        ));
+    }
+}
+
 pub(crate) fn repoint_assembly_cam_setups(decoded: &mut Decoded) {
     let Some(root) = decoded
         .ir
@@ -644,6 +698,11 @@ fn decode_result(
     source_fidelity.attach_native_unknown_records(&mut ir, "sldprt", unknowns, ctx)?;
     if let Some(source_image) = source_image {
         source_fidelity.retain_unknown_records("source", [source_image])?;
+    }
+    if ctx.replaced_text() {
+        body.losses.push(SldprtLossCode::MetadataTextReplaced.note(
+            "a stored string holds a UTF-16 code unit that does not decode; U+FFFD stands for it",
+        ));
     }
     let given_up = retention.take_given_up();
     retention.apply(&mut source_fidelity)?;
@@ -1982,6 +2041,7 @@ fn try_decode_brep(
                 configuration_bodies: Vec::new(),
                 given_up_partitions,
                 bodies_complete: false,
+                no_body_stated: false,
                 solves,
             },
             report,
@@ -2143,6 +2203,10 @@ fn try_decode_brep(
     merge_virtual_component_bodies(ctx, scan, placed_virtual, &mut decoded, given_up)?;
     given_up.append(&mut decoded.given_up);
     let bodies_complete = given_up.is_empty() && states_each_body(&decoded);
+    let no_body_stated = bodies_complete
+        && selected_is_empty_model
+        && resolved_active_site.is_some()
+        && no_body::is_stated(scan, &selected_site_key);
     let report = build_geometry_report(
         ctx,
         scan,
@@ -2157,6 +2221,7 @@ fn try_decode_brep(
             configuration_bodies,
             given_up_partitions,
             bodies_complete,
+            no_body_stated,
             solves,
         },
         report,
@@ -2415,7 +2480,8 @@ fn merge_brep(target: &mut Brep, source: Brep) -> Result<(), CodecError> {
     let stats = append!(
         bodies regions shells faces loops coedges edges vertices points surfaces
         procedural_surfaces curves procedural_curves pcurves tessellations attributes unknowns
-        face_colors face_atoms native_face_identities face_keys native_body_identities
+        face_colors face_atoms native_face_identities wrapped_face_identities face_keys
+        native_body_identities
         body_linear_precisions body_modifiers losses given_up
     );
     let (mut capped, grouped, from) = add!(
@@ -3068,6 +3134,7 @@ fn build_ir(
         configuration_bodies,
         given_up_partitions,
         bodies_complete,
+        no_body_stated: _,
         solves,
     } = decoded.unwrap_or_else(|| DecodedBrep {
         given_up_partitions: partitions_given_up(scan, given_up),
@@ -3496,14 +3563,17 @@ fn build_ir(
             )?,
         );
         crate::resolved_features::profiles::project_sketch_block_profiles(
+            ctx,
             &mut read.nodes,
             &mut read.sketches,
             &mut read.sketch_entities,
-            &held_handles.outside_profile,
-            &histories,
-            sketch_lanes,
+            &crate::resolved_features::profiles::SketchBlockSources {
+                outside_profile: &held_handles.outside_profile,
+                histories: &histories,
+                lanes: sketch_lanes,
+            },
             &mut pmi_losses,
-        );
+        )?;
         crate::history::bind::bind_unique_sketch_feature(
             &mut read.nodes,
             &read.sketches,
@@ -4002,7 +4072,7 @@ fn build_ir(
             continue;
         };
         let face = &ir.geometry.faces[idx];
-        if face.color.is_some() && choice.rank < 4 {
+        if face.color.is_some() && choice.layer < crate::appearance::Layer::Face {
             continue;
         }
         let appearance = ensure_display_appearance(
@@ -4076,10 +4146,13 @@ fn build_ir(
     let projection = if let (Some(rollback), Some(equations)) = (rollback, equation_managers) {
         let mut tree_histories = native.feature_histories.clone();
         crate::history::enrich_design_classes(&mut tree_histories, &design_classes);
-        let wrapped = {
+        let (wrapped, held_wrapped): (Vec<_>, Vec<_>) = {
             let current = crate::design_v11::faces_of(&ir.geometry, &current_bodies)
                 .collect::<std::collections::HashSet<_>>();
-            crate::brep::attrib::wrapped_face_lists(&ir.model.attributes, &current)
+            brep.wrapped_face_identities
+                .iter()
+                .cloned()
+                .partition(|identity| current.contains(&identity.target))
         };
         project_design(
             ctx,
@@ -4106,6 +4179,7 @@ fn build_ir(
                     wrapped: &wrapped,
                     bodies: &brep.native_body_identities,
                 },
+                held_wrapped: &held_wrapped,
                 body_modifiers: topology
                     .as_ref()
                     .map_or(&[][..], |topology| &topology.body_modifiers),
@@ -4648,7 +4722,7 @@ fn source_meta(
             header.description.clone(),
         );
     }
-    add_preview_metadata(scan, &mut attributes);
+    add_preview_metadata(scan, &mut attributes, losses);
     add_solidworks_xml_metadata(scan, &mut attributes, losses)?;
     Ok(SourceMeta::classified(
         classification.layers().clone(),
@@ -4659,17 +4733,23 @@ fn source_meta(
 fn add_preview_metadata(
     scan: &ContainerScan,
     attributes: &mut BTreeMap<cadmpeg_core::text::NonBlankString, String>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     let mut png_index: usize = 0;
     let mut bmp_index: usize = 0;
+    let mut unreadable = |kind: &str| {
+        losses.push(SldprtLossCode::MetadataPreviewUnreadable.note(format!(
+            "A stored {kind} preview header does not read; its dimensions are not stated."
+        )));
+    };
     for section in scan.sections() {
         let payload = section.payload();
         match container::payload_family(payload) {
             container::PayloadFamily::PngPreview => {
-                let Some([width, height]) = cadmpeg_core::image::png_size(payload) else {
-                    continue;
-                };
-                let Some(fields) = payload.get(24..29) else {
+                let (Some([width, height]), Some(fields)) =
+                    (cadmpeg_core::image::png_size(payload), payload.get(24..29))
+                else {
+                    unreadable("PNG");
                     continue;
                 };
                 let key = |field: &str| {
@@ -4690,6 +4770,7 @@ fn add_preview_metadata(
                 let (Some(width), Some(height)) =
                     (View::i32_le_at(payload, 8), View::i32_le_at(payload, 12))
                 else {
+                    unreadable("BMP");
                     continue;
                 };
                 let (Some(planes), Some(bits_per_pixel), Some(compression)) = (
@@ -4697,6 +4778,7 @@ fn add_preview_metadata(
                     View::u16_le_at(payload, 18),
                     View::u32_le_at(payload, 20),
                 ) else {
+                    unreadable("BMP");
                     continue;
                 };
                 let key = |field: &str| {

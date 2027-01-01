@@ -2,6 +2,7 @@
 //! `FeatDefs` / DEPDB feature definitions and owner binding.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
@@ -56,6 +57,8 @@ pub(crate) enum FeatureParameterFrameKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureParameterFrameOwner {
     PlacementRecord,
+    /// The type-20 row of the transform array of a placement record.
+    CopyTransform,
     SectionLocation,
     Other,
 }
@@ -666,7 +669,22 @@ pub(crate) struct FeatureSectionOrientation {
     pub(crate) reference_flip: Option<BinaryFlag>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The segment row that a section reference joins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SectionReferenceSegment {
+    ExternalId(u32),
+    /// Zero-based position in the segment table.
+    RowOrdinal(u32),
+}
+
+/// The line that a section reference stores for its segment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct FeatureSectionReferenceLine {
+    pub(crate) segment: SectionReferenceSegment,
+    pub(crate) ends: [[f64; 2]; 2],
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSectionReferencePlane {
     pub(crate) plane_entity_id: u32,
     pub(crate) reference_type: Option<u32>,
@@ -674,9 +692,10 @@ pub(crate) struct FeatureSectionReferencePlane {
     pub(crate) segment_id: Option<u32>,
     pub(crate) sub_index: Option<u32>,
     pub(crate) reference_flip: Option<BinaryFlag>,
+    pub(crate) line: Option<FeatureSectionReferenceLine>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSection3d {
     pub(crate) sketch_plane_entity_id: Option<u32>,
     pub(crate) sketch_plane_flip: Option<BinaryFlag>,
@@ -687,7 +706,7 @@ pub(crate) struct FeatureSection3d {
     pub(crate) offset: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ReferencePlanes {
     Named(Vec<u32>),
     Positional(Vec<FeatureSectionReferencePlane>),
@@ -805,9 +824,35 @@ pub(crate) struct FeatureRelation {
 }
 
 impl FeatureRelation {
+    /// Whether the relation states an equality, which has no distance.
+    pub(crate) fn states_equality(&self) -> bool {
+        self.relation_type == 0 && self.sign == 0
+    }
+
+    /// The stored dimension selector as an index into the section's dimension
+    /// table, also when the relation takes no value from that dimension.
+    pub(crate) fn stored_dimension_ordinal(&self) -> Option<usize> {
+        usize::try_from(self.dimension_id?).ok()
+    }
+
     /// The index of the relation's dimension in the section's dimension table.
     pub(crate) fn dimension_ordinal(&self) -> Option<usize> {
-        usize::try_from(self.dimension_id?).ok()
+        if self.states_equality() {
+            return None;
+        }
+        self.stored_dimension_ordinal()
+    }
+
+    /// Whether this is the terminal row of a table, which relates no operands.
+    pub(crate) fn is_terminal(&self) -> bool {
+        self.relation_type == 24
+            && self.dimension_id.is_none()
+            && self.operand_vectors
+                == Some([
+                    [Some(0); 4],
+                    [Some(0); 4],
+                    [Some(15), Some(0), Some(0), Some(0)],
+                ])
     }
 
     pub(crate) fn bound_radius(&self) -> Option<u32> {
@@ -3605,10 +3650,64 @@ fn section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection
 
 const NAMELESS_PLACEMENT_HEADER: &[u8] = b"\x07NONAME\0";
 
+/// Read the saved line after the six leading integers of a reference row.
+///
+/// A row whose fourth field is a segment identifier has one more integer
+/// before the line than a row whose fourth field is a segment row number.
+fn section_reference_line(
+    payload: &[u8],
+    cursor: usize,
+    end: usize,
+    segment_id: u32,
+    cache: &scalar::ScalarCache,
+) -> Option<FeatureSectionReferenceLine> {
+    const LINE: &[u8] = b"\xe3\xf6\xc0\x80\x02\xe2";
+    let mut cursor = cursor;
+    let segment = if payload.get(cursor) == Some(&0xe3) {
+        SectionReferenceSegment::RowOrdinal(segment_id)
+    } else {
+        next_nullable_segment_int(payload, &mut cursor).ok()?;
+        SectionReferenceSegment::ExternalId(segment_id)
+    };
+    bytes_at(payload, cursor, LINE).then_some(())?;
+    cursor = cursor.checked_add(LINE.len())?;
+    loop {
+        cursor = match *payload.get(cursor)? {
+            SAVED_LINE_GEN_INFO | 0xf0 | 0xf1 => cursor.checked_add(1)?,
+            psb::token::ENTITY_REF => psb::entity_ref(payload, cursor)?.1,
+            _ => break,
+        };
+    }
+    let mut values = [None; 6];
+    let mut filled = 0_usize;
+    while filled < values.len() {
+        let (value, copies, next) = match saved_repeat(payload, cursor, values.get(..filled)?) {
+            Some((value, copies, width)) => (value, copies, cursor.checked_add(width)?),
+            None => {
+                let (value, next) = section_scalar(payload, cursor, end, cache);
+                (value, 1, next)
+            }
+        };
+        let next_filled = filled.checked_add(copies)?;
+        values.get_mut(filled..next_filled)?.fill(value);
+        filled = next_filled;
+        cursor = next;
+    }
+    if cursor >= end || !matches!(payload.get(cursor), Some(&(0xf1 | psb::token::ENTITY_REF))) {
+        return None;
+    }
+    let [first_u, first_v, _, second_u, second_v, _] = values;
+    Some(FeatureSectionReferenceLine {
+        segment,
+        ends: [[first_u?, first_v?], [second_u?, second_v?]],
+    })
+}
+
 pub(crate) fn positional_section_3d(
     payload: &[u8],
     start: usize,
     end: usize,
+    cache: &scalar::ScalarCache,
 ) -> Option<FeatureSection3d> {
     let (section, name_end) = (start..end)
         .filter(|&offset| {
@@ -3716,6 +3815,7 @@ pub(crate) fn positional_section_3d(
             segment_id,
             sub_index,
             reference_flip,
+            line: segment_id.and_then(|id| section_reference_line(payload, cursor, end, id, cache)),
         });
         if row
             .checked_add(1)
@@ -4859,23 +4959,23 @@ fn relation_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureRel
         .filter_map(|label| find_bytes(payload, label, cursor, end))
         .min()
         .unwrap_or(end);
-    let rows_start = (|| {
-        let close = find_bytes(payload, &[0xf1, psb::token::ENTITY_REF], cursor, rows_end)?;
-        let (_, after_ref) = psb::reference_id(payload, close.checked_add(2)?).ok()?;
-        (payload.get(after_ref) == Some(&0xe2)).then_some(())?;
-        after_ref.checked_add(1)
-    })();
-    let (rows, read_end) = match rows_start {
-        Some(rows_start) => {
-            let (rows, stop) = positional_relation_rows(
+    let (rows, read_end) = match labeled_relation_row(payload, cursor, rows_end) {
+        Some((first, first_end)) if declared_count == 1 => (vec![first], Some(first_end)),
+        first => {
+            let rows_start = (|| {
+                let close = find_bytes(payload, &[0xf1, psb::token::ENTITY_REF], cursor, rows_end)?;
+                let (_, after_ref) = psb::reference_id(payload, close.checked_add(2)?).ok()?;
+                (payload.get(after_ref) == Some(&0xe2)).then_some(())?;
+                after_ref.checked_add(1)
+            })();
+            relation_rows_after_first(
                 payload,
+                first.map(|(row, _)| row),
                 rows_start,
                 rows_end,
-                RelationBodyRows::from_declared(declared_count),
-            );
-            (rows, Some(stop))
+                declared_count,
+            )
         }
-        None => (Vec::new(), None),
     };
     Some(FeatureRelationTable {
         rows_end: read_end,
@@ -4894,100 +4994,115 @@ fn relation_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureRel
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RelationBodyRows {
-    InvalidZero,
-    Count(u32),
-}
-
-impl RelationBodyRows {
-    const STRUCTURAL_ENTRIES: u32 = 2;
-
-    fn from_declared(declared_count: u32) -> Self {
-        match declared_count {
-            0 => Self::InvalidZero,
-            1 | 2 => Self::Count(0),
-            declared_count => declared_count
-                .checked_sub(Self::STRUCTURAL_ENTRIES)
-                .map_or(Self::InvalidZero, Self::Count),
-        }
-    }
-
-    fn get(self) -> Option<u32> {
-        match self {
-            Self::InvalidZero => None,
-            Self::Count(count) => Some(count),
-        }
-    }
-}
-
-fn positional_relation_rows(
+/// The first relation row of a labeled table, whose fields carry their names,
+/// and the offset after its last field.
+fn labeled_relation_row(
     payload: &[u8],
-    mut cursor: usize,
+    start: usize,
     end: usize,
-    row_count: RelationBodyRows,
-) -> (Vec<FeatureRelation>, usize) {
-    if cursor > end || end > payload.len() {
-        return (Vec::new(), cursor);
+) -> Option<(FeatureRelation, usize)> {
+    let field = |label: &[u8]| find_bytes(payload, label, start, end)?.checked_add(label.len());
+    let integer = |label: &[u8]| {
+        let mut cursor = field(label)?;
+        let value = next_nullable_solver_int(payload, &mut cursor).ok()?;
+        (cursor <= end).then_some((value, cursor))
+    };
+    let mut operands = Vec::new();
+    for (label, next_label) in [
+        (b"\xe0\x01a\0\xf8\x04".as_slice(), b"\xe0\x01b\0".as_slice()),
+        (b"\xe0\x01b\0\xf8\x04", b"\xe0\x02c\0"),
+        (b"\xe0\x02c\0\xf8\x04", b"\xe0\x01sign\0"),
+    ] {
+        let values = field(label)?;
+        let values_end = find_bytes(payload, next_label, values, end)?;
+        operands.extend_from_slice(payload.get(values..values_end)?);
     }
-    let Some(row_count) = row_count.get() else {
-        return (Vec::new(), cursor);
+    let (relation_type, row_end) = integer(b"\xe0\x01type\0")?;
+    let relation_type = relation_type?;
+    Some((
+        FeatureRelation {
+            relation_id: integer(b"\xe0\x01id\0")?.0?,
+            used: integer(b"\xe0\x01used\0")?.0?,
+            operand_vectors: owned_relation_operand_vectors(&operands, relation_type),
+            operands,
+            sign: integer(b"\xe0\x01sign\0")?.0.map_or(-1, i64::from),
+            dimension_id: integer(b"\xe0\x01idim\0")?.0,
+            relation_type,
+            body: payload.get(start..row_end)?.to_vec(),
+            offset: start,
+        },
+        row_end,
+    ))
+}
+
+/// The rows of a relation table whose first row precedes the class close.
+fn relation_rows_after_first(
+    payload: &[u8],
+    first: Option<FeatureRelation>,
+    rows_start: Option<usize>,
+    end: usize,
+    declared_count: u32,
+) -> (Vec<FeatureRelation>, Option<usize>) {
+    let Some(row_count) = declared_count.checked_sub(1) else {
+        return (Vec::new(), rows_start);
     };
     let mut rows = Vec::new();
-    for _ in 0..row_count {
-        let mut id_cursor = cursor;
-        let Some(relation_id) =
-            next_solver_int(payload, &mut id_cursor).filter(|_| id_cursor <= end)
-        else {
+    rows.extend(first);
+    let Some(rows_start) = rows_start else {
+        return (rows, None);
+    };
+    let (rest, stop) = positional_relation_rows(payload, rows_start, end, row_count);
+    rows.extend(rest);
+    (rows, Some(stop))
+}
+
+/// Read one positional relation row and the offset of the byte that ends it.
+///
+/// A separator `e2` ends every row but the last one. The first byte that opens
+/// no row token ends the last row.
+fn positional_relation_row(
+    payload: &[u8],
+    cursor: usize,
+    end: usize,
+    last: bool,
+) -> Option<(FeatureRelation, usize)> {
+    let mut id_cursor = cursor;
+    let relation_id = next_solver_int(payload, &mut id_cursor).filter(|_| id_cursor <= end)?;
+    let used = next_solver_int(payload, &mut id_cursor).filter(|_| id_cursor <= end)?;
+    let after_used = id_cursor;
+    let mut scan = after_used;
+    let mut token_starts = Vec::new();
+    let mut row_end = None;
+    while scan < end {
+        let byte = *payload.get(scan)?;
+        if byte == 0xe2 {
+            row_end = Some(scan);
             break;
-        };
-        let Some(used) = next_solver_int(payload, &mut id_cursor).filter(|_| id_cursor <= end)
-        else {
-            break;
-        };
-        let after_used = id_cursor;
-        let mut scan = after_used;
-        let mut token_starts = Vec::new();
-        let mut row_end = None;
-        while scan < end {
-            let byte = payload[scan];
-            if byte == 0xe2 {
-                row_end = Some(scan);
-                break;
-            }
-            token_starts.push(scan);
-            if expand_compact_slot_code(byte).is_some() || byte == 0xf6 || byte == 0xf5 {
-                let Some(next) = scan.checked_add(1) else {
-                    break;
-                };
-                scan = next;
-                continue;
-            }
-            let before = scan;
-            if next_solver_int(payload, &mut scan).is_none() || scan <= before || scan > end {
-                break;
-            }
         }
-        let Some(row_end) = row_end else {
+        let before = scan;
+        if expand_compact_slot_code(byte).is_some() || byte == 0xf6 || byte == 0xf5 {
+            scan = scan.checked_add(1)?;
+        } else if next_solver_int(payload, &mut scan).is_none() || scan <= before || scan > end {
+            row_end = last.then_some(before);
             break;
-        };
-        let row = &payload[..row_end];
-        let suffixes = token_starts.into_iter().filter_map(|start| {
-            let mut at = start;
-            let sign = next_nullable_solver_int(row, &mut at).ok()?;
-            let dimension_id = next_nullable_solver_int(row, &mut at).ok()?;
-            let relation_type = next_solver_int(row, &mut at)?;
-            let sign = sign.map_or(-1, i64::from);
-            (at == row_end).then_some((start, sign, dimension_id, relation_type))
-        });
-        let Some((suffix_start, sign, dimension_id, relation_type)) =
-            cadmpeg_core::decode::exactly_one(suffixes)
-        else {
-            break;
-        };
-        let operands = payload[after_used..suffix_start].to_vec();
-        let body = payload[cursor..row_end].to_vec();
-        rows.push(FeatureRelation {
+        }
+        token_starts.push(before);
+    }
+    let row_end = row_end.or_else(|| (last && scan == end).then_some(end))?;
+    let row = payload.get(..row_end)?;
+    let suffixes = token_starts.into_iter().filter_map(|start| {
+        let mut at = start;
+        let sign = next_nullable_solver_int(row, &mut at).ok()?;
+        let dimension_id = next_nullable_solver_int(row, &mut at).ok()?;
+        let relation_type = next_solver_int(row, &mut at)?;
+        let sign = sign.map_or(-1, i64::from);
+        (at == row_end).then_some((start, sign, dimension_id, relation_type))
+    });
+    let (suffix_start, sign, dimension_id, relation_type) =
+        cadmpeg_core::decode::exactly_one(suffixes)?;
+    let operands = row.get(after_used..suffix_start)?.to_vec();
+    Some((
+        FeatureRelation {
             relation_id,
             used,
             operand_vectors: owned_relation_operand_vectors(&operands, relation_type),
@@ -4995,13 +5110,33 @@ fn positional_relation_rows(
             sign,
             dimension_id,
             relation_type,
-            body,
+            body: row.get(cursor..)?.to_vec(),
             offset: cursor,
-        });
-        let Some(next_cursor) = row_end.checked_add(1) else {
+        },
+        row_end,
+    ))
+}
+
+fn positional_relation_rows(
+    payload: &[u8],
+    mut cursor: usize,
+    end: usize,
+    row_count: u32,
+) -> (Vec<FeatureRelation>, usize) {
+    if cursor > end || end > payload.len() {
+        return (Vec::new(), cursor);
+    }
+    let mut rows = Vec::new();
+    for remaining in (0..row_count).rev() {
+        let Some((row, row_end)) = positional_relation_row(payload, cursor, end, remaining == 0)
+        else {
             break;
         };
-        cursor = next_cursor;
+        rows.push(row);
+        cursor = match row_end.checked_add(1) {
+            Some(next) if payload.get(row_end) == Some(&0xe2) => next,
+            _ => row_end,
+        };
     }
     (rows, cursor)
 }
@@ -5013,23 +5148,22 @@ fn positional_relation_table(
     table_class: u32,
 ) -> Option<FeatureRelationTable> {
     let header = TableHeader::sole(payload, start, end, table_class)?;
-    let cursor = header.rows_start;
-    let rows_start = (|| {
-        let (_, prototype) = psb::entity_ref(payload, cursor)?;
-        let prototype_end = find_class_close(payload, prototype, end, 0xf1, header.class_bytes)?;
-        prototype_end
-            .checked_add(header.class_bytes.len())?
-            .checked_add(2)
-    })();
-    let (rows, rows_end) = match rows_start {
-        Some(rows_start) => {
-            let (rows, stop) = positional_relation_rows(
-                payload,
-                rows_start,
-                end,
-                RelationBodyRows::from_declared(header.declared_count),
-            );
+    let first_start = psb::entity_ref(payload, header.rows_start).map(|(_, next)| next);
+    let (rows, rows_end) = match first_start {
+        Some(first_start) if header.declared_count == 1 => {
+            let (rows, stop) = positional_relation_rows(payload, first_start, end, 1);
             (rows, Some(stop))
+        }
+        Some(first_start) => {
+            let first_end = find_class_close(payload, first_start, end, 0xf1, header.class_bytes);
+            let first = first_end.and_then(|first_end| {
+                let (row, row_end) =
+                    positional_relation_row(payload, first_start, first_end, true)?;
+                (row_end == first_end).then_some(row)
+            });
+            let rows_start =
+                first_end.and_then(|at| at.checked_add(header.class_bytes.len())?.checked_add(2));
+            relation_rows_after_first(payload, first, rows_start, end, header.declared_count)
         }
         None => (Vec::new(), None),
     };
@@ -5134,13 +5268,10 @@ fn saved_line_block(
                 references.push(reference);
                 cursor = next;
             } else if payload.get(cursor) == Some(&0xeb) {
-                let Some(attr_start) = cursor.checked_add(1) else {
+                let Some(mut attr_end) = cursor.checked_add(1) else {
                     break;
                 };
-                let Some(attr_end) = cursor.checked_add(6) else {
-                    break;
-                };
-                let Some(bytes) = payload.get(attr_start..attr_end) else {
+                let Some(bytes) = take_at(payload, &mut attr_end, 5) else {
                     break;
                 };
                 let mut attribute = [0; 5];
@@ -5218,13 +5349,10 @@ fn saved_line_block(
                 continue;
             }
             if payload.get(cursor) == Some(&0xeb) {
-                let Some(attr_start) = cursor.checked_add(1) else {
+                let Some(mut attr_end) = cursor.checked_add(1) else {
                     break;
                 };
-                let Some(attr_end) = cursor.checked_add(6) else {
-                    break;
-                };
-                let Some(bytes) = payload.get(attr_start..attr_end) else {
+                let Some(bytes) = take_at(payload, &mut attr_end, 5) else {
                     break;
                 };
                 let mut attribute = [0; 5];
@@ -6246,8 +6374,33 @@ fn section_location_values(
     match scalar::decode_compact_plane_rotation(body, cache) {
         Some(Ok(_)) => compact_section_location_frame(body, cache),
         Some(Err(_)) => None,
-        None => scalar::decode_feature_local_system_slots(body, cache),
+        None => one_location_frame(
+            scalar::decode_feature_local_system_slots(body, cache),
+            scalar::decode_rigid_frame_prefix(body)
+                .filter(|frame| !frame.mirrored && frame.length == body.len())
+                .map(|frame| frame.lanes),
+        ),
     }
+}
+
+/// The section-location frame of a body that the twelve-slot language reads as
+/// `triples` and the frame-slot lattice reads as the rotation `rotation`.
+///
+/// Two complete frames that differ state no frame.
+fn one_location_frame(
+    triples: Option<cadmpeg_ir::scalar::FiniteVector<12>>,
+    rotation: Option<cadmpeg_ir::scalar::FiniteVector<12>>,
+) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
+    let (Some(first), Some(second)) = (triples, rotation) else {
+        return triples.or(rotation);
+    };
+    let complete = scalar::rotation_plane_axes(first.as_raw()).is_some();
+    let agreed = crate::vecmath::points_agree_within(
+        first.get(),
+        second.get(),
+        scalar::EPS_SUPPORT_FRAME_AGREEMENT,
+    );
+    (!complete || agreed).then_some(second)
 }
 
 fn definitions_in_ranges(
@@ -6304,6 +6457,11 @@ fn definitions_in_ranges(
         };
         previous_start = start;
         let named_copy = section_frames::named_copy(payload, start, end, &cache);
+        let unread_copy = named_copy
+            .as_ref()
+            .filter(|copy| copy.transform.is_none())
+            .map(|copy| copy.array);
+        let copy_transform = named_copy.and_then(|copy| copy.transform);
         let mut parameter_frames = Vec::new();
         for &(needle, kind) in &[
             (
@@ -6323,7 +6481,7 @@ fn definitions_in_ranges(
                 let body_end =
                     psb::next_named_record_header(payload, body_start, end).unwrap_or(end);
                 let body = payload[body_start..body_end].to_vec();
-                let owner = if named_copy.is_some() && kind == FeatureParameterFrameKind::Transform
+                let owner = if unread_copy.is_some() && kind == FeatureParameterFrameKind::Transform
                 {
                     FeatureParameterFrameOwner::PlacementRecord
                 } else {
@@ -6333,6 +6491,10 @@ fn definitions_in_ranges(
                     && owner == FeatureParameterFrameOwner::SectionLocation
                 {
                     section_location_values(&body, &cache)
+                } else if copy_transform.is_some()
+                    && owner == FeatureParameterFrameOwner::PlacementRecord
+                {
+                    section_frames::placement_values(&body, &cache)
                 } else if kind == FeatureParameterFrameKind::LocalSystem {
                     compact_section_location_frame(&body, &cache)
                         .or_else(|| scalar::decode_feature_local_system_slots(&body, &cache))
@@ -6349,7 +6511,7 @@ fn definitions_in_ranges(
                 from = body_start;
             }
         }
-        if let Some(array) = named_copy.filter(|_| {
+        if let Some(array) = unread_copy.filter(|_| {
             parameter_frames
                 .iter()
                 .all(|frame| frame.kind != FeatureParameterFrameKind::Transform)
@@ -6363,6 +6525,7 @@ fn definitions_in_ranges(
                 offset: array,
             });
         }
+        parameter_frames.extend(copy_transform);
         let labelled_location = parameter_frames
             .iter()
             .any(|frame| frame.owner == FeatureParameterFrameOwner::SectionLocation);
@@ -6372,9 +6535,10 @@ fn definitions_in_ranges(
         let own_placement = labelled_location
             || find_bytes(payload, NAMELESS_PLACEMENT_HEADER, start, end).is_some()
             || find_bytes(payload, b"\x07S2D", start, end).is_some();
-        if let Some((frame, copied)) = &enclosing_placement {
-            if *copied || !own_placement {
-                parameter_frames.push(frame.clone());
+        if let Some(placement) = &enclosing_placement {
+            if placement.copy.is_some() || !own_placement {
+                parameter_frames.push(placement.frame.clone());
+                parameter_frames.extend(placement.copy.clone());
             }
         }
         parameter_frames
@@ -6489,7 +6653,7 @@ fn definitions_in_ranges(
         );
         let section_3d = section_3d(payload, start, end).or_else(|| {
             positional
-                .then(|| positional_section_3d(payload, start, end))
+                .then(|| positional_section_3d(payload, start, end, &cache))
                 .flatten()
         });
         let dimensions = match named_or_positional(

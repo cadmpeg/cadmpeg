@@ -32,8 +32,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::configuration::{
-    DefinitionOverride, DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
-    PartNumber,
+    nearest_expression, nearest_parameter, DefinitionOverride, DesignConfiguration,
+    FeatureStateOverride, Overrides, ParameterOverride, PartNumber,
 };
 use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
@@ -94,6 +94,10 @@ pub(crate) fn rows(
                 parameters: &records.design_parameters,
                 owners: &records.design_parameter_owners,
                 scopes: &records.design_parameter_scopes,
+                operations: crate::design::features::operations(
+                    &records.design_parameter_scopes,
+                    &records.design_feature_timelines,
+                ),
                 document: Some(&prefix),
             },
             parameters: &stated_parameters,
@@ -147,7 +151,7 @@ pub(crate) fn linked_features_unstated(
         F3dLossCode::ConfigurationOverrideUnstated.note(format!(
             "{} linked feature(s) take the suppression of a timeline item that a configuration cell toggles, and their rows state it only for the item: {}",
             unstated.len(),
-            unstated.join("; ")
+            unstated.iter().collect::<crate::loss::named_records::NamedRecords>()
         ))
     })
 }
@@ -208,37 +212,37 @@ pub(crate) fn project(
             F3dLossCode::ConfigurationReferencedDesignUnscoped,
             unscoped.len(),
             "configuration row(s) of documents with no design scope of their own are not stated in the design",
-            unscoped.join(" "),
+            unscoped.iter().collect::<crate::loss::named_records::NamedRecords>(),
         ),
         (
             F3dLossCode::ConfigurationScopeWithoutActiveRow,
             inactive.len(),
             "configuration row(s) of scopes whose active row does not resolve are not stated in the design",
-            inactive.join(" "),
+            inactive.iter().collect::<crate::loss::named_records::NamedRecords>(),
         ),
         (
             F3dLossCode::ConfigurationOverrideUnstated,
             omitted.unstated.len(),
             "configuration cell(s) set a parameter or feature the design does not state, so their rows omit them",
-            omitted.unstated.join("; "),
+            omitted.unstated.iter().collect::<crate::loss::named_records::NamedRecords>(),
         ),
         (
             F3dLossCode::ConfigurationOverrideValueUnprojected,
             omitted.uncached.len(),
             "configuration cell(s) cache a value the design does not state, so their overrides state only the expression",
-            omitted.uncached.join("; "),
+            omitted.uncached.iter().collect::<crate::loss::named_records::NamedRecords>(),
         ),
         (
             F3dLossCode::ConfigurationPropertyUnprojected,
             omitted.properties.len(),
             "configuration propert(ies) the design does not state, so their rows omit them",
-            omitted.properties.join("; "),
+            omitted.properties.iter().collect::<crate::loss::named_records::NamedRecords>(),
         ),
         (
             F3dLossCode::ConfigurationPartNumberNameAssumed,
             omitted.named.len(),
             "configuration row(s) have an empty part-number cell, which is read as the row name",
-            omitted.named.join("; "),
+            omitted.named.iter().collect::<crate::loss::named_records::NamedRecords>(),
         ),
     ] {
         if count != 0 {
@@ -752,36 +756,29 @@ pub(crate) fn chain<'a>(
 /// (cadir-v11.md §5.11, Resolution).
 fn resolved(chain: &[&DesignConfiguration]) -> Overrides {
     let mut out = Overrides::default();
+    let levels = chain.iter().map(|link| &link.overrides);
+    let parameters = levels.clone().map(|level| &level.parameters);
+    for id in parameters.clone().flat_map(BTreeMap::keys) {
+        if let Some(own) = nearest_parameter(parameters.clone(), id) {
+            let resolved = ParameterOverride {
+                expression: nearest_expression(parameters.clone(), id).cloned(),
+                ..own.clone()
+            };
+            out.parameters.insert(id.clone(), resolved);
+        }
+    }
+    for id in levels.clone().flat_map(|level| level.features.keys()) {
+        let states = Overrides::feature_states(levels.clone(), id);
+        let resolved = FeatureStateOverride {
+            suppressed: states.clone().find_map(|state| state.suppressed),
+            definition: states.clone().find_map(|state| state.definition.clone()),
+            ..FeatureStateOverride::new()
+        };
+        out.features.insert(id.clone(), resolved);
+    }
     for link in chain.iter().rev() {
         let stated = &link.overrides;
-        for (id, state) in &stated.parameters {
-            let expression = state.expression.clone().or_else(|| {
-                let inherited = out.parameters.get(id)?;
-                inherited.expression.clone()
-            });
-            let value = state.value.clone();
-            out.parameters.insert(
-                id.clone(),
-                ParameterOverride {
-                    expression,
-                    value,
-                    ..ParameterOverride::new()
-                },
-            );
-        }
         out.occurrences.extend(stated.occurrences.clone());
-        for (id, state) in &stated.features {
-            let held = out
-                .features
-                .entry(id.clone())
-                .or_insert(FeatureStateOverride::new());
-            if state.suppressed.is_some() {
-                held.suppressed = state.suppressed;
-            }
-            if state.definition.is_some() {
-                held.definition.clone_from(&state.definition);
-            }
-        }
         for (id, definition) in &stated.definitions {
             let held = out.definitions.entry(id.clone()).or_default();
             for (field, value) in [

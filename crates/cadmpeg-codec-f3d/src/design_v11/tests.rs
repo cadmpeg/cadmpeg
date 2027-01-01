@@ -1284,7 +1284,11 @@ fn rows_and_cells_the_design_omits_are_named_by_one_loss_per_class() {
         unscoped.code,
         F3dLossCode::ConfigurationReferencedDesignUnscoped.kind()
     );
-    let named = unscoped.message.split_whitespace().collect::<Vec<_>>();
+    let named = unscoped
+        .message
+        .split_whitespace()
+        .map(|word| word.trim_end_matches(','))
+        .collect::<Vec<_>>();
     assert_eq!(named[0], "3", "{}", unscoped.message);
     for row in &legacy[2..5] {
         assert!(named.contains(&row.id.as_str()), "{}", unscoped.message);
@@ -1482,6 +1486,7 @@ mod derivation_sources;
 mod derived_contexts;
 pub(super) mod joint_origin_parameters;
 mod linked_items;
+mod linked_operation;
 mod member_component;
 mod parameter_only;
 mod paste_states;
@@ -1645,7 +1650,11 @@ fn linked_design_bodies_follow_the_settled_host_scope_span() {
     assert!(ir.design.containers.is_empty());
 }
 
-fn tail_flags(suppression: [bool; 2], no_result: bool, rolled_back: bool) -> DesignScopeTailFlags {
+pub(super) fn tail_flags(
+    suppression: [bool; 2],
+    no_result: bool,
+    rolled_back: bool,
+) -> DesignScopeTailFlags {
     DesignScopeTailFlags {
         suppression,
         unevaluated: false,

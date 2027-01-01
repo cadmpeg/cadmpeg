@@ -225,7 +225,7 @@ fn bind_cut_selection(
                 members: &[],
                 sketches: std::slice::from_ref(&sketch),
                 curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &[],
+                    groups: &crate::design::scope_members::ScopeGroups::of(&[]),
                     paths: EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: &[],

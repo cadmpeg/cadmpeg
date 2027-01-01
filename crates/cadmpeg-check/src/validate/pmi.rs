@@ -30,11 +30,7 @@ fn error(findings: &mut Vec<Finding>, annotation: &str, message: Ruled<'_>) {
     crate::validate::record_error(findings, Check::Pmi, annotation, message);
 }
 
-pub(super) fn check_pmi(
-    ids: &ModelIndex<'_>,
-    design: &cadmpeg_ir::queries::design::DesignRecords<'_>,
-    findings: &mut Vec<Finding>,
-) {
+pub(super) fn check_pmi(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     let ir: &CadIr = ids.ir();
     if ir.model.pmi.is_empty() {
         return;
@@ -130,45 +126,22 @@ pub(super) fn check_pmi(
             );
         }
         for target in annotation.targets.iter().chain(further()) {
-            let resolved = match &target.entity {
-                PmiTarget::Body { body } => ids.bodies(body.as_str(), StandardIndex).is_some(),
-                PmiTarget::Face { face } => ids.faces(face.as_str(), StandardIndex).is_some(),
-                PmiTarget::Edge { edge } => ids.edges(edge.as_str(), StandardIndex).is_some(),
-                PmiTarget::Vertex { vertex } => {
-                    ids.vertices(vertex.as_str(), StandardIndex).is_some()
+            if let PmiTarget::Annotation { annotation: target } = &target.entity {
+                if let Some(definition) = definition_of(target.as_str()) {
+                    if !matches!(definition, PmiDefinition::Dimension(_)) {
+                        record_finding(
+                            findings,
+                            Check::Pmi,
+                            cadmpeg_ir::report::Severity::Error,
+                            Some(annotation.id.as_str()),
+                            cadmpeg_ir::rule!(
+                                "pmi.unresolved-pmi-target",
+                                "{}",
+                                "unresolved PMI target"
+                            ),
+                        );
+                    }
                 }
-                PmiTarget::Point { point } => ids.points(point.as_str(), StandardIndex).is_some(),
-                PmiTarget::Curve { curve } => ids.curves(curve.as_str(), StandardIndex).is_some(),
-                PmiTarget::Product { product } => ids
-                    .product_definitions(product.as_str(), StandardIndex)
-                    .is_some(),
-                PmiTarget::Occurrence { occurrence } => ids
-                    .occurrences(occurrence.as_str(), StandardIndex)
-                    .is_some(),
-                PmiTarget::Surface { surface } => {
-                    ids.surfaces(surface.as_str(), StandardIndex).is_some()
-                }
-                PmiTarget::Subd { subd } => ids.subds(subd.as_str(), StandardIndex).is_some(),
-                PmiTarget::Tessellation { tessellation } => ids
-                    .tessellations(tessellation.as_str(), StandardIndex)
-                    .is_some(),
-                PmiTarget::Annotation { annotation } => matches!(
-                    definition_of(annotation.as_str()),
-                    Some(PmiDefinition::Dimension(_))
-                ),
-                PmiTarget::Feature { feature } => design.features.contains_key(feature.as_str()),
-                PmiTarget::ViewElement { .. }
-                | PmiTarget::External { .. }
-                | PmiTarget::Unresolved { .. } => true,
-            };
-            if !resolved {
-                record_finding(
-                    findings,
-                    Check::Pmi,
-                    cadmpeg_ir::report::Severity::Error,
-                    Some(annotation.id.as_str()),
-                    cadmpeg_ir::rule!("pmi.unresolved-pmi-target", "{}", "unresolved PMI target"),
-                );
             }
             if matches!(target.entity, PmiTarget::Annotation { .. }) && target.current().is_none() {
                 error(
@@ -372,6 +345,7 @@ pub(super) fn check_pmi(
                 nominals::check_bound_nominal(&bound_parameters, id, dimension, findings);
                 tolerances::check_dimension_statements(
                     stated.then_some(context.as_ref()).flatten(),
+                    ids,
                     &bound_parameters,
                     annotation,
                     dimension,
@@ -488,30 +462,6 @@ pub(super) fn check_pmi(
                         break;
                     }
                 }
-                for curve in &presentation.curves {
-                    if ids.curves(curve.as_str(), StandardIndex).is_none() {
-                        error(
-                            findings,
-                            annotation.id.as_str(),
-                            cadmpeg_ir::rule!(
-                                "pmi.unresolved-curve",
-                                "presentation curve {curve} names no curve"
-                            ),
-                        );
-                    }
-                }
-                for asset in &presentation.assets {
-                    if ids.assets(asset.as_str(), StandardIndex).is_none() {
-                        error(
-                            findings,
-                            annotation.id.as_str(),
-                            cadmpeg_ir::rule!(
-                                "pmi.unresolved-asset",
-                                "presentation asset {asset} names no asset"
-                            ),
-                        );
-                    }
-                }
                 check_placement(
                     annotation.id.as_str(),
                     presentation,
@@ -569,7 +519,7 @@ pub(super) fn check_pmi(
             } => {
                 let definition = context
                     .as_ref()
-                    .and_then(|context| context.of_datum_target(annotation));
+                    .and_then(|context| context.of_datum_target(ids, annotation));
                 if stated
                     && states_coordinates(placement.as_ref(), movable.as_ref())
                     && definition.is_none()

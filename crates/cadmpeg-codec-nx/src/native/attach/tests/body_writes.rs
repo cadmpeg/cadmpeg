@@ -12,7 +12,6 @@ use crate::test_support::test_om::composed_feature_history_payload;
 use crate::test_support::test_prt::prt_with_named_payloads;
 use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 use std::collections::HashMap;
 
 fn body_write(group: u8, image: u8) -> Vec<u8> {
@@ -47,35 +46,29 @@ fn disagreeing_identity_uses_do_not_assign_an_output() {
         ("binding-b", vec![body("body-b")]),
     ]);
     let mut outputs = BTreeMap::new();
-    let mut conflicts = BTreeSet::new();
     merge_operation_body_outputs(
         &mut outputs,
-        &mut conflicts,
         operation_body_identity_outputs(&uses, &bodies),
     );
-    assert!(outputs.is_empty());
-    assert_eq!(conflicts, BTreeSet::from(["write"]));
+    assert_eq!(outputs, BTreeMap::from([("write", None)]));
 }
 
 #[test]
 fn conflicting_body_output_witnesses_remain_unresolved() {
     ({
-        let mut outputs = BTreeMap::from([("write", mint::<BodyId>("test:model:entity#body-a"))]);
-        let mut conflicts = BTreeSet::new();
+        let mut outputs =
+            BTreeMap::from([("write", Some(mint::<BodyId>("test:model:entity#body-a")))]);
 
         merge_operation_body_outputs(
             &mut outputs,
-            &mut conflicts,
             BTreeMap::from([("write", mint::<BodyId>("test:model:entity#body-b"))]),
         );
         merge_operation_body_outputs(
             &mut outputs,
-            &mut conflicts,
             BTreeMap::from([("write", mint::<BodyId>("test:model:entity#body-a"))]),
         );
 
-        assert!(!outputs.contains_key("write"));
-        assert!(conflicts.contains("write"));
+        assert_eq!(outputs.get("write"), Some(&None));
     });
 }
 

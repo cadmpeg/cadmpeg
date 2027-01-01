@@ -1372,11 +1372,10 @@ fn apply_mirror_plane(
     scope: &mut cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     plane: &HistoricalMirrorPlane,
 ) {
-    let norm = (plane.normal.x * plane.normal.x
-        + plane.normal.y * plane.normal.y
-        + plane.normal.z * plane.normal.z)
-        .sqrt();
-    if !norm.is_finite() || (norm - 1.0).abs() > EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9 {
+    if !plane
+        .normal
+        .is_unit_within(EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9)
+    {
         return;
     }
     let (Some(origin), Some(normal)) = (
@@ -1966,11 +1965,10 @@ pub(super) fn historical_loop_plane(
         if axes.next().is_some() {
             return None;
         }
-        let norm = (axis.direction.x * axis.direction.x
-            + axis.direction.y * axis.direction.y
-            + axis.direction.z * axis.direction.z)
-            .sqrt();
-        if !norm.is_finite() || (norm - 1.0).abs() > EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9 {
+        if !axis
+            .direction
+            .is_unit_within(EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9)
+        {
             return None;
         }
 
@@ -2000,34 +1998,14 @@ pub(super) fn historical_mirror_coedge_plane(
     }
     let selected = coedges.get(&coedge_ref)?;
     let edge = selected.edge;
-    let mut same_edge = FastSet::default();
-    for coedge in coedges.values().filter(|coedge| coedge.edge == edge) {
-        same_edge.insert(coedge.coedge);
-    }
-    let mut radial_cycle = Vec::new();
-    let mut current = coedge_ref;
-    loop {
-        if current == coedge_ref && !radial_cycle.is_empty() {
-            break;
-        }
-        if radial_cycle.contains(&current) {
-            return None;
-        }
+    let count = coedges
+        .values()
+        .filter(|coedge| coedge.edge == edge)
+        .count();
+    let radial_cycle = cadmpeg_ir::topology::radial_rings::ring(coedge_ref, count, |current| {
         let coedge = coedges.get(&current)?;
-        if coedge.edge != edge {
-            return None;
-        }
-
-        radial_cycle.push(current);
-        current = coedge.radial_next;
-    }
-    let mut radial_refs = FastSet::default();
-    for coedge in &radial_cycle {
-        radial_refs.insert(*coedge);
-    }
-    if radial_refs != same_edge {
-        return None;
-    }
+        (coedge.edge == edge).then_some(coedge.radial_next)
+    })?;
 
     let mut faces = BTreeSet::new();
     let loop_of = sole_owners(&topology.loop_coedges);

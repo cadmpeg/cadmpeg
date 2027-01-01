@@ -213,6 +213,21 @@ mod tests {
     }
 
     #[test]
+    fn a_layer_name_of_more_than_254_units_has_a_long_count() {
+        let label = "n".repeat(300);
+        let mut layer = modern_layer("x", "Primary", true);
+        let at = LAYER_CLASS_GUID.len() + 12;
+        let mut long = crate::placement::NAME_MARKER.to_vec();
+        long.push(0xff);
+        long.extend_from_slice(&300_u16.to_le_bytes());
+        long.extend(label.encode_utf16().flat_map(u16::to_le_bytes));
+        layer.splice(at..at + name("x").len(), long);
+        let layers = parse_layers(&layer);
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].name, label);
+    }
+
+    #[test]
     fn modern_and_legacy_layer_records_parse_visibility_and_description() {
         let payload = [
             modern_layer("Base", "Primary", true),

@@ -37,6 +37,11 @@ impl Fixture {
     }
 }
 
+/// The encoded form of each index.
+fn references(values: &[u32]) -> Vec<u8> {
+    values.iter().copied().flat_map(encoded_xmt).collect()
+}
+
 /// A type-79 identifier node.
 fn key(index: u32, name: &str) -> Vec<u8> {
     counted_node(
@@ -246,7 +251,7 @@ fn every_value_family_resolves_through_its_declared_field_code() {
     bytes.extend(counted_node(0x56, 2, 105, &vector_payload()));
     bytes.extend(counted_node(0x59, 2, 106, &vector_payload()));
     bytes.extend(counted_node(0x57, 2, 107, &vector_payload()));
-    bytes.extend(counted_node(0x58, 1, 108, &17_u32.to_be_bytes()));
+    bytes.extend(counted_node(0x58, 2, 108, &references(&[17, 40_000])));
     bytes.extend(counted_node(0x62, 1, 109, &0x03bc_u16.to_be_bytes()));
 
     let facts = attribute_facts(&bytes).unwrap();
@@ -263,8 +268,30 @@ fn every_value_family_resolves_through_its_declared_field_code() {
             AttributeFieldValue::Vector(vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]),
             AttributeFieldValue::Direction(vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]),
             AttributeFieldValue::Axis(vec![[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]]),
-            AttributeFieldValue::Tag(vec![17]),
+            AttributeFieldValue::Tag(vec![17, 40_000]),
             AttributeFieldValue::Unicode("\u{3bc}".to_owned()),
+        ]
+    );
+    assert!(facts.unresolved.is_empty());
+}
+
+#[test]
+fn a_tag_lane_in_a_node_sequence_keeps_each_index_it_states() {
+    let fixture = Fixture::new(&[
+        key(60, "CLASS"),
+        definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[8, 1]),
+        counted_node(0x58, 4, 101, &references(&[60, 1, 40_000, 900])),
+        integers(102, &[5]),
+        instance(40, 7, 50, 300, &[101, 102]),
+    ]);
+    let facts = attribute_facts(&fixture.bytes).unwrap();
+    assert_eq!(facts.path, AttributeFactsPath::Terminated);
+    assert_eq!(facts.instances.len(), 1);
+    assert_eq!(
+        facts.instances[0].fields,
+        [
+            AttributeFieldValue::Tag(vec![60, 1, 40_000, 900]),
+            AttributeFieldValue::Integer(vec![5]),
         ]
     );
     assert!(facts.unresolved.is_empty());
@@ -382,6 +409,9 @@ fn equal_copies_of_one_attribute_record_stay_one_record() {
     let mut repeated_definition = class.to_vec();
     repeated_definition.push(definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]));
     repeated_definition.extend([integers(101, &[5]), instance(40, 7, 50, 300, &[101])]);
+    let mut repeated_identifier = vec![key(60, "CLASS")];
+    repeated_identifier.extend(class.clone());
+    repeated_identifier.extend([integers(101, &[5]), instance(40, 7, 50, 300, &[101])]);
     let names = field_name_list(70, &[102, 103]);
     let framed_names = {
         let mut bytes = header();
@@ -397,11 +427,15 @@ fn equal_copies_of_one_attribute_record_stay_one_record() {
         record_shape(&stream_of(&repeated_instance, false)),
         record_shape(&stream_of(&repeated_definition, true)),
         record_shape(&stream_of(&repeated_definition, false)),
+        record_shape(&stream_of(&repeated_identifier, true)),
+        record_shape(&stream_of(&repeated_identifier, false)),
         format!("field-name lists {framed_names}"),
     ];
     assert_eq!(
         got,
         [
+            "terminated classes 1 instances 1 unresolved 0".to_owned(),
+            "scanned classes 1 instances 1 unresolved 0".to_owned(),
             "terminated classes 1 instances 1 unresolved 0".to_owned(),
             "scanned classes 1 instances 1 unresolved 0".to_owned(),
             "terminated classes 1 instances 1 unresolved 0".to_owned(),

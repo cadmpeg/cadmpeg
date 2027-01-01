@@ -126,14 +126,15 @@ mod pmi_display_text_wire {
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<(String, u64)>, D::Error> {
-        let wire = Wire::deserialize(deserializer)?;
-        match (wire.display_text, wire.display_text_offset) {
-            (Some(text), Some(offset)) => Ok(Some((text, offset))),
-            (None, None) => Ok(None),
-            _ => Err(serde::de::Error::custom(
-                "display_text and display_text_offset must be present together",
-            )),
-        }
+        cadmpeg_core::absent_key::deserialize_validated(
+            deserializer,
+            |wire: Wire| match (wire.display_text, wire.display_text_offset) {
+                (Some(text), Some(offset)) => Some(Some((text, offset))),
+                (None, None) => Some(None),
+                _ => None,
+            },
+            "display_text and display_text_offset must be present together",
+        )
     }
 
     cadmpeg_core::named_optional_field!(deserialize_display_text, String, "display_text");
@@ -1235,13 +1236,13 @@ impl FeatureInputScalar {
 }
 
 /// Refuse a stated value of a field that the other fields derive.
-fn refuse_other<T: PartialEq, E: serde::de::Error>(
+fn refuse_other<T: PartialEq>(
     stated: Option<T>,
     derived: impl FnOnce() -> T,
     message: &'static str,
-) -> Result<(), E> {
+) -> Result<(), &'static str> {
     match stated {
-        Some(stated) if stated != derived() => Err(E::custom(message)),
+        Some(stated) if stated != derived() => Err(message),
         _ => Ok(()),
     }
 }
@@ -1299,13 +1300,14 @@ mod scalar_operands_wire {
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Vec<FeatureInputOperand>, D::Error> {
-        let wire = Wire::deserialize(deserializer)?;
-        super::refuse_other(
-            wire.entity_indices,
-            || entity_indices(&wire.operands),
-            "entity_indices must match the D6 operands",
-        )?;
-        Ok(wire.operands)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: Wire| {
+            super::refuse_other(
+                wire.entity_indices,
+                || entity_indices(&wire.operands),
+                "entity_indices must match the D6 operands",
+            )?;
+            Ok::<_, &str>(wire.operands)
+        })
     }
 
     cadmpeg_core::named_optional_field!(deserialize_entity_indices, Vec<u16>, "entity_indices");
@@ -1399,13 +1401,14 @@ mod feature_class_wire {
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<String, D::Error> {
-        let wire = Wire::deserialize(deserializer)?;
-        super::refuse_other(
-            wire.role,
-            || native_object_class(&wire.name).role(),
-            "role must match the native class name",
-        )?;
-        Ok(wire.name)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: Wire| {
+            super::refuse_other(
+                wire.role,
+                || native_object_class(&wire.name).role(),
+                "role must match the native class name",
+            )?;
+            Ok::<_, &str>(wire.name)
+        })
     }
 
     cadmpeg_core::named_optional_field!(deserialize_role, FeatureInputClassRole, "role");
@@ -1590,14 +1593,15 @@ mod sketch_input_links_wire {
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<SketchInputLinks>, D::Error> {
-        let wire = Wire::deserialize(deserializer)?;
-        match (wire.links.is_empty(), wire.link_selector) {
-            (true, None) => Ok(None),
-            (false, Some(selector)) => Ok(SketchInputLinks::new(selector, wire.links)),
-            _ => Err(serde::de::Error::custom(
-                "links and link_selector must be present together, with nonempty links",
-            )),
-        }
+        cadmpeg_core::absent_key::deserialize_validated(
+            deserializer,
+            |wire: Wire| match (wire.links.is_empty(), wire.link_selector) {
+                (true, None) => Some(None),
+                (false, Some(selector)) => Some(SketchInputLinks::new(selector, wire.links)),
+                _ => None,
+            },
+            "links and link_selector must be present together, with nonempty links",
+        )
     }
 
     cadmpeg_core::named_optional_field!(deserialize_link_selector, u16, "link_selector");
@@ -2071,6 +2075,14 @@ pub(crate) fn principal_plane_with_siblings(
     feature: &Feature,
     siblings: &[Feature],
 ) -> Option<PrincipalPlane> {
+    const SHIFTED: [u32; 3] = {
+        let [front, top, right] = PrincipalPlane::ORDINALS;
+        [front + 1, top + 1, right + 1]
+    };
+    const FROM_ONE: [u32; 3] = {
+        let [front, top, right] = PrincipalPlane::ORDINALS;
+        [front - 1, top - 1, right - 1]
+    };
     let is_builtin_plane = |candidate: &Feature| {
         classify(candidate) == Some(FeatureClass::ReferencePlane)
             && candidate.parameters.is_empty()
@@ -2083,19 +2095,19 @@ pub(crate) fn principal_plane_with_siblings(
             })
         })
     };
-    if !complete_triplet(PrincipalPlane::ORDINALS) {
-        const SHIFTED: [u32; 3] = {
-            let [front, top, right] = PrincipalPlane::ORDINALS;
-            [front + 1, top + 1, right + 1]
-        };
-        return (!complete_triplet(SHIFTED))
-            .then(|| principal_plane(feature))
-            .flatten();
-    }
+    let source = if complete_triplet(PrincipalPlane::ORDINALS) {
+        feature.source_value()?
+    } else if complete_triplet(SHIFTED) {
+        return None;
+    } else if complete_triplet(FROM_ONE) {
+        feature.source_value()?.checked_add(1)?
+    } else {
+        return principal_plane(feature);
+    };
     if !is_builtin_plane(feature) {
         return None;
     }
-    PrincipalPlane::from_ordinal(feature.source_value()?)
+    PrincipalPlane::from_ordinal(source)
 }
 
 pub(crate) fn makes_curve(record: &Feature) -> bool {

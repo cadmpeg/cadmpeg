@@ -652,20 +652,11 @@ impl<'a> TopologyResolver<'a> {
                 return resolved;
             }
         }
-        if let Some(sources) = data
-            .get("sourceTopologyNames")
-            .and_then(JsonValue::as_array)
-        {
-            if let [single] = sources.as_slice() {
-                if let Some(src_id) = single.as_i64() {
-                    if names.get(src_id).is_some_and(|row| row.kind == 11) {
-                        let Some(next_depth) = depth.checked_add(1) else {
-                            return unresolved_not_found();
-                        };
-                        return self.resolve_inner(names, src_id, kind, next_depth, state);
-                    }
-                }
-            }
+        if let Some(src_id) = names.import_source(data) {
+            let Some(next_depth) = depth.checked_add(1) else {
+                return unresolved_not_found();
+            };
+            return self.resolve_inner(names, src_id, kind, next_depth, state);
         }
         unresolved_not_found()
     }
@@ -1196,20 +1187,10 @@ impl<'a> TopologyResolver<'a> {
                     }
                 }
                 0 => {
-                    if let Some(sources) = row
-                        .data
-                        .get("sourceTopologyNames")
-                        .and_then(JsonValue::as_array)
+                    if let (Some(src_id), Some(next_depth)) =
+                        (names.import_source(&row.data), depth.checked_add(1))
                     {
-                        if let [single] = sources.as_slice() {
-                            if let Some(src_id) = single.as_i64() {
-                                if names.get(src_id).is_some_and(|r| r.kind == 11) {
-                                    if let Some(next_depth) = depth.checked_add(1) {
-                                        stack.push((src_id, next_depth));
-                                    }
-                                }
-                            }
-                        }
+                        stack.push((src_id, next_depth));
                     }
                 }
                 _ => {}

@@ -13,20 +13,20 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{ContainerKind, ContainerSummary};
+use cadmpeg_pdf::{Pdf3dView, PdfExtraction, PdfHeader, StreamEmbedding, Target3dFormat};
 
 use crate::dialect::{self, PrcDialect};
 use crate::loss::PrcLossCode;
-use crate::pdf::{
-    self, OtherPdfStream, Pdf3dAnnotation, Pdf3dView, PdfCalloutAnnotation, PdfHeader, PrcEmbedding,
-};
 use crate::prc::{self, PrcHeader, SectionKind, SectionSpan};
 
 /// One opened PRC stream with its parsed header and section spans.
 pub(crate) struct OpenedPrcStream<'a> {
     pub(crate) object_id: Option<(u32, u32)>,
-    pub(crate) embedding: Option<PrcEmbedding>,
+    pub(crate) embedding: Option<StreamEmbedding>,
     pub(crate) pdf_compressed: bool,
     pub(crate) pdf_stored_len: usize,
+    pub(crate) page_label: Option<String>,
+    pub(crate) page_title: Option<String>,
     pub(crate) view: View<'a>,
     pub(crate) header: PrcHeader,
     pub(crate) structure_spans: Vec<Vec<SectionSpan>>,
@@ -35,15 +35,20 @@ pub(crate) struct OpenedPrcStream<'a> {
 /// An opened standalone PRC stream or 3D PDF container.
 pub(crate) struct OpenedDocument<'a> {
     pub(crate) dialect: PrcDialect,
-    pub(crate) pdf_header: Option<PdfHeader>,
+    /// The PDF document around the streams, without the extracted streams.
+    pub(crate) pdf: Option<PdfExtraction<'a>>,
     pub(crate) streams: Vec<OpenedPrcStream<'a>>,
-    pub(crate) unsupported_streams: Vec<OtherPdfStream>,
-    pub(crate) annotations: Vec<Pdf3dAnnotation>,
-    pub(crate) views: Vec<Pdf3dView>,
-    pub(crate) callouts: Vec<PdfCalloutAnnotation>,
-    pub(crate) failed_stream_count: usize,
-    pub(crate) unresolved_link_count: usize,
     pub(crate) losses: Vec<LossNote>,
+}
+
+impl OpenedDocument<'_> {
+    pub(crate) fn pdf_header(&self) -> Option<&PdfHeader> {
+        self.pdf.as_ref().map(|pdf| &pdf.header)
+    }
+
+    pub(crate) fn views(&self) -> &[Pdf3dView] {
+        self.pdf.as_ref().map_or(&[], |pdf| &pdf.views)
+    }
 }
 
 /// Prefix detection for standalone PRC streams and 3D PDFs carrying PRC.
@@ -51,7 +56,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
     if prc::looks_like_prc_header(prefix.window()) {
         return Ok(Confidence::High);
     }
-    pdf::detect_pdf(ctx, prefix)
+    cadmpeg_pdf::detect_pdf(ctx, prefix, Target3dFormat::Prc, prc::looks_like_prc_header)
 }
 
 /// Whole-input detection for standalone PRC streams and 3D PDFs carrying PRC.
@@ -78,37 +83,45 @@ pub(crate) fn open<'a>(
         let structure_spans = collect_structure_spans(&header, root.window().len(), &mut losses);
         return Ok(OpenedDocument {
             dialect: PrcDialect::Stream,
-            pdf_header: None,
+            pdf: None,
             streams: vec![OpenedPrcStream {
                 object_id: None,
                 embedding: None,
                 pdf_compressed: false,
                 pdf_stored_len: root.window().len(),
+                page_label: None,
+                page_title: None,
                 view: root,
                 header,
                 structure_spans,
             }],
-            unsupported_streams: Vec::new(),
-            annotations: Vec::new(),
-            views: Vec::new(),
-            callouts: Vec::new(),
-            failed_stream_count: 0,
-            unresolved_link_count: 0,
             losses,
         });
     }
 
-    if pdf::parse_pdf_header(root.window()).is_some() {
-        let mut losses = Vec::new();
-        let pdf_doc = pdf::extract_prc_streams(ctx, root, &mut losses)?;
-        if pdf_doc.prc_streams.is_empty() && pdf_doc.declared_prc_annotations == 0 {
+    if cadmpeg_pdf::parse_pdf_header(root.window()).is_some() {
+        let mut pdf = cadmpeg_pdf::extract_3d_document(
+            ctx,
+            root,
+            Target3dFormat::Prc,
+            prc::looks_like_prc_header,
+            |bytes| bytes.starts_with(b"U3D"),
+        )?;
+        let mut losses: Vec<LossNote> = pdf
+            .diagnostics
+            .iter()
+            .map(|diagnostic| {
+                PrcLossCode::for_pdf(&diagnostic.kind).note(diagnostic.message.clone())
+            })
+            .collect();
+        if pdf.streams.is_empty() && pdf.declared_target_annotations == 0 {
             return Err(CodecError::WrongFormat(
                 "PDF document contains no embedded PRC stream".into(),
             ));
         }
-        let mut failed_stream_count = pdf_doc.failed_stream_ids.len();
-        let mut streams = Vec::with_capacity(pdf_doc.prc_streams.len());
-        for extracted in pdf_doc.prc_streams {
+        let mut streams = Vec::with_capacity(pdf.streams.len());
+        for mut extracted in std::mem::take(&mut pdf.streams) {
+            extracted.payload = trim_to_declared_size(extracted.payload);
             match prc::parse_header(extracted.payload) {
                 Ok(header) => {
                     let structure_spans = collect_structure_spans(
@@ -121,6 +134,8 @@ pub(crate) fn open<'a>(
                         embedding: Some(extracted.embedding),
                         pdf_compressed: extracted.compressed,
                         pdf_stored_len: extracted.stored_len,
+                        page_label: extracted.page_label,
+                        page_title: extracted.page_title,
                         view: extracted.payload,
                         header,
                         structure_spans,
@@ -128,9 +143,6 @@ pub(crate) fn open<'a>(
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
-                    failed_stream_count = failed_stream_count.checked_add(1).ok_or_else(|| {
-                        CodecError::malformed("failed PDF stream count overflows")
-                    })?;
                     let owner = match extracted.object_id {
                         Some((obj, gen_num)) => {
                             format!("obj {obj} {gen_num} (offset {})", extracted.stream_offset)
@@ -145,14 +157,8 @@ pub(crate) fn open<'a>(
         }
         return Ok(OpenedDocument {
             dialect: PrcDialect::Pdf3d,
-            pdf_header: Some(pdf_doc.header),
+            pdf: Some(pdf),
             streams,
-            unsupported_streams: pdf_doc.unsupported_streams,
-            annotations: pdf_doc.annotations,
-            views: pdf_doc.views,
-            callouts: pdf_doc.callouts,
-            failed_stream_count,
-            unresolved_link_count: pdf_doc.unresolved_link_count,
             losses,
         });
     }
@@ -160,6 +166,17 @@ pub(crate) fn open<'a>(
     Err(CodecError::WrongFormat(
         "input is neither an ISO 14739-1 PRC stream nor a 3D PDF with embedded PRC".into(),
     ))
+}
+
+/// Cuts a stream payload at the size its file header declares, so that bytes a
+/// container appends after the model file section are not read as part of it.
+fn trim_to_declared_size(view: View<'_>) -> View<'_> {
+    prc::parse_header(view)
+        .ok()
+        .and_then(|header| usize::try_from(header.file_size).ok())
+        .filter(|&declared| declared <= view.window().len())
+        .and_then(|declared| prc::relative_child(view, 0, declared))
+        .unwrap_or(view)
 }
 
 fn collect_structure_spans(
@@ -192,10 +209,10 @@ pub(crate) fn summary(
     let mut entries = Vec::new();
     let mut notes = Vec::new();
 
-    if let Some(pdf_header) = &opened.pdf_header {
+    if let Some(pdf) = &opened.pdf {
         declared.push((
             cadmpeg_core::nonblank_const!("pdf_version"),
-            pdf_header.version.clone(),
+            pdf.header.version.clone(),
         ));
         declared.push((
             cadmpeg_core::nonblank_const!("prc_stream_count"),
@@ -211,7 +228,7 @@ pub(crate) fn summary(
         }
         notes.push(format!(
             "3D PDF {} container with {} readable PRC stream(s)",
-            pdf_header.version,
+            pdf.header.version,
             opened.streams.len()
         ));
     }
@@ -240,6 +257,12 @@ pub(crate) fn summary(
             let mut attrs = BTreeMap::new();
             if let Some(embedding) = stream.embedding {
                 attrs.insert("embedding".to_owned(), embedding.as_str().to_owned());
+            }
+            if let Some(label) = &stream.page_label {
+                attrs.insert("page_label".to_owned(), label.clone());
+            }
+            if let Some(title) = &stream.page_title {
+                attrs.insert("page_title".to_owned(), title.clone());
             }
             attrs.insert(
                 "minimal_version_for_read".to_owned(),
@@ -360,184 +383,8 @@ pub(crate) fn summary(
         ));
     }
 
-    for (idx, other) in opened.unsupported_streams.iter().enumerate() {
-        let name = match other.object_id {
-            Some((obj, gen_num)) => format!("pdf-unsupported-stream[{idx}] (obj {obj} {gen_num})"),
-            None => format!("pdf-unsupported-stream[{idx}]"),
-        };
-        let mut attrs = BTreeMap::new();
-        attrs.insert("subtype".to_owned(), other.subtype.clone());
-        attrs.insert("filter".to_owned(), other.filter.clone());
-        entries.push(ContainerEntry {
-            name,
-            role: ContainerRole::Auxiliary,
-            storage: EntryStorage::verbatim(VerbatimLabel::None, u64_from_index(other.stored_len)),
-            attributes: attrs,
-        });
-    }
-
-    for (idx, annot) in opened.annotations.iter().enumerate() {
-        let mut attrs = BTreeMap::new();
-        if let Some(label) = &annot.name {
-            attrs.insert("name".to_owned(), label.clone());
-        }
-        if let Some((obj, gen_num)) = annot.stream_ref {
-            attrs.insert("stream_ref".to_owned(), format!("{obj} {gen_num} R"));
-        }
-        attrs.insert(
-            "stream_status".to_owned(),
-            annot.stream_status.label().to_owned(),
-        );
-        if let Some((obj, gen_num)) = annot.default_view_ref {
-            attrs.insert("default_view_ref".to_owned(), format!("{obj} {gen_num} R"));
-            attrs.insert(
-                "default_view_resolved".to_owned(),
-                annot.default_view_resolved.to_string(),
-            );
-        }
-        attrs.insert(
-            "view_array_count".to_owned(),
-            annot.view_array_refs.len().to_string(),
-        );
-        if !annot.unresolved_view_refs.is_empty() {
-            attrs.insert(
-                "unresolved_view_count".to_owned(),
-                annot.unresolved_view_refs.len().to_string(),
-            );
-        }
-        if let Some(act) = &annot.activation {
-            if let Some(trigger) = &act.trigger {
-                attrs.insert("activation".to_owned(), trigger.clone());
-            }
-            if let Some(deactivate) = &act.deactivate {
-                attrs.insert("deactivation".to_owned(), deactivate.clone());
-            }
-            if let Some(tb) = act.toolbar {
-                attrs.insert("toolbar".to_owned(), tb.to_string());
-            }
-            if let Some(np) = act.navigation_panel {
-                attrs.insert("navigation_panel".to_owned(), np.to_string());
-            }
-        }
-        entries.push(ContainerEntry {
-            name: format!(
-                "pdf-3d-annotation[{idx}] (obj {} {})",
-                annot.object_id.0, annot.object_id.1
-            ),
-            role: ContainerRole::Metadata,
-            storage: EntryStorage::verbatim(VerbatimLabel::None, 0),
-            attributes: attrs,
-        });
-    }
-
-    for (idx, view) in opened.views.iter().enumerate() {
-        let mut attrs = BTreeMap::new();
-        if let Some(label) = view.display_name() {
-            attrs.insert("name".to_owned(), label.to_owned());
-        }
-        if let Some(path) = &view.u3d_path {
-            attrs.insert("u3d_path".to_owned(), path.clone());
-        }
-        attrs.insert("default".to_owned(), view.is_default.to_string());
-        attrs.insert("node_count".to_owned(), view.nodes.len().to_string());
-        if view.nodes.iter().any(|n| n.object_id.is_some()) {
-            let ids = view
-                .nodes
-                .iter()
-                .filter_map(|n| n.object_id.map(|(o, g)| format!("{o} {g}")))
-                .collect::<Vec<_>>()
-                .join(",");
-            attrs.insert("node_objects".to_owned(), ids);
-        }
-        if view.nodes.iter().any(|n| n.opacity.is_some()) {
-            attrs.insert("has_node_opacity".to_owned(), "true".to_owned());
-        }
-        if view.nodes.iter().any(|n| n.matrix.is_some()) {
-            attrs.insert("has_node_matrix".to_owned(), "true".to_owned());
-        }
-        attrs.insert(
-            "cross_section_count".to_owned(),
-            view.cross_sections.len().to_string(),
-        );
-        if view.cross_sections.iter().any(|s| s.object_id.is_some()) {
-            let ids = view
-                .cross_sections
-                .iter()
-                .filter_map(|s| s.object_id.map(|(o, g)| format!("{o} {g}")))
-                .collect::<Vec<_>>()
-                .join(",");
-            attrs.insert("cross_section_objects".to_owned(), ids);
-        }
-        if view
-            .cross_sections
-            .iter()
-            .any(|s| s.plane_opacity.is_some())
-        {
-            attrs.insert("has_section_opacity".to_owned(), "true".to_owned());
-        }
-        if view
-            .cross_sections
-            .iter()
-            .any(|s| s.intersection_visible.is_some())
-        {
-            attrs.insert("has_intersection_visible".to_owned(), "true".to_owned());
-        }
-        if !view.unresolved_node_refs.is_empty() {
-            attrs.insert(
-                "unresolved_node_count".to_owned(),
-                view.unresolved_node_refs.len().to_string(),
-            );
-        }
-        if !view.unresolved_section_refs.is_empty() {
-            attrs.insert(
-                "unresolved_section_count".to_owned(),
-                view.unresolved_section_refs.len().to_string(),
-            );
-        }
-        entries.push(ContainerEntry {
-            name: format!(
-                "pdf-3d-view[{idx}] (obj {} {})",
-                view.object_id.0, view.object_id.1
-            ),
-            role: ContainerRole::Metadata,
-            storage: EntryStorage::verbatim(VerbatimLabel::None, 0),
-            attributes: attrs,
-        });
-    }
-
-    for (idx, callout) in opened.callouts.iter().enumerate() {
-        let mut attrs = BTreeMap::new();
-        attrs.insert("subtype".to_owned(), callout.subtype.clone());
-        attrs.insert("kind".to_owned(), "graphic-only".to_owned());
-        if let Some(label) = &callout.name {
-            attrs.insert("name".to_owned(), label.clone());
-        }
-        if let Some((obj, gen_num)) = callout.view_ref {
-            attrs.insert("view_ref".to_owned(), format!("{obj} {gen_num} R"));
-            attrs.insert(
-                "view_resolved".to_owned(),
-                callout.view_resolved.to_string(),
-            );
-        }
-        if let Some((obj, gen_num)) = callout.node_ref {
-            attrs.insert("node_ref".to_owned(), format!("{obj} {gen_num} R"));
-            attrs.insert(
-                "node_resolved".to_owned(),
-                callout.node_resolved.to_string(),
-            );
-        }
-        if let Some(node_name) = &callout.node_name {
-            attrs.insert("node_name".to_owned(), node_name.clone());
-        }
-        entries.push(ContainerEntry {
-            name: format!(
-                "pdf-callout[{idx}] (obj {} {})",
-                callout.object_id.0, callout.object_id.1
-            ),
-            role: ContainerRole::Metadata,
-            storage: EntryStorage::verbatim(VerbatimLabel::None, 0),
-            attributes: attrs,
-        });
+    if let Some(pdf) = &opened.pdf {
+        entries.extend(pdf.container_entries());
     }
 
     let container_kind = match opened.dialect {
@@ -562,5 +409,85 @@ pub(crate) fn insert_attribute(
 ) {
     if !value.is_empty() {
         attributes.insert(key, value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_core::CodecError;
+    use cadmpeg_ir::codec::Confidence;
+
+    use super::{detect, open, summary};
+    use crate::loss::PrcLossCode;
+    use crate::test_writer::{
+        build_2d_pdf, build_3d_pdf_annotation, build_3d_pdf_u3d_only, build_minimal_prc,
+    };
+
+    #[test]
+    fn opens_prc_streams_of_a_pdf_and_rejects_pdfs_without_them() {
+        let prc = build_minimal_prc(8137, 8137, "Bracket");
+        let pdf = build_3d_pdf_annotation(&prc, true);
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&pdf, &arena, &DecodePolicy::default()).unwrap();
+        assert_eq!(detect(&ctx, root).unwrap(), Confidence::High);
+        let opened = open(&ctx, root).unwrap();
+        assert_eq!(opened.streams.len(), 1);
+        assert_eq!(opened.streams[0].view.window(), prc.as_slice());
+        assert!(summary(&ctx, root)
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| entry.name.starts_with("prc-stream[0]")));
+        ctx.finish_session().unwrap();
+
+        for pdf in [build_2d_pdf(), build_3d_pdf_u3d_only()] {
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&pdf, &arena, &DecodePolicy::default()).unwrap();
+            assert_eq!(detect(&ctx, root).unwrap(), Confidence::No);
+            assert!(matches!(open(&ctx, root), Err(CodecError::WrongFormat(_))));
+            ctx.finish_session().unwrap();
+        }
+    }
+
+    #[test]
+    fn reports_an_unsupported_stream_filter_under_the_prc_code() {
+        let pdf = b"%PDF-1.7\n1 0 obj\n<< /Type /3D /Subtype /PRC /Filter /JBIG2Decode /Length 4 >>\nstream\nPRC!\nendstream\nendobj\n%%EOF\n";
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(pdf, &arena, &DecodePolicy::default()).unwrap();
+        let opened = open(&ctx, root).unwrap();
+        assert!(opened.streams.is_empty());
+        assert!(opened
+            .losses
+            .iter()
+            .any(|note| PrcLossCode::PdfStreamFilterUnsupported.matches(note)));
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn names_what_a_damaged_pdf_left_unfollowed() {
+        let prc = build_minimal_prc(8137, 8137, "Bracket");
+        let mut pdf = build_3d_pdf_annotation(&prc[..51], false);
+        pdf.extend_from_slice(
+            b"4 0 obj\n<< /Type /Annot /Subtype /3D /3DD 3 0 R /3DV 77 0 R >>\nendobj\n%%EOF\n",
+        );
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&pdf, &arena, &DecodePolicy::default()).unwrap();
+        let opened = open(&ctx, root).unwrap();
+        for code in [
+            PrcLossCode::PdfXrefRebuilt,
+            PrcLossCode::PdfStreamUnreadable,
+            PrcLossCode::PdfLinkUnresolved,
+        ] {
+            assert!(
+                opened.losses.iter().any(|note| code.matches(note)),
+                "{code:?}"
+            );
+        }
+        ctx.finish_session().unwrap();
     }
 }

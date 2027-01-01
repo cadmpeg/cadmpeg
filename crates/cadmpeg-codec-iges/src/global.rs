@@ -328,7 +328,7 @@ const SOLIDWORKS_RESOLUTION_METRES: f64 = 1e-8;
 const SOLIDWORKS_MAXIMUM_COORDINATE_MM: f64 = 499_990.0;
 /// Half a unit in the 15th digit that `SolidWorks` writes, as a ratio.
 const SOLIDWORKS_MAXIMUM_COORDINATE_ROUNDING: f64 = 5e-15;
-const MILLIMETRES_PER_METRE: f64 = 1000.0;
+const MILLIMETRES_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 const FIELD_SENDER_PRODUCT: usize = 2;
 const FIELD_FILE_NAME: usize = 3;
 const FIELD_NATIVE_SYSTEM: usize = 4;

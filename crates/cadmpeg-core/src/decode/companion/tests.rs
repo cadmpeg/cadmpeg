@@ -86,33 +86,22 @@ fn a_located_file_carries_its_identity_and_charges_nothing() {
     assert!(bare.locate_companion(None, "b.png").is_err());
 }
 
-#[derive(Debug, Default)]
-struct Collected(std::cell::RefCell<Vec<u8>>);
-
-impl crate::decode::Spool for Collected {
-    fn restart(&self) {
-        self.0.borrow_mut().clear();
-    }
-
-    fn append(&self, bytes: &[u8]) {
-        self.0.borrow_mut().extend_from_slice(bytes);
-    }
-}
-
 #[test]
 fn work_in_a_lent_arena_opens_companions_and_renders_into_the_spool() {
     let source = Fixed { bytes: vec![4, 5] };
-    let spool = Collected::default();
+    let mut rendered = Vec::new();
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design)
         .with_companions(&source)
-        .with_spool(&spool);
+        .with_spool(&crate::decode::MemorySpool);
     let temporary = DecodeArena::new();
     let opened = ctx.with_arena(&temporary, |local| {
-        local
+        let mut storage = local
             .spool()
             .expect("the lent context keeps the spool")
-            .append(b"{}");
+            .open();
+        storage.append(b"{}");
+        storage.finish().write_to(&mut rendered).unwrap();
         match local.open_companion(None, "part.bin") {
             Ok(CompanionLoad::Loaded { view, .. }) => view.window().to_vec(),
             _ => panic!("the lent context keeps the companions"),
@@ -120,5 +109,5 @@ fn work_in_a_lent_arena_opens_companions_and_renders_into_the_spool() {
     });
     drop(temporary);
     assert_eq!(opened, [4, 5]);
-    assert_eq!(*spool.0.borrow(), b"{}");
+    assert_eq!(rendered, b"{}");
 }

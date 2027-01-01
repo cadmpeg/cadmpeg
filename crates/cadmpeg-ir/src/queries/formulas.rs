@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use cadmpeg_core::graph::{cycles, dependency_order};
 
 use super::resolve::ParameterRecords;
-use crate::design::configuration::{Overrides, ParameterCaches, Stated};
+use crate::design::configuration::{Overrides, ParameterCaches, ParameterLookup, Stated};
 use crate::design::dimension::ParameterRef;
 use crate::design::expr::Node;
 use crate::design::expr_eval::{cache_value, evaluate, kind_value};
@@ -41,10 +41,7 @@ impl<'a> Formulas<'a> {
         ) -> Option<Cow<'a, Node<ParameterRef>>>,
     ) -> Self {
         let parameters: Vec<_> = parameters.into_iter().collect();
-        let mut places = HashMap::with_capacity(parameters.len());
-        for (place, parameter) in parameters.iter().enumerate() {
-            places.entry(&parameter.id).or_insert(place);
-        }
+        let places = crate::queries::design::first_by(&parameters, |p| &p.id, |at, _| at);
         let mut trees: Vec<_> = parameters
             .iter()
             .map(|parameter| tree(parameter, &places))

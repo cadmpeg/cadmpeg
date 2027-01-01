@@ -152,6 +152,12 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 mat_stats.has_opaque_material_payload = true;
             }
         }
+        if appearances.alpha_refused {
+            losses.push(
+                ThreeDxmlLossCode::AppearanceAlphaRefused
+                    .note("a stored colour alpha is outside 0 to 1; the colour is kept opaque"),
+            );
+        }
         emit_losses(
             inventory.as_ref(),
             archive_counts.as_ref(),
@@ -165,7 +171,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     ir.source = Some(SourceMeta::classified(dialect.layers(declared), attributes));
     ir.finalize();
 
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
 
     Ok(Decoded {

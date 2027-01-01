@@ -6,14 +6,17 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{HashMap, HashSet};
+use cadmpeg_core::bytes::take_at;
+use std::collections::HashMap;
 use std::ops::Range;
 
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::{ParseError, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
+use crate::loss::IronCadLossCode;
 use crate::parameter_table::{frame, ParameterTable, FRAME_PREFIX, PLACEMENT_TABLE};
 use crate::placement::M_TO_MM;
 use crate::units::ascii_string;
@@ -246,13 +249,10 @@ pub(crate) fn parse_shape_contents(view: View<'_>) -> Result<LegacyShapeContents
     };
     let marker = PART_BREP_ITEM.to_le_bytes();
     let mut parts = Vec::new();
-    let mut seen_ids = HashSet::<u32>::new();
     let mut at = 0usize;
     while let Some(found) = find_from(bytes, &marker, at) {
         if let Some((part, next)) = parse_part_object_at(bytes, found) {
-            if seen_ids.insert(part.id) {
-                parts.push(part);
-            }
+            parts.push(part);
             at = next;
         } else {
             let Some(next) = found.checked_add(1) else {
@@ -284,12 +284,10 @@ pub(crate) fn object_head(contents: &[u8], at: usize) -> Option<(u32, String, us
 pub(crate) fn object_items(contents: &[u8], mut at: usize) -> Option<(Vec<Item>, usize)> {
     let mut starts = Vec::new();
     loop {
-        let next = at.checked_add(ITEM_LEN)?;
-        contents.get(at..next)?;
-        let kind = View::u16_le_at(contents, at)?;
-        let start = usize::try_from(View::u64_le_at(contents, at.checked_add(16)?)?).ok()?;
         let prev = at;
-        at = next;
+        let item = take_at(contents, &mut at, ITEM_LEN)?;
+        let kind = View::u16_le_at(item, 0)?;
+        let start = usize::try_from(View::u64_le_at(item, 16)?).ok()?;
         if kind == 0 {
             let ends = starts
                 .iter()
@@ -369,7 +367,8 @@ fn parse_part_object_at(bytes: &[u8], start: usize) -> Option<(LegacyPartObject,
                 .and_then(|off| View::u64_le_at(bytes, off))
                 .and_then(|end| usize::try_from(end).ok());
             if let (Some(p_start), Some(p_end)) = (p_start, p_end) {
-                if p_end > p_start {
+                // A span that ends before it starts is kept, so that its read fails.
+                if p_end != p_start {
                     placement_span = Some(p_start..p_end);
                 }
             }
@@ -542,170 +541,224 @@ pub(crate) fn embedded_shape_data_sats<'a>(
     ))
 }
 
-/// Collects active feature-shape SAT records in `brep` within `0..limit`,
-/// each with the offset of its record, skipping empty 4-byte placeholder
-/// records and any offset belonging to an active part result.
-pub(crate) fn feature_records_in_range<'a>(
+/// The length-framed records of `brep` within `0..limit`, each with the offset
+/// of its length and its SAT streams. A record whose body does not read has no
+/// streams, and the walk steps over it. Empty 4-byte placeholder records are
+/// left out.
+fn brep_records<'a>(
     brep: View<'a>,
     limit: usize,
-    part_offsets: &[usize],
-) -> Vec<(usize, View<'a>)> {
-    let mut out = Vec::new();
+    losses: &mut Vec<LossNote>,
+) -> Vec<(usize, Option<Vec<View<'a>>>)> {
     let bytes = brep.window();
     let limit = limit.min(bytes.len());
-    let mut pos = 0usize;
-    while let Some(hdr_end) = pos.checked_add(4) {
-        if hdr_end > limit {
-            break;
-        }
-        let Some(rlen) = View::u32_le_at(bytes, pos).and_then(|len| usize::try_from(len).ok())
-        else {
-            break;
-        };
-        let Some(end) = hdr_end.checked_add(rlen) else {
-            break;
-        };
-        if end > limit {
-            break;
-        }
-        if rlen != 4 && !part_offsets.contains(&pos) {
-            let Some(rec_start) = brep.start().checked_add(hdr_end) else {
-                break;
-            };
-            let Some(rec_end) = brep.start().checked_add(end) else {
-                break;
-            };
-            if let Some(rec_view) = brep.child(rec_start, rec_end) {
-                if let Ok(sats) = parse_sat_record_body(rec_view) {
-                    out.extend(sats.into_iter().map(|sat| (pos, sat)));
-                } else {
-                    break;
-                }
-            }
-        }
-        pos = end;
-    }
-    out
-}
-
-/// Walks a legacy `Brep Data` stream when `Shape Contents` or `Shape Data` is
-/// unavailable, returning `(is_result, sat_views)` for each complete record.
-pub(crate) fn fallback_brep_records(brep: View<'_>) -> Vec<(bool, Vec<View<'_>>)> {
-    let bytes = brep.window();
     let mut records = Vec::new();
+    let mut unread = Vec::new();
+    // The zero tail of the stream holds no record.
+    let last_nonzero = bytes
+        .get(..limit)
+        .and_then(|head| head.iter().rposition(|byte| *byte != 0));
     let mut pos = 0usize;
-    while let Some(hdr_end) = pos.checked_add(4) {
-        if hdr_end > bytes.len() {
-            break;
-        }
-        let Some(rlen) = View::u32_le_at(bytes, pos).and_then(|len| usize::try_from(len).ok())
-        else {
+    while last_nonzero.is_some_and(|last| pos <= last) {
+        let Some(rest) = bytes.get(pos..limit) else {
             break;
         };
-        let Some(end) = hdr_end.checked_add(rlen) else {
+        let record = View::u32_le_at(rest, 0)
+            .and_then(|len| usize::try_from(len).ok())
+            .and_then(|len| {
+                let body = pos.checked_add(4)?;
+                let end = body.checked_add(len).filter(|end| *end <= limit)?;
+                let view = brep.child(
+                    brep.start().checked_add(body)?,
+                    brep.start().checked_add(end)?,
+                )?;
+                Some((len, end, view))
+            });
+        let Some((len, end, view)) = record else {
+            losses.push(IronCadLossCode::FrameUnreadable.note(format!(
+                "legacy `Brep Data` record at offset {pos} states a length beyond its stream; \
+                 the records from there are not read"
+            )));
+            records.push((pos, None));
             break;
         };
-        if end > bytes.len() {
-            break;
-        }
-        if rlen == 4 {
-            pos = end;
-            continue;
-        }
-        let Some(rec_start) = brep.start().checked_add(hdr_end) else {
-            break;
-        };
-        let Some(rec_end) = brep.start().checked_add(end) else {
-            break;
-        };
-        let Some(rec_view) = brep.child(rec_start, rec_end) else {
-            break;
-        };
-        match parse_sat_record_body(rec_view) {
-            Ok(sats) => records.push((false, sats)),
-            Err(_) => break,
+        if len != 4 {
+            let sats = parse_sat_record_body(view).ok();
+            if sats.is_none() {
+                unread.push(pos);
+            }
+            records.push((pos, sats));
         }
         pos = end;
     }
-    if let Some((is_result, _)) = records.last_mut() {
-        *is_result = true;
+    if let Some(first) = unread.first() {
+        losses.push(IronCadLossCode::FrameUnreadable.note(format!(
+            "{} legacy `Brep Data` record(s), the first at offset {first}, do not read as SAT \
+             records",
+            unread.len()
+        )));
     }
     records
 }
 
+/// Collects active feature-shape SAT records in `brep` within `0..limit`,
+/// each with the offset of its record, skipping any offset belonging to an
+/// active part result.
+pub(crate) fn feature_records_in_range<'a>(
+    brep: View<'a>,
+    limit: usize,
+    part_offsets: &[usize],
+    losses: &mut Vec<LossNote>,
+) -> Vec<(usize, View<'a>)> {
+    brep_records(brep, limit, losses)
+        .into_iter()
+        .filter(|(pos, _)| !part_offsets.contains(pos))
+        .flat_map(|(pos, sats)| sats.into_iter().flatten().map(move |sat| (pos, sat)))
+        .collect()
+}
+
+/// Walks a legacy `Brep Data` stream when `Shape Contents` or `Shape Data` is
+/// unavailable, returning `(is_result, sat_views)` for each record that reads.
+/// The last record that reads is the result. A later record that does not read
+/// makes that an assumption.
+pub(crate) fn fallback_brep_records<'a>(
+    brep: View<'a>,
+    losses: &mut Vec<LossNote>,
+) -> Vec<(bool, Vec<View<'a>>)> {
+    let records = brep_records(brep, brep.window().len(), losses);
+    let last = records.iter().rposition(|(_, sats)| sats.is_some());
+    if last.is_some() && records.last().is_some_and(|(_, sats)| sats.is_none()) {
+        losses.push(IronCadLossCode::LegacyResultAssumed.note(
+            "the last legacy `Brep Data` record does not read; the last record that reads is \
+             assumed to be the result",
+        ));
+    }
+    records
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, (_, sats))| Some((Some(index) == last, sats?)))
+        .collect()
+}
+
 /// Resolves active legacy parts by combining `Public Access`, `Shape Contents`,
-/// `Shape Data`, and optional `Brep Data`.
+/// `Shape Data`, and optional `Brep Data`. A part that does not resolve costs
+/// only itself.
 pub(crate) fn resolve_parts<'a>(
     access: &LegacyAccessTree,
     contents: &LegacyShapeContents,
     shape_data: View<'a>,
     brep: Option<View<'a>>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<LegacyPartRecord<'a>>, LegacyError> {
     if access.version != contents.version {
         return Err(malformed(
             "legacy `Public Access` and `Shape Contents` versions disagree",
         ));
     }
-    let by_id: HashMap<u32, &LegacyPartObject> =
-        contents.parts.iter().map(|part| (part.id, part)).collect();
+    let mut by_id: HashMap<u32, &LegacyPartObject> = HashMap::new();
+    for part in &contents.parts {
+        let first = *by_id.entry(part.id).or_insert(part);
+        // An object that the stream states again in every field is one object.
+        if *first != *part {
+            losses.push(IronCadLossCode::PlacementBoundByOrder.note(format!(
+                "legacy part objects `{}` and `{}` both have identifier {}; the first is read",
+                first.name, part.name, part.id
+            )));
+        }
+    }
     let mut out = Vec::new();
     for node in &access.parts {
         let Some(part) = by_id.get(&node.id) else {
+            losses.push(IronCadLossCode::FrameUnreadable.note(format!(
+                "legacy `Public Access` child {} has no part object in `Shape Contents`",
+                node.id
+            )));
             continue;
         };
-        let transform = part
-            .placement_span
-            .clone()
-            .and_then(|span| parse_placement_transform(shape_data, span, contents.version));
-        let smartpaint = part
-            .smartpaint_span
-            .clone()
-            .and_then(|span| crate::appearance::parse_legacy_smartpaint(shape_data.window(), span));
-        let facet_mesh = part
-            .facet_span
-            .clone()
-            .and_then(|span| crate::appearance::parse_legacy_facet_mesh(shape_data.window(), span));
-        match (contents.version, brep) {
+        let (sats, brep_offset, brep_end) = match (contents.version, brep) {
             (LegacyVersion::V14, Some(brep)) => {
-                let offset = part_brep_offset(shape_data, &part.brep_span).ok_or_else(|| {
-                    malformed(format!(
+                let Some(offset) = part_brep_offset(shape_data, &part.brep_span) else {
+                    losses.push(IronCadLossCode::FrameUnreadable.note(format!(
                         "legacy part `{}` has no valid `Brep Data` offset in `Shape Data`",
                         part.name
-                    ))
-                })?;
-                let (end, sats) = brep_record_sats(brep, offset)?;
-                out.push(LegacyPartRecord {
-                    node: node.clone(),
-                    name: part.name.clone(),
-                    transform,
-                    smartpaint,
-                    facet_mesh,
-                    sats,
-                    brep_offset: Some(offset),
-                    brep_end: Some(end),
-                });
+                    )));
+                    continue;
+                };
+                match brep_record_sats(brep, offset) {
+                    Ok((end, sats)) => (sats, Some(offset), Some(end)),
+                    Err(error) => {
+                        losses.push(part_unread(&part.name, error));
+                        continue;
+                    }
+                }
             }
             (LegacyVersion::V11, _) => {
-                let sats = embedded_shape_data_sats(shape_data, &part.brep_span)?;
-                out.push(LegacyPartRecord {
-                    node: node.clone(),
-                    name: part.name.clone(),
-                    transform,
-                    smartpaint,
-                    facet_mesh,
-                    sats,
-                    brep_offset: None,
-                    brep_end: None,
-                });
+                match embedded_shape_data_sats(shape_data, &part.brep_span) {
+                    Ok(sats) => (sats, None, None),
+                    Err(error) => {
+                        losses.push(part_unread(&part.name, error));
+                        continue;
+                    }
+                }
             }
             (LegacyVersion::V14, None) => {
                 return Err(malformed(
                     "legacy `ver=0x14` scene requires `Brep Data` to resolve part bodies",
                 ));
             }
-        }
+        };
+        let transform = part.placement_span.clone().and_then(|span| {
+            let transform = parse_placement_transform(shape_data, span, contents.version);
+            if transform.is_none() {
+                losses.push(IronCadLossCode::PlacementUnbound.note(format!(
+                    "the placement table of legacy part `{}` does not read",
+                    part.name
+                )));
+            }
+            transform
+        });
+        let smartpaint = part.smartpaint_span.clone().and_then(|span| {
+            let paint = crate::appearance::parse_legacy_smartpaint(shape_data.window(), span);
+            if paint.is_none() {
+                losses.push(IronCadLossCode::PaintValueRefused.note(format!(
+                    "the SmartPaint record of legacy part `{}` does not read",
+                    part.name
+                )));
+            }
+            paint
+        });
+        let facet_mesh = part.facet_span.clone().and_then(|span| {
+            if crate::appearance::is_legacy_facet_table_without_mesh(shape_data.window(), &span) {
+                return None;
+            }
+            let mesh = crate::appearance::parse_legacy_facet_mesh(shape_data.window(), span);
+            if mesh.is_none() {
+                losses.push(IronCadLossCode::FrameUnreadable.note(format!(
+                    "the facet mesh record of legacy part `{}` does not read",
+                    part.name
+                )));
+            }
+            mesh
+        });
+        out.push(LegacyPartRecord {
+            node: node.clone(),
+            name: part.name.clone(),
+            transform,
+            smartpaint,
+            facet_mesh,
+            sats,
+            brep_offset,
+            brep_end,
+        });
     }
     Ok(out)
+}
+
+fn part_unread(name: &str, error: LegacyError) -> LossNote {
+    IronCadLossCode::FrameUnreadable.note(format!(
+        "legacy part `{name}` is not read: {}",
+        CodecError::from(error)
+    ))
 }
 
 #[cfg(test)]

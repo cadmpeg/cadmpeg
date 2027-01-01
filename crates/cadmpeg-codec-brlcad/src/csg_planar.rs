@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::tessellation::fan_indices;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -57,11 +58,9 @@ fn signed_polyhedron_volume(verts: &[[f64; 3]], faces: &[PlanarFaceInput]) -> f6
         if face.ring.len() < 3 {
             continue;
         }
-        let Some(&p0) = verts.get(face.ring[0]) else {
-            continue;
-        };
-        for pair in face.ring[1..].windows(2) {
-            let (Some(&p1), Some(&p2)) = (verts.get(pair[0]), verts.get(pair[1])) else {
+        for [a, b, c] in fan_indices(face.ring.iter().copied()) {
+            let (Some(&p0), Some(&p1), Some(&p2)) = (verts.get(a), verts.get(b), verts.get(c))
+            else {
                 continue;
             };
             sum += v_dot(p0, v_cross(p1, p2));
@@ -262,17 +261,9 @@ fn emit_planar_convex_solid(
 // ---------------------------------------------------------------------------
 
 fn deduplicate_vertices(raw: &[[f64; 3]], tol: f64) -> (Vec<[f64; 3]>, Vec<usize>) {
-    let mut unique: Vec<[f64; 3]> = Vec::new();
-    let mut remap = Vec::with_capacity(raw.len());
-    for &p in raw {
-        if let Some(existing) = unique.iter().position(|&q| v_dist(p, q) <= tol) {
-            remap.push(existing);
-        } else {
-            remap.push(unique.len());
-            unique.push(p);
-        }
-    }
-    (unique, remap)
+    let mut grid = cadmpeg_ir::math::point_grid::PointGrid::<[f64; 3], 3>::new(tol);
+    let remap = raw.iter().map(|&p| grid.weld(p)).collect();
+    (grid.into_points(), remap)
 }
 
 fn collapse_ring(raw: &[usize]) -> Vec<usize> {
@@ -356,20 +347,21 @@ pub(crate) fn lower_arb8(
         if is_planar || ring.len() == 3 {
             faces.push(PlanarFaceInput { ring, normal });
         } else if ring.len() == 4 {
-            let t0 = vec![ring[0], ring[1], ring[2]];
-            let t1 = vec![ring[0], ring[2], ring[3]];
-            if let (Some(n0), Some(n1)) = (
-                face_normal_newell(&verts, &t0),
-                face_normal_newell(&verts, &t1),
-            ) {
-                faces.push(PlanarFaceInput {
-                    ring: t0,
-                    normal: n0,
-                });
-                faces.push(PlanarFaceInput {
-                    ring: t1,
-                    normal: n1,
-                });
+            let mut halves = fan_indices(ring.iter().copied()).map(Vec::from);
+            if let (Some(t0), Some(t1)) = (halves.next(), halves.next()) {
+                if let (Some(n0), Some(n1)) = (
+                    face_normal_newell(&verts, &t0),
+                    face_normal_newell(&verts, &t1),
+                ) {
+                    faces.push(PlanarFaceInput {
+                        ring: t0,
+                        normal: n0,
+                    });
+                    faces.push(PlanarFaceInput {
+                        ring: t1,
+                        normal: n1,
+                    });
+                }
             }
         }
     }
@@ -554,20 +546,12 @@ pub(crate) fn lower_arbn(
 
     // Deduplicate vertices across all surviving faces.
     let merge_tol = ARBN_MERGE_REL_TOL * max_d;
-    let mut uniq_verts: Vec<[f64; 3]> = Vec::new();
+    let mut grid = cadmpeg_ir::math::point_grid::PointGrid::<[f64; 3], 3>::new(merge_tol);
     let mut faces = Vec::with_capacity(poly.len());
     for face in &poly {
         let mut raw_ring = Vec::with_capacity(face.verts.len());
         for &p in &face.verts {
-            let idx =
-                if let Some(found) = uniq_verts.iter().position(|&q| v_dist(p, q) <= merge_tol) {
-                    found
-                } else {
-                    let idx = uniq_verts.len();
-                    uniq_verts.push(p);
-                    idx
-                };
-            raw_ring.push(idx);
+            raw_ring.push(grid.weld(p));
         }
         let ring = collapse_ring(&raw_ring);
         if ring.len() >= 3 {
@@ -577,6 +561,7 @@ pub(crate) fn lower_arbn(
             });
         }
     }
+    let uniq_verts = grid.into_points();
 
     emit_planar_convex_solid(ctx, obj_idx, name, color, &uniq_verts, faces, ir)
 }

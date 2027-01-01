@@ -67,25 +67,30 @@ pub(crate) fn enrich(
         }
         if !reasons.is_empty() {
             losses.push(
-                crate::loss::SldprtLossCode::FeatureImportedHeadLaneDisagreement.note(format!(
-                    "feature {} ({}): {}; the reading of lane {} is kept where the feature holds no value.",
+                crate::loss::SldprtLossCode::FeatureImportedHeadLaneDisagreement
+                    .note(format!(
+                    "feature {} ({}): {}; the reading of lane {} is kept where the feature holds \
+                     no value.",
                     feature.id,
                     feature.name,
                     reasons.join(" and "),
                     body.lane
-                )),
+                ))
+                    .with_entity(feature.id.as_str()),
             );
         }
         if assumed {
             losses.push(crate::loss::SldprtLossCode::FeatureImportedHeadLayoutAssumed.note(format!(
-                "feature {}: imported head fields use expected field classes or a checked short-tail boundary without a reconciled archive header.", feature.id)));
+                "feature {}: imported head fields use expected field classes or a checked short-tail boundary without a reconciled archive header.", feature.id)).with_entity(feature.id.as_str()));
         }
         if tail_unread {
             losses.push(
-                crate::loss::SldprtLossCode::FeatureImportedTailUnread.note(format!(
-                    "feature {}: fields after its imported head remain in native input bytes.",
-                    feature.id
-                )),
+                crate::loss::SldprtLossCode::FeatureImportedTailUnread
+                    .note(format!(
+                        "feature {}: fields after its imported head remain in native input bytes.",
+                        feature.id
+                    ))
+                    .with_entity(feature.id.as_str()),
             );
         }
         for (key, value) in &body.properties {
@@ -169,10 +174,17 @@ pub(crate) fn recover(
                 version(lane),
             )?;
             if reading.depth_stopped {
-                losses.push(crate::loss::SldprtLossCode::FeatureInputArchiveWalkStopped.note(format!(
-                    "feature {} ({}), lane {}: the archive object nesting limit {} stopped imported head or tail recovery; decoded fields are kept and unread fields remain in native input bytes.",
-                    feature.id, feature.name, lane.id, ctx.policy().limits.max_recursion_depth
-                )));
+                losses.push(
+                    crate::loss::SldprtLossCode::FeatureInputArchiveWalkStopped.note(format!(
+                        "feature {} ({}), lane {}: the archive object nesting limit {} stopped \
+                     imported head or tail recovery; decoded fields are kept and unread fields \
+                     remain in native input bytes.",
+                        feature.id,
+                        feature.name,
+                        lane.id,
+                        ctx.policy().limits.max_recursion_depth
+                    )),
+                );
             }
             if let Some(mut body) = reading.body {
                 body.lane.clone_from(&lane.id);

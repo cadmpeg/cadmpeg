@@ -1134,7 +1134,7 @@ pub(crate) fn curve_to_nurbs_trimmed(
     let total_span = s_max - s_min;
     if reverse {
         poles.reverse();
-        let mut rev_breaks: Vec<f64> = breaks.iter().rev().map(|&b| total_span - b).collect();
+        let mut rev_breaks = cadmpeg_ir::scalar::reflected_knots(&breaks, [0.0, total_span]);
         rev_breaks[0] = 0.0;
         if let Some(last) = rev_breaks.last_mut() {
             *last = total_span;

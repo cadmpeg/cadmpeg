@@ -1029,7 +1029,7 @@ fn transfer_periodic_twin_surfaces(
             ctx,
             ir,
             annotations,
-            id,
+            id.clone(),
             geometry,
             CarrierRecord {
                 section: "VisibGeom",
@@ -1043,7 +1043,7 @@ fn transfer_periodic_twin_surfaces(
         transfer_losses.push(
             crate::loss::CreoLossCode::PeriodicTwinCarrierAssumed.note(format!(
                 "Face {twin} takes its carrier, orientation and body owner from periodic seam partner face {partner}"
-            )),
+            )).with_entity(id.as_str()),
         );
         transferred = transferred
             .checked_add(1_usize)

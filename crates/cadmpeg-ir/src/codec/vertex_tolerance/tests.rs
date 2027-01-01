@@ -151,7 +151,7 @@ fn cube_with_derived_fields(curve_field: &str, edge_field: &str) -> (CadIr, Anno
 }
 
 #[test]
-fn a_converted_line_direction_and_edge_range_leave_their_records_measured() {
+fn a_derived_line_direction_and_edge_range_leave_their_records_measured() {
     let (mut ir, mut annotations) =
         cube_with_derived_fields("geometry.value.direction", "carrier.param_range");
     let [widened] = &widen(&mut ir, &mut annotations, &DecodePolicy::default())[..] else {
@@ -822,19 +822,218 @@ fn parabola_distance_scales_when_discriminant_overflows() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
 
     // Discriminant (q/2)^2 overflows in unscaled form when py = 1e160.
-    let d1 = parabola_distance(&ctx, &curve, &parabola, Point3::new(0.0, 1e160, 0.0))
+    let p1 = Point3::new(0.0, 1e160, 0.0);
+    let d1 = parabola_distance(&ctx, &curve, &parabola, p1, p1)
         .unwrap()
         .expect("scaled cubic handles py = 1e160");
     assert!(d1.is_finite() && d1 <= 1e160, "got {d1}");
 
     // At (1e160, 1e160, 0), t = 1e80 gives distance ~1e160, strictly below
     // vertex distance sqrt(2) * 1e160.
-    let d2 = parabola_distance(&ctx, &curve, &parabola, Point3::new(1e160, 1e160, 0.0))
+    let p2 = Point3::new(1e160, 1e160, 0.0);
+    let d2 = parabola_distance(&ctx, &curve, &parabola, p2, p2)
         .unwrap()
         .expect("scaled cubic handles px = py = 1e160");
     let vertex_dist = 2.0_f64.sqrt() * 1e160;
     assert!(
         d2.is_finite() && d2 < 0.9 * vertex_dist,
         "expected distance below vertex {vertex_dist}, got {d2}"
+    );
+}
+
+#[test]
+fn transformed_unranged_curves_measure_distance() {
+    use super::curve_distance;
+    use crate::geometry::analytic::{CircleCurve, HyperbolaCurve, ParabolaCurve};
+    use crate::geometry::{Curve, CurveGeometry, PlacedCurve, SolvedCurveGeometry};
+    use crate::ids::CurveId;
+    use crate::transform::Transform;
+
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+    let shift = Transform::affine([
+        [1.0, 0.0, 0.0, 10.0],
+        [0.0, 1.0, 0.0, 20.0],
+        [0.0, 0.0, 1.0, 30.0],
+    ])
+    .unwrap();
+    let place = |basis: SolvedCurveGeometry| {
+        Curve::new(
+            CurveId::mint("test:model:curve#placed").unwrap(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+                PlacedCurve::try_new(Box::new(basis), shift).unwrap(),
+            )),
+        )
+    };
+    let circle = SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            5.0,
+        )
+        .unwrap(),
+    );
+    let d_circle = curve_distance(&ctx, &place(circle), Point3::new(15.05, 20.0, 30.0))
+        .unwrap()
+        .expect("transformed unranged circle has distance");
+    assert!((d_circle - 0.05).abs() < 1e-6, "circle: {d_circle}");
+
+    let parabola = SolvedCurveGeometry::Parabola(
+        ParabolaCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .unwrap(),
+    );
+    let d_parabola = curve_distance(&ctx, &place(parabola), Point3::new(9.99, 20.0, 30.0))
+        .unwrap()
+        .expect("transformed unranged parabola has distance");
+    assert!((d_parabola - 0.01).abs() < 1e-6, "parabola: {d_parabola}");
+
+    let hyperbola = SolvedCurveGeometry::Hyperbola(
+        HyperbolaCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            1.0,
+        )
+        .unwrap(),
+    );
+    let d_hyperbola = curve_distance(&ctx, &place(hyperbola), Point3::new(12.01, 20.0, 30.0))
+        .unwrap()
+        .expect("transformed unranged hyperbola has distance");
+    assert!(
+        (d_hyperbola - 0.01).abs() < 1e-6,
+        "hyperbola: {d_hyperbola}"
+    );
+}
+
+#[test]
+fn non_similarity_transformed_parabola_minimizes_distance_in_model_space() {
+    use super::curve_distance;
+    use crate::geometry::analytic::ParabolaCurve;
+    use crate::geometry::{Curve, CurveGeometry, PlacedCurve, SolvedCurveGeometry};
+    use crate::ids::CurveId;
+    use crate::transform::Transform;
+
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+    let stretch_y = Transform::affine([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 10.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .unwrap();
+    let parabola = SolvedCurveGeometry::Parabola(
+        ParabolaCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .unwrap(),
+    );
+    let placed = Curve::new(
+        CurveId::mint("test:model:curve#stretched-parabola").unwrap(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+            PlacedCurve::try_new(Box::new(parabola), stretch_y).unwrap(),
+        )),
+    );
+    // Placed curve is Q(t) = (t^2, 20t, 0). At t = 1: Q(1) = (1, 20, 0), Q'(1) = (2, 20, 0).
+    let norm = 20.0_f64.hypot(2.0);
+    let vertex = Point3::new(1.0 - 0.01 * 20.0 / norm, 20.0 + 0.01 * 2.0 / norm, 0.0);
+    let distance = curve_distance(&ctx, &placed, vertex)
+        .unwrap()
+        .expect("stretched unranged parabola has distance");
+    assert!(
+        (distance - 0.01).abs() < 1e-6,
+        "expected model-space distance ~0.01, got {distance}"
+    );
+}
+
+#[test]
+fn placed_spline_and_scaled_plane_surfaces_measure_distance_and_clearance() {
+    use super::{clears, surface_distance, ComparedCarrier};
+    use crate::geometry::analytic::PlaneSurface;
+    use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use crate::geometry::{PlacedSurface, SolvedSurfaceGeometry, SurfaceGeometry};
+    use crate::transform::Transform;
+
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+    let scale_and_shift = Transform::affine([
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0, 0.0],
+        [0.0, 0.0, 2.0, 10.0],
+    ])
+    .unwrap();
+    // Flat bilinear NURBS patch at z=0 in [0, 1]^2; after scaling by 2 and shifting +10 in z,
+    // it lies at z=10 in [0, 2]^2.
+    let nurbs = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::Polynomial {
+            rows: vec![
+                vec![
+                    FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                    FinitePoint3::new(Point3::new(0.0, 1.0, 0.0)).unwrap(),
+                ],
+                vec![
+                    FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
+                    FinitePoint3::new(Point3::new(1.0, 1.0, 0.0)).unwrap(),
+                ],
+            ],
+        },
+        false,
+    )
+    .unwrap();
+    let placed_nurbs = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+        PlacedSurface::try_new(
+            Box::new(SolvedSurfaceGeometry::Nurbs(nurbs)),
+            scale_and_shift,
+        )
+        .unwrap(),
+    ));
+    let point = Point3::new(1.0, 1.0, 10.5);
+    let dist = surface_distance(&ctx, &placed_nurbs, point)
+        .unwrap()
+        .expect("placed spline surface must measure distance");
+    assert!(
+        (dist - 0.5).abs() < 1e-6,
+        "expected distance 0.5 from placed spline surface, got {dist}"
+    );
+    assert!(
+        clears(ComparedCarrier::Surface("s", &placed_nurbs), point, 0.4),
+        "radius 0.4 must clear placed spline surface at distance 0.5"
+    );
+    assert!(
+        !clears(ComparedCarrier::Surface("s", &placed_nurbs), point, 0.6),
+        "radius 0.6 must not clear placed spline surface at distance 0.5"
+    );
+
+    // Uniformly scaled plane: signed_distance must scale by 2.
+    let plane = PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let placed_plane = SolvedSurfaceGeometry::Transformed(
+        PlacedSurface::try_new(
+            Box::new(SolvedSurfaceGeometry::Plane(plane)),
+            scale_and_shift,
+        )
+        .unwrap(),
+    );
+    let signed = placed_plane
+        .signed_distance(point)
+        .expect("uniformly scaled plane must yield signed_distance");
+    assert!(
+        (signed - 0.5).abs() < 1e-9,
+        "expected signed distance 0.5 on scaled+shifted plane, got {signed}"
     );
 }

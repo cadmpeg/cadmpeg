@@ -243,6 +243,43 @@ fn a_class_proven_ambiguous_scalar_keeps_a_valid_native_index() {
 }
 
 #[test]
+fn a_configuration_sketch_lane_recovers_its_class_proven_scalar() {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    let mut objects = Stream::compound();
+    objects
+        .declare("sgSketch")
+        .declare("sgLineHandle")
+        .declare("moLengthParameter_c")
+        .count("D1", COMPACT_SCALAR_HEADER, 0, 7);
+    let mut resolved = Stream::compound();
+    resolved.declare("moLengthParameter_c");
+    let mut source = crate::test_support::container::sldprt_with_body(
+        &crate::test_support::parasolid::triangle_body(),
+    );
+    source.extend(make_block(0x44, "Contents/Config-0", &objects.0));
+    source.extend(make_block(
+        0x45,
+        "Contents/Config-0-ResolvedFeatures",
+        &resolved.0,
+    ));
+    let decoded = crate::SldprtCodec
+        .decode(&mut std::io::Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    let native = crate::test_support::native::load_under(
+        decoded.ir().native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        cadmpeg_ir::units::Tolerances::default().linear,
+    )
+    .unwrap();
+    let lane = native
+        .feature_input_lanes
+        .iter()
+        .find(|lane| super::super::assembly::is_supplemental_config_lane(lane))
+        .unwrap();
+    assert_eq!(lane.scalars[0].value.unwrap().get(), 0.0);
+}
+
+#[test]
 fn a_relation_class_the_config_n_map_contradicts_names_no_class() {
     let mut stream = Stream::counted(CONFIGURATION_MAP_COUNT);
     stream

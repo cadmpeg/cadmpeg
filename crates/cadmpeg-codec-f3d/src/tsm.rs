@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::{take_at_checked, RangeError};
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::text::write_separated;
 
@@ -727,13 +728,10 @@ fn grip_block(
     cursor: &mut usize,
     count: usize,
 ) -> Result<Vec<Option<SubdSecondaryGrip>>, CodecError> {
-    let end = cursor
-        .checked_add(count)
-        .ok_or_else(|| malformed(name, "derived-grip block arity overflows"))?;
-    let values = indices
-        .get(*cursor..end)
-        .ok_or_else(|| malformed(name, "derived-grip run is shorter than its declared arity"))?;
-    *cursor = end;
+    let values = take_at_checked(indices, cursor, count).map_err(|error| match error {
+        RangeError::Overflow => malformed(name, "derived-grip block arity overflows"),
+        _ => malformed(name, "derived-grip run is shorter than its declared arity"),
+    })?;
     let mut grips = Vec::new();
     for &index in values {
         let grip = index

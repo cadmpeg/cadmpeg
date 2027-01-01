@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::report::check::Finding;
 
 use super::fit::possible_kinds;
@@ -22,6 +23,7 @@ use super::selections::{resolving_definition, Stored};
 
 pub(super) fn check<'a>(
     index: &DesignIndex<'a>,
+    ids: &ModelIndex<'_>,
     matchers: &Matchers<'a>,
     findings: &mut Vec<Finding>,
 ) {
@@ -36,12 +38,6 @@ pub(super) fn check<'a>(
                 .iter()
                 .map(move |body| (body.as_str(), definition.id.as_str()))
         })
-        .collect();
-    let bodies: BTreeSet<&str> = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.as_str())
         .collect();
     for configuration in &ir.design.configurations {
         let at = configuration.id.as_str();
@@ -118,7 +114,7 @@ pub(super) fn check<'a>(
                                 matcher
                                     .matched(name)
                                     .into_iter()
-                                    .filter(|entity| bodies.contains(entity)),
+                                    .filter(|entity| ids.bodies(entity, StandardIndex).is_some()),
                             );
                         }
                     }

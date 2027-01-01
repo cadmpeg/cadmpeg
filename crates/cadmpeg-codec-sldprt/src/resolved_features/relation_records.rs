@@ -9,7 +9,7 @@ use super::parameter_classes::{
 };
 use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjects;
-use super::{is_class_token, RELATION_INSTANCE_ID_PREFIX};
+use super::RELATION_INSTANCE_ID_PREFIX;
 use crate::archive::compound_opening;
 use crate::classification::FeatureInputRelationFamily;
 use crate::classification::{native_object_class, NativeClassKind};
@@ -23,6 +23,7 @@ use crate::records::{
 };
 use crate::sole::{sole, unanimous};
 use crate::stored::NATIVE_TO_IR;
+use crate::word::short_class_index;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
@@ -489,8 +490,9 @@ impl<'l> TokenRelations<'l> {
             payload,
             start.checked_add(class_prefix::PARAMETER_CLASS_TOKEN)?,
         )?;
-        (is_class_token(relation) && zero == 0 && is_class_token(parameter))
-            .then_some((relation & 0x7fff, parameter & 0x7fff))
+        short_class_index(relation)
+            .zip(short_class_index(parameter))
+            .filter(|_| zero == 0)
     }
 
     /// The family and class of the relation instance that the display

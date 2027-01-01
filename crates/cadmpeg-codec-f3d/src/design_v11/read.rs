@@ -374,6 +374,9 @@ pub(super) struct Read<'a> {
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
     spatial_entity_ids: BTreeSet<&'a SpatialSketchEntityId>,
     pub(super) tolerances: cadmpeg_ir::units::Tolerances,
+    /// The Design assets of the documents in the container, in lowercase,
+    /// where each one is known.
+    pub(super) held_assets: Option<&'a BTreeSet<String>>,
 }
 
 pub(super) struct LimitReach {
@@ -610,6 +613,18 @@ impl<'a> Index<'a> {
         for groups in fillet_radius_groups.values_mut() {
             groups.sort_by_key(|group| group.group_ordinal);
         }
+        let mut scopes =
+            unique_index(records.design_parameter_scopes.iter().filter_map(|scope| {
+                Some(((native_stream(&scope.id)?, scope.record_index), scope))
+            }));
+        scopes.extend(
+            crate::design::features::operations(
+                &records.design_parameter_scopes,
+                &records.design_feature_timelines,
+            )
+            .into_iter()
+            .map(|(item, operation)| (item, Some(operation))),
+        );
         let origin_summary = OriginSummaryIndex::new(&records.design_types);
         let origin_streams = records
             .design_parameter_scopes
@@ -647,9 +662,7 @@ impl<'a> Index<'a> {
                     ))
                 },
             )),
-            scopes: unique_index(records.design_parameter_scopes.iter().filter_map(|scope| {
-                Some(((native_stream(&scope.id)?, scope.record_index), scope))
-            })),
+            scopes,
             entity_scopes: EntityScopes::new(&records.design_parameter_scopes),
             groups,
             faces: unique_index(records.design_face_operands.iter().filter_map(|operand| {
@@ -900,6 +913,7 @@ impl<'a> Read<'a> {
                 .map(|entity| &entity.id)
                 .collect(),
             tolerances: cadmpeg_ir::units::Tolerances::default(),
+            held_assets: None,
             order: None,
         }
     }
@@ -2026,8 +2040,10 @@ impl<'a> Read<'a> {
             .collect::<Vec<_>>();
         let context = |occurrence: &OccurrenceId| self.context(occurrence, component);
         losses.extend(combine_tools::refusal(feature, operation).or_else(|| {
-            let inserted = self.scope.inserted?;
-            inserted.state((feature, scope), operation, context, &mut picks)
+            match self.scope.inserted {
+                Some(inserted) => inserted.state((feature, scope), operation, context, &mut picks),
+                None => combine_tools::absent(feature, operation, &picks, self.held_assets),
+            }
         }));
         for (pick, tool) in picks.iter_mut().zip(operation.tools.iter()) {
             let entity = scope
@@ -2444,10 +2460,7 @@ impl<'a> Read<'a> {
         axis: &AxisValue,
     ) -> Option<SketchEntityId> {
         let mut lines = self.planar_entities.iter().filter(|entity| {
-            let curve = match &entity.definition {
-                EntityDefinition::Free(curve) => Some(curve),
-                EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-            };
+            let curve = entity.definition.solved_curve();
             entity.sketch == *sketch
                 && curve
                     .filter(|curve| matches!(curve, PlanarCurve::Line { .. }))
@@ -2716,10 +2729,7 @@ impl<'a> Read<'a> {
                     .planar_entities
                     .iter()
                     .find(|entity| &entity.id == entity_id)?;
-                let curve = match &entity.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                }?;
+                let curve = entity.definition.solved_curve()?;
                 let PlanarCurve::Point(pt2) = curve else {
                     return None;
                 };
@@ -2728,10 +2738,7 @@ impl<'a> Read<'a> {
             }
             PickTarget::SpatialSketchEntity(entity_id) => {
                 let entity = self.spatial_entities_by_id.get(entity_id)?;
-                let curve = match &entity.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                }?;
+                let curve = entity.definition.solved_curve()?;
                 let SpatialCurve::Point(pt3) = curve else {
                     return None;
                 };
@@ -2761,10 +2768,7 @@ impl<'a> Read<'a> {
                     .planar_entities
                     .iter()
                     .find(|entity| &entity.id == id)?;
-                let curve = match &entity.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                }?;
+                let curve = entity.definition.solved_curve()?;
                 let PlanarCurve::Line { start, end } = curve else {
                     return None;
                 };
@@ -4534,6 +4538,36 @@ mod tests {
                 read.line_direction(&pick),
                 Some(Vector3::new(0.0, 0.0, -1.0))
             );
+        });
+    }
+
+    #[test]
+    fn a_record_of_an_item_names_the_linked_scope_that_states_its_operation() {
+        use crate::design_v11::body::tests::{scope_at, Document, STREAM};
+        use crate::design_v11::tests::{tail_flags, timeline};
+        use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+
+        let mut item = scope_at(DesignFeatureKind::Extrude, 2);
+        item.linked_scopes = vec![2, 3];
+        item.tail_flags = Some(tail_flags([false; 2], true, false));
+        let mut operation = scope_at(DesignFeatureKind::Extrude, 3);
+        operation
+            .try_edit(|draft| {
+                draft.previous_history_state_id = Some(5);
+                draft.history_state_id = Some(6);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let named = operation.id.clone();
+        let later = scope_at(DesignFeatureKind::Mirror, 1);
+        let mut document = Document::new([later, item, operation]);
+        document.records.design_feature_timelines = vec![timeline(STREAM, 0, &[2, 1])];
+        with_read(&document, &BTreeSet::new(), |read| {
+            let later = &document.records.design_parameter_scopes[0];
+            for record in [2, 3] {
+                let scope = read.scope(later, record).expect("the scope of the record");
+                assert_eq!(scope.id, named, "{record}");
+            }
         });
     }
 

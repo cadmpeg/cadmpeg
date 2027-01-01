@@ -61,9 +61,7 @@ use cadmpeg_ir::geometry::{
     procedural_surfaces::ProceduralSurfaceDefinition, CurveGeometry, SolvedCurveGeometry,
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{
-    CurveId, EdgeId, LoopId, PcurveId, ProceduralSurfaceId, SurfaceId, VertexId,
-};
+use cadmpeg_ir::ids::{CurveId, EdgeId, PcurveId, ProceduralSurfaceId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -92,6 +90,7 @@ use crate::xt::carrier::pcurves::{
 };
 use crate::xt::emitted::polar_fit::fitted_polar_pcurve;
 use crate::xt::project::{canonical_trim_range, polyline_vertex_range, range_points, EdgeEnds};
+use cadmpeg_ir::topology::owners::surfaces_of_loops;
 pub use edge_forms::exact_edge_pcurve_uses;
 use edge_forms::without_point_edges;
 use opaque::{curve_supports, without_opaque_carriers};
@@ -344,12 +343,7 @@ fn with_one_curve_per_fin(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<PcurveUseR
     if !ir.geometry.coedges.iter().any(further) {
         return (ir, Vec::new());
     }
-    let records: BTreeMap<_, _> = ir
-        .geometry
-        .pcurves
-        .iter()
-        .map(|pcurve| (&pcurve.id, pcurve))
-        .collect();
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
     let omitted = ir
         .geometry
         .coedges
@@ -358,7 +352,13 @@ fn with_one_curve_per_fin(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<PcurveUseR
             let further = coedge.pcurves.iter().skip(kept(coedge));
             further.map(move |use_| (coedge, use_))
         })
-        .filter_map(|(coedge, use_)| Some(use_record(coedge, use_, records.get(&use_.pcurve)?)))
+        .filter_map(|(coedge, use_)| {
+            Some(use_record(
+                coedge,
+                use_,
+                records.pcurves(use_.pcurve.as_str())?,
+            ))
+        })
         .collect();
     let mut owned = ir.into_owned();
     for coedge in &mut owned.geometry.coedges {
@@ -374,41 +374,40 @@ fn uses_of(ir: &CadIr, pcurves: &[PcurveId]) -> Vec<PcurveUseRecord> {
     }
     let model = &ir.geometry;
     let named: BTreeSet<_> = pcurves.iter().collect();
-    let records: BTreeMap<_, _> = model
-        .pcurves
-        .iter()
-        .filter(|pcurve| named.contains(&pcurve.id))
-        .map(|pcurve| (&pcurve.id, pcurve))
-        .collect();
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(model);
     model
         .coedges
         .iter()
         .flat_map(|coedge| coedge.pcurves.iter().map(move |use_| (coedge, use_)))
-        .filter_map(|(coedge, use_)| Some(use_record(coedge, use_, records.get(&use_.pcurve)?)))
+        .filter(|(_, use_)| named.contains(&use_.pcurve))
+        .filter_map(|(coedge, use_)| {
+            Some(use_record(
+                coedge,
+                use_,
+                records.pcurves(use_.pcurve.as_str())?,
+            ))
+        })
         .collect()
 }
 
 fn vertex_intervals(ir: &CadIr) -> Result<Vec<String>, ResourceLimit> {
-    let curves: BTreeMap<&CurveId, &cadmpeg_ir::geometry::Curve> = ir
-        .geometry
-        .curves
-        .iter()
-        .filter(|curve| match curve.geometry.solved() {
-            Some(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.degree() == 1 && !nurbs.periodic(),
-            _ => false,
-        })
-        .map(|curve| (&curve.id, curve))
-        .collect();
-    if curves.is_empty() {
-        return Ok(Vec::new());
-    }
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
     let index = EdgeIntervalIndex::new(ir);
     let mut edges = Vec::new();
     for edge in &ir.geometry.edges {
         let EdgeCarrier::Curve(curve) = &edge.carrier else {
             continue;
         };
-        let (Some(curve), Some(ends)) = (curves.get(curve), index.ends(edge)) else {
+        let Some(curve) = records.curves(curve.as_str()) else {
+            continue;
+        };
+        if !matches!(
+            curve.geometry.solved(),
+            Some(SolvedCurveGeometry::Nurbs(nurbs)) if nurbs.degree() == 1 && !nurbs.periodic()
+        ) {
+            continue;
+        }
+        let Some(ends) = index.ends(edge) else {
             continue;
         };
         let domain = curve
@@ -485,11 +484,7 @@ fn without_unreached_pcurve_uses(
             &context,
             model_geometry_work_limit(MAX_ADAPTIVE_GEOMETRY_WORK, model.coedges.len()),
         );
-        let loop_surfaces: BTreeMap<&LoopId, &SurfaceId> = model
-            .faces
-            .iter()
-            .flat_map(|face| face.loops.stated().map(move |loop_| (loop_, &face.surface)))
-            .collect();
+        let loop_surfaces = surfaces_of_loops(&model.faces, &model.loops);
         let mut unreached = Vec::new();
         for coedge in &model.coedges {
             let Some(surface) = loop_surfaces.get(&coedge.owner_loop) else {

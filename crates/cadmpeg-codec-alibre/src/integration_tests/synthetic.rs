@@ -1521,3 +1521,32 @@ fn a_mate_logical_that_differs_from_its_class_is_reported_and_keeps_the_joint() 
         }
     }
 }
+
+fn charged(result: &cadmpeg_ir::codec::DecodeResult, code: &str) -> usize {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == code)
+        .count()
+}
+
+#[test]
+fn a_component_without_a_document_guid_is_placed_and_reported() {
+    let other = swap(ASM_BOX, BOX_GUID, "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx");
+    let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
+    let files = Beside::with(vec![("asm_box.AD_PRT".to_owned(), other)]);
+    let result = decode_synth(&synth, &files);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_eq!(charged(&result, "assembly.member-document-unchecked"), 1);
+}
+
+#[test]
+fn an_integer_that_rounds_to_a_real_is_reported() {
+    let mut synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
+    synth
+        .entities
+        .push("#8000=FROBNICATE(-12345678901234567890);".to_owned());
+    let result = decode_synth(&synth, &Beside::parts());
+    assert_eq!(charged(&result, "history.integer-rounded"), 1);
+}

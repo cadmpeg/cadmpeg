@@ -427,7 +427,7 @@ pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
                 && record
                     .ref_at(8)
                     .and_then(|curve| view.pos_of(curve))
-                    .is_some_and(|curve| view.kinds[curve] == RecordKind::Ellipse)
+                    .is_some_and(|curve| view.kinds[curve] == RecordKind::Straight)
             {
                 derived_fields.push("carrier.param_range");
             }

@@ -30,15 +30,16 @@ use crate::design_read::sketches::{
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use crate::sole::{same_ends, sole};
-use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
+use cadmpeg_core::decode::{bounded_len, DecodeContext, ResourceLimit, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain, Link};
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::circle;
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, Length};
 use std::borrow::Borrow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 const EPS_CURVE_GEOMETRY: f64 = 1.0e-9;
 
@@ -399,7 +400,7 @@ pub(super) fn compact_bounded_curve_tangent(payload: &[u8], offset: usize) -> Op
     }
     let u = View::f64_le_at(payload, detail.checked_add(64)?)?;
     let v = View::f64_le_at(payload, detail.checked_add(72)?)?;
-    (u.is_finite() && v.is_finite() && (u.hypot(v) - 1.0).abs() <= EPS_CURVE_GEOMETRY)
+    (u.is_finite() && v.is_finite() && Vector3::new(u, v, 0.0).is_unit_within(EPS_CURVE_GEOMETRY))
         .then_some([u, v])
 }
 
@@ -1036,41 +1037,14 @@ pub(super) fn resolve_connected_marker_arcs(
             arcs.push(index);
         }
     }
-    let mut arcs_by_endpoint = HashMap::<&str, Vec<usize>>::new();
-    for &index in &arcs {
-        for endpoint in &entities[index].endpoint_refs {
-            arcs_by_endpoint
-                .entry(endpoint.as_str())
-                .or_default()
-                .push(index);
-        }
-    }
-    let mut visited = HashSet::new();
+    let uses = arcs.iter().enumerate().flat_map(|(arc, &index)| {
+        let ends = entities[index].endpoint_refs.iter();
+        ends.map(move |endpoint| (arc, endpoint.as_str()))
+    });
+    let components = disjoint_set::groups(&disjoint_set::labels(arcs.len(), uses));
     let mut arc_components = Vec::new();
-    for first in arcs.iter().copied() {
-        if visited.contains(&first) {
-            continue;
-        }
-        visited.insert(first);
-        let mut component = Vec::new();
-        component.push(first);
-        let mut cursor = 0_usize;
-        while let Some(&current) = component.get(cursor) {
-            let Some(next) = cursor.checked_add(1) else {
-                break;
-            };
-            cursor = next;
-            for endpoint in &entities[current].endpoint_refs {
-                for candidate in arcs_by_endpoint
-                    .remove(endpoint.as_str())
-                    .unwrap_or_default()
-                {
-                    if visited.insert(candidate) {
-                        component.push(candidate);
-                    }
-                }
-            }
-        }
+    for group in components {
+        let component = group.into_iter().map(|arc| arcs[arc]).collect::<Vec<_>>();
         let mut endpoint_refs = Vec::new();
         for index in &component {
             for reference in &entities[*index].endpoint_refs {
@@ -1156,20 +1130,48 @@ pub(super) fn resolve_connected_marker_arcs(
     assumed_three_point
 }
 
+/// The computed ends of the splines of `entities` whose knots state none, by
+/// entity. A periodic spline has no ends.
+pub(super) fn spline_ends<'e>(
+    ctx: &DecodeContext<'_>,
+    entities: impl IntoIterator<Item = &'e SketchEntity>,
+) -> Result<HashMap<SketchEntityId, [Point2; 2]>, ResourceLimit> {
+    let mut found = HashMap::new();
+    for entity in entities {
+        if !matches!(
+            entity.geometry.definition(),
+            SketchGeometryDefinition::Nurbs { .. }
+        ) || entity.geometry.ends().is_some()
+        {
+            continue;
+        }
+        let Some(curve) = entity.geometry.planar_curve() else {
+            continue;
+        };
+        if let Some(ends) = curve.evaluated_ends(ctx)? {
+            found.insert(entity.id().clone(), ends.map(FinitePoint2::get));
+        }
+    }
+    Ok(found)
+}
+
 pub(super) fn closed_marker_profiles<E: Borrow<SketchEntity>>(
     entities: &[E],
+    spline_ends: &HashMap<SketchEntityId, [Point2; 2]>,
 ) -> Vec<Vec<SketchEntityUse>> {
-    closed_marker_profiles_with_policy(entities, true)
+    closed_marker_profiles_with_policy(entities, spline_ends, true)
 }
 
 pub(super) fn closed_marker_profiles_allowing_shared_endpoints<E: Borrow<SketchEntity>>(
     entities: &[E],
+    spline_ends: &HashMap<SketchEntityId, [Point2; 2]>,
 ) -> Vec<Vec<SketchEntityUse>> {
-    closed_marker_profiles_with_policy(entities, false)
+    closed_marker_profiles_with_policy(entities, spline_ends, false)
 }
 
 fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
     entities: &[E],
+    spline_ends: &HashMap<SketchEntityId, [Point2; 2]>,
     reject_branching_components: bool,
 ) -> Vec<Vec<SketchEntityUse>> {
     let drawn = entities
@@ -1246,7 +1248,7 @@ fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
                 reversed: link.reversed,
             })
             .collect::<Vec<_>>();
-        orient_profile_curves_by_geometry(&mut profile, entities);
+        orient_profile_curves_by_geometry(&mut profile, entities, spline_ends);
         profiles.push(profile);
     }
     profiles
@@ -1292,6 +1294,7 @@ const EPS_CURVES_PROFILE_JUNCTION_MM: f64 = 1.0e-6;
 fn orient_profile_curves_by_geometry<E: Borrow<SketchEntity>>(
     profile: &mut [SketchEntityUse],
     entities: &[E],
+    spline_ends: &HashMap<SketchEntityId, [Point2; 2]>,
 ) {
     let by_id = entities
         .iter()
@@ -1299,7 +1302,8 @@ fn orient_profile_curves_by_geometry<E: Borrow<SketchEntity>>(
         .collect::<HashMap<_, _>>();
     let oriented = |use_: &SketchEntityUse, reversed: bool| -> Option<(Point2, Point2)> {
         let entity = by_id.get(&use_.entity)?;
-        let [start, end] = entity.geometry.ends()?;
+        let [start, end] =
+            (entity.geometry.ends()).or_else(|| spline_ends.get(&use_.entity).copied())?;
         Some(if reversed { (end, start) } else { (start, end) })
     };
     let gap = |left: Point2, right: Point2| (left.u - right.u).hypot(left.v - right.v);

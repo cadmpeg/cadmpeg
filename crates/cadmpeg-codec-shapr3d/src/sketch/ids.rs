@@ -26,7 +26,7 @@ pub(super) fn raw_value_key(value: &SqliteValue<'_>) -> Option<String> {
     }
 }
 
-pub(super) fn json_id_key(value: &serde_json::Value) -> Option<String> {
+pub(crate) fn json_id_key(value: &serde_json::Value) -> Option<String> {
     match value {
         serde_json::Value::Number(number) => number
             .as_i64()

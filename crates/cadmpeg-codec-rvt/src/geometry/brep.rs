@@ -2,8 +2,10 @@
 //! Conversion of Revit `Geometry` B-rep records into exact CADIR solid/sheet
 //! topology, surfaces, 3D line carriers, and parameter-space pcurves.
 
+use cadmpeg_ir::tessellation::fan_indices;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::nurbs::{linear_knots, NurbsPoles};
 use cadmpeg_ir::geometry::pcurve::{
@@ -571,14 +573,12 @@ pub(crate) fn emit_geometry_solid(
                     }
                     None => false,
                 };
-                let p0 = poly[0];
-                for k in 1..poly.len() - 1 {
-                    let v = if flip_tri {
-                        signed_tet_vol(p0, poly[k + 1], poly[k])
+                for [a, b, c] in fan_indices(poly.iter().copied()) {
+                    vol += if flip_tri {
+                        signed_tet_vol(a, c, b)
                     } else {
-                        signed_tet_vol(p0, poly[k], poly[k + 1])
+                        signed_tet_vol(a, b, c)
                     };
-                    vol += v;
                 }
             }
         }
@@ -650,18 +650,6 @@ pub(crate) fn emit_geometry_solid(
         ir.geometry.edges.push(edge);
     }
 
-    // Emit coedges with radial_next cycling around each shared edge.
-    let mut radial_next_for: Vec<CoedgeId> = draft_coedges.iter().map(|c| c.id.clone()).collect();
-    for be in &edges {
-        let n = be.coedges.len();
-        if n >= 2 {
-            for k in 0..n {
-                let cur = be.coedges[k];
-                let nxt = be.coedges[(k + 1) % n];
-                radial_next_for[cur] = draft_coedges[nxt].id.clone();
-            }
-        }
-    }
     // Orient every loop from its own face's geometry: signed area in the
     // face's `(u, v)` parameter space compared with the finalized outward
     // normal. Nesting depth determines outer (even -> CCW) vs hole (odd -> CW),
@@ -733,12 +721,13 @@ pub(crate) fn emit_geometry_solid(
         }
     }
 
-    for (idx, dc) in draft_coedges.iter().cloned().enumerate() {
+    let coedges_start = ir.geometry.coedges.len();
+    for dc in draft_coedges.iter().cloned() {
         let mut coedge = Coedge::new(
-            dc.id,
+            dc.id.clone(),
             dc.owner_loop,
             edges[dc.edge_idx].edge_id.clone(),
-            radial_next_for[idx].clone(),
+            dc.id,
             dc.sense,
         );
         if let Some(pu) = dc.pcurve_use {
@@ -748,6 +737,7 @@ pub(crate) fn emit_geometry_solid(
         }
         ir.geometry.coedges.push(coedge);
     }
+    cadmpeg_ir::topology::radial_rings::link(&mut ir.geometry.coedges[coedges_start..]);
 
     for lp in draft_loops {
         ir.geometry.loops.push(lp);
@@ -776,40 +766,21 @@ pub(crate) fn emit_geometry_solid(
             }
         }
     }
-    let n_kept = kept_indices.len();
-    let mut parent: Vec<usize> = (0..n_kept).collect();
-    let uf_union = |parent: &mut [usize], a: usize, b: usize| {
-        let ra = uf_find(parent, a);
-        let rb = uf_find(parent, b);
-        if ra != rb {
-            parent[rb] = ra;
-        }
-    };
-    let mut vert_first_face: HashMap<usize, usize> = HashMap::new();
-    for be in &edges {
-        let mut first_slot: Option<usize> = None;
+    let mut uses = Vec::new();
+    for (edge, be) in edges.iter().enumerate() {
         for &ce_idx in &be.coedges {
             if let Some(&slot) = loop_face_slot.get(draft_coedges[ce_idx].owner_loop.as_str()) {
-                match first_slot {
-                    None => first_slot = Some(slot),
-                    Some(prev) => uf_union(&mut parent, prev, slot),
-                }
-                for v_idx in [be.start_vert_idx, be.end_vert_idx] {
-                    if let Some(&other) = vert_first_face.get(&v_idx) {
-                        uf_union(&mut parent, other, slot);
-                    } else {
-                        vert_first_face.insert(v_idx, slot);
-                    }
-                }
+                let [start, end] = [be.start_vert_idx, be.end_vert_idx].map(Shared::Vertex);
+                uses.extend([Shared::Edge(edge), start, end].map(|key| (slot, key)));
             }
         }
     }
+    let labels = disjoint_set::labels(kept_indices.len(), uses);
     let mut comp_shell_id: BTreeMap<usize, cadmpeg_ir::ids::ShellId> = BTreeMap::new();
     let mut shell_ids_out: Vec<cadmpeg_ir::ids::ShellId> = Vec::new();
     for (slot, &p_idx) in kept_indices.iter().enumerate() {
-        let root = uf_find(&mut parent, slot);
         let sid = comp_shell_id
-            .entry(root)
+            .entry(labels[slot])
             .or_insert_with(|| {
                 let s_ord = alloc.next_shell;
                 alloc.next_shell += 1;
@@ -894,12 +865,11 @@ pub(crate) fn emit_geometry_solid(
     })
 }
 
-fn uf_find(parent: &mut [usize], mut x: usize) -> usize {
-    while parent[x] != x {
-        parent[x] = parent[parent[x]];
-        x = parent[x];
-    }
-    x
+/// What joins two faces into one shell.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Shared {
+    Edge(usize),
+    Vertex(usize),
 }
 
 fn signed_uv_area(poly: &[[f64; 2]]) -> f64 {

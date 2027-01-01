@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stable `3DXML` / `3DEXPERIENCE` `.3dxc` transfer-loss vocabulary.
 
-use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy};
+use cadmpeg_ir::report::loss::{
+    LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind,
+};
+use cadmpeg_ir::report::Severity;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("3dxml");
 
@@ -20,12 +23,17 @@ pub(crate) enum ThreeDxmlLossCode {
     ProductStructureIncomplete,
     TessellationInvalid,
     TessellationLodOmitted,
+    AppearanceAlphaRefused,
 }
 }
 
 impl ThreeDxmlLossCode {
     const fn descriptor(self) -> (&'static str, LossTaxonomy) {
         match self {
+            Self::AppearanceAlphaRefused => (
+                "appearance.alpha-refused",
+                LossTaxonomy::MaterialNotTransferred,
+            ),
             Self::ContainerNoncanonical => (
                 "container.noncanonical",
                 LossTaxonomy::NoncanonicalSourceSyntax,
@@ -74,7 +82,10 @@ impl ThreeDxmlLossCode {
 
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = self.descriptor();
-        LossNote::new(LossKind::namespaced(NAMESPACE, code, taxonomy), message)
+        // A recovered container deviation is malformed input (CADIR §3.2).
+        let floor = matches!(self, Self::ContainerNoncanonical).then_some(Severity::Warning);
+        let kind = NamespacedLossKind::new(NAMESPACE, code, taxonomy).with_strict_floor(floor);
+        LossNote::new(LossKind::from(kind), message)
     }
 
     #[cfg(test)]
@@ -134,6 +145,10 @@ mod tests {
             (
                 ThreeDxmlLossCode::TessellationLodOmitted,
                 "tessellation.lod-omitted",
+            ),
+            (
+                ThreeDxmlLossCode::AppearanceAlphaRefused,
+                "appearance.alpha-refused",
             ),
         ];
         assert_eq!(ThreeDxmlLossCode::ALL.len(), expected.len());

@@ -842,7 +842,13 @@ mod tests {
         payload.extend_from_slice(&target_row);
         payload.extend_from_slice(&[0xe2, 0xe3]);
         payload.extend_from_slice(&[5, 0, 0, 0, 9, 0xf6, 0xf6, 0, 0xf6, 0xf6, 0xf6, 43, 0xe2]);
-        payload.extend_from_slice(b"relat_ptr\0\xf8\x01\xf7\x6a\xfb\xe2skamp_ptr\0\xf3\xf8");
+        payload.extend_from_slice(
+            b"relat_ptr\0\xf8\x01\xf7\x6a\xfb\xe2\
+              \xe0\x01id\0\x00\xe0\x01used\0\x00\
+              \xe0\x01a\0\xf8\x04\x00\xe6\xe0\x01b\0\xf8\x04\x00\xe6\
+              \xe0\x02c\0\xf8\x04\x0f\xe6\xe0\x01sign\0\x01\
+              \xe0\x01idim\0\xf6\xe0\x01type\0\x18skamp_ptr\0\xf3\xf8",
+        );
         payload.push(u8::try_from(further_skamps.len() + 1).expect("small test fixture"));
         payload.extend_from_slice(
             b"\xf7\x6b\xfb\xe2\

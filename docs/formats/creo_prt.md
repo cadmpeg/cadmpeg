@@ -405,7 +405,7 @@ component twice, including when that component is nonzero. A scalar's value
 does not establish an appearance-to-face binding or a surface side.
 
 A binary `color_rgb f8 03` field contains three logical RGB channels. In
-this field, `0f` represents `1`. `e4` emits one more copy of the preceding
+this field, `0f` represents `1` and `18` represents `0`. `e4` emits one more copy of the preceding
 logical channel; `e5` emits two more copies. A replay requires a predecessor
 and cannot exceed the three-channel field. The following appearance
 component cannot complete a missing RGB channel. Preserve each physical
@@ -428,9 +428,9 @@ e0 00 bump\0 e1 e0 00 decal\0 e1 e0 00 texture\0 e1
 and the same values without field labels or vector counts. A nonempty
 `bump`, `decal`, or `texture` body is outside this grammar. `colors e1`
 states a null color object. Scalar forms that store IEEE bytes use their
-§2.3 values. RGB `0d` and `18` remain unresolved (TP-16). A known channel
-must be in `[0, 1]`. A black color with three explicit zero channels is a
-color. An unresolved channel supplies no default. Non-RGB constants keep
+§2.3 values. RGB `0d` remains unresolved (TP-16). A known channel
+must be in `[0, 1]`. A black color with three explicit zero channels, such as
+`18 e5`, is a color. An unresolved channel supplies no default. Non-RGB constants keep
 their field-qualified meanings above.
 
 ### 1.3 Units
@@ -1791,7 +1791,12 @@ complete twelve-slot `local_sys f9 04 03` body and exactly one `half_angle`
 defines the carrier of its uniquely associated first surface row: columns zero,
 one, and two are the reference, transverse, and signed axis directions of a
 right-handed orthonormal frame, slots nine through eleven are the apex, and the
-positive finite `half_angle` in `(0, pi/2)` is the cone half-angle.
+finite `half_angle` with an absolute value in `(0, pi/2)` is the cone
+half-angle. A named `half_angle` stores a DICT scalar or a lattice scalar
+`19..4a` of §9.1: `28 <tail7>` gives `3f <tail7>`, and `41 <tail7>` gives
+`bf <tail7>`. A lattice scalar whose value is no cone half-angle still ends its
+field, and defines no cone. The points of a type-25 surface below give the
+meaning of a negative half-angle.
 Other cylinder and cone prototypes require a positional construction or feature
 placement.
 
@@ -4342,7 +4347,7 @@ absent and own no bytes.
 | `ent_tab`     | Trimmed profile entity chain.                                                                                                                                                                                                                                                                                                                                                             |
 | `vert_tab`    | Trim vertices and their two incident `segtab` entities.                                                                                                                                                                                                                                                                                                                                   |
 | `eqtn_arr`    | Solver-equation table. The header is an optional `f2`, `f8 <declared_count>`, optional `f7 <entity_ref>`, `fb e2`; a named prototype follows and closes with `f1 f7 <class> e2`. Positional rows store solver `equation_id` and `function_id`, followed by either an explicit `f8 <argument_count>` or an uncounted argument body, then `f6` auxiliary data and an `e2` row terminator. The final row may terminate directly at the following `f2 f7` table separator; the separator is not part of the row.                                                                                                                                 |
-| `relat_ptr`   | Counted sketch-constraint relations. An `f8` allocation count of one is the empty table form. Larger counts include two structural entries; exactly `count - 2` positional rows follow the schema close. Zero is invalid. Each row ends at `e2` and stores `id`, `used`, three four-slot operand vectors `a`, `b`, `c`, then `sign`, dimension selector, and relation-type discriminator. |
+| `relat_ptr`   | Counted sketch-constraint relations. The `f8` count is the number of rows. Zero is invalid. The first row precedes the schema close and the other rows follow it. An `e2` ends each row but the last one, which ends at the first byte that opens no row token. Each row stores `id`, `used`, three four-slot operand vectors `a`, `b`, `c`, then `sign`, dimension selector, and relation-type discriminator. |
 | `skamp_ptr`   | Counted solver-incidence rows. Each row stores `id`, `type`, `flags`, `status`, and a counted ordered array of section-entity `ent_id`/`sense` pairs. The named prototype may close its one-item schema directly with the outer `f3 f7 <table-class> e2` trailer; instantiated rows retain the same item class and row delimiters.                                                                                                                                 |
 | `triples_ptr` | Counted joins from relation and equation identifiers to `skamp_ptr` incidence identifiers. Each of the three fields independently admits the `f6` null sentinel.                                                                                                                                                                                                                          |
 
@@ -4411,7 +4416,9 @@ supplies activity from that row's status low bit. A set low bit means active;
 a clear low bit means inactive. An absent or ambiguous join leaves activity
 unspecified, independently of `used`. The same join supplies the activity of a
 section equation. Only a row that is stated inactive is left out of the section
-solution; a row of unspecified activity takes part.
+solution; a row of unspecified activity takes part. A type-zero relation that is
+stated inactive can complete an open coordinate only as the assumption in the
+type-zero relation rule states.
 
 The `skamp_ptr` and `triples_ptr` array headers retain their declared counts,
 table-class references, and source offsets independently of the number of rows
@@ -4886,12 +4893,17 @@ leaves relation activity unspecified.
 When the incidence contains exactly two items whose senses resolve to section
 loci, those loci define the measured endpoints in stored order. This join is
 independent of whether the relation discriminator has a neutral typed mapping.
-A type-zero relation with sign zero, one, or `f6`, a defined `dimtab_ptr`
+A type-zero relation with sign one or `f6`, a defined `dimtab_ptr`
 selector whose dimension type is linear, and a two-locus joined incidence is
-the Euclidean distance between the joined loci. A nonempty incidence without
+the Euclidean distance between the joined loci. A type-zero relation with sign
+zero states an equality, with every operand-vector form. It has no distance and
+no dimension: its `dimtab_ptr` selector is zero or `f6`, and a selector of zero
+does not name the first dimension. When it replays no orientation incidence as
+stated below, it stays native without a dimensional parameter. Of the relations
+that state a distance, a nonempty incidence without
 exactly two resolved loci remains an entity-level distance. A non-linear or
 schema-defined selected dimension does not define a neutral distance. The more
-specific operand-vector and `verhor` forms below refine that distance to
+specific operand-vector form below refines that distance to
 horizontal or vertical endpoint loci; incomplete operand vectors do not discard
 the incidence-backed distance.
 A linear endpoint binding is rejected when its resolved parameter value differs
@@ -4909,8 +4921,7 @@ when the relation joins exactly one active unary type-one or type-two incidence
 on the same line, the vector point pair is that line's endpoint pair, and the
 line's independent orientation selectors agree with the incidence kind. The
 relation transfers as the joined horizontal or vertical line constraint without
-a dimensional parameter. When an unindexed sign-zero row does not satisfy those
-orientation-replay conditions, it falls through to ordinary distance transfer.
+a dimensional parameter.
 A nonzero schema-defined value remains native.
 The same locus and entity mappings apply when the joined incidence is disabled;
 the resulting distance is inactive and does not require its equation to be
@@ -4946,49 +4957,44 @@ object index. The complete source tuples remain native data independently of
 joined entity operands. A complete `triples_ptr` and `skamp_ptr` join supplies
 its ordered entity and sense operands separately.
 
-For a type-zero linear-distance relation with operand-vector forms
-`a = [point0, point1, null, 1]`, `b = [0, 0, 0, 0]` or
-`b = [1, 1, 0, 1]`, and
-`c = [15, 16, 15, 1]`, the referenced dimension supplies the distance between
-the two points along the measured horizontal or vertical segment. Sign `1`
-adds the dimension and sign `f6` subtracts it. Sign zero stores only the
-unsigned magnitude: it supplies the invariant
-`abs(second-first)=value`, but does not select an orientation. A coordinate
-solver may test both orientations only after the dimension table is complete
-and the measured coordinate is established. It admits a derived coordinate
-only when every consistent orientation gives the same value; an unresolved
-orientation supplies no coordinate. Rows from a dimension table missing any
-declared dimension do not supply coordinates. Equivalent rows define one
-coordinate invariant. Rows that assign different signed differences to the
-same unordered point pair and coordinate define no solved coordinate for that
-equation.
+A type-zero relation with `a=[first_point,second_point,null,1]` and
+`c=[15,16,15,1]` states one coordinate difference of two points. The vector `b`
+states the axis: `[0,0,0,0]` selects section `u` and `[1,1,0,1]` selects section
+`v`. Another `b` states no axis. Sign `1` states `second-first=+value` and sign
+`f6` states `second-first=-value`, where `value` is the value of the selected
+dimension. Sign zero states `second-first=0`; its dimension selector selects no
+distance, as in every type-zero relation with sign zero. The form
+`c=[15,16,15,24]` with sign zero and no dimension states the same equality.
+A row of a dimension table that misses a declared dimension supplies no value.
+Rows that state different differences for the same
+point pair and axis define no solved coordinate. A row that names one point two
+times states no difference.
 
-A type-zero relation with vectors `a=[first_point,second_point,null,1]`,
-`b=[0,0,0,0]` or `b=[1,1,0,1]`, and `c=[15,16,15,1]` is a
-segment-aligned linear dimension.
-Its dimension selector is a zero-based index into `dimtab_ptr`. `verhor=1`
-selects the section `u` difference and `verhor=0` selects the section `v`
-difference. Sign `1` defines `second-first=+value`; sign `f6` defines
-`second-first=-value`; sign zero defines only the unsigned magnitude invariant
-above and leaves its orientation to the complete section solve.
+A relation whose uniquely joined incidence is inactive takes no part in the
+section solution. When that solution leaves a coordinate of such a relation
+open, the decoder assumes that the saved section satisfies the relation and
+completes the coordinate from it. No stored field states this. The assumption
+changes no coordinate that the section solution has, and it charges
+`section.inactive-relation-assumed` for each section that takes a coordinate
+from it.
+
+A type-zero relation with sign one or `f6`, vectors
+`a=[first_point,second_point,null,1]`, `b=[0,0,0,0]` or `b=[1,1,0,1]`, and
+`c=[15,16,15,1]` is a segment-aligned linear dimension.
+Its dimension selector is a zero-based index into `dimtab_ptr`. The vector `b`
+and the sign have the meaning above. The axis does not come from the `verhor`
+of a line that joins the two points: where such a line has one, it agrees.
 Only a linear selected dimension contributes this section-coordinate equation;
 an angular or schema-defined dimension does not supply a length ordinate.
 The two point identifiers denote endpoint or center loci owned by unique
 `segtab` entities. An arc or circle center is a valid locus when its carrier
-external identifier is unique. A segment spanning the pair is not required
-when each point has an incident unique entity and the two solved points agree
-on exactly one coordinate. When a point key has more than one incident unique
-carrier, its locus is ambiguous and the affected relation remains native.
-Equal `u` selects a vertical distance and equal
-`v` selects a horizontal distance. The selected `dimtab_ptr` row is the
-driving parameter independently of whether both point coordinates are
-evaluated.
-A spanning segment's unique orientation component otherwise selects the neutral
-distance axis.
-A directly stored `verhor` selector and an orientation established through
-type-one, type-two, type-five, or type-seven incidences have the same effect;
-conflicting or unresolved orientation does not select an axis-specific neutral
-constraint.
+external identifier is unique. A segment spanning the pair is not required.
+When a point key has more than one incident unique
+carrier, its locus is ambiguous and the relation has no axis-specific neutral
+constraint. Section `u` gives a horizontal distance and section `v` gives a
+vertical distance. The selected `dimtab_ptr` row is the driving parameter
+independently of whether both point coordinates are evaluated. When both are,
+the test of a rejected binding above uses the difference on the stated axis.
 
 A type-one relation whose selected dimension is angular and whose first
 operand vector is `a=[first_entity,second_entity,null,1]` measures the angle
@@ -5026,7 +5032,9 @@ names the dimension of a type-five or type-six relation is open (SP-11).
 
 A type-14 relation with `a=[radius_id,0,0,0]`, `b=[0,0,0,0]`,
 `c=[15,0,0,0]`, and sign `1` binds the selected dimension value to the
-type-three `var_arr` radius with that key. An arc's `radius` field selects the
+type-three `var_arr` radius with that key. This value replaces the `dimtab_ptr`
+row at the ordinal `radius_id`, which supplies the radius of a circle only when
+no such relation supplies it. An arc's `radius` field selects the
 same radius key. The solved center point and positive radius define its
 unbounded circular carrier before both arc endpoints are available.
 Only a linear selected dimension contributes a solved radius.
@@ -5441,11 +5449,11 @@ entries do not by themselves define the drafted-face selection.
 
 `Cross Section` and its German operation-family name `Querschnitt` are
 non-modeling cross-section definitions. A current-state `Body` or `Körper`
-record with no recipe, root feature-definition class, or feature reference name
-is a solid-body model-tree node. A `Surface` record under the same conditions
-is a surface-body model-tree node. A recipe, root class, or reference name
-takes precedence and identifies the corresponding modeling operation. `Mirror`
-identifies a reflection operation.
+record with no recipe, root feature-definition class, or operation-selecting
+reference name is a solid-body model-tree node. A `Surface` record under the
+same conditions is a surface-body model-tree node. A recipe, root class, or
+operation-selecting reference name takes precedence and identifies the
+corresponding modeling operation. `Mirror` identifies a reflection operation.
 
 `MdlStatus.mod_track_data.rec_arr` stores a modification audit trail. A named
 `mtrack_record_ptr` prototype includes the action, item identity, attributes,
@@ -5478,12 +5486,39 @@ current-model records and exact identity joins. Missing evidence leaves the
 operation unresolved.
 
 `MdlRefInfo` feature-reference entries encode
-`f7 0x71 <own-ref-id> <reference-type> <feature-id> <name> 00 <own-ref-id> <own-ref-id>`.
-The three identifiers before the name and the two closing identifiers are
-compact integers. The repeated closing identifiers delimit the name entry and
-must equal its opening `own-ref-id`. The feature identifier joins the stored
-name to the corresponding independently identified model feature. Multiple names for one feature define a
-display name only when their bytes agree.
+`<own-ref-id> <reference-type> <feature-id> <name> 00 <own-ref-id> <new-id> <attributes>`.
+The identifiers, the type, and the attributes are compact integers; an
+identifier can have the packed form `c0..df XX YY`. `new-id` equals
+`own-ref-id`. The two closing identifiers delimit the entry and must equal its
+opening `own-ref-id`. An entry with feature identifier zero and an empty name
+refers to no feature. Its three `own-ref-id` lanes can have the form
+`f5 <high> <low>`.
+
+The entries are the elements of a reference list. A positional list opens with
+`<feature> f6`, an optional `f7` class reference, and
+`f8 <count> f7 <array-class> fb e3 f7 <array-class + 1>`; the first entry
+follows this class reference and the later entries have none. A labelled list
+opens with `e0 00 ref_info_arr 00 f8 <count> f7 <array-class> fb e3`. Its first
+entry stores its fields under the labels `id`, `type`, `feat_id`, `feat_name`,
+`own_ref_id`, `new_id`, `attributes`, and `srch_keys`; its later entries are
+positional. The class numbers differ between files. After its attributes an
+entry stores its search keys, either as `f8 <count>` and that number of
+identifiers or as identifiers alone, then an optional `f1 f7 <array-class>`.
+`e3` separates two entries. A list ends at its stored count. A list that breaks
+off before its count keeps the entries that closed and reports
+`reference.list-incomplete`. An entry that follows a class reference
+`f7 <class>` outside a list is also a name entry.
+
+The feature identifier joins the stored name to the step of the model feature
+with that identifier. An operation name from the current-state record takes
+precedence over the reference name. Multiple names for one feature define a
+display name only when their bytes agree. A step that has no name because its
+reference names disagree reports `feature.reference-names-differ`.
+
+A user can edit a display name, and its language follows the user interface.
+A reference name therefore labels a step and selects no operation. Only the
+name of an entry after the class reference `f7 71` supplies an operation
+family, a sheet-extrusion form, or the model identity of a feature row.
 
 The current-state record's root schema class selects the operation definition.
 Feature rows supply a schema class only when the current-state record does not
@@ -5993,7 +6028,7 @@ model-feature identifiers. Without either structural join, a `MdlStatus` or
 `DEPDB_DATA` operation state establishes ownership only when its root class or
 defined operation family agrees with the row's root class, or when the row
 class is outside the defined operation-class set. An `MdlRefInfo`
-feature-name entry establishes
+feature-name entry after the class reference `f7 71` establishes
 ownership for a section row, or for a datum-plane row when the stored name is
 `Datum Plane id <feature-id>`, `Bezugsebene ID <feature-id>`, or
 `DTM<decimal-ordinal>`. The exact `PRT_CSYS_DEF` name establishes ownership of
@@ -6069,7 +6104,22 @@ an independent body has new-body semantics. Prior material exists only after
 an unsuppressed feature has a body output or an unsuppressed earlier sweep has
 new-body semantics. A hole,
 round, chamfer, or joining sweep without a body output does not establish a
-body for subsequent Boolean classification.
+body for subsequent Boolean classification. A feature of root schema class 923,
+926, 931, 949, or 979 is reference geometry and establishes no body, also when
+its definition is unread. Any other feature with an unread operation can have
+made a body, so a `prot` sweep after it joins. An import, a thicken, and a flat
+sheet wall can have made a body also when their body output is unread. The same
+holds for a sweep whose Boolean effect is unread, unless its class is 916, which
+removes material. A class-942 sheet extrusion makes a quilt. It establishes no
+body for a `prot` sweep, also when its sheet body is an output.
+
+A geometry generator with neither a row nor an operation has no stored place
+in the history. When no other feature before a `prot` sweep can have made a
+body and the identifier of every such generator is greater than that of the
+sweep, the sweep creates a new body. Assumption: a generator with a greater
+identifier follows the sweep. This path charges
+`creo/feature.first-body-assumed`. A generator with a smaller identifier can
+have made a body.
 
 In a class-916 or class-917 positional feature row, feature form `1` selects a
 linear section sweep and feature form `2` selects a rotational section sweep.
@@ -6667,6 +6717,13 @@ left-handed basis states no frame. The twelve-slot local system of this frame
 is the x axis, the y axis, the normal, and the origin. The body
 `0f 18 e6 0f 18 10 18 e6` is the x axis `[1, 0, 0]`, the y axis `[0, 0, -1]`,
 the normal `[0, 1, 0]`, and the origin `[0, 0, 0]`.
+A section-location body outside these forms is twelve §9.1 `frame_scalar`
+slots with `e4..e6` repeat runs: a row-major matrix and then the origin. Its
+columns are the same x axis, y axis, and normal. They must form a right-handed
+orthonormal basis within `1e-9`. This form states directions that are not
+parallel to a model axis. The twelve-slot language can also consume such a
+body. If it then gives a different complete right-handed frame, the body
+states no frame.
 The four consecutive triples are the local x axis, local y axis, local z axis,
 and origin. A frame belongs to the record that encloses it. The
 `place_rec_ptr` placement record opens with its own `local_sys` field. The
@@ -6677,8 +6734,9 @@ section coordinates into the model. When a definition contains exactly one
 complete section-location `local_sys`, its local z axis and origin define the
 section-plane equation. A `transf` field in the enclosing feature's placement
 array does not compete with the section-location field when the complete array
-states no type-20 copy row. A type-20 row in any of the definition's transform
-arrays, or an array that cannot be read, keeps the copy placement unresolved,
+states no type-20 copy row. One type-20 row in the definition's own `trf_arr`
+arrays moves the section location as stated below for a copy. More than one
+such row, or an array that cannot be read, keeps the copy placement unresolved,
 also when the array has no `transf` field. A placement record nested inside the same
 schema record has its own owner and does not veto that section field.
 A placement-record frame or a frame of another owner
@@ -6702,8 +6760,8 @@ x direction, and normal. The y direction follows the frame convention
 `y = normal × x`. All directions must form an orthonormal frame. A section
 location and a datum definition that both state frames must agree. A plane
 equation or an envelope point box alone supplies neither the section origin
-nor its in-plane turn. Feature placement and copy-transform records require
-their own owner join. The loss `section.frame-unresolved` identifies a refused
+nor its in-plane turn. The placement and the copy transform of the enclosing
+feature apply as the next paragraphs state. The loss `section.frame-unresolved` identifies a refused
 section and the missing or contradictory frame fields.
 
 An enclosing positional feature record stores its identifier, model fields
@@ -6713,10 +6771,40 @@ row states a type, a key, an index, and a transform. A row of type 20 (`14`) in
 that array marks a copy; the same bytes outside the array do not. The section
 replays that follow a feature share its placement until the next feature record
 or the next `feat_id` with `ref_model_info`.
-The copy's section frame requires the enclosing feature transform. A section
-with neither a placement header nor a labelled section location also requires that
-transform. These forms retain the
-feature placement body separately and leave its section placement unresolved.
+The placement body `P` and the transform `M` of the type-20 row hold a
+row-major matrix and then an origin, as the section location `L` does. The
+matrix of `P` or `M` can be a reflection. The section location of a copy holds
+the frame of the source section, and `M` moves it into the model:
+
+- The origin of the copied section is `M` applied to the origin of `L`.
+- Its x axis and y axis are the linear part of `M` applied to those of `L`.
+- Its normal is the cross product of the two moved axes. Under a reflection it
+  is opposite to the moved normal of `L`.
+
+`P` states the result a second time. Its columns are the moved x axis, y axis,
+and normal. Its origin is the moved origin, or a point on the moved normal
+through that origin when the feature starts off the sketch plane; the sketch
+keeps the origin that `M` and `L` give. `P` must agree in both axes, in the
+moved normal, and in the in-plane origin within relative tolerance `1e-9`. A
+placement that disagrees leaves the section unplaced. For a copy, the same
+holds for an unreadable `P`, an array with an unreadable row or more than one
+type-20 row, and an absent section location. The hidden plane that
+the section names is the plane of the source section: its chart agrees with `L`,
+before `M` moves it.
+
+A labelled feature definition states the same three frames by name: `P` is
+`place_rec_ptr.local_sys`, `M` is the type-20 row of `trf_arr`, and `L` is the
+section-location `local_sys`. The same rule applies. A definition with no
+`place_rec_ptr.local_sys`, or with more than one, leaves the copy unplaced.
+
+A section with neither a placement header nor a labelled section location also
+shares the placement of its enclosing feature. When that feature is not a copy,
+`P` must agree with `L` by the same rule, and `L` is the section frame.
+
+A nameless section location follows a class reference `f7 <ref>` or a compound
+byte `e2`. Both forms need the four successor fields. An `e2` that is the
+second byte of a class reference is not a compound byte. Two such records in
+one definition compete and leave the section unplaced.
 
 A rank-two local system supplies an in-plane reference equation through
 its origin when its local-x and local-z axes are nonzero and perpendicular.
@@ -7549,10 +7637,16 @@ the number of variable rows. Each row replays `type`, `key`, `value`, `guess`,
 follow before the row separator or next table boundary.
 
 The positional relation table repeats the labelled template's `relat_ptr`
-table-class reference and relation-row class reference. Its first row is the
-schema prototype and ends with `f1 f7 <table-class> e2`. The following
-`f8_count - 2` rows replay `id`, `used`, operand vectors `a`, `b`, and `c`,
-`sign`, `idim`, and `type`; each row ends with `e2`.
+table-class reference and relation-row class reference. Its `f8` extent is the
+number of relation rows. Each row replays `id`, `used`, operand vectors `a`,
+`b`, and `c`, `sign`, `idim`, and `type`. The first row is a data row and ends
+with `f1 f7 <table-class> e2`; bare `e2` ends each later row but the last one.
+The last row ends at the first byte that opens no row token. A table of one row
+has no `f1 f7 <table-class> e2`. The labelled table stores the same first row
+as named fields. A table whose first or last row is unreadable is incomplete.
+
+The last row of a table can be the terminal row: `a=[0,0,0,0]`, `b=[0,0,0,0]`,
+`c=[15,0,0,0]`, no dimension, and type `24`. It relates no operands.
 
 The positional solver-incidence table repeats the labelled `skamp_ptr` table
 class in `f8 <count> f7 <table-class> fb e2`. Each row replays `id`, `type`,
@@ -7597,6 +7691,15 @@ Its reference-plane array then stores an `f8` extent, table-class
 reference, `fb e2`, and row-class reference. Each row replays `plane_id`,
 `ref_type`, `ext_ref_id`, `seg_id`, `sub_index`, and `flip_flag`; rows after the
 first follow `f2 f7 <table-class> e2` and their nested row payload.
+A row can store the saved line of its section entity after these integers:
+`e3 f6 c0 80 02 e2`, the generation fields of a saved line, and the six scalars
+`u0`, `v0`, `w0`, `u1`, `v1`, and `w1`. An `f1` or an `f7` class reference
+follows the scalars. When `e3` follows the sixth integer directly, the fourth
+integer is the zero-based position of the entity in `segtab`. When a seventh
+integer comes before `e3`, the fourth integer is the external identifier of the
+entity. The ends of the saved line are not the ends of the section entity. When
+the entity is a line that holds `u` or `v`, and both saved ends have the same
+value on that axis, this value is the coordinate of both entity ends.
 The `S2D<N>` header, complete placement fields, and complete reference rows
 remain present when a later field or row is incomplete.
 The in-plane orientation is the unique referenced plane not parallel to the
@@ -8021,6 +8124,25 @@ exactly at the field-group width. A raw `verhor` value of `f5` adds one field be
 `radius`.
 
 `segtab` and `ent_tab` compact identifiers may use `e3` as the tail byte of a two-byte compact integer. Such a tail is data, not a row delimiter. A `segtab` replay row is accepted only when its complete positional fields end at `e2`. An `ent_tab` replay row begins after a structural `e3`, ends with its zero field, and its external identifier joins a decoded `segtab` row.
+
+The first two direction fields of a line row are the components of its unit
+direction along section `u` and `v`. A zero component states that both ends of
+the line have the same coordinate on that axis. Two zero components state no
+direction. A component of `f6` is not zero. When neither component is zero, the
+line is oblique and its ends differ on both axes. Two `f6` components give no
+direction to the decoder.
+
+The other section rows have priority over a line direction and over the saved
+line of a section reference. A direction or a saved line that contradicts them
+supplies no coordinate and charges `section.line-evidence-contradiction`.
+Directions and saved lines that contradict each other supply no coordinate
+either and charge the same loss.
+When `verhor` or an orientation incidence fixes a coordinate of the line, a
+direction that fixes the other coordinate, or that is oblique, is a
+contradiction. A direction that fixes the same coordinate adds nothing. A saved
+line whose two ends differ on the fixed coordinate of its line is one
+contradiction. That coordinate comes from `verhor` or an incidence, and from the
+direction only when stored end coordinates do not contradict the direction.
 
 For line rows, `verhor = 0` constrains the line vertical in section coordinates and `verhor = 1` constrains it horizontal. Other `verhor` values are not direction selectors.
 
@@ -8519,13 +8641,24 @@ Equal identifiers do not select one bounded face instance when that reference
 has several contour-defined outer boundaries. A missing namespace match does
 not permit an ordinal or nearest-identifier face assignment.
 
+On a face of a solid, the first index slot selects the color of the side
+outside the material. The direction of the carrier surface normal does not
+change this. A defined first index with an undefined second slot therefore
+selects the outside color of that face. The meaning of a second index that
+differs from the first, and the slot order on a face of an open surface or
+quilt, are not known (TP-13).
+
 The decoder binds equal defined side indices to the only face with that
-native face-reference identifier. Split faces and a surface identifier alone
-leave the owner unread. The assumed part reference binds to the product
-definition. Assembly
-part references, conflicting duplicate element rows, unequal side indices,
-single-sided surface colors, missing indices, and unmatched model-item
-identifiers charge `appearance.element-unresolved` and get no binding.
+native face-reference identifier. It binds a defined first index with an
+undefined second slot in the same way when the decoded body of that face is a
+solid. A solid whose decoded body is not closed does not meet this condition.
+Split faces and a surface identifier alone leave the owner unread. The
+assumed part reference binds to the product definition. Assembly
+part references, conflicting duplicate element rows, unequal defined side
+indices, an undefined first index with a defined second index, a single
+defined index on a face whose decoded body is not a solid, missing color
+rows, and unmatched model-item identifiers charge
+`appearance.element-unresolved` and get no binding.
 One note per reason lists the elements.
 Two undefined slots select no color.
 
@@ -8947,12 +9080,9 @@ entry with state `00` relates its new surface to a surface of another feature.
 A missing or ambiguous relation leaves the face unread. The operation is
 native `creo:designated_area`. Its options retain the face and new surface ids.
 
-A positional `MdlRefInfo` list starts with `<feature> f6`, an optional `f7`
-class reference, and `f8 <count> f7 <array-class> fb e3 f7 <array-class + 1>`.
-Only a complete counted list supplies operands. Each name entry stores
-`<entity> <reference-type> <source-feature> <name> 00`
-and repeats the entity id twice before its attribute. Identity lanes accept
-packed three-byte integers. Type `180`, attribute `00`, names a sketch loop;
+The entries of the positional `MdlRefInfo` lists of the feature supply the
+operands. Only a list that holds its stored count supplies them.
+Type `180`, attribute `00`, names a sketch loop;
 type `62`, attribute `08`, names a curve of the loops. Distinct entries from
 one sketch state `creo:sketch_loop_feature`, `creo:sketch_loop_ids` and
 `creo:sketch_loop_curve_ids` in stored order. An unlisted sketch feature is

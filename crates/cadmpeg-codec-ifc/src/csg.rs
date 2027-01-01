@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::tessellation::fan_indices;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -377,13 +378,13 @@ pub(crate) fn decode_boolean_result(
     // Exact single-convex intersection (when B is convex planar, keep A clipped against B).
     if op == "INTERSECTION" {
         if let Some(pb) = &planes_b {
-            return match clip_mesh_by_convex_planes(&mesh_a, pb) {
+            return match clip_mesh_by_convex_planes(&mesh_a, pb, &graph.off_outline) {
                 Ok(m) => BoolOutcome::Mesh(m),
                 Err(msg) => BoolOutcome::Invalid(msg),
             };
         }
         if let Some(pa) = &planes_a {
-            return match clip_mesh_by_convex_planes(&mesh_b, pa) {
+            return match clip_mesh_by_convex_planes(&mesh_b, pa, &graph.off_outline) {
                 Ok(m) => BoolOutcome::Mesh(m),
                 Err(msg) => BoolOutcome::Invalid(msg),
             };
@@ -463,10 +464,12 @@ fn apply_half_space_op(
         };
         if is_intersection {
             // INTERSECTION(A, bounded_HS): keep region inside material half-space AND inside polygon prism.
-            let half_clipped = match clip_mesh_by_half_space(base_mesh, plane_pt, keep_normal) {
-                Ok(m) => m,
-                Err(msg) => return BoolOutcome::Invalid(msg),
-            };
+            let half_clipped =
+                match clip_mesh_by_half_space(base_mesh, plane_pt, keep_normal, &graph.off_outline)
+                {
+                    Ok(m) => m,
+                    Err(msg) => return BoolOutcome::Invalid(msg),
+                };
             let mut poly = poly_2d;
             strip_closing_duplicate_2d(&mut poly);
             if poly.len() < 3 {
@@ -507,7 +510,11 @@ fn apply_half_space_op(
                 ];
                 prism_planes.push((edge_pt, out_n));
             }
-            return match clip_mesh_by_convex_planes(&half_clipped, &prism_planes) {
+            return match clip_mesh_by_convex_planes(
+                &half_clipped,
+                &prism_planes,
+                &graph.off_outline,
+            ) {
                 Ok(m) => BoolOutcome::Mesh(m),
                 Err(msg) => BoolOutcome::Invalid(msg),
             };
@@ -516,16 +523,15 @@ fn apply_half_space_op(
             base_mesh,
             plane_pt,
             keep_normal,
-            prism_origin,
-            prism_x,
-            prism_y,
+            [prism_origin, prism_x, prism_y],
             &poly_2d,
+            &graph.off_outline,
         ) {
             Ok(clipped) => BoolOutcome::Mesh(clipped),
             Err(msg) => BoolOutcome::Invalid(msg),
         }
     } else {
-        match clip_mesh_by_half_space(base_mesh, plane_pt, keep_normal) {
+        match clip_mesh_by_half_space(base_mesh, plane_pt, keep_normal, &graph.off_outline) {
             Ok(clipped) => BoolOutcome::Mesh(clipped),
             Err(msg) => BoolOutcome::Invalid(msg),
         }
@@ -892,11 +898,12 @@ fn partition_mesh_by_convex_planes(mesh: &RawMesh, planes: &[(Vec3, Vec3)]) -> C
 fn clip_mesh_by_convex_planes(
     mesh: &RawMesh,
     planes: &[(Vec3, Vec3)],
+    off_outline: &std::cell::Cell<usize>,
 ) -> Result<RawMesh, &'static str> {
     let mut cur = mesh.clone();
     for &(plane_pt, out_n) in planes {
         let keep_in = [-out_n[0], -out_n[1], -out_n[2]];
-        cur = clip_mesh_by_half_space(&cur, plane_pt, keep_in)?;
+        cur = clip_mesh_by_half_space(&cur, plane_pt, keep_in, off_outline)?;
     }
     Ok(cur)
 }
@@ -957,10 +964,10 @@ fn emit_polys(
         if poly.len() < 3 {
             continue;
         }
-        let i0 = intern(poly[0], verts)?;
-        for pair in poly[1..].windows(2) {
-            let i1 = intern(pair[0], verts)?;
-            let i2 = intern(pair[1], verts)?;
+        for [a, b, c] in fan_indices(poly.iter().copied()) {
+            let i0 = intern(a, verts)?;
+            let i1 = intern(b, verts)?;
+            let i2 = intern(c, verts)?;
             if i0 != i1 && i1 != i2 && i2 != i0 {
                 let p0 = verts[usize::try_from(i0).unwrap_or(0)];
                 let p1 = verts[usize::try_from(i1).unwrap_or(0)];

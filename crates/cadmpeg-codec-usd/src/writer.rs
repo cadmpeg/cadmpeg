@@ -87,7 +87,8 @@ const PROTOTYPES: &str = "Prototypes";
 const PROTOTYPE: &str = "Prototype";
 const LOOKS: &str = "Looks";
 const MATERIAL_BINDING_API: &str = "prepend apiSchemas = [\"MaterialBindingAPI\"]";
-pub(super) const MILLIMETRES_PER_METRE: f64 = 1000.0;
+pub(super) const MILLIMETRES_PER_METRE: f64 =
+    cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 const UP_AXIS_OP: &str = "xformOp:rotateX:upAxis";
 const DEFAULT_UP_AXIS: UpAxis = UpAxis::Z;
 const GROUP_FAMILY: &str = "triangleGroup";
@@ -193,7 +194,7 @@ pub(crate) fn plan(
         );
         // A face the session refused is no unmeshed face but the session's
         // refusal (§2.5).
-        if let Some(limit) = ctx.resource_refusal() {
+        if let Some(limit) = ctx.resource_refusal().or(writer.unwritten.refusal) {
             return Err(CodecError::ResourceLimit(limit));
         }
         let LayerOutcome::Done {
@@ -216,7 +217,7 @@ pub(crate) fn plan(
         drop(writer);
         let (text, spooled) = match text {
             LayerText::Held(text) => (text.into_bytes(), None),
-            LayerText::Spooled(digest) => (Vec::new(), Some(digest)),
+            LayerText::Spooled(payload) => (Vec::new(), Some(payload)),
         };
         let body = {
             let mut body = ExportBody::new(
@@ -236,7 +237,7 @@ pub(crate) fn plan(
             body.losses = losses;
             body.notes = vec![format!("USDA {version} text layer, {}", units_note(metres))];
             match spooled {
-                Some(digest) => body.with_spooled(digest),
+                Some(payload) => body.with_spooled(payload),
                 None => body,
             }
         };
@@ -302,6 +303,7 @@ struct Unwritten {
     solver_properties: usize,
     outside_pcurve_ranges: usize,
     unmeshed: Vec<String>,
+    refusal: Option<cadmpeg_core::decode::ResourceLimit>,
     coarse: Vec<String>,
     fallback_normals: Vec<String>,
     sense_reversed: Vec<String>,
@@ -572,14 +574,14 @@ fn mesh_properties(out: &mut Emitter, units: f64, tessellation: &Tessellation) {
 
 enum LayerText {
     Held(String),
-    Spooled(cadmpeg_ir::hash::digest::Sha256Digest),
+    Spooled(cadmpeg_ir::hash::spooled::SpooledPayload),
 }
 
 fn spool_text(
     spool: &dyn cadmpeg_core::decode::Spool,
     chunks: impl IntoIterator<Item = String>,
 ) -> LayerText {
-    let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
+    let mut sink = cadmpeg_ir::hash::spooled::SpoolSink::new(spool);
     for chunk in chunks {
         sink.write_shared(std::sync::Arc::new(chunk.into_bytes()));
     }
@@ -595,10 +597,11 @@ enum LayerOutcome {
     NeedsBufferedRewrite,
 }
 
-struct Writer<'ir, 'spool> {
+struct Writer<'ir> {
     pending: std::collections::VecDeque<brep_array::QueuedBody<'ir>>,
     prepared: std::collections::VecDeque<brep_array::Prepared<'ir>>,
     definitions: FastMap<&'ir ProductDefinitionId, &'ir ProductDefinition>,
+    root_definition: Option<&'ir ProductDefinition>,
     occurrences: FastMap<&'ir OccurrenceId, &'ir Occurrence>,
     display: DisplayIndex<'ir>,
     placed: DisplayQueries<'ir>,
@@ -607,7 +610,7 @@ struct Writer<'ir, 'spool> {
     supports: usize,
     version: &'static str,
     out: Emitter,
-    stream: Option<text::StreamState<'spool>>,
+    stream: Option<text::StreamState>,
     unwritten: Unwritten,
     materials: BTreeMap<String, String>,
     group_bindings: BTreeMap<String, &'ir AppearanceBinding>,
@@ -666,7 +669,7 @@ enum MeshTessellation<'a> {
     Consumed(&'a cadmpeg_ir::ids::TessellationId),
 }
 
-impl<'ir, 'spool> Writer<'ir, 'spool> {
+impl<'ir> Writer<'ir> {
     fn new(
         ctx: &'ir DecodeContext<'ir>,
         ir: &'ir CadIr,
@@ -773,7 +776,14 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             }
         }
         let owned = cadmpeg_ir::products::stated_definitions(&ir.model.product_definitions)
-            .flat_map(|definition| definition.bodies.iter().cloned())
+            .flat_map(|definition| {
+                definition.bodies.iter().cloned().chain(
+                    definition
+                        .instance_bodies
+                        .iter()
+                        .flat_map(|instance| instance.bodies.iter().cloned()),
+                )
+            })
             .collect();
         let mut placers: BTreeMap<&ProductDefinitionId, Vec<&ProductDefinitionId>> =
             BTreeMap::new();
@@ -834,6 +844,11 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 (idx, positions(ir))
             }
         };
+        let root_definition = ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|definition| definition.is_root());
         let root_prim = root_prim(ir);
         Ok(Self {
             ir,
@@ -850,6 +865,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             placed: DisplayQueries::of(ir),
             group_bindings,
             definitions,
+            root_definition,
             occurrences,
             face_bindings: BTreeSet::new(),
             colored_faces: BTreeSet::new(),
@@ -961,15 +977,10 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
     fn layer_with_workers_and_spool(
         &mut self,
         workers: usize,
-        spool: Option<&'spool dyn cadmpeg_core::decode::Spool>,
+        spool: Option<&dyn cadmpeg_core::decode::Spool>,
         allow_live_stream: bool,
     ) -> LayerOutcome {
-        let root_definition = self
-            .ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.is_root());
+        let root_definition = self.root_definition;
         let root_prim = self.root_prim.take();
         let roots: Vec<&Occurrence> = match (&root_prim, root_definition) {
             (Some(root), _) => vec![root],
@@ -1128,8 +1139,8 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             for chunk in chunked.chunks {
                 stream.flush_chunk(chunk);
             }
-            let (digest, holds_prims) = stream.finish();
-            let text = LayerText::Spooled(digest);
+            let (payload, holds_prims) = stream.finish();
+            let text = LayerText::Spooled(payload);
             return self.layer_done(chunked.meta, initial.values, holds_prims, text);
         }
         if let Some(spool) = spool.filter(|_| !needs_rewrite) {
@@ -1370,15 +1381,34 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         (effective, expand, path)
     }
 
-    fn definition_bodies(&self, definition: &ProductDefinition) -> Vec<&'ir Body> {
-        definition
-            .bodies
+    fn effective_bodies(
+        &self,
+        definition: &ProductDefinition,
+        path: &[&Occurrence],
+    ) -> Vec<&'ir Body> {
+        let bodies = self
+            .root_definition
+            .and_then(|root| {
+                cadmpeg_ir::products::instance_bodies(root, path, |id| {
+                    self.definitions.get(id).copied()
+                })
+            })
+            .unwrap_or(definition.bodies.as_slice());
+        bodies
             .iter()
             .filter_map(|id| {
                 self.index
                     .bodies(id.as_str(), cadmpeg_ir::index::StandardIndex)
             })
             .collect()
+    }
+
+    fn has_instance_bodies_on(&self, path: &[&Occurrence]) -> bool {
+        self.root_definition.is_some_and(|root| {
+            cadmpeg_ir::products::instance::has_instance_bodies_on(root, path, |id| {
+                self.definitions.get(id).copied()
+            })
+        })
     }
 
     fn queue_occurrence(
@@ -1393,10 +1423,11 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             return;
         };
         let (_, expand, path) = Self::effective(occurrence, ancestors);
+        let expand = expand || self.has_instance_bodies_on(&path);
         if !expand && self.shared.contains_key(&definition.id) {
             return;
         }
-        let bodies = self.definition_bodies(definition);
+        let bodies = self.effective_bodies(definition, &path);
         let meshes = self.definition_meshes(&occurrence.prototype);
         let children: Vec<&'ir Occurrence> = self
             .owned_occurrences(definition)
@@ -1432,7 +1463,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         let definition = self.definitions.get(id).copied()?;
         let mut prototype = Prototype {
             source_name: definition.source_name.as_deref(),
-            bodies: self.definition_bodies(definition),
+            bodies: self.effective_bodies(definition, &[]),
             occurrences: self.owned_occurrences(definition),
             meshes: self.definition_meshes(id),
             sole: false,
@@ -1517,6 +1548,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
     ) -> bool {
         let root = root.map(|(name, _)| name);
         let (mut effective, expand, path) = Self::effective(occurrence, ancestors);
+        let expand = expand || self.has_instance_bodies_on(&path);
         let definition = self.definitions.get(&occurrence.prototype).copied();
         if self.presence.absence(&path).is_some() {
             effective.to_mut().suppressed = Some(true);
@@ -1667,7 +1699,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         }
         let bodies = definition
             .filter(|_| !shared)
-            .map(|d| self.definition_bodies(d))
+            .map(|d| self.effective_bodies(d, &path))
             .unwrap_or_default();
         let meshes: Vec<&'ir Tessellation> = if shared {
             Vec::new()
@@ -1822,7 +1854,8 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
     }
 
     fn is_leaf(&self, occurrence: &Occurrence) -> bool {
-        let (_, expand, _) = Self::effective(occurrence, &[]);
+        let (_, expand, path) = Self::effective(occurrence, &[]);
+        let expand = expand || self.has_instance_bodies_on(&path);
         self.children(occurrence).is_empty()
             && (expand || !self.shared.contains_key(&occurrence.prototype))
             && self
@@ -1833,7 +1866,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     self.collapsed_child(
                         occurrence,
                         definition,
-                        &self.definition_bodies(definition),
+                        &self.effective_bodies(definition, &path),
                         &self.definition_meshes(&definition.id),
                         self.placed_binding(occurrence, expand).is_some(),
                     )
@@ -2066,6 +2099,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 self.unwritten.unprojected_guides += prepared.unprojected_guides;
                 self.unwritten.outside_pcurve_ranges += prepared.outside_pcurve_ranges;
                 self.unwritten.unmeshed.extend(prepared.faults.unmeshed);
+                self.unwritten.refusal = self.unwritten.refusal.or(prepared.refusal);
                 self.unwritten.coarse.extend(prepared.faults.coarse);
                 self.unwritten
                     .fallback_normals
@@ -2372,7 +2406,7 @@ pub(super) fn ordered_records<'ir, T>(
     out.into_iter().map(|(_, record)| record).collect()
 }
 
-impl<'ir> Writer<'ir, '_> {
+impl<'ir> Writer<'ir> {
     fn own_face_color(
         &mut self,
         face: &cadmpeg_ir::ids::FaceId,
@@ -2948,6 +2982,22 @@ impl<'ir> Writer<'ir, '_> {
             cadmpeg_ir::eval::edge_range::whole_range(&self.index, curve).filter(|_| !open || nurbs)
         };
         let mut written = curve_nurbs(curve, range.or_else(whole), ends)?;
+        if range.is_none() && open && nurbs {
+            if let Some((start, end)) = ends {
+                let reach = records::edge_reach(&self.index, edge, self.ir.tolerances.linear.get());
+                let placed = crate::brep::nurbs::Nurbs {
+                    degree: usize::try_from(written.degree).ok()?,
+                    knots: written.knots.clone(),
+                    points: written.points.iter().map(|p| [p.x, p.y, p.z]).collect(),
+                    weights: written.weights.clone(),
+                };
+                let (_, start_sq) = placed.nearest_with_distance([start.x, start.y, start.z])?;
+                let (_, end_sq) = placed.nearest_with_distance([end.x, end.y, end.z])?;
+                if start_sq.sqrt() > reach || end_sq.sqrt() > reach {
+                    return None;
+                }
+            }
+        }
         written.whole |= open && nurbs && range.is_none();
         Some(written)
     }

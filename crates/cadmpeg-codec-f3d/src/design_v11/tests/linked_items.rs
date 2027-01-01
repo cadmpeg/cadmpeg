@@ -7,7 +7,7 @@ use super::*;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup;
 
-fn stated(
+pub(super) fn stated(
     kind: DesignFeatureKind,
     record: u32,
     states: Option<(i64, i64)>,
@@ -25,14 +25,14 @@ fn stated(
     scope
 }
 
-fn item(states: Option<(i64, i64)>, linked: &[u32]) -> DesignParameterScope {
+pub(super) fn item(states: Option<(i64, i64)>, linked: &[u32]) -> DesignParameterScope {
     let mut item = stated(DesignFeatureKind::Extrude, 10, states);
     item.display_name = Some("Pocket".to_owned());
     item.linked_scopes = [10].into_iter().chain(linked.iter().copied()).collect();
     item
 }
 
-fn records(features: &[Feature], scopes: &[DesignParameterScope]) -> Vec<u32> {
+pub(super) fn records(features: &[Feature], scopes: &[DesignParameterScope]) -> Vec<u32> {
     features
         .iter()
         .map(|feature| {
@@ -176,7 +176,7 @@ fn a_linked_scope_without_a_state_follows_an_item_without_one() {
         (DesignFeatureKind::SplitFace, None, None, &[10, 11]),
         (DesignFeatureKind::Extrude, None, Some((3, 4)), &[10]),
         (DesignFeatureKind::Extrude, Some((3, 4)), None, &[10]),
-        (DesignFeatureKind::JointOrigin, None, None, &[10]),
+        (DesignFeatureKind::JointOrigin, None, None, &[10, 11]),
     ] {
         let mut item = stated(kind.clone(), 10, item_states);
         item.linked_scopes = vec![10, 11];
