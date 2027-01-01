@@ -569,7 +569,7 @@ For a version 11 native operation, a source dimension uses `sldprt:<dimension na
 
 A stored Keywords member begins with the XML declaration `<?xml version="1.0" encoding="UTF-8"?>` and CRLF before the `Keywords` root, after lead byte `86`, after lead byte `85`, or with no lead byte (CM-17).
 
-PNG preview dimensions and encoding fields are in `IHDR`. BMP thumbnail width, height, planes, bit depth, compression, and image size are in the 40-byte BITMAPINFOHEADER after the leading file-size word. The `swSolidWorks` XML root carries version, creation time, and path; its `swModel` child carries model and configuration names.
+PNG preview dimensions and encoding fields are in `IHDR`. BMP thumbnail width, height, planes, bit depth, compression, and image size are in the 40-byte BITMAPINFOHEADER after the leading file-size word. The `swSolidWorks` XML root carries version, creation time, and path; its `swModel` child carries model and configuration names. A preview or thumbnail whose header does not read states no dimensions, and `metadata.preview-unreadable` reports it. A stored UTF-16 string with an unpaired surrogate keeps U+FFFD in its place, and `metadata.text-replaced` reports it.
 
 `Contents/Config-0-Partition` and `Contents/Config-0-Deltas` carry body B-rep records. `Contents/Config-0-ResolvedFeatures` carries feature-input objects and nested Parasolid streams. A nested stream whose Parasolid description begins `: TRANSMIT FILE` has a kernel transmit header. This header and its numeric `SCH_<n>_…` schema do not identify a sketch or a support snapshot, and a sketch that a planar face of a stream under this header gives has no source name. A nested kernel transmit with a solid BODY (`body_type` `1`) established by the typed ownership graph is a solid-body snapshot. Its planar faces are not sketch profiles. A nested kernel transmit with a sheet BODY (`body_type` `3`) under the same kernel header and numeric `SCH_<n>_…` schema is a support-face snapshot. Its planar faces are not sketch profiles. The snapshot holds the plane of a sketch of the part. Where every face of the snapshot is planar on one plane and that plane is the plane of a sketch of the part, the sketch states the plane and the decoder transfers no geometry from the snapshot. The decoder sets the snapshot's planes against the stored sketch planes under Rule H1 ([cadir-v11.md](../cadir-v11.md)). A snapshot whose faces lie on no plane of a sketch of the part keeps its native form: the decoder retains the snapshot and charges `feature.input-support-face-retained`. Which sketch a retained snapshot supports is open item DI-129. A nested stream described by the sketch's name with schema `SCH_SW_33103_11000` is the sketch's profile. Legacy compound documents with no `ResolvedFeatures` stream store the same feature-input arena directly in the numeric `Contents/Config-N` stream. When explicit `ResolvedFeatures` streams exist, plain `Config-N` streams do not supply classes to the native feature-input index, nor modeling operations, parameters or configuration state. The design layer reads from them the class that they declare for an object, where the record has none (§ feature-manager layouts below). A numeric `Config-N` stream containing `sgSketch` and at least one sketch-entity class is a supplemental config-object lane. Its complete persistent component paths remain operation operands when they bind uniquely to an already classified history feature. When `moFeatureDimHandle_c` is present, only sketch markers before its first declaration belong to user sketch objects; later markers belong to display state. Without that declaration, the sketch-marker interval extends to the end of the lane. Runs separated by at least 4096 bytes are distinct sketch objects. The runs bind in stream order to otherwise unrepresented non-origin sketch history objects in ascending source-identifier order, and only when the run and owner counts are equal. A sketch history object that states no source identifier enters no roster, so the counts differ and no run binds. A sketch history object is represented when a `ResolvedFeatures` lane holds a sketch marker with coordinates inside its object. When the runs before the first `moFeatureDimHandle_c` declaration and the owners differ in count, and the runs of the whole lane equal the owners in count, the runs of the whole lane are the sketch objects. A sketch alias is a sketch history object named `<base><n>` for decimal `n` that repeats exactly one sketch history object `base` of the same history with the same XML element tag, resolved feature-input class, ordered content, and complete parameter map. This is the planar sketch alias rule below. Where the runs and the owners differ in count and equal in count the owners other than the aliases, the aliases own no run. A sketch of a supplemental lane takes the one support frame that the objects of its feature in the `ResolvedFeatures` lanes state, before a plane record of its own lane. Constraint-bearing markers in a bound run belong to the same sketch object as the run's geometry markers. `Config-0-GhostPartition`, `Contents/Definition`, and `Config-0-LWDATA` are separate payload families.
 
@@ -3024,19 +3024,26 @@ to the next object of a feature that is not a bend or a profile feature. An
 object name that names no feature does not end these bytes. From the end of the
 `moCompSheetmetalFeat_c` declaration, the parameters hold:
 
-- at +111, an f64: the thickness in metres;
-- at +119, the class of the fixed face (`moSingleFaceRef_w`) and its
-  reference, which ends in the component path of the face;
+- at +101, a u16 count of object references, which is the bend count, and
+  that many references (each the index of an object: a u16, or u16 `0x7fff`
+  and a u32);
+- a u32 whose role is open;
+- an f64: the thickness in metres;
+- the class of the fixed face (`moSingleFaceRef_w`) and its reference, which
+  ends in the component path of the face. The selection role of its component
+  vector can be zero. A nonzero u32 and four zero bytes can stand between two
+  components of the path;
 - after the reference, the four f64 `-1`, `1`, `1`, `-1`;
 - two u32 `0` and a u32 whose role is open;
 - an f64: the relief ratio (`0.5` in the files known to the project);
 - an f64: the default inner bend radius in metres, which is the value of the
   feature's `D1`;
 - an f64: the default gap in metres;
-- u32 `0` and a u32 count of bends;
+- u32 `0` and a u32 count of bends, which is `0` for a body whose faces meet
+  in no bend;
 - that many bend elements.
 
-The head of the parameters, up to the class of the fixed face, is the record
+The head of the parameters, up to the first reference, is the record
 [sheet_metal_convert_parameters_head](../layouts/sldprt.md#sheet_metal_convert_parameters_head).
 
 A bend element is the class of `moSingleBendData_c`, an f64 radius, a u32 flag,
@@ -3096,9 +3103,15 @@ A Corner Relief is a `SheetMetalKind::CornerRelief` (`cadir-v11.md` §6.6) with 
 
 A Hem (`moHem_c`) names, in stream order, its profile feature and its bend. The bend is written with a class tag, so its record can have no class. The hem's `D7` is its length and `D8` its gap. The bend object stands inside the hem object, before the hem's own dimensions, so the first `D1` and `D4` after the bend's name are the bend's and a later `D1` is the hem's. The bend's `D1` is the inner radius of the fold and `D4` its angle. In a flat or an open hem `D4` is π and `D1` is half of `D8`. The length runs parallel to the sheet from the outer apex of the fold to the free end of the hem.
 
-The edge chain of the hem follows the bend and the dimensions. The first `moHemEdgeChain_c` of a stream declares its class in place, with a u16 element count and that many `moHemEdgeChainElement_c` objects. An element holds the edge reference of one picked edge. The first two hops of the reference are the two faces beside the edge, and the other hops are the faces at its ends. A chain of one element gives the picked edge.
+The edge chain of the hem follows the bend and the dimensions. The first `moHemEdgeChain_c` of a stream declares its class in place, and a later one writes its class token. A u16 element count follows, and that many `moHemEdgeChainElement_c` objects, each with its declaration or its class token. An element holds the edge reference of one picked edge. The first two hops of the reference are the two faces beside the edge, and the other hops are the faces at its ends. A chain of one element gives the picked edge.
 
-A hem whose fold has these values is a `Hem` of the form `FlatOrOpen`, its length measured from the outer apex. The stored word that selects a flat or an open hem is not read (open item EV-247). Its edge is a native pick within the feature that made the faces beside the edge, and it is `Unread` where the chain is not read or has more than one element. The final body states the side of the hem: where the face beside the picked edge that the body keeps bounds the inner cylinder of the hem's bend, the hem folds over that face (`SelectedEdgeFace`), and where it bounds the outer cylinder, the hem folds over the other face (`OppositeFace`). The place of the fold against the edge is not read. The feature is marked `unstated: members`. A hem with other values stays native. A native and a typed hem charge `design.sheet-hem-unread`.
+A hem whose fold has these values is a `Hem` of the form `FlatOrOpen`, its length measured from the outer apex. The stored word that selects a flat or an open hem is not read (open item EV-247).
+
+A hem that has neither `D7` nor `D8`, and whose own `D1` and `D4` are the radius and the angle of its bend, has the form `Rolled` where the final body shows that the fold ends free: each inner cylinder of the bend touches one plane, and its other end lies on a plane through its axis. A tear-drop hem goes on from its fold in a tangent face, so its inner cylinder touches a plane at both ends, and it stays native.
+
+The edge of a typed hem is a native pick within the feature that made the faces beside the edge, and it is `Unread` where the chain is not read or has more than one element. The final body states the side of the hem: where the face beside the picked edge that the body keeps bounds the inner cylinder of the hem's bend, the hem folds over that face (`SelectedEdgeFace`), and where it bounds the outer cylinder, the hem folds over the other face (`OppositeFace`). The two hops beside the edge name their faces by class, producer, time stamp and local identifier: a base flange of an open profile gives its two large faces one local identifier, and the class (`moFromSktEntSurfIdRep_c` or `moThinOffsetSurfIdRep_c`) tells them apart.
+
+The place of the fold against the edge is read where one of the two faces is the closing face (`moThinClosingSurfIdRep_c`) of a base flange whose profile sketch is a run of lines. The sheet of that flange ended at an open end of the sketch. Where the outer cylinder of the bend touches the plane across the sheet through that end, the place is `TangentToSide`; where the axis of the bend lies in that plane, it is `AtEdge`. On another edge the place is not read. A hem that lacks its edge, its side or its place is marked `unstated: members` and charges `design.sheet-hem-unread`, as a native hem does. A hem with other values stays native.
 
 The thickness of a `moTemplateSheetMetal_c` is also the value of its thickness dimension object, a `ParallelPlaneDistanceDim_c` that the object stream declares after the template. A `moSMEnvTableFeat_c` object can stand between the template and that declaration. The object holds the thickness in metres in four f64 cells, at +0, +24, +170 and +194 from the first cell. The four cells state one value, and the cell values can differ in the last bits. The Keywords text of the thickness dimension is that value rounded to the document's length precision, so the cells give the exact thickness. A template whose stream writes the dimension class as a token and does not declare it after the template has no such cells. The scalar named `D1` that the template holds is its bend radius in metres, the inner radius of a bend. The radius and the thickness equal the radius and the thickness of the concentric bend cylinders that the template's default bends produce. A bend whose own `D1` differs from the template's has other cylinders.
 
@@ -5205,6 +5218,10 @@ A flexible sub-assembly also has records whose paths start in its own document. 
 
 A choice that differs from the component's own state is an override of the root occurrence, with the path below it and `visible` (CADIR §8.1). When one reference does not lead to an object of its class, a list with more than one component has no state, or two `Contents/CMgr` sections differ, no choice is transferred. One `assembly.nested-visibility-not-transferred` loss counts the choices that are not transferred.
 
+### 11.12 Components that the assembly cuts
+
+A feature of an assembly can cut its components. `Attachments/Config-<N>_caBodyPartition_<key>` holds the bodies that one component has after these cuts in configuration `N`, as a Parasolid partition (§3) in the frame of the part document. `<key>` is sixteen hexadecimal digits. No record that names the component of a key is known, so the reader places none of these bodies: the component keeps the bodies of its part document, and the reader reports `assembly.cut-components-not-placed`.
+
 ## 12. Codec digests
 
 The `SourceFidelity.codec_digests` of a SLDPRT decode (CADIR §3.1, Rule B) holds the SHA-256 digests below. Each digest covers the canonical JSON of the records its row names, as the decode states them; `sldprt_pmi_local_sha256` covers their compact JSON. Each covers values computed with floating-point functions.
@@ -5424,7 +5441,7 @@ Heights and widths convert to millimetres by a factor of `1000` (§9). Where `Co
 
 ### 14.3 Sheet previews, views, and referenced models
 
-- `Images/Sheet_<N>` holds a PNG preview for 0-based sheet `N`.
+- `Images/Sheet_<N>` holds a PNG preview for 0-based sheet `N`. A section without the PNG signature is reported by `sldprt/drawing.sheet-image-unreadable`, and its sheet has no preview.
 - `Contents/Definition` declares drawing views with MFC class declarations such as `moAbsoluteView`, `moUnfoldedView`, `moDetailView`, `moSectionView`, `moProjectedView`, `moRelativeView`, and `moBreakView`. View geometry, projections, dimensions, annotations, and tables are not transferred and charge `drawing.views-not-transferred`.
 - `Header2` (with `Contents/Definition` as fallback) stores framed UTF-16LE paths ending in `.sldprt` or `.sldasm` (ASCII case-insensitive). Each unique path becomes an external `ProductDefinition` and charges `drawing.models-external`.
 - `docProps/core.xml` (`lastModifiedBy`, `created`, `modified`) and `docProps/app.xml` (`Application`, `AppVersion`, `Company`) supply document metadata attributes when present.

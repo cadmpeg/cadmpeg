@@ -671,9 +671,7 @@ impl<'a> Reader<'a> {
             .as_slice()
             .iter()
             .filter(|pick| pick.context.is_none());
-        if own.any(|pick| matches!(pick.target, PickTarget::Native { .. }))
-            && self.out.native.last() != Some(&self.feature.id)
-        {
+        if own.any(|pick| matches!(pick.target, PickTarget::Native { .. })) {
             self.out.native.push(self.feature.id.clone());
         }
     }

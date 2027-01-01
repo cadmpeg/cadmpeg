@@ -373,7 +373,7 @@ fn report_untyped_material_distances(
             &mut report.losses,
             F3dLossCode::MaterialDistanceUnitUntyped,
             format_args!(
-                "{count} Protein texture Distance property value(s) retain an untyped unit tag; their typed texture carriers were omitted. Records: {textures}."
+                "{count} Protein texture Distance property value(s) retain an untyped unit tag; their textures omit those distances. Records: {textures}."
             ),
         );
     }

@@ -116,3 +116,13 @@ fn parameter_point_is_finite_rejects_a_nonfinite_coordinate_in_either_slot() {
         assert!(!Point2::new(1.0, value).is_finite());
     }
 }
+
+#[test]
+fn stored_axes_are_orthonormal_only_within_both_limits() {
+    let x = super::Vector3::new(1.0 + 1.0e-7, 0.0, 0.0);
+    let y = super::Vector3::new(1.0e-3, 1.0, 0.0);
+    assert!(x.is_orthonormal_with(y, 1.0e-6, 1.0e-2));
+    assert!(!x.is_orthonormal_with(y, 1.0e-8, 1.0e-2));
+    assert!(!x.is_orthonormal_with(y, 1.0e-6, 1.0e-4));
+    assert!(!x.is_unit_within(1.0e-8));
+}
