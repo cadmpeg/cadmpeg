@@ -1487,13 +1487,14 @@ pub(crate) fn absent_sketch_operands(
     Ok(found)
 }
 
-/// The profiles of Extrudes whose members all select faces that the design
-/// lost and uses from its cache.
+/// The profiles of Extrudes that are not in `read` and whose members all select
+/// faces that the design lost and uses from its cache.
 pub(crate) fn cached_face_profiles(
     scan: &ContainerScan<'_>,
     groups: &[DesignConstructionOperandGroup],
     extrusions: &[crate::design::extrusions::Extrusion<'_>],
     lost: &LostReferences,
+    read: &[SketchlessProfile],
 ) -> Result<Vec<SketchlessProfile>, CodecError> {
     use crate::design::decode::scopes::extrude::pick_normal::pick_normal;
 
@@ -1512,7 +1513,8 @@ pub(crate) fn cached_face_profiles(
         let is_cached = members
             .iter()
             .all(|member| lost.uses_cache(stream, member.value));
-        if members.is_empty() || !is_cached {
+        let is_read = read.iter().any(|held| held.scope_id == scope.id);
+        if members.is_empty() || !is_cached || is_read {
             continue;
         }
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
