@@ -114,7 +114,7 @@ use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstru
 use cadmpeg_f3d_native::records::feature::scope_layout::{
     common_scope_tail_length, fixed_tail_previous_history_offset,
     typed_scope_previous_history_offset, OptionalTailReference, OrdinaryRigidGroupTail,
-    RigidGroupLayout, TYPED_CLOSING_REFERENCE_EXTRA,
+    RigidGroupLayout, PASTE_OWNED_TAIL_LENGTH, TYPED_CLOSING_REFERENCE_EXTRA,
 };
 use cadmpeg_f3d_native::records::feature::{
     assembly, coil, direct_face, scope, scope::DesignParameterScope,
@@ -1033,6 +1033,7 @@ fn decode_header_chunk(
                         work_plane_construction: None,
                         input_selections: None,
                         work_plane_entity: None,
+                        work_plane_component_transform: None,
                     });
                 }
             }
@@ -2727,6 +2728,22 @@ fn unslotted_scope_tail(tail: &[u8], label: usize) -> Option<TailStateAt> {
     Some(at)
 }
 
+/// The timeline state offsets of the tail of a `Base Feature` scope that a paste
+/// object owns. A reference to the object stands in the null reference slot that
+/// ends the 76-byte tail.
+fn paste_owned_scope_tail(tail: &[u8]) -> Option<TailStateAt> {
+    const CLOSING: usize = crate::layout::unslotted_item_tail::LEN - 2;
+    if tail.len() != PASTE_OWNED_TAIL_LENGTH {
+        return None;
+    }
+    let mut end = CLOSING;
+    plain_reference(tail, &mut end)?;
+    if tail.get(end..)? != [0] {
+        return None;
+    }
+    unslotted_scope_tail(&[tail.get(..CLOSING)?, &[0; 2]].concat(), 0)
+}
+
 /// The timeline state offsets of a typed-reference tail in the 196-byte form,
 /// or the Assemble form with one more typed reference. A typed reference can
 /// stand in the null reference slot that ends either form.
@@ -2957,7 +2974,9 @@ fn parse_registered_parameter_scope(
             let fixed_tail = fixed_tail
                 || (kind == "Hole"
                     && reciprocal_hole_tail(bytes.get(kind_end..paired_at)?, record_index)
-                        .is_some());
+                        .is_some())
+                || (selected == Some(scope::DesignFeatureKind::BaseFeature)
+                    && paste_owned_scope_tail(bytes.get(kind_end..paired_at)?).is_some());
             if fixed_tail
                 && fixed_candidate
                     .replace((at, kind_end, tail_length, ScopeTailForm::Fixed, 0))
@@ -3223,6 +3242,7 @@ fn parse_registered_parameter_scope(
             }
             ScopeTailForm::Fixed => plain_scope_tail(bytes, kind_end, paired_at, None)
                 .map(|plain| plain.state)
+                .or_else(|| paste_owned_scope_tail(tail))
                 .or_else(|| {
                     end_anchored_scope_tail(
                         bytes,

@@ -41,6 +41,7 @@ mod combine_tools;
 mod component_mirror;
 pub(crate) mod configurations;
 mod datum;
+mod datum_contexts;
 pub(crate) mod derived_context;
 mod draft;
 mod emboss;

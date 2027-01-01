@@ -19,34 +19,34 @@ use super::{arc_body, build_doc, line_body, make_g2d_proxy, put_f64, put_u32};
 use crate::loss::SolidEdgeLossCode;
 use crate::test_support::decode;
 
-const DIM: &str = "CLSID_JDim";
-const CURVE: u32 = 200;
+pub(super) const DIM: &str = "CLSID_JDim";
+pub(super) const CURVE: u32 = 200;
 const DIMENSION: u32 = 300;
 const PLANE: u32 = 410;
 
-const LINEAR: u8 = 1;
+pub(super) const LINEAR: u8 = 1;
 const ANGLE: u8 = 3;
 const TO_REFERENCE: u8 = 9;
 
-const HORIZONTAL: u8 = 0x00;
+pub(super) const HORIZONTAL: u8 = 0x00;
 const ALIGNED: u8 = 0x01;
 const VERTICAL: u8 = 0x04;
 
-const FIRST: u32 = 0x1;
-const SECOND: u32 = 0x2;
+pub(super) const FIRST: u32 = 0x1;
+pub(super) const SECOND: u32 = 0x2;
 const CENTER: u32 = 0x4;
 const MIDDLE: u32 = 0x20;
 
 /// The offset of the operand count and the length of an entry.
-type Form = (usize, usize);
-const CURRENT: Form = (144, 38);
+pub(super) type Form = (usize, usize);
+pub(super) const CURRENT: Form = (144, 38);
 
 /// The projected line from (1, 2) to (9, 6) mm.
 const SLOPED: [f64; 4] = [0.001, 0.002, 0.009, 0.006];
 
 /// The sketch line from (20, 7) to (30, 31) mm. From its start to the end of
 /// [`SLOPED`] is 11 mm along x and 1 mm along y.
-fn steep() -> (u32, &'static str, Vec<u8>) {
+pub(super) fn steep() -> (u32, &'static str, Vec<u8>) {
     (CURVE, LINE, line_body(0.02, 0.007, 0.03, 0.031))
 }
 
@@ -62,7 +62,7 @@ fn end_to_steep() -> f64 {
 
 /// A driving dimension between two operands, with `reference` in the word before
 /// the value.
-fn dimension(
+pub(super) fn dimension(
     (base, width): Form,
     (kind, orientation): (u8, u8),
     operands: [(u32, u32); 2],
@@ -99,7 +99,9 @@ fn both_orders(curve: u32, proxy: u32) -> [[(u32, u32); 2]; 2] {
 
 /// The distance of the one dimension: its axis, its value in millimetres and its
 /// operands.
-fn distance(result: &DecodeResult) -> (DistanceAxis<Planar>, f64, [&Operand<Planar>; 2]) {
+pub(super) fn distance(
+    result: &DecodeResult,
+) -> (DistanceAxis<Planar>, f64, [&Operand<Planar>; 2]) {
     assert_eq!(reading(result), Reading::Stated);
     let SketchRelation::Distance {
         a,
@@ -126,7 +128,7 @@ fn is_doubled(result: &DecodeResult) -> bool {
 }
 
 /// The projected operand and the sketch operand of a distance.
-fn split([a, b]: [&Operand<Planar>; 2]) -> (&Operand<Planar>, &Operand<Planar>) {
+pub(super) fn split([a, b]: [&Operand<Planar>; 2]) -> (&Operand<Planar>, &Operand<Planar>) {
     if matches!(a, Operand::Entity(_)) {
         (b, a)
     } else {
@@ -154,7 +156,7 @@ fn assert_point(result: &DecodeResult, operand: &Operand<Planar>, [u, v]: [f64; 
     assert!((point.get().u - u).abs() < 1e-9 && (point.get().v - v).abs() < 1e-9);
 }
 
-fn assert_witness_point(operand: &Operand<Planar>, [u, v]: [f64; 2]) {
+pub(super) fn assert_witness_point(operand: &Operand<Planar>, [u, v]: [f64; 2]) {
     let point = witness(operand).point.unwrap().get();
     assert!((point.x - u).abs() < 1e-9 && (point.y - v).abs() < 1e-9);
 }
