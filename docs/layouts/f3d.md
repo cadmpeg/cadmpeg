@@ -13494,6 +13494,8 @@ Parsed by:
 | 82 | 1 | `symmetric` | `u8` | little | spec | the symmetric flag at offset 82 |
 | 83 | 11 | `path_group_reference` | `bytes[11]` | little | spec | a marked reference to the path group at offset 83 |
 | 94 | 8 | `first_distance` | `f64` | little | spec | the first placement distance as an f64 at offset 94 |
+| 102 | 11 | `distance_owner_repeat` | `bytes[11]` | little | spec | marked references to the distance owner at offset 102 and to the path-start record at offset 113 |
+| 113 | 11 | `start_reference` | `bytes[11]` | little | spec | marked references to the distance owner at offset 102 and to the path-start record at offset 113 |
 | 124 | 8 | `start_fraction` | `f64` | little | spec | the start fraction as an f64 at offset 124 |
 | 132 | 4 | `reference_count` | `u32` | little | spec | a u32 reference count at offset 132 |
 
@@ -13503,7 +13505,42 @@ Unstated regions:
 - `11..24` (13 B): The specification states no field in this range.
 - `35..39` (4 B): The specification states no field in this range.
 - `50..55` (5 B): The specification states no field in this range.
-- `102..124` (22 B): The specification states no field in this range.
+
+## `path_pattern_early_settings`
+
+Spec §Assembly operands · layout: byte offsets · size: 128 B
+
+Offsets are relative to the record's indexed header. The counted references follow the prefix, and path_pattern_early_controls follows them.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 124 | 4 | `reference_count` | `u32` | little | spec | its u32 reference count is at offset 124 |
+
+Unstated regions:
+
+- `0..124` (124 B): The fields of path_pattern_settings before its start fraction.
+
+## `path_pattern_early_controls`
+
+Spec §Assembly operands · layout: byte offsets · size: 13 B
+
+Offsets are relative to the end of the counted references of path_pattern_early_settings. The instance entries follow at offset 13.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `compute_option` | `u32` | little | spec | they store the Compute option as a u32 at offset 0 |
+| 8 | 1 | `distance_type` | `u8` | little | spec | the distance-type byte at offset 8 |
+| 9 | 4 | `instance_count` | `u32` | little | spec | the u32 instance count at offset 9 |
+
+Unstated regions:
+
+- `4..8` (4 B): The word that path_pattern_controls stores at offset 12.
 
 ## `path_pattern_controls`
 

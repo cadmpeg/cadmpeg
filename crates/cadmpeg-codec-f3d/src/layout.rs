@@ -10488,10 +10488,44 @@ pub(crate) mod path_pattern_settings {
     pub(crate) const PATH_GROUP_REFERENCE: usize = 83;
     /// Offset of `first_distance` (`f64`, little-endian). Spec §Assembly operands.
     pub(crate) const FIRST_DISTANCE: usize = 94;
+    /// Offset of `distance_owner_repeat` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const DISTANCE_OWNER_REPEAT: usize = 102;
+    /// Offset of `start_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const START_REFERENCE: usize = 113;
     /// Offset of `start_fraction` (`f64`, little-endian). Spec §Assembly operands.
     pub(crate) const START_FRACTION: usize = 124;
     /// Offset of `reference_count` (`u32`, little-endian). Spec §Assembly operands.
     pub(crate) const REFERENCE_COUNT: usize = 132;
+}
+
+/// Byte offsets for the `path_pattern_early_settings` record.
+///
+/// Spec §Assembly operands. Record length 128 B.
+///
+/// ```text
+/// Offsets are relative to the record's indexed header. The counted references follow the prefix, and path_pattern_early_controls follows them.
+/// ```
+pub(crate) mod path_pattern_early_settings {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 128;
+    /// Offset of `reference_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const REFERENCE_COUNT: usize = 124;
+}
+
+/// Byte offsets for the `path_pattern_early_controls` record.
+///
+/// Spec §Assembly operands. Record length 13 B.
+///
+/// ```text
+/// Offsets are relative to the end of the counted references of path_pattern_early_settings. The instance entries follow at offset 13.
+/// ```
+pub(crate) mod path_pattern_early_controls {
+    /// Offset of `compute_option` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const COMPUTE_OPTION: usize = 0;
+    /// Offset of `distance_type` (`u8`). Spec §Assembly operands.
+    pub(crate) const DISTANCE_TYPE: usize = 8;
+    /// Offset of `instance_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const INSTANCE_COUNT: usize = 9;
 }
 
 /// Byte offsets for the `path_pattern_controls` record.

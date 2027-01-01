@@ -46300,10 +46300,19 @@ type = "f64"
 source = "spec"
 anchor = "the first placement distance as an f64 at offset 94"
 
-[[record.gap]]
+[[record.field]]
+name = "distance_owner_repeat"
 offset = 102
-size = 22
-note = "The specification states no field in this range."
+type = "bytes[11]"
+source = "spec"
+anchor = "marked references to the distance owner at offset 102 and to the path-start record at offset 113"
+
+[[record.field]]
+name = "start_reference"
+offset = 113
+type = "bytes[11]"
+source = "spec"
+anchor = "marked references to the distance owner at offset 102 and to the path-start record at offset 113"
 
 [[record.field]]
 name = "start_fraction"
@@ -46318,6 +46327,62 @@ offset = 132
 type = "u32"
 source = "spec"
 anchor = "a u32 reference count at offset 132"
+
+[[record]]
+name = "path_pattern_early_settings"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A settings record of type version `3` stores no start fraction: its u32 reference count is at offset 124 and its references follow at offset 128."
+size = 128
+note = "Offsets are relative to the record's indexed header. The counted references follow the prefix, and path_pattern_early_controls follows them."
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_pattern.rs"
+
+[[record.gap]]
+offset = 0
+size = 124
+note = "The fields of path_pattern_settings before its start fraction."
+
+[[record.field]]
+name = "reference_count"
+offset = 124
+type = "u32"
+source = "spec"
+anchor = "its u32 reference count is at offset 124"
+
+[[record]]
+name = "path_pattern_early_controls"
+kind = "byte"
+section = "Assembly operands"
+anchor = "Its controls have neither the eight zero bytes nor the bytes `ff ff ff ff`"
+size = 13
+note = "Offsets are relative to the end of the counted references of path_pattern_early_settings. The instance entries follow at offset 13."
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_pattern.rs"
+
+[[record.field]]
+name = "compute_option"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "they store the Compute option as a u32 at offset 0"
+
+[[record.gap]]
+offset = 4
+size = 4
+note = "The word that path_pattern_controls stores at offset 12."
+
+[[record.field]]
+name = "distance_type"
+offset = 8
+type = "u8"
+source = "spec"
+anchor = "the distance-type byte at offset 8"
+
+[[record.field]]
+name = "instance_count"
+offset = 9
+type = "u32"
+source = "spec"
+anchor = "the u32 instance count at offset 9"
 
 [[record]]
 name = "path_pattern_controls"
