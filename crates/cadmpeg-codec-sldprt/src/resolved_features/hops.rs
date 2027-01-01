@@ -4,7 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::sole::sole;
-use crate::word::CLASS_TAG_BIT;
+use crate::word::{class_tag_at, CLASS_TAG_BIT};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
 
@@ -12,7 +12,7 @@ use cadmpeg_core::decode::{bounded_len, View};
 
 use super::is_class_token;
 use super::parameter_classes::{has_assignment, only_assignments, DECLARATION_PREFIX};
-use super::selections::component_vector_markers;
+use super::selections::{component_vector_at, component_vector_markers};
 use crate::layout::{identity_hop_body as body, identity_reference_header as header};
 use crate::records::FeatureInputLane;
 
@@ -92,6 +92,14 @@ pub(crate) mod code {
     pub(crate) const DERIVED_2: u32 = 109;
     pub(crate) const CIRCULAR_PATTERN_2: u32 = 124;
     pub(crate) const MIRROR_PATTERN_2: u32 = 132;
+}
+
+/// The code of `class` in a `FACE_ID_2001` list, for a class that wraps no other hop.
+pub(super) fn simple_class_code(class: &str) -> Option<u32> {
+    let mut classes = CLASSES.iter();
+    classes
+        .find(|(name, _)| *name == class)
+        .map(|(_, code)| *code)
 }
 
 pub(crate) fn listed_class(class: &str) -> bool {
@@ -357,9 +365,11 @@ impl<'a> Vectors<'a> {
         if let Some(&(name, end)) = self.declarations.get(&at) {
             return Some((HopClass::Declared(name), end));
         }
-        let tag = self.u16_at(at).filter(|&tag| is_class_token(tag))?;
-        let index = Some(tag & !CLASS_TAG_BIT).filter(|&index| index != NO_CLASS)?;
-        Some((HopClass::Tag(index), at.checked_add(2)?))
+        let (index, end) = class_tag_at(&self.lane.native_payload, at)?;
+        let index = u16::try_from(index)
+            .ok()
+            .filter(|&index| index != NO_CLASS)?;
+        Some((HopClass::Tag(index), end))
     }
 
     fn hop(&self, at: usize) -> Option<Hop<'a>> {
@@ -395,17 +405,12 @@ impl<'a> Vectors<'a> {
     }
 
     fn count(&self, marker: usize) -> Option<usize> {
-        let start = marker.checked_sub(header::MARKER)?;
-        (self.u16_at(start.checked_add(header::ZERO_TAIL)?)? == header::ZERO_TAIL_VALUE)
-            .then_some(())?;
-        let count = self
-            .u32_at(start.checked_add(header::HOP_COUNT)?)
-            .filter(|count| *count != 0)?;
-        let cells = start.checked_add(header::LEN)?;
+        let payload = &self.lane.native_payload;
+        let (count, _) = component_vector_at(payload, marker)?;
         bounded_len(
-            u64::from(count),
+            u64::try_from(count).ok()?,
             body::LEN,
-            self.lane.native_payload.len().checked_sub(cells)?,
+            payload.len().checked_sub(entries(marker)?)?,
         )
     }
 

@@ -170,3 +170,38 @@ fn a_loose_root_file_named_by_a_companion_loads_once() {
     assert_eq!(layers.stack(0), vec![0, 1]);
     ctx.finish_session().unwrap();
 }
+
+#[test]
+fn a_corrupt_usdz_companion_layer_or_texture_is_reported_without_refusing_the_mesh() {
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+    let bad_crc = |name: &'static str, bytes: &'static [u8]| {
+        let mut entry = RawEntry::stored(name, bytes);
+        entry.crc32 ^= 1;
+        entry
+    };
+    let root_layer = b"#usda 1.0\n(\n    subLayers = [@./sub.usda@]\n)\ndef Mesh \"M\"\n{\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n    int[] faceVertexCounts = [3]\n    int[] faceVertexIndices = [0, 1, 2]\n}\n";
+    let with_bad_layer = archive(&[
+        RawEntry::stored("root.usda", root_layer),
+        bad_crc("sub.usda", b"#usda 1.0\ndef Xform \"S\" {}\n"),
+    ]);
+    let decoded = crate::test_support::decode_bytes(&with_bad_layer);
+    assert_eq!(decoded.ir().model.tessellations.len(), 1);
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::UsdLossCode::CompositionLayerUnavailable.kind()
+            && loss.message.contains("sub.usda")
+    }));
+
+    let root_tex = b"#usda 1.0\ndef Mesh \"M\"\n{\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n    int[] faceVertexCounts = [3]\n    int[] faceVertexIndices = [0, 1, 2]\n    rel material:binding = </Mat>\n}\ndef Material \"Mat\"\n{\n    token outputs:surface.connect = </Mat/P.outputs:surface>\n    def Shader \"P\"\n    {\n        uniform token info:id = \"UsdPreviewSurface\"\n        color3f inputs:diffuseColor.connect = </Mat/T.outputs:rgb>\n        token outputs:surface\n    }\n    def Shader \"T\"\n    {\n        uniform token info:id = \"UsdUVTexture\"\n        asset inputs:file = @./tex.png@\n        float3 outputs:rgb\n    }\n}\n";
+    let with_bad_tex = archive(&[
+        RawEntry::stored("root.usda", root_tex),
+        bad_crc("tex.png", b"\x89PNG\r\n\x1a\n"),
+    ]);
+    let decoded = crate::test_support::decode_bytes(&with_bad_tex);
+    assert_eq!(decoded.ir().model.tessellations.len(), 1);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| { loss.message.contains("tex.png") }));
+}

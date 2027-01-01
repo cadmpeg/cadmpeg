@@ -600,3 +600,73 @@ fn decodes_shaded_triangulated_nonuniform_map_and_material_style_precedence() {
         .expect("elem appearance");
     assert_eq!(elem_app.name.as_deref(), Some("BlueMatStyle"));
 }
+
+#[test]
+fn a_surface_style_value_outside_the_unit_range_is_reported() {
+    let body = "\
+        #50=IFCCOLOURRGB('Red',1.,0.,0.);\n\
+        #51=IFCSURFACESTYLERENDERING(#50,1.5,$,$,$,$,$,$,.NOTDEFINED.);\n\
+        #52=IFCSURFACESTYLE('RedStyle',.BOTH.,(#51));\n\
+        #53=IFCCARTESIANPOINT((0.,0.,0.));\n\
+        #54=IFCSTYLEDITEM(#53,(#52),$);\n";
+    let zip = make_zip(&[("model.ifc", &synthetic_ifc("IFC2X3", "2;1", body))]);
+    let (_, losses) = decode_ir(&zip);
+    assert!(losses
+        .iter()
+        .any(|loss| IfcLossCode::MaterialValueClamped.matches(loss)));
+}
+
+#[test]
+fn face_sets_keep_only_the_points_that_their_faces_name() {
+    let body = "\
+        #1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+        #2=IFCUNITASSIGNMENT((#1));\n\
+        #10=IFCPROJECT('p',$,'P',$,$,$,$,$,#2);\n\
+        #20=IFCCARTESIANPOINTLIST3D(((9.,9.,9.),(0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));\n\
+        #21=IFCTRIANGULATEDFACESET(#20,((1.,0.,0.),(0.,0.,1.),(0.,0.,1.),(0.,0.,1.)),.F.,((2,3,4)),$);\n\
+        #30=IFCCARTESIANPOINTLIST3D(((9.,9.,9.),(0.,0.,0.),(2.,0.,0.),(0.,2.,0.)));\n\
+        #31=IFCINDEXEDPOLYGONALFACE((1,2,3));\n\
+        #32=IFCPOLYGONALFACESET(#30,.F.,(#31),(2,3,4));\n\
+        #40=IFCSHAPEREPRESENTATION(#9,'Body','Tessellation',(#21,#32));\n\
+        #41=IFCPRODUCTDEFINITIONSHAPE($,$,(#40));\n\
+        #42=IFCWALL('w',$,'W',$,$,$,#41,$);\n\
+        #43=IFCRELAGGREGATES('ra',$,$,$,#10,(#42));\n";
+
+    let (ir, _losses) = decode_ir(&synthetic_ifc("IFC4", "2;1", body));
+    let meshes = &ir.model.tessellations;
+    assert_eq!(meshes.len(), 2);
+    for mesh in meshes {
+        assert_eq!(mesh.vertex_count(), 3);
+        assert_eq!(mesh.triangles(), [[0, 1, 2]]);
+    }
+    let shaded = meshes
+        .iter()
+        .find(|mesh| !mesh.vertex_normals().is_empty())
+        .expect("the set that states normals");
+    assert!(shaded
+        .vertex_normals()
+        .iter()
+        .all(|normal| normal.get().z == 1.0));
+}
+
+#[test]
+fn a_file_with_meshes_states_transferred_geometry() {
+    let body = "\
+        #1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+        #2=IFCUNITASSIGNMENT((#1));\n\
+        #10=IFCPROJECT('p',$,'MeshProject',$,$,$,$,$,#2);\n\
+        #100=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(100.,0.,0.),(0.,100.,0.)));\n\
+        #101=IFCTRIANGULATEDFACESET(#100,$,.F.,((1,2,3)),$);\n\
+        #102=IFCSHAPEREPRESENTATION(#9,'Body','Tessellation',(#101));\n\
+        #103=IFCPRODUCTDEFINITIONSHAPE($,$,(#102));\n\
+        #104=IFCWALL('w1',$,'TriWall',$,$,$,#103,$);\n\
+        #700=IFCRELAGGREGATES('r',$,$,$,#10,(#104));\n";
+    let decoded = IfcCodec
+        .decode(
+            &mut Cursor::new(synthetic_ifc("IFC4X3_ADD2", "2;1", body)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode IFC");
+    assert!(!decoded.ir().model.tessellations.is_empty());
+    assert!(decoded.report().geometry_transferred());
+}

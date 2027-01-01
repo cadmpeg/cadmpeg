@@ -12,7 +12,9 @@
 //! severity from the code so the two cannot drift apart across sites, and it
 //! leaves only the per-instance message to the caller.
 //!
+use std::collections::HashSet;
 use std::fmt::Display;
+use std::hash::Hash;
 
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::report::{
@@ -44,6 +46,10 @@ pub(crate) enum SldprtLossCode {
     MetadataDefaultValueUnsupported => ("metadata.default-value-unsupported", Warning, AttributesNotTransferred),
     MetadataSummaryUnsupported => ("metadata.summary-unsupported", Warning, AttributesNotTransferred),
     MetadataMassPropertiesNotCompared => ("metadata.mass-properties-not-compared", Warning, AttributesNotTransferred),
+    /// A stored preview image has a header that does not read.
+    MetadataPreviewUnreadable => ("metadata.preview-unreadable", Warning, AttributesNotTransferred),
+    /// A stored string holds a code unit that does not decode.
+    MetadataTextReplaced => ("metadata.text-replaced", Warning, AttributesNotTransferred),
     MetadataConfigurationPropertyOwnerAmbiguous => ("metadata.configuration-property-owner-ambiguous", Warning, AttributesNotTransferred),
     MetadataConfigurationPropertyCarrierUnsupported => ("metadata.configuration-property-carrier-unsupported", Warning, AttributesNotTransferred),
     MetadataConfigurationPropertyAliasAmbiguous => ("metadata.configuration-property-alias-ambiguous", Warning, AttributesNotTransferred),
@@ -413,6 +419,9 @@ pub(crate) enum SldprtLossCode {
     AssemblyMateValueUnread => ("assembly.mate-value-unread", Warning, AssemblyPlacementsNotTransferred),
     AssemblyComponentsExternal => ("assembly.components-external", Info, AssemblyComponentsExternal),
     AssemblyVirtualComponentsNotTransferred => ("assembly.virtual-components-not-transferred", Warning, AssemblyComponentsExternal),
+    /// The bodies of a component after the cuts of the assembly are stored by
+    /// a key that no decoded record names, so they join no occurrence.
+    AssemblyCutComponentsNotPlaced => ("assembly.cut-components-not-placed", Warning, AssemblyComponentsExternal),
     AssemblyPlacementUnresolved => ("assembly.placement-unresolved", Error, AssemblyPlacementsNotTransferred),
     AssemblyComponentStateUnread => ("assembly.component-state-unread", Warning, AssemblyPlacementsNotTransferred),
     AssemblyComponentDocumentUnread => ("assembly.component-document-unread", Error, AssemblyPlacementsNotTransferred),
@@ -432,6 +441,8 @@ pub(crate) enum SldprtLossCode {
     DesignFeatureUnresolved => ("design.feature-unresolved", Warning, RecordNotTyped),
     DesignNativeValueOmitted => ("design.native-value-omitted", Warning, ParametricRecordOmitted),
     DesignFlatPatternFixedUnread => ("design.flat-pattern-fixed-unread", Info, ParametricRecordOmitted),
+    /// An object of a flat pattern names two faces, and the first is taken as the fixed one.
+    DesignFlatPatternFixedAssumed => ("design.flat-pattern-fixed-assumed", Info, ParametricRecordOmitted),
     DesignSheetAllowanceUnread => ("design.sheet-allowance-unread", Info, ParametricRecordOmitted),
     DesignSheetTemplateFieldsUnread => ("design.sheet-template-fields-unread", Info, ParametricRecordOmitted),
     DesignSheetWallUnread => ("design.sheet-wall-unread", Info, ParametricRecordOmitted),
@@ -519,6 +530,8 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeDraftSenseUnread => ("design.extrude-draft-sense-unread", Warning, DecodeDiagnostic),
     /// Extrude face offsets whose sense is not established (open item DI-130).
     DesignExtrudeOffsetSenseUnread => ("design.extrude-offset-sense-unread", Warning, DecodeDiagnostic),
+    /// Extrude face offsets whose side is that of the points of an earlier value.
+    DesignExtrudeOffsetSenseAssumed => ("design.extrude-offset-sense-assumed", Warning, DecodeDiagnostic),
     DesignBodySelectionAssumed => ("design.body-selection-assumed", Warning, DecodeDiagnostic),
     /// Unread targets taken to be the one solid before the feature.
     DesignBodyTargetAssumed => ("design.body-target-assumed", Warning, DecodeDiagnostic),
@@ -552,6 +565,8 @@ pub(crate) enum SldprtLossCode {
     DesignMoldOperandNative => ("design.mold-operand-native", Warning, DecodeDiagnostic),
     /// A gusset keeps the dimensions of its shape as native options.
     DesignGussetShapeNative => ("design.gusset-shape-native", Warning, DecodeDiagnostic),
+    /// A macro feature keeps its references, settings and dimensions as native options.
+    DesignMacroOperandNative => ("design.macro-operand-native", Warning, DecodeDiagnostic),
 
     DesignExtrudeProfileUnresolved => ("design.extrude-profile-unresolved", Warning, DecodeDiagnostic),
     DesignOperandNative => ("design.operand-native", Warning, DecodeDiagnostic),
@@ -692,6 +707,8 @@ pub(crate) enum SldprtLossCode {
     DrawingModelsExternal => ("drawing.models-external", Info, AssemblyComponentsExternal),
     /// A `.slddrw` drawing sheet states no readable width and height.
     DrawingSheetSizeUnread => ("drawing.sheet-size-unread", Warning, DecodeDiagnostic),
+    /// A sheet preview image section holds no PNG.
+    DrawingSheetImageUnreadable => ("drawing.sheet-image-unreadable", Warning, DecodeDiagnostic),
 }
 }
 
@@ -727,14 +744,16 @@ impl SldprtLossCode {
         self.note(format!("{record}: {text}")).with_entity(record)
     }
 
-    /// One note about each of `records`.
-    pub(crate) fn notes_about<'a, R: Display + 'a, I: IntoIterator<Item = &'a R>>(
+    /// One note about each of `records`, however often `records` holds it.
+    pub(crate) fn notes_about<'a, R: Display + Eq + Hash + 'a, I: IntoIterator<Item = &'a R>>(
         self,
         records: I,
         text: &'a str,
     ) -> impl Iterator<Item = LossNote> + use<'a, R, I> {
+        let mut noted = HashSet::new();
         records
             .into_iter()
+            .filter(move |record| noted.insert(*record))
             .map(move |record| self.note_about(record, text))
     }
 }
@@ -757,6 +776,15 @@ mod tests {
     use cadmpeg_ir::report::Severity;
 
     use super::SldprtLossCode;
+
+    #[test]
+    fn a_record_that_a_list_holds_twice_gets_one_note() {
+        let entities: Vec<_> = SldprtLossCode::DesignInContextCopyUnread
+            .notes_about(&["a", "b", "a"], "text")
+            .map(|note| note.entity)
+            .collect();
+        assert_eq!(entities, [Some("a".to_owned()), Some("b".to_owned())]);
+    }
 
     #[test]
     fn code_strings_are_pinned() {
@@ -784,6 +812,8 @@ mod tests {
                 "metadata.default-value-unsupported",
                 "metadata.summary-unsupported",
                 "metadata.mass-properties-not-compared",
+                "metadata.preview-unreadable",
+                "metadata.text-replaced",
                 "metadata.configuration-property-owner-ambiguous",
                 "metadata.configuration-property-carrier-unsupported",
                 "metadata.configuration-property-alias-ambiguous",
@@ -1071,6 +1101,7 @@ mod tests {
                 "assembly.mate-value-unread",
                 "assembly.components-external",
                 "assembly.virtual-components-not-transferred",
+                "assembly.cut-components-not-placed",
                 "assembly.placement-unresolved",
                 "assembly.component-state-unread",
                 "assembly.component-document-unread",
@@ -1086,6 +1117,7 @@ mod tests {
                 "design.feature-unresolved",
                 "design.native-value-omitted",
                 "design.flat-pattern-fixed-unread",
+                "design.flat-pattern-fixed-assumed",
                 "design.sheet-allowance-unread",
                 "design.sheet-template-fields-unread",
                 "design.sheet-wall-unread",
@@ -1136,6 +1168,7 @@ mod tests {
                 "design.extrude-profile-differs",
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
+                "design.extrude-offset-sense-assumed",
                 "design.body-selection-assumed",
                 "design.body-target-assumed",
                 "design.hole-body-identifiers-native",
@@ -1160,6 +1193,7 @@ mod tests {
                 "design.weld-bead-native",
                 "design.mold-operand-native",
                 "design.gusset-shape-native",
+                "design.macro-operand-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.in-context-copy-unread",
@@ -1241,6 +1275,7 @@ mod tests {
                 "drawing.views-not-transferred",
                 "drawing.models-external",
                 "drawing.sheet-size-unread",
+                "drawing.sheet-image-unreadable",
             ]
         );
     }

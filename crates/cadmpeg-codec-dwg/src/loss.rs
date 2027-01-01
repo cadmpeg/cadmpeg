@@ -25,6 +25,7 @@ pub(crate) enum DwgLossCode {
     AssocSurfaceNotTransferred,
     HeaderUnreadable,
     ClassesUnreadable,
+    TextReplaced,
     HandleMapUnreadable,
     HandleMapFallback,
     ObjectRecordMalformed,
@@ -43,6 +44,7 @@ pub(crate) enum DwgLossCode {
     MlineFillNotTransferred,
     WipeoutMaskNotTransferred,
     MeshSubdFallbackToTessellation,
+    MeshFaceCutApproximated,
     MeshSubentOverridesNotTransferred,
     ColorBookUnresolved,
     HatchFillNotTransferred,
@@ -106,6 +108,7 @@ impl DwgLossCode {
             ),
             Self::HeaderUnreadable => ("header.unreadable", LossTaxonomy::MetadataNotTransferred),
             Self::ClassesUnreadable => ("classes.unreadable", LossTaxonomy::MetadataNotTransferred),
+            Self::TextReplaced => ("text.replaced", LossTaxonomy::MetadataNotTransferred),
             Self::HandleMapUnreadable => {
                 ("handle-map.unreadable", LossTaxonomy::MissingGeometryStream)
             }
@@ -155,6 +158,9 @@ impl DwgLossCode {
             ),
             Self::MeshSubdFallbackToTessellation => {
                 ("mesh.subd-fallback", LossTaxonomy::SubdOmitted)
+            }
+            Self::MeshFaceCutApproximated => {
+                ("mesh.face-cut-approximated", LossTaxonomy::DecodeDiagnostic)
             }
             Self::MeshSubentOverridesNotTransferred => (
                 "mesh.subent-overrides-not-transferred",
@@ -243,6 +249,7 @@ mod tests {
             ),
             (DwgLossCode::HeaderUnreadable, "header.unreadable"),
             (DwgLossCode::ClassesUnreadable, "classes.unreadable"),
+            (DwgLossCode::TextReplaced, "text.replaced"),
             (DwgLossCode::HandleMapUnreadable, "handle-map.unreadable"),
             (DwgLossCode::HandleMapFallback, "handle-map.fallback"),
             (
@@ -284,6 +291,10 @@ mod tests {
             (
                 DwgLossCode::MeshSubdFallbackToTessellation,
                 "mesh.subd-fallback",
+            ),
+            (
+                DwgLossCode::MeshFaceCutApproximated,
+                "mesh.face-cut-approximated",
             ),
             (
                 DwgLossCode::MeshSubentOverridesNotTransferred,

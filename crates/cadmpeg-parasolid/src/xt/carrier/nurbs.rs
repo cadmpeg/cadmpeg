@@ -15,6 +15,8 @@
 pub(crate) mod curve_references;
 mod nodes;
 
+use cadmpeg_core::collections::insert_agreeing;
+use cadmpeg_core::collections::insert_agreeing_option;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
@@ -25,6 +27,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::records::PrimaryRecords;
+use crate::xmt::past_escape;
 use crate::xmt::NonNullXmt;
 use crate::xt::framing::read_xmt_width as read_xmt;
 use crate::xt::lane::{
@@ -536,21 +539,9 @@ fn scanned_lanes<'a>(nurbs: &NurbsLayout, bytes: &'a [u8], graph: &Graph) -> Lan
 
 fn merge_payloads<'a>(base: &mut RecordIndex<Payload<'a>>, extra: RecordIndex<Payload<'a>>) {
     for (key, payload) in extra {
-        match base.entry(key) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(payload);
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                let same = match (entry.get(), &payload) {
-                    (Some(current), Some(incoming)) => current.raw == incoming.raw,
-                    (None, None) => true,
-                    _ => false,
-                };
-                if !same {
-                    entry.insert(None);
-                }
-            }
-        }
+        insert_agreeing_option(base, key, payload, |current, incoming| {
+            current.raw == incoming.raw
+        });
     }
 }
 
@@ -586,17 +577,9 @@ fn carrier_payloads<'a>(
 ) -> RecordIndex<Payload<'a>> {
     let mut index = RecordIndex::new();
     for (data, payload) in carriers {
-        index
-            .entry(data)
-            .and_modify(|entry: &mut Option<Payload<'a>>| {
-                if entry
-                    .zip(payload)
-                    .is_none_or(|(current, payload)| current.raw != payload.raw)
-                {
-                    *entry = None;
-                }
-            })
-            .or_insert(payload);
+        insert_agreeing_option(&mut index, data, payload, |current, incoming| {
+            current.raw == incoming.raw
+        });
     }
     index
 }
@@ -702,20 +685,12 @@ fn surface_descriptors<'a>(
             continue;
         };
         if let Some(payload) = inline {
-            match inline_payloads.entry(payload.vertices) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(payload));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    if entry
-                        .get()
-                        .as_ref()
-                        .is_none_or(|current| current.raw != payload.raw)
-                    {
-                        entry.insert(None);
-                    }
-                }
-            }
+            insert_agreeing(
+                &mut inline_payloads,
+                payload.vertices,
+                payload,
+                |held, next| held.raw == next.raw,
+            );
         }
 
         cadmpeg_core::decode::insert_unique(&mut index, xmt, descriptor);
@@ -729,10 +704,9 @@ fn surface_descriptor_at<'a>(
     pos: usize,
 ) -> Option<(u32, SurfaceDescriptor, Option<Payload<'a>>, usize)> {
     (bytes.get(pos..pos + 2) == Some(&[0, 126])).then_some(())?;
-    let escape = usize::from(bytes.get(pos + 2) == Some(&0xff));
-    let (xmt, xmt_len) = read_xmt(bytes, pos + 2 + escape)?;
+    let (xmt, width) = read_enveloped_xmt(bytes, pos + 2)?;
     NonNullXmt::try_from(xmt).ok()?;
-    let shift = escape + xmt_len - 2;
+    let shift = width - 2;
     let u_periodic = logical_at(bytes, pos + nurbs.surface_u_periodic + shift)?;
     let v_periodic = logical_at(bytes, pos + nurbs.surface_v_periodic + shift)?;
     let u_degree = View::u16_be_at(bytes, pos + nurbs.surface_u_degree + shift)?;
@@ -918,10 +892,9 @@ fn curve_descriptor_at(
     allow_compact_fallback: bool,
 ) -> Option<(u32, CurveDescriptor, usize)> {
     (bytes.get(pos..pos + 2) == Some(&[0, 136])).then_some(())?;
-    let escape = usize::from(bytes.get(pos + 2) == Some(&0xff));
-    let (xmt, xmt_len) = read_xmt(bytes, pos + 2 + escape)?;
+    let (xmt, width) = read_enveloped_xmt(bytes, pos + 2)?;
     NonNullXmt::try_from(xmt).ok()?;
-    let shift = escape + xmt_len - 2;
+    let shift = width - 2;
     let degree = View::u16_be_at(bytes, pos + nurbs.curve_degree + shift)?;
     let poles = usize::try_from(View::u32_be_at(
         bytes,
@@ -1002,9 +975,9 @@ fn unique_records<T>(records: impl IntoIterator<Item = Option<(u32, T)>>) -> Rec
 }
 
 fn read_enveloped_xmt(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
-    let escape = usize::from(bytes.get(at) == Some(&0xff));
-    let (value, len) = read_xmt(bytes, at + escape)?;
-    Some((value, escape + len))
+    let start = past_escape(bytes, at)?;
+    let (value, len) = read_xmt(bytes, start)?;
+    Some((value, start - at + len))
 }
 
 fn logical_at(bytes: &[u8], at: usize) -> Option<bool> {

@@ -479,6 +479,7 @@ pub(crate) mod parasolid;
 pub(crate) mod pmi;
 pub(crate) mod records;
 pub(crate) mod sketch_records;
+pub(crate) mod stored_face;
 pub(crate) mod sweeps;
 pub(crate) mod swift;
 pub(crate) mod tessellation;

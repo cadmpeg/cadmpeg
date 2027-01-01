@@ -53,6 +53,7 @@ fn columns() -> Columns<'static> {
             parameters: &[],
             owners: &[],
             scopes: &[],
+            operations: crate::design::features::Operations::new(),
             document: None,
         },
         Vec::new(),

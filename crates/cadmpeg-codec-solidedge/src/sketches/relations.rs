@@ -2,7 +2,7 @@
 //! Sketch constraints and dimensions (`docs/formats/solidedge.md` §5.5).
 //!
 //! Each supported profile member is projected into neutral planar sketch
-//! constraints over the owning sketch's entities. Unread members, proxy
+//! constraints over the owning sketch's entities. Unread members, unread proxy
 //! operands and unsupported selector bits stay counted by class in
 //! `sketch.relations-unread`.
 
@@ -33,9 +33,12 @@ use crate::slots::unit_axis;
 
 mod dimensions;
 mod geometric;
+mod hole_diameters;
 mod operands;
 mod origin_proxy;
+mod projected;
 
+pub(crate) use hole_diameters::HoleDiameter;
 use operands::{Form, PointPair};
 
 const POINT_ON_CLASS: &str = "CLSID_JPointOn2d";
@@ -48,10 +51,17 @@ pub(super) const SEL_START: u32 = 0x1;
 pub(super) const SEL_END: u32 = 0x2;
 pub(super) const SEL_CENTER: u32 = 0x4;
 pub(super) const SEL_MIDPOINT: u32 = 0x20;
+/// The selector of a sketch point itself.
+pub(super) const SEL_POINT: u32 = 0x40;
 
 /// The reason for a shorter record whose relation the saved geometry does not
 /// decide.
 const UNDECIDED: &str = "saved geometry does not decide the relation";
+
+/// Why a relation is unread that names a topology proxy.
+const PROXY_OPERAND: &str = "proxy operand";
+/// Why a member is unread that is no relation the decoder knows.
+const UNSUPPORTED_CLASS: &str = "unsupported relation class";
 
 const EPS_DIR: f64 = 1e-6;
 const EPS_POINT_FIT_MM: f64 = 1e-2;
@@ -82,6 +92,8 @@ pub(super) enum MemberOutcome {
     Emitted,
     Unread(&'static str),
     Disagrees(&'static str),
+    /// A diameter that the hole step of the profile can state (§5.5).
+    HoleDiameter(HoleDiameter),
 }
 
 pub(super) struct RelationCtx<'a, 'c> {
@@ -118,7 +130,7 @@ impl RelationCtx<'_, '_> {
                 .object_of_class(self.types, id, PROXY_CLASS)
                 .is_some()
         }) {
-            "proxy operand"
+            PROXY_OPERAND
         } else {
             "operand not in sketch"
         }
@@ -134,6 +146,8 @@ pub(super) struct SketchContext {
     pub(super) curves: BTreeMap<u32, (SketchEntityId, PlanarCurve)>,
     pub(super) construction: BTreeSet<u32>,
     pub(super) cw_arcs: BTreeSet<u32>,
+    /// The members that are sketch points and not hole positions.
+    pub(super) points: BTreeSet<u32>,
     pub(super) members: Vec<(u32, u32)>,
     pub(super) extra_unread: Vec<u32>,
 }
@@ -214,7 +228,9 @@ impl Keypoints {
         let (curve_id, curve) = sketch.curves.get(&member)?;
         if let PlanarCurve::Point(point) = curve {
             let p = point.get();
-            return (selector == SEL_CENTER).then(|| PointPlan::Existing {
+            let named = selector == SEL_CENTER
+                || (selector == SEL_POINT && sketch.points.contains(&member));
+            return named.then(|| PointPlan::Existing {
                 id: curve_id.clone(),
                 coords: Some((p.u, p.v)),
             });
@@ -388,7 +404,12 @@ pub(super) fn project(
         assumed_fixed_points: 0,
         assumed_states: 0,
         assumed_points: 0,
+        assumed_kinds: 0,
+        assumed_references: 0,
         projections_with_other_ends: BTreeSet::new(),
+        assumed_proxy_tags: 0,
+        assumed_projected_operands: 0,
+        hole_diameters: Vec::new(),
     };
     for sketch in sketches {
         for &member_id in &sketch.extra_unread {
@@ -403,6 +424,7 @@ pub(super) fn project(
             sketch.sketch.clone(),
             sketch.construction.clone(),
         );
+        let mut unused_proxies = projected::listed_proxies(cluster, types, sketch);
         for &(source_profile, member_id) in &sketch.members {
             let Some(object) = cluster.object(member_id) else {
                 add_count(&mut out.unread, "unknown", "member object absent")?;
@@ -412,6 +434,9 @@ pub(super) fn project(
                 add_count(&mut out.unread, "unknown", "member has no class")?;
                 continue;
             };
+            if class == PROXY_CLASS {
+                continue;
+            }
             let mut rctx = RelationCtx {
                 ctx,
                 cluster,
@@ -422,11 +447,27 @@ pub(super) fn project(
                 keypoints: &mut keypoints,
                 out: &mut out,
             };
-            match project_member(&mut rctx, class, &object)? {
+            if !unused_proxies.is_empty() {
+                for operand in projected::operand_ids(&rctx, class, object.bytes) {
+                    unused_proxies.remove(&operand);
+                }
+            }
+            let outcome = match project_member(&mut rctx, class, &object)? {
+                MemberOutcome::Unread(PROXY_OPERAND) => {
+                    projected::project_member(&mut rctx, class, &object)?
+                        .unwrap_or(MemberOutcome::Unread(PROXY_OPERAND))
+                }
+                outcome => outcome,
+            };
+            match outcome {
                 MemberOutcome::Emitted => {}
                 MemberOutcome::Unread(reason) => add_count(&mut out.unread, class, reason)?,
                 MemberOutcome::Disagrees(reason) => add_count(&mut out.disagrees, class, reason)?,
+                MemberOutcome::HoleDiameter(dimension) => out.hole_diameters.push(dimension),
             }
+        }
+        for _ in unused_proxies {
+            add_count(&mut out.unread, PROXY_CLASS, UNSUPPORTED_CLASS)?;
         }
     }
     out.projections_with_other_ends
@@ -441,14 +482,24 @@ pub(super) struct ProjectedRelations {
     pub(super) assumed_fixed_points: usize,
     pub(super) assumed_states: usize,
     pub(super) assumed_points: usize,
+    /// The dimensions of a kind whose meaning is an assumption (§5.5).
+    pub(super) assumed_kinds: usize,
+    /// The dimensions between two sketch curves that use an assumed reference
+    /// line (§5.5).
+    pub(super) assumed_references: usize,
     /// Sketch curves without a derivation that lie on a projected curve with
     /// other ends.
     pub(super) projections_with_other_ends: BTreeSet<SketchEntityId>,
+    /// The relations to a proxy that has the tag of an older save (§5.5).
+    pub(super) assumed_proxy_tags: usize,
+    /// The relations that use a projected curve by assumption (§5.5).
+    pub(super) assumed_projected_operands: usize,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
     pub(super) derived: BTreeMap<SketchEntityId, Derivation>,
     pub(super) unread: BTreeMap<(String, &'static str), usize>,
     pub(super) disagrees: BTreeMap<(String, &'static str), usize>,
+    pub(super) hole_diameters: Vec<HoleDiameter>,
 }
 
 fn add_count(
@@ -479,7 +530,7 @@ fn project_member(
                 return Ok(outcome);
             }
             Ok(dimensions::project_member(rctx, class, object)?
-                .unwrap_or(MemberOutcome::Unread("unsupported relation class")))
+                .unwrap_or(MemberOutcome::Unread(UNSUPPORTED_CLASS)))
         }
     }
 }
@@ -596,7 +647,7 @@ fn project_points(
         )?;
         return Ok(MemberOutcome::Emitted);
     }
-    if has_first ^ has_second {
+    if pair.form == Form::Full && has_first ^ has_second {
         let (curve_member, curve_sel, proxy_member, proxy_sel, proxy_first) = if has_first {
             (first, sel_a, second, sel_b, false)
         } else {
@@ -690,6 +741,11 @@ fn project_point_on(
             },
         )?;
         return Ok(MemberOutcome::Emitted);
+    }
+    if form == Form::Short {
+        return Ok(MemberOutcome::Unread(
+            rctx.missing_operand_reason(&[owner, curve]),
+        ));
     }
     if let Some(line) = origin_proxy::resolve_ref_plane_line(
         rctx.cluster,

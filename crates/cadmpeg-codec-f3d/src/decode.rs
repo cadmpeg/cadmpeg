@@ -20,6 +20,7 @@ mod act_roles;
 mod cam;
 
 use crate::design::scope_histories::ScopeHistories;
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;
@@ -372,7 +373,7 @@ fn report_untyped_material_distances(
             &mut report.losses,
             F3dLossCode::MaterialDistanceUnitUntyped,
             format_args!(
-                "{count} Protein texture Distance property value(s) retain an untyped unit tag; their typed texture carriers were omitted. Records: {textures}."
+                "{count} Protein texture Distance property value(s) retain an untyped unit tag; their textures omit those distances. Records: {textures}."
             ),
         );
     }
@@ -1623,7 +1624,7 @@ fn store_bodyless_design(
     let tails = std::mem::take(&mut design.body_history_tails);
     let parameters = std::mem::take(&mut design.parameters);
     let scope_histories = std::mem::take(&mut design.scope_histories);
-    let inactive_outputs = std::mem::take(&mut design.inactive_outputs);
+    let made = std::mem::take(&mut design.made);
     design.store(native);
     attach_design(
         scan,
@@ -1632,7 +1633,7 @@ fn store_bodyless_design(
             sketches,
             parameters: &parameters,
             scope_histories: &scope_histories,
-            inactive_outputs: &inactive_outputs,
+            made: &made,
             history_owners: &std::collections::HashMap::new(),
         },
         ir,
@@ -1652,9 +1653,8 @@ pub(crate) fn attach_design(
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    let producers = crate::design::stored_results::body_producers(native);
     crate::history::owners::attach(scan, native, inputs, ir, losses)?;
-    crate::design::configurations::configure(native, &producers);
+    crate::design::configurations::configure(native, inputs.made);
     Ok(())
 }
 
@@ -2584,6 +2584,15 @@ impl<'a> F3dDecodeSession<'a> {
                 &local.occurrences,
                 &mut self.report.losses,
             );
+            crate::xref_compose::superseded::mark_nested_paths(
+                scan,
+                &mut table.references,
+                prereqs
+                    .design_feature_timelines
+                    .as_deref()
+                    .unwrap_or_default(),
+                &prereqs.design_parameter_scopes,
+            )?;
         }
         if let (Some(table), Some(external)) = (prereqs.xref_table(), &external) {
             self.insertion_frames = InsertionFrames::collect(table, &external.at_current_pose);
@@ -2850,7 +2859,7 @@ impl<'a> F3dDecodeSession<'a> {
                     let tails = std::mem::take(&mut design.body_history_tails);
                     self.scope_histories = std::mem::take(&mut design.scope_histories);
                     self.parameters = std::mem::take(&mut design.parameters);
-                    let inactive_outputs = std::mem::take(&mut design.inactive_outputs);
+                    let made = std::mem::take(&mut design.made);
                     let roots_unbound = std::mem::take(&mut design.configuration_roots_unbound);
                     design.store(&mut self.native);
                     attach_design(
@@ -2860,7 +2869,7 @@ impl<'a> F3dDecodeSession<'a> {
                             sketches: &self.sketches,
                             parameters: &self.parameters,
                             scope_histories: &self.scope_histories,
-                            inactive_outputs: &inactive_outputs,
+                            made: &made,
                             history_owners: &self.history_owners,
                         },
                         &mut self.ir,
@@ -4336,6 +4345,17 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             ),
         );
     }
+    let unbound_nested_poses = table
+        .unbound_nested_poses
+        .iter()
+        .map(|(stream, carrier)| crate::xref_compose::own_path::carrier_name(stream, *carrier))
+        .collect::<Vec<_>>();
+    push_named(
+        &mut report.losses,
+        F3dLossCode::XrefContainedPoseNative,
+        &unbound_nested_poses.iter().map(String::as_str).collect(),
+        "component-path carrier(s) state the pose of an occurrence several placements inside an external occurrence that no placement of this document names; those poses stay native.",
+    );
     for source in table
         .references
         .iter()
@@ -7470,7 +7490,7 @@ pub(crate) fn apply_body_presentation_names_map(
     }
 
     let mut body_names =
-        std::collections::BTreeMap::<cadmpeg_ir::ids::BodyId, Option<String>>::new();
+        std::collections::BTreeMap::<cadmpeg_ir::ids::BodyId, Option<&String>>::new();
     for ((stream, entity_suffix), candidate) in stream_entity_names {
         let Some(name) = candidate else {
             losses.push(F3dLossCode::BodyDisplayNameAmbiguous.note(format!(
@@ -7501,27 +7521,20 @@ pub(crate) fn apply_body_presentation_names_map(
         let Some(body_id) = &bindings[0].body else {
             continue;
         };
-        match body_names.entry(body_id.clone()) {
-            std::collections::btree_map::Entry::Vacant(v) => {
-                v.insert(Some(name.clone()));
+        insert_agreeing(&mut body_names, body_id.clone(), name, |existing, name| {
+            if existing != name {
+                losses.push(F3dLossCode::BodyDisplayNameAmbiguous.note(format!(
+                        "Model body {body_id} receives conflicting presentation display names {existing:?} and {name:?}."
+                    )));
             }
-            std::collections::btree_map::Entry::Occupied(mut o) => {
-                if let Some(existing) = o.get().as_deref() {
-                    if existing != name {
-                        losses.push(F3dLossCode::BodyDisplayNameAmbiguous.note(format!(
-                            "Model body {body_id} receives conflicting presentation display names {existing:?} and {name:?}."
-                        )));
-                        o.insert(None);
-                    }
-                }
-            }
-        }
+            existing == name
+        });
     }
 
     for body in &mut ir.geometry.bodies {
         if let Some(Some(name)) = body_names.get(&body.id) {
             if body.name.is_none() {
-                body.name = Some(name.clone());
+                body.name = Some((*name).clone());
             }
         }
     }

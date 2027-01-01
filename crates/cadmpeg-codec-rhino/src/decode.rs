@@ -35,6 +35,7 @@ use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
+use cadmpeg_ir::topology::owners::surfaces_of_loops;
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Color, Edge, Face, Loop, Point, Region, Sense, Shell,
@@ -409,7 +410,6 @@ pub(crate) struct DecodeContext<'a> {
     statuses: Vec<Option<GeometryOutcome>>,
     retention: SourceRetention,
     mesh_budget: crate::mesh::MeshBudget,
-    geometry_transferred: bool,
     report: ReportBuckets,
     instance_selection: Option<InstanceSelection>,
     instance_display: Option<InstanceDisplay>,
@@ -489,7 +489,6 @@ impl<'a> DecodeContext<'a> {
             statuses: Vec::new(),
             retention: SourceRetention::new(),
             mesh_budget: crate::mesh::MeshBudget::new(),
-            geometry_transferred: false,
             report,
             instance_selection: None,
             instance_display: None,
@@ -1128,7 +1127,6 @@ impl<'a> DecodeContext<'a> {
                 }
                 self.append_links(source_order, &hatch_source_links(loop_ids))?;
                 self.pending_natives.push(native);
-                self.geometry_transferred = true;
                 self.mark_native_retained(source_order, RhinoLossCode::HatchFillNotTransferred);
             }
             Err(CandidateError::Codec(error)) => return Err(error),
@@ -1229,7 +1227,6 @@ impl<'a> DecodeContext<'a> {
             return Ok(false);
         };
         self.pending_natives.push(native);
-        self.geometry_transferred = true;
         match retention_loss {
             Some(loss) => self.mark_native_retained(source_order, loss),
             None => self.mark_decoded(source_order),
@@ -1351,7 +1348,6 @@ impl<'a> DecodeContext<'a> {
                 }
                 self.append_links(source_order, &links)?;
                 self.pending_natives.push(native);
-                self.geometry_transferred = true;
                 self.mark_native_retained(
                     source_order,
                     RhinoLossCode::CurveOnSurfaceBindingNotTransferred,
@@ -1525,7 +1521,6 @@ impl<'a> DecodeContext<'a> {
     ) -> Result<Result<T, Option<String>>, cadmpeg_core::CodecError> {
         let original_model = ModelCheckpoint::capture(self.session.document());
         let outer_undo = self.expansion_undo.replace(ExpansionUndo::default());
-        let original_geometry_transferred = self.geometry_transferred;
         let original_natives = self.pending_natives.len();
         let report_checkpoint = self.report.checkpoint();
         let original_selection = self.instance_selection.take();
@@ -1543,8 +1538,6 @@ impl<'a> DecodeContext<'a> {
                     .as_ref()
                     .is_ok_and(cadmpeg_ir::report::check::ValidationReport::is_ok)
                 {
-                    self.geometry_transferred |= !original_model
-                        .same_state(&ModelCheckpoint::capture(self.session.document()));
                     let undo = std::mem::replace(&mut self.expansion_undo, outer_undo);
                     if let (Some(outer), Some(undo)) = (&mut self.expansion_undo, undo) {
                         outer.absorb(undo);
@@ -1567,7 +1560,6 @@ impl<'a> DecodeContext<'a> {
         original_model.discard_appended(self.session.edit_appended_model(&original_model)?)?;
         let undo = std::mem::replace(&mut self.expansion_undo, outer_undo);
         self.undo_expansion(undo.unwrap_or_default())?;
-        self.geometry_transferred = original_geometry_transferred;
         self.pending_natives.truncate(original_natives);
         self.report.rollback(report_checkpoint);
         self.instance_display = original_display;
@@ -1862,21 +1854,15 @@ impl<'a> DecodeContext<'a> {
                 derived_fields.push((edge.into(), cadmpeg_ir::field_name!("carrier.param_range")));
             }
         }
-        let procedural_owners: std::collections::HashMap<String, cadmpeg_ir::ids::SurfaceId> =
-            ir.geometry.surfaces[before.arena_len::<Surface>()..]
-                .iter()
-                .rev()
-                .filter_map(|surface| {
-                    Some((
-                        surface
-                            .geometry
-                            .procedural_construction()?
-                            .as_str()
-                            .to_owned(),
-                        surface.id.clone(),
-                    ))
-                })
-                .collect();
+        // A construction that two surfaces state takes the first of them.
+        let procedural_owners = cadmpeg_ir::brep::procedural_carriers(
+            &ir.geometry.surfaces[before.arena_len::<Surface>()..],
+        )
+        .into_iter()
+        .filter_map(|(construction, surfaces)| {
+            Some((construction.to_owned(), surfaces.first()?.id.clone()))
+        })
+        .collect::<HashMap<_, _>>();
         let mut charts = HashMap::new();
         for surface in before
             .added_mut::<Surface>(ir)
@@ -2216,7 +2202,6 @@ impl<'a> DecodeContext<'a> {
             }
         };
         self.append_link(source_order, &link)?;
-        self.geometry_transferred = true;
         Ok(true)
     }
 
@@ -2511,12 +2496,13 @@ impl<'a> DecodeContext<'a> {
                 attributes,
             },
         )?);
+        let geometry_transferred = ir.has_transferred_geometry();
         Ok(Decoded {
             ir,
             body: {
                 let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                     cadmpeg_core::decode::DecodeDepth::Design,
-                    self.geometry_transferred,
+                    geometry_transferred,
                 ));
                 body.losses = losses;
                 body.notes = notes;
@@ -2946,7 +2932,6 @@ impl<'a> DecodeContext<'a> {
                 }
             }
         }
-        self.geometry_transferred = true;
         Ok(true)
     }
 
@@ -3001,7 +2986,6 @@ impl<'a> DecodeContext<'a> {
             }
         };
         self.append_links(source_order, &links)?;
-        self.geometry_transferred = true;
         Ok(true)
     }
 
@@ -3135,7 +3119,6 @@ impl<'a> DecodeContext<'a> {
             Err(CandidateError::Codec(error)) => return Err(error),
         };
         self.append_links(source_order, &links)?;
-        self.geometry_transferred = true;
         Ok(true)
     }
 
@@ -3349,7 +3332,6 @@ impl<'a> DecodeContext<'a> {
                             ),
                         );
                     }
-                    self.geometry_transferred |= full_topology || emitted_geometry;
                     if full_topology {
                         self.mark_decoded(source_order);
                     } else {
@@ -5953,11 +5935,13 @@ fn transform_pcurves(
     charts: &HashMap<cadmpeg_ir::ids::SurfaceId, Transform2>,
 ) -> Result<Vec<cadmpeg_ir::ids::PcurveId>, ReferenceFailure> {
     let mut placed = Vec::new();
-    let loops: HashMap<_, _> = ir.geometry.faces[before.arena_len::<Face>()..]
-        .iter()
-        .filter_map(|face| Some((charts.get(&face.surface)?, face)))
-        .flat_map(|(chart, face)| face.loops.stated().map(move |id| (id.clone(), *chart)))
-        .collect();
+    let loops: HashMap<_, _> = surfaces_of_loops(
+        &ir.geometry.faces[before.arena_len::<Face>()..],
+        &ir.geometry.loops[before.arena_len::<Loop>()..],
+    )
+    .into_iter()
+    .filter_map(|(id, surface)| Some((id, *charts.get(surface)?)))
+    .collect();
     let coedges = ir.geometry.coedges[before.arena_len::<Coedge>()..]
         .iter()
         .filter_map(|coedge| Some((*loops.get(&coedge.owner_loop)?, &coedge.pcurves)))

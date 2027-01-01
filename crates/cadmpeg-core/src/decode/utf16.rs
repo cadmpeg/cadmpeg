@@ -49,6 +49,36 @@ pub fn utf16le_checked(bytes: &[u8]) -> (String, bool) {
     }
 }
 
+impl super::DecodeContext<'_> {
+    /// Whether a text that [`Self::utf16le_kept`] or
+    /// [`Self::utf16le_kept_text`] returned holds a replacement.
+    #[must_use]
+    pub fn replaced_text(&self) -> bool {
+        self.replaced_text.get()
+    }
+
+    /// [`utf16le_checked`], with a replacement recorded in the session.
+    pub fn utf16le_kept(&self, bytes: &[u8]) -> String {
+        let (text, replaced) = utf16le_checked(bytes);
+        self.replaced_text.set(self.replaced_text.get() || replaced);
+        text
+    }
+
+    /// [`utf16le_lossy_text`], with a replacement recorded in the session.
+    pub fn utf16le_kept_text(
+        &self,
+        bytes: &[u8],
+        units: usize,
+        trim_nul: bool,
+    ) -> Result<String, CodecError> {
+        let units: Vec<u16> = counted_units(bytes, units, trim_nul)?.collect();
+        Ok(strict(units.iter().copied()).unwrap_or_else(|| {
+            self.replaced_text.set(true);
+            lossy(units.into_iter())
+        }))
+    }
+}
+
 /// Decodes `units` UTF-16LE code units, rejecting unpaired surrogates.
 pub fn utf16le_text(bytes: &[u8], units: usize, trim_nul: bool) -> Result<String, CodecError> {
     strict(counted_units(bytes, units, trim_nul)?)
@@ -93,6 +123,27 @@ fn counted_units(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_unpaired_surrogate_is_kept_and_recorded() {
+        let arena = crate::decode::DecodeArena::new();
+        let ctx = crate::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &crate::decode::DecodePolicy::default(),
+        )
+        .expect("empty input")
+        .0;
+
+        assert_eq!(ctx.utf16le_kept(&[b'a', 0]), "a");
+        assert!(!ctx.replaced_text());
+        assert_eq!(
+            ctx.utf16le_kept_text(&[0x00, 0xd8], 1, false)
+                .expect("counted units"),
+            "\u{fffd}"
+        );
+        assert!(ctx.replaced_text());
+    }
+
     use super::{utf16le_lossy_text, utf16le_text};
     use crate::CodecError;
 

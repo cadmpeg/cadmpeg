@@ -5,6 +5,7 @@
 
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::loss::named_records::NamedRecords;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{u64_from_index, unique_index};
 use cadmpeg_f3d_native::bytes::{empty_prologue_end, zeros_in, Utf16Controls};
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
@@ -463,7 +464,12 @@ fn decode_sketch_visibilities_with_frames(
         if names.is_empty() {
             "no sketch lists it".to_owned()
         } else {
-            format!("sketches {} list it", names.join(", "))
+            format!(
+                "sketches {} list it",
+                names
+                    .iter()
+                    .collect::<crate::loss::named_records::NamedRecords>()
+            )
         }
     };
     let refuse = |refused: Vec<(u64, CodecError)>,
@@ -3210,8 +3216,7 @@ fn decode_txt_tag_sketch_text_tail(
     class_version: u32,
     rotation: Angle,
 ) -> Option<SketchTextTail> {
-    let neutral_orientation = payload.get(cursor..cursor.checked_add(2)?)? == [0; 2];
-    cursor = cursor.checked_add(2)?;
+    let neutral_orientation = take_at(payload, &mut cursor, 2)? == [0; 2];
     let anchor = Point2::new(
         View::f64_le_at(payload, cursor)? * DESIGN_LENGTH_TO_MILLIMETRE,
         View::f64_le_at(payload, cursor.checked_add(8)?)? * DESIGN_LENGTH_TO_MILLIMETRE,
@@ -3399,11 +3404,9 @@ fn decode_version_zero_sketch_point(
     header_end: usize,
 ) -> Option<DecodedSketchPoint> {
     let mut cursor = header_end;
-    let prefix_end = cursor.checked_add(10)?;
-    if payload.get(cursor..prefix_end) != Some(&[0; 10][..]) {
+    if take_at(payload, &mut cursor, 10)? != [0; 10] {
         return None;
     }
-    cursor = prefix_end;
     let paired_reference = take_same_segment_sketch_reference(payload, &mut cursor)?;
     let flag = *payload.get(cursor)?;
     if flag > 1 {
@@ -3414,17 +3417,16 @@ fn decode_version_zero_sketch_point(
     let x = View::f64_le_at(payload, cursor)?;
     let y = View::f64_le_at(payload, cursor.checked_add(8)?)?;
     cursor = cursor.checked_add(16)?;
-    if payload.get(cursor..cursor.checked_add(20)?) != Some(&[0; 20][..])
-        || View::f32_le_at(payload, cursor.checked_add(20)?) != Some(1.0)
-        || payload.get(cursor.checked_add(24)?..cursor.checked_add(36)?) != Some(&[0; 12][..])
-        || View::f32_le_at(payload, cursor.checked_add(36)?) != Some(1.0)
-        || View::f32_le_at(payload, cursor.checked_add(40)?) != Some(1.0)
-        || payload.get(cursor.checked_add(44)?..cursor.checked_add(54)?)
-            != Some(&[1, 1, 0, 0, 0, 0, 1, 0, 0, 0][..])
+    let trailer = take_at(payload, &mut cursor, 54)?;
+    if trailer[..20] != [0; 20]
+        || View::f32_le_at(trailer, 20) != Some(1.0)
+        || trailer[24..36] != [0; 12]
+        || View::f32_le_at(trailer, 36) != Some(1.0)
+        || View::f32_le_at(trailer, 40) != Some(1.0)
+        || trailer[44..] != [1, 1, 0, 0, 0, 0, 1, 0, 0, 0]
     {
         return None;
     }
-    cursor = cursor.checked_add(54)?;
     if take_same_segment_sketch_reference(payload, &mut cursor)? != paired_reference {
         return None;
     }
@@ -3459,10 +3461,9 @@ fn decode_derived_sketch_point_record(
     let primary = &bytes[frame.start..frame.end];
     let (_, after_class_tag) = lp_ascii_filtered_view(primary, 0, 3..=3, u8::is_ascii_digit)?;
     let mut cursor = after_class_tag.checked_add(4)?;
-    if primary.get(cursor..cursor.checked_add(9)?) != Some(&[0; 9][..]) {
+    if take_at(primary, &mut cursor, 9)? != [0; 9] {
         return None;
     }
-    cursor = cursor.checked_add(9)?;
     let properties = PropertyBlock::read(primary, cursor)?;
     cursor = properties.end();
     let nested_at = frame.start.checked_add(cursor)?;
@@ -3538,14 +3539,12 @@ fn decode_sketch_point_members(
         _ => return None,
     };
     let flag_count = if class_version == 11 { 8 } else { 7 };
-    let flags_end = cursor.checked_add(flag_count)?;
-    let source_flags = payload.get(cursor..flags_end)?;
+    let source_flags = take_at(payload, &mut cursor, flag_count)?;
     if source_flags.iter().any(|flag| *flag > 1) {
         return None;
     }
     let mut flags = [0; 8];
     flags[..flag_count].copy_from_slice(source_flags);
-    cursor = flags_end;
     let coordinate_offset = u32::try_from(cursor).ok()?;
     let coordinates = [
         View::f64_le_at(payload, cursor)?,
@@ -4915,7 +4914,7 @@ fn sketch_curve_members(
     for _ in 0..slots.count {
         take_curve_reference(payload, &mut at)?;
     }
-    let head = payload.get(at..at.checked_add(layout.len)?)?;
+    let head = take_at(payload, &mut at, layout.len)?;
     if layout.flags.iter().any(|&flag| head[flag] > 1)
         || layout.zeros.iter().any(|&zero| head[zero] != 0)
         || head[layout.fixed] > 1
@@ -4933,7 +4932,6 @@ fn sketch_curve_members(
         2 => CurveConstruction::Open,
         _ => return None,
     };
-    at = at.checked_add(layout.len)?;
     let references = View::u32_le_at(payload, at)?;
     at = at.checked_add(4)?;
     for _ in 0..references {
@@ -6065,11 +6063,7 @@ fn parse_relation_class_members(
                 }
             }
             SketchRelationClass::RectangularPattern => {
-                let flags = payload
-                    .get(*cursor..cursor.checked_add(3)?)?
-                    .try_into()
-                    .ok()?;
-                *cursor = cursor.checked_add(3)?;
+                let flags = take_at(payload, cursor, 3)?.try_into().ok()?;
                 let reference_count = View::u32_le_at(payload, *cursor)?;
                 let references = usize::try_from(reference_count).ok()?;
                 if references > MAX_RELATION_RUN {

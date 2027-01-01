@@ -44,6 +44,22 @@ fn a_long_list_keeps_its_count_and_a_few_items() {
 }
 
 #[test]
+fn a_sentence_about_a_record_is_no_list() {
+    let clause = "a clause of the sentence that says what the note is about";
+    let sentence = [clause; ITEMS_KEPT + 2].join(", ");
+    for head in ["ns:record#7", "feature ns:record#7"] {
+        let message = format!("{head}: {sentence}");
+        assert_eq!(bounded(&message), (message.as_str(), false));
+        let listed = format!("{head}: the feature omits: {sentence}");
+        let kept = format!(
+            "{head}: the feature omits: {}",
+            [clause; ITEMS_KEPT].join(", ")
+        );
+        assert_eq!(bounded(&listed), (kept.as_str(), true));
+    }
+}
+
+#[test]
 fn a_cut_never_splits_a_character() {
     let message = "é".repeat(MESSAGE_BYTES);
     let (cut, shortened) = bounded(&message);

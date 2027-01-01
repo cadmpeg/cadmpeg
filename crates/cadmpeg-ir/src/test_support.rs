@@ -74,6 +74,7 @@ pub fn empty_technology() -> Technology {
 pub mod admissibility;
 pub mod changes;
 pub mod codec;
+pub use crate::synthesized_backend;
 pub mod depth;
 pub mod design;
 pub mod design_root;

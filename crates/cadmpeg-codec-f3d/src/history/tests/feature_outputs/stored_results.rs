@@ -108,13 +108,16 @@ fn a_scope_that_changes_no_active_body_has_inactive_outputs() {
             slots => vec![history_in_source("selected.smbh", slots)],
         };
         let bound = crate::history::feature_outputs::bind_source_outputs(
-            &[crate::design::stored_results::Producer {
-                scope: &scope,
-                id: crate::record_ids::neutral_feature_id(&scope),
-                history_bindings: None,
-                group: None,
-                results: None,
-            }],
+            &crate::design::stored_results::StoredResults {
+                producers: vec![crate::design::stored_results::Producer {
+                    scope: &scope,
+                    id: crate::record_ids::neutral_feature_id(&scope),
+                    history_bindings: None,
+                    group: None,
+                    results: None,
+                }],
+                named: std::collections::HashMap::new(),
+            },
             &mut histories,
             active,
             &Default::default(),
@@ -122,10 +125,13 @@ fn a_scope_that_changes_no_active_body_has_inactive_outputs() {
             &[],
         )
         .unwrap();
-        let expected = inactive.then(|| scope.id.clone());
+        let made = bound.made.of(&scope.id);
         assert_eq!(
-            bound.inactive,
-            expected.into_iter().collect(),
+            matches!(
+                made,
+                crate::design::made::Made::Changed { inactive: true, .. }
+            ),
+            inactive,
             "{slots:?} {}",
             active.len()
         );
@@ -175,13 +181,16 @@ fn history_only_base_bindings_require_one_active_body_in_their_namespace() {
                     cadmpeg_ir::ids::BodyId::mint("f3d:brep/other.smbh/brep:entity#1").unwrap();
             }
             let bound = crate::history::feature_outputs::bind_source_outputs(
-                &[crate::design::stored_results::Producer {
-                    scope: &scope,
-                    id: crate::record_ids::neutral_feature_id(&scope),
-                    group: None,
-                    results: None,
-                    history_bindings: Some(vec![&binding]),
-                }],
+                &crate::design::stored_results::StoredResults {
+                    producers: vec![crate::design::stored_results::Producer {
+                        scope: &scope,
+                        id: crate::record_ids::neutral_feature_id(&scope),
+                        group: None,
+                        results: None,
+                        history_bindings: Some(vec![&binding]),
+                    }],
+                    named: std::collections::HashMap::new(),
+                },
                 &mut [],
                 &bodies,
                 &Default::default(),
@@ -190,8 +199,8 @@ fn history_only_base_bindings_require_one_active_body_in_their_namespace() {
             )
             .unwrap();
             assert_eq!(
-                bound.bodies.get(&scope.id),
-                (mode == 0).then(|| vec![body.id.clone()]).as_ref()
+                bound.made.of(&scope.id).bodies(),
+                (mode == 0).then_some(std::slice::from_ref(&body.id))
             );
             assert_eq!(
                 bound

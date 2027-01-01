@@ -252,21 +252,44 @@ impl<'a> GeometryWorkBudget<'a> {
         self.blend_frame_cache.borrow_mut().absorb(fork);
     }
 
-    pub(super) fn admit_fork<T>(
+    /// Takes what a fork computed, if at least `required` work remains and
+    /// `commit` joins the fork to its context, and charges `work`.
+    pub(crate) fn commit_charged<T>(
         &self,
-        fork: Option<cadmpeg_core::decode::Forked<T>>,
-        min_remaining: usize,
-        frames: impl FnOnce(&T) -> &super::blend::BlendSurfaceFrameCache,
-        check: impl FnOnce(&T) -> bool,
+        required: usize,
+        work: usize,
+        commit: impl FnOnce() -> Option<T>,
     ) -> Option<T> {
-        fork.filter(|fork| {
-            !self.exhausted()
-                && self.remaining() >= min_remaining
-                && check(&fork.value)
-                && self.admits_blend_frame_fork(frames(&fork.value))
-                && self.ctx.commit_fork(fork)
-        })
-        .map(|fork| fork.value)
+        if self.exhausted() || self.remaining() < required.max(work) {
+            return None;
+        }
+        let value = commit()?;
+        let charged = self.charge_by(work);
+        debug_assert!(charged);
+        Some(value)
+    }
+
+    /// [`Self::commit_charged`] for a fork with a blend-frame cache, which
+    /// this budget absorbs.
+    fn admit_fork<T>(
+        &self,
+        fork: Option<
+            cadmpeg_core::decode::Forked<(T, usize, super::blend::BlendSurfaceFrameCache)>,
+        >,
+        required: usize,
+        work: usize,
+        check: impl FnOnce(&T, usize) -> bool,
+    ) -> Option<T> {
+        let fork = fork?;
+        let (value, _, frames) = self.commit_charged(required, work, || {
+            let (value, side_work, frames) = &fork.value;
+            (check(value, *side_work)
+                && self.admits_blend_frame_fork(frames)
+                && self.ctx.commit_fork(&fork))
+            .then_some(fork.value)
+        })?;
+        self.absorb_blend_frame_fork(frames);
+        Some(value)
     }
 
     pub(super) fn take_side_fork<T>(
@@ -278,17 +301,15 @@ impl<'a> GeometryWorkBudget<'a> {
         side_budget: &WorkBudget,
         check: impl FnOnce(&T) -> bool,
     ) -> Option<T> {
-        let (value, side_work, frames) = self.admit_fork(
-            fork,
-            min_remaining,
-            |(_, _, frames)| frames,
-            |(value, side_work, _)| side_budget.remaining() >= *side_work && check(value),
-        )?;
-        if side_work > 0 {
-            let charged = side_budget.charge_by(side_work);
+        let mut side = 0;
+        let value = self.admit_fork(fork, min_remaining, 0, |value, side_work| {
+            side = side_work;
+            side_budget.remaining() >= side_work && check(value)
+        })?;
+        if side > 0 {
+            let charged = side_budget.charge_by(side);
             debug_assert!(charged);
         }
-        self.absorb_blend_frame_fork(frames);
         Some(value)
     }
 
@@ -300,19 +321,8 @@ impl<'a> GeometryWorkBudget<'a> {
         min_remaining: usize,
         check: impl FnOnce(&T) -> bool,
     ) -> Option<T> {
-        let min_remaining = fork
-            .as_ref()
-            .map_or(min_remaining, |fork| min_remaining.max(fork.value.1));
-        let (value, work, frames) = self.admit_fork(
-            fork,
-            min_remaining,
-            |(_, _, frames)| frames,
-            |(v, _, _)| check(v),
-        )?;
-        let charged = self.consume_work(work).is_ok();
-        debug_assert!(charged);
-        self.absorb_blend_frame_fork(frames);
-        Some(value)
+        let work = fork.as_ref().map_or(0, |fork| fork.value.1);
+        self.admit_fork(fork, min_remaining, work, |value, _| check(value))
     }
 
     pub(super) fn consume_work(&self, work: usize) -> Result<(), BudgetExhausted> {

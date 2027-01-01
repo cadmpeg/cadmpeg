@@ -153,21 +153,29 @@ pub fn find_iter<'a>(haystack: &'a [u8], needle: &'a [u8]) -> impl Iterator<Item
     search.into_iter().flatten()
 }
 
-/// Return `bytes[*at..*at + len]` and advance `*at`, distinguishing overflow from truncation.
-pub fn take_at_checked<'a>(
-    bytes: &'a [u8],
+/// Return `items[*at..*at + len]` and advance `*at`, distinguishing overflow from truncation.
+pub fn take_at_checked<'a, T>(
+    items: &'a [T],
     at: &mut usize,
     len: usize,
-) -> Result<&'a [u8], RangeError> {
+) -> Result<&'a [T], RangeError> {
     let end = at.checked_add(len).ok_or(RangeError::Overflow)?;
-    let slice = bytes.get(*at..end).ok_or(RangeError::Truncated)?;
+    let slice = items.get(*at..end).ok_or(RangeError::Truncated)?;
     *at = end;
     Ok(slice)
 }
 
-/// Return `bytes[*at..*at + len]` and advance `*at`, or `None` on overflow or truncation.
-pub fn take_at<'a>(bytes: &'a [u8], at: &mut usize, len: usize) -> Option<&'a [u8]> {
-    take_at_checked(bytes, at, len).ok()
+/// Return `items[*at..*at + len]` and advance `*at`, or `None` on overflow or truncation.
+pub fn take_at<'a, T>(items: &'a [T], at: &mut usize, len: usize) -> Option<&'a [T]> {
+    take_at_checked(items, at, len).ok()
+}
+
+/// Split the first `len` items off `items`, which changes only on success.
+pub fn take_front<'a, T>(items: &mut &'a [T], len: usize) -> Option<&'a [T]> {
+    let mut at = 0;
+    let front = take_at(items, &mut at, len)?;
+    *items = items.get(at..)?;
+    Some(front)
 }
 
 /// Why an in-place byte write was refused without changing the buffer.
@@ -191,10 +199,16 @@ impl std::fmt::Display for RangeError {
     }
 }
 
-/// Return the mutable byte range `offset..offset + len` inside `bytes`.
-pub fn slot_mut(bytes: &mut [u8], offset: usize, len: usize) -> Result<&mut [u8], RangeError> {
+/// Return the mutable range `offset..offset + len` inside `items`.
+pub fn slot_mut<T>(items: &mut [T], offset: usize, len: usize) -> Result<&mut [T], RangeError> {
     let end = offset.checked_add(len).ok_or(RangeError::Overflow)?;
-    bytes.get_mut(offset..end).ok_or(RangeError::Truncated)
+    items.get_mut(offset..end).ok_or(RangeError::Truncated)
+}
+
+/// Return the mutable byte range of `len` bytes at a `u64` offset.
+pub fn slot_mut_at(bytes: &mut [u8], offset: u64, len: usize) -> Result<&mut [u8], RangeError> {
+    let start = usize::try_from(offset).map_err(|_| RangeError::AddressSpace)?;
+    slot_mut(bytes, start, len)
 }
 
 /// Copy `value` into `bytes` at `offset` if the full range fits.
@@ -205,8 +219,8 @@ pub fn overwrite(bytes: &mut [u8], offset: usize, value: &[u8]) -> Result<(), Ra
 
 /// Copy `value` into `bytes` at a `u64` offset if the full range fits.
 pub fn overwrite_at(bytes: &mut [u8], offset: u64, value: &[u8]) -> Result<(), RangeError> {
-    let start = usize::try_from(offset).map_err(|_| RangeError::AddressSpace)?;
-    overwrite(bytes, start, value)
+    slot_mut_at(bytes, offset, value.len())?.copy_from_slice(value);
+    Ok(())
 }
 
 /// Why a fixed-width in-place replacement was refused.
@@ -231,6 +245,52 @@ pub fn replace_same_length(
     overwrite_at(bytes, offset, value).map_err(FixedWriteError::Range)
 }
 
+/// A source text copied forward while ranges of it are replaced, for a writer
+/// that appends each replacement itself. [`splice_str`] takes replacements
+/// that are already built.
+pub struct TextRewrite<'a> {
+    source: &'a str,
+    out: Option<String>,
+    copied: usize,
+}
+
+impl<'a> TextRewrite<'a> {
+    /// Start a rewrite of `source`.
+    pub fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            out: None,
+            copied: 0,
+        }
+    }
+
+    /// Drop `range` of the source and return the output, which holds all that
+    /// precedes it; the caller appends the replacement.
+    ///
+    /// # Errors
+    ///
+    /// Refuses, and changes nothing, a range outside the source, before the
+    /// end of the previous one, or splitting a character.
+    pub fn replace(&mut self, range: std::ops::Range<usize>) -> Result<&mut String, SpliceError> {
+        if !self.source.is_char_boundary(range.start) || !self.source.is_char_boundary(range.end) {
+            return Err(SpliceError::Utf8);
+        }
+        let gap = gap_before(&range, self.source.len(), &mut self.copied)?;
+        let out = self
+            .out
+            .get_or_insert_with(|| String::with_capacity(self.source.len()));
+        out.push_str(&self.source[gap]);
+        Ok(out)
+    }
+
+    /// The rewritten text, or `None` when nothing was replaced.
+    pub fn finish(self) -> Option<String> {
+        let mut out = self.out?;
+        out.push_str(&self.source[self.copied..]);
+        Some(out)
+    }
+}
+
 /// One replacement over a byte range of the original source buffer.
 pub struct Splice<'a> {
     /// Range in the original source buffer to replace.
@@ -250,28 +310,47 @@ pub enum SpliceError {
     Utf8,
 }
 
+impl std::fmt::Display for SpliceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::OutOfBounds => "splice range is inverted or past the source",
+            Self::Overlap => "splice ranges overlap",
+            Self::Utf8 => "splice breaks UTF-8",
+        })
+    }
+}
+
+impl std::error::Error for SpliceError {}
+
+/// The source range that a forward copy keeps before `range`, the next range
+/// that it replaces. `copied` moves to the end of `range`.
+fn gap_before(
+    range: &std::ops::Range<usize>,
+    source_len: usize,
+    copied: &mut usize,
+) -> Result<std::ops::Range<usize>, SpliceError> {
+    if range.start > range.end || range.end > source_len {
+        return Err(SpliceError::OutOfBounds);
+    }
+    if range.start < *copied {
+        return Err(SpliceError::Overlap);
+    }
+    let gap = *copied..range.start;
+    *copied = range.end;
+    Ok(gap)
+}
+
 /// Apply source-relative byte replacements in one forward pass, refusing
 /// out-of-bounds, inverted, or overlapping ranges.
 pub fn splice(source: &[u8], edits: &mut [Splice<'_>]) -> Result<Vec<u8>, SpliceError> {
     edits.sort_unstable_by_key(|edit| (edit.range.start, edit.range.end));
-    let mut cursor = 0;
-    for edit in edits.iter() {
-        if edit.range.start > edit.range.end || edit.range.end > source.len() {
-            return Err(SpliceError::OutOfBounds);
-        }
-        if edit.range.start < cursor {
-            return Err(SpliceError::Overlap);
-        }
-        cursor = edit.range.end;
-    }
     let mut out = Vec::with_capacity(source.len());
-    let mut at = 0;
+    let mut copied = 0;
     for edit in edits.iter() {
-        out.extend_from_slice(&source[at..edit.range.start]);
+        out.extend_from_slice(&source[gap_before(&edit.range, source.len(), &mut copied)?]);
         out.extend_from_slice(&edit.with);
-        at = edit.range.end;
     }
-    out.extend_from_slice(&source[at..]);
+    out.extend_from_slice(&source[copied..]);
     Ok(out)
 }
 
@@ -297,7 +376,7 @@ mod tests {
     use super::{
         contains, find, find_from, find_in, find_iter, overwrite, overwrite_at,
         replace_same_length, splice, splice_str, take_at, FixedWriteError, RangeError, Splice,
-        SpliceError,
+        SpliceError, TextRewrite,
     };
     use std::borrow::Cow;
 
@@ -311,6 +390,18 @@ mod tests {
             find_iter(b"abc", b"").collect::<Vec<_>>(),
             Vec::<usize>::new()
         );
+    }
+
+    #[test]
+    fn text_rewrite_replaces_ascending_ranges() {
+        assert_eq!(TextRewrite::new("abcdef").finish(), None);
+        let mut rewrite = TextRewrite::new("abcdéf");
+        rewrite.replace(1..2).unwrap().push('X');
+        assert_eq!(rewrite.replace(1..3), Err(SpliceError::Overlap));
+        assert_eq!(rewrite.replace(3..5), Err(SpliceError::Utf8));
+        assert_eq!(rewrite.replace(9..9), Err(SpliceError::Utf8));
+        rewrite.replace(3..4).unwrap().push_str("YZ");
+        assert_eq!(rewrite.finish().as_deref(), Some("aXcYZéf"));
     }
 
     #[test]

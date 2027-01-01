@@ -447,10 +447,7 @@ impl<'a> MirrorIndex<'a> {
         }
         let u = Vector3::from(plane.u_axis.map(cadmpeg_ir::scalar::FiniteReal::get));
         let v = Vector3::from(plane.v_axis.map(cadmpeg_ir::scalar::FiniteReal::get));
-        if (u.norm() - 1.0).abs() > EPS_MIRROR_FRAME
-            || (v.norm() - 1.0).abs() > EPS_MIRROR_FRAME
-            || u.dot(v).abs() > EPS_MIRROR_FRAME
-        {
+        if !u.is_orthonormal_with(v, EPS_MIRROR_FRAME, EPS_MIRROR_FRAME) {
             return None;
         }
         let normal = cadmpeg_ir::scalar::UnitVector3::normalized(u.cross(v))?;

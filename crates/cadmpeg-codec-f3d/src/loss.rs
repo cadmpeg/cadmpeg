@@ -15,6 +15,7 @@
 
 pub(crate) mod named_records;
 
+use self::named_records::NamedRecords;
 use cadmpeg_ir::report::{
     loss::{LossKind, LossNote, NamespacedLossKind},
     Severity,
@@ -112,6 +113,7 @@ pub(crate) enum F3dLossCode {
     DimensionPairedFlagAssumed => ("dimension.paired-flag-assumed", Warning, MetadataNotTransferred),
     DimensionCompanionRelationAssumed => ("dimension.companion-relation-assumed", Warning, MetadataNotTransferred),
     DimensionFrameRelationAssumed => ("dimension.frame-relation-assumed", Warning, MetadataNotTransferred),
+    DimensionOperandsFoundBySize => ("dimension.operands-found-by-size", Warning, FeatureHistoryRetained),
     BodyReferenceTailUntyped => ("body-reference.tail-untyped", Warning, RecordNotTyped),
     BodyRecipeSerializationFormAssumed => ("body-recipe.serialization-form-assumed", Warning, FeatureHistoryRetained),
     PlacementConstructionUntyped => ("placement.construction-untyped", Warning, RecordNotTyped),
@@ -550,6 +552,8 @@ pub(crate) enum F3dLossCode {
     MaterialTextureAmbiguous => ("material.texture-ambiguous", Warning, MaterialNotTransferred),
     MaterialGuidAmbiguous => ("material.guid-ambiguous", Warning, MaterialNotTransferred),
     MaterialTransparencyInvalid => ("material.transparency-invalid", Warning, MaterialNotTransferred),
+    /// A stored colour alpha is outside 0 to 1; the colour is kept opaque.
+    MaterialAlphaRefused => ("material.alpha-refused", Warning, MaterialNotTransferred),
     FaceAppearanceAmbiguous => ("material.face-appearance-ambiguous", Warning, AppearanceReduced),
     FaceAppearanceUnresolved => ("material.face-appearance-unresolved", Warning, AppearanceReduced),
     FaceAppearanceUnread => ("material.face-appearance-unread", Warning, AppearanceReduced),
@@ -1062,6 +1066,7 @@ pub(crate) enum F3dLossCode {
     WriterParameterToleranceOmitted => ("writer.parameter-tolerance-omitted", Warning, ParametricRecordOmitted),
     WriterSketchContentOmitted => ("writer.sketch-content-omitted", Warning, ParametricRecordOmitted),
     WriterSketchSupportSubstituted => ("writer.sketch-support-substituted", Warning, ParametricRecordOmitted),
+    WriterRevolveAxisSubstituted => ("writer.revolve-axis-substituted", Warning, ParametricRecordOmitted),
     WriterConfigurationOmitted => ("writer.configuration-omitted", Warning, ParametricRecordOmitted),
     WriterConfigurationReadBackUnread => ("writer.configuration-read-back-unread", Warning, DecodeDiagnostic),
     WriterTessellationOmitted => ("writer.tessellation-omitted", Warning, TessellationOmitted),
@@ -1167,9 +1172,9 @@ impl F3dLossCode {
 
     /// Build a [`LossNote`] that counts and comma-joins `items` when non-empty.
     #[must_use]
-    pub(crate) fn note_named_list(self, items: &[String], finding: &str) -> Option<LossNote> {
-        (!items.is_empty())
-            .then(|| self.note(format!("{} {finding}: {}.", items.len(), items.join(", "))))
+    pub(crate) fn note_named_list(self, records: &NamedRecords, finding: &str) -> Option<LossNote> {
+        (!records.is_empty())
+            .then(|| self.note(format!("{} {finding}: {records}.", records.count())))
     }
 }
 
@@ -1287,6 +1292,7 @@ mod tests {
                 "dimension.paired-flag-assumed",
                 "dimension.companion-relation-assumed",
                 "dimension.frame-relation-assumed",
+                "dimension.operands-found-by-size",
                 "body-reference.tail-untyped",
                 "body-recipe.serialization-form-assumed",
                 "placement.construction-untyped",
@@ -1650,6 +1656,7 @@ mod tests {
                 "material.texture-ambiguous",
                 "material.guid-ambiguous",
                 "material.transparency-invalid",
+                "material.alpha-refused",
                 "material.face-appearance-ambiguous",
                 "material.face-appearance-unresolved",
                 "material.face-appearance-unread",
@@ -2099,6 +2106,7 @@ mod tests {
                 "writer.parameter-tolerance-omitted",
                 "writer.sketch-content-omitted",
                 "writer.sketch-support-substituted",
+                "writer.revolve-axis-substituted",
                 "writer.configuration-omitted",
                 "writer.configuration-read-back-unread",
                 "writer.tessellation-omitted",

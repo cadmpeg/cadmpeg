@@ -1852,8 +1852,7 @@ impl<'a> Projector<'a> {
                 .kept
                 .iter()
                 .map(|(stream, record)| format!("{record} of {stream}"))
-                .collect::<Vec<_>>()
-                .join(", ");
+                .collect::<crate::loss::named_records::NamedRecords>();
             losses.push(F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
                 "component-path carriers whose occurrence chain passes a fixed local component-occurrence frame with a source reference and leaves its containers are assumed not to be superseded: {carriers}"
             )));
@@ -2368,7 +2367,7 @@ pub(crate) fn state_component_properties(
             unassigned.len(),
             format!(
                 "stored component propert(ies) of a named property set, or of a name other than Part Number and Description, are not stated: {}",
-                unassigned.join("; ")
+                unassigned.iter().collect::<crate::loss::named_records::NamedRecords>()
             ),
         ),
         (
@@ -2376,7 +2375,7 @@ pub(crate) fn state_component_properties(
             unplaced.len(),
             format!(
                 "component(s) store a part number or a description that no product definition states: {}",
-                unplaced.join("; ")
+                unplaced.iter().collect::<crate::loss::named_records::NamedRecords>()
             ),
         ),
     ]
@@ -2599,7 +2598,7 @@ impl ComponentInserts {
         for (scope, candidates) in &self.ambiguous {
             losses.push(F3dLossCode::FeatureComponentInsertAmbiguous.note(format!(
                 "component insert {scope} matches multiple xref references ({}): no unresolved occurrence was added",
-                candidates.join(", ")
+                candidates.iter().collect::<crate::loss::named_records::NamedRecords>()
             )));
         }
         losses
@@ -3082,6 +3081,7 @@ mod tests {
                             carrier_record_index: 99,
                             frame_bytes: cadmpeg_ir::native::bytes::NativeBytes::default(),
                             transform: Some(rows.try_into().unwrap()),
+                            last_operation_record_index: None,
                             superseded: false,
                         });
                 }
@@ -3611,6 +3611,7 @@ mod tests {
                 carrier_record_index: 900,
                 frame_bytes: Vec::new().into(),
                 transform: Some(rows.try_into().unwrap()),
+                last_operation_record_index: None,
                 superseded: false,
             })
         };
@@ -4301,6 +4302,7 @@ mod tests {
             operation_pose: None,
             contained_poses: Vec::new(),
             owned_poses: Vec::new(),
+            nested_contained_poses: Vec::new(),
             hidden_contained: Vec::new(),
             id: "f3d:xref:reference#0-occurrence-0".into(),
             ordinal: 0,

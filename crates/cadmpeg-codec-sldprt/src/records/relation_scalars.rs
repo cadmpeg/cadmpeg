@@ -165,8 +165,9 @@ impl Serialize for RelationScalars {
 
 impl<'de> Deserialize<'de> for RelationScalars {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = RelationScalarsWire::deserialize(deserializer)?;
-        wire.into_checked().map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: RelationScalarsWire| {
+            wire.into_checked()
+        })
     }
 }
 

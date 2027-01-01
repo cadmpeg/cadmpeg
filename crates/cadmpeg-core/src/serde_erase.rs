@@ -2348,9 +2348,9 @@ pub fn without_position(error: serde_json::Error) -> serde_json::Error {
     }
 }
 
-pub(crate) fn str_deserializer(
-    text: &str,
-) -> serde_json::Deserializer<serde_json::de::StrRead<'_>> {
+/// Returns a JSON deserializer over `text` with `serde_json`'s recursion limit
+/// disabled, for callers that bound nesting themselves and call `.end()`.
+pub fn str_deserializer(text: &str) -> serde_json::Deserializer<serde_json::de::StrRead<'_>> {
     let mut deserializer = serde_json::Deserializer::from_str(text);
     deserializer.disable_recursion_limit();
     deserializer

@@ -7,11 +7,11 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::NamedCount;
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::dialect::DialectMatch;
+use cadmpeg_ir::brep::ProceduralOwners;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::conic_angle_within;
@@ -281,16 +281,6 @@ fn curve_construction_reads(definition: &ProceduralCurveDefinition) -> Option<Ve
     }
 }
 
-fn unique_owners<'a, K: Eq + std::hash::Hash>(
-    carriers: impl IntoIterator<Item = (Option<K>, Carrier<'a>)>,
-) -> HashMap<K, Option<Carrier<'a>>> {
-    unique_index(
-        carriers
-            .into_iter()
-            .filter_map(|(construction, carrier)| Some((construction?, carrier))),
-    )
-}
-
 fn resolved_carriers(ir: &CadIr) -> HashSet<Carrier<'_>> {
     let mut resolved = HashSet::new();
     for curve in &ir.geometry.curves {
@@ -311,33 +301,23 @@ fn resolved_carriers(ir: &CadIr) -> HashSet<Carrier<'_>> {
             resolved.insert(Carrier::Surface(surface.id.as_str()));
         }
     }
-    let surface_owners = unique_owners(ir.geometry.surfaces.iter().map(|surface| {
-        (
-            surface.geometry.procedural_construction(),
-            Carrier::Surface(surface.id.as_str()),
-        )
-    }));
-    let curve_owners = unique_owners(ir.geometry.curves.iter().map(|curve| {
-        (
-            curve.geometry.procedural_construction(),
-            Carrier::Curve(curve.id.as_str()),
-        )
-    }));
+    let surface_owners = ProceduralOwners::of(&ir.geometry.surfaces);
+    let curve_owners = ProceduralOwners::of(&ir.geometry.curves);
     let mut constructions = Vec::new();
     for procedural in &ir.geometry.procedural_surfaces {
-        if let (Some(reads), Some(Some(owner))) = (
+        if let (Some(reads), Some(owner)) = (
             surface_construction_reads(procedural.definition()),
-            surface_owners.get(&procedural.id),
+            surface_owners.get(procedural.id.as_str()),
         ) {
-            constructions.push((*owner, reads));
+            constructions.push((Carrier::Surface(owner.as_str()), reads));
         }
     }
     for procedural in &ir.geometry.procedural_curves {
-        if let (Some(reads), Some(Some(owner))) = (
+        if let (Some(reads), Some(owner)) = (
             curve_construction_reads(procedural.definition()),
-            curve_owners.get(&procedural.id),
+            curve_owners.get(procedural.id.as_str()),
         ) {
-            constructions.push((*owner, reads));
+            constructions.push((Carrier::Curve(owner.as_str()), reads));
         }
     }
     let mut waiting = HashMap::<Carrier<'_>, Vec<usize>>::new();

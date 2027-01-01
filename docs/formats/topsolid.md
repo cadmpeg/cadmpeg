@@ -13,6 +13,8 @@ TopSolid (developed by Missler Software / TopSolid SAS) spans two distinct file 
 1. **TopSolid 7 (`.TopPrt`, `.TopAsm`):** Modern .NET/Parasolid-kernel CAD/PDM generation stored as ZIP packages or structured TopSolid 7 binary streams carrying `TopSolid` / `Missler` / `TopSolid.Cad` / `TopSolid.Kernel` / `TopSolid.Pdm` manifest and document headers, parametric feature trees, PDM properties, and optional embedded Parasolid transmit payloads (`TS-01`, `TS-02`, `TS-03`, `TS-04`).
 2. **TopSolid 6 (`.top`):** Legacy Missler TopSolid v6 generation stored as Microsoft Compound File Binary (OLE2 CFBF) containers or legacy Missler TopSolid v6 binary streams carrying `Missler` / `TopSolid` / `Top6` markers and streams (`TS-01`, `TS-02`).
 
+`topsolid/container.noncanonical` carries strict floor Warning (CADIR §3.2): a recovered container deviation is malformed input.
+
 ## 2. Physical container envelopes and detection
 
 ### 2.1 TopSolid 7 ZIP package (`ContainerKind::Zip`)

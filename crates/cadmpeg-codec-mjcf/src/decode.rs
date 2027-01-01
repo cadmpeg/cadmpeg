@@ -53,7 +53,7 @@ use crate::parse::{
     MjcfInertial, MjcfJoint, MjcfJointKind, MjcfModel,
 };
 
-const MM_PER_M: f64 = 1_000.0;
+const MM_PER_M: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 const KG_MM2_PER_KG_M2: f64 = 1_000_000.0;
 const CYLINDER_SEGMENTS: u32 = 24;
 const ELLIPSOID_LON_SEGMENTS: u32 = 16;
@@ -101,7 +101,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     lower.run()?;
     ir.finalize();
 
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
     Ok(Decoded {
         ir,

@@ -154,6 +154,9 @@ impl EntityRecord {
 pub(crate) struct EntityGraph {
     pub(crate) entities: BTreeMap<u64, EntityRecord>,
     pub(crate) by_type: BTreeMap<String, Vec<u64>>,
+    /// Faces and caps triangulated from this graph with triangles outside
+    /// their outline.
+    pub(crate) off_outline: std::cell::Cell<usize>,
 }
 
 impl EntityGraph {
@@ -237,7 +240,8 @@ pub(crate) struct DataInventory {
     pub(crate) product_count: usize,
     pub(crate) geometry_count: usize,
     pub(crate) property_count: usize,
-    pub(crate) duplicate_entity_ids: usize,
+    /// Each statement that repeats an instance number, with its byte span.
+    pub(crate) repeats: Vec<String>,
     pub(crate) syntax_errors: usize,
     pub(crate) scan_capped: bool,
 }
@@ -299,6 +303,13 @@ fn parse_exchange_inner(
         &mut losses,
         collect_graph.then_some(&mut graph),
     );
+    if !inventory.repeats.is_empty() {
+        losses.push(IfcLossCode::EntityRepeated.note(format!(
+            "{} DATA statement(s) repeat an instance number and are left out: {}",
+            inventory.repeats.len(),
+            inventory.repeats.join("; ")
+        )));
+    }
     Ok(ParsedIfc {
         header,
         inventory,
@@ -534,9 +545,14 @@ fn scan_data_sections(
                 }
                 TokenKind::Instance(id) => {
                     let is_unique = seen_ids.insert(id);
-                    if !is_unique && !inc_counter(&mut inventory.duplicate_entity_ids) {
-                        cap_inventory(&mut inventory, losses);
-                        return inventory;
+                    if !is_unique {
+                        let start = tok.span.start;
+                        inventory
+                            .repeats
+                            .push(lexer.statement_end(start).map_or_else(
+                                |_| format!("#{id} (byte {start})"),
+                                |end| format!("#{id} (bytes {start}..{end})"),
+                            ));
                     }
                     let Some(eq_tok) = next_token_soft(lexer) else {
                         if !inc_counter(&mut inventory.syntax_errors) {

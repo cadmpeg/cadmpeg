@@ -30,6 +30,7 @@ use super::{
 };
 
 pub(crate) fn consolidated_owner_packets(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
     compact_endpoints: &[ConsolidatedCompactEdgeEndpoints],
@@ -227,8 +228,9 @@ pub(crate) fn consolidated_owner_packets(
                 super::owner_frames::face_node(bytes, record, node)
             })
             .transpose()?;
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         output.push(CatiaConsolidatedOwnerPacket {
-            id: format!("catia:consolidated:owner-packet#{pos:010}"),
+            id: super::consolidated_id("owner-packet", u64_from_index(pos)),
             source_offset: u64_from_index(record.source_range().start),
             source_index,
             frame: super::owner_frames::source_frame(bytes, record)?,
@@ -253,7 +255,7 @@ pub(crate) fn consolidated_edge_runs(
         let id = pcurve.id.clone();
         pcurve_ids.insert(pcurve.byte_offset, id);
     }
-    let runs =
+    let crate::families::consolidated::records::ConsolidatedTopologyEdgeRuns { runs, mut unread } =
         crate::families::consolidated::records::consolidated_topology_edge_runs_from_records(
             bytes, records,
         )?;
@@ -286,30 +288,30 @@ pub(crate) fn consolidated_edge_runs(
         resolved.insert(block.block.pcurves[0].pos, block);
     }
     let mut output = Vec::new();
-    for (index, run) in runs.into_iter().enumerate() {
+    for run in runs {
         let pcurve_offsets = run
             .edge
             .pcurves
             .each_ref()
             .map(|pcurve| u64_from_index(pcurve.pos));
         let resolved = resolved.get(&run.edge.pcurves[0].pos);
-        let Some(node) = nodes_by_offset.get(&(u64_from_index(run.node.pos))) else {
-            continue;
-        };
-        if node.uses.is_none() {
-            continue;
-        }
-        let (Some(first), Some(second)) = (
+        let (Some(node), Some(first), Some(second)) = (
+            nodes_by_offset
+                .get(&(u64_from_index(run.node.pos)))
+                .filter(|node| node.uses.is_some()),
             pcurve_ids.get(&pcurve_offsets[0]),
             pcurve_ids.get(&pcurve_offsets[1]),
         ) else {
+            unread = unread
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("edge run count overflows"))?;
             continue;
         };
         let shared_loci = resolved
             .and_then(|resolved| resolved.shared_loci.as_ref())
             .map(|points| points.iter().map(point_coordinates).collect::<Vec<_>>());
         let value = CatiaConsolidatedEdgeRun {
-            id: format!("catia:consolidated:edge-run#{index:01}"),
+            id: super::consolidated_id("edge-run", pcurve_offsets[0]),
             byte_offset: pcurve_offsets[0],
             pcurves: [first.to_owned(), second.to_owned()],
             parameter_range: run.edge.parameters.range,
@@ -326,12 +328,15 @@ pub(crate) fn consolidated_edge_runs(
                 .and_then(|resolved| resolved.endpoint_loci.as_ref())
                 .map(|points| points.map(|point| point_coordinates(&point))),
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         output.push(value);
     }
+    refusal.push_edge_runs_unread(unread);
     Ok(output)
 }
 
 pub(crate) fn consolidated_edge_nodes(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
     bindings: &[ConsolidatedCompactEdgeEndpoints],
@@ -408,16 +413,14 @@ pub(crate) fn consolidated_edge_nodes(
         );
     }
     let mut output = Vec::new();
-    for (index, node) in
-        crate::families::b2::records::b2_edge_nodes_from_records(bytes, records).enumerate()
-    {
+    for node in crate::families::b2::records::b2_edge_nodes_from_records(bytes, records) {
         let Some(&(width, flag, source_index)) = frames.get(&node.pos) else {
             continue;
         };
 
         let allocation = owned_nodes.get(&node.pos).map(|(pos, ordinal)| {
             (
-                format!("catia:consolidated:owner-packet#{:010}", *pos),
+                super::consolidated_id("owner-packet", u64_from_index(*pos)),
                 *ordinal,
             )
         });
@@ -425,8 +428,9 @@ pub(crate) fn consolidated_edge_nodes(
             Some((uses, definition)) => (Some(uses), definition),
             None => (None, None),
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         output.push(CatiaConsolidatedEdgeNode {
-            id: format!("catia:consolidated:edge-node#{index:01}"),
+            id: super::consolidated_id("edge-node", u64_from_index(node.pos)),
             byte_offset: u64_from_index(node.pos),
             source_index,
             token: crate::wire::records::WidthCodedToken::new(width, node.header_token)
@@ -498,8 +502,10 @@ pub(super) fn native_consolidated_edge_uses(
     else {
         return None;
     };
-    ([first_sense, second_sense] == [0x88, 0x84])
-        .then_some(CatiaConsolidatedEdgeUses { references })
+    Some(CatiaConsolidatedEdgeUses {
+        references,
+        senses: [first_sense, second_sense],
+    })
 }
 
 pub(crate) fn point_coordinates(point: &cadmpeg_ir::math::Point3) -> [f64; 3] {
@@ -592,10 +598,11 @@ pub(crate) fn containing_finjpl_segment(
 }
 
 pub(crate) fn preview_views(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     outer: Option<&container::InnerDir>,
-) -> Vec<CatiaPreviewImage> {
-    container::preview_image_in_outer(data, outer)
+) -> Result<Vec<CatiaPreviewImage>, CodecError> {
+    let views = container::preview_image_in_outer(data, outer)
         .map(|preview| CatiaPreviewImage {
             id: "catia:outer:preview#0".to_owned(),
             byte_offset: preview.file_offset,
@@ -605,12 +612,14 @@ pub(crate) fn preview_views(
             components: preview.components,
         })
         .into_iter()
-        .collect()
+        .map(Ok);
+    super::admit_records(ctx, views, "admit CATIA outer record")
 }
 
 pub(crate) fn external_reference_views(
+    ctx: &DecodeContext<'_>,
     segments: &[CatiaFinjplSegment],
-) -> Vec<CatiaExternalReference> {
+) -> Result<Vec<CatiaExternalReference>, CodecError> {
     let mut views = Vec::new();
     for segment in segments {
         for reference in container::external_references(&segment.data) {
@@ -620,8 +629,9 @@ pub(crate) fn external_reference_views(
             else {
                 continue;
             };
-            let id = format!("catia:outer:external-reference#{}", views.len());
+            let id = super::offset_id("outer:external-reference", byte_offset);
             let segment_id = segment.id.clone();
+            ctx.charge_entities(1, "admit CATIA outer record")?;
             views.push(CatiaExternalReference {
                 id,
                 byte_offset,
@@ -630,7 +640,7 @@ pub(crate) fn external_reference_views(
             });
         }
     }
-    views
+    Ok(views)
 }
 
 pub(crate) fn resolve_alias_surface_tags(rows: &mut [CatiaAliasRow]) {
@@ -830,11 +840,13 @@ impl CatiaCatalog {
 }
 
 pub(crate) fn native_object_graph(
+    ctx: &DecodeContext<'_>,
     graph: object_graph::ObjectGraph,
     entity_records: Vec<entity_table::EntityRecord>,
     finjpl_segment: Option<String>,
     outer_container: Option<CatiaOuterContainerBinding>,
-) -> (CatiaObjectGraph, Vec<CatiaEntityRecord>) {
+) -> Result<(CatiaObjectGraph, Vec<CatiaEntityRecord>), CodecError> {
+    ctx.charge_entities(1, "admit CATIA native record")?;
     let id = format!("catia:outer:object-graph#{:010}", graph.pos);
     let mut records = Vec::new();
     for (ordinal, record) in graph.records.into_iter().enumerate() {
@@ -868,6 +880,7 @@ pub(crate) fn native_object_graph(
             payload: record.payload().clone(),
             references: Vec::new(),
         };
+        ctx.charge_entities(1, "admit CATIA native record")?;
         records.push(row);
     }
     for record in &mut records {
@@ -875,12 +888,7 @@ pub(crate) fn native_object_graph(
             .owner_entity_id()
             .map(|owner| design_object_id(u64_from_index(graph.pos), owner));
     }
-    let record_indices = cadmpeg_core::decode::unique_index(
-        records
-            .iter()
-            .enumerate()
-            .filter_map(|(index, record)| Some((record.entity_id()?, index))),
-    );
+    let record_indices = super::records_by_entity_id(&records);
     for index in 0..records.len() {
         let storage_ref = records[index]
             .storage
@@ -938,7 +946,7 @@ pub(crate) fn native_object_graph(
         };
         entities.push(row);
     }
-    (
+    Ok((
         CatiaObjectGraph {
             id,
             byte_offset: u64_from_index(graph.pos),
@@ -951,7 +959,7 @@ pub(crate) fn native_object_graph(
             records,
         },
         entities,
-    )
+    ))
 }
 
 impl CatiaOuterContainerBinding {
