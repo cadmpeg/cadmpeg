@@ -5,8 +5,9 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, CurveId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, OrthonormalFrame3, UnitVector3};
 
 use crate::Options;
 
@@ -101,7 +102,6 @@ fn grow_carrier(
             }
         }
         SolvedSurfaceGeometry::Cone(cone) => {
-            use cadmpeg_ir::math::portable::Portable;
             let origin = cone.origin().get();
             let frame = cone.frame();
             let slope = cone.half_angle().get().portable_tan();
@@ -150,7 +150,39 @@ fn grow_carrier(
     }
 }
 
-fn grow_curve(geometry: &SolvedCurveGeometry, grow: &mut dyn FnMut(Point3)) {
+/// Grows the bounds by the points of a conic over `range`, or by the whole
+/// conic where no range or a turn or more is stated.
+fn grow_conic(
+    center: Point3,
+    frame: &OrthonormalFrame3,
+    [major, minor]: [f64; 2],
+    range: Option<[f64; 2]>,
+    grow: &mut dyn FnMut(Point3),
+) {
+    let Some([start, end]) = range.filter(|[start, end]| end - start < std::f64::consts::TAU)
+    else {
+        grow_ring(center, frame, major, minor, grow);
+        return;
+    };
+    let u = frame.reference().as_raw();
+    let w = frame.axis().as_raw();
+    let [vx, vy, vz] = cadmpeg_ir::math::array::cross([w.x, w.y, w.z], [u.x, u.y, u.z]);
+    for step in 0..=8_u8 {
+        let angle = start + (end - start) * f64::from(step) / 8.0;
+        let (sin, cos) = angle.portable_sin_cos();
+        grow(Point3::new(
+            center.x + major * cos * u.x + minor * sin * vx,
+            center.y + major * cos * u.y + minor * sin * vy,
+            center.z + major * cos * u.z + minor * sin * vz,
+        ));
+    }
+}
+
+fn grow_curve(
+    geometry: &SolvedCurveGeometry,
+    range: Option<[f64; 2]>,
+    grow: &mut dyn FnMut(Point3),
+) {
     match geometry {
         SolvedCurveGeometry::Nurbs(nurbs) => {
             for point in nurbs.control_points() {
@@ -159,20 +191,29 @@ fn grow_curve(geometry: &SolvedCurveGeometry, grow: &mut dyn FnMut(Point3)) {
         }
         SolvedCurveGeometry::Circle(circle) => {
             let radius = circle.radius().get().abs();
-            grow_ring(circle.center().get(), circle.frame(), radius, radius, grow);
+            grow_conic(
+                circle.center().get(),
+                circle.frame(),
+                [radius, radius],
+                range,
+                grow,
+            );
         }
         SolvedCurveGeometry::Ellipse(ellipse) => {
-            grow_ring(
+            grow_conic(
                 ellipse.center().get(),
                 ellipse.frame(),
-                ellipse.major_radius().get().abs(),
-                ellipse.minor_radius().get().abs(),
+                [
+                    ellipse.major_radius().get().abs(),
+                    ellipse.minor_radius().get().abs(),
+                ],
+                range,
                 grow,
             );
         }
         SolvedCurveGeometry::Transformed(placed) => {
             let transform = placed.transform();
-            grow_curve(placed.basis(), &mut |point| {
+            grow_curve(placed.basis(), range, &mut |point| {
                 if let Some(mapped) = transform.apply_point(point) {
                     grow(mapped.get());
                 }
@@ -231,7 +272,7 @@ fn grow_procedural(
         let mut points = Vec::new();
         if let Some(curve) = index.curves(directrix.as_str(), query) {
             if let Some(solved) = curve.geometry.solved() {
-                grow_curve(solved, &mut |point| points.push(point));
+                grow_curve(solved, None, &mut |point| points.push(point));
             }
         }
         points
@@ -307,14 +348,26 @@ pub fn display_options(index: &ModelIndex<'_>, body: &BodyId) -> Options {
             .flat_map(|loop_| loop_.coedges().iter())
             .filter_map(|coedge| index.coedges(coedge.as_str(), query))
             .filter_map(|coedge| index.edges(coedge.edge.as_str(), query));
-        for vertex in edges.flat_map(cadmpeg_ir::topology::Edge::vertices) {
-            if let Some(point) = index
-                .vertices(vertex.as_str(), query)
-                .and_then(|vertex| index.points(vertex.point.as_str(), query))
-            {
-                let position = point.position().get();
-                grow(position);
-                face_vertices.push(position);
+        for edge in edges {
+            for vertex in edge.vertices() {
+                if let Some(point) = index
+                    .vertices(vertex.as_str(), query)
+                    .and_then(|vertex| index.points(vertex.point.as_str(), query))
+                {
+                    let position = point.position().get();
+                    grow(position);
+                    face_vertices.push(position);
+                }
+            }
+            // The vertices of a curved edge do not span its width.
+            let curve = edge
+                .carrier
+                .curve()
+                .and_then(|curve| index.curves(curve.as_str(), query))
+                .and_then(|curve| curve.geometry.solved());
+            if let Some(curve) = curve {
+                let range = edge.carrier.param_range().map(FiniteVector::get);
+                grow_curve(curve, range, &mut grow);
             }
         }
         match index
