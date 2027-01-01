@@ -1190,7 +1190,7 @@ fn convert_surf_rev(
         .unwrap_or([0.0, std::f64::consts::TAU]);
     let turn = RationalArc::circular(angle_range, [0.0, 1.0])
         .ok_or_else(|| drop("invalid revolution angle span"))?;
-    let full = (angle_range[1] - angle_range[0] - std::f64::consts::TAU).abs() <= FULL_TURN_EPS;
+    let full = cadmpeg_ir::scalar::is_full_turn(angle_range[1] - angle_range[0], FULL_TURN_EPS);
     let axis_unit = UnitVector3::new(axis).ok_or_else(|| drop("invalid revolution axis"))?;
     let surf = NurbsSurface::revolved(
         &world_prof,

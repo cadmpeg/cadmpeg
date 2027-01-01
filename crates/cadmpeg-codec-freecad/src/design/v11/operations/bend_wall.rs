@@ -25,7 +25,7 @@ pub(super) fn k_factor_allowance(
     dropped: &mut Vec<&'static str>,
 ) -> Option<BendAllowance> {
     let stated = stating.dimension(name, k_factor, k_factor.get());
-    if (0.0..=1.0).contains(&k_factor.get()) {
+    if cadmpeg_ir::design::ops::sheet_metal::k_factor_in_sheet(k_factor.get()) {
         Some(BendAllowance::KFactor(stated))
     } else {
         native_options.insert(option_key, NativeOption::Real(stated));

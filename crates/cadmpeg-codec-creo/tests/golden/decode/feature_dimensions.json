@@ -968,6 +968,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#40",
         "message": "Profile sweep features retain incomplete required construction operands: creo:model:feature#40",
         "severity": "warning"
       },
@@ -980,6 +981,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:depdb:curve_expression_feature#7-269",
         "message": "Features retain only source-native semantics: creo:depdb:curve_expression_feature#7-269",
         "severity": "warning"
       },

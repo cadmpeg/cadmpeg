@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::{
-    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
+    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry, CompoundStreamId,
 };
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -144,7 +144,19 @@ pub(crate) fn read_basic_file_info(
         }
     };
     match basic_file_info::parse(view) {
-        Ok(info) => Ok(Some(info)),
+        Ok(info) => {
+            let replaced = info
+                .properties
+                .iter()
+                .filter(|(_, value)| value.contains(char::REPLACEMENT_CHARACTER))
+                .count();
+            if replaced != 0 {
+                losses.push(RvtLossCode::BasicFileInfoUnreadable.note(format!(
+                    "{replaced} `BasicFileInfo` value(s) are not valid UTF-16; each bad unit is replaced"
+                )));
+            }
+            Ok(Some(info))
+        }
         Err(error) => {
             losses.push(
                 RvtLossCode::BasicFileInfoUnreadable
@@ -155,11 +167,14 @@ pub(crate) fn read_basic_file_info(
     }
 }
 
+/// The container deviations, less the broken chains of the streams that
+/// `given_up` reports.
 pub(crate) fn deviation_losses<'s>(
     snapshot: &'s CompoundSnapshot<'_>,
+    given_up: impl Fn(CompoundStreamId) -> bool + 's,
 ) -> impl Iterator<Item = LossNote> + 's {
     snapshot
-        .deviation_notes(|_| false)
+        .deviation_notes(given_up)
         .map(|note| RvtLossCode::ContainerNoncanonical.note(note))
 }
 
@@ -168,8 +183,16 @@ pub(crate) fn summary(
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
     let snapshot = open(ctx, root)?;
-    let mut losses: Vec<LossNote> = deviation_losses(&snapshot).collect();
-    let basic_info = read_basic_file_info(ctx, &snapshot, &mut losses)?;
+    let mut unread = Vec::new();
+    let basic_info = read_basic_file_info(ctx, &snapshot, &mut unread)?;
+    // `read_basic_file_info` reports the broken chain of its own stream.
+    let reported = snapshot
+        .stream(BASIC_FILE_INFO)
+        .filter(|entry| entry.chain_error().is_some())
+        .map(CompoundStreamEntry::id);
+    let mut losses: Vec<LossNote> =
+        deviation_losses(&snapshot, |id| Some(id) == reported).collect();
+    losses.append(&mut unread);
     let kind = classify_kind(&snapshot, basic_info.as_ref());
     let mut declared = Vec::new();
     if let Some(info) = &basic_info {

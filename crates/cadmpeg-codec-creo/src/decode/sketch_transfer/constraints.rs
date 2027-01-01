@@ -2,6 +2,7 @@
 //! Section constraint reconciliation, incidence, and dimension emission.
 
 use crate::decode::sketch::axis::SectionAxis;
+use cadmpeg_core::collections::insert_consistent;
 
 use crate::decode::sketch::equations_scalar::SectionScalarVariable;
 use crate::feature::definitions::SolverSubtable;
@@ -646,14 +647,7 @@ fn section_equation_radius_dimension_parameters(
     for (equation, parameter, value) in admitted_radius_dimensions(definition, sketch)? {
         let candidate = (parameter, value);
         for variable in [equation.radius_variable, equation.scalar] {
-            if let Some(slot) = dimension_parameters.get_mut(&variable) {
-                if slot.as_ref() != Some(&candidate) {
-                    *slot = None;
-                }
-            } else {
-                let copied_parameter = candidate.0.clone();
-                dimension_parameters.insert(variable, Some((copied_parameter, candidate.1)));
-            }
+            insert_consistent(&mut dimension_parameters, variable, candidate.clone());
         }
     }
     Ok(dimension_parameters)
@@ -1068,7 +1062,7 @@ pub(in super::super) fn section_equation_unsigned_distance_constraints(
                     {
                         losses.push(CreoLossCode::SectionDimensionBindingContradiction.note(
                             "Section distance parameter of a solver equation disagrees with solved operand distance; the equation is retained without the parameter.",
-                        ));
+                        ).with_entity(sketch.as_str()));
                         return Ok(None);
                     }
                 }
@@ -1808,13 +1802,13 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                     losses.push(
                         CreoLossCode::SectionDimensionBindingContradiction.note(
                             "Section distance parameter disagrees with solved operand distance; relation retains native operands without the parameter.",
-                        ),
+                        ).with_entity(sketch.as_str()),
                     );
                 } else if radius_contradicts {
                     losses.push(
                         CreoLossCode::SectionDimensionBindingContradiction.note(
                             "Section radius parameter disagrees with the stored radius of its arc; the radial constraint keeps its selected dimension parameter.",
-                        ),
+                        ).with_entity(sketch.as_str()),
                     );
                 }
                 let id = if unique_relation_id {
@@ -1830,7 +1824,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                     losses.push(CreoLossCode::SectionConstraintDropped.note(format!(
                         "Sketch {sketch} dropped dimension relation {} at offset {} because it has no stated operands",
                         relation.relation_id, relation.offset
-                    )));
+                    )).with_entity(sketch.as_str()));
                     return None;
                 };
                 (relation_record, relation.offset, relation_index)

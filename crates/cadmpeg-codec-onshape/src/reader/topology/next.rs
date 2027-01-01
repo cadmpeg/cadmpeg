@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::reader::MM_PER_METRE;
 use cadmpeg_ir::design::regions::chains::{chains, Chain, Link};
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::design::regions::nesting::{admit_simple_ring, Nesting};
@@ -636,7 +637,7 @@ fn read_face(
         surface
             .get("origin")
             .ok_or("a stored target plane origin is missing")?,
-        1000.0,
+        MM_PER_METRE,
     )?;
     let normal = unit(vector(
         surface
@@ -710,19 +711,19 @@ fn read_face(
                 geometry
                     .get("startPoint")
                     .ok_or("a stored target boundary start is missing")?,
-                1000.0,
+                MM_PER_METRE,
             )?;
             let end = vector(
                 geometry
                     .get("endPoint")
                     .ok_or("a stored target boundary end is missing")?,
-                1000.0,
+                MM_PER_METRE,
             )?;
             let line_origin = vector(
                 carrier
                     .get("origin")
                     .ok_or("a stored line origin is missing")?,
-                1000.0,
+                MM_PER_METRE,
             )?;
             let line_direction = unit(vector(
                 carrier

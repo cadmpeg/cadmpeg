@@ -222,11 +222,14 @@ impl Serialize for StateSlots<Option<StateIndexToken>> {
 
 impl<'de> Deserialize<'de> for StateSlots<Option<StateIndexToken>> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let slots = StateSlots::new(Vec::<OmOperationStateSlotWire>::deserialize(deserializer)?)
-            .map_err(serde::de::Error::custom)?;
-        slots
-            .try_map_slots(|ordinal, slot| slot.into_slot(ordinal))
-            .map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |wire: Vec<OmOperationStateSlotWire>| {
+                StateSlots::new(wire)
+                    .map_err(ToString::to_string)?
+                    .try_map_slots(|ordinal, slot| slot.into_slot(ordinal))
+            },
+        )
     }
 }
 

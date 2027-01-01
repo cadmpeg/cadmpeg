@@ -426,6 +426,7 @@ fn input_value(
             })
         })?;
         if space == Some(crate::color::ColorSpace::Srgb) && numbers.len() == 3 {
+            issues.note_clamped(&format!("{}.{property}", owner.path), &numbers);
             let rgb = [numbers[0], numbers[1], numbers[2]]
                 .map(|v| f64::from(crate::text::value::round_f32(v.clamp(0.0, 1.0))));
             numbers = rgb.map(crate::color::decode).to_vec();

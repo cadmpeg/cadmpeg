@@ -44,9 +44,10 @@ use cadmpeg_parasolid::xt::project::{
 };
 
 use crate::carrier;
-use crate::carrier::Nodes;
+use crate::carrier::{definition_key, ptr, Nodes};
 use crate::geometry;
 use crate::loss::SolidEdgeLossCode;
+use crate::units::positive_mm;
 use crate::units::MM_PER_M;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
@@ -185,9 +186,6 @@ impl Origin {
 fn malformed(message: &str) -> CodecError {
     CodecError::Malformed(message.into())
 }
-fn ptr(node: Node<'_>, field: &str) -> Option<u32> {
-    node.pointer(field).filter(|index| *index > 1)
-}
 const ROLE_DEFINITION: &[u8] = b"MONIKER/BODY_ID_ATTRIB";
 const ROLE_DESIGN: u32 = 86;
 const ROLE_CONSTRUCTION: u32 = 96;
@@ -210,14 +208,9 @@ fn role_values<'a>(nodes: &Nodes<'a>) -> BTreeMap<u32, Vec<Node<'a>>> {
         .copied()
         .filter(|node| node.kind() == kind::ATTRIBUTE)
         .filter(|attribute| {
-            let definition = ptr(*attribute, "definition").and_then(|index| nodes.get(&index));
-            let key = definition
-                .and_then(|definition| ptr(*definition, "identifier"))
-                .and_then(|index| nodes.get(&index));
-            matches!((definition, key), (Some(definition), Some(key))
-                if definition.kind() == kind::ATTRIB_DEF
-                    && key.kind() == kind::ATT_DEF_ID
-                    && key.chars("string").as_deref() == Some(ROLE_DEFINITION))
+            ptr(*attribute, "definition")
+                .and_then(|definition| definition_key(nodes, definition))
+                .is_some_and(|key| key == ROLE_DEFINITION)
         })
     {
         let Some(owner) = ptr(attribute, "owner") else {
@@ -337,7 +330,7 @@ fn tolerance(node: Node<'_>, losses: &mut Vec<LossNote>) -> Option<PositiveLengt
     if raw == Some(0.0) {
         return None;
     }
-    let value = raw.and_then(|value| PositiveLength::new(value * MM_PER_M));
+    let value = raw.and_then(|value| positive_mm(value, "topology tolerance").ok());
     if value.is_none() {
         losses.push(
             SolidEdgeLossCode::TopologyToleranceInvalid
@@ -1324,9 +1317,7 @@ pub(crate) fn project(
             .flatten()
             .filter_map(|id| nodes.get(&id))
             .chain(std::iter::once(&node))
-            .filter_map(|node| node.real("tolerance"))
-            .filter(|value| value.is_finite() && *value > 0.0)
-            .map(|value| value * MM_PER_M)
+            .filter_map(|node| node_tolerance_mm(*node))
             .fold(document_linear, f64::max);
         emitted.ends.entry(index).or_insert((ends, tolerance));
     }
@@ -2457,11 +2448,7 @@ fn sampled_reaches_vertices(
     let [Some(start), Some(end)] = ends.map(|id| vertex_position(nodes, id)) else {
         return false;
     };
-    let stated = |node: Node<'_>| {
-        node.real("tolerance")
-            .filter(|value| value.is_finite() && *value > 0.0)
-            .map_or(0.0, |value| value * MM_PER_M)
-    };
+    let stated = |node: Node<'_>| node_tolerance_mm(node).unwrap_or(0.0);
     let allowances = ends.map(|id| {
         nodes
             .get(&id)
@@ -2824,6 +2811,14 @@ fn attach_fin_pcurves(
     Ok(())
 }
 
+/// The positive tolerance that `node` stores, in millimetres.
+fn node_tolerance_mm(node: Node<'_>) -> Option<f64> {
+    let stored = node.real("tolerance")?;
+    positive_mm(stored, "tolerance")
+        .ok()
+        .map(PositiveLength::get)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -3169,7 +3164,9 @@ mod tests {
     }
 
     fn decode_swept_case(patch: impl FnOnce(&mut [u8], SweptFields)) -> (CadIr, Vec<LossNote>) {
-        let mut partition = crate::test_support::swept_ring_partition(-3.14158e13);
+        let mut partition = crate::test_support::swept_ring_partition(
+            cadmpeg_parasolid::records::fields::NULL_REAL,
+        );
         let fields = {
             let records = PrimaryRecords::read(&partition)
                 .expect("header")

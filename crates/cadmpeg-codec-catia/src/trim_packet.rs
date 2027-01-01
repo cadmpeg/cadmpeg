@@ -1,9 +1,11 @@
 //! Trim packets: the byte reader, checked handle partitions, and primitive expansion.
 
+use cadmpeg_core::bytes::take_at;
 use std::sync::{Arc, OnceLock};
 
 use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::tessellation::{fan_indices, strip_indices, StripSwap};
 
 use crate::wire::bytes::parse_count;
 
@@ -107,23 +109,12 @@ impl TrimPacket {
         for &length in &self.inner.strip_lengths {
             let (strip, tail) = remaining.split_at(length);
             remaining = tail;
-            for (index, triple) in strip.windows(3).enumerate() {
-                triangles.push(if index % 2 == 0 {
-                    [triple[0], triple[1], triple[2]]
-                } else {
-                    [triple[1], triple[0], triple[2]]
-                });
-            }
+            triangles.extend(strip_indices(strip.iter().copied(), StripSwap::Leading));
         }
         for &length in &self.inner.fan_lengths {
             let (fan, tail) = remaining.split_at(length);
             remaining = tail;
-            let Some((&center, rim)) = fan.split_first() else {
-                continue;
-            };
-            for pair in rim.windows(2) {
-                triangles.push([center, pair[0], pair[1]]);
-            }
+            triangles.extend(fan_indices(fan.iter().copied()));
         }
         triangles
     }
@@ -314,8 +305,7 @@ pub(super) fn trim_record(
             lengths
         }
         TrimLengthLane::PackedTwoStrip => {
-            let packed = bytes.get(position..position + 2)?;
-            position += 2;
+            let packed = take_at(bytes, &mut position, 2)?;
             let lengths = vec![usize::from(packed[0]), usize::from(packed[1])];
             if lengths.iter().sum::<usize>() != layout.handle_count {
                 return None;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::require_ordered_records;
+use super::require_ordered_records_named;
 use crate::native::chamfer::{CatiaConsolidatedChamfer, CatiaObjectChamfer};
 use crate::native::class61::CatiaConsolidatedClass61Record;
 use cadmpeg_core::decode::u64_from_index;
@@ -52,9 +52,9 @@ use std::collections::{HashMap, HashSet};
 pub(in crate::native) fn validate_rolling_ball_continuations(
     records: &[crate::native::rolling_ball_continuation::CatiaRollingBallContinuation],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_ordered_records_named(
         records,
-        "consolidated:rolling-ball-continuation",
+        |_, r| crate::native::consolidated_id("rolling-ball-continuation", r.frame.pos),
         |r| (&r.id, (r.source_index, r.source_offset)),
         |r| !crate::native::rolling_ball_continuation::valid_record(r),
         |_| "invalid rolling-ball continuation source identity or fields".to_owned(),
@@ -64,9 +64,9 @@ pub(in crate::native) fn validate_rolling_ball_continuations(
 pub(in crate::native) fn validate_four_reference_edges(
     records: &[crate::native::four_reference_edge::CatiaConsolidatedFourReferenceEdge],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_ordered_records_named(
         records,
-        "consolidated:four-reference-edge",
+        |_, record| crate::native::consolidated_id("four-reference-edge", record.frame.pos),
         |record| (&record.id, (record.source_index, record.source_offset)),
         |record| !crate::native::four_reference_edge::valid_payload(record),
         |_| "invalid four-reference edge source identity or payload".to_owned(),
@@ -447,7 +447,15 @@ impl CatiaNative {
         let mut external_references: Vec<CatiaExternalReference> =
             namespace.arena_as("external_references")?;
         external_references.sort_by_key(|reference| reference.byte_offset);
-        let expected_external_references = external_reference_views(&finjpl_segments);
+        let expected_external_references = external_reference_views(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &finjpl_segments,
+        )
+        .map_err(|error| {
+            cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                "CATIA records do not rederive: {error}"
+            ))
+        })?;
         if external_references != expected_external_references {
             return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
                 "stored CATIA external references disagree with their project-flags segments"
@@ -648,8 +656,8 @@ impl CatiaNative {
         let mut consolidated_a5_charts: Vec<crate::native::a5_chart::CatiaConsolidatedA5Chart> =
             namespace.arena_as("consolidated_a5_charts")?;
         consolidated_a5_charts.sort_by_key(|chart| (chart.source_index, chart.source_offset));
-        for (index, chart) in consolidated_a5_charts.iter().enumerate() {
-            if chart.id != format!("catia:consolidated:a5-chart#{index:00}") {
+        for chart in &consolidated_a5_charts {
+            if chart.id != crate::native::consolidated_id("a5-chart", chart.carrier_byte_offset) {
                 return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
                     "invalid consolidated A5 chart identity".to_owned(),
                 ));
@@ -660,8 +668,13 @@ impl CatiaNative {
         > = namespace.arena_as("consolidated_domain_relations")?;
         consolidated_domain_relations
             .sort_by_key(|relation| (relation.source_index, relation.source_offset));
-        for (index, relation) in consolidated_domain_relations.iter().enumerate() {
-            if relation.id != format!("catia:consolidated:domain-relation#{index:00}") {
+        for relation in &consolidated_domain_relations {
+            if relation.id
+                != crate::native::consolidated_id(
+                    "domain-relation",
+                    relation.definition.frame().pos,
+                )
+            {
                 return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
                     "invalid consolidated domain relation identity".to_owned(),
                 ));
@@ -671,8 +684,8 @@ impl CatiaNative {
             crate::native::a_class25_map::CatiaConsolidatedAClass25Map,
         > = namespace.arena_as("consolidated_a_class25_maps")?;
         consolidated_a_class25_maps.sort_by_key(|map| (map.source_index, map.source_offset));
-        for (index, map) in consolidated_a_class25_maps.iter().enumerate() {
-            if map.id != format!("catia:consolidated:a-class25-map#{index:00}") {
+        for map in &consolidated_a_class25_maps {
+            if map.id != crate::native::consolidated_id("a-class25-map", map.frame.pos) {
                 return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
                     "invalid A-family class-25 map identity".to_owned(),
                 ));
@@ -682,8 +695,8 @@ impl CatiaNative {
             crate::native::parameter_map::CatiaSampledParameterMap,
         > = namespace.arena_as("sampled_parameter_maps")?;
         sampled_parameter_maps.sort_by_key(|map| (map.source_index, map.source_offset));
-        for (index, map) in sampled_parameter_maps.iter().enumerate() {
-            if map.id != format!("catia:a8:sampled-parameter-map#{index:00}") {
+        for map in &sampled_parameter_maps {
+            if map.id != crate::native::offset_id("a8:sampled-parameter-map", map.byte_offset) {
                 return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
                     "invalid sampled parameter map identity".to_owned(),
                 ));

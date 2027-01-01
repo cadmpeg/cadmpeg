@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::pattern_members::literal;
 use std::collections::BTreeMap;
 
 use super::core_reader::literal;

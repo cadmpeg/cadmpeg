@@ -8,6 +8,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::transform::Transform;
 use std::cell::Cell;
+use std::f64::consts::TAU;
 
 use crate::parse::{EntityGraph, EntityRecord, IfcValue};
 
@@ -19,6 +20,7 @@ pub(crate) const MAX_MESH_VERTICES: usize = 2_000_000;
 // resource-cap: MAX_MESH_TRIANGLES = 4
 pub(crate) const MAX_MESH_TRIANGLES: usize = 4_000_000;
 
+const FULL_REVOLVE_TOL_RAD: f64 = 1e-6;
 const MIN_UNIT_VECTOR_LEN: f64 = 1e-12;
 const MIN_NORMAL_LEN: f64 = 1e-15;
 const COINCIDENT_POINT_SQ_2D: f64 = 1e-18;
@@ -412,4 +414,23 @@ pub(crate) fn strip_closing_duplicate_2d(pts: &mut Vec<Vec2>) {
         }
         break;
     }
+}
+
+/// The turn of a revolve through the stored angle: whether it closes, the angle
+/// in radians, and the count of its segments. An angle of one turn or more
+/// closes, so it is one turn.
+pub(crate) fn revolve_turn(signed_angle: f64) -> (bool, f64, usize) {
+    let is_full = signed_angle.abs() >= TAU - FULL_REVOLVE_TOL_RAD;
+    let total_angle = if is_full {
+        TAU.copysign(signed_angle)
+    } else {
+        signed_angle
+    };
+    let max_steps = usize::try_from(CIRCLE_SEGMENTS).unwrap_or(32);
+    let steps = cadmpeg_core::convert::truncate_f64_to_usize(
+        (total_angle.abs() / TAU * f64::from(CIRCLE_SEGMENTS)).ceil(),
+    )
+    .unwrap_or(max_steps)
+    .clamp(3, max_steps);
+    (is_full, total_angle, steps)
 }

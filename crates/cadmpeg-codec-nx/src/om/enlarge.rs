@@ -7,6 +7,7 @@ use super::compact::byte_len_sum;
 use super::operation_record::OperationPayload;
 use super::reference_index::{FeatureReferenceToken, PayloadIndexToken};
 use super::scalar::{PayloadScalarAtom, PayloadScalarEncoding};
+use cadmpeg_core::bytes::take_at;
 use std::num::NonZeroU8;
 
 pub(crate) const PARAMETER_CLASS: &str = "UGS::MODIFYSRF_isotrim_parms";
@@ -56,11 +57,9 @@ impl EnlargeEnvelope {
         let [first, second] = super::read_fixed_array(bytes, &mut at, reference)?;
         let middle = FeatureReferenceToken::read(bytes.get(at..)?)?;
         at = at.checked_add(middle.raw().len())?;
-        let scalar_prefix_end = at.checked_add(SCALAR_PREFIX.len())?;
-        if bytes.get(at..scalar_prefix_end) != Some(&SCALAR_PREFIX) {
+        if take_at(bytes, &mut at, SCALAR_PREFIX.len())? != SCALAR_PREFIX {
             return None;
         }
-        at = scalar_prefix_end;
         let scalars: [PayloadScalarAtom; 4] =
             super::read_fixed_array(bytes, &mut at, |bytes, offset| {
                 let scalar = PayloadScalarAtom::read(bytes.get(offset..)?)?;
@@ -69,11 +68,9 @@ impl EnlargeEnvelope {
                 }
                 Some((scalar, scalar.raw().len()))
             })?;
-        let ref_prefix_end = at.checked_add(REFERENCE_PREFIX.len())?;
-        if bytes.get(at..ref_prefix_end) != Some(&REFERENCE_PREFIX) {
+        if take_at(bytes, &mut at, REFERENCE_PREFIX.len())? != REFERENCE_PREFIX {
             return None;
         }
-        at = ref_prefix_end;
         let [third, fourth, fifth, sixth] = super::read_fixed_array(bytes, &mut at, reference)?;
         let suffix_end = at.checked_add(SUFFIX.len())?;
         if bytes.get(at..suffix_end) != Some(&SUFFIX) {

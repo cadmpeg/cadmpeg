@@ -27,6 +27,7 @@ use crate::names::HistoryNameTable;
 use super::dispatch::{emit_native_step, HistoryContext, StepOutcome};
 use super::expr::{bind_length_param, LengthBind};
 use super::ids::step_feature_id;
+use super::ops_faces::{retain_non_unset, retain_unless};
 use super::refs::{ResolvedRef, TargetKind};
 use super::tree::StepNode;
 use super::value::{insert_native_option, parse_frame_map, TypedValue, METRES_TO_MM};
@@ -314,27 +315,29 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
         }
     };
 
-    if let Some(p3) = ctx.param_literal(step, 3).and_then(TypedValue::as_list) {
-        if !p3.is_empty() {
-            if let Some(opt) = ctx
-                .param_literal(step, 3)
-                .and_then(TypedValue::to_native_option)
-            {
-                insert_native_option(&mut native_options, "p3", opt);
-                extra_losses.push(step.note(
-                    Shapr3dLossCode::HistoryExtrudeOptionPartial,
-                    "carries non-empty context body list p[3]",
-                ));
-            }
-        }
+    if retain_unless(
+        ctx,
+        step,
+        3,
+        &TypedValue::List(Vec::new()),
+        "p3",
+        &mut native_options,
+    ) {
+        let is_list = ctx
+            .param_literal(step, 3)
+            .and_then(TypedValue::as_list)
+            .is_some();
+        extra_losses.push(step.note(
+            Shapr3dLossCode::HistoryExtrudeOptionPartial,
+            if is_list {
+                "carries non-empty context body list p[3]"
+            } else {
+                "carries a value at p[3] that is no context body list"
+            },
+        ));
     }
     if let Some(p4) = ctx.param_literal(step, 4).and_then(TypedValue::as_int) {
-        if p4 != 0 {
-            insert_native_option(
-                &mut native_options,
-                "p4",
-                NativeOption::Integer(Dimension::Literal(p4)),
-            );
+        if retain_unless(ctx, step, 4, &TypedValue::Int(0), "p4", &mut native_options) {
             extra_losses.push(step.note(
                 Shapr3dLossCode::HistoryExtrudeOptionPartial,
                 format!("carries non-zero flag p[4]={p4}"),
@@ -359,16 +362,11 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
             }
         }
     }
-    if let Some(p14) = ctx.param_literal(step, 14) {
-        if !p14.is_unset() {
-            if let Some(opt) = p14.to_native_option() {
-                insert_native_option(&mut native_options, "p14", opt);
-                extra_losses.push(step.note(
-                    Shapr3dLossCode::HistoryExtrudeOptionPartial,
-                    "carries non-unset parameter p[14]",
-                ));
-            }
-        }
+    if retain_non_unset(ctx, step, 14, "p14", &mut native_options) {
+        extra_losses.push(step.note(
+            Shapr3dLossCode::HistoryExtrudeOptionPartial,
+            "carries non-unset parameter p[14]",
+        ));
     }
 
     let extrude = Extrude {
@@ -520,12 +518,7 @@ pub(crate) fn read_transform(ctx: &mut HistoryContext<'_>, step: &StepNode) -> S
                 Length::new(p.y).map(Dimension::Literal),
                 Length::new(p.z).map(Dimension::Literal),
             ];
-            if let Some(opt) = ctx
-                .param_literal(step, 3)
-                .and_then(TypedValue::to_native_option)
-            {
-                insert_native_option(&mut native_options, "start_frame", opt);
-            }
+            retain_non_unset(ctx, step, 3, "start_frame", &mut native_options);
             losses.push(step.note(
                 Shapr3dLossCode::HistoryTransformPartial,
                 "maps relative center.type=12 translation delta to Components",
@@ -533,18 +526,8 @@ pub(crate) fn read_transform(ctx: &mut HistoryContext<'_>, step: &StepNode) -> S
             vec![TransformStep::Components { frame: None, delta }]
         }
         _ => {
-            if let Some(opt) = ctx
-                .param_literal(step, 3)
-                .and_then(TypedValue::to_native_option)
-            {
-                insert_native_option(&mut native_options, "start_frame", opt);
-            }
-            if let Some(opt) = ctx
-                .param_literal(step, 4)
-                .and_then(TypedValue::to_native_option)
-            {
-                insert_native_option(&mut native_options, "end_frame", opt);
-            }
+            retain_non_unset(ctx, step, 3, "start_frame", &mut native_options);
+            retain_non_unset(ctx, step, 4, "end_frame", &mut native_options);
             losses.push(step.note(
                 Shapr3dLossCode::HistoryTransformPartial,
                 "uses symbolic frame center or partial axes",

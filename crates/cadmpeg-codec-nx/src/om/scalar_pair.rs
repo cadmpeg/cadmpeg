@@ -138,16 +138,16 @@ impl<F: PairForm> serde::Serialize for PairPosition<F> {
 
 impl<'de, F: PairForm> serde::Deserialize<'de> for PairPosition<F> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire =
-            PairPositionWire::<cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>>::deserialize(
-                deserializer,
-            )?;
-        Self::from_wire(
-            &wire.discriminator,
-            wire.payload_offset,
-            wire.value_payload_offsets,
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |wire: PairPositionWire<cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>>| {
+                Self::from_wire(
+                    &wire.discriminator,
+                    wire.payload_offset,
+                    wire.value_payload_offsets,
+                )
+            },
         )
-        .map_err(serde::de::Error::custom)
     }
 }
 impl<F: PairForm> PairPosition<F> {

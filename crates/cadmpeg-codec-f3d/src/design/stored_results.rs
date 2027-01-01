@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The result bodies that the scopes of a timeline state themselves.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;
@@ -12,7 +12,7 @@ use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::derived_base::{
-    projected_derived_base_group, timeline_items,
+    is_derived_base, projected_derived_base_group, timeline_items,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
@@ -35,9 +35,9 @@ pub(crate) struct Producer<'a> {
 pub(crate) struct StoredResults<'a> {
     /// The scopes that are features. A body history can also give their bodies.
     pub(crate) producers: Vec<Producer<'a>>,
-    /// The linked scopes that released their position, by scope id. They are
-    /// parts of the feature of their item, and only their records give bodies.
-    pub(crate) released: Vec<(&'a str, Vec<BodyId>)>,
+    /// The bodies that the record of each scope names, by scope id. A scope
+    /// names them with or without a position.
+    pub(crate) named: HashMap<&'a str, Vec<BodyId>>,
 }
 
 pub(crate) fn read<'a>(
@@ -47,42 +47,57 @@ pub(crate) fn read<'a>(
     rows: &BodyRows<'a>,
 ) -> StoredResults<'a> {
     let items = timeline_items(timelines);
-    let authored = ordinals.authored_positions();
-    let mut producers = Vec::new();
-    let mut released = Vec::new();
-    for scope in scopes {
-        let Some(stream) = native_stream(&scope.id) else {
-            continue;
-        };
-        let key = (stream, scope.record_index);
-        if ordinals.positions.contains_key(&key) {
+    let named = scopes
+        .iter()
+        .filter_map(|scope| Some((scope.id.as_str(), named_bodies(scope, rows)?)))
+        .collect::<HashMap<_, _>>();
+    let producers = scopes
+        .iter()
+        .filter(|scope| {
+            native_stream(&scope.id).is_some_and(|stream| {
+                let key = (stream, scope.record_index);
+                ordinals.positions.contains_key(&key)
+            })
+        })
+        .map(|scope| {
             let group = projected_derived_base_group(scope, scopes, &ordinals.positions, &items);
-            producers.push(Producer {
+            Producer {
                 scope,
                 id: neutral_feature_id(scope),
-                results: results(scope, group.as_deref(), rows),
+                results: results(scope, group.as_deref(), &named),
                 history_bindings: history_bindings(scope, rows),
                 group,
-            });
-        } else if ordinals.released.contains_key(&key) {
-            let group = projected_derived_base_group(scope, scopes, &authored, &items);
-            let named = results(scope, group.as_deref(), rows);
-            released.extend(named.map(|bodies| (scope.id.as_str(), bodies)));
-        }
-    }
-    StoredResults {
-        producers,
-        released,
-    }
+            }
+        })
+        .collect();
+    StoredResults { producers, named }
 }
 
+/// The bodies of the feature at `scope`. A derived base has the bodies of its
+/// operation, and no stored ones where its scopes do not form a group.
 fn results(
     scope: &DesignParameterScope,
     group: Option<&[&DesignParameterScope]>,
-    rows: &BodyRows<'_>,
+    named: &HashMap<&str, Vec<BodyId>>,
 ) -> Option<Vec<BodyId>> {
-    if let Some(suffixes) = group.and_then(derived_results) {
-        return bound_bodies(scope, suffixes.into_iter(), rows);
+    let own = [scope];
+    let members = match group {
+        Some(group) => group,
+        None if is_derived_base(scope) => return None,
+        None => &own,
+    };
+    let bodies = members
+        .iter()
+        .map(|member| Some(named.get(member.id.as_str())?.as_slice()))
+        .collect::<Option<Vec<_>>>()?
+        .concat();
+    distinct(&bodies).then_some(bodies)
+}
+
+fn named_bodies(scope: &DesignParameterScope, rows: &BodyRows<'_>) -> Option<Vec<BodyId>> {
+    if is_derived_base(scope) {
+        let result = scope.derived_base_owner?.result_body?;
+        return bound_bodies(scope, std::iter::once(u64::from(result.value)), rows);
     }
     match scope.kind() {
         DesignFeatureKind::CopyPasteBodies => {
@@ -112,13 +127,6 @@ pub(crate) fn history_bindings<'a>(
         .iter()
         .any(|row| row.history_only && row.body.is_none())
         .then_some(named)
-}
-
-pub(crate) fn derived_results(group: &[&DesignParameterScope]) -> Option<Vec<u64>> {
-    group
-        .iter()
-        .map(|scope| Some(u64::from(scope.derived_base_owner?.result_body?.value)))
-        .collect()
 }
 
 fn scope_stream(scope: &DesignParameterScope) -> &str {

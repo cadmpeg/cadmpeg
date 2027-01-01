@@ -1034,7 +1034,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 8 | 4 | `reference_line` | `u32` | little | spec | the `u32` eight bytes after the last operand names a reference line, |
+| 8 | 4 | `reference_line` | `u32` | little | spec | Read at the count offsets 144, 124, 112, 92 and 88. |
 | 16 | 8 | `value` | `f64` | little | spec | The value starts 16 bytes after the |
 
 Unstated regions:
@@ -1178,7 +1178,7 @@ Unstated regions:
 
 ## `hole_2d`
 
-Spec §7.2 · layout: byte offsets · size: 48 B
+Spec §7.2 · layout: byte offsets · size: 74 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/dressup.rs`
@@ -1188,11 +1188,13 @@ Parsed by:
 | 8 | 8 | `x` | `f64` | little | spec | values at object offsets 8 and 16 are the position x and y in the profile |
 | 16 | 8 | `y` | `f64` | little | spec | values at object offsets 8 and 16 are the position x and y in the profile |
 | 40 | 8 | `bore_diameter` | `f64` | little | spec | When present, the `f64` at object offset 40 is the bore diameter |
+| 66 | 8 | `radius` | `f64` | little | spec | the `f64` at object offset 66 is the radius of that bore |
 
 Unstated regions:
 
 - `0..8` (8 B): §7.2 states no field before the position x.
 - `24..40` (16 B): §7.2 states no field between position y and bore diameter.
+- `48..66` (18 B): §7.2 states no field between the bore diameter and the radius.
 
 ## `hole_thread`
 

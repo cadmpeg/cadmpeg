@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stable Kubotek `KeyCreator` / CADKEY (`.ckd`) transfer-loss vocabulary.
 
-use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy};
+use cadmpeg_ir::report::loss::{
+    LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind,
+};
+use cadmpeg_ir::report::Severity;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("ckd");
 
@@ -10,7 +13,6 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum CkdLossCode {
     ContainerNoncanonical,
     HeaderUnreadable,
-    StreamUnreadable,
     MetadataUnreadable,
     EntityTablesDecodePending,
     AcisBrepDecodePending,
@@ -29,7 +31,6 @@ impl CkdLossCode {
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
             Self::HeaderUnreadable => ("header.unreadable", LossTaxonomy::MetadataNotTransferred),
-            Self::StreamUnreadable => ("stream.unreadable", LossTaxonomy::MetadataNotTransferred),
             Self::MetadataUnreadable => {
                 ("metadata.unreadable", LossTaxonomy::MetadataNotTransferred)
             }
@@ -58,7 +59,10 @@ impl CkdLossCode {
 
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = self.descriptor();
-        LossNote::new(LossKind::namespaced(NAMESPACE, code, taxonomy), message)
+        // A recovered container deviation is malformed input (CADIR §3.2).
+        let floor = matches!(self, Self::ContainerNoncanonical).then_some(Severity::Warning);
+        let kind = NamespacedLossKind::new(NAMESPACE, code, taxonomy).with_strict_floor(floor);
+        LossNote::new(LossKind::from(kind), message)
     }
 
     #[cfg(test)]
@@ -79,7 +83,6 @@ mod tests {
         let expected = [
             (CkdLossCode::ContainerNoncanonical, "container.noncanonical"),
             (CkdLossCode::HeaderUnreadable, "header.unreadable"),
-            (CkdLossCode::StreamUnreadable, "stream.unreadable"),
             (CkdLossCode::MetadataUnreadable, "metadata.unreadable"),
             (
                 CkdLossCode::EntityTablesDecodePending,

@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::tessellation::{fan_indices, strip_indices, StripSwap};
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -98,6 +99,8 @@ pub(crate) struct ParsedXmlRep {
 #[derive(Debug, Default)]
 pub(crate) struct AppearanceCache {
     by_key: BTreeMap<String, AppearanceId>,
+    /// Whether a colour lost a stored alpha outside the unit interval.
+    pub(crate) alpha_refused: bool,
 }
 
 impl AppearanceCache {
@@ -109,9 +112,10 @@ impl AppearanceCache {
         color: RgbaColor,
         name: Option<&str>,
     ) -> Result<Option<AppearanceId>, CodecError> {
-        let Some(ir_color) = rgba_to_ir_color(color) else {
+        let Some((ir_color, refused)) = rgba_to_ir_color(color) else {
             return Ok(None);
         };
+        self.alpha_refused |= refused;
         let key = format!(
             "color|{schema}|{:016x}|{:016x}|{:016x}|{:016x}|{}",
             color.r.to_bits(),
@@ -142,7 +146,10 @@ impl AppearanceCache {
         color: Option<RgbaColor>,
         width: Option<f64>,
     ) -> Result<Option<AppearanceId>, CodecError> {
-        let ir_color = color.and_then(rgba_to_ir_color);
+        let ir_color = color.and_then(rgba_to_ir_color).map(|(ir_color, refused)| {
+            self.alpha_refused |= refused;
+            ir_color
+        });
         let ir_width = width.and_then(FiniteReal::new);
         if ir_color.is_none() && ir_width.is_none() {
             return Ok(None);
@@ -195,7 +202,13 @@ impl AppearanceCache {
         name: Option<&str>,
         spec: &ResolvedMaterialSpec,
     ) -> Result<AppearanceId, CodecError> {
-        let ir_color = spec.color.and_then(rgba_to_ir_color);
+        let ir_color = spec
+            .color
+            .and_then(rgba_to_ir_color)
+            .map(|(ir_color, refused)| {
+                self.alpha_refused |= refused;
+                ir_color
+            });
         let props_key = spec
             .properties
             .iter()
@@ -246,8 +259,9 @@ impl AppearanceCache {
     }
 }
 
-pub(crate) fn rgba_to_ir_color(color: RgbaColor) -> Option<Color> {
-    Color::new(color.r, color.g, color.b, color.a)
+/// The colour, and whether its alpha is refused.
+pub(crate) fn rgba_to_ir_color(color: RgbaColor) -> Option<(Color, bool)> {
+    Color::with_alpha_or_opaque(color.r, color.g, color.b, color.a)
 }
 
 /// Parses an `<XMLRepresentation>` `.3DRep` UTF-8 XML payload into clean-room
@@ -1186,33 +1200,16 @@ fn decode_strips_attr(
         let Some(run) = parse_index_run(trimmed, vertex_count, invalid_index_count) else {
             continue;
         };
-        let Some(tri_count) = run.len().checked_sub(2) else {
-            xml::increment_u64(malformed_run_count);
-            continue;
-        };
-        if tri_count == 0 {
+        if run.len() < 3 {
             xml::increment_u64(malformed_run_count);
             continue;
         }
-        for k in 0..tri_count {
+        for triangle in strip_indices(run, StripSwap::Trailing) {
             if triangles.len() >= MAX_TRIANGLES_PER_REP {
                 xml::increment_u64(malformed_run_count);
                 return;
             }
-            let (Some(i0), Some(i1), Some(i2)) = (
-                run.get(k).copied(),
-                k.checked_add(1).and_then(|idx| run.get(idx).copied()),
-                k.checked_add(2).and_then(|idx| run.get(idx).copied()),
-            ) else {
-                break;
-            };
-            // Standard OpenGL/3DXML triangle-strip alternating winding reversal.
-            let tri = if k.is_multiple_of(2) {
-                [i0, i1, i2]
-            } else {
-                [i0, i2, i1]
-            };
-            triangles.push(tri);
+            triangles.push(triangle);
         }
     }
 }
@@ -1232,29 +1229,16 @@ fn decode_fans_attr(
         let Some(run) = parse_index_run(trimmed, vertex_count, invalid_index_count) else {
             continue;
         };
-        let Some(end) = run.len().checked_sub(1) else {
-            xml::increment_u64(malformed_run_count);
-            continue;
-        };
-        if end < 2 {
+        if run.len() < 3 {
             xml::increment_u64(malformed_run_count);
             continue;
         }
-        let Some(&hub) = run.first() else {
-            continue;
-        };
-        for k in 1..end {
+        for triangle in fan_indices(run) {
             if triangles.len() >= MAX_TRIANGLES_PER_REP {
                 xml::increment_u64(malformed_run_count);
                 return;
             }
-            let (Some(i1), Some(i2)) = (
-                run.get(k).copied(),
-                k.checked_add(1).and_then(|idx| run.get(idx).copied()),
-            ) else {
-                break;
-            };
-            triangles.push([hub, i1, i2]);
+            triangles.push(triangle);
         }
     }
 }
@@ -1733,7 +1717,8 @@ fn lower_polyline(
     if let Some(body) = ir.geometry.push_wire_body(ids, vec![eid], Vec::new()) {
         body.name.clone_from(&polyline.name);
         if let Some(color) = polyline.color {
-            body.color = rgba_to_ir_color(color);
+            // The line style below records a refused alpha of this colour.
+            body.color = rgba_to_ir_color(color).map(|(ir_color, _)| ir_color);
         }
     }
     if let Some(app_id) = appearances.ensure_line_style(

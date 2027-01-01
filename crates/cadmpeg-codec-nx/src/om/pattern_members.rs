@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::core_reader::literal;
@@ -333,9 +334,7 @@ fn owned_rows(
             let row = object(bytes, at, holder)?;
             literal(bytes, at, mark)?;
             read_state_object_id(bytes, at)?;
-            let state_end = at.checked_add(state_len)?;
-            let state = bytes.get(*at..state_end)?;
-            *at = state_end;
+            let state = take_at(bytes, at, state_len)?;
             state.iter().all(|value| *value <= STATE_MAX).then_some(row)
         })
         .collect()
