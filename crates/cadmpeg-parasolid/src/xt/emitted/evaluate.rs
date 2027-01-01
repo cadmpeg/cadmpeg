@@ -881,30 +881,6 @@ impl HoistedFoot {
     ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
         use cadmpeg_ir::math::portable::Portable;
         use cadmpeg_ir::math::{Point3, Vector3};
-        #[inline]
-        fn plain_dot6(origin: Point3, direction: Vector3, point: Point3) -> Option<f64> {
-            let a = [point.x, point.y, point.z, -origin.x, -origin.y, -origin.z];
-            let b = [
-                direction.x,
-                direction.y,
-                direction.z,
-                direction.x,
-                direction.y,
-                direction.z,
-            ];
-            let mut sum = 0.0_f64;
-            let mut scale = 0.0_f64;
-            for i in 0..6 {
-                let p = a[i] * b[i];
-                let abs = p.abs();
-                if abs < f64::MIN_POSITIVE && a[i] != 0.0 && b[i] != 0.0 {
-                    return None;
-                }
-                scale = scale.max(abs);
-                sum += p;
-            }
-            (sum.is_finite() && sum.abs() >= scale * f64::EPSILON).then_some(sum)
-        }
         let validate_foot = |foot: Point3, normal: Vector3| -> Option<(Point3, Vector3)> {
             let foot = FinitePoint3::new(foot)?.get();
             let normal = cadmpeg_ir::scalar::FiniteVector3::new(normal)?.get();
@@ -1121,16 +1097,9 @@ impl HoistedFoot {
                 unit_normal,
                 ..
             } => {
-                let (mut u, mut v) = if let (Some(u), Some(v)) = (
-                    plain_dot6(base, u_axis, point),
-                    plain_dot6(base, v_axis, point),
-                ) {
-                    (u, v)
-                } else {
-                    let p =
-                        cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?.get();
-                    (p.u, p.v)
-                };
+                let parameters =
+                    cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?.get();
+                let (mut u, mut v) = (parameters.u, parameters.v);
                 let mut last = None;
                 for step in 0..MAX_FOOT_STEPS {
                     let offset = combine2(u, u_axis, v, v_axis);
@@ -1162,114 +1131,11 @@ impl HoistedFoot {
                 }
                 return last;
             }
-            Self::Cylinder {
-                base,
-                axis,
-                reference,
-                transverse,
-                radius,
-                ..
-            } => {
-                if let (Some(x), Some(y), Some(v)) = (
-                    plain_dot6(base, reference, point),
-                    plain_dot6(base, transverse, point),
-                    plain_dot6(base, axis, point),
-                ) {
-                    let xr = x / radius;
-                    let yr = y / radius;
-                    if xr.is_finite() && yr.is_finite() {
-                        (yr.portable_atan2(xr), v)
-                    } else {
-                        let p =
-                            cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?
-                                .get();
-                        (p.u, p.v)
-                    }
-                } else {
-                    let p =
-                        cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?.get();
-                    (p.u, p.v)
-                }
-            }
             Self::Cone { .. } => return None,
-            Self::Sphere {
-                base,
-                axis,
-                reference,
-                transverse,
-                radius,
-                ..
-            } => {
-                if let (Some(x), Some(y), Some(z)) = (
-                    plain_dot6(base, reference, point),
-                    plain_dot6(base, transverse, point),
-                    plain_dot6(base, axis, point),
-                ) {
-                    let side = 1.0_f64.copysign(radius);
-                    let r_xy = x.portable_hypot(y);
-                    let u = (side * y).portable_atan2(side * x);
-                    let v = (side * z).portable_atan2(r_xy);
-                    if u.is_finite() && v.is_finite() && r_xy.is_finite() {
-                        (u, v)
-                    } else {
-                        let p =
-                            cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?
-                                .get();
-                        (p.u, p.v)
-                    }
-                } else {
-                    let p =
-                        cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?.get();
-                    (p.u, p.v)
-                }
-            }
-            Self::Torus {
-                base,
-                axis,
-                reference,
-                transverse,
-                major,
-                minor,
-                reversed,
-                ..
-            } => {
-                if !reversed && major >= minor.abs() {
-                    if let (Some(x), Some(y), Some(z)) = (
-                        plain_dot6(base, reference, point),
-                        plain_dot6(base, transverse, point),
-                        plain_dot6(base, axis, point),
-                    ) {
-                        let radial = x.portable_hypot(y);
-                        if radial.is_finite() {
-                            let u = y.portable_atan2(x);
-                            let v = (z / minor).portable_atan2((radial - major) / minor);
-                            if u.is_finite() && v.is_finite() {
-                                (u, v)
-                            } else {
-                                let p = cadmpeg_ir::eval::analytic_surface_parameters_solved(
-                                    solved, point,
-                                )?
-                                .get();
-                                (p.u, p.v)
-                            }
-                        } else {
-                            let p = cadmpeg_ir::eval::analytic_surface_parameters_solved(
-                                solved, point,
-                            )?
-                            .get();
-                            (p.u, p.v)
-                        }
-                    } else {
-                        let p =
-                            cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?
-                                .get();
-                        (p.u, p.v)
-                    }
-                } else {
-                    let p =
-                        cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?.get();
-                    (p.u, p.v)
-                }
+            Self::Cylinder { .. } | Self::Sphere { .. } | Self::Torus { .. } => {
+                let parameters =
+                    cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?.get();
+                (parameters.u, parameters.v)
             }
         };
 
