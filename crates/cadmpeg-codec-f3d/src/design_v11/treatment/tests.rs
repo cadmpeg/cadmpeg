@@ -762,6 +762,16 @@ fn each_set_gives_its_size_to_the_face_group_that_it_names() {
     assert_eq!(seeds(&held.sets[3].edges), [131]);
 }
 
+fn propagation<O: MemberOrder>(selection: &Selection<O>) -> Option<&Propagation> {
+    let Picks::Rule { terms, .. } = &selection.picks else {
+        panic!("expected a rule")
+    };
+    let [term] = terms.as_slice() else {
+        panic!("expected one term")
+    };
+    term.propagation.as_ref()
+}
+
 fn term<O: MemberOrder>(selection: &Selection<O>) -> (&SelectionRule, bool) {
     let Picks::Rule { terms, .. } = &selection.picks else {
         panic!("expected a rule")
@@ -1177,6 +1187,11 @@ fn a_set_list_does_not_hide_the_fixed_distance_of_its_scope() {
         let stated = Document::new([fixed(list)])
             .groups([group(0, 100, &[101], EDGES), group(1, 110, &[111], faces)])
             .stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::ChamferTangentChainAssumed),
+            list.is_none(),
+            "{list:?}"
+        );
         let sets = &chamfer(&stated).sets;
         assert_eq!(sets.len(), 2, "{list:?}");
         for set in sets {
@@ -1283,6 +1298,56 @@ fn a_chamfer_whose_prefix_stores_its_specification_is_not_reversed() {
     };
     assert!(matches!(set.size, Some(ChamferSize::Distances { .. })));
     assert_eq!(set.flip, Some(Dimension::Literal(false)));
+    assert_eq!(seeds(&set.edges), [101]);
+    assert_eq!(propagation(&set.edges), Some(&Propagation::Off));
+    assert!(stated.noted(F3dLossCode::ChamferTangentChainAssumed));
+}
+
+#[test]
+fn a_group_without_a_tangent_chain_flag_is_read_as_every_edge_of_its_set() {
+    let faces = DesignOperandRole::ROLE_0X10;
+    let groups = || [group(0, 100, &[101], EDGES), group(1, 110, &[111], faces)];
+    let without_a_list = Document::new([scope(DesignFeatureKind::Chamfer)])
+        .groups(groups())
+        .stated();
+    assert!(without_a_list.noted(F3dLossCode::ChamferTangentChainAssumed));
+    let [edges, of_faces] = chamfer(&without_a_list).sets.as_slice() else {
+        panic!("expected two sets")
+    };
+    for (set, seed) in [(edges, 101), (of_faces, 111)] {
+        assert_eq!(seeds(&set.edges), [seed]);
+        assert_eq!(propagation(&set.edges), Some(&Propagation::Off));
+    }
+    assert_eq!(term(&edges.edges).0, &SelectionRule::Explicit);
+    assert_eq!(
+        term(&of_faces.edges).0,
+        &SelectionRule::Of {
+            kind: NameKind::Edge
+        }
+    );
+
+    let equal = cadmpeg_core::json!({
+        "kind": "equal_distance", "distance_owner_record_index": 20
+    });
+    let listed = || chamfer_scope(&cadmpeg_core::json!([bevel(200, 100, &equal)]));
+    for (other_role, is_unnamed) in [(faces, false), (EDGES, true)] {
+        let stated = Document::new([listed()])
+            .groups([
+                group(0, 100, &[101], EDGES),
+                group(1, 110, &[111], other_role),
+            ])
+            .owners([(20, 0.1)])
+            .stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::ChamferTangentChainAssumed),
+            is_unnamed
+        );
+        let [named, other] = chamfer(&stated).sets.as_slice() else {
+            panic!("expected two sets")
+        };
+        assert!(term(&named.edges).1);
+        assert_eq!(term(&other.edges).1, !is_unnamed);
+    }
 }
 
 #[test]
