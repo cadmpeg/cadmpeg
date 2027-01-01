@@ -14,6 +14,8 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::{BodyForm, NativeOption};
+use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::topology::BodyKind;
 
 #[derive(Clone, Copy, Debug)]
 enum Made {
@@ -118,11 +120,24 @@ fn inferred(stated: &Stated) -> Option<&str> {
 }
 
 fn projected(mut document: Document, scope_histories: &ScopeHistories) -> Document {
-    crate::history::feature_outputs::state_inserted_body_kinds(
-        &mut document.records.design_parameter_scopes,
+    let scopes = &document.records.design_parameter_scopes;
+    let made = scopes.iter().map(|scope| {
+        let changed = crate::design::made::Made::Changed {
+            bodies: scope.output_bodies.clone(),
+            unbound: Vec::new(),
+            inactive: false,
+        };
+        (scope.id.clone(), changed)
+    });
+    let kinds = crate::history::feature_outputs::inserted_body_kinds(
+        scopes,
         &document.records.histories,
         scope_histories,
+        &made.collect(),
     );
+    for scope in &mut document.records.design_parameter_scopes {
+        scope.inserted_body_kind = kinds.get(&scope.id).copied();
+    }
     crate::history::discard_projection_caches(&mut document.records.histories);
     document
 }
@@ -327,5 +342,27 @@ fn a_solid_flag_that_the_inserted_bodies_repeat_charges_no_assumption() {
         let stated = projected(document, &ScopeHistories::default()).stated();
         assert_eq!(body(&stated), Some(expected));
         assert_eq!(inferred(&stated), None);
+    }
+}
+
+#[test]
+fn a_scope_with_a_solid_flag_and_a_made_body_states_no_inserted_kind() {
+    for (bodies, expected) in [
+        (Vec::new(), Some(BodyKind::Solid)),
+        (vec![BodyId::mint("test:model:body#1").unwrap()], None),
+    ] {
+        let mut document = inserting_document(DesignExtrudeOperation::NewBody, true, true);
+        let scope = &mut document.records.design_parameter_scopes[0];
+        scope.output_bodies = bodies;
+        let DesignScopePayloadMut::Sweep(Some(sweep)) = scope.payload_mut() else {
+            panic!("sweep scope")
+        };
+        sweep.construction.as_mut().unwrap().solid_flag = Some(DesignStoredFlag {
+            value: 1,
+            offset: 36,
+        });
+        let document = projected(document, &ScopeHistories::default());
+        let scope = &document.records.design_parameter_scopes[0];
+        assert_eq!(scope.inserted_body_kind, expected);
     }
 }

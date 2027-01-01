@@ -7,7 +7,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::feature_project::scope_order::ScopeOrder;
-use crate::design::made::MadeBodies;
+use crate::design::made::{MadeBodies, ScopeOutputs};
 use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
 use crate::design::stored_results::Producer;
 use crate::history::feature_outputs::SourceOutputs;
@@ -117,7 +117,7 @@ pub(super) struct DesignNative {
     pub(super) parameters: Vec<crate::design::parameters::Parameter>,
     pub(super) body_history_tails: crate::history::body_history_tail::BodyHistoryTails,
     pub(super) scope_histories: ScopeHistories,
-    pub(super) made: MadeBodies,
+    pub(super) outputs: ScopeOutputs,
     asm_histories: Vec<AsmHistory>,
     asm_face_boundaries: Vec<AsmFaceBoundary>,
     persistent_references: Vec<PersistentReference>,
@@ -175,7 +175,7 @@ impl DesignNative {
         let Self {
             body_history_tails: _,
             scope_histories: _,
-            made: _,
+            outputs: _,
             parameters: _,
             asm_histories,
             asm_face_boundaries,
@@ -317,7 +317,10 @@ pub(super) fn decode_non_history_design_intent(
     Ok(DesignOutputs {
         tail_nodes: None,
         native: DesignNative {
-            made,
+            outputs: ScopeOutputs {
+                made,
+                ..ScopeOutputs::default()
+            },
             parameters,
             design_parameter_scopes: scopes.clone(),
             design_decal_images,
@@ -1028,6 +1031,7 @@ pub(super) struct SettledFeatures<'a> {
     pub(super) ordinals: ScopeOrder<'a>,
     pub(super) producers: Vec<Producer<'a>>,
     pub(super) scope_histories: ScopeHistories,
+    pub(super) inferred: std::collections::HashSet<String>,
     pub(super) outputs: SourceOutputs,
 }
 
@@ -1044,7 +1048,7 @@ pub(super) fn settle_features<'a>(
     });
     let stored =
         crate::design::stored_results::read(scopes, order, &ordinals, &BodyRows::new(order.bodies));
-    let scope_histories = history_draft.settle(&stored.producers);
+    let (scope_histories, inferred) = history_draft.settle(&stored.producers);
     let outputs = crate::history::feature_outputs::bind_source_outputs(
         &stored,
         histories,
@@ -1057,6 +1061,7 @@ pub(super) fn settle_features<'a>(
         ordinals,
         producers: stored.producers,
         scope_histories,
+        inferred,
         outputs,
     })
 }
@@ -1797,6 +1802,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 ordinals,
                 producers,
                 scope_histories,
+                inferred,
                 outputs: bound_outputs,
             } = settle_features(
                 scopes_ref,
@@ -1839,6 +1845,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             }
             Ok((
                 scope_histories,
+                inferred,
                 edge_groups,
                 fillet_bindings.equal_radius_blend_groups,
                 bound_outputs,
@@ -1883,6 +1890,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     );
     let (
         scope_histories,
+        inferred,
         edge_groups,
         equal_radius_blend_groups,
         mut bound_outputs,
@@ -2438,10 +2446,6 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         )?,
     );
     drop(operand_headers);
-    for scope in &mut design.design_parameter_scopes {
-        (scope.output_bodies, scope.unbound_outputs) = bound_outputs.made.of(&scope.id).published();
-        scope.history_inferred = scope_histories.is_inferred(&scope.id);
-    }
     selected.state(
         &mut design.design_parameter_scopes,
         &mut design.design_construction_operand_groups,
@@ -2547,11 +2551,17 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             scope_histories: &scope_histories,
         },
     )?;
-    crate::history::feature_outputs::state_inserted_body_kinds(
-        &mut design.design_parameter_scopes,
+    let inserted_kinds = crate::history::feature_outputs::inserted_body_kinds(
+        &design.design_parameter_scopes,
         &design.asm_histories,
         &scope_histories,
+        &bound_outputs.made,
     );
+    design.outputs = ScopeOutputs {
+        made: bound_outputs.made,
+        inferred,
+        inserted_kinds,
+    };
     if matches!(geometry.path, DesignPath::Geometry) {
         crate::history::discard_projection_caches(&mut design.asm_histories);
     }
@@ -2596,7 +2606,6 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         .design_record_headers
         .retain(|header| !phase_one_headers.contains(header.id.as_str()));
     design.scope_histories = scope_histories;
-    design.made = bound_outputs.made;
     Ok(DesignOutputs {
         tail_nodes: Some(tails.nodes),
         native: design,

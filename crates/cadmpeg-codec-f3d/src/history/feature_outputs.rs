@@ -68,19 +68,25 @@ pub(crate) fn combine_deletes_solid(
         .then_some(false)
 }
 
-pub(crate) fn state_inserted_body_kinds(
-    scopes: &mut [DesignParameterScope],
+/// The kind of the bodies that each scope inserts, by scope id, for the scopes
+/// whose record does not state their form.
+pub(crate) fn inserted_body_kinds(
+    scopes: &[DesignParameterScope],
     histories: &[AsmHistory],
     scope_histories: &ScopeHistories,
-) {
-    for scope in scopes {
-        scope.inserted_body_kind = needs_inserted_form(scope)
-            .then(|| inserted_body_kind(scope, histories, scope_histories))
-            .flatten();
-    }
+    made: &MadeBodies,
+) -> HashMap<String, BodyKind> {
+    scopes
+        .iter()
+        .filter(|scope| needs_inserted_form(scope, made))
+        .filter_map(|scope| {
+            let kind = inserted_body_kind(scope, histories, scope_histories)?;
+            Some((scope.id.clone(), kind))
+        })
+        .collect()
 }
 
-fn needs_inserted_form(scope: &DesignParameterScope) -> bool {
+fn needs_inserted_form(scope: &DesignParameterScope, made: &MadeBodies) -> bool {
     let (operation, solid) = match scope.payload() {
         DesignScopePayload::Loft(Some(loft)) => (loft.operation, loft.solid_flag),
         DesignScopePayload::Sweep(Some(DesignSweepScope {
@@ -90,7 +96,8 @@ fn needs_inserted_form(scope: &DesignParameterScope) -> bool {
         _ => return false,
     };
     operation == DesignExtrudeOperation::NewBody
-        && (scope.output_bodies.is_empty() || solid.and_then(DesignStoredFlag::set).is_none())
+        && (solid.and_then(DesignStoredFlag::set).is_none()
+            || made.of(&scope.id).published().0.is_empty())
 }
 
 fn inserted_body_kind(
