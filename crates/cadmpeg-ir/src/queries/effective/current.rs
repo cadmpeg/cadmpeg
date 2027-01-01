@@ -94,7 +94,8 @@ pub enum Placement {
 /// What an instance shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Shows {
-    /// The entry of [`CurrentProducts::definitions`] at this index.
+    /// The entry at this index of the definitions of the product, or of those
+    /// of the instance.
     Definition(usize),
     /// Nothing: the instance is out of the product.
     Nothing(Absence),
@@ -171,8 +172,8 @@ pub(crate) struct Holders<'ir> {
 pub struct CurrentInstance<'ir> {
     /// What its path leads to.
     pub shown: Standing<'ir, ShownInstance<'ir>>,
-    /// What is inside the instance.
-    pub products: CurrentProducts<'ir>,
+    /// What is inside the instance, each entry after those that it places.
+    pub definitions: Vec<CurrentDefinition<'ir>>,
 }
 
 /// What the path of an instance leads to.
@@ -182,7 +183,7 @@ pub struct ShownInstance<'ir> {
     pub placements: Vec<Placement>,
     /// The definition in force at its last occurrence.
     pub prototype: &'ir ProductDefinitionId,
-    /// The entry of [`CurrentInstance::products`] that it shows; `None` where
+    /// The entry of [`CurrentInstance::definitions`] that it shows; `None` where
     /// the document does not hold its prototype, or where the instance is
     /// inside that definition.
     pub entry: Option<usize>,
@@ -345,11 +346,7 @@ impl CadIr {
         };
         Some(CurrentInstance {
             shown: Standing::new(shown, unsettled),
-            products: CurrentProducts {
-                definitions: walk.entries,
-                tops: Vec::from_iter(entry),
-                elsewhere: Standing::Settled(Vec::new()),
-            },
+            definitions: walk.entries,
         })
     }
 

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::queries::placed::{placed_instances, PlacementRefusal};
-use cadmpeg_ir::queries::{CurrentProducts, Shows, Standing, Unsettled};
+use cadmpeg_ir::queries::{CurrentDefinition, Shows, Standing, Unsettled};
 use cadmpeg_ir::CadIr;
 
 pub(crate) use cadmpeg_ir::queries::placed::PlacedInstance;
@@ -43,15 +43,15 @@ pub(crate) fn enumerate_instances(ir: &CadIr) -> Result<Instances<'_>, Enumerati
     Ok(Instances { placed, open_by })
 }
 
-/// Visits the bodies that each instance of `products` shows, as the records
-/// hold it, from the entry `top` at the path `above`, an outer instance before
+/// Visits the bodies that each instance of `definitions` shows, settled or
+/// held, from the entry `top` at the path `above`, an outer instance before
 /// those inside it.
 ///
 /// # Errors
 ///
 /// The first error of `visit`.
 pub(crate) fn each_shown<'ir, E, Visit>(
-    products: &CurrentProducts<'ir>,
+    definitions: &[CurrentDefinition<'ir>],
     top: usize,
     above: &[&'ir OccurrenceId],
     visit: &mut Visit,
@@ -64,7 +64,7 @@ where
     while let Some((depth, occurrence, entry)) = pending.pop() {
         path.truncate(depth);
         path.extend(occurrence);
-        let shown = &products.definitions[entry];
+        let shown = &definitions[entry];
         visit(&path, shown.bodies.or_as_held())?;
         for inside in shown.occurrences.iter().rev() {
             if let Shows::Definition(entry) = inside.state.or_as_held().shows {

@@ -44,7 +44,7 @@ use crate::ids::TessellationId;
 use crate::ids::{AppearanceId, BodyId, Identity, OccurrenceId, ProductDefinitionId, VertexId};
 use crate::presentation::{hidden_layers, PresentationItem, PresentationLayer};
 use crate::products::{InstanceState, Occurrence, ProductDefinition};
-use crate::queries::resolve::ParameterOverrides;
+use crate::queries::resolve::{marked_arrangement, ParameterOverrides};
 use crate::references::InstanceTarget;
 use crate::tessellation::Tessellation;
 use crate::topology::owners::EntityOwners;
@@ -105,9 +105,8 @@ struct Below<'a> {
     configuration: Option<&'a ConfigurationId>,
     arrangements: Vec<&'a Arrangement>,
     chain: Vec<&'a DesignConfiguration>,
-    /// The first record that leaves the values of the occurrences open. The
-    /// values of the chain, or those of the arrangements that no occurrence
-    /// above states, are then left out.
+    /// The first record that leaves the values of the occurrences open. What
+    /// then resolves is stated at [`super::Standing::Open`].
     unsettled: Option<Unsettled<'a>>,
 }
 
@@ -490,18 +489,15 @@ impl CadIr {
             Some(configuration) => self.design.configuration_chain(configuration)?,
             None => Vec::new(),
         };
-        let mut arrangements = match prototype {
+        let used = match prototype {
             Some(prototype) => resolver.arranged_below(&levels, &ids, prototype),
             None => Vec::new(),
         };
-        for arrangement in self
-            .design
-            .arrangements_in_force(reached.prototype, configuration)?
-        {
-            if !crate::design::configuration::replaced(&arrangements, arrangement) {
-                arrangements.push(arrangement);
-            }
+        if let Some(marked) = marked_arrangement(&used) {
+            return Err(marked.into());
         }
+        let arrangements =
+            (self.design).arrangements_in_force(reached.prototype, configuration, &used)?;
         let below = ConfiguredLevels {
             arrangements,
             chain,
@@ -1487,6 +1483,10 @@ impl<'a> PathResolver<'a> {
     /// in the configuration that applies to it. Where the scope spans its
     /// parent's prototype, those of the parent, which stands in the same
     /// instance of the scope's definition (§4, §5.1, §5.11).
+    ///
+    /// With them, what leaves open which values they state. Where that is the
+    /// scope, a configuration, or an arrangement that one of the two puts in
+    /// force, the arrangements that the two put in force are left out.
     fn arranged_for(
         &self,
         levels: &[Level<'a>],
@@ -1504,20 +1504,12 @@ impl<'a> PathResolver<'a> {
         if let Some(parent) = spanned {
             return (parent.arrangements.clone(), None);
         }
-        let mut in_force = self.arranged_below(levels, ids, scope);
-        let active = self
-            .design
-            .arrangements_in_force(&scope.definition, configuration);
-        let (active, unsettled) = match active {
-            Ok(active) => (active, None),
-            Err(reason) => (Vec::new(), Some(reason)),
-        };
-        for arrangement in active {
-            if !crate::design::configuration::replaced(&in_force, arrangement) {
-                in_force.push(arrangement);
-            }
+        let used = self.arranged_below(levels, ids, scope);
+        let in_force = (self.design).arrangements_in_force(&scope.definition, configuration, &used);
+        match in_force {
+            Ok(in_force) => (in_force, marked_arrangement(&used)),
+            Err(reason) => (used, Some(reason)),
         }
-        (in_force, unsettled)
     }
 
     /// The arrangements of `scope` that the occurrences `above` name for the

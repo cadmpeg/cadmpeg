@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Whether the document settles a value that its records hold (§5.11,
-//! Unstated values).
+//! Whether the document settles what an instance shows (§5.11, Unstated
+//! values).
 
 use std::fmt;
 
@@ -55,14 +55,28 @@ impl fmt::Display for Unsettled<'_> {
     }
 }
 
-/// A value of the current state, and whether the document settles it.
+/// The values of an instance in the current state, and whether the document
+/// settles them.
+///
+/// It speaks for the instance as a whole and not for each value. The current
+/// pose of an occurrence settles its placement (§5.11, Current values), and
+/// the instance is open nevertheless where its suppression, its prototype or
+/// its representation resolves through a marked record: what it shows is not
+/// known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Standing<'ir, T> {
     /// The value of the current state.
     Settled(T),
-    /// What the records hold. The value of the current state is not known.
+    /// The value of the current state is not known.
     Open {
-        /// The value that the records hold.
+        /// The value that resolves without the statements that are left out.
+        /// A configuration states nothing where it or an ancestor is marked
+        /// or not held, or where its ancestors form a cycle. Then, and where
+        /// the scope or an arrangement that the scope or the configuration
+        /// puts in force is marked, no arrangement that these two put in
+        /// force states anything. An arrangement that the instance uses, or
+        /// that an arrangement above names for it, states its values also
+        /// where it is marked.
         held: T,
         /// The record that leaves it open.
         reason: Unsettled<'ir>,
@@ -77,8 +91,8 @@ impl<'ir, T> Standing<'ir, T> {
         }
     }
 
-    /// The value that the records hold. The document can leave it open: a
-    /// caller says that it takes it nevertheless.
+    /// The value, settled or [held](Self::Open). A caller says with this call
+    /// that it takes a value which the document can leave open.
     #[must_use]
     pub fn or_as_held(self) -> T {
         match self {

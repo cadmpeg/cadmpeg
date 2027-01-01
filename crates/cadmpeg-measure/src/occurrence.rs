@@ -117,7 +117,7 @@ pub(crate) fn space<'ir>(
     let mut at_origin = AtOrigin::default();
     let path = chain.clone().unwrap_or_else(|| vec![target]);
     let instance = ir.current_instance(&path)?;
-    let products = instance.products;
+    let definitions = instance.definitions;
     let mut open_by = BTreeSet::from_iter(instance.shown.reason());
     let ShownInstance {
         placements: steps,
@@ -127,7 +127,7 @@ pub(crate) fn space<'ir>(
     let local =
         |definition: &ProductDefinition| !matches!(definition.storage, Storage::External(_));
     let mut world = None;
-    let entry = entry.map(|entry| (entry, &products.definitions[entry]));
+    let entry = entry.map(|entry| (entry, &definitions[entry]));
     let prototype = entry
         .filter(|(_, shown)| local(shown.stored))
         .map(|_| prototype.as_str());
@@ -199,13 +199,13 @@ pub(crate) fn space<'ir>(
     let mut members: Vec<Member<'ir>> = Vec::new();
     let mut pending = VecDeque::from_iter(entry.map(|(entry, _)| (name, entry, world)));
     'subtree: while let Some((parent, entry, placement)) = pending.pop_front() {
-        for child in &products.definitions[entry].occurrences {
+        for child in &definitions[entry].occurrences {
             let child_name = child.stored.id.as_str();
             open_by.extend(child.state.reason());
             let child = child.state.or_as_held();
             let shown = match child.shows {
                 Shows::Nothing(_) => continue,
-                Shows::Definition(entry) => Some((entry, &products.definitions[entry])),
+                Shows::Definition(entry) => Some((entry, &definitions[entry])),
                 Shows::Unheld => None,
                 Shows::Cyclic => {
                     failure.note(

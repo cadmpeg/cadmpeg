@@ -9,7 +9,9 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind,
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_ir::ExternalDocument;
-use cadmpeg_test_support::product_state::{self, configuration, documents, occurrence, Extent};
+use cadmpeg_test_support::product_state::{
+    self, arrangement, configuration, documents, marked_arrangements, occurrence, Extent,
+};
 
 use crate::reason::{Category, CaveatCode, UnavailableReason};
 use crate::report::{MeasureReport, RowPlacement};
@@ -514,5 +516,39 @@ fn a_part_that_an_open_state_leaves_out_is_named_in_the_report() {
     let bodies = try_measure(&stated.ir, &Selection::default()).expect("measured");
     for body in bodies.bodies() {
         assert_eq!(body.visible(), &None, "{}", body.body());
+    }
+}
+
+/// Each row inside an instance that the marked arrangement is in force in
+/// names it, and no other row does (`measurement.md`, Placement space).
+#[test]
+fn a_row_names_the_marked_arrangement_that_leaves_it_open() {
+    let spread = arrangement("spread");
+    let all = Selection {
+        instances: true,
+        ..Selection::default()
+    };
+    for held in marked_arrangements() {
+        let report = try_measure(&held.ir, &all).expect("measured");
+        assert_eq!(report.bodies().len(), 9, "{}", held.name);
+        for body in report.bodies() {
+            let RowPlacement::Instance {
+                chain,
+                unsettled_by,
+                ..
+            } = body.placement()
+            else {
+                panic!("an instance row: {}", held.name);
+            };
+            let inside = held.open.iter().any(|rig| rig.as_str() == chain[0]);
+            let expected = inside.then_some(spread.as_str());
+            assert_eq!(
+                unsettled_by.as_deref(),
+                expected,
+                "{}: {chain:?}",
+                held.name
+            );
+        }
+        assert_eq!(open_by(&report), [spread.as_str()], "{}", held.name);
     }
 }

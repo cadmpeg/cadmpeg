@@ -31,7 +31,8 @@ use super::build::{
     two_parts,
 };
 use super::{
-    body, configuration, definition, occurrence, occurrence_path, Instance, State, StatedProduct,
+    arrangement, body, configuration, definition, occurrence, occurrence_path, Instance, State,
+    StatedProduct,
 };
 use crate::assembly::push_placing_timeline;
 use crate::ids::mint;
@@ -190,7 +191,7 @@ fn a_value_of_a_parent_configuration() -> StatedProduct {
 
 fn hidden_by_an_arrangement() -> StatedProduct {
     let mut ir = two_parts();
-    let quiet: ArrangementId = mint("test:product:arrangement#quiet");
+    let quiet = arrangement("quiet");
     ir.design.arrangements.push(Arrangement {
         name: NonBlankString::new("quiet".to_owned()),
         kind: Some(ArrangementKind::Display),
@@ -219,7 +220,7 @@ fn hidden_by_an_arrangement() -> StatedProduct {
 /// `arm` has no scope, so `spread` states both. `rig-1` uses `spread`, the
 /// arrangement in force of the root chooses it for `rig-2`, and `rig-3` uses
 /// none.
-fn an_arrangement_of_an_instance() -> StatedProduct {
+pub(super) fn an_arrangement_of_an_instance() -> StatedProduct {
     let mut ir = arms(&[]);
     add_assembly(&mut ir, "rig");
     let turned = quarter_turn_z(100.0, 0.0, 0.0);
@@ -234,8 +235,8 @@ fn an_arrangement_of_an_instance() -> StatedProduct {
     for (key, z) in [("rig-1", 100.0), ("rig-2", 500.0), ("rig-3", 900.0)] {
         place(&mut ir, "root", key, "rig", translate(0.0, 0.0, z));
     }
-    let spread: ArrangementId = mint("test:product:arrangement#spread");
-    let chosen: ArrangementId = mint("test:product:arrangement#chosen");
+    let spread = arrangement("spread");
+    let chosen = arrangement("chosen");
     let positional = |id: &ArrangementId, scope, overrides| Arrangement {
         kind: Some(ArrangementKind::Positional),
         ..Arrangement::new(id.clone(), definition(scope), overriding(overrides))

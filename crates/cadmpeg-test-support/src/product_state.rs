@@ -10,10 +10,11 @@
 
 mod build;
 mod documents;
+mod marked;
 mod pairs;
 
 use cadmpeg_core::convert::truncate_f64_to_i64;
-use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId};
+use cadmpeg_ir::design::ids::{ArrangementId, ConfigurationId, EvaluationId};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::queries::presence::Absence;
@@ -24,6 +25,7 @@ use cadmpeg_ir::CadIr;
 use crate::ids::mint;
 
 pub use documents::documents;
+pub use marked::{marked_arrangements, MarkedArrangement};
 pub use pairs::{pairs, Pair};
 
 /// A document, and the product it states.
@@ -240,6 +242,12 @@ pub fn occurrence(key: &str) -> OccurrenceId {
 #[must_use]
 pub fn configuration(key: &str) -> ConfigurationId {
     mint(&format!("test:product:configuration#{key}"))
+}
+
+/// The identity of the arrangement `key` of a document.
+#[must_use]
+pub fn arrangement(key: &str) -> ArrangementId {
+    mint(&format!("test:product:arrangement#{key}"))
 }
 
 /// Marks the configuration `key` of `ir`: the document omits members of it

@@ -65,13 +65,13 @@ pub(crate) fn bodies<'ir>(
             .and_then(|path| Some((path, ir.current_instance(path)?)));
         if let Some((path, instance)) = instance {
             if let Some(entry) = instance.shown.or_as_held().entry {
-                each_shown(&instance.products, entry, path, &mut visit)?;
+                each_shown(&instance.definitions, entry, path, &mut visit)?;
             }
         }
     } else {
         let products = ir.current_products();
         for &top in &products.tops {
-            each_shown(&products, top, &[], &mut visit)?;
+            each_shown(&products.definitions, top, &[], &mut visit)?;
         }
         if let Standing::Open { held, .. } = &products.elsewhere {
             for body in held.iter().flat_map(|definition| &definition.bodies) {

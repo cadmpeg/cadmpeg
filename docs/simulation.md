@@ -123,7 +123,7 @@ The mass properties of a part are the sum over its bodies. The volume, the centr
 | `mechanism/component.repeated` | A joint names a component of a subassembly with more than one placement. The joint holds no placement. |
 | `mechanism/component.absent` | The current state holds a component out of the product. It is suppressed, inactive, or placed after the rollback. The model states neither it nor what is inside it. |
 | `mechanism/placement.assumed` | A component states no placement. It stands at the origin of the component that holds it. |
-| `mechanism/state.unresolved` | The document leaves the values of components open: they resolve through a scope, a configuration, or an arrangement that it does not state in full. The model takes the values that the records hold. |
+| `mechanism/state.unresolved` | The document leaves the values of components open: they resolve through a scope, a configuration, or an arrangement that it does not state in full. The model takes the values that `measure --instances` takes (`measurement.md`, Placement space). |
 | `mechanism/joint.without-motion` | A joint states no motion with a frame on each side, and it is no mate that is read and holds where the document places the components. It holds neither of them. |
 | `mechanism/mate.open` | A mate states limits, or a distance or an angle whose value is not known. The parts move further than the source lets them. |
 | `mechanism/mates.without-joint` | The mates between two parts leave a motion that no joint states. No joint holds the parts to each other. |

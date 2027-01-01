@@ -9,7 +9,8 @@ use serde::de::DeserializeOwned;
 
 use super::configured::Levels;
 use crate::design::configuration::{
-    Arrangement, ChainEnd, DesignConfiguration, Overrides, ParameterLookup, ParameterOverride,
+    active_arrangements, replaced, Arrangement, ChainEnd, DesignConfiguration, Overrides,
+    ParameterLookup, ParameterOverride,
 };
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::Evaluation;
@@ -84,10 +85,22 @@ impl Design {
         }
     }
 
+    /// The arrangements in force of `scope` in `configuration`: those of
+    /// `used`, which an instance uses by its own statement or by that of an
+    /// arrangement above, and then those that the configuration and the scope
+    /// put in force and that none of `used` replaces (§5.11).
+    ///
+    /// # Errors
+    ///
+    /// As [`Design::configuration_chain`]. Returns [`Unsettled::Scope`] for a
+    /// marked scope, and [`Unsettled::Arrangement`] where one of those that
+    /// the configuration and the scope put in force is marked. A caller reads
+    /// the mark of `used` itself ([`marked_arrangement`]).
     pub(crate) fn arrangements_in_force<'a: 'e, 'e>(
         &'a self,
         scope: &ProductDefinitionId,
         configuration: Option<&'e ConfigurationId>,
+        used: &[&'a Arrangement],
     ) -> Result<Vec<&'a Arrangement>, Unsettled<'e>> {
         let chain = match configuration {
             Some(configuration) => self.configuration_chain(configuration)?,
@@ -98,18 +111,24 @@ impl Design {
             return Err(Unsettled::Scope(&marked.definition));
         }
         let base = base.map(|record| &record.active_arrangements);
-        let in_force = crate::design::configuration::active_arrangements(chain, base, |id| {
+        let mut active = active_arrangements(chain, base, |id| {
             self.arrangements
                 .iter()
                 .find(|candidate| &candidate.id == id)
         });
-        for arrangement in &in_force {
-            if arrangement.unstated.is_some() {
-                return Err(Unsettled::Arrangement(&arrangement.id));
-            }
+        active.retain(|arrangement| !replaced(used, arrangement));
+        match marked_arrangement(&active) {
+            Some(marked) => Err(marked),
+            None => Ok([used, &active].concat()),
         }
-        Ok(in_force)
     }
+}
+
+/// The first of `arrangements` that is marked.
+pub(super) fn marked_arrangement<'a>(arrangements: &[&'a Arrangement]) -> Option<Unsettled<'a>> {
+    let mut arrangements = arrangements.iter();
+    let marked = arrangements.find(|arrangement| arrangement.unstated.is_some())?;
+    Some(Unsettled::Arrangement(&marked.id))
 }
 
 pub(crate) struct ParameterRecords<'a> {
@@ -269,7 +288,8 @@ impl CadIr {
                 && (arrangement.overrides != Overrides::default() || arrangement.unstated.is_some())
         });
         let arrangements = if arranged {
-            self.design.arrangements_in_force(scope, resolved_cfg)?
+            self.design
+                .arrangements_in_force(scope, resolved_cfg, &[])?
         } else {
             Vec::new()
         };

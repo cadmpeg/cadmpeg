@@ -19,16 +19,17 @@ use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::queries::placed::{placed_instances, Visited};
 use cadmpeg_ir::queries::presence::{Absence, Presence};
 use cadmpeg_ir::queries::{
-    CurrentDefinition, CurrentOccurrence, Placement, Shows, Standing, Unsettled,
+    CurrentDefinition, CurrentOccurrence, EditError, Placement, Shows, Standing, Unsettled,
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::model::translate;
 use cadmpeg_test_support::product_state::{
-    body, configuration, definition, documents, mark, occurrence, occurrence_path, ordered, pairs,
-    shown, Instance, State, StatedProduct,
+    arrangement, body, configuration, definition, documents, mark, marked_arrangements, occurrence,
+    occurrence_path, ordered, pairs, shown, Instance, State, StatedProduct,
 };
 
 /// An instance as the resolvers state it.
@@ -498,8 +499,64 @@ fn a_marked_configuration_leaves_open_what_resolves_through_it_alone() {
         assert_eq!(named.shown.reason(), reason);
         let named = (stated.ir.current_instance(&[&holder])).expect("an instance");
         assert_eq!(named.shown.reason(), None);
-        let mut inside = (named.products.definitions.iter()).flat_map(|held| &held.occurrences);
+        let mut inside = (named.definitions.iter()).flat_map(|held| &held.occurrences);
         assert!(inside.all(|held| held.state.reason() == reason));
+    }
+}
+
+/// The arrangement can state a value for each occurrence inside the instance
+/// (§5.11), in whichever way it comes into force there.
+#[test]
+fn a_marked_arrangement_leaves_open_what_is_inside_each_instance_it_is_in_force_in() {
+    let spread = arrangement("spread");
+    let marked = Unsettled::Arrangement(&spread);
+    for held in marked_arrangements() {
+        let (name, ir) = (held.name, &held.ir);
+        assert_eq!(errors(ir), Vec::<String>::new(), "{name}");
+        let products = ir.current_products();
+        let found = open_by(ir);
+        assert_eq!(found.len(), 16, "{name}");
+        for (path, _, reason) in &found {
+            let at = format!("{name}: {path:?}");
+            let inside = path.len() > 1 && held.open.contains(&path[0]);
+            let expected = inside.then_some(marked);
+            assert_eq!(*reason, expected, "{at}");
+            if path.is_empty() {
+                continue;
+            }
+            let ids: Vec<_> = path.iter().collect();
+            let walked = products.at(&ids).expect("an instance");
+            assert_eq!(walked.state.reason(), expected, "{at}");
+            let named = ir.current_instance(&ids).expect("an instance");
+            assert_eq!(named.shown.reason(), expected, "{at}");
+            let steps = path.iter().cloned().map(StepRef::Occurrence);
+            let steps = OccurrencePath(steps.map(PathStep::new).collect());
+            let refused = expected.map(EditError::from);
+            assert_eq!(ir.effective_transform(&steps).err(), refused, "{at}");
+            let resolved = ir.resolved_occurrences(&steps, None);
+            assert_eq!(resolved.err(), refused, "{at}");
+        }
+    }
+}
+
+/// `rig-1` uses `plain` in place of the marked `spread`. The arrangement of
+/// another kind that its scope names stays in force (§5.11, Arrangements in
+/// force).
+#[test]
+fn an_arrangement_in_place_of_a_marked_one_leaves_the_others_in_force() {
+    let mut marked = marked_arrangements().into_iter();
+    let replaced = marked.find(|held| held.name == "another one replaces it");
+    let ir = replaced.expect("the document").ir;
+    let products = ir.current_products();
+    let (rig, arm) = (occurrence("rig-1"), occurrence("arm-1"));
+    let (short, tall) = (occurrence("rig.short"), occurrence("arm.tall"));
+    for (path, x, visible) in [
+        (vec![&rig, &short], 0.0, Some(false)),
+        (vec![&rig, &arm, &tall], 40.0, None),
+    ] {
+        let state = settled(products.at(&path).expect("an instance").state);
+        assert_eq!(state.placement, Placement::At(translate(x, 0.0, 0.0)));
+        assert_eq!(state.visible, visible, "{path:?}");
     }
 }
 
@@ -565,7 +622,7 @@ fn an_instance_that_a_path_names_shows_what_the_document_states() {
                 instance.placement,
                 "{at}"
             );
-            let entry = &instance_of.products.definitions[held.entry.expect("an entry")];
+            let entry = &instance_of.definitions[held.entry.expect("an entry")];
             let bodies: Vec<_> = instance.bodies.iter().map(|key| body(key)).collect();
             assert_eq!(settled(entry.bodies), bodies, "{at}");
         }
