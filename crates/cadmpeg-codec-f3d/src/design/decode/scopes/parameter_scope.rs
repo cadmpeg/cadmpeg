@@ -395,6 +395,19 @@ fn read_streams(
             .unwrap_or_default();
         let paste_metadata = metadata.as_ref().filter(|_| needs_browser_metadata);
         let paste_nodes = super::base_feature::PasteNodes {
+            placed: if body_owners
+                .values()
+                .flatten()
+                .all(TimelineBodyOwner::pastes)
+            {
+                HashMap::new()
+            } else {
+                super::base_feature::placed_bodies(
+                    bytes,
+                    &records,
+                    crate::design::decode::meta::bulk_stream_types(types, &entry.name),
+                )
+            },
             sources: paste_metadata
                 .and_then(|metadata| {
                     super::super::meta::scan_design_primary_frames(scan, &entry.name, metadata)

@@ -9273,7 +9273,7 @@ anchor = "the u32 code-unit count of a 36-code-unit LP-UTF16 role GUID"
 name = "grouped_recipe_reference_prefix"
 kind = "byte"
 section = "3.1"
-anchor = "A grouped selector-bearing prefix stores ten zero bytes, `u32 1`, a `u32 N` with `N >= 4`, and exactly `N` groups."
+anchor = "A grouped selector-bearing prefix stores ten zero bytes, `u32 1`, a positive `u32 N`, and exactly `N` groups."
 size = 18
 note = "Offsets are relative to the recipe prefix. N variable-length counted operand groups and one final u32 zero or closing table follow this fixed header."
 
@@ -9296,7 +9296,7 @@ name = "group_count"
 offset = 14
 type = "u32"
 source = "spec"
-anchor = "a `u32 N` with `N >= 4`, and exactly `N` groups"
+anchor = "a positive `u32 N`, and exactly `N` groups"
 
 [[record]]
 name = "combine_standard_operation_prefix"
@@ -13444,6 +13444,113 @@ offset = 49
 type = "bytes[6]"
 source = "spec"
 anchor = "The six-byte field at offset 49"
+
+[[record]]
+name = "timeline_owned_base_feature_face_body_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+size = 21
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/base_feature/owned_body_runs.rs"
+note = "Offsets are relative to the primary indexed header. The property block starts at its presence byte."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+
+[[record.field]]
+name = "zero_run_9"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+
+[[record.field]]
+name = "property_presence"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+value = 1
+
+[[record]]
+name = "timeline_owned_base_feature_face_body_tail"
+kind = "byte"
+section = "3.1"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+size = 52
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/base_feature/owned_body_runs.rs"
+note = "Offsets are relative to the first byte after the property block, with compact local references. An inline-type reference width shifts the following fields."
+
+[[record.field]]
+name = "zero_run_5"
+offset = 0
+type = "bytes[5]"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+
+[[record.field]]
+name = "count_marker"
+offset = 5
+type = "u8"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+value = 1
+
+[[record.field]]
+name = "body_count"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+value = 1
+
+[[record.field]]
+name = "parameter_body_reference"
+offset = 10
+type = "bytes[11]"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+
+[[record.field]]
+name = "null_byte"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+value = 0
+
+[[record.field]]
+name = "result_reference"
+offset = 22
+type = "bytes[11]"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+
+[[record.field]]
+name = "zero_run_4"
+offset = 33
+type = "bytes[4]"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+
+[[record.field]]
+name = "node_count"
+offset = 37
+type = "u32"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+value = 1
+
+[[record.field]]
+name = "node_reference"
+offset = 41
+type = "bytes[11]"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
 
 [[record]]
 name = "timeline_owned_paste_source_pairs"
@@ -20939,8 +21046,8 @@ parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes.rs"
 kind = "byte"
 section = "3.1"
 anchor = "An absent field is one zero byte and places the operation u32 at offset 21"
-size = 34
-note = "Offsets are relative to the early distance-only Extrude primary indexed header. The scope reference-count field is at offset 208."
+size = 57
+note = "Offsets are relative to the early distance-only Extrude primary indexed header. The scope reference-count field is at offset 208 for one-sided travel with one body or body-group reference."
 
 [[record.gap]]
 offset = 0
@@ -20978,9 +21085,23 @@ anchor = "The direction-reversal Boolean follows the extent kind"
 [[record.field]]
 name = "geometry_kind"
 offset = 30
-type = "u32"
+type = "u8"
 source = "spec"
-anchor = "A u32 geometry-kind discriminator follows the Boolean"
+anchor = "A geometry-kind byte follows the Boolean"
+
+[[record.field]]
+name = "zero_run_2"
+offset = 31
+type = "bytes[2]"
+source = "spec"
+anchor = "Two zero bytes follow the geometry kind"
+
+[[record.field]]
+name = "profile_normal"
+offset = 33
+type = "f64[3]"
+source = "spec"
+anchor = "a unit profile normal of three f64 values follows the zero bytes"
 
 
 [[record]]
@@ -20989,8 +21110,8 @@ parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes.rs"
 kind = "byte"
 section = "3.1"
 anchor = "A present field is byte `01` and u32 zero and places the operation at offset 25"
-size = 38
-note = "Offsets are relative to the early distance-only Extrude primary indexed header. The scope reference-count field is at offset 212."
+size = 61
+note = "Offsets are relative to the early distance-only Extrude primary indexed header. The scope reference-count field is at offset 212 for one-sided travel with one body or body-group reference."
 
 [[record.gap]]
 offset = 0
@@ -21035,9 +21156,23 @@ anchor = "The direction-reversal Boolean follows the extent kind"
 [[record.field]]
 name = "geometry_kind"
 offset = 34
-type = "u32"
+type = "u8"
 source = "spec"
-anchor = "A u32 geometry-kind discriminator follows the Boolean"
+anchor = "A geometry-kind byte follows the Boolean"
+
+[[record.field]]
+name = "zero_run_2"
+offset = 35
+type = "bytes[2]"
+source = "spec"
+anchor = "Two zero bytes follow the geometry kind"
+
+[[record.field]]
+name = "profile_normal"
+offset = 37
+type = "f64[3]"
+source = "spec"
+anchor = "a unit profile normal of three f64 values follows the zero bytes"
 
 
 [[record]]

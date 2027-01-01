@@ -4,8 +4,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::reader::{
-    bad, ForeignEntity, ForeignVertex, Reader, Res, WalkedEndSpec, WalkedEndTarget, WalkedEntity,
-    WalkedStart, V,
+    bad, ForeignEntity, ForeignVertex, Ptr, Reader, Res, WalkedEndSpec, WalkedEndTarget,
+    WalkedEntity, WalkedStart, V,
 };
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
@@ -133,6 +133,20 @@ fn surface_target_end(r: &Reader<'_>) -> Option<usize> {
         isclass(r, q, super::feature::dimension::DISPLAY).unwrap_or(false)
             || isclass(r, q, &["moFromEndSpec_c"]).unwrap_or(false)
     })
+}
+
+/// The face that a sweep takes as its section: the face reference, its reference block, four f64,
+/// u32 `0` and two u32.
+pub(crate) fn face_section(reader: &mut Reader<'_>) -> Res<Ptr> {
+    let face = reader.ptr(Some(&[FACE_REFERENCE]))?;
+    refblock(reader)?;
+    for _ in 0..4 {
+        reader.f64()?;
+    }
+    reader.expect_zeros(4, "sweep section face u32 0")?;
+    reader.u32()?;
+    reader.u32()?;
+    Ok(face)
 }
 
 /// An extrusion direction's up-to-face block: the face reference, its
@@ -1229,7 +1243,7 @@ pub(crate) fn id_list_box_end(r: &Reader<'_>, values: &[V]) -> Res<Option<V>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{end_references, end_target, endspec};
+    use super::{end_references, end_target, endspec, face_section};
     use crate::carchive::reader::{Stop, Trace, WalkedEndTarget, WalkedEntity, V};
     use crate::test_support::carchive::{read_with, read_with_classes};
     use cadmpeg_test_support::bytes::push_fields;
@@ -1397,5 +1411,28 @@ mod tests {
                 assert_eq!(target, known.then_some(expected));
             });
         }
+    }
+
+    /// A face's handle block, its box of four f64, u32 `0` and two u32 stand between the face and
+    /// the u16 `1` before the sweep's contact.
+    #[test]
+    fn a_sweep_section_on_a_face_ends_after_its_two_identifiers() {
+        let end = |zero: &str| {
+            let mut bytes = Vec::new();
+            push_fields(
+                &mut bytes,
+                &format!(
+                    "01 80 05 00 00*10 u32:101 00*4 ff*4 00*4 i32:-12345 i32:-12345 i32:-12345 \
+                     00*4 u32:17000 00*12 ff*4 f64:-1 f64:1 f64:1 f64:-1 {zero} u32:7 u32:8 01 00"
+                ),
+            );
+            let classes = HashMap::from([(1, "moSingleFaceRef_w".into())]);
+            read_with_classes(&bytes, classes, 9, Some(17_000), |reader| {
+                reader.objs.insert(5, "moCompFace_c".into());
+                face_section(reader).map(|_| bytes.len() - reader.p)
+            })
+        };
+        assert_eq!(end("00*4"), Ok(2));
+        assert!(matches!(end("u32:1"), Err(Stop::Bad(_))));
     }
 }

@@ -606,10 +606,15 @@ impl<'a> Reader<'a> {
     }
 
     pub(super) fn foreign(&mut self, list: &[u32], foreign: &ForeignEntity) -> Option<Picked> {
-        self.in_context(native(list), foreign)
+        self.in_context(native(list), foreign, false)
     }
 
     pub(super) fn foreign_vertex(&mut self, vertex: &ForeignVertex) -> Option<Picked> {
+        self.foreign_copy(vertex, false)
+    }
+
+    /// The pick of `vertex`. `copied` tells whether the design states the copy of its geometry.
+    pub(super) fn foreign_copy(&mut self, vertex: &ForeignVertex, copied: bool) -> Option<Picked> {
         let lists = vertex.lists.iter().map(|list| {
             let words = list.iter().map(u32::to_string);
             words.collect::<Vec<_>>().join(",")
@@ -619,10 +624,15 @@ impl<'a> Reader<'a> {
             codec: cadmpeg_ir::codec_id!("sldprt"),
             value: NativeNameValue::Text(NonBlankString::new(format!("{}:{lists}", vertex.class))?),
         };
-        self.in_context(name, &vertex.place)
+        self.in_context(name, &vertex.place, copied)
     }
 
-    fn in_context(&mut self, name: NativeName, foreign: &ForeignEntity) -> Option<Picked> {
+    fn in_context(
+        &mut self,
+        name: NativeName,
+        foreign: &ForeignEntity,
+        copied: bool,
+    ) -> Option<Picked> {
         let target = foreign.target.as_deref()?;
         let assembly = crate::assembly::native::external_definition(&target.assembly, None);
         let path = |place: &ComponentPath| {
@@ -656,7 +666,9 @@ impl<'a> Reader<'a> {
         });
         let out = &mut self.out.foreign;
         out.definitions.insert(assembly.id.clone(), assembly);
-        out.picked.push(self.feature.id.clone());
+        if !copied {
+            out.picked.push(self.feature.id.clone());
+        }
         if configuration.is_some() {
             out.configured.push(self.feature.id.clone());
         }
