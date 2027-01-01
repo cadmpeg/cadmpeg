@@ -2601,8 +2601,8 @@ impl<'ir> Writer<'ir> {
 
     /// The colour that a mesh shows at its instance and in its state, else
     /// that of its `body` there. Where a marked arrangement leaves it open, it
-    /// is the one that the document states without that arrangement, which the
-    /// write wrapper names (`cadir-v11.md` §3.4).
+    /// is the one that holds with what that arrangement states, and the write
+    /// wrapper names the arrangement (`cadir-v11.md` §3.4).
     fn placed_color(
         &self,
         mesh: InstanceTarget<AppearanceTarget>,

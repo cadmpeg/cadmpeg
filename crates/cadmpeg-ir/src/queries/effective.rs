@@ -186,10 +186,9 @@ pub(crate) struct PathResolver<'a> {
     /// would: another one, or the base.
     requested: Option<(&'a ProductDefinitionId, Option<&'a ConfigurationId>)>,
     outer: Option<&'a DesignScope>,
-    /// A path that only marked arrangements leave open resolves, without what
-    /// each of them states. One that a marked arrangement replaces is not in
-    /// force and states nothing either.
-    past_marked: bool,
+    /// A marked arrangement in force states what it holds, as one that is
+    /// stated in full does, and leaves no path open.
+    marked_apply: bool,
     index: Option<Index<'a>>,
 }
 
@@ -278,15 +277,16 @@ impl<'a> PathResolver<'a> {
             passed_over: Cell::new(false),
             requested: None,
             outer: None,
-            past_marked: false,
+            marked_apply: false,
             index: None,
         }
     }
 
-    /// A resolver that reads each path without its marked arrangements.
-    pub(crate) fn past_marked(ir: &'a CadIr) -> Self {
+    /// A resolver that applies each marked arrangement as one that is stated
+    /// in full.
+    pub(crate) fn applying_marked(ir: &'a CadIr) -> Self {
         Self {
-            past_marked: true,
+            marked_apply: true,
             ..Self::of(ir)
         }
     }
@@ -984,8 +984,8 @@ impl<'a> DisplayQueries<'a> {
     }
 
     /// The colour of the statement that holds at `target` (§4). Where a marked
-    /// arrangement leaves it open, the held colour is the one that the
-    /// document states without the marked arrangements in force on the path.
+    /// arrangement leaves it open, the held colour is the one that holds with
+    /// what the marked arrangements in force on the path state.
     ///
     /// # Errors
     ///
@@ -1009,7 +1009,7 @@ impl<'a> DisplayQueries<'a> {
         else {
             return Err(refusal);
         };
-        match self.resolved_color(&PathResolver::past_marked(self.ir), target) {
+        match self.resolved_color(&PathResolver::applying_marked(self.ir), target) {
             Ok(held) => Ok(Standing::Open { held, reason }),
             Err(_) => Err(refusal),
         }
@@ -1057,7 +1057,7 @@ impl<'a> DisplayQueries<'a> {
         // also where `None` reaches the same one (§8).
         let shown = (levels.as_ref())
             .and_then(|levels| levels.last())
-            .filter(|_| resolver.past_marked && resolved_target.state.is_none())
+            .filter(|_| resolver.marked_apply && resolved_target.state.is_none())
             .and_then(|last| (self.ir.design.design_scope(last.prototype)).or(last.scope));
         let names_shown = |state: &StateRef| {
             shown.is_some_and(|scope| {
@@ -1550,8 +1550,8 @@ impl<'a> PathResolver<'a> {
     /// With them, what leaves open which values they state. Where that is the
     /// scope, a configuration, or an arrangement that one of the two puts in
     /// force, the arrangements that the two put in force are left out. For a
-    /// resolver that reads [past](Self::past_marked) the marked ones, only
-    /// those are left out, and they leave nothing open.
+    /// resolver that [applies](Self::applying_marked) the marked ones, a mark
+    /// of an arrangement leaves nothing out and nothing open.
     fn arranged_for(
         &self,
         levels: &[Level<'a>],
@@ -1570,19 +1570,16 @@ impl<'a> PathResolver<'a> {
             return (parent.arrangements.clone(), None);
         }
         let used = self.arranged_below(levels, ids, scope);
-        if self.past_marked {
+        let (in_force, marked) = if self.marked_apply {
             let named = (self.design).arrangements_named(&scope.definition, configuration, &used);
-            return match named {
-                Ok(mut named) => {
-                    named.retain(|arrangement| arrangement.unstated.is_none());
-                    (named, None)
-                }
-                Err(reason) => (used, Some(reason)),
-            };
-        }
-        let in_force = (self.design).arrangements_in_force(&scope.definition, configuration, &used);
+            (named, None)
+        } else {
+            let settled =
+                (self.design).arrangements_in_force(&scope.definition, configuration, &used);
+            (settled, marked_arrangement(&used))
+        };
         match in_force {
-            Ok(in_force) => (in_force, marked_arrangement(&used)),
+            Ok(in_force) => (in_force, marked),
             Err(reason) => (used, Some(reason)),
         }
     }

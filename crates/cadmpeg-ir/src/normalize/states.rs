@@ -332,11 +332,11 @@ impl<'a> Reach<'a> {
         }
     }
 
-    /// As [`Reach::new`], where a path that only marked arrangements leave open
-    /// selects what it selects without them.
-    pub(crate) fn past_marked(states: &'a States, ir: &'a CadIr) -> Self {
+    /// As [`Reach::new`], where a marked arrangement selects what it states, as
+    /// one that is stated in full does.
+    pub(crate) fn applying_marked(states: &'a States, ir: &'a CadIr) -> Self {
         Self {
-            resolver: PathResolver::past_marked(ir),
+            resolver: PathResolver::applying_marked(ir),
             ..Self::new(states, ir)
         }
     }
