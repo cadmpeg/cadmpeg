@@ -101,6 +101,16 @@ fn external_document_names_one_path_leaf_and_rejects_stems_and_ties() {
         None
     );
     assert_eq!(super::external_document(Some("Solid1"), references), None);
+    assert_eq!(
+        super::external_document(
+            Some("Solid1::GEHÄUSE.ipt"),
+            [(
+                "inventor:ufrx:external-reference#0",
+                r"C:\parts\Gehäuse.ipt"
+            )]
+        ),
+        Some("inventor:ufrx:external-reference#0")
+    );
     assert_eq!(super::external_document(None, references), None);
     let tied = [
         ("inventor:ufrx:external-reference#0", r"a\Source.ipt"),

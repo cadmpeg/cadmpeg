@@ -1527,8 +1527,8 @@ fn decode_container<'a>(
         let assumed = &referenced_companion_models[settled_companion_models..];
         if !assumed.is_empty() {
             losses.push(InventorLossCode::ReferenceNameAssumed.note(format!(
-                "{} model file name(s) in the reference streams have no stored length or no \
-                 known encoding; the most likely text is used: {}.",
+                "{} model file name(s) in the reference streams have more than one possible \
+                 start, end or encoding; the most likely text is used: {}.",
                 assumed.len(),
                 assumed.join(", ")
             )));
@@ -4249,7 +4249,7 @@ fn collect_companion_referenced_models(
     let mut models = Vec::new();
     let mut push = |models: &mut Vec<String>, candidate: &str| {
         let trimmed = candidate.trim();
-        if !trimmed.is_empty() && seen.insert(trimmed.to_lowercase()) {
+        if !trimmed.is_empty() && seen.insert(crate::reference_names::path_key(trimmed)) {
             models.push(trimmed.to_owned());
         }
     };

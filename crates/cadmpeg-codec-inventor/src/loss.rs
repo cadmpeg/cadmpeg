@@ -413,8 +413,8 @@ pub(crate) enum InventorLossCode {
     /// External assembly or part models referenced by an Inventor `.ipn`
     /// presentation are not loaded from disk.
     PresentationModelsExternal,
-    /// A model file name in a reference stream has no stored length, or its
-    /// encoding is not known. Its most likely reading is an external model.
+    /// The bytes of a model file name in a reference stream allow more than one
+    /// start, end or encoding. Its most likely reading is an external model.
     ReferenceNameAssumed,
     /// Text without a stored length in a reference stream ends as a model file
     /// name and is longer than a path. It gives no external model.

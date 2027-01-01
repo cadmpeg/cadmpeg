@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{read, ModelName};
+use super::{path_key, read, ModelName};
 
 fn names(bytes: &[u8]) -> Vec<ModelName> {
     let mut names = Vec::new();
     read(bytes, |name| {
         names.push(name);
-        Ok(())
+        Ok::<(), ()>(())
     })
     .expect("the scan refuses nothing");
     names
@@ -120,15 +120,236 @@ fn a_value_that_counts_to_an_extension_past_a_drive_is_no_count() {
 
 #[test]
 fn a_counted_text_that_only_holds_an_extension_gives_no_name() {
-    for text in [
-        "Gehäuse.ipt:1",
-        "Gehäuse.ipt – Kopie.txt",
-        "Gehäuse.ipts",
-        ".ipt",
-        "Gehäuse",
-    ] {
+    for text in ["Gehäuse.ipt:1", "Gehäuse.ipts", ".ipt", "Gehäuse"] {
         assert_eq!(names(&short_counted(text)), [], "{text}");
         assert_eq!(names(&long_counted(text)), [], "{text}");
+    }
+}
+
+/// An ASCII name of `length` units that starts with `first`.
+fn long_name(first: char, length: usize) -> String {
+    let stem: String = "late 4-12 left rev B mirrored (2) "
+        .chars()
+        .cycle()
+        .take(length - 5)
+        .collect();
+    format!("{first}{stem}.ipt")
+}
+
+/// 1.0 as a double.
+const DOUBLE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xf0, 0x3f];
+
+#[test]
+fn a_long_name_after_a_value_keeps_its_count_out() {
+    // 35 is '#', which few paths hold. 36 also counts "#" and the name.
+    for value in [0_u32, 7, 36, 42, 300] {
+        let name = long_name('p', 35);
+        let stream = [
+            &DOUBLE[..],
+            &value.to_le_bytes(),
+            &short_counted(&name),
+            &DOUBLE,
+        ]
+        .concat();
+        assert_eq!(names(&stream), [assumed(&name)], "after {value}");
+    }
+    // 61 is '=', and no text of a path stands before a drive.
+    let name = format!(r"C:\Vault\{}", long_name('p', 52));
+    for value in [0_u32, 7, 62, 66] {
+        let stream = [
+            &DOUBLE[..],
+            &value.to_le_bytes(),
+            &short_counted(&name),
+            &45.1_f64.to_le_bytes(),
+        ]
+        .concat();
+        assert_eq!(names(&stream), [stated(&name)], "after {value}");
+    }
+}
+
+#[test]
+fn a_long_name_directly_after_a_counted_label_is_whole() {
+    for label in ["part.ipt:1", "Part1", "Flansch ö"] {
+        for length in 33..130 {
+            for first in ['p', 'Ö'] {
+                let name = long_name(first, length);
+                let stream = [short_counted(label), short_counted(&name), DOUBLE.to_vec()].concat();
+                let found = names(&stream);
+                assert!(
+                    found == [assumed(&name)] || found == [stated(&name)],
+                    "{name} after {label}: {found:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn spaces_after_a_counted_name_are_no_part_of_it() {
+    for (text, name) in [
+        ("part.ipt ", "part.ipt"),
+        (r"C:\V\Gehäuse.ipt  ", r"C:\V\Gehäuse.ipt"),
+    ] {
+        for counted in [short_counted(text), long_counted(text)] {
+            let stream = [&DOUBLE[..], &counted, &DOUBLE].concat();
+            assert_eq!(names(&stream), [stated(name)]);
+        }
+    }
+}
+
+#[test]
+fn a_first_letter_that_equals_the_length_of_the_rest_stays() {
+    for first in ('0'..='9').chain('A'..='Z').chain('a'..='z') {
+        for terminator in [0, 1] {
+            // The value counts the rest, or the rest and the final NUL.
+            let length = usize::try_from(u32::from(first)).expect("a letter fits usize") + 1;
+            let name = long_name(first, length - terminator);
+            for before in [&[0; 4][..], &[], &DOUBLE] {
+                let stream = [before, &wide(&name), &[0; 2]].concat();
+                assert_eq!(names(&stream), [assumed(&name)]);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_counted_text_shows_that_a_letter_before_a_name_is_its_count() {
+    // 49 is '1', and 97 is 'a'.
+    for length in [49, 97] {
+        let name = long_name('p', length);
+        let alone = [vec![0; 4], short_counted(&name), vec![0; 2]].concat();
+        let with_count = char::from(u8::try_from(length).expect("an ASCII letter"));
+        assert_eq!(names(&alone), [assumed(&format!("{with_count}{name}"))]);
+        let beside = [short_counted("b.ipt"), alone.clone()].concat();
+        assert_eq!(names(&beside), [stated("b.ipt"), assumed(&name)]);
+        let beside = [short_counted("Part1"), alone].concat();
+        assert_eq!(names(&beside), [assumed(&name)]);
+    }
+}
+
+#[test]
+fn a_value_that_counts_to_an_inner_extension_does_not_cut_the_name() {
+    let stream = [5_u32.to_le_bytes().to_vec(), wide("a.ipt.iam"), vec![0; 2]].concat();
+    assert_eq!(names(&stream), [assumed("a.ipt.iam")]);
+}
+
+#[test]
+fn a_letter_after_a_counted_name_does_not_hide_it() {
+    // 65 is 'A'.
+    let stream = [short_counted("part.ipt"), 65_u32.to_le_bytes().to_vec()].concat();
+    assert_eq!(names(&stream), [stated("part.ipt")]);
+}
+
+#[test]
+fn a_counted_text_that_holds_a_name_gives_it_as_assumed() {
+    let stream = short_counted("Gehäuse.ipt – Kopie.txt");
+    assert_eq!(names(&stream), [assumed("Gehäuse.ipt")]);
+}
+
+#[test]
+fn binary_data_before_a_name_without_a_count_is_no_part_of_it() {
+    for before in [
+        DOUBLE.to_vec(),
+        0.1_f64.to_le_bytes().to_vec(),
+        (-45.0_f64).to_le_bytes().to_vec(),
+        0x1234_0000_u32.to_le_bytes().to_vec(),
+    ] {
+        let stream = [before, wide("part.ipt"), vec![0; 2]].concat();
+        assert_eq!(names(&stream), [assumed("part.ipt")]);
+    }
+}
+
+/// Numbers that are the same in each run.
+struct Numbers(u64);
+
+impl Numbers {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        let limit = u64::try_from(limit).expect("a small limit");
+        usize::try_from(self.0 % limit).expect("a value below the limit")
+    }
+
+    fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
+        &from[self.below(from.len())]
+    }
+}
+
+#[test]
+fn a_name_is_stated_only_if_it_is_the_stored_name_and_none_is_lost() {
+    let plain: Vec<char> = "abcmnxyzABCMNXYZ0123456789_-. ()".chars().collect();
+    let other: Vec<char> = "äöüßéŁжШ部品,&#+%[]=@№😀".chars().collect();
+    let labels = ["Part1", "part.ipt:1", "Flansch ö", "Gehäuse.iam:3"];
+    let sides: [&[u8]; 3] = [&[0; 4], &DOUBLE, &[0x12, 0x34]];
+    let mut numbers = Numbers(0x9e37_79b9_7f4a_7c15);
+    for _ in 0..20_000 {
+        let ascii = numbers.below(2) == 0;
+        let mut name = String::from(*numbers.pick(&["", r"C:\", r"\\srv\", r"sub\"]));
+        name.push('p');
+        for _ in 0..numbers.below(120) {
+            let letters = if ascii || numbers.below(4) > 0 {
+                &plain
+            } else {
+                &other
+            };
+            name.push(*numbers.pick(letters));
+        }
+        name.push_str(numbers.pick(&["x.ipt", "x.IAM", "x.ipn", "x.idw"]));
+        let value = u32::try_from(numbers.below(300)).expect("a small value");
+        let double = f64::from(value) / 64.0 - 2.0;
+        let before = match numbers.below(5) {
+            0 => vec![0; 4],
+            1 => double.to_le_bytes().to_vec(),
+            2 => value.to_le_bytes().to_vec(),
+            3 => short_counted(numbers.pick(&labels)),
+            // Units that count no name here.
+            _ => (0..4)
+                .map(|_| u16::try_from(0x200 + numbers.below(0xfd00)).expect("a unit"))
+                .flat_map(u16::to_le_bytes)
+                .collect(),
+        };
+        let counted = numbers.below(3);
+        let text = match counted {
+            0 => short_counted(&name),
+            1 => long_counted(&name),
+            _ => [wide(&name), vec![0; 2]].concat(),
+        };
+        let after = numbers.pick(&sides);
+        let found = names(&[&before, &text, *after].concat());
+        assert!(!found.is_empty(), "{name:?} is lost after {before:x?}");
+        for other in &found {
+            assert!(
+                matches!(other, ModelName::Assumed(_)) || *other == stated(&name),
+                "{name:?} after {before:x?} gives {found:?}"
+            );
+        }
+        if counted == 1 {
+            assert!(
+                found == [stated(&name)] || found == [assumed(&name)],
+                "{name:?} after {before:x?} gives {found:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_path_key_joins_only_letters_that_are_one_pair() {
+    for (one, two) in [
+        ("GEHÄUSE.IPT", "gehäuse.ipt"),
+        ("КОРПУС.ipt", "корпус.ipt"),
+        ("ΩΣ.ipt", "ωσ.ipt"),
+    ] {
+        assert_eq!(path_key(one), path_key(two));
+    }
+    for (one, two) in [
+        ("Maße.ipt", "MAẞE.ipt"),
+        ("Maße.ipt", "MASSE.ipt"),
+        ("5K.ipt", "5\u{212a}.ipt"),
+        ("I.ipt", "ı.ipt"),
+        ("İ.ipt", "i.ipt"),
+    ] {
+        assert_ne!(path_key(one), path_key(two));
     }
 }
 
@@ -187,7 +408,7 @@ fn text_longer_than_a_path_gives_no_name() {
     // The longest Windows path has 32,767 UTF-16 code units.
     let longest = format!("{}.ipt", "a".repeat(32_763));
     assert_eq!(names(&wide(&longest)), [assumed(&longest)]);
-    assert_eq!(names(&short_counted(&longest)), [stated(&longest)]);
+    assert_eq!(names(&long_counted(&longest)), [stated(&longest)]);
     let stream = [wide(&format!("a{longest}")), vec![0; 2], wide("b.ipt")].concat();
     assert_eq!(names(&stream), [ModelName::TooLong, assumed("b.ipt")]);
 }

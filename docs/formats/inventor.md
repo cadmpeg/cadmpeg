@@ -2565,17 +2565,27 @@ A typed drawing record that does not parse is an `rse-record` part over its payl
 
 For a classified `.idw` drawing document (`inventor:idw`), the decoder extracts the CFB container summary, OLE2 summary/design-tracking metadata (`title`, `author`, `revision`, `description`, `part_number`, `project`, `creating_application`, `last_updated_with`, `build_version`), RSe creation/save version tuples, and deduplicated external model references (from `UFRxDoc`, `RSeDb` extension references, `DlBRxSegmentType` browser records, and the reference streams) as external `ProductDefinition` records. Because 2D views, sheets, dimensions, annotations, and title blocks are not projected into neutral CADIR geometry, the decoder emits `inventor/drawing.views-not-transferred` (and `inventor/drawing.models-external` when external models are referenced) instead of a blocking part-carrier error.
 
-The reference streams of a drawing or a presentation are the streams below `RSeStorage/RefdFiles`, and each stream named `RefdFiles`, `ModelReferences`, or `References`. A `RefdFiles/RefdFile_<n>` stream stores binary records. A text in these records is a u16 or a u32 count of UTF-16 code units and that many UTF-16LE code units. A text has no terminator, and the next value or the next text can follow it directly. A text such as `<file name>:<n>` is an occurrence label and not a file name.
+The reference streams of a drawing or a presentation are the streams below `RSeStorage/RefdFiles`, and each stream named `RefdFiles`, `ModelReferences`, or `References`. Their record layouts are not known (open item EN-6510).
 
-The record layouts are not known (open item EN-6510), so the decoder finds the model file names by their length. A name is a text that ends in `.ipt`, `.iam`, `.ipn`, or `.idw` in any letter case, and whose code units the u16 or the u32 before it counts. The count can include a final NUL. A path holds no control character, no noncharacter, no unpaired surrogate, and none of `"`, `*`, `<`, `>`, `?`, and `|`. It holds `:` only after its drive letter. It has at most 32,767 UTF-16 code units. The decoder also reads 8-bit text with a count of bytes as UTF-8.
+A part document can store `RefdFile_<n>` streams with binary records. A text in these records is a u16 or a u32 count of UTF-16 code units and that many UTF-16LE code units. A text has no terminator, and the next value or the next text can follow it directly. A text such as `<file name>:<n>` is an occurrence label and not a file name. It is inferred, and not established, that a drawing and a presentation store a text in the same way (EN-6510).
 
-A name without a count has no stored start or end. The decoder uses the most likely text and charges `inventor/reference.name-assumed`:
+The decoder finds the model file names by their count. A name ends in `.ipt`, `.iam`, `.ipn`, or `.idw` in any letter case. A path holds no control character, no noncharacter, no unpaired surrogate, and none of `"`, `*`, `<`, `>`, `?`, and `|`. It has at most 32,767 UTF-16 code units. The count of a name can include spaces after the name and a final NUL. The decoder also reads 8-bit text with a count of bytes as UTF-8.
 
-- The name ends at an extension that no ASCII letter, digit, or one of `_-./\:()` follows. Spaces before that character do not count.
-- The name starts at the last drive prefix (`C:\`) before the extension. Without a drive prefix, it starts after a NUL, a tab, a line end, or one of the reserved characters. In all other cases, it starts after the last character that is not in the set of the first rule.
+A u16 count of 32 or more is also the code unit of a character, so the bytes can allow a name with and without that character. The decoder states a name only if the bytes allow no other start, end, or encoding:
+
+- its count is no character of a path and no later unit counts the same name, or the name follows its count and starts with a drive (`C:\`) or a share (`\\`), and
+- no longer text that ends as a model file name continues after it.
+
+For each other name, the decoder uses the most likely reading and charges `inventor/reference.name-assumed`. The plain characters are the ASCII letters and digits, the space, and `_-./\:()`.
+
+- A unit that counts the name after it is a count if it is no plain character, if it stands directly after a counted text, or if a plain character continues the text after the name. A plain character is also a count if the stream has another text with a count. If not, it is the first character of the name.
+- A name without a count ends at an extension that no plain character follows. Spaces before that character do not count, and a drive starts a new name.
+- A name without a count starts at the last drive before the extension. Without a drive, it starts where its text starts. Characters that are not plain and have no plain character before them are binary data and not part of the name. If the text has no known start, the name starts after the last character that is not plain.
 - 8-bit text that is not UTF-8 is read as Windows-1252, also when it has a count.
 
-Text without a count that ends as a model file name and is longer than a path gives no name and charges `inventor/reference.name-unread`.
+Text without a count that ends as a model file name and is longer than a path gives no name and charges `inventor/reference.name-unread`. A counted text that is no model file name and holds one before a character that is not plain gives that name as assumed.
+
+Two names are one external model if they differ only in letter case. Two letters differ only in case if each is the single case mapping of the other. `ß` and `ẞ` are therefore different letters.
 
 ## 16. Given-up parts and strict floors
 

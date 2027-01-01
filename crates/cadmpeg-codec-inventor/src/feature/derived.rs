@@ -17,6 +17,7 @@ use crate::layout::{
 };
 use crate::pmdc::{state_content_header, PmDcReference};
 use crate::reader::Cursor;
+use crate::reference_names::path_key;
 use crate::sketch::PmDcTransform;
 
 pub(crate) const CLASS_ID: crate::label::ClassId =
@@ -381,7 +382,7 @@ fn path_leaf(path: &str) -> &str {
 }
 
 fn same_leaf(candidate: &str, leaf: &str) -> bool {
-    !candidate.is_empty() && !leaf.is_empty() && candidate.eq_ignore_ascii_case(leaf)
+    !candidate.is_empty() && !leaf.is_empty() && path_key(candidate) == path_key(leaf)
 }
 
 pub(crate) fn native_source_loss(

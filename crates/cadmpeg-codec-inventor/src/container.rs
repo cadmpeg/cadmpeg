@@ -18,7 +18,7 @@ use crate::property_set::{
     PropertySetState,
 };
 use crate::protein::{parse as parse_protein, ProteinState};
-use crate::reference_names::{self, ModelName};
+use crate::reference_names::{self, path_key, ModelName};
 use crate::rse::{database_band, DocumentKind, RseInventory, SegmentMetaState};
 
 use crate::streams::stream_part;
@@ -152,7 +152,7 @@ fn has_companion_corroboration(path: &str) -> bool {
 #[derive(Debug, Default)]
 pub(crate) struct ReferenceModels {
     pub(crate) stated: Vec<String>,
-    /// The names in text without a length.
+    /// The names whose bytes allow another reading.
     pub(crate) assumed: Vec<String>,
     /// Text without a length ends as a model file name and is longer than a
     /// path.
@@ -317,7 +317,7 @@ impl<'a> InventorContainer<'a> {
                 stream_part(stream, "compound-stream"),
                 |view| {
                     let mut models = ReferenceModels::default();
-                    reference_names::read(view.window(), |name| {
+                    reference_names::read::<CodecError>(view.window(), |name| {
                         let (name, seen, names) = match &name {
                             ModelName::Stated(name) => (name, &mut seen_stated, &mut models.stated),
                             ModelName::Assumed(name) => {
@@ -328,7 +328,7 @@ impl<'a> InventorContainer<'a> {
                                 return Ok(());
                             }
                         };
-                        if seen.insert(name.to_lowercase()) {
+                        if seen.insert(path_key(name)) {
                             names.push(ctx.retain_text(name, "retain Inventor reference name")?);
                         }
                         Ok(())

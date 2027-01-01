@@ -337,6 +337,24 @@ fn counted_reference_names_keep_letters_outside_ascii() {
 }
 
 #[test]
+fn reference_names_join_only_when_their_letters_are_one_case_pair() {
+    let refs = ["Gehäuse.ipt", "GEHÄUSE.IPT", "Maße.ipt", "MAẞE.ipt"]
+        .into_iter()
+        .flat_map(|name| [counted_text(name), vec![0; 4]].concat())
+        .collect();
+    let decoded = InventorCodec
+        .decode(
+            &mut std::io::Cursor::new(&idw_with(31, refs, Vec::new())),
+            &DecodeOptions::default(),
+        )
+        .expect("idw decode");
+    assert_eq!(
+        external_paths(&decoded),
+        ["Gehäuse.ipt", "Maße.ipt", "MAẞE.ipt"]
+    );
+}
+
+#[test]
 fn reference_names_without_a_length_are_reported() {
     let mut refs = utf16le_bytes(&["Gehäuse.ipt", "Корпус.iam", "bracket.ipt"]);
     refs.extend(utf16le_bytes(&[&format!("{}.ipt", "a".repeat(40_000))]));
