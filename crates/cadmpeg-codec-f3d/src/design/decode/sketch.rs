@@ -3362,14 +3362,6 @@ pub(crate) fn sketch_text_flips(text: &SketchText) -> Option<TextFlips> {
     tail.flips
 }
 
-/// Whether the flips or the placement of `text` mirror its letters or its
-/// frame.
-pub(crate) fn sketch_text_is_mirrored(text: &SketchText) -> bool {
-    text.placement()
-        .is_some_and(|placement| placement.turned_over)
-        || sketch_text_flips(text).is_some_and(|flips| flips.horizontal || flips.vertical)
-}
-
 pub(crate) fn decode_sketch_text_record(
     payload: &[u8],
     stream: &str,
