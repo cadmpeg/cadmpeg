@@ -8492,9 +8492,8 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     } else {
         Some(hole_data::read_header(reader)?)
     };
-    // The names, the words and the designation that
-    // [`crate::resolved_features::holes::catalog`] reads.
-    hole_data::read_designation(reader)?;
+    // [`crate::resolved_features::holes::catalog`] keeps what is skipped here.
+    hole_data::designation(reader, Reader::skip_cstring, Reader::u32)?;
     f64s(reader, 5)?;
     reader.cstring()?;
     reader.u32()?;

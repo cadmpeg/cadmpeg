@@ -128,6 +128,12 @@ fn text(bytes: &mut &[u8]) -> Option<String> {
     Some(value)
 }
 
+fn word(bytes: &mut &[u8]) -> Option<u32> {
+    let value = View::u32_le_at(bytes, 0)?;
+    *bytes = bytes.get(4..)?;
+    Some(value)
+}
+
 fn end_condition(bytes: &[u8]) -> Option<EndCondition> {
     if View::u16_le_at(bytes, header::ZERO)? != header::ZERO_VALUE {
         return None;
@@ -149,18 +155,22 @@ fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
         .checked_sub(second::LEN)
         .and_then(|start| bytes.get(start..offset))
         .is_some_and(hole_data::is_second_form);
-    let mut tail = bytes.get(offset..)?;
-    text(&mut tail)?;
-    text(&mut tail)?;
-    let hole_type = View::u32_le_at(tail, 0)?;
-    let family = View::u32_le_at(tail, 4)?;
-    if !hole_data::THIRD_WORDS.contains(&View::u32_le_at(tail, 8)?) {
+    let hole_data::Designation {
+        hole_type,
+        family,
+        third,
+        standard,
+        kind,
+        size,
+    } = hole_data::designation(
+        &mut bytes.get(offset..)?,
+        |tail| text(tail).ok_or(()),
+        |tail| word(tail).ok_or(()),
+    )
+    .ok()?;
+    if !hole_data::THIRD_WORDS.contains(&third) {
         return None;
     }
-    tail = tail.get(12..)?;
-    let standard = text(&mut tail)?;
-    let kind = text(&mut tail)?;
-    let size = text(&mut tail)?;
     let designation = NonBlankString::new(standard).map(|standard| StandardSize {
         kind: NonBlankString::new(kind),
         size: NonBlankString::new(size).map(Dimension::Literal),

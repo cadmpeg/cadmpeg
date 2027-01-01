@@ -76,18 +76,34 @@ pub(crate) fn is_second_form(bytes: &[u8]) -> bool {
         && View::u32_le_at(bytes, second::ONE) == Some(second::ONE_VALUE)
 }
 
-/// Steps over the two leading names, three words, and three catalogue
-/// designation strings (standard, type, size) of a Hole Wizard record.
-pub(super) fn read_designation(reader: &mut Reader<'_>) -> Res<()> {
-    reader.skip_cstring()?;
-    reader.skip_cstring()?;
-    reader.u32()?;
-    reader.u32()?;
-    reader.u32()?;
-    reader.skip_cstring()?;
-    reader.skip_cstring()?;
-    reader.skip_cstring()?;
-    Ok(())
+/// The names and words of a Hole Wizard record that follow its data header.
+/// `T` is what the caller keeps of a string.
+pub(crate) struct Designation<T> {
+    pub(crate) hole_type: u32,
+    pub(crate) family: u32,
+    pub(crate) third: u32,
+    pub(crate) standard: T,
+    pub(crate) kind: T,
+    pub(crate) size: T,
+}
+
+/// Reads two leading names, three words and the three catalogue strings
+/// (standard, type, size) from `source` (§2).
+pub(crate) fn designation<S, T, E>(
+    source: &mut S,
+    text: impl Fn(&mut S) -> Result<T, E>,
+    word: impl Fn(&mut S) -> Result<u32, E>,
+) -> Result<Designation<T>, E> {
+    text(source)?;
+    text(source)?;
+    Ok(Designation {
+        hole_type: word(source)?,
+        family: word(source)?,
+        third: word(source)?,
+        standard: text(source)?,
+        kind: text(source)?,
+        size: text(source)?,
+    })
 }
 
 /// Reads the data header and steps past it (§2). Its leading f64 is the
