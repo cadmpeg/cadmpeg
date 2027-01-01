@@ -17,6 +17,13 @@ fn adding_accounting_preserves_entities_and_commits_exactness() {
         Err(DraftError::IdentityCollision(identity.into()))
     );
     draft.exactness(identity, Exactness::Derived);
+    let placed = "test:model:point#placed";
+    let stated = "test:model:point#stated";
+    let position = cadmpeg_ir::field_name!("position");
+    for id in [placed, stated] {
+        draft.insert(point(id)).unwrap();
+    }
+    draft.derived_field(placed, position.clone());
     let mut base = CadIr::empty();
     let mut annotations = Annotations::default();
     draft
@@ -28,11 +35,18 @@ fn adding_accounting_preserves_entities_and_commits_exactness() {
         .unwrap()
         .unwrap();
 
-    assert_eq!(base.geometry.points, vec![point(identity)]);
+    assert_eq!(base.geometry.points, [identity, placed, stated].map(point));
     assert_eq!(
         annotations.exactness()[identity].entity(),
         Exactness::Derived
     );
+    let note = &annotations.exactness()[placed];
+    assert_eq!(note.entity(), Exactness::ByteExact);
+    assert_eq!(
+        note.fields().iter().collect::<Vec<_>>(),
+        [(&position, &Exactness::Derived)]
+    );
+    assert!(!annotations.exactness().contains_key(stated));
 }
 
 #[test]

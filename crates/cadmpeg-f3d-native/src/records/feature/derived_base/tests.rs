@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    derived_base_groups, derived_base_owner, derived_base_result_scopes, take_owner_positions,
-    DesignDerivedBaseOwner, DesignDerivedBaseSnapshot, DesignDerivedBaseSource, LeftOutReason,
-    OrderRecords,
+    derived_base_groups, derived_base_result_scopes, named_owner, take_owner_positions,
+    DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSnapshot,
+    DesignDerivedBaseSource, LeftOutReason, NamedOwner, OrderRecords,
 };
 use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
 use crate::records::entity_header::DesignFeatureTimeline;
@@ -385,19 +385,116 @@ fn a_snapshot_stands_for_the_row_that_a_document_omits() {
 }
 
 #[test]
-fn a_source_pair_scope_without_both_states_names_no_owner() {
-    for states in [(None, None), (None, Some(2))] {
+fn a_source_pair_scope_without_both_states_is_ungrouped() {
+    for states in [(None, None), (None, Some(2)), (Some(2), None)] {
         for captured in [false, true] {
-            let mut scope = source_pair(72, (2, 8), 50, captured);
-            let source = scope.derived_base_source.take();
-            scope
-                .try_edit(|draft| {
-                    (draft.history_state_id, draft.previous_history_state_id) = states;
-                })
-                .unwrap();
-            scope.derived_base_source = source;
-            assert_eq!(derived_base_owner(&scope), None, "{states:?}");
+            let scope = with_states(source_pair(72, (2, 8), 50, captured), states);
+            assert_eq!(
+                named_owner(&scope),
+                Some(NamedOwner::Ungrouped(50)),
+                "{states:?}"
+            );
             assert!(owner_scopes(&[scope], &body_map(&[(72, true)])).is_empty());
+        }
+    }
+}
+
+/// The scope with these current and preceding history states.
+fn with_states(
+    mut scope: DesignParameterScope,
+    (state, previous): (Option<i64>, Option<i64>),
+) -> DesignParameterScope {
+    let source = scope.derived_base_source.take();
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = state;
+            draft.previous_history_state_id = previous;
+            if previous.is_none() {
+                draft.previous_history_state_id_offset = None;
+            }
+        })
+        .unwrap();
+    scope.derived_base_source = source;
+    scope
+}
+
+fn run(record_index: u32, (previous, state): (i64, i64), owner: u32) -> DesignParameterScope {
+    let located = |value| Located { value, offset: 0 };
+    let mut scope = derived(record_index, previous, state, None);
+    scope.derived_base_run = Some(DesignDerivedBaseRun {
+        owner: located(owner),
+        results: vec![located(900), located(901)],
+    });
+    scope
+}
+
+/// The groups of the owner 50 that stand alone: one scope from state 62 to 77,
+/// in each form that groups.
+fn lone_groups() -> [DesignParameterScope; 2] {
+    [
+        derived(70, 62, 77, Some(50)),
+        source_pair(70, (62, 77), 50, false),
+    ]
+}
+
+/// The scopes outside the group that share a state number with it, with the
+/// fact that they state.
+fn adjoining(owner: Option<u32>) -> Vec<(DesignParameterScope, &'static str)> {
+    let both = |record, (previous, state)| match owner {
+        Some(owner) => run(record, (previous, state), owner),
+        None => derived(record, previous, state, None),
+    };
+    let half = |record, states| {
+        let scope = match owner {
+            Some(owner) => source_pair(record, (1, 2), u64::from(owner), false),
+            None => derived(record, 1, 2, None),
+        };
+        with_states(scope, states)
+    };
+    vec![
+        (both(79, (77, 78)), "continues the group"),
+        (both(61, (55, 62)), "precedes the group"),
+        (
+            half(79, (None, Some(77))),
+            "continues the group and stores no current state",
+        ),
+        (
+            half(61, (Some(62), None)),
+            "precedes the group and stores no preceding state",
+        ),
+    ]
+}
+
+#[test]
+fn a_scope_that_names_another_owner_refuses_no_group() {
+    for group in lone_groups() {
+        for (other, fact) in adjoining(Some(5)) {
+            assert_eq!(grouped(&[group.clone(), other]), [vec![70]], "{fact}");
+        }
+    }
+}
+
+#[test]
+fn a_scope_that_can_belong_to_the_operation_refuses_its_group() {
+    for group in lone_groups() {
+        for owner in [None, Some(50)] {
+            for (other, fact) in adjoining(owner) {
+                assert!(
+                    grouped(&[group.clone(), other]).is_empty(),
+                    "a scope that names {owner:?} {fact}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_scope_that_changes_no_state_refuses_no_group() {
+    for group in lone_groups() {
+        for state in [62, 77] {
+            for other in [derived(79, state, state, None), run(79, (state, state), 50)] {
+                assert_eq!(grouped(&[group.clone(), other]), [vec![70]], "{state}");
+            }
         }
     }
 }
