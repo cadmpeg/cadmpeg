@@ -15,9 +15,13 @@ mod pmdc_versions;
 mod presentation_admission;
 mod property_admission;
 
-use super::{known_property_set_fmtid, preview_bytes, MetadataProjection};
+use super::{
+    collect_companion_referenced_models, known_property_set_fmtid, preview_bytes,
+    MetadataProjection,
+};
+use crate::container::ReferenceModel;
 use crate::loss::InventorLossCode;
-use crate::native::{DatabaseIssueRecord, DatabaseRecord};
+use crate::native::{DatabaseIssueRecord, DatabaseRecord, DatabaseReferenceRecord};
 use crate::property_set::{Property, PropertyValue};
 use crate::test_support::test_fixtures::{
     acis_sphere_kernel_stream, fixture, primary_envelope_fixture,
@@ -808,4 +812,53 @@ fn unmapped_support_chart_charges_support_chart_loss() {
     assert!(losses[0]
         .message
         .starts_with("Curve test:model:construction#0 support side 0 "));
+}
+
+#[test]
+fn a_doubtful_reference_name_is_assumed_only_if_no_other_source_states_it() {
+    let doubtful = |name: &str, doubt: &str| ReferenceModel {
+        name: name.to_owned(),
+        doubt: Some(doubt.to_owned()),
+    };
+    let references = [
+        doubtful("use.ipt", "use.ipt"),
+        doubtful("1plate.ipt", "1plate.ipt (or plate.ipt)"),
+        doubtful("frame.iam", "frame.iam"),
+    ];
+    let collect = |database: &[DatabaseReferenceRecord]| {
+        collect_companion_referenced_models(&references, &[], database, &[])
+    };
+    assert_eq!(
+        collect(&[]),
+        (
+            ["use.ipt", "1plate.ipt", "frame.iam"]
+                .map(str::to_owned)
+                .to_vec(),
+            ["use.ipt", "1plate.ipt (or plate.ipt)", "frame.iam"]
+                .map(str::to_owned)
+                .to_vec()
+        )
+    );
+    let frame = DatabaseReferenceRecord {
+        id: String::new(),
+        band: 0,
+        ordinal: 0,
+        index: 1,
+        database_id: String::new(),
+        path: "FRAME.iam".to_owned(),
+        band_label: String::new(),
+        name: String::new(),
+        values: [0; 3],
+    };
+    assert_eq!(
+        collect(&[frame]),
+        (
+            ["FRAME.iam", "use.ipt", "1plate.ipt"]
+                .map(str::to_owned)
+                .to_vec(),
+            ["use.ipt", "1plate.ipt (or plate.ipt)"]
+                .map(str::to_owned)
+                .to_vec()
+        )
+    );
 }

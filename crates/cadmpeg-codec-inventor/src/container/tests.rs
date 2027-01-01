@@ -7,6 +7,8 @@ use cadmpeg_ir::codec::{Codec, Confidence};
 use crate::test_support::test_fixtures::{fixture, primary_envelope_fixture_with_broken_metadata};
 use crate::InventorCodec;
 
+use super::{model_filenames, ReferenceModel};
+
 #[test]
 fn detects_only_structurally_corroborated_inventor_cfb() {
     let inventor = fixture(true);
@@ -72,4 +74,148 @@ fn a_noncanonical_stream_chain_loss_names_the_stream() {
         panic!("one loss: {losses:#?}");
     };
     assert!(loss.message.starts_with("Payload: "), "{}", loss.message);
+}
+
+fn utf16(text: &str) -> Vec<u8> {
+    text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+}
+
+/// `text` in UTF-16LE after its u16 count of code units.
+fn counted(text: &str) -> Vec<u8> {
+    let count = u16::try_from(text.encode_utf16().count()).expect("test text fits u16");
+    [count.to_le_bytes().to_vec(), utf16(text)].concat()
+}
+
+/// A model file name of `length` characters, none of which counts the rest.
+fn name_of_length(length: usize) -> String {
+    format!("{:a<width$}.ipt", "plate", width = length - 4)
+}
+
+fn stated(name: &str) -> ReferenceModel {
+    ReferenceModel {
+        name: name.to_owned(),
+        doubt: None,
+    }
+}
+
+fn cut(name: &str) -> ReferenceModel {
+    ReferenceModel {
+        name: name.to_owned(),
+        doubt: Some(name.to_owned()),
+    }
+}
+
+fn counting(name: &str, other: &str) -> ReferenceModel {
+    ReferenceModel {
+        name: name.to_owned(),
+        doubt: Some(format!("{name} (or {other})")),
+    }
+}
+
+#[test]
+fn a_reference_name_is_in_doubt_only_if_its_bytes_allow_another_start_or_end() {
+    let [n35, n48, n49] = [35, 48, 49].map(name_of_length);
+    let cases: Vec<(Vec<u8>, Vec<Option<ReferenceModel>>)> = vec![
+        // No path can hold the units beside the name.
+        (counted("part.ipt"), vec![Some(stated("part.ipt"))]),
+        (utf16("\0part.ipt\0"), vec![Some(stated("part.ipt"))]),
+        (utf16("\"part.ipt|"), vec![Some(stated("part.ipt"))]),
+        (utf16("\u{1f}  part.ipt  "), vec![Some(stated("part.ipt"))]),
+        (b"\x08part.ipt\0".to_vec(), vec![Some(stated("part.ipt"))]),
+        // A letter, or a character that the search does not take, is beside it.
+        (counted("Gehäuse.ipt"), vec![Some(cut("use.ipt"))]),
+        (counted("Gehäuse .ipt"), vec![Some(cut("use .ipt"))]),
+        (counted("Gehä use.ipt"), vec![Some(cut("use.ipt"))]),
+        (counted("gear-𝛼2.ipt"), vec![Some(cut("2.ipt"))]),
+        (counted("R&D.iam"), vec![Some(cut("D.iam"))]),
+        (utf16("part.ipt\u{cccd}"), vec![Some(cut("part.ipt"))]),
+        (
+            "Gehäuse.ipt".as_bytes().to_vec(),
+            vec![Some(cut("use.ipt"))],
+        ),
+        (counted(&n35), vec![Some(cut(&n35))]),
+        // The cut leaves the extension alone.
+        (counted("Gehäuseä.ipt"), vec![None]),
+        (counted("筐体 .IAM"), vec![None]),
+        (utf16("\0.ipt\0"), vec![]),
+        (utf16("\0.iptä"), vec![]),
+        // `1` is 49.
+        (
+            counted(&n49),
+            vec![Some(counting(&format!("1{n49}"), &n49))],
+        ),
+        (
+            [utf16("Part1"), counted(&n49)].concat(),
+            vec![Some(counting(&format!("Part11{n49}"), &n49))],
+        ),
+        (
+            utf16(&format!("1{n48} ")),
+            vec![Some(counting(&format!("1{n48}"), &n48))],
+        ),
+        (
+            utf16(&format!("1{n48}\0")),
+            vec![Some(counting(&format!("1{n48}"), &n48))],
+        ),
+        (
+            format!("1{n49}").into_bytes(),
+            vec![Some(counting(&format!("1{n49}"), &n49))],
+        ),
+        (
+            utf16(&format!("1{n48}")),
+            vec![Some(stated(&format!("1{n48}")))],
+        ),
+        (counted("part.ipt:1"), vec![]),
+    ];
+    for (bytes, expected) in cases {
+        for offset in 0..2 {
+            let bytes = [vec![0; offset], bytes.clone()].concat();
+            let found: Vec<_> = model_filenames(&bytes).collect();
+            assert_eq!(found, expected, "{bytes:x?}");
+        }
+    }
+}
+
+/// The search takes each longest run of ASCII path characters, without outer
+/// spaces, that ends as a model file name.
+#[test]
+fn a_doubt_does_not_change_the_names_of_a_reference_stream() {
+    let path_character = |ch: char| ch.is_ascii_alphanumeric() || r"_-./\: ()".contains(ch);
+    let pieces = [
+        "part.ipt",
+        "Gehäuse.IAM",
+        "1",
+        "#",
+        " ",
+        "\0",
+        "ä",
+        ".idw",
+        r"C:\a b\",
+        "x.ipn",
+        "(2)",
+        "&",
+        "\u{cccd}",
+        "\u{9}",
+        ":1",
+        "a.ipt.bak",
+    ];
+    let extensions = [".ipt", ".iam", ".ipn", ".idw"];
+    for first in pieces {
+        for second in pieces {
+            for third in pieces {
+                let text = [first, second, third].concat();
+                let expected: Vec<&str> = text
+                    .split(|ch| !path_character(ch))
+                    .map(|run| run.trim_matches(' '))
+                    .filter(|run| {
+                        let stem = run.len().saturating_sub(4);
+                        stem > 0 && extensions.contains(&run[stem..].to_lowercase().as_str())
+                    })
+                    .collect();
+                let bytes = utf16(&text);
+                let found: Vec<_> = model_filenames(&bytes).flatten().collect();
+                let names: Vec<&str> = found.iter().map(|model| model.name.as_str()).collect();
+                assert_eq!(names, expected, "{text:?}");
+            }
+        }
+    }
 }

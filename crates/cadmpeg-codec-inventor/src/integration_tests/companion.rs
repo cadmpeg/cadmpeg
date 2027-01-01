@@ -287,6 +287,53 @@ fn a_long_reference_stream_states_the_models_after_its_first_bytes() {
     );
 }
 
+fn reference_losses(refs: Vec<u8>) -> (Vec<String>, [usize; 2]) {
+    let decoded = InventorCodec
+        .decode(
+            &mut std::io::Cursor::new(&idw_with(31, refs, Vec::new())),
+            &DecodeOptions::default(),
+        )
+        .expect("idw decode");
+    let count = |code: InventorLossCode| {
+        let losses = &decoded.report().losses;
+        losses
+            .iter()
+            .filter(|loss| loss.code == code.kind())
+            .count()
+    };
+    let losses = [
+        count(InventorLossCode::ReferenceNameAssumed),
+        count(InventorLossCode::ReferenceNameUnread),
+    ];
+    let names = external_paths(&decoded)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    validate_neutral_and_native(decoded);
+    (names, losses)
+}
+
+#[test]
+fn a_reference_name_that_can_start_or_end_elsewhere_is_reported() {
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+    assert_eq!(
+        reference_losses(utf16le_bytes(&["part.ipt", "frame.iam"])),
+        (names(&["part.ipt", "frame.iam"]), [0, 0])
+    );
+    assert_eq!(
+        reference_losses(utf16le_bytes(&["Gehäuse.ipt", "R&D.iam", "part.ipt"])),
+        (names(&["use.ipt", "D.iam", "part.ipt"]), [1, 0])
+    );
+    assert_eq!(
+        reference_losses(utf16le_bytes(&["Gehäuseä.ipt", "筐体.iam", "part.ipt"])),
+        (names(&["part.ipt"]), [0, 1])
+    );
+    assert_eq!(
+        reference_losses(utf16le_bytes(&["ä&USE.ipt", "part.ipt", "use.ipt"])),
+        (names(&["USE.ipt", "part.ipt"]), [0, 0])
+    );
+}
+
 #[test]
 fn a_reference_stream_that_does_not_open_is_given_up_by_name() {
     let mut bytes = synthetic_idw_bytes(31);
