@@ -162,6 +162,12 @@ cadmpeg_ir::loss_codes! {
     /// The description of the part has a length or a letter without a reading.
     DescriptionUnread => ("metadata.description-unread", Warning, MetadataNotTransferred),
     DescriptionEncodingAssumed => ("metadata.description-encoding-assumed", Warning, DecodeDiagnostic),
+    /// A material record does not read.
+    MaterialNotTransferred => ("material.not-transferred", Warning, MetadataNotTransferred),
+    /// A material names a body that the decoder does not find, or one of
+    /// several bodies that share a stream.
+    MaterialBodyUnresolved => ("material.body-unresolved", Warning, MetadataNotTransferred),
+    MaterialValuesNotTransferred => ("material.values-not-transferred", Warning, MetadataNotTransferred),
     /// A picture in the part has an unknown form.
     ImageNotTransferred => ("image.not-transferred", Warning, ObjectRecordsUntransferred),
     ImagePlacementNotTransferred => ("image.placement-not-transferred", Warning, ObjectRecordsUntransferred),
@@ -476,6 +482,9 @@ mod tests {
                 "view.length-unit-assumed",
                 "metadata.description-unread",
                 "metadata.description-encoding-assumed",
+                "material.not-transferred",
+                "material.body-unresolved",
+                "material.values-not-transferred",
                 "image.not-transferred",
                 "image.placement-not-transferred",
                 "part.family-link-unread",

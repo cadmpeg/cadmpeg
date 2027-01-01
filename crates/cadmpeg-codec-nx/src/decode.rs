@@ -36,6 +36,7 @@ mod build;
 mod current_bodies;
 pub(crate) mod design_v11;
 pub(crate) mod emit;
+mod materials;
 mod part_info;
 pub(crate) mod report;
 mod selection;

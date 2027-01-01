@@ -82,6 +82,7 @@ mod intersection;
 mod nurbs;
 mod operation_order;
 mod part_images;
+mod part_materials;
 mod part_tolerances;
 mod pattern_members;
 mod saved_views;

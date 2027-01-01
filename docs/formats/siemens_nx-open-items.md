@@ -859,6 +859,14 @@ new entry with the release and with the message of its chain.
 
 **Need.** Save a part with each status that the program offers, and compare the word. Save a part with a description in letters behind ASCII on machines with two code pages, and compare the bytes.
 
+### OM-6585A. Values of a material
+
+**Question.** Which unit has a value of a material, such as the density?
+
+**Known.** `siemens_nx.md` §7.1 "**Materials.** A `UGS::PHYS_material`" gives the name, the library, and the bodies. The table holds named `UGS::Part::PropTableEntity::Property` objects. The property `MassDensityConstant` links to a `UGS::Part::Field::ScalarBridge`. This object links to a `UGS::Part::Field::ScalarValue` with a real and a link to a `UGS::Part::Unit::SystemType`, or it holds a row that leads to an expression. The reals of one property have different units in tables of different libraries.
+
+**Need.** Save a part with a material that was made in the part. Change its density, and then the unit of the density, with one change for each save. Compare the value, its unit objects, and the expression.
+
 ### OM-6585B. Place of a picture in the part
 
 **Question.** Which fields of a `UGS::Display::RasterImage` place its picture in the model?
@@ -982,7 +990,7 @@ The closure test only exercises already-populated `ParasolidAttributeFieldUse` v
 
 **Question.** Which serialized relation binds a physical material to a Parasolid face identity?
 
-**Known.** `siemens_nx.md` §2.3 "Each `/Root/materialsTif/<name>` file entry contains one TIFF stream." and `siemens_nx.md` §9.4 "The type-81 definition reference selects an attribute class when it equals" define preview and texture assets, the material-texture catalog, and topology-owned Parasolid attributes. `siemens_nx.md` §7.1 "An explicit display-color assignment remains native source metadata." defines the display-color relation; a palette color is not a physical-material assignment.
+**Known.** `siemens_nx.md` §2.3 "Each `/Root/materialsTif/<name>` file entry contains one TIFF stream." and `siemens_nx.md` §9.4 "The type-81 definition reference selects an attribute class when it equals" define preview and texture assets, the material-texture catalog, and topology-owned Parasolid attributes. `siemens_nx.md` §7.1 "An explicit display-color assignment remains native source metadata." defines the display-color relation; a palette color is not a physical-material assignment. `siemens_nx.md` §7.1 "**Materials.** A `UGS::PHYS_material`" binds a material to a body.
 
 **Need.** We must know the relation to assign physical-material state to neutral faces without treating a display color, texture asset, or topology attribute as a material identity.
 ### AM-11. JT 9 high-degree lane count
@@ -1014,11 +1022,11 @@ A document with a non-9 major version, non-little-endian byte order, or a segmen
 
 ### AM-13. Material and appearance loss vocabulary
 
-**Question.** Which loss code records the drop of a JT material attribute channel or a physical-material binding that has no neutral transfer?
+**Question.** Which loss code records the drop of a JT material attribute channel that has no neutral transfer?
 
-**Known.** `jt.md` §4 retains ambient, diffuse, specular, and emission RGBA vectors with shininess and optional reflectivity, and `siemens_nx.md` §2.3 transfers the effective diffuse RGBA value to the tessellation source-object color. Material version 1 also transfers ambient, specular, emission, and shininess into `Appearance.properties` using ISO 14306 inhibit bits 0, 2, 3, and 4 (independent of diffuse color). Material version 2 keeps only diffuse RGBA and emits `attribute.display-color-unresolved` because the version-2 inhibit bit positions for ambient, specular, emission, shininess, and reflectivity are not yet established in `jt.md` §4. AM-10 records the missing physical-material binding.
+**Known.** `jt.md` §4 retains ambient, diffuse, specular, and emission RGBA vectors with shininess and optional reflectivity, and `siemens_nx.md` §2.3 transfers the effective diffuse RGBA value to the tessellation source-object color. Material version 1 also transfers ambient, specular, emission, and shininess into `Appearance.properties` using ISO 14306 inhibit bits 0, 2, 3, and 4 (independent of diffuse color). Material version 2 keeps only diffuse RGBA and emits `attribute.display-color-unresolved` because the version-2 inhibit bit positions for ambient, specular, emission, shininess, and reflectivity are not yet established in `jt.md` §4. The codes `material.*` record the drops of a physical material of a body.
 
-**Need.** We must add the code before a dropped emission, specular, or material binding becomes a silent loss.
+**Need.** We must add the code before a dropped emission or specular channel becomes a silent loss.
 
 ### AM-4065. External component source directory resolution
 

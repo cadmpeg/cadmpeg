@@ -15,6 +15,7 @@ pub(crate) mod studio_surface;
 pub(crate) mod test_bytes;
 pub(crate) mod test_cfb;
 pub(crate) mod test_deltas;
+pub(crate) mod test_materials;
 pub(crate) mod test_occurrences;
 pub(crate) mod test_om;
 pub(crate) mod test_prt;
