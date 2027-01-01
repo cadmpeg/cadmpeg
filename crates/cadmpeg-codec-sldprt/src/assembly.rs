@@ -700,8 +700,9 @@ pub(crate) fn read(
     }
     if !mates.classes_assumed.is_empty() {
         native.push_loss(SldprtLossCode::AssemblyMateReadingAssumed.note(format!(
-            "{} mate class reference(s) above the first class tag are assigned to the only \
-             later declared class without checking the archive class map: {}.",
+            "{} mate class reference(s) above the first class tag are assigned to the one \
+             later declared class that the order of the declarations leaves, without \
+             checking the archive class map: {}.",
             mates.classes_assumed.len(),
             named(&mates.classes_assumed)
         )));

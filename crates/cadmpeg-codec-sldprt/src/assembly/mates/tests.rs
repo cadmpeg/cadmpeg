@@ -299,6 +299,26 @@ fn a_class_reference_after_two_later_classes_states_no_class() {
 }
 
 #[test]
+fn a_class_reference_that_named_a_class_names_it_after_a_third_class() {
+    let mates = read(&list(
+        6,
+        &[
+            mate(Class::New("moMateCoincident"), "Coincident1", 30),
+            concentric(Class::New("moMateConcentric"), "Concentric1", 31),
+            concentric(Class::Reference(BASE + 9), "Concentric2", 32),
+            mate(Class::New("moMateParallel"), "Parallel1", 33),
+            concentric(Class::Reference(BASE + 9), "Concentric3", 34),
+            mate(Class::Reference(BASE + 12), "Parallel2", 35),
+        ],
+    ));
+    assert_eq!(
+        classes(&mates)[4..],
+        [Some("moMateConcentric"), Some("moMateParallel")]
+    );
+    assert_eq!(mates.unread, Vec::<String>::new());
+}
+
+#[test]
 fn a_stale_assembly_name_binds_and_a_feature_text_is_no_component() {
     let mut stored = mate(Class::New("moMateCoincident"), "Coincident1", 30);
     stored.texts = vec![

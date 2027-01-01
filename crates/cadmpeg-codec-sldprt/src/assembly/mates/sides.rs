@@ -2,8 +2,7 @@
 //! The sides of a mate record (`docs/formats/sldprt.md` §11.3).
 //!
 //! A side is found by its side mark, which ends the two class tags of the
-//! side. The reader does not count the class map of the list, so it resolves a
-//! class reference only where the list leaves one choice.
+//! side. A class reference is resolved by [`DeclaredClasses`].
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
@@ -14,11 +13,10 @@ use serde::Serialize;
 
 use crate::declaration::{declaration_at, declarations};
 use crate::layout::mate_side_mark as side_mark;
-use crate::sole::sole;
 use crate::word::class_tag_before;
 
 use super::{is_instance_text, name_tail, operand_head};
-use super::{markers, string_at, Head, NEW_CLASS};
+use super::{markers, string_at, DeclaredClasses, Head, NEW_CLASS};
 
 const CLASS_PREFIXES: [&str; 4] = ["mo", "dm", "gc", "sg"];
 const FIRST_WRAPPER_OFFSET: u32 = 3;
@@ -63,7 +61,7 @@ pub(super) struct SideReader {
     marker: [u8; 2],
     base: Option<u32>,
     declarations: BTreeMap<usize, (usize, String)>,
-    wrappers: Vec<String>,
+    wrappers: DeclaredClasses,
 }
 
 impl SideReader {
@@ -81,7 +79,7 @@ impl SideReader {
             marker,
             base,
             declarations: declared_classes(bytes),
-            wrappers: Vec::new(),
+            wrappers: DeclaredClasses::default(),
         })
     }
 
@@ -171,12 +169,10 @@ impl SideReader {
         let start = wrapper.start();
         let (class, assumed) = match wrapper {
             Tag::Declared { name, .. } => {
-                if !self.wrappers.contains(&name) {
-                    self.wrappers.push(name.clone());
-                }
+                self.declare_wrapper(&name);
                 (Some(name), false)
             }
-            Tag::Reference { index, .. } => match self.referenced(index) {
+            Tag::Reference { index, .. } => match self.wrappers.referenced(u32::from(index)) {
                 Some((name, assumed)) => (Some(name), assumed),
                 None => (None, false),
             },
@@ -184,19 +180,16 @@ impl SideReader {
         Some((start, class, assumed))
     }
 
-    fn referenced(&self, index: u16) -> Option<(String, bool)> {
-        let first = self.wrappers.first()?;
-        let first_wrapper = self
+    fn declare_wrapper(&mut self, name: &str) {
+        let first_index = self
             .base
-            .and_then(|base| base.checked_add(FIRST_WRAPPER_OFFSET))?;
-        let index = u32::from(index);
-        if index == first_wrapper {
-            return Some((first.clone(), false));
+            .and_then(|base| base.checked_add(FIRST_WRAPPER_OFFSET));
+        match first_index {
+            Some(index) if self.wrappers.first.is_none() => {
+                self.wrappers.first = Some((index, name.to_owned()));
+            }
+            _ => self.wrappers.declare(name),
         }
-        (index > first_wrapper)
-            .then(|| sole(&self.wrappers[1..]).cloned())
-            .flatten()
-            .map(|name| (name, true))
     }
 
     fn tag_ending_at(&self, bytes: &[u8], end: usize) -> Option<Tag> {

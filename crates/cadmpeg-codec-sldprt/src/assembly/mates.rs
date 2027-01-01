@@ -128,6 +128,52 @@ enum ClassTag {
     Reference(u16),
 }
 
+/// The classes a list declares, for its later references to them. The reader
+/// does not count the class map, so it knows one class index from the list
+/// header: that of the first class. A later class has a greater index, and the
+/// indices of the later classes ascend in the order of their declarations.
+#[derive(Default)]
+struct DeclaredClasses {
+    first: Option<(u32, String)>,
+    later: Vec<String>,
+    /// The index of each later class that a reference has named, with the
+    /// position of that class in `later`.
+    named: BTreeMap<u32, usize>,
+}
+
+impl DeclaredClasses {
+    fn declare(&mut self, name: &str) {
+        let first = self.first.as_ref().map(|(_, first)| first.as_str());
+        if first != Some(name) && !self.later.iter().any(|later| later == name) {
+            self.later.push(name.to_owned());
+        }
+    }
+
+    /// The class that a reference to `index` names, and whether the reader
+    /// assumed it. It assumes a later class where the declarations so far and
+    /// the classes already named leave one.
+    fn referenced(&mut self, index: u32) -> Option<(String, bool)> {
+        let (first_index, first) = self.first.as_ref()?;
+        if index <= *first_index {
+            return (index == *first_index).then(|| (first.clone(), false));
+        }
+        let at = match self.named.get(&index) {
+            Some(at) => *at,
+            None => {
+                let named = &self.named;
+                let at = sole((0..self.later.len()).filter(|at| {
+                    named
+                        .iter()
+                        .all(|(other, named)| named != at && (named < at) == (*other < index))
+                }))?;
+                self.named.insert(index, at);
+                at
+            }
+        };
+        Some((self.later.get(at)?.clone(), true))
+    }
+}
+
 struct Operands {
     alignment: u16,
     count: u32,
@@ -177,13 +223,16 @@ pub(super) fn read_list(
             ClassTag::Declared(name) => base
                 .and_then(|base| u16::try_from(base).ok())
                 .filter(|base| *base < CLASS_TAG_BIT - 1)
-                .map(|base| (base | CLASS_TAG_BIT, name.clone())),
+                .map(|base| (u32::from(base | CLASS_TAG_BIT), name.clone())),
             ClassTag::Reference(_) => None,
         });
     let mut sides = heads
         .first()
         .and_then(|head| sides::SideReader::new(bytes, base, head));
-    let mut later_classes = Vec::<String>::new();
+    let mut classes = DeclaredClasses {
+        first: first_reference,
+        ..DeclaredClasses::default()
+    };
     for (index, head) in heads.iter().enumerate() {
         ctx.charge_entities(1, "read SolidWorks mate record")?;
         let ordinal = u32::try_from(index)
@@ -195,20 +244,17 @@ pub(super) fn read_list(
         let label = format!("{list} mate {}", head.name);
         let class = match &head.class {
             ClassTag::Declared(name) => {
-                let first = first_reference.as_ref().map(|(_, first)| first);
-                if first != Some(name) && !later_classes.contains(name) {
-                    later_classes.push(name.clone());
-                }
+                classes.declare(name);
                 Some(name.clone())
             }
-            ClassTag::Reference(tag) => match (&first_reference, later_classes.as_slice()) {
-                (Some((first_tag, name)), _) if first_tag == tag => Some(name.clone()),
-                (Some((first_tag, _)), [only]) if tag > first_tag => {
-                    mates.classes_assumed.push(format!("{label}: mate class"));
-                    Some(only.clone())
-                }
-                _ => None,
-            },
+            ClassTag::Reference(tag) => {
+                classes.referenced(u32::from(*tag)).map(|(name, assumed)| {
+                    if assumed {
+                        mates.classes_assumed.push(format!("{label}: mate class"));
+                    }
+                    name
+                })
+            }
         };
         if class.is_none() {
             mates.unread.push(format!("{label}: mate class"));
