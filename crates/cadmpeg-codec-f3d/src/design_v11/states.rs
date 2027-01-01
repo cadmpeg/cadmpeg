@@ -2683,7 +2683,11 @@ fn mark_current(entries: &mut [Entry<'_>], heads: &[Option<i64>], others: &[usiz
 enum Rule {
     Container,
     Cluster,
+    /// The one owner of the current bodies of the history.
     Assumed,
+    /// The one owner of the consumed bodies of a history that has no current
+    /// body of a component.
+    AssumedConsumed,
 }
 
 #[derive(Default)]
@@ -2800,20 +2804,62 @@ fn history_links<S: std::hash::BuildHasher>(
     links
 }
 
+/// The one owner that `owners` names.
+fn one_owner<'a>(
+    owners: impl Iterator<Item = &'a ProductDefinitionId>,
+) -> Option<ProductDefinitionId> {
+    let mut found = owners.collect::<BTreeSet<_>>().into_iter();
+    found.next().filter(|_| found.next().is_none()).cloned()
+}
+
+/// The bodies of `held` that a component can own. The body of a saved free
+/// edge stands in the root definition, whichever component holds the history.
+fn component_bodies(held: &BTreeSet<BodyId>) -> impl Iterator<Item = &BodyId> {
+    held.iter()
+        .filter(|body| !cadmpeg_asm::brep::emit::is_saved_free_edge_body(body))
+}
+
 fn history_owners(
     held: &[BTreeSet<BodyId>],
     current_owners: &BTreeMap<BodyId, ProductDefinitionId>,
 ) -> Vec<Option<ProductDefinitionId>> {
     held.iter()
         .map(|bodies| {
-            let mut found = bodies
-                .iter()
-                .filter_map(|body| current_owners.get(body))
-                .collect::<BTreeSet<_>>()
-                .into_iter();
-            let owner = found.next();
-            owner.filter(|_| found.next().is_none()).cloned()
+            let owner = |body: &BodyId| current_owners.get(body);
+            if component_bodies(bodies).next().is_some() {
+                one_owner(component_bodies(bodies).filter_map(owner))
+            } else {
+                one_owner(bodies.iter().filter_map(owner))
+            }
         })
+        .collect()
+}
+
+/// The owner of the consumed bodies of a history that holds no current body of
+/// a component.
+fn emptied_owner(held: &BTreeSet<BodyId>, consumed: &Consumed) -> Option<ProductDefinitionId> {
+    if component_bodies(held).next().is_some() {
+        return None;
+    }
+    let owners = consumed.owners.values();
+    one_owner(
+        owners
+            .filter(|(_, rule)| *rule != Rule::Assumed)
+            .map(|(owner, _)| owner),
+    )
+}
+
+/// The owner that a body without an owner of its own takes in each history,
+/// where `history_owners` holds the owner of the current bodies.
+fn hidden_body_owners(
+    held: &[BTreeSet<BodyId>],
+    history_owners: Vec<Option<ProductDefinitionId>>,
+    consumed: &[Consumed],
+) -> Vec<Option<ProductDefinitionId>> {
+    history_owners
+        .into_iter()
+        .zip(held.iter().zip(consumed))
+        .map(|(owner, (held, consumed))| emptied_owner(held, consumed).or(owner))
         .collect()
 }
 
@@ -3763,6 +3809,9 @@ fn marked(
                 Rule::Assumed => Some(F3dLossCode::HistoryStateOwnerAssumed.note(format!(
                     "scope {definition}: the states after its timeline items give the bodies {bodies} of {stream} the owner {owner} of the current bodies of that history; the file states no owner for them."
                 ))),
+                Rule::AssumedConsumed => Some(F3dLossCode::HistoryStateOwnerAssumed.note(format!(
+                    "scope {definition}: the states after its timeline items give the bodies {bodies} of {stream} the owner {owner} of the consumed bodies of that history, which has no current body of a component; the file states no owner for them."
+                ))),
             }
         })
         .collect()
@@ -4498,6 +4547,7 @@ impl<'r> Reader<'r, '_> {
         let owners = history_owners(&held, current.owners());
         let part_items = part_items(self.tails, &items, &linking, &histories);
         let mut consumed = self.consumed(&histories, &owners, &part_items, current.owners());
+        let owners = hidden_body_owners(&held, owners, &consumed);
         mark_removals(
             &mut entries,
             &heads,
@@ -5140,7 +5190,7 @@ impl<'r> Reader<'r, '_> {
             stored_states::MAX_STATE_WORK.max(scaled),
         );
         let revision_work = Rc::new(WorkBudget::new(stored_states::MAX_STATE_WORK.max(scaled)));
-        let owners = history_owners(held, current.owners());
+        let owners = hidden_body_owners(held, history_owners(held, current.owners()), consumed);
         let names = current
             .names()
             .keys()
@@ -6776,9 +6826,13 @@ impl Reader<'_, '_> {
                             } else if let Some((owner, rule)) = consumed.get(body) {
                                 Some((owner, (*rule != Rule::Container).then_some(*rule)))
                             } else {
-                                chain.owners[at]
-                                    .as_ref()
-                                    .map(|owner| (owner, Some(Rule::Assumed)))
+                                let emptied = emptied_owner(&chain.held[at], &chain.consumed[at]);
+                                let rule = if emptied.is_some() {
+                                    Rule::AssumedConsumed
+                                } else {
+                                    Rule::Assumed
+                                };
+                                chain.owners[at].as_ref().map(|owner| (owner, Some(rule)))
                             };
                             let Some((owner, rule)) = owner else {
                                 return Err(format!(
