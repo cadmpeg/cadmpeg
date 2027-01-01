@@ -720,3 +720,30 @@ fn a_sheet_metal_rule_takes_the_k_factor_only_where_it_is_the_bend_calculation()
         review::validate(result);
     }
 }
+
+#[test]
+fn a_held_k_factor_outside_the_sheet_states_no_allowance() {
+    let decoded = |factor: &str| {
+        let rows = vec![
+            selection("parts"),
+            selection("faces"),
+            json!({"parameterId":"oppositeDirection","value":false}),
+            json!({"parameterId":"process","value":"CONVERT"}),
+            json!({"parameterId":"thickness","expression":"1 mm"}),
+            json!({"parameterId":"kFactor","expression":factor}),
+        ];
+        let result = review::decode(&bundle("sheetMetalStart", rows));
+        let allowance = result.ir().design.sheet_metal_rules[0].allowance.is_some();
+        let refusals = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| OnshapeLossCode::SheetMetalControlsAssumed.matches(loss))
+            .count();
+        (allowance, refusals)
+    };
+    let (inside, outside) = (decoded("0.4"), decoded("1.5"));
+    assert!(inside.0);
+    assert!(!outside.0);
+    assert_eq!(outside.1, inside.1 + 1);
+}

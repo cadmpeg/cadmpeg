@@ -129,24 +129,64 @@ pub fn b_curve_of(nodes: &BTreeMap<u32, Node<'_>>, curve: Node<'_>) -> Option<BC
     if curve.kind() != B_CURVE {
         return None;
     }
-    let data = referenced(curve, "nurbs")?;
-    let vertices = referenced(data, "bspline_vertices")?.reals("vertices")?;
-    let multiplicities = referenced(data, "knot_mult")?.shorts("mult")?;
-    let knots = referenced(data, "knots")?.reals("knots")?;
+    let desc = read_curve_fields(referenced(curve, "nurbs")?)?;
+    let vertices = nodes.get(&desc.vertices)?.reals("vertices")?;
+    let multiplicities = nodes.get(&desc.mult)?.shorts("mult")?;
+    let knots = nodes.get(&desc.knots)?.reals("knots")?;
     b_curve(&CurveFields {
-        degree: u32::from(data.short("degree")?),
-        vertex_count: usize::try_from(data.integer("n_vertices")?).ok()?,
-        vertex_dim: usize::from(data.short("vertex_dim")?),
-        rational: data.logical("rational")?,
-        periodic: data.logical("periodic")?,
+        degree: u32::from(desc.degree),
+        vertex_count: desc.vertex_count,
+        vertex_dim: usize::from(desc.vertex_dim),
+        rational: desc.rational,
+        periodic: desc.periodic,
         vertices: &vertices,
         knots: Knots {
-            count: usize::try_from(data.integer("n_knots")?).ok()?,
+            count: desc.distinct,
             multiplicities: &multiplicities,
             values: &knots,
         },
     })
     .ok()
+}
+
+/// The descriptor fields of a `NURBS_CURVE` node.
+#[derive(Debug, Clone, Copy)]
+pub struct CurveNodeFields {
+    /// Degree of the curve.
+    pub degree: u16,
+    /// Stored number of control points.
+    pub vertex_count: usize,
+    /// Numbers in each control point.
+    pub vertex_dim: u16,
+    /// Whether each control point carries a weight.
+    pub rational: bool,
+    /// Whether the curve is periodic.
+    pub periodic: bool,
+    /// Stored number of distinct knots.
+    pub distinct: usize,
+    /// Node of the control points.
+    pub vertices: u32,
+    /// Node of the knot multiplicities.
+    pub mult: u32,
+    /// Node of the distinct knots.
+    pub knots: u32,
+}
+
+/// Read the descriptor fields of a `NURBS_CURVE` node.
+#[must_use]
+pub fn read_curve_fields(node: Node<'_>) -> Option<CurveNodeFields> {
+    let count = |name: &str| usize::try_from(node.integer(name)?).ok();
+    Some(CurveNodeFields {
+        degree: node.short("degree")?,
+        vertex_count: count("n_vertices")?,
+        vertex_dim: node.short("vertex_dim")?,
+        rational: node.logical("rational")?,
+        periodic: node.logical("periodic")?,
+        distinct: count("n_knots")?,
+        vertices: node.pointer("bspline_vertices")?,
+        mult: node.pointer("knot_mult")?,
+        knots: node.pointer("knots")?,
+    })
 }
 
 /// Raw descriptor fields read once from a `NURBS_SURF` primary node.

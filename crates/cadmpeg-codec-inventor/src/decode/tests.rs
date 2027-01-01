@@ -136,14 +136,18 @@ fn metadata_projection_selects_summary_fields_by_fmtid_and_id() {
 }
 
 #[test]
-fn a_summary_field_with_two_values_keeps_the_first_and_is_counted_once() {
+fn a_summary_field_with_two_values_keeps_the_first_and_names_the_property() {
     let tracking = known_property_set_fmtid("Design Tracking Properties").expect("tracking fmtid");
     let mut projection = MetadataProjection::default();
     for value in ["P-1", "P-2", "P-3"] {
         consider(&mut projection, &tracking, 5, Some("Part Number"), value);
     }
     assert_eq!(projection.part_number.as_deref(), Some("P-1"));
-    assert_eq!(projection.unmapped, 1);
+    assert_eq!(
+        projection.conflicts,
+        std::collections::BTreeSet::from(["part_number"])
+    );
+    assert_eq!(projection.unmapped, 0);
 
     let mut unit_code = None;
     let mut conflicted = false;

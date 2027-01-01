@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{
     CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
 };
@@ -11,6 +12,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 
 use crate::loss::NwdLossCode;
 
@@ -112,6 +114,8 @@ pub(crate) struct OpenedContainer<'a> {
     pub(crate) summary_info_bytes: Option<Vec<u8>>,
     pub(crate) publish_info_bytes: Option<Vec<u8>>,
     pub(crate) losses: Vec<LossNote>,
+    /// The compound streams whose sector chain does not read.
+    pub(crate) given_up: Vec<GivenUpPart>,
 }
 
 fn has_navisworks_cfb_evidence(has: impl Fn(&str) -> bool) -> bool {
@@ -207,6 +211,7 @@ pub(crate) fn open<'a>(
                 summary_info_bytes: None,
                 publish_info_bytes: None,
                 losses,
+                given_up: Vec::new(),
             });
         }
     }
@@ -242,6 +247,7 @@ pub(crate) fn open<'a>(
             summary_info_bytes: None,
             publish_info_bytes: None,
             losses,
+            given_up: Vec::new(),
         });
     }
 
@@ -265,6 +271,7 @@ pub(crate) fn open<'a>(
                 summary_info_bytes: None,
                 publish_info_bytes: None,
                 losses,
+                given_up: Vec::new(),
             });
         }
     }
@@ -286,6 +293,8 @@ fn open_cfb<'a>(
         ));
     }
 
+    let mut ledger = StreamLedger::default();
+    ledger.inventory_damaged(&snapshot, "nwd", &cadmpeg_ir::stream_name!("nwd:"))?;
     let mut losses = Vec::new();
     let mut cfb_streams = Vec::new();
     for entry in snapshot.entries() {
@@ -386,6 +395,7 @@ fn open_cfb<'a>(
         summary_info_bytes,
         publish_info_bytes,
         losses,
+        given_up: ledger.give_ups(ctx, false)?,
     })
 }
 

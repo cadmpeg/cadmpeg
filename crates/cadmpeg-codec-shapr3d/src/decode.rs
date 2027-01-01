@@ -294,7 +294,7 @@ struct SharedHistory {
 impl SharedHistory {
     fn load(db: &SqliteDb<'_>, losses: &mut Vec<LossNote>) -> Result<Self, CodecError> {
         let names = workspace_part("HistoryNames table", HistoryNameTable::load(db), losses)?;
-        let calls = workspace_part("call records", names::read_calls(db), losses)?;
+        let calls = workspace_part("call records", history::read_calls(db), losses)?;
         let scan_capped = names
             .as_ref()
             .is_some_and(|table| table.scan_capped() || table.dedup_capped())
@@ -372,7 +372,11 @@ fn record_workspace_metadata(
     ];
 
     for (setting_key, attr_key, declared_key) in setting_mappings {
-        if let Some(value) = summary.settings.get(setting_key) {
+        if let Some(value) = summary
+            .settings
+            .get(setting_key)
+            .filter(|value| !value.is_empty() && *value != crate::sqlite::UNREADABLE_SETTING)
+        {
             insert_attribute(attributes, attr_key, value.clone());
             if let Some(declared_key) = declared_key {
                 declared.push((declared_key, value.clone()));

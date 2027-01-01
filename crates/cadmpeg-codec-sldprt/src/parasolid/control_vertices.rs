@@ -11,7 +11,7 @@ use cadmpeg_ir::eval::{nurbs_curve_point_at_with_basis, EvaluationFailure};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::Magnification;
-use cadmpeg_parasolid::geometry::nurbs::{b_curve_of, BCurve};
+use cadmpeg_parasolid::geometry::nurbs::{b_curve_of, read_curve_fields, BCurve};
 use cadmpeg_parasolid::records::node_type::{BODY, B_CURVE};
 use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::records::PrimaryRecords;
@@ -109,14 +109,13 @@ fn boundary_curve<'a>(nodes: &BTreeMap<u32, Node<'a>>) -> Option<Node<'a>> {
 
 fn control_vertices(nodes: &BTreeMap<u32, Node<'_>>, curve: Node<'_>) -> Option<Vec<Point3>> {
     let data = nodes.get(&curve.pointer("nurbs")?)?;
-    let count = usize::try_from(data.integer("n_vertices")?).ok()?;
-    let values = nodes
-        .get(&data.pointer("bspline_vertices")?)?
-        .reals("vertices")?;
-    if data.logical("rational")?
-        || data.short("vertex_dim")? != 3
+    let desc = read_curve_fields(*data)?;
+    let count = desc.vertex_count;
+    let values = nodes.get(&desc.vertices)?.reals("vertices")?;
+    if desc.rational
+        || desc.vertex_dim != 3
         || count.checked_mul(3)? != values.len()
-        || usize::from(data.short("degree")?) >= count
+        || usize::from(desc.degree) >= count
     {
         return None;
     }

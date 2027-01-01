@@ -6,13 +6,15 @@
 //! record, else of the scope that the stream's authored order places at the
 //! item's position: an object's owned `Base Feature` scope takes the object's
 //! position, and a `JointOrigin` scope takes the position of the `Assemble`
-//! envelope bound to it. A linked scope that is no item and that repeats the
-//! operation of an item in another component is a member of its own before the
-//! item that follows it, with the name, the suppression and the rolled-back
-//! flag of the item that links it. An item with no such
-//! scope is a feature of the family its record type establishes, or a native
-//! feature named by that type. A timeline group item is no feature: each
-//! group is a folder over the run of its member items.
+//! envelope bound to it. A linked scope that states the operation of an item
+//! takes the position of that item, with the name, the suppression and the
+//! rolled-back flag of the item. Another linked scope that is no item and that
+//! repeats the operation of an item in another component is a member of its own
+//! before the item that follows it, with the name, the suppression and the
+//! rolled-back flag of the item that links it. An item with no such scope is a
+//! feature of the family its record type establishes, or a native feature named
+//! by that type. A timeline group item is no feature: each group is a folder
+//! over the run of its member items.
 //!
 //! The rolled-back flags of the items' scope tails place the rollback marker
 //! of a timeline before its first rolled-back item. A timeline whose items

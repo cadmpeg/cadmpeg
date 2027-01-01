@@ -6,6 +6,7 @@
 
 use super::test_bytes::{record_offset, rewrite_cells};
 use cadmpeg_core::bytes::find;
+use cadmpeg_parasolid::records::fields::NULL_REAL;
 use cadmpeg_parasolid::test_support::fixed_record::{face_record, fin_record, loop_record};
 use cadmpeg_parasolid::test_support::fixed_record::{put_f64, put_ref, put_vec3, record};
 use cadmpeg_parasolid::test_support::fixed_streams::{
@@ -21,7 +22,7 @@ pub(crate) fn status_framed_deltas_stream() -> Vec<u8> {
     let mut stream = DELTAS_PREAMBLE.to_vec();
     let mut face = deltas_record(14, 100, 7);
     push_references(&mut face, &[1]);
-    face.extend_from_slice(&(-31_415_800_000_000.0f64).to_be_bytes());
+    face.extend_from_slice(&(NULL_REAL).to_be_bytes());
     push_references(&mut face, &[1; 5]);
     face.push(b'+');
     push_references(&mut face, &[1; 5]);
