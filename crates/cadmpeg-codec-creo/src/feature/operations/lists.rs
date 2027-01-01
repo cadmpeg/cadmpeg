@@ -15,12 +15,17 @@ pub(crate) struct Entry<'a> {
     pub(crate) feature: u32,
     pub(crate) name: &'a [u8],
     pub(crate) attribute: u32,
+    /// The search keys, which are the curves in a reference to sketch curves.
+    /// A reserved key names nothing and is left out.
+    pub(crate) keys: Vec<u32>,
 }
 
 /// An entry with the offsets of its first byte and of the byte after its
 /// attribute.
 struct Placed<'a> {
     entry: Entry<'a>,
+    /// Whether the identifier of the entry is reserved.
+    reserved: bool,
     start: usize,
     end: usize,
 }
@@ -112,7 +117,9 @@ fn entry(payload: &[u8], start: usize) -> Option<Placed<'_>> {
             feature,
             name,
             attribute,
+            keys: Vec::new(),
         },
+        reserved,
         start,
         end: view.position(),
     })
@@ -146,25 +153,39 @@ fn labelled_entry(payload: &[u8], start: usize) -> Option<Placed<'_>> {
             feature,
             name,
             attribute,
+            keys: Vec::new(),
         },
+        reserved: false,
         start,
         end: psb::expect(&mut view, b"\xe0\x01srch_keys\0").map_or(end, |()| view.position()),
     })
 }
 
-/// The start of the entry after the one that ends at `end`: past its search
-/// keys, the optional class of the list, and the close.
-fn next_entry(payload: &[u8], end: usize, class: u32) -> Option<usize> {
-    let mut view = view_at(payload, end)?;
-    if psb::consume_if(&mut view, psb::token::ARRAY_OPEN)? {
-        let count = psb::complete_compact(&mut view)?;
+/// The search keys at `view` that name something. Only an entry with a reserved
+/// identifier can have reserved keys.
+fn search_keys(view: &mut View<'_>, reserved: bool) -> Option<Vec<u32>> {
+    let read_key = |view: &mut View<'_>| {
+        let marked = reserved && psb::consume_if(view, RESERVED_ID)?;
+        identity(view).map(|key| (!marked).then_some(key))
+    };
+    let mut keys = Vec::new();
+    if psb::consume_if(view, psb::token::ARRAY_OPEN)? {
+        let count = psb::complete_compact(view)?;
         let count = view.counted(u64::from(count), 1)?;
         for _ in 0..count.get() {
-            identity(&mut view)?;
+            keys.extend(read_key(view)?);
         }
     } else {
-        while identity(&mut view).is_some() {}
+        while let Some(key) = read_key(view) {
+            keys.extend(key);
+        }
     }
+    Some(keys)
+}
+
+/// The start of the entry after the search keys that end at `view`: past the
+/// optional class of the list and the close.
+fn next_entry(mut view: View<'_>, class: u32) -> Option<usize> {
     if psb::consume_if(&mut view, 0xf1)? {
         psb::expect(&mut view, &[psb::token::ENTITY_REF])?;
         (psb::complete_compact(&mut view)? == class).then_some(())?;
@@ -187,10 +208,13 @@ fn read<'a>(payload: &'a [u8], head: &Head) -> Vec<Placed<'a>> {
         } else {
             entry(payload, start)
         };
-        let Some(found) = found else {
+        let Some(mut found) = found else {
             break;
         };
-        next = next_entry(payload, found.end, head.class);
+        next = view_at(payload, found.end).and_then(|mut view| {
+            found.entry.keys = search_keys(&mut view, found.reserved)?;
+            next_entry(view, head.class)
+        });
         placed.push(found);
     }
     placed

@@ -101,6 +101,7 @@ pub(crate) enum SolidEdgeLossCode {
     SketchDimensionFormulaUnread,
     SketchProxyTagAssumed,
     SketchProjectedOperandAssumed,
+    SketchExternalProjectionUnchecked,
     SketchPolynomialAssumed,
     SketchArcDirectionAssumed,
     SketchArcFieldAssumed,
@@ -580,6 +581,10 @@ impl SolidEdgeLossCode {
             }
             Self::SketchProjectedOperandAssumed => (
                 "sketch.projected-operand-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchExternalProjectionUnchecked => (
+                "sketch.external-projection-unchecked",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeatureFolderNameUnread => (
@@ -1304,6 +1309,7 @@ mod tests {
             SolidEdgeLossCode::SketchRelationDisagrees,
             SolidEdgeLossCode::SketchFixedPointAssumed,
             SolidEdgeLossCode::SketchProjectionEndsDiffer,
+            SolidEdgeLossCode::SketchExternalProjectionUnchecked,
             SolidEdgeLossCode::FeatureLoftCutoutAssumed,
             SolidEdgeLossCode::FeatureLoftProxySectionAssumed,
             SolidEdgeLossCode::FeatureHelixCutoutAssumed,
@@ -1320,6 +1326,10 @@ mod tests {
             (
                 SolidEdgeLossCode::SketchProjectionEndsDiffer,
                 "sketch.projection-ends-differ",
+            ),
+            (
+                SolidEdgeLossCode::SketchExternalProjectionUnchecked,
+                "sketch.external-projection-unchecked",
             ),
             (
                 SolidEdgeLossCode::FeatureLoftCutoutAssumed,
