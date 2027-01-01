@@ -772,6 +772,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#3",
         "message": "Blend creo:model:feature#3 has conflicting, unread, or unsupported stored dimensions; its constant size is unread",
         "severity": "warning"
       }
