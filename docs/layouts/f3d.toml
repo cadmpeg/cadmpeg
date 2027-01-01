@@ -13321,6 +13321,113 @@ source = "spec"
 anchor = "The six-byte field at offset 49"
 
 [[record]]
+name = "timeline_owned_base_feature_face_body_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+size = 21
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/base_feature/owned_body_runs.rs"
+note = "Offsets are relative to the primary indexed header. The property block starts at its presence byte."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+
+[[record.field]]
+name = "zero_run_9"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+
+[[record.field]]
+name = "property_presence"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+value = 1
+
+[[record]]
+name = "timeline_owned_base_feature_face_body_tail"
+kind = "byte"
+section = "3.1"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+size = 52
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/base_feature/owned_body_runs.rs"
+note = "Offsets are relative to the first byte after the property block, with compact local references. An inline-type reference width shifts the following fields."
+
+[[record.field]]
+name = "zero_run_5"
+offset = 0
+type = "bytes[5]"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+
+[[record.field]]
+name = "count_marker"
+offset = 5
+type = "u8"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+value = 1
+
+[[record.field]]
+name = "body_count"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+value = 1
+
+[[record.field]]
+name = "parameter_body_reference"
+offset = 10
+type = "bytes[11]"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+
+[[record.field]]
+name = "null_byte"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+value = 0
+
+[[record.field]]
+name = "result_reference"
+offset = 22
+type = "bytes[11]"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+
+[[record.field]]
+name = "zero_run_4"
+offset = 33
+type = "bytes[4]"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+
+[[record.field]]
+name = "node_count"
+offset = 37
+type = "u32"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+value = 1
+
+[[record.field]]
+name = "node_reference"
+offset = 41
+type = "bytes[11]"
+source = "spec"
+anchor = "The scope of a body-to-component object whose one body is based on faces stores no body runs"
+
+[[record]]
 name = "timeline_owned_paste_source_pairs"
 kind = "byte"
 section = "3.1"
