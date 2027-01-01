@@ -1417,14 +1417,12 @@ fn a_lone_conic_and_a_lone_spline_bound_the_global_coordinate() {
         )
     };
     for geometry in [ellipse(), spline()] {
-        let entity = curve_entity(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &geometry,
-            None,
-            IgesVersion::V5_3,
-        )
-        .expect("a curve entity");
-        let bound = generated_maximum_coordinate(&[entity]);
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut entities =
+            [curve_entity(&ctx, &geometry, None, IgesVersion::V5_3).expect("a curve entity")];
+        super::state_spline_claims(&ctx, &mut entities, 1e-6, &mut Vec::new())
+            .expect("stated claims");
+        let bound = generated_maximum_coordinate(&entities);
         assert!((bound - 1000.0).abs() <= 1e-9, "{bound}");
     }
 }

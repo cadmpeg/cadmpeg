@@ -1130,7 +1130,8 @@ fn a_tolerance_the_source_shows_as_texts_is_options() {
         cadmpeg_core::json!({
             "fcstd:ArbitraryTolerances": literal("bool", true.into()),
             "fcstd:FormatSpecOverTolerance": literal("text", "LIMIT".into()),
-            "fcstd:OverTolerance": literal("length", 0.2.into())
+            "fcstd:lower_deviation": literal("length", 0.0.into()),
+            "fcstd:upper_deviation": literal("length", 0.2.into())
         })
     );
     let (shown, _) = crate::test_support::presentation(result.ir(), "Dimension");

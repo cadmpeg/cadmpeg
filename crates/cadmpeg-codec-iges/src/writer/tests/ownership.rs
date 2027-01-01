@@ -274,7 +274,7 @@ fn topology_owned_curve_preserves_support_and_independent_roles() {
             .as_ref()
             .unwrap()
             .geometry_role
-            == Some(SourceGeometryRole::Support)));
+            == Some(role)));
     }
 }
 

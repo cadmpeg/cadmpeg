@@ -2,7 +2,7 @@
 
 use super::{
     cut_links, float, floats, identifier, point32, quoted, real, real32, Constant, Emitter,
-    Integers, Names, Reals, FLOATS, POINTS,
+    Integers, Names, Reals, FLOATS, PAST_RANGE_VALUE, POINTS,
 };
 
 #[test]
@@ -25,9 +25,9 @@ fn reals_read_back_to_their_value() {
             "{text}"
         );
     }
-    assert_eq!(real(f64::INFINITY), "inf");
-    assert_eq!(real(f64::NEG_INFINITY), "-inf");
-    assert_eq!(real(f64::NAN), "nan");
+    for value in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        assert_eq!(real(value), PAST_RANGE_VALUE);
+    }
     assert_eq!(real32(f32::INFINITY), "inf");
     assert_eq!(float(f64::NEG_INFINITY), "-inf");
     assert_eq!(float(0.1), "0.1");

@@ -1236,7 +1236,7 @@ fn moved(x: f64, y: f64, z: f64) -> Transform {
 
 /// A `unit` that `root` places at `uses` and that places the `part` holding the
 /// cube, with `change` stated by the use `high` on that inner occurrence.
-fn placed_unit(uses: &[&str], change: NestedOverride) -> CadIr {
+fn placed_unit(uses: &[&str], change: &NestedOverride) -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
     clear_face_names(&mut ir);
     let mut part = empty_definition(key_definition("part"), "Part");
@@ -1330,7 +1330,7 @@ fn assert_no_record_omitted(losses: &[cadmpeg_ir::report::loss::LossNote]) {
 
 #[test]
 fn a_nested_override_moves_the_part_in_one_use_of_a_subassembly() {
-    let ir = placed_unit(&["low", "high"], moved_cube());
+    let ir = placed_unit(&["low", "high"], &moved_cube());
     assert_expansion_is_valid(&ir);
 
     let (decoded, _) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
@@ -1343,7 +1343,7 @@ fn a_nested_override_moves_the_part_in_one_use_of_a_subassembly() {
 
 #[test]
 fn a_subassembly_used_once_with_a_moved_part_omits_no_record() {
-    let ir = placed_unit(&["high"], moved_cube());
+    let ir = placed_unit(&["high"], &moved_cube());
 
     let (decoded, losses) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
 
@@ -1355,7 +1355,7 @@ fn a_subassembly_used_once_with_a_moved_part_omits_no_record() {
 fn a_use_that_only_hides_a_part_is_written_with_the_part_hidden() {
     let ir = placed_unit(
         &["low", "high"],
-        NestedOverride {
+        &NestedOverride {
             visible: Some(false),
             ..NestedOverride::new(OccurrencePath(Vec::new()))
         },
@@ -1375,17 +1375,20 @@ fn a_use_that_only_hides_a_part_is_written_with_the_part_hidden() {
 fn a_colour_of_an_inner_occurrence_holds_on_each_of_its_copies() {
     let color = Color::from_rgba8(10, 20, 30, 255);
     for uses in [&["low", "high"][..], &["high"]] {
-        let mut ir = placed_unit(uses, moved_cube());
+        let mut ir = placed_unit(uses, &moved_cube());
         let appearance = AppearanceId::mint("cadir:model:appearance#inner").expect("id");
         ir.model.appearances.push(Appearance {
             base_color: Some(color),
             ..Appearance::new(appearance.clone())
         });
-        ir.model.appearance_bindings.push(AppearanceBinding::new(
-            AppearanceBindingId::mint("cadir:model:binding#inner").expect("id"),
-            AppearanceTarget::Occurrence(key_occurrence("cube")),
-            appearance,
-        ));
+        ir.model.appearance_bindings.push(AppearanceBinding {
+            precedence: Some(AppearancePrecedence::Outer),
+            ..AppearanceBinding::new(
+                AppearanceBindingId::mint("cadir:model:binding#inner").expect("id"),
+                AppearanceTarget::Occurrence(key_occurrence("cube")),
+                appearance,
+            )
+        });
         ir.finalize();
         assert_expansion_is_valid(&ir);
 
@@ -1402,7 +1405,7 @@ fn a_colour_of_an_inner_occurrence_holds_on_each_of_its_copies() {
 #[test]
 fn a_moved_part_leaves_the_bodies_of_the_subassembly_in_one_definition() {
     let color = Color::from_rgba8(10, 20, 30, 255);
-    let mut ir = placed_unit(&["low", "high"], moved_cube());
+    let mut ir = placed_unit(&["low", "high"], &moved_cube());
     // The unit holds a cylinder of its own, and the colour of the unit.
     let pin = cadmpeg_test_support::solids::solid_cylinder().geometry;
     let own = pin.bodies[0].id.clone();
@@ -1446,9 +1449,11 @@ fn a_moved_part_leaves_the_bodies_of_the_subassembly_in_one_definition() {
 
 #[test]
 fn a_selected_representation_of_a_nested_instance_keeps_its_loss() {
-    let ir = placed_unit(&["low", "high"], moved_cube());
+    let ir = placed_unit(&["low", "high"], &moved_cube());
     let mut stated = ir.clone();
-    let high = stated.model.occurrences.last_mut().expect("high");
+    let high = (stated.model.occurrences.iter_mut())
+        .find(|occurrence| occurrence.id == key_occurrence("high"))
+        .expect("high");
     high.overrides[0].representation =
         Some(cadmpeg_ir::design::nested_override::RepresentationRef::Full);
 

@@ -234,8 +234,8 @@ fn owned_scalar_tolerance_transfers_deviations_and_keeps_reversed_native() {
     assert!((ang.lower.get() - (-1.0_f64).to_radians()).abs() < 1e-12);
     assert!((ang.upper.get() - 2.0_f64.to_radians()).abs() < 1e-12);
 
-    let tol_key =
-        CodecName::new(&cadmpeg_ir::codec_id!("catia"), "tolerance").expect("tolerance option");
+    let tol_key = CodecName::new(&cadmpeg_ir::codec_id!("catia"), "lower_deviation")
+        .expect("tolerance option");
     assert_eq!(parameter(&result, "Width").tolerance, None);
     assert!(parameter(&result, "Width")
         .native_options

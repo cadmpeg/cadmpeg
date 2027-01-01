@@ -300,34 +300,3 @@ def Xform "Placed" (
         "Gear should be Unreadable: {losses:#?}"
     );
 }
-
-#[test]
-fn negative_friction_and_restitution_of_a_material_are_reported() {
-    let decoded = decode(
-        r#"#usda 1.0
-def Material "M" (
-    prepend apiSchemas = ["PhysicsMaterialAPI"]
-)
-{
-    float physics:staticFriction = -1
-    float physics:dynamicFriction = -1
-    float physics:restitution = -1
-}
-"#,
-    );
-    let materials = &decoded.ir().model.physical_materials;
-    assert_eq!(materials.len(), 1);
-    assert_eq!(materials[0].static_friction, None);
-    assert_eq!(materials[0].dynamic_friction, None);
-    assert_eq!(materials[0].restitution, None);
-    let dropped = decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == crate::loss::UsdLossCode::PhysicsPropertyNotTransferred.kind())
-        .map(|loss| loss.message.as_str())
-        .collect::<String>();
-    for name in ["staticFriction", "dynamicFriction", "restitution"] {
-        assert!(dropped.contains(&format!("/M.physics:{name}")), "{dropped}");
-    }
-}

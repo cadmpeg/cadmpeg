@@ -2349,9 +2349,7 @@ fn push_composite_wire_curve(
     annotations: &mut cadmpeg_ir::Annotations,
     key: &str,
     record: &UnknownId,
-    segments: Vec<NurbsCurve>,
-    ends: &[[FinitePoint3; 2]],
-    contiguous: &[bool],
+    (segments, ends, contiguous): (Vec<NurbsCurve>, &[[FinitePoint3; 2]], &[bool]),
 ) -> Result<(), CodecError> {
     use cadmpeg_ir::geometry::{
         CompositeCurveSegment, CompositeCurveSegments, CompositeCurveTransition,
@@ -2402,8 +2400,10 @@ fn push_composite_wire_curve(
         &cadmpeg_ir::identity_namespace!("rhino", "object", "curve"),
         curve_key.clone(),
     );
+    let association = v1_standalone(record)?;
     ir.geometry.curves.push(Curve {
         parameter_range,
+        source_object: Some(association.clone()),
         ..Curve::new(
             id.clone(),
             CurveGeometry::Solved(SolvedCurveGeometry::Composite {
@@ -2424,7 +2424,7 @@ fn push_composite_wire_curve(
         ends: wire_ends,
         key: &curve_key,
         ids: object_body_ids(&body),
-        association: Some(&v1_standalone(record)?),
+        association: Some(&association),
         display: ObjectDisplay::default(),
     };
     push_wire_body(ir, annotations, wire)?;
@@ -2446,16 +2446,20 @@ fn push_wire_curve(
         &cadmpeg_ir::identity_namespace!("rhino", "object", "curve"),
         key.clone(),
     );
-    ir.geometry.curves.push(Curve::new(
-        id.clone(),
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-    ));
+    let association = v1_standalone(record)?;
+    ir.geometry.curves.push(Curve {
+        source_object: Some(association.clone()),
+        ..Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        )
+    });
     let wire = Wire {
         curve: id,
         ends,
         key: &key,
         ids: object_body_ids(&body),
-        association: Some(&v1_standalone(record)?),
+        association: Some(&association),
         display: ObjectDisplay::default(),
     };
     push_wire_body(ir, annotations, wire)?;
@@ -2808,9 +2812,7 @@ pub(crate) fn decode_v1(
                                 &mut annotations,
                                 &key,
                                 &v1_record_id(&chunk),
-                                segments,
-                                &ends,
-                                &contiguous,
+                                (segments, &ends, &contiguous),
                             )?;
                         }
                     }

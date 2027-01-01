@@ -62,17 +62,21 @@ fn divide(value: &mut f64, divisor: f64) -> bool {
 }
 
 fn divide_point(point: &mut [f64], divisor: f64) -> bool {
-    point
-        .iter_mut()
-        .fold(true, |held, value| divide(value, divisor) && held)
+    let mut held = true;
+    for value in point {
+        held &= divide(value, divisor);
+    }
+    held
 }
 
 fn divide_axes(point: &mut [f64; 2], lengths: [bool; 2], divisor: f64) -> bool {
-    point
-        .iter_mut()
-        .zip(lengths)
-        .filter(|(_, length)| *length)
-        .fold(true, |held, (value, _)| divide(value, divisor) && held)
+    let mut held = true;
+    for (value, length) in point.iter_mut().zip(lengths) {
+        if length {
+            held &= divide(value, divisor);
+        }
+    }
+    held
 }
 
 impl Brep {

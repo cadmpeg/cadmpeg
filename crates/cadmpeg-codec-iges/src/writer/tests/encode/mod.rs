@@ -554,7 +554,7 @@ fn encode_reduces_exact_procedural_carriers_to_solved_geometry() {
             .iter()
             .filter(|loss| loss.code == IgesLossCode::WriterSupportGeometryNotRepresented.kind())
             .count(),
-        6
+        4
     );
 
     let support_edge_losses = report

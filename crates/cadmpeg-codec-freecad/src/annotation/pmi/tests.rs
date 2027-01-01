@@ -971,7 +971,7 @@ fn a_dimension_states_the_tolerance_it_shows() {
     assert_eq!(stated.tolerance, Some(Tolerance::Basic));
     assert_eq!(
         options(annotation),
-        BTreeSet::from(["EqualTolerance", "OverTolerance"])
+        BTreeSet::from(["lower_deviation", "upper_deviation"])
     );
 }
 

@@ -240,6 +240,7 @@ pub fn without_nested_overrides(ir: &CadIr) -> Option<CadIr> {
     share_shapes(&mut expanded, &mut products)?;
     keep_unshown_bodies(ir, &mut expanded, &graph.omitted);
     name_copies(&mut expanded, &origins, &products)?;
+    expanded.finalize();
     Some(expanded)
 }
 
@@ -456,11 +457,21 @@ fn name_copies(
         let entry = copies.occurrences.entry(origin.clone()).or_default();
         entry.push(occurrence.id.clone());
     }
+    // Only a definition that places others orders its colour against theirs.
+    let leaves: HashSet<ProductDefinitionId> = (ir.model.product_definitions.iter())
+        .filter(|definition| definition.occurrences.is_empty())
+        .map(|definition| definition.id.clone())
+        .collect();
     let mut bindings = Vec::with_capacity(ir.model.appearance_bindings.len());
     for binding in std::mem::take(&mut ir.model.appearance_bindings) {
         let targets = copies.of(&binding.target, Copies::appearance);
         for (ordinal, target) in targets.into_iter().enumerate() {
             let mut copy = binding.clone();
+            if let AppearanceTarget::Definition(id) = &target.entity {
+                if leaves.contains(id) {
+                    copy.precedence = None;
+                }
+            }
             copy.target = target;
             if ordinal > 0 {
                 let id = format!("{}-instance{ordinal}", binding.id.as_str());

@@ -67,12 +67,12 @@ pub(super) fn tolerance(properties: &Properties<'_>, value_type: ValueType) -> T
                     lower: PmiValue::from_parts(lower, quantity),
                     upper: PmiValue::from_parts(upper, quantity),
                 };
-                return match stated.deviations(None) {
-                    Some(deviations) => ToleranceReading {
+                return match DeviationPair::new(lower, upper) {
+                    DeviationPair::Ordered(deviations) => ToleranceReading {
                         tolerance: Some(Tolerance::Deviations(deviations)),
                         option: Vec::new(),
                     },
-                    None => ToleranceReading {
+                    DeviationPair::Equal(_) | DeviationPair::Reversed(_) => ToleranceReading {
                         tolerance: None,
                         option: stated.options(&cadmpeg_ir::codec_id!("catia")).collect(),
                     },

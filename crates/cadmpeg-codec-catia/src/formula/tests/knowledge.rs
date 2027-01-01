@@ -739,12 +739,13 @@ fn tolerance_transfers_deviations_and_keeps_other_values_native() {
 
     let tol_key =
         CodecName::new(&cadmpeg_ir::codec_id!("catia"), "tolerance").expect("tolerance option");
-    assert!(parameter(&decoded, "Reversed")
-        .native_options
-        .contains_key(&tol_key));
-    assert!(parameter(&decoded, "Equal")
-        .native_options
-        .contains_key(&tol_key));
+    let deviation_key = CodecName::new(&cadmpeg_ir::codec_id!("catia"), "lower_deviation")
+        .expect("tolerance option");
+    for name in ["Reversed", "Equal"] {
+        assert!(parameter(&decoded, name)
+            .native_options
+            .contains_key(&deviation_key));
+    }
     assert!(parameter(&decoded, "Grade")
         .native_options
         .contains_key(&tol_key));
