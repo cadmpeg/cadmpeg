@@ -3,6 +3,7 @@
 mod bend_table;
 mod fillet_entries;
 mod long_strings;
+mod modeled_thread;
 mod passed_bytes;
 mod plane_geometry;
 mod point_references;

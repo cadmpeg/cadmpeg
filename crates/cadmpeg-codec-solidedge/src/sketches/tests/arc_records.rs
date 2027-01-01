@@ -121,7 +121,7 @@ fn a_long_arc_record_keeps_the_assumption_for_an_unknown_direction() {
 #[test]
 fn a_long_arc_record_ends_in_its_role_word() {
     for (flags, construction, centerline) in [
-        (0, None, None),
+        (0, Some(false), None),
         (0x8000_0016, Some(true), None),
         (0x8000_0018, Some(true), Some(true)),
     ] {

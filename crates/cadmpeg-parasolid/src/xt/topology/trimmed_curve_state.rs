@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Non-null trim basis and finite endpoint payloads.
 
+use crate::precision::MM_PER_METRE;
 use crate::xmt::NonNullXmt;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -51,7 +52,7 @@ impl TrimmedCurveState {
     ) -> Result<Self, &'static str> {
         Self::new(
             basis,
-            points.map(|point| point.map(|value| value * 1000.0)),
+            points.map(|point| point.map(|value| value * MM_PER_METRE)),
             parameters,
         )
     }

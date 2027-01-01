@@ -8,6 +8,8 @@ C3D Labs (a subsidiary of ASCON, developer of the C3D Toolkit geometric modeling
 
 In accordance with `LEGAL.md`, `cadmpeg-codec-c3d` never uses vendor SDK headers or decompiled binaries, and never attempts to circumvent encryption or DRM.
 
+`c3d/container.noncanonical` carries strict floor Warning (CADIR §3.2): a recovered container deviation is malformed input.
+
 ## 2. Disambiguation from unrelated formats
 
 The `.c3d` file extension is famously shared with the unrelated public-domain **Biomechanics / Motion Capture C3D** format (`c3d.org`), which opens with a 512-byte binary header whose byte `0` holds the parameter-section start block (`0x01..0x1F`) and whose byte `1` is always `0x50` (`'P'`). `cadmpeg-codec-c3d` strictly rejects biomechanics `.c3d` files in both standalone streams and ZIP wrappers.

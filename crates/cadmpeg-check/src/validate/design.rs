@@ -141,7 +141,7 @@ pub(super) fn check_design<'a>(
     linkage::check_linkage(records, ids, findings);
     containers::check_containers(records, findings);
     evaluations::check_evaluations(records, ctx.policy().limits.max_state_chain_depth, findings)?;
-    evaluations::check_current_geometry(records, findings);
+    evaluations::check_current_geometry(records, ids, findings);
     resolved::check_resolved_states(
         ctx,
         records,
@@ -164,8 +164,8 @@ pub(super) fn check_design<'a>(
     welds::check(records, findings);
 
     let _depth = ctx.enter_nested("IR design validation")?;
-    let (held, dangling) = collect(ctx, ir, &index)?;
-    caches::check_caches(ctx, &index.records, &held, findings)?;
+    let (held, dangling) = collect(ctx, ir, &index, ids)?;
+    caches::check_caches(ctx, &index.records, ids, &held, findings)?;
     dimensions::check_dimensions(&index.records, &held, findings)?;
     index.add_dependencies(&held);
     sheet_metal::check(&index, findings);
@@ -173,7 +173,7 @@ pub(super) fn check_design<'a>(
     let states = matchers.states();
     states.check_read()?;
     membership::check(&index, states, findings);
-    joins::check(&index, states, findings);
+    joins::check(&index, ids, states, findings);
     names::check(ctx, &index, states, &held, findings)?;
     selections::check(ctx, &index, matchers, &held, ids.native_view(), findings)?;
     selections::check_template_inputs(&index.records, &held, findings);
@@ -183,7 +183,7 @@ pub(super) fn check_design<'a>(
     folds::check(&index, matchers, &held, findings);
     picked::check(&index, matchers, findings)?;
     sheets::check(&index, findings);
-    materials::check(&index, matchers, findings);
+    materials::check(&index, ids, matchers, findings);
     references::report(dangling, findings);
     Ok(index)
 }
@@ -203,7 +203,8 @@ impl<'a> StateDependencies<'a> {
     pub fn new(ctx: &DecodeContext<'_>, ir: &'a CadIr) -> Result<Self, CodecError> {
         let mut index = DesignIndex::with_records(std::sync::Arc::new(DesignRecords::new(ir)));
         let _depth = ctx.enter_nested("IR design dependency order")?;
-        let (held, _) = collect(ctx, ir, &index)?;
+        let ids = ModelIndex::new_model_only(ir);
+        let (held, _) = collect(ctx, ir, &index, &ids)?;
         index.add_dependencies(&held);
         Ok(Self(index))
     }
@@ -218,14 +219,14 @@ impl<'a> StateDependencies<'a> {
 
 type Walked<'a> = (Vec<Held<'a>>, Vec<(&'a str, Reference<'a>)>);
 
-struct Gather<'a, 'v> {
+struct Gather<'a, 'v, 'idx> {
     ctx: &'v DecodeContext<'v>,
-    resolver: references::Resolver<'a, 'v>,
+    resolver: references::Resolver<'a, 'v, 'idx>,
     held: Vec<Held<'a>>,
     dangling: Vec<(&'a str, Reference<'a>)>,
 }
 
-impl<'a> Gather<'a, '_> {
+impl<'a> Gather<'a, '_, '_> {
     fn walk(&mut self, id: &'a str, record: &'a impl Walk) -> Result<Collect<'a>, CodecError> {
         let mut into = Collect::default();
         record.walk(self.ctx, &mut into)?;
@@ -262,11 +263,12 @@ fn collect<'a>(
     ctx: &DecodeContext<'_>,
     ir: &'a CadIr,
     index: &DesignIndex<'a>,
+    ids: &ModelIndex<'_>,
 ) -> Result<Walked<'a>, CodecError> {
     let design = &ir.design;
     let mut gather = Gather {
         ctx,
-        resolver: references::Resolver::new(&index.records),
+        resolver: references::Resolver::new(&index.records, ids),
         held: Vec::new(),
         dangling: Vec::new(),
     };

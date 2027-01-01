@@ -70,7 +70,7 @@ mod physx;
 
 use physics::chain::Chains;
 
-const MILLIMETRES_PER_METRE: f64 = 1000.0;
+const MILLIMETRES_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 /// `metersPerUnit` when a layer does not state it (spec §10.1).
 const DEFAULT_METERS_PER_UNIT: f64 = 0.01;
 const RETAIN_NAME: &str = "usd_prim_name";
@@ -1037,7 +1037,10 @@ impl Builder<'_, '_, '_, '_> {
         if dropped {
             self.tallies.display_colors.insert(prim.path.clone());
         }
-        color.and_then(|values| color_from_values(values, Some(space)))
+        color.and_then(|values| {
+            self.issues.note_clamped(&prim.path, &values);
+            color_from_values(values, Some(space))
+        })
     }
 
     fn body(&mut self, prim: &Prim<'_>, key: &str, kind: BodyKind) {
@@ -1167,6 +1170,11 @@ impl Builder<'_, '_, '_, '_> {
                 .checked_add(1)
                 .ok_or_else(|| CodecError::malformed("subdivision count overflows"))?;
         }
+        if let (Some((_, values)), Some(_)) = (mesh.colors.as_ref(), space) {
+            for value in values {
+                self.issues.note_clamped(key, value);
+            }
+        }
         let tessellation = match self.tessellation(key, mesh, space) {
             Ok(tessellation) => tessellation,
             Err(reason) => {
@@ -1179,9 +1187,10 @@ impl Builder<'_, '_, '_, '_> {
                 .display_colors
                 .insert(format!("{}:primvars:{name}", prim.path));
         }
-        let color = mesh
-            .color
-            .and_then(|values| color_from_values(values, space));
+        let color = mesh.color.and_then(|values| {
+            self.issues.note_clamped(&prim.path, &values);
+            color_from_values(values, space)
+        });
         Ok(Some((tessellation, color)))
     }
 
@@ -1435,6 +1444,11 @@ impl Builder<'_, '_, '_, '_> {
             self.tallies.materials.insert(surface.material.clone());
         }
         if self.appearances.insert(surface.material.clone()) {
+            if !surface.base_color_unsupported {
+                let (rgb, opacity) = base_color(surface);
+                self.issues
+                    .note_clamped(&surface.material, &[rgb[0], rgb[1], rgb[2], opacity]);
+            }
             let mut record = surface_appearance(surface);
             record.textures = self.textures(surface)?;
             record.library_id = self.module(surface);
@@ -2467,6 +2481,14 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
              or its first sample: {}",
             issues.animated.len(),
             joined(issues.animated.iter().cloned())
+        ),
+    );
+    push(
+        UsdLossCode::MaterialValueClamped,
+        !issues.clamped.is_empty(),
+        format!(
+            "colors or opacities outside 0 to 1 were clamped to the range: {}",
+            joined(issues.clamped.iter().cloned())
         ),
     );
     losses.extend(tallies.given_up.iter().cloned().map(GivenUpRecord::loss));

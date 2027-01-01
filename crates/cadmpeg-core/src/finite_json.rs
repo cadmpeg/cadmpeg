@@ -115,13 +115,10 @@ pub fn write_pretty_json_erased(
     if let Some(limit) = renderer.hooks.resource.take() {
         return Err(FiniteJsonError::Resource(limit));
     }
-    if let Some(value) = renderer.refused() {
-        return Err(FiniteJsonError::NonFinite(value));
-    }
-    match outcome {
-        Ok(()) => Ok(()),
-        Err(ser_error) => Err(renderer.finish_error(&ser_error).into()),
-    }
+    renderer
+        .finish_result(outcome)
+        .map(|_| ())
+        .map_err(Into::into)
 }
 
 /// Appends to `out` the pretty JSON text an erased value takes as an

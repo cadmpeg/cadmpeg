@@ -11,6 +11,7 @@ use super::references::WRAPPER_SUFFIX;
 use super::surface_words::CLOSED_CLASSES;
 use crate::stored::ScaleCenter;
 use crate::word::{self, short_class_index, tag_at, word_at, Word, LONG_TAG_WORD, TAG_LEN};
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::scalar::Angle;
 use std::collections::{BTreeMap, HashMap};
@@ -18,9 +19,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use cadmpeg_container::compression::inflate_zlib_exact_owned;
-use cadmpeg_core::decode::{
-    u64_from_index, utf16le_lossy, DecodeContext, ExpandSpec, ResourceLimit, View,
-};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
 use super::layered_map::LayeredMap;
 use crate::archive::clipped;
@@ -453,8 +452,7 @@ impl GlyphOutline {
                 if count < 2 {
                     return None;
                 }
-                let end = point.checked_add(count)?;
-                let points = self.points.get(point..end)?;
+                let points = take_at(&self.points, &mut point, count)?;
                 if points.iter().flatten().any(|value| !value.is_finite()) {
                     return None;
                 }
@@ -464,7 +462,6 @@ impl GlyphOutline {
                 }
                 first.get_or_insert(start);
                 previous = points.last().copied();
-                point = end;
                 segment = segment.checked_add(1_usize)?;
             }
             closed = closed.checked_add(usize::from(connected && first == previous))?;
@@ -610,7 +607,15 @@ pub(crate) struct WalkedThread {
     pub(crate) axis: [f64; 6],
     pub(crate) start: Option<Vec<Vec<u32>>>,
     pub(crate) end: WalkedThreadEnd,
+    pub(crate) method: Option<WalkedThreadMethod>,
     pub(crate) face: Option<Vec<u32>>,
+}
+
+/// How a modeled thread changes the body with its profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WalkedThreadMethod {
+    Cut,
+    Add,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4246,7 +4251,9 @@ impl<'b> Reader<'b> {
     pub(crate) fn retained_utf16(&self, range: Range<usize>, label: &'static str) -> Res<String> {
         self.check_depth_stop()?;
         let end = range.end;
-        let value = utf16le_lossy(self.b.get(range).ok_or(Stop::End(end))?);
+        let value = self
+            .ctx
+            .utf16le_kept(self.b.get(range).ok_or(Stop::End(end))?);
         self.ctx
             .retain_bytes(u64_from_index(value.len()), label)
             .map_err(stopped)?;

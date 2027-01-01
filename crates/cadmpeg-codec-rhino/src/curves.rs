@@ -501,13 +501,12 @@ pub(crate) fn piece_ends(
         DecodedCurve::Leaf { geometry, .. } => geometry,
     };
     let domain = match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            match cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) {
-                Some(domain) => domain.endpoints(),
-                None => return Ok(None),
-            }
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(_)) => [0.0, TAU],
+        CurveGeometry::Solved(
+            solved @ (SolvedCurveGeometry::Nurbs(_) | SolvedCurveGeometry::Circle(_)),
+        ) => match solved.closed_traversal_range() {
+            Some(domain) => domain.endpoints(),
+            None => return Ok(None),
+        },
         _ => return Ok(None),
     };
     let point = |parameter| -> Result<Option<Point3>, CodecError> {
@@ -1053,7 +1052,7 @@ fn canonical_circle(circle: &Circle, angle: [f64; 2], domain: [f64; 2], delta: f
         && angle[0].abs() < CIRCLE_TOLERANCE
         && (domain[0]).abs() < CIRCLE_TOLERANCE
         && (domain[1] - TAU).abs() < CIRCLE_TOLERANCE
-        && (circle.xaxis.norm() - 1.0).abs() < CIRCLE_TOLERANCE
+        && circle.xaxis.is_unit_within(CIRCLE_TOLERANCE)
 }
 
 fn native_point(reader: &mut BoundedReader<'_>) -> Result<NativePoint3, FramingError> {

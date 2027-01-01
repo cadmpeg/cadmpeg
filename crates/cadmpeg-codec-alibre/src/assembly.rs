@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::frame::{axis, direction, plane, point};
+use crate::frame::{axis, direction, numbers, plane, point};
 use crate::history::{missing_references, read_parameter, Parameter};
 use crate::part21::{Instance, Part21, Value};
 use crate::references::{self, Reference};
@@ -766,16 +766,12 @@ fn datum_problem(part: &Part21, root: &Instance) -> Option<String> {
                 continue;
             };
             if instance.name == "CARTESIAN_POINT" {
-                let coordinates = instance
-                    .arg(1)
-                    .and_then(Value::as_list)
-                    .map(|list| list.iter().map(Value::as_real).collect::<Vec<_>>());
-                if let Some(coordinates) = coordinates.filter(|list| list.len() == 3) {
+                let stored = instance.arg(1).and_then(Value::as_list);
+                if stored.is_some_and(|list| list.len() == 3) {
                     points = true;
-                    let off = coordinates
-                        .iter()
-                        .any(|value| value.is_none_or(|value| value.abs() > ORIGIN_TOLERANCE));
-                    if off {
+                    let at_origin = numbers::<3>(part, id, "CARTESIAN_POINT")
+                        .is_some_and(|at| at.iter().all(|value| value.abs() <= ORIGIN_TOLERANCE));
+                    if !at_origin {
                         return Some(format!("datum point #{id} is not at the origin"));
                     }
                 }

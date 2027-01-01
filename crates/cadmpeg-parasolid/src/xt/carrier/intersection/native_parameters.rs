@@ -12,6 +12,7 @@
 //! radius from both supports of the blend, so it moves square to both contact
 //! normals, and the contact follows it over the curved support.
 
+use crate::precision::MM_PER_METRE;
 use std::cell::RefCell;
 use std::collections::btree_map::{BTreeMap, Entry};
 use std::collections::VecDeque;
@@ -236,7 +237,7 @@ pub(crate) struct SolvedChartBatchItem {
 }
 
 /// Solves [`shared_chart_parameters`] across a batch of charts, fanning out
-/// independent charts across `workers` when the budget has headroom and
+/// independent charts across the workers of `budget` when the budget has headroom and
 /// committing results, traces, work charges, and shared cache entries in
 /// caller order so single-threaded and parallel execution match bit-for-bit.
 ///
@@ -250,8 +251,8 @@ pub(crate) fn solve_shared_chart_batch<'a, T: Sync>(
     items: &'a [T],
     supports_and_chart: impl Fn(&'a T) -> Option<([&'a SurfaceId; 2], &'a PointChart)> + Sync,
     budget: &GeometryWorkBudget<'_>,
-    workers: usize,
 ) -> Result<Vec<SolvedChartBatchItem>, ResourceLimit> {
+    let workers = budget.workers();
     let mut results = Vec::new();
     let shared_projections = crate::xt::carrier::geometry_work::projections::Projections::current();
     let start_serial = if workers > 1 && items.len() >= 8 && !budget.exhausted() {
@@ -300,18 +301,16 @@ pub(crate) fn solve_shared_chart_batch<'a, T: Sync>(
                     .cache_key
                     .as_ref()
                     .is_some_and(|key| inserted_keys.contains(key));
-            if duplicate_in_batch
-                || budget.exhausted()
-                || required_remaining > budget.remaining()
-                || work_used > budget.remaining()
-            {
+            if duplicate_in_batch {
                 break;
             }
-            let Some((solved, trace)) = ctx.commit_fork_with_trace(fork) else {
+            let Some((solved, trace)) =
+                budget.commit_charged(required_remaining, work_used, || {
+                    ctx.commit_fork_with_trace(fork)
+                })
+            else {
                 break;
             };
-            let charged = budget.charge_by(work_used);
-            debug_assert!(charged);
             if !solved.from_cache {
                 if let (Some(solves), Some(key)) = (solves, solved.cache_key) {
                     solves.store_point_chart(ctx, key, solved.parameters.clone(), trace);
@@ -1275,7 +1274,9 @@ fn spine_points(
             cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
                 .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         }
-        _ => Some([0.0, std::f64::consts::TAU]),
+        _ => solved
+            .closed_traversal_range()
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
     };
     if points.is_empty() {
         let [low, high] = some!(domain);
@@ -1376,7 +1377,7 @@ impl PointChart {
             .map(|pair| {
                 let chord = pair[1].get().vector_from(pair[0].get());
                 Some((
-                    Point3::distance(pair[0].get(), pair[1].get()) / 1000.0,
+                    Point3::distance(pair[0].get(), pair[1].get()) / MM_PER_METRE,
                     chord.unit()?,
                 ))
             })
@@ -1424,7 +1425,7 @@ impl PointChart {
         // The scale goes on past the first point and the last.
         *parameters.first_mut()? -= self.past[0] * self.base_scale;
         if let [.., beside, last] = self.points.as_slice() {
-            let chord = beside.get().distance(last.get()) / 1000.0;
+            let chord = beside.get().distance(last.get()) / MM_PER_METRE;
             *parameters.last_mut()? += self.past[1] * self.base_scale * steps.last()? / chord;
         }
         let period = parameters.last()? - parameters.first()?;

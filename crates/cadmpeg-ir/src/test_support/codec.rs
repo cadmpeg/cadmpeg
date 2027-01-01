@@ -121,3 +121,60 @@ pub fn assert_same_give_ups(recorded: &DecodeResult, omitted: &DecodeResult) {
     fidelity.content_digest = None;
     assert_eq!(omitted.source_fidelity(), &fidelity);
 }
+
+/// Declares a test `EncoderBackend` that synthesizes an empty body without
+/// reusing the source.
+#[macro_export]
+macro_rules! synthesized_backend {
+    (
+        $(#[$meta:meta])*
+        $name:ident $(($field:ty))? ;
+        $($rest:tt)*
+    ) => {
+        $(#[$meta])*
+        struct $name$(($field))?;
+        $crate::synthesized_backend!(@impl $name; $($rest)*);
+    };
+    (
+        $(#[$meta:meta])*
+        $name:ident { $($fname:ident: $fty:ty),* $(,)? } ;
+        $($rest:tt)*
+    ) => {
+        $(#[$meta])*
+        struct $name { $($fname: $fty,)* }
+        $crate::synthesized_backend!(@impl $name; $($rest)*);
+    };
+    (
+        @impl $name:ident;
+        format = $format:literal,
+        name = $display:literal,
+        demand = $demand:expr,
+        edit = $edit:expr,
+        per_file = $per_file:expr,
+        body = |$self_:ident, $input:ident| $body:expr
+    ) => {
+        impl $crate::codec::write::EncoderBackend for $name {
+            const FORMAT: $crate::ids::FormatId = $crate::format_id!($format);
+            const NAME: &'static str = $display;
+            const DEMAND: ::cadmpeg_core::decode::DecodeDemand = $demand;
+            const REUSES_SOURCE: bool = false;
+            const EDIT_SUPPORT: $crate::codec::write::EditSupport = $edit;
+            const DEFINITION_PER_FILE: bool = $per_file;
+            type Target = $crate::codec::write::target::DialectFree;
+            const TARGET: $crate::codec::write::target::DialectFree =
+                $crate::codec::write::target::DialectFree;
+
+            fn plan_resolved(
+                &$self_,
+                _: &::cadmpeg_core::decode::DecodeContext<'_>,
+                _token: $crate::native::NativeToken,
+                $input: $crate::codec::write::EncodeInput<'_>,
+                (): (),
+            ) -> Result<$crate::codec::write::ExportBody, ::cadmpeg_core::CodecError> {
+                $body
+            }
+        }
+    };
+}
+
+pub use crate::synthesized_backend;

@@ -1356,7 +1356,10 @@ def reader_function_index(path):
         end = delimited_end(code, opening)
         if end is None:
             continue
-        read = frozenset(BODY_DESERIALIZE_CALL.findall(code[opening:end]))
+        body = code[opening:end]
+        read = frozenset(
+            BODY_DESERIALIZE_CALL.findall(body) + BODY_ADMITTED_TYPE.findall(body)
+        )
         generics = FUNCTION_GENERICS.match(code, match.end() - 1)
         parameters = frozenset(
             parameter.split(":", 1)[0].strip()
@@ -1447,6 +1450,10 @@ def reader_structs(reader, crate_paths, crate_items, indexes, owner, field):
 
 
 BODY_DESERIALIZE_CALL = re.compile(r"\b(\w+)\s*(?:::\s*<[^<>]*>)?\s*::\s*deserialize\b")
+# The shared readers name what they read as their admission's argument type.
+BODY_ADMITTED_TYPE = re.compile(
+    r"\bdeserialize_(?:admitted|validated)\s*\(\s*\w+\s*,\s*\|\s*\w+\s*:\s*(\w+)"
+)
 
 
 def flattened_reader_failures(crate, crate_paths, crate_items, declarations):

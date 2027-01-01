@@ -113,7 +113,7 @@ fn lane(count: u16) -> FeatureInputLane {
 }
 
 fn only(bend_class: Option<&str>, lanes: &[FeatureInputLane]) -> Hem {
-    let mut hems = read(&[history(bend_class)], lanes);
+    let mut hems = read(&[history(bend_class)], lanes, &|_| None);
     assert_eq!(hems.len(), 1);
     hems.remove(0)
 }
@@ -144,6 +144,7 @@ fn an_object_of_another_class_is_no_fold() {
 fn the_one_chain_element_states_the_faces_beside_the_edge() {
     let edge = only(None, &[lane(1)]).edge.expect("an edge");
     let face = |local| MadeFace {
+        code: None,
         producer: FLANGE,
         stamp: STAMP,
         local,
@@ -180,4 +181,38 @@ fn lanes_that_differ_in_the_edge_do_not_state_it() {
     let hem = only(None, &[lane(1), lane(2)]);
     assert_eq!(hem.edge, None);
     assert!(hem.fold.is_some());
+}
+
+/// `lane(count)` with its two chain classes as the class tokens `tokens`.
+fn token_lane(count: u16, tokens: [u16; 2]) -> FeatureInputLane {
+    let mut lane = lane(count);
+    lane.classes.clear();
+    let mut payload = lane.native_payload.to_vec();
+    put(&mut payload, CHAIN_AT, &tokens[0].to_le_bytes());
+    put(&mut payload, CHAIN_AT + 2, &count.to_le_bytes());
+    put(&mut payload, CHAIN_AT + 4, &tokens[1].to_le_bytes());
+    lane.native_payload = payload.into();
+    lane
+}
+
+#[test]
+fn a_chain_written_by_class_tokens_states_the_faces_beside_the_edge() {
+    let known = HashMap::from([
+        (0x30e, CHAIN_CLASS.to_owned()),
+        (0x310, ELEMENT_CLASS.to_owned()),
+    ]);
+    let edge_of = |lane: FeatureInputLane| {
+        let mut hems = read(&[history(None)], &[lane], &|_| Some(&known));
+        hems.remove(0).edge
+    };
+    let declared = only(None, &[lane(1)]).edge;
+    assert!(declared.is_some());
+    assert_eq!(edge_of(token_lane(1, [0x830e, 0x8310])), declared);
+    for (count, tokens) in [
+        (2, [0x830e, 0x8310]),
+        (1, [0x8310, 0x830e]),
+        (1, [0x830e, 0x8311]),
+    ] {
+        assert_eq!(edge_of(token_lane(count, tokens)), None, "{tokens:x?}");
+    }
 }

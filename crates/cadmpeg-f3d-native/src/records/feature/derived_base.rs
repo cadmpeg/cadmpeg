@@ -279,7 +279,11 @@ pub fn derived_base_groups<'a>(
         groups.entry((stream, owner)).or_default().push(scope);
     }
     for group in groups.values_mut().filter(|group| group.len() > 1) {
-        group.retain(|scope| !current_source_pair(scope));
+        if group.iter().any(|scope| scope.derived_base_owner.is_some()) {
+            group.retain(|scope| scope.derived_base_owner.is_some());
+        } else {
+            group.retain(|scope| !current_source_pair(scope));
+        }
     }
     groups.retain(|&(stream, _), group| {
         group.sort_by_key(|scope| scope.record_index);

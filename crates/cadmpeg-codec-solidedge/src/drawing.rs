@@ -13,7 +13,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode as Loss;
 use crate::psm::{open_document_maps, Cluster, TypeTable};
 use crate::slots::{unit_axes, unit_axis, DIMENSION_CLASS};
-use crate::units::MM_PER_M;
+use crate::units::{positive_mm, MM_PER_M};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::{
@@ -1135,13 +1135,10 @@ fn sheet(bytes: &[u8], losses: &mut Vec<LossNote>) -> (Option<String>, Option<Sh
     losses
         .push(Loss::DrawingSheetFramingAssumed.note("selectors delimit the opaque sheet prefixes"));
     let size = (|| {
+        let side = |at| positive_mm(View::f64_le_at(bytes, d.checked_add(at)?)?, "sheet side").ok();
         Some(SheetSize {
-            width: PositiveLength::new(
-                View::f64_le_at(bytes, d.checked_add(dim::WIDTH)?)? * MM_PER_M,
-            )?,
-            height: PositiveLength::new(
-                View::f64_le_at(bytes, d.checked_add(dim::HEIGHT)?)? * MM_PER_M,
-            )?,
+            width: side(dim::WIDTH)?,
+            height: side(dim::HEIGHT)?,
         })
     })();
     if size.is_none() {
@@ -1455,7 +1452,7 @@ const ORTHOGONALITY_TOLERANCE: f64 = 1e-9;
 fn conic(raw: &[u8], range: Option<[f64; 2]>) -> Option<DrawingCurveGeometry> {
     let read = |at| View::f64_le_at(raw, at);
     let center = [read(cl::X)? * MM_PER_M, read(cl::Y)? * MM_PER_M];
-    let radius = read(cc::RADIUS)? * MM_PER_M;
+    let radius = positive_mm(read(cc::RADIUS)?, "ellipse radius").ok()?.get();
     let (sin, cos) = read(cp::ROTATION)?.portable_sin_cos();
     let ratio = read(cp::RATIO)?;
     let stored = EllipseAxes {

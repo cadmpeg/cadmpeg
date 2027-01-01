@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stable CATIA `.cgr` transfer-loss vocabulary.
 
-use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy};
+use cadmpeg_ir::report::loss::{
+    LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind,
+};
+use cadmpeg_ir::report::Severity;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("cgr");
 
@@ -12,6 +15,7 @@ pub(crate) enum CgrLossCode {
     DirectoryUnreadable,
     MetadataUnreadable,
     MetadataHeaderControlsOmitted,
+    PreviewUnreadable,
     BodyScanCapped,
     SceneGraphPending,
     MeshPending,
@@ -36,6 +40,10 @@ impl CgrLossCode {
                 "metadata.header-controls-omitted",
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
+            Self::PreviewUnreadable => (
+                "metadata.preview-unreadable",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::BodyScanCapped => ("body.scan-capped", LossTaxonomy::DecodeDiagnostic),
             Self::SceneGraphPending => (
                 "scene-graph.decode-pending",
@@ -51,7 +59,10 @@ impl CgrLossCode {
 
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = self.descriptor();
-        LossNote::new(LossKind::namespaced(NAMESPACE, code, taxonomy), message)
+        // A recovered container deviation is malformed input (CADIR §3.2).
+        let floor = matches!(self, Self::ContainerNoncanonical).then_some(Severity::Warning);
+        let kind = NamespacedLossKind::new(NAMESPACE, code, taxonomy).with_strict_floor(floor);
+        LossNote::new(LossKind::from(kind), message)
     }
 
     #[cfg(test)]
@@ -76,6 +87,10 @@ mod tests {
             (
                 CgrLossCode::MetadataHeaderControlsOmitted,
                 "metadata.header-controls-omitted",
+            ),
+            (
+                CgrLossCode::PreviewUnreadable,
+                "metadata.preview-unreadable",
             ),
             (CgrLossCode::BodyScanCapped, "body.scan-capped"),
             (CgrLossCode::SceneGraphPending, "scene-graph.decode-pending"),

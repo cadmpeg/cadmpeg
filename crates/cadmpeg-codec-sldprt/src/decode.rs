@@ -312,6 +312,22 @@ fn decode_scan_with_workers(
 
     let streams = active_body_streams(&scan);
     let mut fallback_losses = Vec::new();
+    let cut = scan
+        .sections()
+        .filter(|section| {
+            section
+                .name()
+                .is_some_and(container::is_cut_component_section)
+        })
+        .map(container::Section::site_key)
+        .collect::<BTreeSet<_>>()
+        .len();
+    if cut > 0 {
+        fallback_losses.push(SldprtLossCode::AssemblyCutComponentsNotPlaced.note(format!(
+            "features of the assembly change {cut} component(s), and the file does not state \
+             which; each keeps the shape of its part file."
+        )));
+    }
     let (decoded, overlapped) = if streams.is_empty() && placed_virtual.is_empty() {
         (None, None)
     } else {
@@ -383,20 +399,17 @@ fn decode_scan_with_workers(
     retention.give_up(given_up);
     let mut report = match report {
         Some(report) => report,
-        None => {
-            let mut report = build_container_report(
-                ctx,
-                &scan,
-                &classification,
-                container::notes(&scan),
-                ir.model.tessellations.len(),
-                parasolid_owner_unread,
-                site_given_up,
-            )?;
-            report.losses.append(&mut fallback_losses);
-            report
-        }
+        None => build_container_report(
+            ctx,
+            &scan,
+            &classification,
+            container::notes(&scan),
+            ir.model.tessellations.len(),
+            parasolid_owner_unread,
+            site_given_up,
+        )?,
     };
+    report.losses.append(&mut fallback_losses);
     report.losses.append(&mut pmi_losses);
     append_tessellation_losses(&ir, &mut report);
     append_mesh_body_losses(&ir, &native, &mut report);
@@ -411,6 +424,7 @@ fn decode_scan_with_workers(
     }
     if ctx.wants(Product::ModelingHistory) {
         design_losses(ctx, &ir, &read, &mut report, Some(&native))?;
+        name_timeline_features(&ir, &mut report.losses);
     }
     let decoded = decode_result(
         ctx,
@@ -422,6 +436,20 @@ fn decode_scan_with_workers(
         retention,
     )?;
     Ok((decoded, read))
+}
+
+/// Makes a loss about a history record that the timeline holds as a feature name that feature.
+/// A record without a feature keeps its own id.
+fn name_timeline_features(ir: &CadIr, losses: &mut [cadmpeg_ir::report::loss::LossNote]) {
+    let features = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| Some((feature.native_ref.as_ref()?.as_str(), feature.id.as_str())))
+        .collect::<HashMap<_, _>>();
+    for loss in losses {
+        loss.map_subjects(|id| features.get(id).copied().unwrap_or(id).to_owned());
+    }
 }
 
 struct BuiltIr {
@@ -670,6 +698,11 @@ fn decode_result(
     source_fidelity.attach_native_unknown_records(&mut ir, "sldprt", unknowns, ctx)?;
     if let Some(source_image) = source_image {
         source_fidelity.retain_unknown_records("source", [source_image])?;
+    }
+    if ctx.replaced_text() {
+        body.losses.push(SldprtLossCode::MetadataTextReplaced.note(
+            "a stored string holds a UTF-16 code unit that does not decode; U+FFFD stands for it",
+        ));
     }
     let given_up = retention.take_given_up();
     retention.apply(&mut source_fidelity)?;
@@ -4689,7 +4722,7 @@ fn source_meta(
             header.description.clone(),
         );
     }
-    add_preview_metadata(scan, &mut attributes);
+    add_preview_metadata(scan, &mut attributes, losses);
     add_solidworks_xml_metadata(scan, &mut attributes, losses)?;
     Ok(SourceMeta::classified(
         classification.layers().clone(),
@@ -4700,17 +4733,23 @@ fn source_meta(
 fn add_preview_metadata(
     scan: &ContainerScan,
     attributes: &mut BTreeMap<cadmpeg_core::text::NonBlankString, String>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     let mut png_index: usize = 0;
     let mut bmp_index: usize = 0;
+    let mut unreadable = |kind: &str| {
+        losses.push(SldprtLossCode::MetadataPreviewUnreadable.note(format!(
+            "A stored {kind} preview header does not read; its dimensions are not stated."
+        )));
+    };
     for section in scan.sections() {
         let payload = section.payload();
         match container::payload_family(payload) {
             container::PayloadFamily::PngPreview => {
-                let Some([width, height]) = cadmpeg_core::image::png_size(payload) else {
-                    continue;
-                };
-                let Some(fields) = payload.get(24..29) else {
+                let (Some([width, height]), Some(fields)) =
+                    (cadmpeg_core::image::png_size(payload), payload.get(24..29))
+                else {
+                    unreadable("PNG");
                     continue;
                 };
                 let key = |field: &str| {
@@ -4731,6 +4770,7 @@ fn add_preview_metadata(
                 let (Some(width), Some(height)) =
                     (View::i32_le_at(payload, 8), View::i32_le_at(payload, 12))
                 else {
+                    unreadable("BMP");
                     continue;
                 };
                 let (Some(planes), Some(bits_per_pixel), Some(compression)) = (
@@ -4738,6 +4778,7 @@ fn add_preview_metadata(
                     View::u16_le_at(payload, 18),
                     View::u32_le_at(payload, 20),
                 ) else {
+                    unreadable("BMP");
                     continue;
                 };
                 let key = |field: &str| {

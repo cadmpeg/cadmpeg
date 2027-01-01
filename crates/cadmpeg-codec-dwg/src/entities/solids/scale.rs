@@ -13,6 +13,7 @@
 //! `PcurveMetadata::scale_chart`, `scale_cache_fit_tolerance`,
 //! `HelixCurveConstruction::try_scale_lengths`, `scaled_translation`).
 
+use cadmpeg_core::collections::insert_consistent_option;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_asm::brep::AsmBrep;
@@ -458,13 +459,7 @@ fn collect_pcurve_scales(
 
     let mut out: HashMap<PcurveId, Option<[f64; 2]>> = HashMap::new();
     let mut record = |id: &PcurveId, scales: Option<[f64; 2]>| {
-        out.entry(id.clone())
-            .and_modify(|prev| {
-                if *prev != scales {
-                    *prev = None;
-                }
-            })
-            .or_insert(scales);
+        insert_consistent_option(&mut out, id.clone(), scales);
     };
 
     for loop_ in &brep.loops {
