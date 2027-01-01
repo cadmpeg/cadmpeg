@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The rows of the sketch relation tables that name entities outside their sketch.
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId};
-use cadmpeg_ir::design::names::{CodecName, GenerationRole, Generator, NameKind, TopoName};
+use cadmpeg_ir::design::names::{
+    CodecName, GenerationRole, Generator, NameKind, NativeName, NativeNameValue, TopoName,
+};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, Derivation, DerivationMode, Operand, Planar, PlanarCurve, SketchConstraint,
     SketchEntity, SketchOffset, SketchRelation, SketchSpace,
@@ -29,7 +32,7 @@ use super::agreement::{agrees, Reach};
 use super::picks::TEMPORARY_AXIS_CLASS;
 use super::sizes::{Value, LENGTH};
 use super::{Out, Reader};
-use crate::carchive::reader::{HeldCopy, WalkedCopy, WalkedEntity, WalkedProjection};
+use crate::carchive::reader::{HeldCopy, SilhouettePlace, WalkedEntity, WalkedProjection};
 use crate::design_read::relations::{ArrayKind, RowRelations};
 use crate::resolved_features::relation_table::{
     EQUAL_CURVATURE, EQUAL_TANGENT, INTERSECTION, OFFSET_EDGE, SKETCH_OFFSET,
@@ -529,6 +532,25 @@ fn piece_of(piece: &PcurveNurbs, whole: &PcurveNurbs) -> bool {
     })
 }
 
+/// The native name `name` of a silhouette, with its place on its face.
+fn placed(name: Option<NativeName>, place: SilhouettePlace) -> Option<NativeName> {
+    let name = name?;
+    let text = match &name.value {
+        NativeNameValue::Text(text) => text.as_str().to_owned(),
+        NativeNameValue::Integers(words) => {
+            let words = words.iter().map(i64::to_string).collect::<Vec<_>>();
+            words.join(",")
+        }
+        NativeNameValue::Bytes(_) => return Some(name),
+    };
+    let [u, v] = place.parameters;
+    let text = NonBlankString::new(format!("{text};place={u},{v},{}", place.end))?;
+    Some(NativeName {
+        value: NativeNameValue::Text(text),
+        ..name
+    })
+}
+
 /// The geometry that `held` states in a sketch whose frame is `frame`.
 fn witness(frame: Option<&FrameValue>, held: &HeldCopy) -> Option<Witness> {
     let place = |[u, v, w]: [f64; 3]| {
@@ -611,8 +633,10 @@ impl Reader<'_> {
         projection: &WalkedProjection,
         read: &RowRelations,
     ) -> Option<Picked> {
-        if let Some(copied) = &projection.copied {
-            return self.copied(copied);
+        if let Some(foreign) = &projection.foreign {
+            let witness = self.backed_up(projection);
+            let picked = self.foreign_copy(foreign, witness.is_some())?;
+            return Some(Picked { witness, ..picked });
         }
         let entity = projection.entity.as_ref()?;
         match entity {
@@ -644,21 +668,29 @@ impl Reader<'_> {
                 picked.native = face.native;
                 Some(picked)
             }
+            WalkedEntity::Axis(_) if projection.axis => self.entity(entity),
+            WalkedEntity::Axis(_) => None,
             _ if projection.axis => None,
+            WalkedEntity::Silhouette { .. } | WalkedEntity::FacetVertex { .. } => {
+                let mut picked = self.entity(entity)?;
+                let witness = self.backed_up(projection);
+                if let Some(place) = projection.place {
+                    picked.native = placed(picked.native, place);
+                }
+                if witness.is_none() {
+                    self.out.silhouettes.push(self.feature.id.clone());
+                }
+                Some(Picked { witness, ..picked })
+            }
             _ => self.entity(entity),
         }
     }
 
-    /// The entity of another document that a reference of this sketch names, with the copy of its
-    /// geometry that the reference keeps.
-    fn copied(&mut self, copied: &WalkedCopy) -> Option<Picked> {
-        let context = self.context;
-        let frame = context.sketch_of.get(&self.feature.id);
-        let frame = frame.and_then(|sketch| context.frames.get(sketch));
-        let held = copied.held.as_ref();
-        let witness = held.and_then(|held| witness(frame, held));
-        let picked = self.foreign_copy(&copied.component, witness.is_some())?;
-        Some(Picked { witness, ..picked })
+    /// The copy of its entity that a reference of this sketch keeps.
+    fn backed_up(&self, projection: &WalkedProjection) -> Option<Witness> {
+        let frame = self.context.sketch_of.get(&self.feature.id);
+        let frame = frame.and_then(|sketch| self.context.frames.get(sketch));
+        witness(frame, projection.held.as_ref()?)
     }
 
     /// The entity of the record at `slot` of the records of `kind` of the sketch `source`.
@@ -697,6 +729,26 @@ mod tests {
     fn model() -> Operand<Planar> {
         let pick = Picked::new(PickTarget::Native { within: None });
         Operand::Model(Box::new(Selection::one(Anchor::Input, pick)))
+    }
+
+    #[test]
+    fn a_silhouette_keeps_its_place_in_its_native_name() {
+        let place = SilhouettePlace {
+            parameters: [1.5, -0.25],
+            end: 2,
+        };
+        let text = |text: &str| NativeNameValue::Text(NonBlankString::new(text).unwrap());
+        for (value, expected) in [
+            (
+                NativeNameValue::Integers(vec![74, 7, 1]),
+                "74,7,1;place=1.5,-0.25,2",
+            ),
+            (text("sldprt:identity"), "sldprt:identity;place=1.5,-0.25,2"),
+        ] {
+            let codec = cadmpeg_ir::codec_id!("sldprt");
+            let name = placed(Some(NativeName { codec, value }), place).unwrap();
+            assert_eq!(name.value, text(expected));
+        }
     }
 
     #[test]
