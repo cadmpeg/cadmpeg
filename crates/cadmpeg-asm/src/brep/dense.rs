@@ -398,7 +398,7 @@ pub(super) const R_EMITTED_PROC_SURF: u32 = 1 << 19;
 pub(super) const R_EMITTED_PROC_CURVE: u32 = 1 << 20;
 pub(super) const R_KEPT_TRANSFORM: u32 = 1 << 21;
 pub(super) const R_PCURVE_INTCURVE: u32 = 1 << 22;
-pub(super) const R_RANGED_EDGE: u32 = 1 << 23;
+pub(super) const R_COMPUTED_EDGE_RANGE: u32 = 1 << 23;
 pub(super) const R_COEDGE_OWNER_MISMATCH: u32 = 1 << 24;
 pub(super) const R_CONSUMED_TOPOLOGY: u32 = 1 << 25;
 

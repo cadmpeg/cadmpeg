@@ -1,17 +1,20 @@
 //! Tests for the `assembly` module.
 
+use super::super::parameter_classes::{stated_parameters, StatedParameter, Statement};
 use super::{chamfer_identity_tail_losses, helix_range_losses, stopped_chamfer_operand_loss};
 use crate::carchive::reader::MarkOwner;
 use crate::loss::SldprtLossCode;
 use crate::records::ArchiveParameterClass;
 use crate::test_support::carchive::{
-    compound_parameters, declaration, resolved_features_stream, sldprt_with_archive_parameter,
-    sldprt_with_resolved_features, sldprt_with_stopped_archive_walk, sldprt_with_version, Written,
+    compound_parameters, declaration, parameter_trailer, resolved_features_stream,
+    sldprt_with_archive_parameter, sldprt_with_resolved_features, sldprt_with_stopped_archive_walk,
+    sldprt_with_version, Written,
 };
 use crate::test_support::container::{make_block, outer_header, scan};
 use crate::test_support::recursion_depth_policy;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn lanes_of(bytes: &[u8]) -> (Vec<crate::records::FeatureInputLane>, Vec<LossNote>) {
     let scan = scan(bytes);
@@ -65,6 +68,123 @@ fn a_parameter_whose_name_no_scalar_takes_charges_a_loss() {
     assert_eq!(
         codes.collect::<Vec<_>>(),
         ["feature.input-parameter-without-scalar"]
+    );
+}
+
+/// A compound stream with one parameter of `class` behind the 18-byte header, and its lane.
+fn behind_the_compact_header(
+    class: &str,
+    value: &[u8],
+) -> (Vec<crate::records::FeatureInputLane>, Vec<LossNote>) {
+    let mut stream = vec![0, 0];
+    stream.extend(declaration(class));
+    push_fields(
+        &mut stream,
+        "04 80 ff fe ff 01 41 00 00*4 00 00 00 40 ff*4 00*4 00 00",
+    );
+    stream.extend_from_slice(value);
+    stream.extend_from_slice(&parameter_trailer());
+    lanes_of(&sldprt_with_version(&stream, Some(COMPOUND_VERSION)))
+}
+
+#[test]
+fn a_count_behind_the_compact_header_takes_its_class_and_identifier_from_the_walk() {
+    for count in [0_i32, 4] {
+        let (lanes, losses) =
+            behind_the_compact_header("moIntegerParameter_c", &count.to_le_bytes());
+        let [scalar] = lanes[0].scalars.as_slice() else {
+            panic!("one scalar");
+        };
+        assert_eq!(scalar.archive_class, Some(ArchiveParameterClass::Integer));
+        assert_eq!(scalar.archive_object_id, Some(1));
+        let stated = stated_parameters(&lanes[0], None);
+        assert_eq!(
+            stated.get(scalar.id.as_str()).copied(),
+            Some(Statement::Parameter(StatedParameter::Count(count)))
+        );
+        assert!(!charged(
+            &losses,
+            SldprtLossCode::FeatureInputParameterWithoutScalar
+        ));
+    }
+}
+
+#[test]
+fn a_length_behind_the_compact_header_is_no_count() {
+    let (lanes, losses) = behind_the_compact_header("moLengthParameter_c", &0.5_f64.to_le_bytes());
+    let [scalar] = lanes[0].scalars.as_slice() else {
+        panic!("one scalar");
+    };
+    assert_eq!(scalar.archive_class, Some(ArchiveParameterClass::Length));
+    assert_eq!(
+        scalar.value.map(cadmpeg_ir::scalar::FiniteReal::get),
+        Some(0.5)
+    );
+    assert!(!charged(
+        &losses,
+        SldprtLossCode::FeatureInputParameterWithoutScalar
+    ));
+}
+
+/// The bytes of a dimension after its parameter, where no operand and no object follow.
+const DIMENSION_TAIL: usize = 34;
+
+const NO_NAME: &str = "00 00";
+const A_NAME: &str = "04 80 ff fe ff 01 41 00";
+
+/// The codes that a stream charges for its one length parameter, which a sketch dimension of
+/// `class` writes in place with `name` and the object identifier `object`.
+fn dimension_parameter_codes(class: &str, name: &str, object: u32) -> [bool; 2] {
+    let mut stream = 9_u32.to_le_bytes().to_vec();
+    stream.extend_from_slice(&[0, 0]);
+    stream.extend(declaration(class));
+    push_fields(&mut stream, "00*4 07 80");
+    push_fields(&mut stream, name);
+    push_fields(
+        &mut stream,
+        "00*4 00 00 00 40 ff*4 00*4 ff fe ff 00 00 00 f64:0.002",
+    );
+    let mut trailer = parameter_trailer();
+    trailer[3..7].copy_from_slice(&object.to_le_bytes());
+    stream.extend_from_slice(&trailer);
+    stream.extend_from_slice(&[0; DIMENSION_TAIL]);
+    let (_, losses) = lanes_of(&sldprt_with_resolved_features(&stream));
+    assert!(!charged(
+        &losses,
+        SldprtLossCode::FeatureInputArchiveWalkStopped
+    ));
+    [
+        SldprtLossCode::FeatureInputParameterUnowned,
+        SldprtLossCode::FeatureInputParameterWithoutScalar,
+    ]
+    .map(|code| charged(&losses, code))
+}
+
+#[test]
+fn the_unnamed_second_size_of_a_circle_belongs_to_no_feature() {
+    assert_eq!(
+        dimension_parameter_codes("sgSameCircleDim", NO_NAME, u32::MAX),
+        [true, false]
+    );
+}
+
+#[test]
+fn a_nameless_parameter_of_another_form_stays_a_loss() {
+    assert_eq!(
+        dimension_parameter_codes("sgSameCircleDim", NO_NAME, 12),
+        [false, true]
+    );
+    assert_eq!(
+        dimension_parameter_codes("sgPntPntDist", NO_NAME, u32::MAX),
+        [false, true]
+    );
+}
+
+#[test]
+fn a_named_second_size_of_a_circle_keeps_its_scalar() {
+    assert_eq!(
+        dimension_parameter_codes("sgSameCircleDim", A_NAME, 12),
+        [false, false]
     );
 }
 

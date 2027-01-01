@@ -149,6 +149,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "memchr",
  "serde",
  "serde_json",

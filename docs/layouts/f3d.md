@@ -3726,6 +3726,54 @@ Unstated regions:
 
 - `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
 
+## `two_flag_loft_operation_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 32 B
+
+Offsets are relative to the primary indexed header. The Loft scope body starts at offset 32.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 |
+| 20 | 1 | `presence` | `u8` | little | spec | byte `01` at offset 20 |
+| 21 | 4 | `zero_run_4` | `bytes[4]` | little | spec | four zero bytes at offsets 21 through 24 |
+| 25 | 2 | `flags` | `bytes[2]` | little | spec | two flag bytes at offsets 25 and 26 |
+| 27 | 4 | `operation` | `u32` | little | spec | the result-operation u32 at offset 27 |
+| 31 | 1 | `null_reference` | `u8` | little | spec | a null marked reference `00` at offset 31 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
+
+## `one_flag_loft_operation_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 31 B
+
+Offsets are relative to the primary indexed header. The Loft scope body starts at offset 31.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 |
+| 20 | 1 | `presence` | `u8` | little | spec | byte `01` at offset 20 |
+| 21 | 4 | `zero_run_4` | `bytes[4]` | little | spec | four zero bytes at offsets 21 through 24 |
+| 25 | 1 | `flag` | `u8` | little | spec | one flag byte at offset 25 |
+| 26 | 4 | `operation` | `u32` | little | spec | the result-operation u32 at offset 26 |
+| 30 | 1 | `null_reference` | `u8` | little | spec | a null marked reference `00` at offset 30 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
+
+## `loft_scope_body_short_end`
+
+Spec §3.1 · layout: byte offsets · size: 4 B
+
+Offsets are relative to the first byte of an end condition of the Loft scope body in the two-flag and one-flag forms. Two nullable references follow.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `word` | `u32` | little | spec | of one u32 word |
+
 ## `compact_sweep_prologue`
 
 Spec §3.1 · layout: byte offsets · size: 26 B
