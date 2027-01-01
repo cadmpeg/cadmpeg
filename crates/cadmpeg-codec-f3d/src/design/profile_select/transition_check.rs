@@ -642,9 +642,6 @@ fn compare(
             regions.push(region);
         }
     }
-    if fills_hole && !holds_outline(&regions, &stored, sketch, resolution) {
-        return Ok(Checked::Refused);
-    }
     let mut lacking = Vec::new();
     for region in &stored.closed {
         match covers(&regions, region, sketch, resolution)? {
@@ -666,7 +663,8 @@ fn compare(
     }
     let named = stored.absent || adds_no_outline(&regions, &stored, sketch, resolution);
     let held = holds_outline(&regions, &stored, sketch, resolution);
-    if !(held || left_by_edits(&regions, &stored, sketch, resolution))
+    let is_left = held || !fills_hole && left_by_edits(&regions, &stored, sketch, resolution);
+    if !is_left
         || !(named || rejoins_rings(&regions, &stored, sketch, resolution))
         || lies_on_other_sides(&regions, &stored, sketch, resolution)?
     {

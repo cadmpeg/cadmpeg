@@ -494,11 +494,19 @@ fn a_region_that_fills_a_stored_hole_needs_a_ring_that_picks_it() {
 #[test]
 fn a_region_that_fills_a_stored_hole_is_left_out_beside_the_area_around_it() {
     let entry = |index: usize, reversed| (index, vec![circle(index)], Some(reversed));
-    for (beside, left) in [(region(3, &[0]), Some(1)), (disc(1), None)] {
-        let case = format!("{beside:?}");
-        let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![beside, disc(0)]).unwrap();
+    let around = || region(3, &[0]);
+    for (beside, closed, left) in [
+        (Some(around()), None, Some(1)),
+        (None, Some(around()), Some(1)),
+        (Some(disc(1)), None, None),
+        (None, None, None),
+    ] {
+        let case = format!("{beside:?} {closed:?}");
+        let shown = beside.into_iter().chain([disc(0)]).collect();
+        let shown = PlanarProfileRef::sketch_regions(sketch_id(), shown).unwrap();
         let mut rings = Stored {
             absent: true,
+            closed: closed.into_iter().collect(),
             ..Stored::default()
         };
         let mut own = StoredRegion {
