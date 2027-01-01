@@ -1333,7 +1333,7 @@ pub struct DesignParameterScope {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
     /// The components of each operand group that selects in another component,
-    /// on a scope that sweeps a profile and is no Extrude.
+    /// on a `Split` scope or a scope that sweeps a profile and is no Extrude.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub operand_places: Vec<DesignProfilePlaces>,
     /// The tools of a `Combine` whose selections store the entities of their

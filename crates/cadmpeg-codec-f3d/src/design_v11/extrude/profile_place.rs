@@ -2,6 +2,8 @@
 //! The profile of an Extrude, and the profile and the axis of a Revolve, in
 //! another component (f3d.md §3.1).
 
+use std::collections::BTreeSet;
+
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
@@ -113,7 +115,7 @@ fn coincides(places: &DesignProfilePlaces) -> bool {
 }
 
 /// The record that names `pick`.
-fn picked_record(pick: &Picked) -> Option<u32> {
+pub(in crate::design_v11) fn picked_record(pick: &Picked) -> Option<u32> {
     let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
         return None;
     };
@@ -279,9 +281,12 @@ pub(in crate::design_v11) fn state_revolve(
     }
 }
 
-pub(in crate::design_v11) fn charge(source: &mut Source<'_>) {
-    let stored = source.scope.operand_places.as_slice();
-    if !stored.iter().all(|places| stands(places, source)) {
+/// Charge the operand groups that need a context and have none. The groups
+/// `standing` state one that gives the placement at the pick.
+pub(in crate::design_v11) fn charge(standing: &BTreeSet<u32>, source: &mut Source<'_>) {
+    let stored = source.scope.operand_places.iter();
+    let mut stored = stored.filter(|places| !standing.contains(&places.group_record_index));
+    if !stored.all(|places| stands(places, source)) {
         source.unread.push(OPERAND_HOLDER);
     }
 }
