@@ -284,10 +284,7 @@ pub(super) fn of_extrude(
         profile_work: &work,
         ..resolution
     };
-    let mut stored = match operand {
-        Some(operand) => of_operand(scope, operand, sketch, selection, rings)?,
-        None => of_group(scope, sketch, selection, rings)?,
-    };
+    let mut stored = stored_rings(scope, operand, sketch, selection, rings)?;
     // An edit can draw a curve again in the other direction. The material shows
     // the side by itself.
     if let (Some(stored), ShownBy::Material) = (&mut stored, shown_by) {
@@ -318,6 +315,36 @@ pub(super) fn of_extrude(
         None if operand.is_none() && !names_curves(scope, selection) => Ok(Checked::Agrees),
         None => Ok(Checked::Assumed(shown.clone())),
     }
+}
+
+fn stored_rings(
+    scope: &DesignParameterScope,
+    operand: Option<&DesignSketchProfileOperand>,
+    sketch: &Sketch,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<Stored>, CodecError> {
+    match operand {
+        Some(operand) => of_operand(scope, operand, sketch, selection, resolution),
+        None => of_group(scope, sketch, selection, resolution),
+    }
+}
+
+/// Whether each stored exterior ring of the Extrude names a curve that bounds
+/// regions of `sketch`.
+pub(super) fn holds_each_exterior(
+    scope: &DesignParameterScope,
+    sketch: &Sketch,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    let operand = scope
+        .extrude_profile()
+        .filter(|operand| operand.planar_region_selection().is_some());
+    let stored = stored_rings(scope, operand, sketch, selection, resolution)?;
+    Ok(stored.is_some_and(|stored| {
+        !stored.exteriors.is_empty() && stored.exteriors.iter().all(|ring| !ring.is_empty())
+    }))
 }
 
 pub(super) fn profile_groups<'a>(
@@ -1606,6 +1633,30 @@ fn polygons(
         rings.push(polygon);
     }
     Ok(Some(rings))
+}
+
+/// Whether `left` and `right` take the same part of `sketch`.
+pub(super) fn same_regions(
+    left: &PlanarProfileRef,
+    right: &PlanarProfileRef,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    if left == right {
+        return Ok(true);
+    }
+    let (Some(left), Some(right)) = (given_regions(left), given_regions(right)) else {
+        return Ok(false);
+    };
+    if !same_area(&left, &right, sketch, resolution) {
+        return Ok(false);
+    }
+    for region in &right {
+        if covers(&left, region, sketch, resolution)? != Some(true) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Whether `left` and `right` have the same area. A boundary that is off by
