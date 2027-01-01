@@ -15,7 +15,7 @@ use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::loss::F3dLossCode;
 use crate::record_ids::{neutral_feature_id, neutral_sketch_id, neutral_spatial_sketch_id};
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::feature::item_name::DesignItemName;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
@@ -37,7 +37,7 @@ pub(crate) struct Feature<'a> {
 
 pub(crate) fn ordinals<'a>(
     scopes: &'a [DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
+    records: OrderRecords<'_>,
 ) -> ScopeOrder<'a> {
     let mut streams = HashMap::<&str, Vec<&DesignParameterScope>>::new();
     for scope in scopes {
@@ -47,7 +47,7 @@ pub(crate) fn ordinals<'a>(
     }
     let mut order = ScopeOrder::default();
     for (stream_name, stream) in streams {
-        match authored_scope_ordinals_for_stream(&stream, timelines) {
+        match authored_scope_ordinals_for_stream(&stream, records) {
             Ok(found) => {
                 order.positions.extend(found.positions);
                 order.datum_envelopes.extend(found.datum_envelopes);
@@ -68,12 +68,12 @@ pub(crate) type Operations<'a> = HashMap<(&'a str, u32), &'a DesignParameterScop
 
 pub(crate) fn operations<'a>(
     scopes: &'a [DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
+    records: OrderRecords<'_>,
 ) -> Operations<'a> {
     if scopes.iter().all(|scope| scope.linked_scopes.is_empty()) {
         return Operations::new();
     }
-    let items = ordinals(scopes, timelines).operations;
+    let items = ordinals(scopes, records).operations;
     scopes
         .iter()
         .filter_map(|scope| {
@@ -198,9 +198,9 @@ pub(crate) fn linked_features(
 
 pub(crate) fn scope_ids(
     scopes: &[DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
+    records: OrderRecords<'_>,
 ) -> HashSet<String> {
-    let ordinals = ordinals(scopes, timelines);
+    let ordinals = ordinals(scopes, records);
     scopes
         .iter()
         .filter(|scope| {

@@ -230,7 +230,7 @@ fn a_three_point_plane_that_its_frame_does_not_name_needs_a_checked_resolution()
         let mut scopes = vec![extrude.clone(), plane(frame_reference)];
         let losses = crate::history::vertex_recipes::bind_vertex_recipe_history(
             &mut scopes,
-            std::slice::from_ref(&timeline),
+            crate::design::test_support::order_of(std::slice::from_ref(&timeline)),
             histories,
             &HistoryDraft::default(),
         )

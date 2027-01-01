@@ -310,6 +310,8 @@ fn named(selection: &OrderedSelection) -> &[Picked] {
     }
 }
 
+/// The context that places the component of the profile, where that component
+/// stands in another frame than the feature or has moved since the pick.
 fn place(
     reach: &ProfileReach,
     holder: &'static str,
@@ -320,7 +322,8 @@ fn place(
         .present
         .is_some_and(|present| agree(present, reach.picked))
     {
-        return None;
+        // A component in the frame of the feature needs no context (DR-4719).
+        return (!agree(Transform::identity(), reach.picked)).then(|| reach.context.clone());
     }
     if !state_placement(reach.picked, native_options, source) {
         source.unread.push(holder);
