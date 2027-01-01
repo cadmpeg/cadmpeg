@@ -14,6 +14,8 @@ All multi-byte integers in the container framing are little-endian.
 | `0x0A` | 4 | `u32` LE | Container format version (`1`). |
 | `0x0E` | 4 | `u32` LE | Total declared file length in bytes, including the 18-byte header. |
 
+`plasticity/container.noncanonical` carries strict floor Warning (CADIR §3.2): a recovered container deviation is malformed input.
+
 ## 2. Chunk sequence (`0x12..EOF`)
 
 Chunks follow consecutively starting at byte offset `0x12` with zero inter-chunk padding. Each chunk starts with an 8-byte header:
@@ -28,7 +30,7 @@ Observed chunk tags:
 
 - `JSON`: UTF-8 JSON scene manifest. Appears as the first chunk.
 - `BIN\0`: Binary buffer store indexed by `bufferViews` entries in the JSON manifest.
-- `THMB`: Optional embedded PNG thumbnail (`89 50 4E 47 0D 0A 1A 0A`).
+- `THMB`: Optional embedded PNG thumbnail (`89 50 4E 47 0D 0A 1A 0A`). When a PNG header does not read, the size is not stated and `metadata.preview-unreadable` reports it.
 
 ## 3. JSON manifest dialects
 

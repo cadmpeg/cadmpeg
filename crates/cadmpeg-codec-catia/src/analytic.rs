@@ -87,7 +87,7 @@ pub(crate) fn periodic_angular_range_is_valid(range: [f64; 2], domain: [f64; 2])
         && range[0] >= domain[0] - TOLERANCE
         && range[1] <= domain[1] + TOLERANCE
         && range[1] - range[0] <= std::f64::consts::TAU + TOLERANCE
-        && ((domain[1] - domain[0]) - std::f64::consts::TAU).abs() <= TOLERANCE
+        && cadmpeg_ir::scalar::is_full_turn(domain[1] - domain[0], TOLERANCE)
         && (range_midpoint - domain_midpoint).abs() <= TOLERANCE
 }
 

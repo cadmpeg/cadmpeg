@@ -14,6 +14,8 @@
 //! [`XtKind`], and the host's chart point layout as data. The chart preamble
 //! length comes from [`FixedLayout::chart`].
 
+use crate::precision::MM_PER_METRE;
+use crate::records::instance::HVEC_BYTES;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::bytes::find_iter;
@@ -39,8 +41,9 @@ use crate::records::fields::{is_null_real, NULL_REAL};
 use chart_samples::{ChartPreamble, ChartSamples, SourceChartData};
 use native_parameters::PointChart;
 
+use crate::xmt::past_escape;
 use crate::xmt::{NonNullXmt, XmtTarget};
-use crate::xt::framing::read_xmt_width as read_xmt;
+use crate::xt::framing::{identity_starts, read_xmt_width as read_xmt};
 use crate::xt::node_kind::NodeKind;
 use crate::xt::record::{limit_term_use, FixedLayout, RecordStarts};
 use crate::xt::topology::{self, CompositeCurve};
@@ -119,10 +122,11 @@ pub enum ChartPointLayout {
 }
 
 impl ChartPointLayout {
-    pub(super) const fn row_width(self) -> usize {
+    /// The bytes of one stored chart row.
+    pub const fn row_width(self) -> usize {
         match self {
             Self::Xyz3 => 24,
-            Self::Ext11 => 88,
+            Self::Ext11 => HVEC_BYTES,
         }
     }
 }
@@ -604,7 +608,7 @@ fn scan_with_auxiliaries(
                             let tolerance = if is_null_real(witness.tolerance()) {
                                 crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM
                             } else {
-                                witness.tolerance() * 1000.0
+                                witness.tolerance() * MM_PER_METRE
                             };
                             Some((witness.endpoints, PositiveReal::new(tolerance)?))
                         }),
@@ -870,7 +874,7 @@ pub(crate) fn blend_bound_at(stream: &[u8], tag: usize) -> Option<(BlendBound, u
         if matches!(
             framing,
             BlendBoundFraming::PartitionEscaped | BlendBoundFraming::DeltasEscaped
-        ) && stream.get(tag + 2) != Some(&0xff)
+        ) && past_escape(stream, tag + 2) == Some(tag + 2)
         {
             continue;
         }
@@ -1098,15 +1102,7 @@ fn probe_escape<T>(
     mut decode: impl FnMut(usize, bool) -> Option<T>,
 ) -> Option<T> {
     (stream.get(tag..tag + 2) == Some(&expected_tag)).then_some(())?;
-    for escaped in [false, true] {
-        if escaped && stream.get(tag + 2) != Some(&0xff) {
-            continue;
-        }
-        if let Some(value) = decode(tag + 2 + usize::from(escaped), escaped) {
-            return Some(value);
-        }
-    }
-    None
+    identity_starts(stream, tag, false).find_map(|at| decode(at, at != tag + 2))
 }
 
 /// Decode the complete `CHART_s` source record at `tag`, with its end offset.
@@ -1200,7 +1196,7 @@ fn chart_points(
     if point_layout == ChartPointLayout::Xyz3 {
         let mut points = Vec::new();
         for index in 0..count {
-            let point = point_m(stream, block + index * 24)?;
+            let point = point_m(stream, block + index * ChartPointLayout::Xyz3.row_width())?;
             points.push(Point3::from(point.get()));
         }
         return SourceChartData::xyz3(points).ok().map(|data| (data, end));
@@ -1561,9 +1557,9 @@ pub fn stream_term_use_records_in(
 fn point_m(stream: &[u8], at: usize) -> Option<FiniteVector<3>> {
     let mut view = View::over_retained(stream).child(at, stream.len())?;
     let mm = [
-        view.f64_be()? * 1000.0,
-        view.f64_be()? * 1000.0,
-        view.f64_be()? * 1000.0,
+        view.f64_be()? * MM_PER_METRE,
+        view.f64_be()? * MM_PER_METRE,
+        view.f64_be()? * MM_PER_METRE,
     ];
     FiniteVector::new(mm)
 }

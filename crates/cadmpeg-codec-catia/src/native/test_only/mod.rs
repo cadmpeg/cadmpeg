@@ -7,9 +7,29 @@ mod test_links;
 pub(super) mod test_load;
 mod test_zero_entity;
 
-pub(super) fn require_ordered_records<T, K: Ord>(
+/// Requires that each record of a consolidated table is named by its byte offset,
+/// is valid in itself, and starts after the record before it.
+pub(super) fn require_consolidated_records<T>(
     records: &[T],
-    arena: &str,
+    kind: &str,
+    id_and_offset: impl for<'a> Fn(&'a T) -> (&'a str, u64),
+    defective: impl Fn(&T) -> bool,
+    message: impl FnOnce(&str) -> String,
+) -> Result<(), cadmpeg_ir::NativeConvertError> {
+    require_ordered_records_named(
+        records,
+        |_, record| super::consolidated_id(kind, id_and_offset(record).1),
+        &id_and_offset,
+        defective,
+        message,
+    )
+}
+
+/// Requires that each record has its expected id, is valid in itself, and starts
+/// after the record before it.
+pub(super) fn require_ordered_records_named<T, K: Ord>(
+    records: &[T],
+    expected_id: impl Fn(usize, &T) -> String,
     id_and_position: impl for<'a> Fn(&'a T) -> (&'a str, K),
     defective: impl Fn(&T) -> bool,
     message: impl FnOnce(&str) -> String,
@@ -17,7 +37,7 @@ pub(super) fn require_ordered_records<T, K: Ord>(
     let mut previous = None;
     for (index, record) in records.iter().enumerate() {
         let (id, position) = id_and_position(record);
-        if id != format!("catia:{arena}#{index}")
+        if id != expected_id(index, record)
             || defective(record)
             || previous.is_some_and(|previous| previous >= position)
         {

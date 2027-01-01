@@ -67,6 +67,7 @@ pub(crate) fn emit_looks_ir(
     let mut asset_records = Vec::with_capacity(model.appearance_assets.len());
 
     let mut external_texture_refs = 0_usize;
+    let mut clamped_materials = Vec::new();
 
     for mat in model.materials.values() {
         let app_id = ids::appearance_id(DocKey::Main, mat.id);
@@ -74,6 +75,12 @@ pub(crate) fn emit_looks_ir(
         app.name.clone_from(&mat.name);
         app.category.clone_from(&mat.material_class);
         app.schema = Some("RevitMaterial".to_owned());
+
+        let mut out_of_range = false;
+        let mut unit = |value: f64| {
+            out_of_range |= !(0.0..=1.0).contains(&value);
+            value.clamp(0.0, 1.0)
+        };
 
         let asset = mat
             .appearance_asset_id
@@ -89,21 +96,16 @@ pub(crate) fn emit_looks_ir(
                 let alpha = mat
                     .transparency
                     .or(a.transparency)
-                    .map_or(1.0, |t| (1.0 - t.clamp(0.0, 1.0)).clamp(0.0, 1.0));
-                if let Some(color) = Color::new(
-                    r.clamp(0.0, 1.0),
-                    g.clamp(0.0, 1.0),
-                    b.clamp(0.0, 1.0),
-                    alpha,
-                ) {
+                    .map_or(1.0, |t| 1.0 - unit(t));
+                if let Some(color) = Color::new(unit(r), unit(g), unit(b), alpha) {
                     app.base_color = Some(color);
                 }
             }
             if let Some(rough) = a.roughness {
-                push_prop(&mut app, "roughness", rough.clamp(0.0, 1.0));
+                push_prop(&mut app, "roughness", unit(rough));
             }
             if let Some(metal) = a.metallic {
-                push_prop(&mut app, "metallic", metal.clamp(0.0, 1.0));
+                push_prop(&mut app, "metallic", unit(metal));
             }
             if let Some(ior) = a.ior {
                 push_prop(&mut app, "ior", ior);
@@ -118,14 +120,10 @@ pub(crate) fn emit_looks_ir(
                 let tex_key = NonBlankString::new(format!("rvt-tex-{}-{tex_idx}", a.id))
                     .unwrap_or_else(|| cadmpeg_core::nonblank_const!("rvt-tex"));
                 let mut mapping = TextureMap2d::new();
-                if let Some((ox, oy)) = tex.offset_mm {
-                    mapping.real_world_offset_x = Length::new(ox);
-                    mapping.real_world_offset_y = Length::new(oy);
-                }
-                if let Some((sx, sy)) = tex.scale_mm {
-                    mapping.real_world_scale_x = Length::new(sx);
-                    mapping.real_world_scale_y = Length::new(sy);
-                }
+                mapping.real_world_offset_x = tex.offset_mm.0.and_then(Length::new);
+                mapping.real_world_offset_y = tex.offset_mm.1.and_then(Length::new);
+                mapping.real_world_scale_x = tex.scale_mm.0.and_then(Length::new);
+                mapping.real_world_scale_y = tex.scale_mm.1.and_then(Length::new);
                 if let Some(deg) = tex.rotation_deg {
                     mapping.rotation = Angle::new(deg.to_radians());
                 }
@@ -157,20 +155,14 @@ pub(crate) fn emit_looks_ir(
         // Fall back to graphic shading color when no appearance color exists.
         if app.base_color.is_none() {
             if let Some([r, g, b]) = mat.color_rgb {
-                let alpha = mat
-                    .transparency
-                    .map_or(1.0, |t| (1.0 - t.clamp(0.0, 1.0)).clamp(0.0, 1.0));
+                let alpha = mat.transparency.map_or(1.0, |t| 1.0 - unit(t));
                 let base = Color::from_rgba8(r, g, b, 255);
                 app.base_color = Some(base.with_alpha(alpha).unwrap_or(base));
             }
         }
         if let Some(t) = mat.transparency.filter(|v| v.is_finite()) {
             push_prop(&mut app, "rvt.transparency", t);
-            push_prop(
-                &mut app,
-                "opacity",
-                (1.0 - t.clamp(0.0, 1.0)).clamp(0.0, 1.0),
-            );
+            push_prop(&mut app, "opacity", 1.0 - unit(t));
         }
         if let Some(sh) = mat.shininess.filter(|v| v.is_finite()) {
             push_prop(&mut app, "rvt.shininess", sh);
@@ -182,6 +174,9 @@ pub(crate) fn emit_looks_ir(
             push_prop(&mut app, "rvt.glow", 1.0);
         }
 
+        if out_of_range {
+            clamped_materials.push(mat.id);
+        }
         ir.model.appearances.push(app);
 
         if let Some(pm) = build_physical_material(model, mat) {
@@ -191,6 +186,13 @@ pub(crate) fn emit_looks_ir(
         if let Some(nr) = encode_material_native(ctx, model, mat, losses)? {
             mat_records.push(nr);
         }
+    }
+
+    if !clamped_materials.is_empty() {
+        losses.push(RvtLossCode::MaterialValueClamped.note(format!(
+            "{} material(s) state a colour or surface value outside 0 to 1; the value is moved to the range.",
+            clamped_materials.len()
+        )));
     }
 
     if external_texture_refs > 0 {
@@ -206,6 +208,14 @@ pub(crate) fn emit_looks_ir(
     }
 
     for asset in model.appearance_assets.values() {
+        let unread: usize = asset.textures.iter().map(|tex| tex.unread_distances).sum();
+        if unread > 0 {
+            losses.push(RvtLossCode::AppearanceAssetUnreadable.note(format!(
+                "{unread} texture distance(s) of appearance asset {} have no known unit and are \
+                 not stated",
+                asset.id
+            )));
+        }
         if let Some(nr) = encode_asset_native(ctx, asset, losses)? {
             asset_records.push(nr);
         }
@@ -598,11 +608,11 @@ fn encode_asset_native(
                         if let Some(deg) = tex.rotation_deg.filter(|v| v.is_finite()) {
                             o.f64("rotation_deg", deg);
                         }
-                        if let Some((sx, sy)) = tex.scale_mm {
-                            if sx.is_finite() && sy.is_finite() {
-                                o.f64("scale_x_mm", sx);
-                                o.f64("scale_y_mm", sy);
-                            }
+                        if let Some(sx) = tex.scale_mm.0.filter(|v| v.is_finite()) {
+                            o.f64("scale_x_mm", sx);
+                        }
+                        if let Some(sy) = tex.scale_mm.1.filter(|v| v.is_finite()) {
+                            o.f64("scale_y_mm", sy);
                         }
                         o.str("schema", &tex.schema);
                         o.str("slot", &tex.slot);

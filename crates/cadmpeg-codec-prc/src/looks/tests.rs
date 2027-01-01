@@ -226,6 +226,45 @@ fn a_partial_style_transparency_is_the_opacity_and_a_zero_diffuse_alpha_states_n
 }
 
 #[test]
+fn a_color_or_alpha_outside_the_unit_range_is_reported() {
+    let ctx = context();
+    let mut globals = colors_and_styles();
+    globals.colors[0].r = 1.5;
+    globals.materials = vec![MaterialEntry::Generic(MaterialGeneric {
+        base: Default::default(),
+        biased_ambient_index: 0,
+        biased_diffuse_index: 1,
+        biased_emissive_index: 0,
+        biased_specular_index: 0,
+        shininess: 0.0,
+        ambient_alpha: 1.0,
+        diffuse_alpha: -0.5,
+        emissive_alpha: 0.0,
+        specular_alpha: 0.0,
+    })];
+    globals.styles = vec![style(1, true, None)];
+    let mut d = resolve(&ctx, &[], globals, Vec::new());
+    let id = d
+        .looks
+        .bind(&ctx, &mut d.ir, occurrence("a"), &styled(1), &mut d.losses)
+        .unwrap()
+        .unwrap();
+    d.looks.finish(&mut d.ir);
+    let color = d.ir.model.appearances.iter().find(|a| a.id == id);
+    let color = color.unwrap().base_color.unwrap();
+    assert_eq!((color.r(), color.a()), (1.0, 1.0));
+    assert_eq!(
+        d.losses
+            .iter()
+            .filter(|loss| PrcLossCode::ColorOutOfRange.matches(loss))
+            .count(),
+        2,
+        "{:?}",
+        d.losses
+    );
+}
+
+#[test]
 fn a_missing_style_is_reported_and_binds_nothing() {
     let ctx = context();
     let mut d = resolve(&ctx, &[], colors_and_styles(), Vec::new());

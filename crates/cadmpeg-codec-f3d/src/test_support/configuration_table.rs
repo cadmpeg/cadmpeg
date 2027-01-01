@@ -294,6 +294,7 @@ pub(crate) fn rows(ir: &cadmpeg_ir::CadIr) -> Vec<crate::design::configurations:
                 parameters: &native.design_parameters,
                 owners: &native.design_parameter_owners,
                 scopes,
+                operations: crate::design::features::Operations::new(),
                 document: None,
             },
             parameters: &by_id,
@@ -478,6 +479,7 @@ impl Natives {
             parameters: &self.parameters,
             owners: &self.owners,
             scopes: &self.scopes,
+            operations: crate::design::features::Operations::new(),
             document: None,
         }
     }

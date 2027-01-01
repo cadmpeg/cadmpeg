@@ -652,6 +652,8 @@ pub(super) fn joint_record(
 /// The looks that the document states, and what stays behind.
 pub(super) struct Appearances {
     pub record: Value,
+    /// The written names of the hidden bodies.
+    pub hidden_bodies: Vec<String>,
     pub losses: Vec<LossNote>,
     pub coverage: ArenaDisposition,
 }
@@ -684,18 +686,24 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
     let mut bindings = 0;
     let mut complete = true;
     let mut bodies = Map::new();
+    let mut hidden_bodies = Vec::new();
     for body in &ir.geometry.bodies {
         let bound = display.bindings(&body.id);
         bindings += bound.len();
         complete &= says_all(bound);
-        let Some(look) = display.look(&body.id).and_then(|look| look_record(&look)) else {
-            continue;
-        };
+        let look = display.look(&body.id).and_then(|look| look_record(&look));
+        let hidden = body.visible == Some(false);
         match lineage.body_ids.get(&body.id) {
             Some(name) => {
-                bodies.insert(name.clone(), look);
+                if hidden {
+                    hidden_bodies.push(name.clone());
+                }
+                if let Some(look) = look {
+                    bodies.insert(name.clone(), look);
+                }
             }
-            None => omitted.push(body.id.as_str()),
+            None if hidden || look.is_some() => omitted.push(body.id.as_str()),
+            None => {}
         }
     }
     let records = TopologyRecords::new(&ir.geometry);
@@ -781,6 +789,7 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
     };
     Appearances {
         record,
+        hidden_bodies,
         losses,
         coverage,
     }

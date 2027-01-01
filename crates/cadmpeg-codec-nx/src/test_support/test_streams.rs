@@ -8,6 +8,7 @@ use super::test_bytes::base_record;
 use super::test_bytes::zlib_compress_at_level;
 use super::test_prt::prt_with_streams;
 use cadmpeg_core::bytes::find;
+use cadmpeg_parasolid::records::fields::NULL_REAL;
 use cadmpeg_parasolid::test_support::fixed_record::{face_record, fin_record, loop_record};
 use cadmpeg_parasolid::test_support::fixed_record::{put_f64, put_ref, put_vec3, record};
 use cadmpeg_parasolid::test_support::fixed_streams::{
@@ -968,9 +969,9 @@ pub(crate) fn two_support_ext11_charted_intersection_curve_stream(ambiguous: boo
     }
 
     let chart = find(&stream, &[0, 40, 0, 0, 0, 2, 0, 20]).expect("chart record");
-    let mut entries = vec![0u8; 2 * 11 * 8];
+    let mut entries = vec![0u8; 2 * shared_intersection::ChartPointLayout::Ext11.row_width()];
     for (index, x) in [0.0, 0.01].into_iter().enumerate() {
-        let at = index * 88;
+        let at = index * shared_intersection::ChartPointLayout::Ext11.row_width();
         put_vec3(&mut entries, at, [x, 0.0, 0.0]);
         let second = if ambiguous { [x, 0.0] } else { [0.0, x] };
         put_f64(&mut entries, at + 24, x);
@@ -995,8 +996,8 @@ pub(crate) fn partial_ext11_charted_intersection_curve_stream() -> Vec<u8> {
     for index in 0..2 {
         put_f64(
             &mut stream,
-            chart + 60 + index * 88 + 32,
-            -31_415_800_000_000.0,
+            chart + 60 + index * shared_intersection::ChartPointLayout::Ext11.row_width() + 32,
+            NULL_REAL,
         );
     }
     stream

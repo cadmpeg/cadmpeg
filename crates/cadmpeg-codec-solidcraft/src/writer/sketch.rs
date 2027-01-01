@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lower planar sketch geometry to `SolidCraft` records.
 
+mod held;
 mod offset;
 mod pattern;
 
@@ -75,20 +76,7 @@ impl Points {
                     .flatten(),
             );
         }
-        for curve in curves.iter() {
-            used.extend(
-                ["a", "b", "c", "m"]
-                    .iter()
-                    .filter_map(|key| indexed_point(&curve[key])),
-            );
-            used.extend(
-                curve["pts"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(indexed_point),
-            );
-        }
+        used.extend(curves.iter().flat_map(held::curve_points));
         if used.len() < self.0.len() {
             self.reindex(entities, curves, |index, _| {
                 (!used.contains(&index)).then_some(0)
@@ -194,9 +182,30 @@ fn assume_joints(
     ends: &[CurveEnd],
     entities: &SketchEntityMap,
     point_count: usize,
+    fixed_points: &BTreeSet<usize>,
     constraints: &mut Vec<Value>,
 ) -> usize {
+    let point_of = |end: &CurveEnd| {
+        let indices = &entities.0[&end.of];
+        if end.is_start {
+            indices.start
+        } else {
+            indices.end
+        }
+    };
     let mut joined: Vec<usize> = (0..point_count).collect();
+    let mut fixed_places = PointGrid::<Point2, 2>::new(JOINT_GAP_MM);
+    let mut fixed_first = Vec::new();
+    for end in ends {
+        let Some(point) = point_of(end).filter(|point| fixed_points.contains(point)) else {
+            continue;
+        };
+        let at = fixed_places.weld(end.place);
+        if at == fixed_first.len() {
+            fixed_first.push(point);
+        }
+        weld(&mut joined, fixed_first[at], point);
+    }
     for constraint in constraints.iter().filter(|c| c["type"] == "coincident") {
         if let (Some(p), Some(q)) = (
             indexed_point(&constraint["p"]),
@@ -209,12 +218,7 @@ fn assume_joints(
     let mut first = Vec::new();
     let stated = constraints.len();
     for end in ends {
-        let indices = &entities.0[&end.of];
-        let Some(point) = (if end.is_start {
-            indices.start
-        } else {
-            indices.end
-        }) else {
+        let Some(point) = point_of(end) else {
             continue;
         };
         let at = places.weld(end.place);
@@ -345,6 +349,8 @@ pub(super) struct EntityIndices {
     pub(super) start: Option<usize>,
     pub(super) end: Option<usize>,
     pub(super) center: Option<usize>,
+    /// Whether no dimension of the sketch can move the entity.
+    fixed: bool,
 }
 
 struct Construct<'a> {
@@ -420,6 +426,11 @@ impl SketchEntityMap {
             return None;
         };
         self.0.get(id)?.curve
+    }
+
+    fn is_fixed(&self, operand: &Operand<Planar>) -> bool {
+        let entity = line_entity(operand).and_then(|id| self.0.get(id));
+        entity.is_some_and(|indices| indices.fixed)
     }
 }
 
@@ -608,10 +619,7 @@ fn planar_of<'a>(
     id: &SketchEntityId,
 ) -> Option<&'a PlanarCurve> {
     let entity = ir.design.sketch_entities.get(map.0.get(id)?.source)?;
-    match &entity.definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { .. } => None,
-    }
+    held::written_curve(entity)
 }
 
 #[derive(Clone, Copy)]
@@ -726,25 +734,59 @@ fn operands_are(
     }
 }
 
+fn active_relations<'a>(
+    ir: &'a CadIr,
+    index: &'a SketchIndex,
+    sketch: &SketchId,
+) -> impl Iterator<Item = &'a SketchRelation<Planar>> + 'a {
+    index
+        .constraints
+        .get(sketch)
+        .into_iter()
+        .flatten()
+        .map(move |&i| &ir.design.sketch_constraints[i])
+        .filter(|entry| !matches!(entry.active, Some(Dimension::Literal(false))))
+        .map(|entry| &entry.relation)
+}
+
+/// Whether a relation of the sketch, or a relation to a fixed line, already
+/// holds the direction of `line`.
+fn direction_is_held(
+    ir: &CadIr,
+    index: &SketchIndex,
+    sketch: &SketchId,
+    map: &SketchEntityMap,
+    line: &SketchEntityId,
+) -> bool {
+    let is_line = |operand: &Operand<Planar>| line_entity(operand) == Some(line);
+    active_relations(ir, index, sketch).any(|relation| match relation {
+        SketchRelation::Horizontal { a, b: None } | SketchRelation::Vertical { a, b: None } => {
+            is_line(a)
+        }
+        SketchRelation::Parallel { a, b }
+        | SketchRelation::Perpendicular { a, b }
+        | SketchRelation::Collinear { a, b }
+        | SketchRelation::Angle {
+            between: AngleOperands::Between([a, b]),
+            ..
+        } => (is_line(a) && map.is_fixed(b)) || (is_line(b) && map.is_fixed(a)),
+        _ => false,
+    })
+}
+
 fn lines_already_parallel(
     ir: &CadIr,
     index: &SketchIndex,
     sketch: &SketchId,
+    map: &SketchEntityMap,
     left: &SketchEntityId,
     right: &SketchEntityId,
 ) -> bool {
     let mut horizontal = BTreeSet::new();
     let mut vertical = BTreeSet::new();
     let mut perpendicular = BTreeMap::new();
-    for entry in index
-        .constraints
-        .get(sketch)
-        .into_iter()
-        .flatten()
-        .map(|&i| &ir.design.sketch_constraints[i])
-        .filter(|entry| !matches!(entry.active, Some(Dimension::Literal(false))))
-    {
-        match &entry.relation {
+    for relation in active_relations(ir, index, sketch) {
+        match relation {
             SketchRelation::Parallel { a, b } if operands_are(a, b, left, right) => return true,
             SketchRelation::Horizontal { a, b: None } => {
                 if let Some(id) = line_entity(a) {
@@ -775,6 +817,15 @@ fn lines_already_parallel(
         return true;
     }
     if vertical.contains(left) && vertical.contains(right) {
+        return true;
+    }
+    let is_fixed = |id: &SketchEntityId| map.0.get(id).is_some_and(|indices| indices.fixed);
+    let turning = match (is_fixed(left), is_fixed(right)) {
+        (true, false) => Some(right),
+        (false, true) => Some(left),
+        _ => None,
+    };
+    if turning.is_some_and(|line| direction_is_held(ir, index, sketch, map, line)) {
         return true;
     }
     let (Some(a), Some(b)) = (perpendicular.get(left), perpendicular.get(right)) else {
@@ -880,7 +931,7 @@ fn line_line_distance(
         distance["param"] = json!(param);
     }
     let mut records = Vec::new();
-    if !lines_already_parallel(source.ir, source.index(), sketch, left, right) {
+    if !lines_already_parallel(source.ir, source.index(), sketch, map, left, right) {
         records.push(json!({"type": "parallel", "a": first, "b": second}));
     }
     records.push(distance);
@@ -1463,12 +1514,14 @@ fn relation_records(
         if members.len() < 2 {
             return Err(refuse("equal constraint needs two curves"));
         }
+        let mut members: Vec<_> = members.iter().collect();
+        members.sort_by_key(|member| !map.is_fixed(member));
         for pair in members.windows(2) {
             let a = map
-                .curve(&pair[0])
+                .curve(pair[0])
                 .ok_or_else(|| refuse("equal constraint has an unsupported curve"))?;
             let b = map
-                .curve(&pair[1])
+                .curve(pair[1])
                 .ok_or_else(|| refuse("equal constraint has an unsupported curve"))?;
             constraints.push(
                 json!({"id": format!("k{}", constraints.len() + 1), "type":"equal", "a":a, "b":b}),
@@ -1992,6 +2045,7 @@ pub(super) fn record(
     let mut curves = Vec::new();
     let mut entities = SketchEntityMap::default();
     let mut text = OmittedText::default();
+    let mut derived = held::Derived::default();
     for (source, entity) in members.clone() {
         let geometry = match &entity.definition {
             EntityDefinition::Free(geometry) => geometry,
@@ -2005,10 +2059,14 @@ pub(super) fn record(
                     }
                     continue;
                 }
-                return Err(refuse(&format!(
-                    "cannot preserve defined entity {} in sketch {id}",
-                    entity.id
-                )));
+                let Some((derivation, geometry)) = held::derivation(entity) else {
+                    return Err(refuse(&format!(
+                        "cannot preserve defined entity {} in sketch {id}",
+                        entity.id
+                    )));
+                };
+                derived.add(&entity.id, derivation);
+                geometry
             }
         };
         if matches!(geometry, PlanarCurve::Point(_)) {
@@ -2036,12 +2094,16 @@ pub(super) fn record(
             start,
             end,
             center: index("c"),
+            fixed: false,
         };
         item["id"] = json!(indices.curve_id);
         entities.0.insert(entity.id.clone(), indices);
         item["construction"] =
             json!(entity.construction.unwrap_or(false) || item["infinite"] == true);
         item["centerline"] = json!(entity.centerline.unwrap_or(false));
+        if derived.holds(&entity.id) {
+            item["fixed"] = json!(true);
+        }
         curves.push(item);
     }
     if !text.links.is_empty() {
@@ -2050,7 +2112,7 @@ pub(super) fn record(
     let mut claimed = BTreeSet::new();
     let mut poles = Vec::new();
     for (source, entity) in members.clone() {
-        let EntityDefinition::Free(PlanarCurve::Point(position_value)) = &entity.definition else {
+        let Some(PlanarCurve::Point(position_value)) = held::written_curve(entity) else {
             continue;
         };
         if text.anchors.contains(entity.id.as_str()) {
@@ -2119,6 +2181,7 @@ pub(super) fn record(
     let mut offsets = Vec::new();
     let mut outputs = BTreeMap::new();
     let mut relations = Vec::new();
+    let mut redundant = held::Redundant::default();
     for (index, entry) in index
         .constraints
         .get(id)
@@ -2150,6 +2213,21 @@ pub(super) fn record(
                     fixed_points.insert(point);
                 }
             }
+            SketchRelation::Offset(offset) if derived.holds_all(offset.pairs.iter().flatten()) => {
+                redundant.omitted.push(entry.id.to_string());
+                continue;
+            }
+            SketchRelation::Pattern(pattern)
+                if derived.holds_all(
+                    pattern
+                        .seeds
+                        .iter()
+                        .chain(pattern.instances.iter().flat_map(|copy| &copy.entities)),
+                ) =>
+            {
+                redundant.omitted.push(entry.id.to_string());
+                continue;
+            }
             SketchRelation::Offset(offset) => {
                 if offset
                     .pairs
@@ -2177,6 +2255,7 @@ pub(super) fn record(
         }
         relations.push(entry);
     }
+    fixed_points.extend(derived.points(&entities, &curves));
     if !outputs.is_empty() {
         check_output_points(&outputs, &entities, &curves, &fixed_points)?;
     }
@@ -2206,6 +2285,20 @@ pub(super) fn record(
         .collect();
     pattern::join_copies(&copied, &entities, &points.0, &mut welds);
     points.weld(welds, &mut entities, &mut curves);
+    let held_points = derived.points(&entities, &curves);
+    let fixed = (!derived.is_empty()).then(|| {
+        let mut stated = held_points.clone();
+        stated.extend(relations.iter().filter_map(|entry| match &entry.relation {
+            SketchRelation::Fixed { of } => entities.point(of, origin_index),
+            _ => None,
+        }));
+        held::Fixed::of(stated, &curves)
+    });
+    if let Some(fixed) = &fixed {
+        for indices in entities.0.values_mut() {
+            indices.fixed = fixed.holds(indices);
+        }
+    }
     let mut patterns = Vec::new();
     for entry in relations {
         let relation = &entry.relation;
@@ -2220,6 +2313,13 @@ pub(super) fn record(
             patterns.push(pattern::lower(&ctx, pattern, &mut constraints)?);
             continue;
         }
+        let marked = match relation {
+            SketchRelation::Fixed { of } => entities.point(of, origin_index),
+            _ => None,
+        };
+        if marked.is_some_and(|point| held_points.contains(&point)) {
+            continue;
+        }
         let written = constraints.len();
         match relation_records(
             source,
@@ -2230,6 +2330,17 @@ pub(super) fn record(
             entry,
             &mut constraints,
         ) {
+            Ok(()) => {
+                if let Some(fixed) = fixed.as_ref().filter(|_| marked.is_none()) {
+                    redundant.settle(fixed, entry.id.as_str(), written, &mut constraints);
+                }
+            }
+            Err(CodecError::NotImplemented(_))
+                if fixed.is_some() && held::names_only_fixed(relation, &entities) =>
+            {
+                constraints.truncate(written);
+                redundant.omitted.push(entry.id.to_string());
+            }
             Err(CodecError::NotImplemented(reason)) if names_an_axis(relation) => {
                 constraints.truncate(written);
                 lineage.losses.borrow_mut().push(
@@ -2238,10 +2349,16 @@ pub(super) fn record(
                     )),
                 );
             }
-            done => done?,
+            Err(error) => return Err(error),
         }
     }
-    let assumed = assume_joints(&ends, &entities, points.0.len(), &mut constraints);
+    let assumed = assume_joints(
+        &ends,
+        &entities,
+        points.0.len(),
+        &fixed.unwrap_or_default().points,
+        &mut constraints,
+    );
     if assumed > 0 {
         lineage.losses.borrow_mut().push(
             crate::loss::SolidcraftLossCode::WriterSketchJointAssumed.note(format!(
@@ -2256,6 +2373,8 @@ pub(super) fn record(
         .map(|(i, p)| {
             if i == 0 {
                 json!({"id": "origin", "pos": p, "fixed": true})
+            } else if held_points.contains(&i) {
+                json!({"id": point_id(i), "pos": p, "fixed": true})
             } else {
                 json!({"id": point_id(i), "pos": p})
             }
@@ -2294,6 +2413,10 @@ pub(super) fn record(
             .borrow_mut()
             .push(crate::loss::SolidcraftLossCode::WriterSketchTextOmitted.note(message));
     }
+    let mut losses = lineage.losses.borrow_mut();
+    losses.extend(derived.note(id));
+    losses.extend(redundant.notes(id));
+    drop(losses);
     Ok((
         json!({"id": feature_id, "name": name, "suppressed": suppressed, "type": "sketch", "plane": plane_ref, "sketch": data}),
         entities,
@@ -2303,7 +2426,7 @@ pub(super) fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::design::ops::sketch::{Derivation, DerivationMode, SketchLoop};
+    use cadmpeg_ir::design::ops::sketch::SketchLoop;
 
     fn corner() -> CadIr {
         use cadmpeg_test_support::design::line;
@@ -3276,22 +3399,6 @@ mod tests {
                 ),
             )))));
         refused(&parameter);
-    }
-
-    #[test]
-    fn a_solved_projection_is_not_a_free_curve() {
-        let mut ir = annotated_sketch();
-        ir.design.sketch_entities[1].definition = EntityDefinition::Defined {
-            form: Box::new(EntityForm::Derived(Box::new(Derivation::new(
-                DerivationMode::Project,
-                cadmpeg_test_support::design::picked(PickTarget::Principal {
-                    entity: PrincipalEntity::Origin,
-                    container: None,
-                }),
-            )))),
-            solved: Some(cadmpeg_test_support::design::circle([1.0, 2.0], 3.0)),
-        };
-        assert!(refused(&ir).contains("defined entity"));
     }
 
     #[test]

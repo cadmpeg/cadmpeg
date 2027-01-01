@@ -2,6 +2,7 @@
 
 use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_parasolid::records::fields::NULL_REAL;
 use std::io::Cursor;
 
 const EPS_VALUE: f64 = 1.0e-12;
@@ -174,7 +175,7 @@ fn intersection_chart_zero_error_is_exact_and_null_error_reports_an_absent_bound
     for (error, expected) in [
         (0.0, vec![]),
         (
-            -31_415_800_000_000.0,
+            NULL_REAL,
             vec!["1 intersection chart curve(s) use approximate carriers with absent source tolerance; largest fit tolerance unavailable.".to_owned()],
         ),
     ] {
@@ -186,7 +187,7 @@ fn intersection_chart_zero_error_is_exact_and_null_error_reports_an_absent_bound
 
 #[test]
 fn intersection_chart_vertex_gap_reaches_the_edge_tolerance_for_every_chordal_error() {
-    let null = -31_415_800_000_000.0;
+    let null = NULL_REAL;
     for (error, offset_m, vertex_tolerance_m, expected_mm) in [
         (null, 1.0e-9, None, 1.0e-6),
         (0.0, 1.0e-9, None, 1.0e-6),
@@ -214,7 +215,7 @@ fn intersection_chart_vertex_gap_reaches_the_edge_tolerance_for_every_chordal_er
 #[test]
 fn intersection_charts_with_numeric_and_null_errors_report_separately() {
     let decoded = decode_service(intersection_surface_source_with(
-        &[0.001, -31_415_800_000_000.0],
+        &[0.001, NULL_REAL],
         0.0,
         None,
     ));

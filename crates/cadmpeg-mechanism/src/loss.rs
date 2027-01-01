@@ -16,6 +16,12 @@ pub(crate) enum MechanismLossCode {
     MeshWithoutBody,
     /// A component of a joint or a rigid group has more than one placement.
     ComponentRepeated,
+    /// A component states no placement, and stands at the origin of its owner.
+    PlacementAssumed,
+    /// The current state holds a component out of the product.
+    ComponentAbsent,
+    /// The document does not state its current state in full.
+    StateUnresolved,
     /// The placement of a component mirrors or shears it.
     PlacementNotRigid,
     /// A relation between two parts states no geometry that is read, so it
@@ -70,6 +76,9 @@ impl MechanismLossCode {
             Self::MassUnmeasured => "mass.unmeasured",
             Self::MeshWithoutBody => "mesh.without-body",
             Self::ComponentRepeated => "component.repeated",
+            Self::PlacementAssumed => "placement.assumed",
+            Self::ComponentAbsent => "component.absent",
+            Self::StateUnresolved => "state.unresolved",
             Self::PlacementNotRigid => "placement.not-rigid",
             Self::JointWithoutMotion => "joint.without-motion",
             Self::MateOpen => "mate.open",

@@ -62,6 +62,11 @@ pub(crate) struct FinjplSegment {
 }
 
 impl FinjplSegment {
+    /// The identity of the native record of this segment.
+    pub(crate) fn record_id(&self) -> String {
+        format!("catia:outer:finjpl#{:010}", self.range.start)
+    }
+
     pub(crate) fn kind(&self) -> FinjplKind {
         match self.type_word {
             0x0000_0080 | 0x0000_0082 | 0x0000_0084 | 0x0000_0086 | 0x0000_008e | 0x0000_0090
@@ -238,24 +243,14 @@ fn preview_image_status(data: &[u8], outer: Option<&InnerDir>) -> (Option<Previe
     )
 }
 
-/// Decode the unique document-level summary information from the outer
-/// directory's `CATPropertySets` streams. Repeated identical summaries collapse
-/// to one value; conflicting summaries yield `None`.
+/// Decode the document-level summary information from the outer directory's
+/// `CATPropertySets` streams, in directory order.
 pub(crate) fn summary_information(
     data: &[u8],
     outer: Option<&InnerDir>,
 ) -> Option<property_sets::SummaryInformation> {
-    summary_information_status(data, outer).0
-}
-
-fn summary_information_status(
-    data: &[u8],
-    outer: Option<&InnerDir>,
-) -> (Option<property_sets::SummaryInformation>, bool) {
-    let Some(outer) = outer else {
-        return (None, false);
-    };
-    let mut summaries = Vec::new();
+    let outer = outer?;
+    let mut summary: Option<property_sets::SummaryInformation> = None;
     for descriptor in outer
         .descriptors
         .iter()
@@ -264,17 +259,14 @@ fn summary_information_status(
         let Some((bytes, _)) = descriptor_bytes(data, descriptor, outer.inner) else {
             continue;
         };
-        if let Some(summary) = property_sets::parse_summary(&bytes) {
-            if !summaries.contains(&summary) {
-                summaries.push(summary);
+        if let Some(later) = property_sets::parse_summary(&bytes) {
+            match &mut summary {
+                Some(summary) => summary.merge(later),
+                None => summary = Some(later),
             }
         }
     }
-    if summaries.len() == 1 {
-        (Some(summaries.remove(0)), false)
-    } else {
-        (None, summaries.len() > 1)
-    }
+    summary
 }
 
 struct StorageProperties {
@@ -327,14 +319,14 @@ fn storage_properties_in_segments(data: &[u8], segments: &[FinjplSegment]) -> St
             }
         }
     }
-    let document_name = match identities.as_slice() {
-        [name] if !name.is_empty() => Some(name.clone()),
-        _ => None,
-    };
+    // An empty name states no save-time name.
+    let mut stated = identities.into_iter().filter(|name| !name.is_empty());
+    let document_name = stated.next();
+    let document_name_ambiguous = stated.any(|name| Some(&name) != document_name.as_ref());
     StorageProperties {
         external_references,
         document_name,
-        document_name_ambiguous: identities.len() > 1,
+        document_name_ambiguous,
     }
 }
 
@@ -691,6 +683,23 @@ pub(crate) fn coherent_e5_record_count(data: &[u8]) -> usize {
 const E5_RECORD_KINDS: [u8; 4] = [0x03, 0x13, 0x43, 0x53];
 const E5_TEMPLATE_KINDS: [u8; 2] = [0x83, 0xc3];
 
+/// The head of an `E5 0D` record frame.
+pub(crate) struct E5Head<'a> {
+    pub(crate) class_word: u16,
+    pub(crate) record_id: u32,
+    pub(crate) payload: &'a [u8],
+}
+
+/// Read the head of a complete record frame.
+pub(crate) fn e5_head(frame: &[u8]) -> Option<E5Head<'_>> {
+    use crate::layout::e5_record_frame as header;
+    Some(E5Head {
+        class_word: View::u16_le_at(frame, header::CLASS)?,
+        record_id: View::u32_le_at(frame, header::RECORD_ID)?,
+        payload: frame.get(header::LEN..)?,
+    })
+}
+
 /// Return every record frame in a bounded stream region.
 ///
 /// The inventory is every valid `E5 0D` frame of an [`E5_RECORD_KINDS`] kind.
@@ -766,14 +775,15 @@ fn e5_record_walk_count(data: &[u8], start: usize) -> (usize, usize) {
 }
 
 fn e5_frame_end(data: &[u8], position: usize) -> Option<usize> {
-    let header = data.get(position..position.checked_add(13)?)?;
+    use crate::layout::e5_record_frame as frame;
+    let header = data.get(position..position.checked_add(frame::LEN)?)?;
     if header[..2] != E5_MARKER[..2]
         || !(E5_RECORD_KINDS.contains(&header[2]) || E5_TEMPLATE_KINDS.contains(&header[2]))
     {
         return None;
     }
-    let size = usize::from(View::u16_le_at(header, 5)?);
-    let end = position.checked_add(size.checked_add(13)?)?;
+    let size = usize::from(View::u16_le_at(header, frame::PAYLOAD_SIZE)?);
+    let end = position.checked_add(size.checked_add(frame::LEN)?)?;
     (end <= data.len()).then_some(end)
 }
 
@@ -852,7 +862,6 @@ pub(crate) struct Census {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScanNote {
     PreviewUnreadable,
-    SummaryAmbiguous,
     DocumentNameAmbiguous,
     NestedStoreBounded,
     OuterStreamAmbiguous(usize),
@@ -2261,7 +2270,7 @@ pub(crate) fn scan_bytes<'a>(
         None => Vec::new(),
     };
     let (preview, preview_unreadable) = preview_image_status(&data, outer.as_ref());
-    let (summary, summary_ambiguous) = summary_information_status(&data, outer.as_ref());
+    let summary = summary_information(&data, outer.as_ref());
     let outer_stream_ambiguities = outer_stream_ambiguities(ctx, &data, outer.as_ref())?;
     let (outer_container_inventory, preloaded_data) = match outer.as_ref() {
         Some(outer) => outer_container_inventory_charged(Some(ctx), &data, outer)?,
@@ -2301,9 +2310,6 @@ pub(crate) fn scan_bytes<'a>(
     let mut scan_notes = Vec::new();
     if preview_unreadable {
         scan_notes.push(ScanNote::PreviewUnreadable);
-    }
-    if summary_ambiguous {
-        scan_notes.push(ScanNote::SummaryAmbiguous);
     }
     if storage.document_name_ambiguous {
         scan_notes.push(ScanNote::DocumentNameAmbiguous);
