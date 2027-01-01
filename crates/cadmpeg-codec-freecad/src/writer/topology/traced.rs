@@ -170,6 +170,28 @@ impl OnForm<'_, '_, '_> {
         Ok(off <= MAX_GAP_MM && widest <= SLACK.mul_add(limit, off))
     }
 
+    /// `nodes` with one more at the middle of each span that does not follow the
+    /// curve. `None` where such a middle has no place on the surface.
+    fn finer(
+        &self,
+        nodes: &[TraceNode],
+        limit: f64,
+    ) -> Result<Option<Vec<TraceNode>>, ResourceLimit> {
+        let mut finer = Vec::with_capacity(nodes.len());
+        finer.extend(nodes.first());
+        for ends in nodes.windows(2) {
+            let span = TraceSpan::between(&ends[0], &ends[1]);
+            if !self.follows(&span, limit)? {
+                let Some((middle, _)) = self.middle(&span)? else {
+                    return Ok(None);
+                };
+                finer.push(middle);
+            }
+            finer.push(ends[1]);
+        }
+        Ok(Some(finer))
+    }
+
     /// The first places of a trace. An end at a pole takes the angle of its
     /// neighbour. `None` where one of them is at a pole between the ends or off the
     /// surface.
@@ -241,7 +263,7 @@ pub(super) fn traced(
         curve,
         reach,
     };
-    let Some((nodes, beside_pole)) = edge.first_nodes(range)? else {
+    let Some((mut nodes, beside_pole)) = edge.first_nodes(range)? else {
         return Ok(None);
     };
     let limits = TraceLimits {
@@ -249,22 +271,27 @@ pub(super) fn traced(
         depth: DEPTH,
         nodes: MAX_NODES,
     };
-    let trace = trace(
-        &nodes,
-        limits,
-        |span, at| edge.gap(span, at),
-        |span| edge.middle(span),
-    )?;
-    if trace.nodes.len() >= MAX_NODES || trace.off > MAX_GAP_MM {
-        return Ok(None);
-    }
-    // The trace keeps a span that it cannot divide, whatever its gap.
-    for ends in trace.nodes.windows(2) {
-        if !edge.follows(&TraceSpan::between(&ends[0], &ends[1]), limits.gap)? {
+    for _ in 0..DEPTH {
+        let trace = trace(
+            &nodes,
+            limits,
+            |span, at| edge.gap(span, at),
+            |span| edge.middle(span),
+        )?;
+        if trace.nodes.len() >= MAX_NODES || trace.off > MAX_GAP_MM {
             return Ok(None);
         }
+        // The trace measures a span at three places, and keeps one that it
+        // cannot divide whatever its gap.
+        let Some(finer) = edge.finer(&trace.nodes, limits.gap)? else {
+            return Ok(None);
+        };
+        if finer.len() == trace.nodes.len() {
+            return Ok(spline(&finer).map(|nurbs| PcurveGeometry::Nurbs { nurbs }));
+        }
+        nodes = finer;
     }
-    Ok(spline(&trace.nodes).map(|nurbs| PcurveGeometry::Nurbs { nurbs }))
+    Ok(None)
 }
 
 #[cfg(test)]

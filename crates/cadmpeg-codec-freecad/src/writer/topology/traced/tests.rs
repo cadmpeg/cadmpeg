@@ -8,6 +8,7 @@ use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv};
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, SphereSurface, TorusSurface,
 };
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -135,6 +136,36 @@ fn a_pole_between_the_first_places_of_a_trace_is_found() {
             Ok(None),
             "{range:?}"
         );
+    }
+}
+
+#[test]
+fn a_curve_with_a_corner_beside_a_cylinder_keeps_an_image_that_follows_it() {
+    const BESIDE: f64 = 3e-3;
+    let cylinder = CylinderSurface::try_new(ORIGIN, Z, X, RADIUS).expect("a cylinder");
+    let form = RevolvedForm::from(&cylinder);
+    let at = |angle: f64, height: f64| {
+        let (sine, cosine) = angle.sin_cos();
+        let radius = RADIUS + BESIDE;
+        Point3::new(radius * cosine, radius * sine, height)
+    };
+    for step in 1..40 {
+        let corner = f64::from(step) / 40.0;
+        let poles = vec![at(0.0, 0.0), at(0.02, 0.1), at(0.03, -0.1)];
+        let curve =
+            NurbsCurve::from_checked_lanes(1, vec![0.0, 0.0, corner, 1.0, 1.0], poles, None, false)
+                .expect("a curve");
+        let curve = SolvedCurveGeometry::Nurbs(curve);
+        let image = traced(Standard, form, &curve, [0.0, 1.0], [GAP / 20.0, GAP])
+            .expect("no limit")
+            .unwrap_or_else(|| panic!("an image with a corner at {corner}"));
+        for part in 0..=997 {
+            let t = f64::from(part) / 997.0;
+            let uv = pcurve_uv(Standard, &image, t).expect("a point").get();
+            let on_curve = curve_point(Standard, &curve, t).expect("a point").get();
+            let gap = place(&form, uv).distance(on_curve);
+            assert!(gap <= BESIDE + GAP, "{corner}, {t}: {gap}");
+        }
     }
 }
 
