@@ -14,6 +14,9 @@ use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut, DesignWorkPlaneTransform,
 };
 use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FiniteReal;
 
 pub(crate) const OFFSET_REF_TYPE: u32 = 2;
 pub(crate) const ANGLE_REF_TYPE: u32 = 3;
@@ -110,6 +113,7 @@ pub(crate) fn solved_frame(
         work_plane_construction: None,
         input_selections: None,
         work_plane_entity: None,
+        work_plane_component_transform: None,
     })
 }
 
@@ -240,6 +244,7 @@ enum PlaneBody {
     Scope {
         scope_record_index: u32,
         display_name: Option<String>,
+        frame: Option<SketchPlacementMatrix>,
     },
     NullScope {
         display_name: Option<String>,
@@ -262,6 +267,32 @@ fn take_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<ScopeReferen
     }
 }
 
+/// The frame of a plane entity whose origin, u direction, and v direction stand
+/// at `offsets` from `body_start`.
+fn entity_frame(
+    framed_bytes: &[u8],
+    body_start: usize,
+    offsets: [usize; 3],
+) -> Option<SketchPlacementMatrix> {
+    let vector = |offset: usize| {
+        let values = cadmpeg_f3d_native::bytes::finite_reals_at::<3>(
+            framed_bytes,
+            body_start.checked_add(offset)?,
+        )?;
+        Some(Vector3::from(values.map(FiniteReal::get)))
+    };
+    let [origin, u, v] = offsets.map(vector);
+    let (origin, u, v) = (origin?, u?, v?);
+    let normal = u.cross(v);
+    SketchPlacementMatrix::try_from([
+        [u.x, v.x, normal.x, origin.x],
+        [u.y, v.y, normal.y, origin.y],
+        [u.z, v.z, normal.z, origin.z],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
+    .ok()
+}
+
 fn constructed_plane_scope(framed_bytes: &[u8], entity_id: u64, version: u32) -> Option<PlaneBody> {
     use crate::layout::constructed_plane_entity_prefix as prefix;
     use crate::layout::constructed_plane_entity_without_id as body;
@@ -276,6 +307,11 @@ fn constructed_plane_scope(framed_bytes: &[u8], entity_id: u64, version: u32) ->
                 ScopeReference::Scope(scope_record_index) => Some(PlaneBody::Scope {
                     scope_record_index,
                     display_name: None,
+                    frame: entity_frame(
+                        framed_bytes,
+                        body_start,
+                        [body::ORIGIN, body::U_DIRECTION, body::V_DIRECTION],
+                    ),
                 }),
                 ScopeReference::Null => Some(PlaneBody::NullScope { display_name: None }),
             }
@@ -317,6 +353,11 @@ fn parse_constructed_plane_display_name(framed_bytes: &[u8], entity_id: u64) -> 
         ScopeReference::Scope(scope_record_index) => PlaneBody::Scope {
             scope_record_index,
             display_name,
+            frame: entity_frame(
+                framed_bytes,
+                body_start,
+                [body::ORIGIN, body::U_DIRECTION, body::V_DIRECTION],
+            ),
         },
         ScopeReference::Null => PlaneBody::NullScope { display_name },
     })
@@ -328,6 +369,7 @@ struct ConstructedPlaneEntity {
     version: u32,
     scope_record_index: u32,
     display_name: Option<String>,
+    frame: Option<SketchPlacementMatrix>,
 }
 
 #[derive(Default)]
@@ -458,6 +500,7 @@ fn decode_constructed_plane_entities(
                 Some(PlaneBody::Scope {
                     scope_record_index,
                     display_name,
+                    frame: plane_frame,
                 }) => {
                     out.push(ConstructedPlaneEntity {
                         entry_name: entry.name.clone(),
@@ -465,6 +508,7 @@ fn decode_constructed_plane_entities(
                         version,
                         scope_record_index,
                         display_name,
+                        frame: plane_frame,
                     });
                 }
                 Some(PlaneBody::NullScope {
@@ -511,7 +555,7 @@ fn feature_names(
 }
 
 /// Give each `WorkPlane` frame the constructed plane entity that references its
-/// scope.
+/// scope, and the frame of that entity where it differs.
 fn bind_plane_entities(
     entities: &[ConstructedPlaneEntity],
     scopes: &mut [DesignParameterScope],
@@ -530,7 +574,7 @@ fn bind_plane_entities(
                 types, entry_name,
             );
         let mut by_scope = std::collections::BTreeMap::<u32, Vec<u32>>::new();
-        for entity in entities {
+        for entity in &entities {
             let Ok(record) = u32::try_from(entity.entity_id) else {
                 continue;
             };
@@ -551,6 +595,14 @@ fn bind_plane_entities(
                 .and_then(|entities| entity_of_scope(scope.record_index, entities));
             if let Some(frame) = scope.work_plane_frame_mut() {
                 frame.work_plane_entity = entity;
+                frame.work_plane_component_transform = entity
+                    .and_then(|record| {
+                        entities
+                            .iter()
+                            .find(|candidate| candidate.entity_id == u64::from(record))
+                    })
+                    .and_then(|candidate| candidate.frame)
+                    .filter(|own| !own.agrees_with(frame.work_plane_transform));
             }
         }
     }
