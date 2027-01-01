@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The features whose computation failed, by the status record that the tail of
-//! their scope names.
+//! The features whose computation is assumed to have failed, by the status
+//! record that the tail of their scope names.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
@@ -18,10 +18,10 @@ use super::tail_marker::status_word;
 use crate::container::ContainerScan;
 use crate::metastream::IndexedRecordOffsets;
 
-/// The status word of a feature that has no result of its own.
+/// The status word that is read as a failed computation (DR-886).
 const FAILED: u32 = 3;
 
-/// The scopes of the features whose computation failed, by native id.
+/// The scopes of the features whose status word is [`FAILED`], by native id.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct FailedSteps(pub(crate) BTreeSet<String>);
 

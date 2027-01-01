@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The loss of a feature whose status record states a failed computation.
+//! The loss of a feature whose status record stores the word of a failed
+//! computation.
 
 use std::io::Cursor;
 

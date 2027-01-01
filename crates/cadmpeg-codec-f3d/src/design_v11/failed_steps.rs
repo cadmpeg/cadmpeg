@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The features whose computation failed in the source.
+//! The features whose computation is assumed to have failed in the source.
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
@@ -23,7 +23,7 @@ pub(crate) fn charge(failed: &FailedSteps, features: &[Feature], losses: &mut Ve
                 failed.contains(scope).then(|| {
                     F3dLossCode::FeatureComputationFailed
                         .note(format!(
-                            "feature {}: the status record of its scope {scope} states that the computation failed: the state after the feature has the bodies of the state before it.",
+                            "feature {}: its computation is assumed to have failed, because the status record of its scope {scope} stores the word 3. The state after the feature is then assumed to have the bodies of the state before it (DR-886).",
                             feature.id
                         ))
                         .with_entity(feature.id.as_str())

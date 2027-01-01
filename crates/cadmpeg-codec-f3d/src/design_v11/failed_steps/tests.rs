@@ -30,6 +30,7 @@ fn a_failed_feature_is_charged_and_its_state_stays_current() {
     assert_eq!(loss.code, F3dLossCode::FeatureComputationFailed.kind());
     assert_eq!(loss.entity.as_deref(), Some(id("base").as_str()));
     assert!(loss.is_about(scope(1)));
+    assert!(loss.message.contains("is assumed to have failed"));
     let mut evaluations = ir.design.evaluations.iter();
     assert!(evaluations.all(|evaluation| evaluation.status == EvaluationStatus::Current));
 }

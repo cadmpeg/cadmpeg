@@ -62,7 +62,7 @@ fn read(tail: Tail, word: u32) -> (FailedSteps, String) {
 }
 
 #[test]
-fn the_status_word_of_a_scope_tells_whether_its_feature_failed() {
+fn the_status_word_3_of_a_scope_is_read_as_a_failed_feature() {
     for tail in [Tail::Plain, Tail::Marked, Tail::Typed] {
         for (word, expected) in [(0, false), (2, false), (3, true)] {
             let (failed, id) = read(tail, word);
