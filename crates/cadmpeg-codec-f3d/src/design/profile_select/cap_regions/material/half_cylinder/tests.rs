@@ -260,6 +260,7 @@ fn a_line_through_an_end_of_an_edge_on_a_side_wall_is_read_from_the_other_side()
         bounds: Some([at(4.0, 0.0, 2.7), at(5.0, 0.5, 3.0)]),
         chords: Some(vec![chord((5.0, 0.0), (4.0, 0.5))]),
     };
-    let halves = read(&level(), &[circle(0.0), edge]);
-    assert_heights([heights(&halves, (2.0, 0.0))[1], None], [Some(3.0), None]);
+    let [_, upper] = read(&level(), &[circle(0.0), edge]);
+    let met = upper.meets(Point2::new(2.0, 0.0), TOLERANCE);
+    assert!(matches!(met, Meets::At(height) if (height - 3.0).abs() < 1.0e-9));
 }
