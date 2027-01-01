@@ -109,3 +109,64 @@ fn the_taper_of_a_walled_cut_is_an_assumption() {
         );
     }
 }
+
+fn of_start(document: Document) -> Stated {
+    let document = length(document, "AlongDistance", 8.0);
+    angle(document, "TaperAngle", 0.1).stated()
+}
+
+fn origin_draft(taper: usize) -> ExtrudeDraft {
+    ExtrudeDraft {
+        end: Some(negated(taper)),
+        neutral: Some(DraftNeutral::Origin),
+        holes: Some(HoleDraft::WithRegion),
+        ..ExtrudeDraft::new()
+    }
+}
+
+#[test]
+fn a_one_sided_taper_runs_from_a_start_parallel_to_the_profile() {
+    let native = cadmpeg_ir::codec_name!("f3d:TaperAngle");
+    let offset = Form {
+        start: DesignExtrudeStart::OffsetProfilePlane,
+        ..DISTANCE
+    };
+    let stated = of_start(length(document(offset), "ProfileOffset", 2.0));
+    assert!(matches!(
+        extrude(&stated).origin,
+        Some(ExtrudeOrigin::Offset(_))
+    ));
+    assert_eq!(extrude(&stated).draft, Some(origin_draft(2)));
+    assert!(!extrude(&stated).native_options.contains_key(&native));
+
+    let at_face = Form {
+        start: DesignExtrudeStart::FromFace,
+        ..DISTANCE
+    };
+    for (normal, parallel) in [(UP, true), (Vector3::new(0.8, 0.0, 0.6), false)] {
+        let start = faces(1, 120, 121, DesignExtrudeFaceRole::Start);
+        let stated = of_start(over_face(at_face, normal, false).groups([start]));
+        assert!(matches!(
+            extrude(&stated).origin,
+            Some(ExtrudeOrigin::Faces { .. })
+        ));
+        assert_eq!(extrude(&stated).draft, parallel.then(|| origin_draft(1)));
+        assert_ne!(
+            extrude(&stated).native_options.contains_key(&native),
+            parallel
+        );
+    }
+}
+
+#[test]
+fn a_symmetric_taper_from_an_offset_start_is_an_option() {
+    let form = Form {
+        start: DesignExtrudeStart::OffsetProfilePlane,
+        ..to(DesignExtrudeExtent::SymmetricDistance)
+    };
+    let stated = of_start(length(document(form), "ProfileOffset", 2.0));
+    assert_eq!(extrude(&stated).draft, None);
+    assert!(extrude(&stated)
+        .native_options
+        .contains_key(&cadmpeg_ir::codec_name!("f3d:TaperAngle")));
+}

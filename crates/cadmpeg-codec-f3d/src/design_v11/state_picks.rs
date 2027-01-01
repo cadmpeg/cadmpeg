@@ -3307,6 +3307,17 @@ enum OffsetParentState {
     Resolved,
 }
 
+/// What the members of a selection take from the document.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Resolving {
+    /// The entities of the states at the anchor. `asm_slot_direct` reads the
+    /// native integer of a pick as the slot of its face.
+    Entities { asm_slot_direct: bool },
+    /// The features that create the bodies. The anchor names a state that the
+    /// document does not store, so the picks state no entity.
+    CreatorsAlone,
+}
+
 /// What the picks of the present selection place.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DatumPicks {
@@ -4047,8 +4058,12 @@ impl FeatureWalker<'_, '_> {
         path_prefix: &str,
         members: &mut Members<Picked, O>,
         expected: ExpectedKind,
-        asm_slot_direct: bool,
+        resolving: Resolving,
     ) {
+        let asm_slot_direct = resolving
+            == Resolving::Entities {
+                asm_slot_direct: true,
+            };
         let mut picks = members.as_slice().to_vec();
         let mut any = false;
         let mut new_marks = Vec::new();
@@ -4093,8 +4108,9 @@ impl FeatureWalker<'_, '_> {
                     continue;
                 }
             }
-            if let Some((entities, exactness)) = self
-                .resolve_pick_entity(stored, pick, expected, asm_slot_direct)
+            if let Some((entities, exactness)) = (resolving != Resolving::CreatorsAlone)
+                .then(|| self.resolve_pick_entity(stored, pick, expected, asm_slot_direct))
+                .flatten()
                 .filter(|(entities, _)| {
                     entities
                         .iter()
@@ -4386,7 +4402,7 @@ impl FeatureWalker<'_, '_> {
                         &format!("value.{at}.picks.value"),
                         members,
                         expected,
-                        false,
+                        Resolving::CreatorsAlone,
                     );
                 }
             }
@@ -4406,7 +4422,7 @@ impl FeatureWalker<'_, '_> {
                     &format!("value.{at}.picks.value"),
                     members,
                     expected,
-                    asm_slot_direct,
+                    Resolving::Entities { asm_slot_direct },
                 );
             }
             Picks::Rule {
@@ -4420,7 +4436,7 @@ impl FeatureWalker<'_, '_> {
                         &format!("value.{at}.picks.value.terms.{t}.seeds"),
                         &mut term.seeds,
                         expected.of_seeds(&term.rule),
-                        asm_slot_direct,
+                        Resolving::Entities { asm_slot_direct },
                     );
                 }
                 for (t, term) in excluded.iter_mut().enumerate() {
@@ -4429,7 +4445,7 @@ impl FeatureWalker<'_, '_> {
                         &format!("value.{at}.picks.value.excluded.{t}.seeds"),
                         &mut term.seeds,
                         expected.of_seeds(&term.rule),
-                        asm_slot_direct,
+                        Resolving::Entities { asm_slot_direct },
                     );
                 }
                 if let Some(members) = resolved {
@@ -4487,7 +4503,9 @@ impl FeatureWalker<'_, '_> {
                     &format!("value.{at}.picks.value"),
                     members,
                     ExpectedKind::Body,
-                    false,
+                    Resolving::Entities {
+                        asm_slot_direct: false,
+                    },
                 );
                 return;
             }

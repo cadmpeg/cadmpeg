@@ -92,7 +92,7 @@ rows.append(dict(label='synthetic-common-data',type_guid=COMMON,version=0,module
 # Text bodies with independent style and orientation states.
 rows=[]
 presentation=bytes([0,0,0,0,1])+struct.pack('<5f',0.,0.,0.,1.,1.)+bytes(5)
-for i,(style,weight,neutral) in enumerate([(0,400,True),(1,750,True),(2,400,False),(3,750,False),(0,400,False),(0,400,False)]):
+for i,(style,weight,neutral) in enumerate([(0,400,True),(1,750,True),(2,400,False),(3,750,False),(0,400,True),(0,400,True)]):
  text='Synthetic '+str(i);font='Arial';legacy_style=i in [1,2,3];version=4 if legacy_style else 0
  raw=a('376')+q(20+i)+a('')
  raw+=(b'\1'+u(0)) if legacy_style else b'\0'
