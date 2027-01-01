@@ -287,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_texture_unit_omits_connected_texture_and_counts_loss() {
+    fn unknown_texture_unit_keeps_the_texture_and_counts_the_distance() {
         let texture_guid = "unknown-unit-texture";
         let color = diffuse_record(texture_guid);
         let texture = DecodedRecord {
@@ -318,7 +318,7 @@ mod tests {
         }];
         let catalog = project_fixture(&instances).expect("catalog projects the valid appearance");
         assert_eq!(catalog.untyped_distances, 1);
-        assert!(catalog.appearances[0].textures.is_empty());
+        assert_eq!(catalog.appearances[0].textures.len(), 1);
     }
 
     #[test]

@@ -142,3 +142,23 @@ fn a_node_that_holds_only_an_assembly_node_is_an_assembly() {
     assert_eq!(parents, [Some(1), None]);
     assert_eq!(tree.assemblies[0].end, tree.assemblies[1].end);
 }
+
+#[test]
+fn a_record_shorter_than_its_header_costs_only_that_record() {
+    let mut short = 8_u32.to_le_bytes().to_vec();
+    short.extend_from_slice(&0x0009_b401_u32.to_le_bytes());
+    short.extend_from_slice(&ACIS.to_le_bytes());
+    let payload = node(&[node(&[
+        record(ACIS, b"first"),
+        short,
+        record(ACIS, b"last"),
+    ])]);
+    let tree = read(View::over_retained(&payload)).unwrap();
+    let bodies: Vec<_> = tree
+        .records
+        .iter()
+        .map(|record| record.bytes.window())
+        .collect();
+    assert_eq!(bodies, [b"first".as_slice(), b"last".as_slice()]);
+    assert_eq!(tree.unread.len(), 1);
+}

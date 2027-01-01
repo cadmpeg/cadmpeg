@@ -64,6 +64,7 @@ use crate::selection::input_selection;
 use crate::sketches::arc_record::ArcLayout;
 use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
 use crate::slots::{double_object, named, real_at, MARK_REF};
+use crate::units::positive_mm;
 use crate::units::MM_PER_M;
 
 /// The function of the part that stores a pattern's profile (§8.1).
@@ -704,8 +705,7 @@ fn check_curve_station_vectors(
         .ok_or_else(|| "a curve-pattern station tangent is truncated".to_owned())?;
     let tz = View::f64_le_at(bytes, tz_at)
         .ok_or_else(|| "a curve-pattern station tangent is truncated".to_owned())?;
-    let len = tx.hypot(ty).hypot(tz);
-    if !len.is_finite() || (len - 1.0).abs() > CURVE_PATTERN_UNIT_TOL {
+    if !Vector3::new(tx, ty, tz).is_unit_within(CURVE_PATTERN_UNIT_TOL) {
         return Err("a curve-pattern station tangent is not a unit vector".to_owned());
     }
     Ok(())
@@ -774,9 +774,7 @@ fn read_curve_pattern(
         CURVE_PATTERN_PITCH_SLOT,
         "pitch",
     )?;
-    if !pitch_m.is_finite() || pitch_m <= 0.0 {
-        return Err("the curve-pattern spacing is not a positive finite length".to_owned());
-    }
+    let pitch = positive_mm(pitch_m, "curve-pattern spacing")?;
     let station_end = CURVE_PATTERN_NEXT_STATION
         .checked_add(
             count
@@ -843,8 +841,7 @@ fn read_curve_pattern(
     if !matches!(path.picks, Picks::Named(_)) {
         return Err("the curve-pattern drive curve proxy stores no readable edge".to_owned());
     }
-    let pitch_mm = Length::new(pitch_m * MM_PER_M)
-        .ok_or_else(|| "the curve-pattern spacing overflows millimetres".to_owned())?;
+    let pitch_mm = Length::from(pitch);
     let selection = seeds.selection(group.id, smart.seeds.clone())?;
     let run = PatternRun::new(
         Spacing::Pitch {

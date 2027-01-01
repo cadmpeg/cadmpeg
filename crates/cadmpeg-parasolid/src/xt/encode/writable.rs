@@ -61,9 +61,7 @@ use cadmpeg_ir::geometry::{
     procedural_surfaces::ProceduralSurfaceDefinition, CurveGeometry, SolvedCurveGeometry,
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{
-    CurveId, EdgeId, LoopId, PcurveId, ProceduralSurfaceId, SurfaceId, VertexId,
-};
+use cadmpeg_ir::ids::{CurveId, EdgeId, PcurveId, ProceduralSurfaceId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -92,6 +90,7 @@ use crate::xt::carrier::pcurves::{
 };
 use crate::xt::emitted::polar_fit::fitted_polar_pcurve;
 use crate::xt::project::{canonical_trim_range, polyline_vertex_range, range_points, EdgeEnds};
+use cadmpeg_ir::topology::owners::surfaces_of_loops;
 pub use edge_forms::exact_edge_pcurve_uses;
 use edge_forms::without_point_edges;
 use opaque::{curve_supports, without_opaque_carriers};
@@ -485,11 +484,7 @@ fn without_unreached_pcurve_uses(
             &context,
             model_geometry_work_limit(MAX_ADAPTIVE_GEOMETRY_WORK, model.coedges.len()),
         );
-        let loop_surfaces: BTreeMap<&LoopId, &SurfaceId> = model
-            .faces
-            .iter()
-            .flat_map(|face| face.loops.stated().map(move |loop_| (loop_, &face.surface)))
-            .collect();
+        let loop_surfaces = surfaces_of_loops(&model.faces, &model.loops);
         let mut unreached = Vec::new();
         for coedge in &model.coedges {
             let Some(surface) = loop_surfaces.get(&coedge.owner_loop) else {

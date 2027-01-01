@@ -2,27 +2,23 @@
 //! The instance space of one occurrence: its chain from the root, the
 //! composed placement of the chain, and the bodies of its subtree.
 //!
-//! The chain climbs from the occurrence to the definition that owns it, then
-//! to the one occurrence that places that definition, until it reaches the
-//! root definition. Each occurrence's transform applies inside the one above
-//! it, so the placement is `T(top) ∘ … ∘ T(occurrence)`. The subtree composes
-//! the same way downward: an occurrence `C` that the prototype of `O` owns is
-//! placed by `placement(O) ∘ T(C)`. `T` of an instance is the transform that
-//! the outermost occurrence above it states for its path, where one does
-//! (§8.1). A body that a subtree member shows is placed by its own transform
+//! The chain is the one path in the current state of the document from a root
+//! definition to the occurrence. Each occurrence's transform applies inside
+//! the one above it, so the placement is `T(top) ∘ … ∘ T(occurrence)`. The
+//! subtree composes the same way downward: an occurrence `C` in the part that
+//! `O` places is placed by `placement(O) ∘ T(C)`. An occurrence without a
+//! stated placement is measured at the origin of its owner, and the space
+//! names it. A body that a subtree member shows is placed by its own transform
 //! first, then by that member's placement. The queried occurrence ignores its
 //! own suppression so it can be measured directly; descendant occurrences in
 //! its subtree respect suppression and inactive definitions.
 
-use crate::{fast_map_with_capacity, FastMap};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
-use cadmpeg_ir::products::{
-    owner, sole, InstanceState, Occurrence, Placements, ProductDefinition, Storage,
-};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::queries::placed::{PlacementRefusal, MAX_PLACED_INSTANCES};
-use cadmpeg_ir::queries::presence::Presence;
+use cadmpeg_ir::queries::{CurrentInstance, Placement, Shows};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -45,36 +41,6 @@ impl Space<'_> {
     pub(crate) const fn unavailable(&self) -> Option<&Unavailable<()>> {
         self.report.unavailable.as_ref()
     }
-}
-
-pub(crate) fn chain<'ir>(
-    ir: &'ir CadIr,
-    above: &[&'ir Occurrence],
-    occurrence: &'ir Occurrence,
-) -> Option<Vec<&'ir Occurrence>> {
-    let model = &ir.model;
-    let mut listed: Vec<&'ir Occurrence> = above.to_vec();
-    listed.push(occurrence);
-    let mut seen = BTreeSet::new();
-    for entry in &listed {
-        if !seen.insert(entry.id.as_str()) {
-            return None;
-        }
-    }
-    let placements = Placements::new(&model.product_definitions, &model.occurrences);
-    for pair in listed.windows(2) {
-        let owner = placements.owner(&pair[1].id)?;
-        if owner.id != pair[0].prototype {
-            return None;
-        }
-    }
-    let mut chain = placements.path_to(listed[0], ProductDefinition::is_root, sole)?;
-    chain.extend(listed.into_iter().skip(1));
-    Some(chain)
-}
-
-fn placed(path: &[&Occurrence]) -> Transform {
-    InstanceState::of(path).transform.unwrap_or_default()
 }
 
 fn scaled(transform: Transform) -> bool {
@@ -101,62 +67,64 @@ impl FirstFailure {
 }
 
 struct Member<'ir> {
-    occurrence: &'ir Occurrence,
+    occurrence: &'ir str,
     parent: &'ir str,
+    prototype: Option<&'ir str>,
     placement: Option<Transform>,
     bodies: &'ir [BodyId],
 }
 
+/// The occurrences that a space takes at the origin of their owners.
+#[derive(Default)]
+struct AtOrigin(Vec<String>);
+
+impl AtOrigin {
+    fn or_origin(&mut self, occurrence: &str, placement: Placement) -> Transform {
+        match placement {
+            Placement::At(placement) => placement,
+            Placement::Unstated => {
+                self.0.push(occurrence.to_owned());
+                Transform::identity()
+            }
+        }
+    }
+}
+
+/// The space of the occurrence `id` below those of `above`. `None` where the
+/// document holds one of them not.
 pub(crate) fn space<'ir>(
     ir: &'ir CadIr,
     above: &[OccurrenceId],
     id: &OccurrenceId,
 ) -> Option<Space<'ir>> {
-    let model = &ir.model;
-    let definitions = model.product_definitions.as_slice();
-    let mut by_id: FastMap<&str, &'ir Occurrence> = fast_map_with_capacity(model.occurrences.len());
-    for occurrence in &model.occurrences {
-        by_id.insert(occurrence.id.as_str(), occurrence);
-    }
-    let mut owned: FastMap<&str, Vec<&'ir Occurrence>> = fast_map_with_capacity(definitions.len());
-    let mut local = fast_map_with_capacity(definitions.len());
-    for definition in definitions {
-        if !matches!(definition.storage, Storage::External(_)) {
-            local.entry(definition.id.as_str()).or_insert(definition);
-        }
-        owned.insert(
-            definition.id.as_str(),
-            definition
-                .occurrences
-                .iter()
-                .filter_map(|child| by_id.get(child.as_str()).copied())
-                .collect(),
-        );
-    }
-    let occurrence = *by_id.get(id.as_str())?;
-    let above = above
-        .iter()
-        .map(|id| by_id.get(id.as_str()).copied())
-        .collect::<Option<Vec<_>>>()?;
-    let name = occurrence.id.as_str();
-    let definition = |entry: &Occurrence| local.get(entry.prototype.as_str()).copied();
-    let prototype = definition(occurrence);
-    let chain = chain(ir, &above, occurrence);
-    let mut failure = FirstFailure::default();
-    let mut world = None;
-    let path = chain.clone().unwrap_or_else(|| vec![occurrence]);
-    let root = owner(definitions, &path[0].id).filter(|_| chain.is_some());
-    let shown = |path: &[&'ir Occurrence]| -> &'ir [BodyId] {
-        let fallback = path.last().and_then(|last| definition(last));
-        match (root, fallback) {
-            (Some(root), Some(prototype)) => {
-                crate::instances::resolve_shown_bodies(root, prototype, path, &local)
-            }
-            (_, Some(prototype)) => &prototype.bodies,
-            _ => &[],
-        }
+    let held = |id: &OccurrenceId| {
+        let mut occurrences = ir.model.occurrences.iter();
+        occurrences
+            .find(|occurrence| &occurrence.id == id)
+            .map(|occurrence| &occurrence.id)
     };
-    let chain_transforms: Vec<Transform> = (1..=path.len()).map(|to| placed(&path[..to])).collect();
+    let target = held(id)?;
+    for id in above {
+        held(id)?;
+    }
+    let name = target.as_str();
+    let chain = ir.path_from_root(above, target);
+    let mut failure = FirstFailure::default();
+    let mut at_origin = AtOrigin::default();
+    let path = chain.clone().unwrap_or_else(|| vec![target]);
+    let CurrentInstance {
+        placements: steps,
+        prototype,
+        entry,
+        products,
+    } = ir.current_instance(&path)?;
+    let local =
+        |definition: &ProductDefinition| !matches!(definition.storage, Storage::External(_));
+    let mut world = None;
+    let entry = entry.map(|entry| (entry, &products.definitions[entry]));
+    let prototype = entry
+        .filter(|(_, shown)| local(shown.stored))
+        .map(|_| prototype.as_str());
     match &chain {
         None => failure.note(
             UnavailableReason::PlacementOccurrenceChainBroken,
@@ -164,14 +132,19 @@ pub(crate) fn space<'ir>(
             "the occurrence's chain does not reach the root definition",
         ),
         Some(chain) => {
+            let transforms: Vec<Transform> = chain
+                .iter()
+                .zip(&steps)
+                .map(|(id, placement)| at_origin.or_origin(id.as_str(), *placement))
+                .collect();
             if let Some((scaled, _)) = chain
                 .iter()
-                .zip(&chain_transforms)
+                .zip(&transforms)
                 .find(|(_, transform)| scaled(**transform))
             {
                 failure.note(
                     UnavailableReason::PlacementOccurrenceScale,
-                    scaled.id.as_str(),
+                    scaled.as_str(),
                     "an occurrence of the chain has a transform that scales",
                 );
             } else if prototype.is_none() {
@@ -181,7 +154,7 @@ pub(crate) fn space<'ir>(
                     "the occurrence's prototype is external or does not resolve",
                 );
             }
-            let composed = chain_transforms
+            let composed = transforms
                 .iter()
                 .try_fold(Transform::identity(), |placed, member| {
                     placed.compose(*member)
@@ -214,31 +187,27 @@ pub(crate) fn space<'ir>(
                 }
             }
         };
-    place(shown(&path), world, &mut failure);
-    let presence = Presence::new(ir);
+    if let Some((_, shown)) = entry.filter(|_| prototype.is_some()) {
+        place(shown.bodies, world, &mut failure);
+    }
     let mut members: Vec<Member<'ir>> = Vec::new();
-    let mut pending: VecDeque<(
-        &'ir Occurrence,
-        Option<Transform>,
-        usize,
-        Vec<&'ir Occurrence>,
-    )> = VecDeque::from([(occurrence, world, 0, path)]);
-    'subtree: while let Some((parent_occurrence, placement, depth, path)) = pending.pop_front() {
-        let parent = parent_occurrence.id.as_str();
-        let children = owned
-            .get(parent_occurrence.prototype.as_str())
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        if depth > model.occurrences.len() && !children.is_empty() {
-            failure.note(
-                UnavailableReason::PlacementOccurrenceChainBroken,
-                parent,
-                "the subtree's definitions place one another",
-            );
-            break;
-        }
-        for &child in children {
-            let child_name = child.id.as_str();
+    let mut pending = VecDeque::from_iter(entry.map(|(entry, _)| (name, entry, world)));
+    'subtree: while let Some((parent, entry, placement)) = pending.pop_front() {
+        for child in &products.definitions[entry].occurrences {
+            let child_name = child.stored.id.as_str();
+            let shown = match child.shows {
+                Shows::Nothing(_) => continue,
+                Shows::Definition(entry) => Some((entry, &products.definitions[entry])),
+                Shows::Unheld => None,
+                Shows::Cyclic => {
+                    failure.note(
+                        UnavailableReason::PlacementOccurrenceChainBroken,
+                        parent,
+                        "the subtree's definitions place one another",
+                    );
+                    continue;
+                }
+            };
             if members.len() >= MAX_PLACED_INSTANCES {
                 failure.note(
                     UnavailableReason::EvaluationWorkExhausted,
@@ -248,12 +217,7 @@ pub(crate) fn space<'ir>(
                 members.clear();
                 break 'subtree;
             }
-            let mut child_path = path.clone();
-            child_path.push(child);
-            if presence.absence(&child_path).is_some() {
-                continue;
-            }
-            let child_transform = placed(&child_path);
+            let child_transform = at_origin.or_origin(child_name, child.placement);
             if scaled(child_transform) {
                 failure.note(
                     UnavailableReason::PlacementOccurrenceScale,
@@ -261,7 +225,8 @@ pub(crate) fn space<'ir>(
                     "an occurrence of the subtree has a transform that scales",
                 );
             }
-            if definition(child).is_none() {
+            let held = shown.filter(|(_, shown)| local(shown.stored));
+            if held.is_none() {
                 failure.note(
                     UnavailableReason::PlacementPrototypeUnresolved,
                     child_name,
@@ -280,15 +245,16 @@ pub(crate) fn space<'ir>(
                     })
                     .ok()
             });
-            let child_bodies = shown(&child_path);
+            let child_bodies = held.map_or(&[][..], |(_, shown)| shown.bodies);
             place(child_bodies, child_placement, &mut failure);
             members.push(Member {
-                occurrence: child,
+                occurrence: child_name,
                 parent,
+                prototype: held.map(|_| child.prototype.as_str()),
                 placement: child_placement,
                 bodies: child_bodies,
             });
-            pending.push_back((child, child_placement, depth + 1, child_path));
+            pending.extend(shown.map(|(entry, _)| (child_name, entry, child_placement)));
         }
     }
     if bodies.is_empty() {
@@ -308,10 +274,9 @@ pub(crate) fn space<'ir>(
     let descendants = members
         .iter()
         .map(|member| DescendantMeasures {
-            occurrence: member.occurrence.id.as_str().to_owned(),
+            occurrence: member.occurrence.to_owned(),
             parent: member.parent.to_owned(),
-            prototype: definition(member.occurrence)
-                .map(|definition| definition.id.as_str().to_owned()),
+            prototype: member.prototype.map(str::to_owned),
             transform: rows(member.placement),
             bodies: member
                 .bodies
@@ -323,13 +288,14 @@ pub(crate) fn space<'ir>(
     Some(Space {
         report: OccurrenceMeasures {
             occurrence: name.to_owned(),
-            prototype: prototype.map(|definition| definition.id.as_str().to_owned()),
+            prototype: prototype.map(str::to_owned),
             chain: chain
                 .unwrap_or_default()
                 .iter()
-                .map(|member| member.id.as_str().to_owned())
+                .map(|member| member.as_str().to_owned())
                 .collect(),
             transform: rows(world),
+            unstated_placements: at_origin.0,
             bodies: bodies.iter().map(|body| (*body).to_owned()).collect(),
             descendants,
             unavailable,

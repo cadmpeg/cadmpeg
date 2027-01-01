@@ -33,6 +33,7 @@ pub(crate) enum QifLossCode {
     SchemaDependencyUnresolved,
     SignatureNotVerified,
     SharedQpidConflict,
+    AppearanceUnreadable,
     TextCharactersOmitted,
 }
 }
@@ -113,6 +114,10 @@ impl QifLossCode {
             Self::SignatureNotVerified => (
                 "document.signature-not-verified",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::AppearanceUnreadable => (
+                "appearance.unreadable",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::SharedQpidConflict => (
                 "document.shared-qpid-conflict",
@@ -212,6 +217,7 @@ mod tests {
                 QifLossCode::SharedQpidConflict,
                 "document.shared-qpid-conflict",
             ),
+            (QifLossCode::AppearanceUnreadable, "appearance.unreadable"),
             (
                 QifLossCode::TextCharactersOmitted,
                 "text.characters-omitted",

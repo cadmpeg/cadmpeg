@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::index::StandardIndex;
 use cadmpeg_ir::math::period::whole_periods;
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 use cadmpeg_lower::joined_knots::{knot_runs, Direction};
@@ -181,7 +181,9 @@ impl Trim {
     /// The record of the curve. A line there has unit speed.
     fn text(&self) -> String {
         match &self.image {
-            Image::Line { start, rate } if (rate.u.hypot(rate.v) - 1.0).abs() <= EPS_UNIT_SPEED => {
+            Image::Line { start, rate }
+                if Vector3::new(rate.u, rate.v, 0.0).is_unit_within(EPS_UNIT_SPEED) =>
+            {
                 format!(
                     "1 {} {} {} {}\n",
                     rate.u.mul_add(-self.range[0], start.u),

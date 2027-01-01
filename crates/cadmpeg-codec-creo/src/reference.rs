@@ -296,8 +296,12 @@ pub(crate) fn ellipse_carrier(conic: &ReferenceConic) -> Option<ReferenceEllipse
     let center_checked = frame.three_at(9).map(FinitePoint3::from)?;
     let frame = frame.get();
     let [first_frame, second_frame, _, center] = local_system_lanes(frame);
-    let (first_frame_unit, first_length) = normalize_with_length(first_frame)?;
-    let (second_frame_unit, second_length) = normalize_with_length(second_frame)?;
+    let unit = |axis| Vector3::from(axis).is_unit_within(EPS_ELLIPSE_FRAME_ORTHONORMAL);
+    if !unit(first_frame) || !unit(second_frame) {
+        return None;
+    }
+    let (first_frame_unit, _) = normalize_with_length(first_frame)?;
+    let (second_frame_unit, _) = normalize_with_length(second_frame)?;
     let first_frame: [f64; 3] = (*first_frame_unit.as_raw()).into();
     let second_frame: [f64; 3] = (*second_frame_unit.as_raw()).into();
     let endpoints: [[f64; 3]; 2] = [conic.start.get().into(), conic.end.get().into()];
@@ -307,10 +311,7 @@ pub(crate) fn ellipse_carrier(conic: &ReferenceConic) -> Option<ReferenceEllipse
         .chain(endpoints[1].iter())
         .map(|value| value.abs())
         .fold(1.0_f64, f64::max);
-    if (first_length - 1.0).abs() > EPS_ELLIPSE_FRAME_ORTHONORMAL
-        || (second_length - 1.0).abs() > EPS_ELLIPSE_FRAME_ORTHONORMAL
-        || dot(first_frame, second_frame).abs() > EPS_ELLIPSE_FRAME_ORTHONORMAL
-    {
+    if dot(first_frame, second_frame).abs() > EPS_ELLIPSE_FRAME_ORTHONORMAL {
         return None;
     }
     let (axis_unit, _) = normalize_with_length(crate::vecmath::cross(first_frame, second_frame))?;

@@ -2,19 +2,11 @@
 //! Enumerating every placed instance of a document's bodies from its root
 //! product definitions.
 //!
-//! An instance is a path of occurrences from a root definition. Its
-//! placement is `T(o₁) ∘ … ∘ T(oₙ)`. `T(oⱼ)` is the transform of `oⱼ`, the
-//! identity where it states none, replaced by the transform a nested
-//! override of an occurrence above it states for the path from that
-//! occurrence to `oⱼ`; where two occurrences above it state one, the outer
-//! one holds (`docs/cadir-v11.md` §8.1). Suppression resolves the same way,
-//! and a suppressed instance, or one of a definition whose `active` is
-//! `Some(false)`, places nothing. Neither does an occurrence whose creating
-//! feature is after the rollback of its history (§6.7). An instance shows
-//! the bodies of its prototype, or the bodies that a definition above it
-//! lists for its path in `instance_bodies`, the outermost such definition
-//! first. A root definition's bodies, and a body that no definition lists,
-//! are placed once at the identity.
+//! An instance is a path of occurrences from a root definition, in the current
+//! state of the document ([`CadIr::current_products`]). Its placement is
+//! `T(o₁) ∘ … ∘ T(oₙ)`. Where the document states no `T(oⱼ)`, it states no
+//! placement of the instance. A root definition's bodies, and a body that no
+//! definition lists, are placed once at the identity.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,8 +14,9 @@ use crate::design::scope::DesignScope;
 use crate::document::CadIr;
 use crate::document::Model;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::products::{instance_bodies, InstanceState, Occurrence, ProductDefinition, Storage};
-use crate::queries::presence::Presence;
+use crate::products::{ProductDefinition, Storage};
+use crate::queries::presence::Absence;
+use crate::queries::{EditError, Placement, Shows};
 use crate::transform::Transform;
 
 /// The most occurrence paths and the most placed bodies that a walk of an
@@ -32,6 +25,46 @@ use crate::transform::Transform;
 // resource-cap: MAX_PLACED_INSTANCES = N
 pub const MAX_PLACED_INSTANCES: usize = 1 << 20;
 
+/// Where an instance is in the document.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Place<'ir> {
+    /// At this placement.
+    At(Transform),
+    /// The document does not state it.
+    Unstated {
+        /// The outermost occurrence of the instance without a placement.
+        occurrence: &'ir OccurrenceId,
+        /// The placement of the instance if each occurrence without one were
+        /// at the origin of its owner.
+        from_origins: Transform,
+    },
+}
+
+impl<'ir> Place<'ir> {
+    /// The placement, with each occurrence that states none at the origin of
+    /// its owner. The document does not state that origin: a caller says that
+    /// it takes one.
+    #[must_use]
+    pub const fn or_from_origins(self) -> Transform {
+        match self {
+            Self::At(placement)
+            | Self::Unstated {
+                from_origins: placement,
+                ..
+            } => placement,
+        }
+    }
+
+    /// The outermost occurrence without a placement.
+    #[must_use]
+    pub const fn unstated(self) -> Option<&'ir OccurrenceId> {
+        match self {
+            Self::At(_) => None,
+            Self::Unstated { occurrence, .. } => Some(occurrence),
+        }
+    }
+}
+
 /// One instance of a body.
 pub struct PlacedInstance<'ir> {
     /// The shown body.
@@ -39,7 +72,7 @@ pub struct PlacedInstance<'ir> {
     /// The occurrences from the root definition to the body.
     pub chain: Vec<&'ir OccurrenceId>,
     /// The place of the instance in the document.
-    pub placement: Transform,
+    pub placement: Place<'ir>,
 }
 
 /// One instance of a definition: a root definition, or a component.
@@ -47,14 +80,43 @@ pub struct PlacedInstance<'ir> {
 pub struct PlacedDefinition<'path, 'ir> {
     /// The occurrences from the root definition to the instance; empty for
     /// the root definition.
-    pub chain: &'path [&'ir Occurrence],
+    pub chain: &'path [&'ir OccurrenceId],
     /// The placed definition.
     pub definition: &'ir ProductDefinitionId,
     /// The place of the instance in the document.
-    pub placement: Transform,
+    pub placement: Place<'ir>,
+    /// Whether no occurrence of the chain is hidden.
+    pub visible: bool,
+    /// Whether the source fixes the last occurrence in its owner; `None`
+    /// where nothing states it.
+    pub grounded: Option<bool>,
     /// Whether the document holds the content of the definition. The content
     /// of a definition of another file is not in it.
     pub held: bool,
+}
+
+/// What [`placed_instances`] finds on its way.
+#[derive(Clone, Copy)]
+pub enum Visited<'path, 'ir> {
+    /// An instance of a definition.
+    Placed(PlacedDefinition<'path, 'ir>),
+    /// An occurrence that is out of the current product, with all that is
+    /// inside it.
+    Absent {
+        /// The occurrences from the root definition to the one that is out.
+        chain: &'path [&'ir OccurrenceId],
+        /// The reason.
+        absence: Absence,
+    },
+    /// A part of the current state that the document does not state in full:
+    /// below `chain`, the values under it show.
+    Unresolved {
+        /// The occurrences from the root definition to the first instance
+        /// that the reason holds for.
+        chain: &'path [&'ir OccurrenceId],
+        /// The reason.
+        error: &'path EditError,
+    },
 }
 
 /// Why the instances of a document do not resolve.
@@ -89,189 +151,145 @@ pub struct EnumerationFailure {
     pub entity: Option<String>,
 }
 
-/// The shown bodies and definitions of a document, each at its place.
-#[derive(Debug, Clone, Default)]
-pub struct Placements {
-    /// Every shown instance of a body, in the order of the occurrences.
-    pub bodies: Vec<(BodyId, Transform)>,
-    /// Every shown instance of a definition, the root definitions first.
-    pub definitions: Vec<(ProductDefinitionId, Transform)>,
+/// The bodies of a document that the walk has placed.
+struct Placed<'ir> {
+    held: BTreeMap<&'ir str, &'ir BodyId>,
+    instances: Vec<PlacedInstance<'ir>>,
 }
 
-/// The placed bodies and definitions of a document.
-///
-/// # Errors
-///
-/// Refuses a placement that does not resolve.
-pub fn placements(ir: &CadIr) -> Result<Placements, PlacementRefusal> {
-    let mut definitions = Vec::new();
-    let bodies = placed_instances(ir, &mut |placed| {
-        if placed.held {
-            definitions.push((placed.definition.clone(), placed.placement));
+impl<'ir> Placed<'ir> {
+    fn add(
+        &mut self,
+        bodies: &[BodyId],
+        chain: &[&'ir OccurrenceId],
+        placement: Place<'ir>,
+    ) -> Result<(), EnumerationFailure> {
+        for body in bodies {
+            let Some(&body) = self.held.get(body.as_str()) else {
+                continue;
+            };
+            if self.instances.len() >= MAX_PLACED_INSTANCES {
+                let last = chain.last().map(|last| last.as_str());
+                return Err(EnumerationFailure {
+                    refusal: PlacementRefusal::TooMany,
+                    entity: Some(last.unwrap_or(body.as_str()).to_owned()),
+                });
+            }
+            self.instances.push(PlacedInstance {
+                body,
+                chain: chain.to_vec(),
+                placement,
+            });
         }
-    })
-    .map_err(|failure| failure.refusal)?
-    .into_iter()
-    .map(|instance| (instance.body.clone(), instance.placement))
-    .collect();
-    Ok(Placements {
-        bodies,
-        definitions,
-    })
+        Ok(())
+    }
 }
 
-/// Every placed instance of a body. `visit_definition` sees each shown
-/// instance of a definition, an outer one before those inside it.
+/// Every placed instance of a body in the current state of `ir`. `visit` sees
+/// what the state leaves unresolved, and then each instance of a definition
+/// and each absent occurrence, an outer one before those inside it.
 ///
 /// # Errors
 ///
 /// Refuses a placement that does not resolve.
 pub fn placed_instances<'ir>(
     ir: &'ir CadIr,
-    visit_definition: &mut dyn FnMut(PlacedDefinition<'_, 'ir>),
+    visit: &mut dyn FnMut(Visited<'_, 'ir>),
 ) -> Result<Vec<PlacedInstance<'ir>>, EnumerationFailure> {
-    let model = &ir.model;
-    let mut definitions: BTreeMap<&'ir str, &'ir ProductDefinition> = BTreeMap::new();
-    for definition in model
-        .product_definitions
-        .iter()
-        .filter(|definition| !matches!(definition.storage, Storage::External(_)))
-    {
-        definitions.insert(definition.id.as_str(), definition);
-    }
-    let mut occurrences: BTreeMap<&'ir str, &'ir Occurrence> = BTreeMap::new();
-    let presence = Presence::new(ir);
-    for occurrence in &model.occurrences {
-        occurrences.insert(occurrence.id.as_str(), occurrence);
-    }
-    let bodies: BTreeMap<&'ir str, &'ir BodyId> = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| (body.id.as_str(), &body.id))
-        .collect();
-    let mut placed: Vec<PlacedInstance<'ir>> = Vec::new();
-    let mut place = |body: &str,
-                     chain: Vec<&'ir OccurrenceId>,
-                     placement: Transform,
-                     cause_entity: Option<&str>|
-     -> Result<(), EnumerationFailure> {
-        let Some(&key) = bodies.get(body) else {
-            return Ok(());
-        };
-        if placed.len() >= MAX_PLACED_INSTANCES {
-            return Err(EnumerationFailure {
-                refusal: PlacementRefusal::TooMany,
-                entity: cause_entity
-                    .map(str::to_owned)
-                    .or_else(|| Some(key.as_str().to_owned())),
-            });
-        }
-        placed.push(PlacedInstance {
-            body: key,
-            chain,
-            placement,
-        });
-        Ok(())
+    let origin = Place::At(Transform::identity());
+    let bodies = &ir.geometry.bodies;
+    let mut placed = Placed {
+        held: (bodies.iter().map(|body| (body.id.as_str(), &body.id))).collect(),
+        instances: Vec::new(),
     };
-    let listed: BTreeSet<&str> = model
+    let listed: BTreeSet<&BodyId> = ir
+        .model
         .product_definitions
         .iter()
         .flat_map(ProductDefinition::listed_bodies)
-        .map(BodyId::as_str)
         .collect();
-    for body in &ir.geometry.bodies {
-        if !listed.contains(body.id.as_str()) {
-            place(body.id.as_str(), Vec::new(), Transform::identity(), None)?;
-        }
+    for body in bodies.iter().filter(|body| !listed.contains(&body.id)) {
+        placed.add(std::slice::from_ref(&body.id), &[], origin)?;
+    }
+    let products = ir.current_products();
+    for (chain, error) in &products.unresolved {
+        visit(Visited::Unresolved { chain, error });
     }
     let mut walked = 0_usize;
-    for root in model
-        .product_definitions
-        .iter()
-        .filter(|definition| definition.is_root())
+    let mut chain: Vec<&OccurrenceId> = Vec::new();
+    for root in (products.tops.iter())
+        .map(|&top| &products.definitions[top])
+        .filter(|top| top.stored.is_root())
     {
-        visit_definition(PlacedDefinition {
-            chain: &[],
-            definition: &root.id,
-            placement: Transform::identity(),
+        chain.clear();
+        visit(Visited::Placed(PlacedDefinition {
+            chain: &chain,
+            definition: &root.stored.id,
+            placement: origin,
+            visible: true,
+            grounded: None,
             held: true,
-        });
-        for body in &root.bodies {
-            place(body.as_str(), Vec::new(), Transform::identity(), None)?;
-        }
-        let mut pending: Vec<(Vec<&Occurrence>, Transform)> = owned(root, &occurrences)
-            .into_iter()
-            .rev()
-            .map(|occurrence| (vec![occurrence], Transform::identity()))
-            .collect();
-        while let Some((path, above)) = pending.pop() {
-            let last = path[path.len() - 1];
+        }));
+        placed.add(root.bodies, &chain, origin)?;
+        let children = root.occurrences.iter().rev();
+        let mut pending: Vec<_> = children.map(|child| (0, child, origin, true)).collect();
+        while let Some((depth, occurrence, above, shown)) = pending.pop() {
+            let refused = |refusal| EnumerationFailure {
+                refusal,
+                entity: Some(occurrence.stored.id.as_str().to_owned()),
+            };
             walked += 1;
             if walked > MAX_PLACED_INSTANCES {
-                return Err(EnumerationFailure {
-                    refusal: PlacementRefusal::TooMany,
-                    entity: Some(last.id.as_str().to_owned()),
-                });
+                return Err(refused(PlacementRefusal::TooMany));
             }
-            if path[..path.len() - 1]
-                .iter()
-                .any(|earlier| earlier.id == last.id)
-            {
-                return Err(EnumerationFailure {
-                    refusal: PlacementRefusal::Cycle,
-                    entity: Some(last.id.as_str().to_owned()),
-                });
-            }
-            if presence.absence(&path).is_some() {
-                continue;
-            }
-            let placement = above
-                .compose(InstanceState::of(&path).transform.unwrap_or_default())
-                .map_err(|_| EnumerationFailure {
-                    refusal: PlacementRefusal::NonFinite,
-                    entity: Some(last.id.as_str().to_owned()),
-                })?;
-            let prototype = definitions.get(last.prototype.as_str());
-            visit_definition(PlacedDefinition {
-                chain: &path,
-                definition: &last.prototype,
+            chain.truncate(depth);
+            chain.push(&occurrence.stored.id);
+            let child = match occurrence.shows {
+                Shows::Nothing(absence) => {
+                    visit(Visited::Absent {
+                        chain: &chain,
+                        absence,
+                    });
+                    continue;
+                }
+                Shows::Cyclic => return Err(refused(PlacementRefusal::Cycle)),
+                Shows::Unheld => None,
+                Shows::Definition(child) => Some(&products.definitions[child])
+                    .filter(|child| !matches!(child.stored.storage, Storage::External(_))),
+            };
+            let compose = |step| {
+                (above.or_from_origins().compose(step))
+                    .map_err(|_| refused(PlacementRefusal::NonFinite))
+            };
+            let placement = match (occurrence.placement, above.unstated()) {
+                (Placement::At(step), None) => Place::At(compose(step)?),
+                (Placement::At(step), Some(unstated)) => Place::Unstated {
+                    occurrence: unstated,
+                    from_origins: compose(step)?,
+                },
+                (Placement::Unstated, unstated) => Place::Unstated {
+                    occurrence: unstated.unwrap_or(&occurrence.stored.id),
+                    from_origins: above.or_from_origins(),
+                },
+            };
+            let visible = shown && occurrence.visible != Some(false);
+            visit(Visited::Placed(PlacedDefinition {
+                chain: &chain,
+                definition: occurrence.prototype,
                 placement,
-                held: prototype.is_some(),
-            });
-            let Some(prototype) = prototype else {
+                visible,
+                grounded: occurrence.grounded,
+                held: child.is_some(),
+            }));
+            let Some(child) = child else {
                 continue;
             };
-            let chain: Vec<&OccurrenceId> = path.iter().map(|entry| &entry.id).collect();
-            let shown = instance_bodies(root, &path, |id| definitions.get(id.as_str()).copied())
-                .unwrap_or(&prototype.bodies);
-            for body in shown {
-                place(
-                    body.as_str(),
-                    chain.clone(),
-                    placement,
-                    Some(last.id.as_str()),
-                )?;
-            }
-            for child in owned(prototype, &occurrences).into_iter().rev() {
-                let mut child_path = path.clone();
-                child_path.push(child);
-                pending.push((child_path, placement));
-            }
+            placed.add(child.bodies, &chain, placement)?;
+            let children = child.occurrences.iter().rev();
+            pending.extend(children.map(|below| (depth + 1, below, placement, visible)));
         }
     }
-    Ok(placed)
-}
-
-fn owned<'ir>(
-    definition: &'ir ProductDefinition,
-    occurrences: &BTreeMap<&str, &'ir Occurrence>,
-) -> Vec<&'ir Occurrence> {
-    definition
-        .occurrences
-        .iter()
-        .filter_map(|id| occurrences.get(id.as_str()).copied())
-        .collect()
+    Ok(placed.instances)
 }
 
 pub(crate) fn placed_definitions(model: &Model) -> BTreeSet<&ProductDefinitionId> {
