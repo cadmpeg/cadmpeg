@@ -297,6 +297,7 @@ pub(super) fn hole_scope(
             frame: DesignDirectionFrame::Owner,
             reference_type: 10,
             vertex_input: None,
+            vertex_record: None,
             plane: None,
             edge: None,
         }],

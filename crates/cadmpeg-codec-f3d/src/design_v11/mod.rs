@@ -719,6 +719,7 @@ pub(crate) fn project(
         visibilities: &records.body_visibilities,
         definitions: &ir.model.product_definitions,
         occurrences: &ir.model.occurrences,
+        places: &component_places,
         current: scopes
             .iter()
             .filter(|(_, (_, projected))| !projected.containers.is_empty())

@@ -48,6 +48,7 @@ pub(crate) struct Inputs<'a> {
 
 pub(crate) mod absent_sketch;
 pub(crate) mod across_travel;
+pub(crate) mod cached_profile;
 
 pub(crate) type Targets = HashMap<String, Target>;
 

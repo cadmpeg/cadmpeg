@@ -3,6 +3,7 @@
 """Run a Cargo gate with CI's selected packages without shell interpolation."""
 
 import json
+import math
 import os
 import re
 import shutil
@@ -168,16 +169,19 @@ def _poll_or_wait(process: subprocess.Popen, *, block: bool = False) -> tuple[bo
 
 # `run-tests` runs each test binary as one process with all its tests, so a
 # `LazyLock` fixture is decoded once per binary, not once per test, and runs
-# as many binaries at a time as the runner has cores. A binary still running
-# after this many seconds is killed as hung.
-DEADLINE_SECONDS = 1200
+# as many binaries at a time as the runner has cores. The time of a binary
+# depends on what runs beside it, so a hang shows in the tests that finish:
+# a binary in which no test finishes for this many seconds is killed. A
+# binary can be silent for as long as its longest test, so this must stay
+# well above the longest test on a runner with every core busy.
+STALL_SECONDS = 900
 # A test that runs this many seconds or more is listed with its time.
 SLOW_SECONDS = 15
 # `--report-time` prints each test's time. It is a stable toolchain's
 # unstable libtest option, which `RUSTC_BOOTSTRAP` unlocks for the test
 # process only; nothing is compiled under it.
 REPORT_TIME = ['-Zunstable-options', '--report-time']
-RESULT = re.compile(r'^test (\S+) \.\.\. (ok|FAILED|ignored)(?:.* <([0-9.]+)s>)?')
+RESULT = re.compile(r'^test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored)(?:.* <([0-9.]+)s>)?')
 STILL_RUNNING = re.compile(r'^test (\S+) has been running for over 60 seconds$')
 
 
@@ -190,6 +194,9 @@ class Binary:
     log: Path = Path()
     process: subprocess.Popen | None = None
     started: float = 0.0
+    log_read: int = 0
+    finished: int = 0
+    progressed: float = 0.0
     seconds: float = 0.0
     outcome: str = ''
     lines: list[str] = field(default_factory=list)
@@ -223,8 +230,12 @@ def test_binaries(messages: str) -> list[tuple[str, str, str]]:
 
 
 def count_tests(executable: str, cwd: str) -> int:
-    listed = subprocess.run([executable, '--list', '--format', 'terse'], cwd=cwd,
-                            capture_output=True, text=True, check=True).stdout
+    try:
+        listed = subprocess.run([executable, '--list', '--format', 'terse'], cwd=cwd,
+                                capture_output=True, text=True, check=True,
+                                timeout=STALL_SECONDS).stdout
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f'{executable} was killed: it did not list its tests in {STALL_SECONDS}s') from None
     return sum(1 for line in listed.splitlines() if line.endswith(': test'))
 
 
@@ -239,10 +250,23 @@ def plan(built: list[tuple[str, str, str]], threads: int) -> list[Binary]:
     return binaries
 
 
-def finish(binary: Binary, now: float, timed_out: bool, *, peak_gib: float = 0.0) -> None:
+def note_progress(binary: Binary, now: float) -> None:
+    """Count the tests whose result reached the log since the last call."""
+    with binary.log.open('rb') as log:
+        log.seek(binary.log_read)
+        chunk = log.read()
+    lines = chunk[:chunk.rfind(b'\n') + 1]
+    binary.log_read += len(lines)
+    if finished := sum(1 for line in lines.decode(errors='replace').splitlines() if RESULT.match(line)):
+        binary.finished += finished
+        binary.progressed = now
+
+
+def finish(binary: Binary, now: float, limit: str, *, peak_gib: float = 0.0) -> None:
+    """Report a binary that ended, or that was killed at `limit`."""
     binary.seconds = now - binary.started
     binary.lines = binary.log.read_text(errors='replace').splitlines()
-    if timed_out:
+    if limit:
         binary.outcome = 'TIMEOUT'
     else:
         binary.outcome = 'PASS' if binary.process.returncode == 0 else 'FAIL'
@@ -254,22 +278,29 @@ def finish(binary: Binary, now: float, timed_out: bool, *, peak_gib: float = 0.0
     for line in binary.lines:
         if not RESULT.match(line) or ' ... FAILED' in line:
             print(f'    {line}')
-    if timed_out:
+    if limit:
         finished = {match.group(1) for line in binary.lines if (match := RESULT.match(line))}
         hung = [match.group(1) for line in binary.lines
                 if (match := STILL_RUNNING.match(line)) and match.group(1) not in finished]
-        print(f'    killed after {DEADLINE_SECONDS}s; still running: {", ".join(hung) or "unknown"}')
+        last = 'the last test finished' if binary.finished else 'no test finished since the start'
+        print(f'    killed at {limit}; {last} {now - binary.progressed:.1f}s ago, '
+              f'{binary.finished} of {binary.tests} finished; '
+              f'running for over 60s: {", ".join(hung) or "unknown"}')
 
 
 def run(
     binaries: list[Binary],
     jobs: int,
     *,
+    seconds: float = math.inf,
     log_path: Path | None = None,
     shard: str = 'workspace',
     ram_gib: int | None = None,
 ) -> int:
-    """Run the binaries with at most `jobs` at a time; return the exit status."""
+    """Run the binaries with at most `jobs` at a time; return the exit status.
+
+    After `seconds`, the running binaries are killed and no other one starts.
+    """
     if not binaries:
         print('No built binary has a test.')
         return 1
@@ -285,13 +316,18 @@ def run(
     runner_ram = str(ram_gib) if ram_gib is not None else ''
     with tempfile.TemporaryDirectory(prefix='cadmpeg-tests-') as logs:
         while pending or running:
+            if pending and time.monotonic() - start >= seconds:
+                print(f'the test time ended before {len(pending)} binaries started', flush=True)
+                for binary in pending:
+                    binary.outcome = 'NOT RUN'
+                pending.clear()
             while pending and len(running) < jobs:
                 binary = pending.pop(0)
                 binary.log = Path(logs) / f'{len(pending)}.log'
                 with binary.log.open('w') as log:
                     binary.process = subprocess.Popen(binary.argv, cwd=binary.cwd, stdout=log,
                                                       stderr=subprocess.STDOUT, env=env)
-                binary.started = time.monotonic()
+                binary.started = binary.progressed = time.monotonic()
                 running.append(binary)
                 if log_path is not None:
                     row = {
@@ -316,18 +352,22 @@ def run(
                 if sample is not None:
                     print(ci_rustc_lock.format_memory_sample(sample), flush=True)
             for binary in list(running):
-                timed_out = now - binary.started > DEADLINE_SECONDS
-                if timed_out:
+                limit = ''
+                done, peak_gib = _poll_or_wait(binary.process, block=False)
+                if not done:
+                    note_progress(binary, now)
+                    if now - start >= seconds:
+                        limit = f'the end of the test time, {seconds:.0f}s after the first binary started'
+                    elif now - binary.progressed >= STALL_SECONDS:
+                        limit = f'the progress limit, {STALL_SECONDS}s without a finished test'
+                    else:
+                        continue
                     binary.process.kill()
                     _, peak_gib = _poll_or_wait(binary.process, block=True)
-                else:
-                    done, peak_gib = _poll_or_wait(binary.process, block=False)
-                    if not done:
-                        continue
                 running.remove(binary)
-                finish(binary, now, timed_out, peak_gib=peak_gib)
+                finish(binary, now, limit, peak_gib=peak_gib)
                 if log_path is not None:
-                    exit_status: object = 'timeout' if timed_out else binary.process.returncode
+                    exit_status: object = 'timeout' if limit else binary.process.returncode
                     row = {
                         'event': 'finish',
                         'crate': binary.name,
@@ -347,9 +387,10 @@ def run(
                           flush=True)
     wall = time.monotonic() - start
     failed = [binary for binary in binaries if binary.outcome != 'PASS']
-    print(f'\n{sum(binary.tests for binary in binaries)} tests in {len(binaries)} binaries, '
+    started = [binary for binary in binaries if binary.outcome != 'NOT RUN']
+    print(f'\n{sum(binary.tests for binary in started)} tests in {len(started)} binaries, '
           f'{wall:.1f}s wall; slowest binaries:')
-    for binary in sorted(binaries, key=lambda binary: -binary.seconds)[:5]:
+    for binary in sorted(started, key=lambda binary: -binary.seconds)[:5]:
         print(f'  [{binary.seconds:7.1f}s] {binary.name}')
     slow = sorted(((float(match.group(3)), binary.name, match.group(1))
                    for binary in binaries for line in binary.lines
@@ -397,7 +438,11 @@ def run_tests(build: list[str], env: dict[str, str] | None) -> int:
     ram_text = active_env.get('CI_RUNNER_RAM_GIB', '').strip()
     ram_gib = int(ram_text) if ram_text.isdigit() else ci_rustc_lock.sample_total_ram_gib()
     run_log = telemetry_log_path('run-tests', shard) if (ram_gib is not None or log_str) else None
-    return run(binaries, cores, log_path=run_log, shard=shard, ram_gib=ram_gib)
+    # The workflow sets the Unix time at which the tests must end for the job
+    # to report them before its own timeout cancels it.
+    end = active_env.get('CI_TESTS_END', '').strip()
+    seconds = int(end) - time.time() if end else math.inf
+    return run(binaries, cores, seconds=seconds, log_path=run_log, shard=shard, ram_gib=ram_gib)
 
 
 def report_memory_budget(
