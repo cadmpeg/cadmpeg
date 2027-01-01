@@ -5,8 +5,8 @@ use super::{
     AnnotationRecord, AnnotationSource,
 };
 use crate::brep::dense::{
-    IdCache, ReachableBits, RecordTableView, NONE_POS, R_COMPUTED_EDGE_RANGE, R_CURVE_FORWARD_USE,
-    R_CURVE_REVERSED_USE, R_EMITTED_ENTITY, R_EMITTED_UNKNOWN,
+    IdCache, ReachableBits, RecordTableView, NONE_POS, R_COMPUTED_EDGE_RANGE, R_EMITTED_ENTITY,
+    R_EMITTED_UNKNOWN,
 };
 use crate::brep::{AsmBrep, Carriers};
 use crate::fast_hash::FastSet;
@@ -44,7 +44,6 @@ fn emit(
             carriers,
             carrier_out_idx,
             extended_pcurves: &FastSet::default(),
-            point_edges: &FastSet::default(),
             stream,
             format,
         },
@@ -179,30 +178,22 @@ fn synthetic_annotations_use_record_keys_independent_of_id_text() {
 
 #[test]
 fn a_computed_range_and_a_computed_shape_state_derived_fields() {
-    let records = [
-        (0, "edge"),
-        (1, "edge"),
-        (2, "intcurve"),
-        (3, "intcurve"),
-        (4, "intcurve"),
-    ]
-    .map(|(index, name)| Record {
-        index,
-        name: name.into(),
-        tokens: Vec::new().into(),
-        offset: 0,
-        len: 0,
-    });
-    let both_uses = R_EMITTED_ENTITY | R_CURVE_FORWARD_USE | R_CURVE_REVERSED_USE;
+    let records =
+        [(0, "edge"), (1, "edge"), (2, "intcurve"), (3, "intcurve")].map(|(index, name)| Record {
+            index,
+            name: name.into(),
+            tokens: Vec::new().into(),
+            offset: 0,
+            len: 0,
+        });
     let bits = [
         R_EMITTED_ENTITY | R_COMPUTED_EDGE_RANGE,
         R_EMITTED_ENTITY,
-        R_EMITTED_ENTITY | R_CURVE_FORWARD_USE,
-        both_uses,
-        both_uses,
+        R_EMITTED_ENTITY,
+        R_EMITTED_ENTITY,
     ];
     let carriers = Carriers {
-        computed_shapes: [2, 3].into_iter().collect(),
+        computed_shapes: [2].into_iter().collect(),
         ..Carriers::default()
     };
     let mut out = AsmBrep::default();
@@ -211,7 +202,7 @@ fn a_computed_range_and_a_computed_shape_state_derived_fields() {
             ctx,
             &mut out,
             &records,
-            (&bits, &[NONE_POS; 5]),
+            (&bits, &[NONE_POS; 4]),
             &carriers,
             "BREP.test.smbh",
             crate::asm_format!("f3d"),
@@ -222,23 +213,15 @@ fn a_computed_range_and_a_computed_shape_state_derived_fields() {
     let fields: Vec<_> = out
         .annotation_records
         .iter()
-        .map(|record| {
-            let fields = record
-                .source
-                .as_ref()
-                .map(|source| &source.derived_fields[..]);
-            (record.id.as_str(), fields)
-        })
+        .map(|record| (record.id.as_str(), &source(record).derived_fields[..]))
         .collect();
     assert_eq!(
         fields,
         [
-            ("f3d:brep:entity#0", Some(&["carrier.param_range"][..])),
-            ("f3d:brep:entity#1", Some(&[])),
-            ("f3d:brep:entity#2", Some(&["geometry"])),
-            ("f3d:brep:entity#3:reversed", None),
-            ("f3d:brep:entity#3", Some(&["geometry"])),
-            ("f3d:brep:entity#4", Some(&[])),
+            ("f3d:brep:entity#0", &["carrier.param_range"][..]),
+            ("f3d:brep:entity#1", &[]),
+            ("f3d:brep:entity#2", &["geometry"]),
+            ("f3d:brep:entity#3", &[]),
         ]
     );
 }
@@ -247,7 +230,7 @@ fn a_computed_range_and_a_computed_shape_state_derived_fields() {
 /// provenance and is derived as a whole. A stored record keeps its provenance,
 /// also when the decoder computes its geometry.
 #[test]
-fn the_reversed_copy_of_a_computed_curve_has_no_source_record() {
+fn the_reversed_copy_of_a_curve_has_no_source_record() {
     use crate::brep::DecodePurpose;
     use crate::test_support::{
         annotated_origin, cacheless_par_int_cur_record, with_service_context,
@@ -289,6 +272,10 @@ fn the_reversed_copy_of_a_computed_curve_has_no_source_record() {
             annotated_origin(&stored, CURVE),
             (true, Exactness::ByteExact, false)
         );
+        assert_eq!(
+            annotated_origin(&stored, REVERSED),
+            (false, Exactness::Derived, false)
+        );
 
         let mut records = parsed.records.clone();
         records[17] = cacheless_par_int_cur_record(17);
@@ -303,6 +290,71 @@ fn the_reversed_copy_of_a_computed_curve_has_no_source_record() {
         );
     })
     .expect("fixture is within the service input limit");
+}
+
+/// `cadir-v11.md` §3.2: the construction of a reversed copy is built with it.
+#[test]
+fn the_reversed_construction_of_a_helix_has_no_source_record() {
+    use crate::brep::emit::emit_carrier_curve_dense;
+    use crate::brep::ProceduralCurveSource;
+    use cadmpeg_ir::geometry::CurveGeometry;
+    use cadmpeg_ir::ids::ProceduralCurveId;
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    const COPY: [&str; 2] = [
+        "f3d:brep:procedural_curve#4:reversed",
+        "f3d:brep:entity#4:reversed",
+    ];
+    for (reversed, forward, built) in [
+        (true, true, &COPY[..]),
+        (true, false, &[]),
+        (false, true, &[]),
+    ] {
+        let helix = crate::nurbs::proc_curve::HelixDefinition {
+            angle_range: [0.25, 1.5],
+            center: Point3::new(1.0, 2.0, 3.0),
+            major: Vector3::new(4.0, 0.0, 0.0),
+            minor: Vector3::new(0.0, 4.0, 0.0),
+            pitch: Vector3::new(0.0, 0.0, 2.0),
+            apex_factor: 0.5,
+            axis: Vector3::new(0.0, 0.0, 1.0),
+        };
+        let mut carriers = Carriers::default();
+        carriers.curve_geo.insert(
+            4,
+            CurveGeometry::Procedural {
+                construction: ProceduralCurveId::mint("f3d:brep:procedural_curve#4").unwrap(),
+                cache: None,
+            },
+        );
+        carriers.procedural_curve_defs.insert(
+            4,
+            ProceduralCurveSource::Cacheless(Box::new(
+                helix.into_definition().expect("the helix is admitted"),
+            )),
+        );
+        let mut out = AsmBrep::default();
+        emit_carrier_curve_dense(
+            &mut out,
+            4,
+            CurveId::mint("f3d:brep:entity#4").unwrap(),
+            &mut carriers,
+            reversed,
+            forward,
+            crate::asm_format!("f3d"),
+        )
+        .expect("the helix is emitted");
+        assert!(out
+            .annotation_records
+            .iter()
+            .all(|row| row.source.is_none()));
+        let rows: Vec<_> = out
+            .annotation_records
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect();
+        assert_eq!(rows, built, "{reversed} {forward}");
+    }
 }
 
 #[test]
@@ -350,7 +402,6 @@ fn an_inspection_builds_and_charges_only_the_annotations_of_unknown_records() {
             carriers: &carriers,
             carrier_out_idx: &[NONE_POS; 3],
             extended_pcurves: &FastSet::default(),
-            point_edges: &FastSet::default(),
             stream: STREAM,
             format,
         };

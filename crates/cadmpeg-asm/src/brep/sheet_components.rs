@@ -7,6 +7,7 @@ use cadmpeg_ir::ids::{RegionId, ShellId};
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::{BodyKind, FaceBoundary};
 
+use super::annotations::AnnotationRecord;
 use super::AsmBrep;
 use crate::ids::{brep_id, IdFormat};
 
@@ -48,7 +49,12 @@ pub(super) fn split_sheet_shells(out: &mut AsmBrep, format: IdFormat) {
                 && regions.contains(&shell.region)
                 && !without_loops.contains(&shell.id)
         },
-        |_, _, first| brep_id!(format, ShellId, "sheet-component", first),
+        |_, _, first| {
+            let component = brep_id!(format, ShellId, "sheet-component", first);
+            out.annotation_records
+                .push(AnnotationRecord::built(&component));
+            component
+        },
     );
 }
 
@@ -104,6 +110,10 @@ mod tests {
         assert_ne!(out.faces[1].shell, original);
         assert_eq!(out.faces[1].shell, out.shells[1].id);
         assert!(out.shells.iter().all(|shell| shell.region == region));
+        let rows = out.annotation_records.iter();
+        assert!(rows
+            .map(|row| (row.id.as_str(), row.source.is_none()))
+            .eq([(out.shells[1].id.as_str(), true)]));
         assert_eq!(out.regions[0].stated_shells().count(), 2);
         assert_eq!(out.edges, edges);
         assert_eq!(out.vertices, vertices);

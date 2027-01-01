@@ -166,6 +166,7 @@ fn map_law_formula(
     }
 }
 
+use super::annotations::AnnotationRecord;
 use super::attributes::{
     attribute_chain_color_carrier, attribute_chain_name_with, attribute_owner, collect_attributes,
     decode_transform, host_or_parent, scoped_source_attribute, scoped_source_attribute_all_tokens,
@@ -3205,6 +3206,8 @@ pub(super) fn emit_carrier_curve_dense(
                     "procedural_curve",
                     brep_key!(i, ":reversed")
                 );
+                out.annotation_records
+                    .push(AnnotationRecord::built(&construction));
                 reversed = CurveGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
@@ -3214,6 +3217,7 @@ pub(super) fn emit_carrier_curve_dense(
             } else {
                 reverse_curve_geometry(&mut reversed);
             }
+            out.annotation_records.push(AnnotationRecord::built(&id));
             out.curves.push(Curve::new(id, reversed));
         } else {
             reverse_curve_geometry(&mut geometry);
@@ -5022,6 +5026,11 @@ pub(super) fn emit_containers_dense(
         let body_id = BodyId::compose(&format.brep_namespace(&SAVED_EDGE_BODY_ORIGIN), edge);
         let region_id = brep_id!(format, RegionId, "saved-edge-region", edge);
         let shell_id = brep_id!(format, ShellId, "saved-edge-shell", edge);
+        out.annotation_records.extend([
+            AnnotationRecord::built(&body_id),
+            AnnotationRecord::built(&region_id),
+            AnnotationRecord::built(&shell_id),
+        ]);
         out.bodies.push(Body::new(
             body_id.clone(),
             cadmpeg_ir::topology::BodyKind::Wire,

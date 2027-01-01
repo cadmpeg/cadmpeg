@@ -493,6 +493,22 @@ fn saved_top_level_edge_projects_as_a_wire_body() {
     assert_eq!(brep.vertices.len(), 2);
     assert_eq!(brep.points.len(), 2);
     assert_eq!(brep.curves.len(), 1);
+
+    let origin = |id: &str| crate::test_support::annotated_origin(&brep, id);
+    for built in [
+        brep.bodies[0].id.as_str(),
+        brep.regions[0].id.as_str(),
+        brep.shells[0].id.as_str(),
+    ] {
+        assert_eq!(
+            origin(built),
+            (false, cadmpeg_ir::Exactness::Derived, false)
+        );
+    }
+    assert_eq!(
+        origin(brep.edges[0].id.as_str()),
+        (true, cadmpeg_ir::Exactness::ByteExact, false)
+    );
 }
 
 pub(in crate::brep) const CONE_WITH_POINT_APEX_SAT: &[u8] = b"23200 0 1 0 \n\

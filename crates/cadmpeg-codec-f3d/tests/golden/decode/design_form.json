@@ -1457,6 +1457,21 @@
             "geometry.value.u_axis": "derived"
           },
           "kind": "fields"
+        },
+        "f3d:tspline:body#TSpline.synthetic": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "f3d:tspline:region#TSpline.synthetic": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "f3d:tspline:shell#TSpline.synthetic": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
         }
       },
       "provenance": {

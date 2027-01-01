@@ -6,20 +6,18 @@
 use super::attributes::unknown_record_id;
 use super::dense::{
     u32_to_usize, IdCache, ReachableBits, RecordKind, RecordTableView, R_COMPUTED_EDGE_RANGE,
-    R_CURVE_FORWARD_USE, R_CURVE_REVERSED_USE, R_EMITTED_ATTR, R_EMITTED_ENTITY,
-    R_EMITTED_PROC_CURVE, R_EMITTED_PROC_SURF, R_EMITTED_UNKNOWN, R_PCURVE,
+    R_EMITTED_ATTR, R_EMITTED_ENTITY, R_EMITTED_PROC_CURVE, R_EMITTED_PROC_SURF, R_EMITTED_UNKNOWN,
+    R_PCURVE,
 };
 use super::{AsmBrep, Carriers};
-use crate::ids::{brep_id, brep_key, IdFormat};
+use crate::ids::{brep_id, IdFormat};
 use crate::sab::Record;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{
-    AttributeId, CurveId, Identity, PcurveId, ProceduralCurveId, ProceduralSurfaceId,
-};
+use cadmpeg_ir::ids::{AttributeId, Identity, PcurveId, ProceduralCurveId, ProceduralSurfaceId};
 use cadmpeg_ir::{Exactness, StreamName};
 
 use crate::fast_hash::{FastMap, FastSet};
@@ -65,6 +63,15 @@ pub struct AnnotationRecord {
 }
 
 impl AnnotationRecord {
+    /// The row of a record that the decoder builds itself.
+    #[must_use]
+    pub fn built(id: impl Into<Identity>) -> Self {
+        Self {
+            id: id.into(),
+            source: None,
+        }
+    }
+
     /// Marks in `annotations` what the decoder computed of this record.
     ///
     /// # Errors
@@ -323,7 +330,6 @@ pub(super) struct AnnotationDenseInputs<'a> {
     pub(super) carriers: &'a Carriers,
     pub(super) carrier_out_idx: &'a [u32],
     pub(super) extended_pcurves: &'a FastSet<PcurveId>,
-    pub(super) point_edges: &'a FastSet<i64>,
     pub(super) stream: &'a str,
     pub(super) format: IdFormat,
 }
@@ -437,7 +443,6 @@ pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
         carriers,
         carrier_out_idx,
         extended_pcurves,
-        point_edges,
         stream,
         format,
     } = *inputs;
@@ -463,21 +468,6 @@ pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
             if (bits & R_EMITTED_ENTITY) != 0 {
                 if carriers.computed_shapes.contains(&index) {
                     derived_fields.push("geometry");
-                    let both = R_CURVE_FORWARD_USE | R_CURVE_REVERSED_USE;
-                    if (bits & both) == both {
-                        let id = brep_id!(format, CurveId, "entity", brep_key!(index, ":reversed"));
-                        out.annotation_records.push(AnnotationRecord {
-                            id: id.into(),
-                            source: None,
-                        });
-                    }
-                }
-                if kind.is_edge() && point_edges.contains(&index) {
-                    let id = brep_id!(format, CurveId, "point-edge-curve", index);
-                    out.annotation_records.push(AnnotationRecord {
-                        id: id.into(),
-                        source: None,
-                    });
                 }
                 if (bits & R_PCURVE) != 0
                     && !extended_pcurves.is_empty()

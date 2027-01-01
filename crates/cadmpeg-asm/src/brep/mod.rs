@@ -1136,8 +1136,10 @@ fn decode_graph_with_workers(
             format,
         )?;
     }
-    let point_edges =
-        attach_point_edge_carriers_dense(&mut out, records, &view, &mut id_cache, format);
+    attach_point_edge_carriers_dense(&mut out, records, &view, &mut id_cache, format);
+    if !matches!(purpose, Purpose::Model(_) | Purpose::Neutral(_)) {
+        out.annotation_records.clear();
+    }
     if topology == DecodePurpose::Model {
         given_up::list_withheld_dense(
             ctx,
@@ -1162,7 +1164,6 @@ fn decode_graph_with_workers(
                 carriers: &carriers,
                 carrier_out_idx: &carrier_out_idx,
                 extended_pcurves: &extended_pcurves,
-                point_edges: &point_edges,
                 stream,
                 format,
             };
