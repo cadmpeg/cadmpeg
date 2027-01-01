@@ -956,7 +956,9 @@ first ID slot is not 0. Words 2 and 7 have no assigned meaning.
 The object ids belong, in order, to the records whose class has
 `UGS::OM::TaggedObject` among its bases.
 
-The place of a class is zero, or the place of the data that its objects share.
+The place of a class is zero, or the place of the data that its objects share. This data
+can stand between two records, so a record ends at the next place of a record or of a class,
+or at the row table. The data of the first class follows the object ids.
 The data of a class with text
 fields are two lists of texts: the length of each list as a number, then
 `length, text[length - 2], 00` for each text of the first list and of the second.
@@ -1018,6 +1020,7 @@ real     an OM scalar (§7.1)
 byte     one byte
 string   00 for none, 03, length, string[length - 2], 00, or 05 and a number: the place in
          the first text list of the class
+text     00 for none, or 04, length, string[length - 2], 00
 ```
 
 The length of a string is one byte to 127, and a longer one is `80..8f lo`, a u12 that
@@ -1531,6 +1534,13 @@ Inside `model`-section objects, whose fields have the types of §3.4:
   - Subtype 7 is a model view, and subtype 17 is a section view, which has a cutting plane. Whether a view of subtype 7 has one is open (OM-6547). The views of drawing sheets have other subtypes, such as 2 and 10.
   - A layout holds, after its head, a list of held `UGS::LAYOUT_member_view` (four reals and a link to a view), a list of links to `UGS::LAYOUT_layout_cache`, a link to its work view, a short, and one byte, which is 1 for the layout of the drawing sheets and else 0. The layout on the display has a cache. The cache holds a link to the set of its view caches and a link to the view that the display showed at the save. This view can differ from the views that the layout lists. `/Root/images/preview` is an image of it.
   - Each model view and each section view transfers as a saved view with a camera. The view of the cache is the home view. A view object whose `state` is not 3 is no view of the part and has no loss. Charges: `view.not-transferred` for a view object of another form and for a view of another subtype, such as that of a drawing sheet, `view.section-not-transferred` for the plane of a section view, `view.section-absent-assumed` for the views of subtype 7, which transfer as not cut, `view.projection-assumed` for the projection of each camera (OM-6547), and `view.length-unit-assumed` where the length expressions of the part do not state one unit.
+- **Occurrences.** The segment of type 6 holds the occurrences of the part and of its components.
+  - Its main object is the `UGS::OCC_part`: the two save numbers, the link to the first `UGS::OCC::BasicInstance`, the link to the first `UGS::OCC_part_occurrence`, an empty list, two links, three empty lists, and two links.
+  - After its save numbers, an occurrence holds the link to the next one and optional values. Then follow `40 02 04 01` (type 63, subtype 1, state 3, and a zero), a number, two shorts, and a matrix of 16 reals in row order. The other fields are the links to the first occurrence below and to the next one beside, an empty list, a link, the link to the occurrence above, `00` or a held object of one number, two links, a text, the link to its instance, two links, a number, the link to an override, a short, and two bytes. One form of the class has one link more, between the text and the instance.
+  - The first occurrence of the tree is the part itself. It has no occurrence above and no instance. The instance of an occurrence directly below it is an object of the same section, which holds the placement frame (§2.3). The instance of a deeper occurrence is a link row, because the file of the component above holds it.
+  - The last two bytes state whether the component is suppressed: `01 01` for suppressed, and `00 00` for not suppressed. They give the state at the last save, also where an arrangement states it.
+  - A `UGS::Assy::Core::BasicInstanceOverride` records that this part changes an instance below one of its components. It holds, after its save numbers, two matrices of 16 reals and a list of links that leads to the instance, the innermost first. The last link names the instance in this section, and the links before it are rows. A suppressed occurrence with an override is suppressed by this part.
+  - The state of a component transfers to its neutral occurrence. An instance that the override suppresses transfers as a nested override of that occurrence. Its steps are the object ids of the instances in their own files, because the document does not hold these occurrences. Charges: `assembly.suppression-unread` for occurrences that do not read, and `assembly.override-not-transferred` for an override of another kind or with another path, and for a deeper occurrence that is suppressed without an override (OM-6585D).
 - **Feature construction operands.** Cross-section `ExtLinkTable` joins into `model` and `expressions` project typed operands onto core feature definitions while retaining unprojected selections as `Unread` (scaling raw OM coordinate triples from part length units to millimetres when all declared length expressions use inches; this holds for every position, radius and spline pole of a `model` object, with sketches and datums included):
   - **`UGS::ModlUtils::BooleanComponent`** (`e0 7f ff ff ff 01 ... <mode:u8> 01 00 00 01 00 (00|01) 01 00`) maps mode `01` (without target marker) to `NewBody` and modes `02`, `03`, `04` (with target marker `01 01 02` or `00 01 02`) to `Join`, `Cut`, and `Intersect`.
   - **`EXTRUDE`** decodes limits at payload offset 21 (`00 03 00, limits_cls:u8`), handling `UGS::LIMITS_SYMMETRIC` (single `UGS::SNAP_TO_distance` expression before `00 00 (01|02)`, mapped to symmetric total span) and `UGS::LIMITS_NON_SYMMETRIC` (start side `01` and end side `00` items of `UGS::SNAP_TO_distance`, `UGS::SNAP_TO_thru_all`, `UGS::SNAP_TO_thru_next`, or `UGS::SNAP_TO_selected` before `00 00 (01|02)` or a repeated limits block), an extrusion direction `UGS::DIRR` anchored at `a0 3c 01 <dir_ref>` (falling back to a unique `UGS::DIRR` in the payload), Boolean mode, and owning sketch profile. `UGS::SNAP_TO_selected` uses either `<cls> 03 03 00 <side> 00 (ff | <offset_exp_ref>) <compact_u15>` or `<cls> 01 06 (00|01) 00 00 ff <compact_u15>`, mapping to `Limit::ToGeometry` with an unread target and no offset (because the stored offset reference does not distinguish a normal offset from a translation along the extrusion direction).

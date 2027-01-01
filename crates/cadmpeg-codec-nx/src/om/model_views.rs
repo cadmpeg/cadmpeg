@@ -7,7 +7,7 @@ use cadmpeg_ir::math::Vector3;
 
 use super::model_objects::{parse_matrix, ModelObjectTable};
 use super::number_token::{read_number, read_short};
-use super::object_fields::{target, Section};
+use super::object_fields::{target, Objects, Section};
 use super::TypeDefinition;
 
 const VIEW_CLASS: &str = "UGS::VIEW_base";
@@ -64,7 +64,10 @@ pub(crate) fn model_views(
     classes: &[TypeDefinition<'_>],
 ) -> Option<ModelViews> {
     classes.iter().find(|class| class.name == VIEW_CLASS)?;
-    let section = table.map(|table| Section { table, classes });
+    let section = table.map(|table| Section {
+        objects: Objects::Model(table),
+        classes,
+    });
     let Some((section, heads)) = section.and_then(|section| {
         let heads = section.chain_heads()?;
         Some((section, heads))
@@ -95,7 +98,10 @@ pub(crate) fn first_layout_cache(
     table: &ModelObjectTable<'_>,
     classes: &[TypeDefinition<'_>],
 ) -> Option<usize> {
-    let section = Section { table, classes };
+    let section = Section {
+        objects: Objects::Model(table),
+        classes,
+    };
     let (layouts, complete) = section.chain(&section.chain_heads()?, LAYOUT_TYPE);
     complete.then_some(())?;
     let mut caches = Vec::new();
@@ -125,7 +131,7 @@ impl Section<'_> {
         let height = top - bottom;
         (height > 0.0 && front >= 0.0).then_some(())?;
         let (matrix, _) = self
-            .table
+            .objects
             .object(target(*head.area(MATRIX_AREA).first()?)?)?;
         let axes = parse_matrix(matrix)?;
         let [right, up, viewer] = axes;

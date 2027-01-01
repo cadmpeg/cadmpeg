@@ -322,7 +322,7 @@ prove absence from an earlier construction state.
 
 **Question.** Which bounded native carriers join an assembly, arrangement, and component occurrence to the suppression-control flag, suppression state, optional controlling expression, and arrangement-specific positioning constraints?
 
-**Known.** `siemens_nx.md` §2 "`/Root/part/arrangements` has an `Arrangements` root." defines arrangement identity, default flag, and child order. The unique part-owned `NX_Arrangement` string attribute forms an active-name identity relation. Arrangement state has component occurrences as subjects; expressions remain in the part's current global parameter graph. Positioning constraints can have arrangement-specific state in assemblies.
+**Known.** `siemens_nx.md` §2 "`/Root/part/arrangements` has an `Arrangements` root." defines arrangement identity, default flag, and child order. The unique part-owned `NX_Arrangement` string attribute forms an active-name identity relation. Arrangement state has component occurrences as subjects; expressions remain in the part's current global parameter graph. Positioning constraints can have arrangement-specific state in assemblies. `siemens_nx.md` §7.1 "**Occurrences.** The segment of type 6 holds" gives the state of each component at the last save.
 
 **Need.** We must know the carrier framing, identity references, suppression-control flag, suppression-state discriminator, expression reference, and positioning-constraint relation to construct arrangement-specific component state.
 
@@ -866,6 +866,14 @@ new entry with the release and with the message of its chain.
 **Known.** `siemens_nx.md` §2.3 "A `/Root/display/images/<name>` file entry, where" gives the picture. The display root links to a `UGS::Display::ImageDataTable`. A `UGS::Display::ImageData` holds the path of the source file as a text, and a `UGS::Display::RasterImage` holds a matrix, reals with the size, and colors.
 
 **Need.** Save a part with one picture. Move it, turn it, and change its size, with one change for each save, and compare the record. Save a part with a JPEG and a TIFF picture, and compare the form of each entry with its source file.
+
+### OM-6585D. Other overrides of an instance
+
+**Question.** What does a `UGS::Assy::Core::BasicInstanceOverride` state besides the suppression of its instance, and does an assembly state the suppression that the file of its subassembly makes?
+
+**Known.** `siemens_nx.md` §7.1 "A `UGS::Assy::Core::BasicInstanceOverride` records that" gives its matrices and its path. A `UGS::CONFG_suppress_state` with a number, 1 for suppressed and 0 for not suppressed, states the suppression for an arrangement. An attribute that the assembly gives to the component makes no override. No known record has a deeper occurrence that is suppressed without an override.
+
+**Need.** Save an assembly with a subassembly that suppresses one of its own components, and read that occurrence. Move a component of the subassembly from the assembly, and then suppress it in one of two arrangements, with one change for each save. Compare the two matrices, the numbers behind the path, and the last bytes of the occurrence.
 
 ## 3. Assembly and material data
 

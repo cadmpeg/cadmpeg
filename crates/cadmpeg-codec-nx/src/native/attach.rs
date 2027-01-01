@@ -491,7 +491,7 @@ fn attach_records(
         losses,
         TypedNative::Available,
     )?;
-    assembly_occurrences::attach(ctx, ir, model, losses)?;
+    assembly_occurrences::attach(ctx, ir, (model, scan), losses)?;
     for section in &model.om.object_record_identity_bounded_sections {
         losses.push(section.loss());
     }

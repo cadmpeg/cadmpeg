@@ -368,4 +368,12 @@ pub(crate) mod om_section_prefix {
 pub(crate) mod om_section_words {
     /// Record length in bytes. Spec §3.4.
     pub(crate) const LEN: usize = 36;
+    /// Offset of `record_count` (`u32`, little-endian). Spec §3.4.
+    pub(crate) const RECORD_COUNT: usize = 0;
+    /// Offset of `class_count` (`u32`, little-endian). Spec §3.4.
+    pub(crate) const CLASS_COUNT: usize = 12;
+    /// Offset of `row_count` (`u32`, little-endian). Spec §3.4.
+    pub(crate) const ROW_COUNT: usize = 16;
+    /// Offset of `row_table_place` (`u32`, little-endian). Spec §3.4.
+    pub(crate) const ROW_TABLE_PLACE: usize = 32;
 }

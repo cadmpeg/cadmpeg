@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use super::field_forms::{read_link, read_list, read_string, FieldString, Link, NO_OBJECT};
 use super::model_objects::{read_om_scalar, read_saves, ModelObjectTable};
 use super::number_token::{read_index, read_number, read_short};
+use super::section_frame::FramedSection;
 use super::TypeDefinition;
 
 const DEFAULT_ROW_CLASS: &str = "UGS::RM_creation_display_data";
@@ -17,9 +18,25 @@ const NAME_AREA: i64 = 0x7_0166;
 /// The state of an object that the part has now.
 const PRESENT: i64 = 3;
 
+/// The reader of a section that gives the bytes of its objects.
+#[derive(Clone, Copy)]
+pub(super) enum Objects<'a> {
+    Model(&'a ModelObjectTable<'a>),
+    Framed(&'a FramedSection<'a>),
+}
+
+impl<'a> Objects<'a> {
+    pub(super) fn object(self, index: usize) -> Option<(&'a [u8], u64)> {
+        match self {
+            Self::Model(table) => table.object(index),
+            Self::Framed(section) => section.object(index),
+        }
+    }
+}
+
 /// The objects of one section, and the classes that it declares.
 pub(super) struct Section<'a> {
-    pub(super) table: &'a ModelObjectTable<'a>,
+    pub(super) objects: Objects<'a>,
     pub(super) classes: &'a [TypeDefinition<'a>],
 }
 
@@ -45,7 +62,7 @@ impl Head {
 
 impl<'a> Section<'a> {
     pub(super) fn record(&self, index: usize) -> Option<Fields<'a>> {
-        let (bytes, source_offset) = self.table.object(index)?;
+        let (bytes, source_offset) = self.objects.object(index)?;
         Some(Fields {
             bytes,
             source_offset,
@@ -107,7 +124,7 @@ impl<'a> Section<'a> {
             next = match link {
                 Some(Link::Record(index)) => Some(index),
                 Some(Link::Null) => None,
-                Some(Link::Row) | None => return (records, false),
+                Some(Link::Row(_)) | None => return (records, false),
             };
         }
         (records, true)
@@ -126,11 +143,12 @@ impl<'a> Section<'a> {
 pub(super) fn target(link: Link) -> Option<usize> {
     match link {
         Link::Record(index) => Some(index),
-        Link::Null | Link::Row => None,
+        Link::Null | Link::Row(_) => None,
     }
 }
 
 /// The fields of one object, from its first byte.
+#[derive(Clone)]
 pub(super) struct Fields<'a> {
     bytes: &'a [u8],
     pub(super) source_offset: u64,
@@ -156,6 +174,15 @@ impl<'a> Fields<'a> {
     pub(super) fn link(&mut self) -> Option<Link> {
         let own = self.own;
         self.read(|bytes, at| read_link(bytes, at, own))
+    }
+
+    /// Whether a field for a held object holds one. Passes the byte for none.
+    pub(super) fn holds_object(&mut self) -> Option<bool> {
+        if *self.bytes.get(self.at)? != NO_OBJECT {
+            return Some(true);
+        }
+        self.byte()?;
+        Some(false)
     }
 
     /// The class of a held object.
@@ -191,7 +218,7 @@ impl<'a> Fields<'a> {
         // The classes of a chain stand before the fields of its last object.
         for option in self.chain_classes()?.into_iter().rev() {
             (option == "UGS::OM::OptPointerValue").then_some(())?;
-            matches!(self.link()?, Link::Row).then_some(())?;
+            matches!(self.link()?, Link::Row(_)).then_some(())?;
             for area in self.chain_classes()?.into_iter().rev() {
                 let id = self.read(read_number)?;
                 match area {
@@ -237,6 +264,22 @@ impl<'a> Fields<'a> {
             subtype,
             state,
         })
+    }
+
+    /// Goes to the one place where `marker` stands behind the fields that are
+    /// read.
+    pub(super) fn go_to(&mut self, marker: &[u8]) -> Option<()> {
+        let rest = self.bytes.get(self.at..)?;
+        let mut found = super::scan::prefix_matches(rest, marker);
+        let place = found.next()?;
+        found.next().is_none().then_some(())?;
+        self.at = self.at.checked_add(place)?;
+        Some(())
+    }
+
+    /// Whether the fields that are read fill the object.
+    pub(super) fn at_end(&self) -> bool {
+        self.at == self.bytes.len()
     }
 
     fn chain_classes(&mut self) -> Option<Vec<&'a str>> {

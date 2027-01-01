@@ -8,7 +8,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{u64_from_index, unique_index, DecodeContext};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::names::NativeName;
+use cadmpeg_ir::design::nested_override::NestedOverride;
+use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
@@ -23,7 +27,10 @@ use crate::native::assembly_children::AssemblyChildren;
 use crate::native::assembly_placement::AssemblyPlacement;
 use crate::native::model::NativeModel;
 use crate::native::om::{ExpressionUnit, ParameterFormula};
+use crate::native::part_occurrences::PartOccurrences;
 use crate::native::structure::FastLoadComponentOccurrence;
+use crate::om::occurrences::Component;
+use crate::scan::Scan;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PartLengthUnit {
@@ -204,7 +211,7 @@ fn placement_prototypes(
 pub(super) fn attach(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    model: &NativeModel,
+    (model, scan): (&NativeModel, &Scan<'_>),
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     if let Some((cause, why)) = model.structure.roster_loss {
@@ -312,6 +319,7 @@ pub(super) fn attach(
     let mut root = ProductDefinition::root(root_definition, ExternalDocument::default());
     root.kind = Some(ProductDefinitionKind::Assembly);
 
+    let states = component_states(scan, losses)?;
     let mut prototypes = BTreeMap::<String, ProductDefinition>::new();
     let (mut joined_filenames, mut named) = (Vec::new(), Vec::new());
     let mut missing_documents = 0_usize;
@@ -375,6 +383,10 @@ pub(super) fn attach(
         let mut occurrence = Occurrence::new(id.clone(), definition, transform);
         occurrence.name = name;
         occurrence.native_ref = native_record_id(placement.id.clone());
+        if let Some(component) = component_at(&states, placement.source_offset) {
+            occurrence.suppressed = Some(component.suppressed);
+            occurrence.overrides = suppressed_below(ctx, component)?;
+        }
         ir.model.occurrences.push(occurrence);
         root.occurrences.push(id);
     }
@@ -431,6 +443,69 @@ pub(super) fn attach(
         )));
     }
     Ok(())
+}
+
+/// The component whose instance holds the byte `offset`. The instances stand in
+/// the order of the file.
+fn component_at(components: &[Component], offset: u64) -> Option<&Component> {
+    let next = components.partition_point(|component| component.instance.end <= offset);
+    let component = components.get(next)?;
+    component.instance.contains(&offset).then_some(component)
+}
+
+/// The states of the components of the part.
+fn component_states(
+    scan: &Scan<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Vec<Component>, CodecError> {
+    let Some(found) = PartOccurrences::read(&scan.container)? else {
+        return Ok(Vec::new());
+    };
+    let stated = found.stated;
+    if !stated.complete || stated.unread != 0 {
+        losses.push(NxLossCode::AssemblySuppressionUnread.note(format!(
+            "{} NX occurrence record(s) do not read{}; whether their components are suppressed is not stated.",
+            stated.unread,
+            if stated.complete {
+                ""
+            } else {
+                ", and the list of the records does not read to its end"
+            }
+        )));
+    }
+    if stated.unread_overrides != 0 {
+        losses.push(NxLossCode::AssemblyOverrideNotTransferred.note(format!(
+            "{} change(s) or suppression(s) of components of a sub-assembly in the NX assembly are not transferred.",
+            stated.unread_overrides
+        )));
+    }
+    Ok(stated.components)
+}
+
+/// The instances below a component that the assembly suppresses. The files
+/// that hold them are not read, so each step is the object ID of the instance
+/// in its own file.
+fn suppressed_below(
+    ctx: &DecodeContext<'_>,
+    component: &Component,
+) -> Result<Vec<NestedOverride>, CodecError> {
+    let mut overrides = Vec::new();
+    for path in &component.suppressed_below {
+        ctx.charge_entities(1, "NX suppression in a sub-assembly")?;
+        let steps = path.iter().map(|step| {
+            let name = NonBlankString::new(step.object_id.to_string())?;
+            let name = NativeName::text(cadmpeg_ir::codec_id!("nx"), name);
+            Some(PathStep::new(StepRef::Native(name)))
+        });
+        let steps = steps
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| CodecError::malformed("NX instance number is blank"))?;
+        overrides.push(NestedOverride {
+            suppressed: Some(true),
+            ..NestedOverride::new(OccurrencePath(steps))
+        });
+    }
+    Ok(overrides)
 }
 
 fn scale_placement_transform(

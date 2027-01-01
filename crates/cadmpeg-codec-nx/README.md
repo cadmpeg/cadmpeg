@@ -58,6 +58,7 @@ Transferred content:
 - **Object model and metadata:** ordered feature-operation records, body dependencies, Boolean operations, sketch record lanes, named arrangements and configurations, part attributes, external dependency inspection, and numeric expressions.
 - **Saved views:** the named model views of the part with a camera each. The view that the display showed at the last save is the home view. Cutting planes of section views and views of another kind, such as those of drawing sheets, stay behind and record `view.*` losses. Two more record that the camera is parallel, and that a model view is not cut, by assumption.
 - **Part information:** the description and the status of the part.
+- **Suppressed components:** whether each placed component is suppressed, and which components of a sub-assembly the assembly suppresses.
 - **Assembly placements:** complete placement frames transfer to `native.nx.assembly_placements` with exact bytes, row-major matrices, labels, UUIDs, and offsets (translation units and external child-occurrence binding remain unresolved). Assembly files that reference external child parts only produce no inline geometry.
 
 ## Documentation
