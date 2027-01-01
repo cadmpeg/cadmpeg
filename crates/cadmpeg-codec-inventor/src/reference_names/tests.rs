@@ -106,6 +106,19 @@ fn counted_texts_that_touch_are_separate_names() {
 }
 
 #[test]
+fn a_value_that_counts_to_an_extension_past_a_drive_is_no_count() {
+    // The 8-bit text "aa..." is a run of U+6161 in UTF-16LE. One of these units
+    // is 0x6161 units before the end of the name.
+    let stream = [
+        vec![b'a'; 2 * 0x6200],
+        wide(r"C:\V\Gehäuse.ipt"),
+        vec![0; 2],
+    ]
+    .concat();
+    assert_eq!(names(&stream), [assumed(r"C:\V\Gehäuse.ipt")]);
+}
+
+#[test]
 fn a_counted_text_that_only_holds_an_extension_gives_no_name() {
     for text in [
         "Gehäuse.ipt:1",

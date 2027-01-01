@@ -154,8 +154,9 @@ impl Units<'_> {
 
     /// The end of the text at `start` that the u16 or the u32 before it counts.
     /// The text is a model file name or the rest of the run that ends at
-    /// `run_end`. The count can include a final NUL.
-    fn counted_end(&self, start: usize, run_end: usize) -> Option<usize> {
+    /// `run_end`. The count can include a final NUL. `colon` is the first colon
+    /// that no drive letter at `start` explains, and a path holds no such colon.
+    fn counted_end(&self, start: usize, colon: usize, run_end: usize) -> Option<usize> {
         let before = self.slice(0..start)?;
         let short = before
             .last_chunk::<2>()
@@ -176,7 +177,11 @@ impl Units<'_> {
             .find(|&end| {
                 start < end
                     && end <= run_end
-                    && (end == run_end || self.ends_model_name(start, end))
+                    && if self.ends_model_name(start, end) {
+                        end <= colon
+                    } else {
+                        end == run_end
+                    }
             })
     }
 
@@ -205,11 +210,18 @@ impl Units<'_> {
         found: &mut impl FnMut(ModelName) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
         let mut free = run.start;
+        let mut colon = run.start;
         for start in run.clone() {
+            let after_drive = start.checked_add(2).unwrap_or(run.end);
+            if colon < after_drive {
+                colon = (after_drive..run.end)
+                    .find(|index| self.unit(*index) == Some(u16::from(b':')))
+                    .unwrap_or(run.end);
+            }
             if start < free || !self.can_follow_count(start, free, &run) {
                 continue;
             }
-            let Some(end) = self.counted_end(start, run.end) else {
+            let Some(end) = self.counted_end(start, colon, run.end) else {
                 continue;
             };
             let count = start.checked_sub(1).unwrap_or(start);
