@@ -215,11 +215,11 @@ fn brep_and_embedded_sat_records_parse_single_and_paired_streams() {
     assert_eq!(sats.len(), 1);
     assert_eq!(sats[0].window(), sat.as_slice());
 
-    let features = feature_records_in_range(view, end, &[part_off]);
+    let features = feature_records_in_range(view, end, &[part_off], &mut Vec::new());
     assert_eq!(features.len(), 2);
     assert!(feat_off < part_off);
 
-    let walked = fallback_brep_records(view);
+    let walked = fallback_brep_records(view, &mut Vec::new());
     assert_eq!(walked.len(), 2);
     assert!(!walked[0].0);
     assert_eq!(walked[0].1.len(), 2);

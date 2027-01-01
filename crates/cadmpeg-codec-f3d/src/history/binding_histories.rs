@@ -816,7 +816,7 @@ pub(crate) struct PostRelatedHistoryInputs<'a> {
     pub(crate) foot_origins: &'a std::collections::BTreeSet<String>,
     pub(crate) linear_tolerance: f64,
     pub(crate) naming_spaces: &'a [cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace],
-    pub(crate) timelines: &'a [cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
+    pub(crate) order: cadmpeg_f3d_native::records::feature::derived_base::OrderRecords<'a>,
     pub(crate) headers: &'a crate::design::decode::operands::face_sources::OperandHeaderIndex<'a>,
     pub(crate) recipes: &'a [cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     pub(crate) design_types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
@@ -878,7 +878,7 @@ fn bind_post_related_history_sweep_workers(
         foot_origins,
         linear_tolerance,
         naming_spaces,
-        timelines,
+        order,
         headers,
         recipes,
         design_types,
@@ -895,14 +895,14 @@ fn bind_post_related_history_sweep_workers(
     );
     let (vertex_plan, vertex_jobs) = super::vertex_recipes::prepare_vertex_recipe_history(
         scopes,
-        timelines,
+        order,
         histories,
         scope_histories,
     );
     let datum_jobs = super::datum_inputs::prepare_datum_inputs(
         scopes,
         &datum_picks,
-        timelines,
+        order,
         histories,
         scope_histories,
     );
@@ -920,7 +920,7 @@ fn bind_post_related_history_sweep_workers(
     );
     let derivation_inputs = super::sketch_derivations::SourceResolutionInputs {
         scopes,
-        timelines,
+        order,
         headers,
         recipes,
         histories,
@@ -1511,7 +1511,7 @@ mod tests {
                             foot_origins: &empty_roots,
                             linear_tolerance: 1.0e-6,
                             naming_spaces: &[],
-                            timelines: &[],
+                            order: crate::design::test_support::order_of(&[]),
                             headers: &header_index,
                             recipes: &[],
                             design_types: &[],

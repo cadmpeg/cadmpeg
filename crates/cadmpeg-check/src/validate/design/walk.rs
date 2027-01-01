@@ -34,10 +34,8 @@ pub(super) struct Collect<'a> {
 
 impl<'a> Collect<'a> {
     fn bound<T: Bound>(&mut self, dimension: &'a Dimension<T>, rotation: bool) {
-        let (parameter, negated) = match dimension {
-            Dimension::Literal(_) => return,
-            Dimension::Parameter(parameter) => (parameter, false),
-            Dimension::Negated(parameter) => (parameter, true),
+        let Some((parameter, negated)) = dimension.binding() else {
+            return;
         };
         self.dimensions.push(BoundDimension {
             parameter,

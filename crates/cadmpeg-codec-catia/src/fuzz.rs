@@ -118,7 +118,7 @@ pub fn object_graph(data: &[u8]) {
 
 /// Exercise `7C02` string-catalog parsing.
 pub fn catalog(data: &[u8]) {
-    let _probe = crate::catalog::parse(data);
+    let _probe = crate::catalog::parse(data, &[]);
 }
 
 /// Exercise zero-entity record inventory parsing.

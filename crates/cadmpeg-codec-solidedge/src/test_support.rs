@@ -17,6 +17,7 @@ use crate::SolidEdgeCodec;
 
 pub(crate) mod arcs;
 pub(crate) mod body_records;
+pub(crate) mod hole_diameters;
 pub(crate) mod hole_positions;
 
 const SECTOR: usize = 512;
@@ -1954,3 +1955,5 @@ pub(crate) mod pattern_tables;
 pub(crate) mod shorter_relations;
 
 pub(crate) mod sketch_items;
+
+pub(crate) mod axis_source;

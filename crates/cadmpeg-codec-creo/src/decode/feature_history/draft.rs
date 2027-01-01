@@ -30,7 +30,7 @@ use super::named::{
     extrude_operation, named_or_referenced_operation, reference_named_operation, revolve_operation,
 };
 use super::outputs::{
-    feature_reference_name, schema_operation_kind, section_definition_for_history_feature,
+    operation_reference_name, schema_operation_kind, section_definition_for_history_feature,
     sweep_output_kind, CommaList,
 };
 use super::round::{chamfer_constant_distance, round_constant_radius};
@@ -43,7 +43,7 @@ use crate::decode::analytic::planes::{
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{
     Chamfer, CoordinateFrame, Edges, Effect, Extrude, Faces, Hole, HoleExtent, HoleForm,
-    HolePlacement, Operation, PlaneFrame, Profile, Revolve, Round, SweepTravel, Thicken,
+    HolePlacement, Operation, PlaneFrame, Profile, Revolve, Round, Sweep, SweepTravel, Thicken,
 };
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_recipe_effect, feature_section_sweep_semantics_conflict,
@@ -614,6 +614,13 @@ pub(in super::super) fn schema_operation(
         });
     }
     let recipe = feature_recipe(scan, feature_id);
+    if recipe.is_none() {
+        if let Some(sweep) =
+            super::path_sweep::operation(scan, source_carriers, feature_id, schema_class)?
+        {
+            return Ok(sweep);
+        }
+    }
     let generic_sweep_without_recipe = matches!(kind, "Protrusion" | "Cut") && recipe.is_none();
     if schema_class == Some(SchemaClass::Protrusion)
         && !generic_sweep_without_recipe
@@ -978,7 +985,7 @@ pub(in super::super) fn feature_is_sheet_extrusion_with(
     feature_id: u32,
 ) -> bool {
     schema_classes.get(feature_id) == Some(SchemaClass::Surface)
-        && feature_reference_name(scan, feature_id)
+        && operation_reference_name(scan, feature_id)
             .and_then(|name| std::str::from_utf8(name).ok())
             .is_some_and(|name| numbered_feature_name_has_family(name, "Extrude"))
 }
@@ -1047,6 +1054,10 @@ pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRec
                 ..
             })
             | Operation::Revolve(Revolve {
+                effect: Effect::NewBody,
+                ..
+            })
+            | Operation::Sweep(Sweep {
                 effect: Effect::NewBody,
                 ..
             }) => BodyEffect::Unknown,

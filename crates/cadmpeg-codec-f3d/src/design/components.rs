@@ -23,7 +23,7 @@ use crate::loss::F3dLossCode;
 use crate::xref::pose_rows;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::component_path::DesignComponentPath;
-use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::feature::{
     assembly::DesignAssemblyOperandQualifier,
     assembly_features::{
@@ -2418,7 +2418,7 @@ struct UnresolvedComponentInsert {
 impl ComponentInserts {
     pub(crate) fn decide(
         scopes: &[DesignParameterScope],
-        timelines: &[DesignFeatureTimeline],
+        records: OrderRecords<'_>,
         references: &[cadmpeg_f3d_native::records::xref::XrefReference],
     ) -> Self {
         let mut inserts = Self::default();
@@ -2430,7 +2430,7 @@ impl ComponentInserts {
         }
         let authored =
             crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
-                scopes, timelines,
+                scopes, records,
             )
             .ok();
         for scope in scopes {
@@ -4364,7 +4364,11 @@ mod tests {
                     .unwrap();
             occurrence.id = cadmpeg_f3d_native::ids::nested_xref_occurrence_id(&parent, 0, 0);
             projected.push(occurrence);
-            let mut inserts = super::ComponentInserts::decide(&scopes, &timelines, &references);
+            let mut inserts = super::ComponentInserts::decide(
+                &scopes,
+                crate::design::test_support::order_of(&timelines),
+                &references,
+            );
             inserts.bind_external_paths(&references, &projected);
             let mut held = [scope.clone()];
             let timeline = std::collections::HashSet::from([scope.id.clone()]);
@@ -4409,8 +4413,11 @@ mod tests {
         let scopes = [unresolved.clone(), resolved.clone()];
         let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes);
 
-        let inserts =
-            super::ComponentInserts::decide(&scopes, &timelines, &[resolved_role_reference()]);
+        let inserts = super::ComponentInserts::decide(
+            &scopes,
+            crate::design::test_support::order_of(&timelines),
+            &[resolved_role_reference()],
+        );
         let (definitions, occurrences) = inserts.unresolved_occurrences().unwrap();
 
         assert_eq!(occurrences.len(), 1);
@@ -4440,8 +4447,11 @@ mod tests {
         let timelines =
             crate::design::test_support::synthetic_feature_timelines(std::slice::from_ref(&listed));
 
-        let inserts =
-            super::ComponentInserts::decide(&[listed.clone(), operand.clone()], &timelines, &[]);
+        let inserts = super::ComponentInserts::decide(
+            &[listed.clone(), operand.clone()],
+            crate::design::test_support::order_of(&timelines),
+            &[],
+        );
 
         let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
         assert_eq!(occurrences.len(), 1);
@@ -4457,7 +4467,11 @@ mod tests {
             component_insert_scope(50, "second-role"),
         ];
 
-        let inserts = super::ComponentInserts::decide(&scopes, &[], &[]);
+        let inserts = super::ComponentInserts::decide(
+            &scopes,
+            crate::design::test_support::order_of(&[]),
+            &[],
+        );
 
         assert!(inserts.unresolved_occurrences().unwrap().1.is_empty());
         assert_eq!(inserts.occurrence(&scopes[0].id), None);
@@ -4478,7 +4492,11 @@ mod tests {
             )];
             let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes);
 
-            let inserts = super::ComponentInserts::decide(&scopes, &timelines, &[]);
+            let inserts = super::ComponentInserts::decide(
+                &scopes,
+                crate::design::test_support::order_of(&timelines),
+                &[],
+            );
 
             assert_eq!(inserts.unresolved_occurrences().unwrap().1.len(), 1);
             let expected =
@@ -4495,7 +4513,11 @@ mod tests {
         let scopes = [unplaced.clone(), placed.clone()];
         let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes);
 
-        let inserts = super::ComponentInserts::decide(&scopes, &timelines, &[]);
+        let inserts = super::ComponentInserts::decide(
+            &scopes,
+            crate::design::test_support::order_of(&timelines),
+            &[],
+        );
 
         let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
         assert_eq!(occurrences.len(), 1);

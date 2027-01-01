@@ -153,6 +153,17 @@ fn projected_document(
     selections: Vec<unfold::Selection>,
     style_factor: Option<f64>,
 ) -> (Vec<SheetMetalRule>, Vec<LossNote>) {
+    projected_holding(unfold_rules, selections, style_factor, false)
+}
+
+/// Projects one style; `held` states the style K-factor as a parameter of the
+/// design, so that the rule can name it.
+fn projected_holding(
+    unfold_rules: Vec<unfold::Rule>,
+    selections: Vec<unfold::Selection>,
+    style_factor: Option<f64>,
+    held: bool,
+) -> (Vec<SheetMetalRule>, Vec<LossNote>) {
     use crate::design::{PmDcParameter, PmDcParameterPayload};
     use crate::pmdc::PmDcContentHeader;
     use cadmpeg_ir::design::ids::ParameterId;
@@ -199,6 +210,16 @@ fn projected_document(
             symbol: None,
             native_ref: raw.id(),
         });
+        if held {
+            push_parameter(
+                &mut ir,
+                &raw,
+                mint::<ParameterId>("inventor:design:parameter#kfactor"),
+                STYLE_FACTOR_NAME,
+                cadmpeg_ir::design::units::Quantity::REAL,
+                Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)),
+            );
+        }
         parameters.push(raw);
     }
     let mut inventory = FeatureInventory::default();
@@ -553,4 +574,16 @@ fn admitted_relief_dimensions_without_form_emit_no_native_loss() {
                 == InventorLossCode::FeatureSheetMetalReliefNative.code()),
         "unexpected relief loss: {losses:?}"
     );
+}
+
+#[test]
+fn a_held_style_k_factor_outside_the_sheet_states_no_allowance() {
+    let (rules, _) = projected_holding(Vec::new(), Vec::new(), Some(0.44), true);
+    assert!(matches!(
+        rules[0].allowance,
+        Some(BendAllowance::KFactor(Dimension::Parameter(_)))
+    ));
+    let (rules, losses) = projected_holding(Vec::new(), Vec::new(), Some(1.5), true);
+    assert_eq!(rules[0].allowance, None);
+    assert!(codes(&losses).contains(&"feature.sheet-metal-style-factor-conflict"));
 }

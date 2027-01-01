@@ -8,7 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::topology::Color;
 use serde_json::Value as JsonValue;
 
-use crate::msgpack::{self, MsgPackValue};
+use crate::msgpack;
 use crate::sqlite::{ScanOutcome, SqliteDb};
 
 const OWN_COLOR_PLACEHOLDER: u32 = 0xcafe_babe;
@@ -23,15 +23,13 @@ pub(crate) enum MaterialColor {
     DefaultGrey,
     /// The `0xCAFEBABE` placeholder referring to the material definition.
     DefinitionRequired,
-    /// No readable color value was stored.
-    Unset,
 }
 
 impl MaterialColor {
     pub(crate) fn to_ir_color(self) -> Option<Color> {
         match self {
             Self::Rgba { r, g, b, a } => Some(Color::from_rgba8(r, g, b, a)),
-            Self::DefaultGrey | Self::DefinitionRequired | Self::Unset => None,
+            Self::DefaultGrey | Self::DefinitionRequired => None,
         }
     }
 }
@@ -43,10 +41,18 @@ pub(crate) struct MaterialInstance {
     pub(crate) color: MaterialColor,
 }
 
+/// The `MaterialInstances` row that an identifier names.
+pub(crate) enum MaterialRow<'a> {
+    Read(&'a MaterialInstance),
+    /// The row is there and cannot be decoded.
+    Undecoded,
+}
+
 /// Decoded `MaterialInstances` and `MaterialDefinitions` tables.
 #[derive(Debug, Default)]
 pub(crate) struct MaterialTable {
-    instances: BTreeMap<i64, MaterialInstance>,
+    /// `None` for a row that is there but cannot be decoded.
+    instances: BTreeMap<i64, Option<MaterialInstance>>,
     definitions_color: BTreeMap<i64, MaterialColor>,
     unparsed_instances: usize,
     scan_capped: bool,
@@ -83,6 +89,7 @@ impl MaterialTable {
                         .unparsed_instances
                         .checked_add(1)
                         .ok_or_else(|| CodecError::malformed("MaterialInstances count overflow"))?;
+                    table.instances.entry(instance_id).or_insert(None);
                     return Ok(());
                 };
                 match parse_instance_properties(definition_id, bytes) {
@@ -94,9 +101,10 @@ impl MaterialTable {
                                 inst.color = def_color;
                             }
                         }
-                        table.instances.insert(instance_id, inst);
+                        table.instances.insert(instance_id, Some(inst));
                     }
                     None => {
+                        table.instances.entry(instance_id).or_insert(None);
                         table.unparsed_instances =
                             table.unparsed_instances.checked_add(1).ok_or_else(|| {
                                 CodecError::malformed("MaterialInstances count overflow")
@@ -111,8 +119,12 @@ impl MaterialTable {
         Ok(table)
     }
 
-    pub(crate) fn get(&self, instance_id: i64) -> Option<&MaterialInstance> {
-        self.instances.get(&instance_id)
+    /// `None` when no row has the identifier.
+    pub(crate) fn get(&self, instance_id: i64) -> Option<MaterialRow<'_>> {
+        self.instances.get(&instance_id).map(|row| {
+            row.as_ref()
+                .map_or(MaterialRow::Undecoded, MaterialRow::Read)
+        })
     }
 
     pub(crate) fn unparsed_instances(&self) -> usize {
@@ -132,8 +144,7 @@ fn parse_instance_properties(definition_id: i64, bytes: &[u8]) -> Option<Materia
     if first_non_ws == Some(b'{') {
         let text = std::str::from_utf8(bytes).ok()?;
         let json: JsonValue = serde_json::from_str(text).ok()?;
-        let base_color = json.get("baseColor").and_then(JsonValue::as_u64);
-        let color = base_color.map_or(MaterialColor::Unset, decode_rgba_u64);
+        let color = decode_rgba_u64(json.get("baseColor")?.as_u64()?)?;
         return Some(MaterialInstance {
             definition_id,
             color,
@@ -142,8 +153,7 @@ fn parse_instance_properties(definition_id: i64, bytes: &[u8]) -> Option<Materia
 
     let val = msgpack::decode(bytes).ok()?;
     let arr = val.as_array()?;
-    let base_color = arr.first().and_then(MsgPackValue::as_u64);
-    let color = base_color.map_or(MaterialColor::Unset, decode_rgba_u64);
+    let color = decode_rgba_u64(arr.first()?.as_u64()?)?;
     Some(MaterialInstance {
         definition_id,
         color,
@@ -158,22 +168,21 @@ fn parse_definition_color(bytes: &[u8]) -> Option<MaterialColor> {
         return None;
     }
     let rgba = first.get(1)?.as_u64()?;
-    Some(decode_rgba_u64(rgba))
+    decode_rgba_u64(rgba)
 }
 
-fn decode_rgba_u64(raw: u64) -> MaterialColor {
-    let Ok(packed) = u32::try_from(raw) else {
-        return MaterialColor::Unset;
-    };
+/// `None` when the value does not fit the stored 32-bit colour.
+fn decode_rgba_u64(raw: u64) -> Option<MaterialColor> {
+    let packed = u32::try_from(raw).ok()?;
     if packed == OWN_COLOR_PLACEHOLDER {
-        return MaterialColor::DefinitionRequired;
+        return Some(MaterialColor::DefinitionRequired);
     }
     let rgb = packed >> 8;
     if rgb == DEFAULT_GREY_RGB {
-        return MaterialColor::DefaultGrey;
+        return Some(MaterialColor::DefaultGrey);
     }
     let [r, g, b, a] = packed.to_be_bytes();
-    MaterialColor::Rgba { r, g, b, a }
+    Some(MaterialColor::Rgba { r, g, b, a })
 }
 
 #[cfg(test)]
@@ -214,7 +223,20 @@ mod tests {
         assert_eq!(parsed_ph.color, MaterialColor::DefinitionRequired);
 
         let overflow = br#"{"baseColor":4294967296}"#;
-        let parsed_ov = parse_instance_properties(0, overflow).unwrap();
-        assert_eq!(parsed_ov.color, MaterialColor::Unset);
+        assert!(parse_instance_properties(0, overflow).is_none());
+    }
+
+    #[test]
+    fn a_base_colour_that_is_not_readable_counts_the_instance_as_unparsed() {
+        for text in [
+            r#"{"baseColor":"red"}"#,
+            r#"{"scale":1.0}"#,
+            r#"{"baseColor":-1}"#,
+        ] {
+            assert!(
+                parse_instance_properties(0, text.as_bytes()).is_none(),
+                "{text}"
+            );
+        }
     }
 }

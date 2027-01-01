@@ -497,6 +497,9 @@ little-endian `u32` byte length. Active part result offsets come from
 last active part result that is not an active part result is the record of a
 shape, whose sweep item holds its offset (§6.2). Stale bytes written past the
 active scene records are ignored.
+When `Shape Contents` or `Shape Data` is unavailable, the decoder takes the
+last record that reads as the part result. If a record after it does not read,
+`ironcad/body.legacy-result-assumed` reports the assumption.
 
 In a legacy scene without `Brep Data` (`Shape Contents` version `0x88`), each
 part's `kind = 0x0c` item in `Shape Data` embeds one `[u32(1), u32(1), u32
@@ -601,6 +604,11 @@ the `kind = 12` offset:
   0)` (with the single trailing triple ignored when `n_polys == 0`), a `u32
   n_edges` count, and `n_edges × 28` bytes of legacy edge topology records.
 
+A `kind = 10` span can hold the face identifiers and no facets: the header
+`(i32 -2, u32 7, u32 10, u32 0, u32 0, u32 1, u32 0, u32 face_count, u32
+max_face_id)` followed by `face_count` `u32` face identifiers, which fill the
+item span exactly. Such a part has no display mesh, and nothing is charged.
+
 The decoder scales vertex positions from metres to millimetres, triangulates
 each polygon with the same ear-clipping routine used for modern display facet
 meshes, and emits a shaded triangle-list tessellation targeting each
@@ -654,9 +662,10 @@ root-to-node identifier path and binds structurally to its unique matching
 When no complete `0xffe1` tree is present or records include copies, the
 decoder falls back to linear record scanning. A record name is the bytes
 `ff ff fe`, a `u8` count of UTF-16 code units, and that many little-endian
-UTF-16 code units. A marker with count `0` opens a record with an empty name
-when the header of a version `1` or `2` part copy record follows it, and no
-record otherwise.
+UTF-16 code units. The count byte `0xff` is followed by the count as a `u16`.
+Every counted text behind this marker has this form. A marker with count `0`
+opens a record with an empty name when the header of a part copy record of a
+nonzero version follows it, and no record otherwise.
 
 The bytes `ff ff ff ff e1 ff` and a `u32` scene object identifier (§6) come
 before sibling records whose preceding node ended with `0xffffffff`.
@@ -683,7 +692,7 @@ A class `0x3de1004b` record is a **part copy record**. A version `2` part copy
 record holds the `ModelGUID` property, then a property set of class
 `0x3de1004a`, then the matrix. A version `1` part copy record holds the
 `ModelGUID` property and the matrix, and places one more occurrence of a part
-or an assembly. The decoder reads a named part copy record of another version as
+or an assembly. The decoder reads a part copy record of another version as
 a version `2` record and a class `0x3de1004a` record of another version as a
 version `2` or `3` record, and reports each with
 `ironcad/placement.record-version-unrecognized`. Scene object records of other classes come between feature
@@ -947,6 +956,8 @@ A circle has one edge. Its first point is the centre, and its radius is the
 length of the vector in slots `3` and `4`. The second point is the centre or the
 point of the circle at the end of the vector. A construction line has one edge
 and two points, and has no ends. An edge that ends where it starts is no curve.
+A circle whose radius is not positive is not stated, and
+`ironcad/sketch.curve-degenerate` reports it.
 Where such an edge has a radius in slot `3`, an arc of that radius replaces the
 corner at the point, tangent to the lines on both sides. A chain of edges that
 does not close is a reference line and bounds no region.

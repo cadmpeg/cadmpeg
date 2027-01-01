@@ -179,30 +179,51 @@ impl fmt::Display for Instance {
     }
 }
 
-/// The statements that do not read and that the reader leaves out, each with
-/// its reason.
+/// The statements that the reader leaves out: those that do not read, each
+/// with its reason, and every copy of an instance number with its span.
 #[derive(Debug)]
-pub(crate) struct Unread(NamedCount);
+pub(crate) struct Unread {
+    defects: NamedCount,
+    repeats: Vec<String>,
+}
 
 impl Default for Unread {
     fn default() -> Self {
-        Self(NamedCount::showing(MAX_UNREAD_EXAMPLES))
+        Self {
+            defects: NamedCount::showing(MAX_UNREAD_EXAMPLES),
+            repeats: Vec::new(),
+        }
     }
 }
 
 impl Unread {
     fn leave_out(&mut self, statement: &str, reason: &str) {
-        self.0.push(format_args!("{statement} ({reason})"));
+        self.defects.push(format_args!("{statement} ({reason})"));
+    }
+
+    #[cfg(test)]
+    fn count(&self) -> usize {
+        self.defects.count() + self.repeats.len()
     }
 
     pub(crate) fn message(&self) -> Option<String> {
-        (!self.0.is_empty()).then(|| {
-            format!(
+        let mut messages = Vec::new();
+        if !self.defects.is_empty() {
+            messages.push(format!(
                 "{} statement(s) of the STEP_DATA stream do not read and are left out: {}",
-                self.0.count(),
-                self.0.separated("; ")
-            )
-        })
+                self.defects.count(),
+                self.defects.separated("; ")
+            ));
+        }
+        if !self.repeats.is_empty() {
+            messages.push(format!(
+                "{} statement(s) of the STEP_DATA stream repeat an instance number and are left \
+                 out: {}",
+                self.repeats.len(),
+                self.repeats.join("; ")
+            ));
+        }
+        (!messages.is_empty()).then(|| messages.join(". "))
     }
 }
 
@@ -211,9 +232,25 @@ pub(crate) struct Part21 {
     pub(crate) schemas: Vec<String>,
     pub(crate) instances: BTreeMap<u32, Instance>,
     pub(crate) unread: Unread,
+    rounded: Vec<u32>,
 }
 
 impl Part21 {
+    /// Names the instances that hold an integer outside 64 bits which no real
+    /// number states exactly.
+    pub(crate) fn rounded_message(&self) -> Option<String> {
+        (!self.rounded.is_empty()).then(|| {
+            format!(
+                "{} STEP_DATA instance(s) hold an integer outside 64 bits that reads as the \
+                 nearest real number: {}",
+                self.rounded.len(),
+                NamedCount::showing(MAX_UNREAD_EXAMPLES)
+                    .with(self.rounded.iter().map(|id| format!("#{id}")))
+                    .separated("; ")
+            )
+        })
+    }
+
     pub(crate) fn get(&self, id: u32) -> Option<&Instance> {
         self.instances.get(&id)
     }
@@ -311,6 +348,8 @@ struct Reader<'a, 'ctx, 'arena> {
     lexer: Lexer<'a, 'ctx, 'arena>,
     ctx: &'ctx DecodeContext<'arena>,
     parameters: usize,
+    /// Whether the statement being read holds an integer that no real states.
+    rounded: bool,
 }
 
 impl Reader<'_, '_, '_> {
@@ -419,7 +458,7 @@ impl Reader<'_, '_, '_> {
         }
     }
 
-    fn long_integer(&self, span: Range<usize>) -> Option<f64> {
+    fn long_integer(&mut self, span: Range<usize>) -> Option<f64> {
         let literal: String = self.lexer.input()[span]
             .iter()
             .filter(|byte| !byte.is_ascii_control())
@@ -429,7 +468,13 @@ impl Reader<'_, '_, '_> {
         if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
-        literal.parse().ok().filter(|value: &f64| value.is_finite())
+        let value = literal
+            .parse()
+            .ok()
+            .filter(|value: &f64| value.is_finite())?;
+        let significant = digits.trim_start_matches('0');
+        self.rounded |= format!("{:.0}", value.abs()) != significant;
+        Some(value)
     }
 
     fn list(&mut self, depth: usize) -> Result<Vec<Value>, CodecError> {
@@ -548,6 +593,7 @@ pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Part21, Cod
         lexer: Lexer::new(bytes, ctx),
         ctx,
         parameters: 0,
+        rounded: false,
     };
     reader
         .lexer
@@ -555,7 +601,9 @@ pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Part21, Cod
     let mut unread = Unread::default();
     let schemas = reader.header(&mut unread)?;
     let mut instances = BTreeMap::new();
+    let mut rounded = Vec::new();
     loop {
+        reader.rounded = false;
         let (start, number, statement) = match reader.lexer.next_token() {
             Ok(Some(token)) => {
                 let number = match token.kind {
@@ -564,32 +612,52 @@ pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Part21, Cod
                 };
                 (token.span.start, number, reader.statement(token))
             }
-            Ok(None) => return Err(CodecError::malformed(NO_ENDSEC)),
+            Ok(None) => {
+                unread.leave_out("the end of the DATA section", NO_ENDSEC);
+                break;
+            }
             Err(error) => (error.offset(), None, Err(token_error(error))),
         };
-        let reason = match statement {
-            Ok(None) => {
-                return Ok(Part21 {
-                    schemas,
-                    instances,
-                    unread,
-                })
-            }
+        let repeated = match statement {
+            Ok(None) => break,
             Ok(Some(instance)) => match instances.entry(instance.id) {
                 Entry::Vacant(entry) => {
+                    if reader.rounded {
+                        rounded.push(instance.id);
+                    }
                     entry.insert(instance);
                     continue;
                 }
-                Entry::Occupied(_) => "STEP_DATA repeats the instance number".to_owned(),
+                Entry::Occupied(_) => Some(instance.id),
             },
-            Err(CodecError::Malformed(reason)) => reason,
+            Err(CodecError::Malformed(reason)) => {
+                let label =
+                    number.map_or_else(|| format!("byte {start}"), |number| format!("#{number}"));
+                unread.leave_out(&label, &reason);
+                None
+            }
             Err(error) => return Err(error),
         };
-        let label = number.map_or_else(|| format!("byte {start}"), |number| format!("#{number}"));
-        unread.leave_out(&label, &reason);
-        let end = reader.lexer.statement_end(start).map_err(token_error)?;
+        // A string or a comment that is not closed gives the statement no end,
+        // so nothing after it is read.
+        let end = match reader.lexer.statement_end(start) {
+            Ok(end) => end,
+            Err(error) => match error.into_resource_error() {
+                Some(error) => return Err(error),
+                None => break,
+            },
+        };
+        if let Some(id) = repeated {
+            unread.repeats.push(format!("#{id} (bytes {start}..{end})"));
+        }
         reader.lexer.seek(end);
     }
+    Ok(Part21 {
+        schemas,
+        instances,
+        unread,
+        rounded,
+    })
 }
 
 #[cfg(test)]
@@ -681,7 +749,7 @@ mod tests {
         assert_eq!(part.of(8, "AFTER").unwrap().arg(0), Some(&Value::Ref(1)));
         let read = part.get(1).is_some();
         assert_eq!(part.instances.len(), 2 + usize::from(read));
-        assert_eq!(part.unread.0.count(), usize::from(!read));
+        assert_eq!(part.unread.count(), usize::from(!read));
         assert_eq!(
             part.unread
                 .message()
@@ -697,7 +765,7 @@ mod tests {
             let part = parse(ctx, b"DATA;#1=A();#1=B();#2=C();ENDSEC;").unwrap();
             assert!(part.of(1, "A").is_some());
             assert!(part.of(2, "C").is_some());
-            assert_eq!(part.unread.0.count(), 1);
+            assert_eq!(part.unread.count(), 1);
             let deep = format!("#1=A({}{});", "(".repeat(40), ")".repeat(40));
             assert!(!reads(ctx, &deep));
         });
@@ -721,9 +789,7 @@ mod tests {
             let part = parse(ctx, b"DATA;#0=A();?;WORD;#2=C();ENDSEC;").unwrap();
             assert!(part.of(2, "C").is_some());
             assert_eq!(part.instances.len(), 1);
-            assert_eq!(part.unread.0.count(), 3);
-            assert!(parse(ctx, b"DATA;#1=A('x);#2=C();ENDSEC;").is_err());
-            assert!(parse(ctx, b"DATA;#1=A();/* #2=C();ENDSEC;").is_err());
+            assert_eq!(part.unread.count(), 3);
         });
     }
 
@@ -731,7 +797,7 @@ mod tests {
     fn names_a_bounded_number_of_the_statements_it_leaves_out() {
         let text = format!("DATA;{}ENDSEC;", "#1=;".repeat(MAX_UNREAD_EXAMPLES + 3));
         let part = with_ctx(|ctx| parse(ctx, text.as_bytes()).unwrap());
-        assert_eq!(part.unread.0.count(), MAX_UNREAD_EXAMPLES + 3);
+        assert_eq!(part.unread.count(), MAX_UNREAD_EXAMPLES + 3);
         assert!(part.unread.message().unwrap().ends_with(" and 3 more"));
     }
 
@@ -775,11 +841,32 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_section_without_endsec() {
+    fn a_text_that_breaks_off_keeps_the_statements_before_the_break() {
         with_ctx(|ctx| {
-            assert!(parse(ctx, b"DATA;#1=A();").is_err());
-            assert!(parse(ctx, b"DATA;#1=A();#2=B();ENDSEC").is_err());
-            assert!(parse(ctx, b"DATA;#1=A();\nENDSEC;\n").is_ok());
+            for text in [
+                &b"DATA;#1=A();"[..],
+                b"DATA;#1=A();#2=B('x);ENDSEC;",
+                b"DATA;#1=A();/* #2=C();ENDSEC;",
+                b"DATA;#1=A();#2=B();ENDSEC",
+            ] {
+                let part = parse(ctx, text).unwrap();
+                assert!(part.of(1, "A").is_some(), "{text:?}");
+                assert!(part.unread.message().is_some(), "{text:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn every_repeated_instance_is_named_with_its_span() {
+        with_ctx(|ctx| {
+            let text = format!("DATA;{}ENDSEC;", "#1=A();".repeat(MAX_UNREAD_EXAMPLES + 3));
+            let message = parse(ctx, text.as_bytes())
+                .unwrap()
+                .unread
+                .message()
+                .unwrap();
+            assert_eq!(message.matches("#1 ").count(), MAX_UNREAD_EXAMPLES + 2);
+            assert!(message.contains("bytes 12..19"), "{message}");
         });
     }
 

@@ -113,11 +113,9 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
         {
             continue;
         }
-        crate::loss::CreoLossCode::FeatureSurfaceOperationIncomplete.push(losses,
-            format_args!(
-                "Feature {feature_id} has no resolved section placement; its section remains native and its model-space profile is unresolved"
-            ),
-        );
+        losses.push(crate::loss::CreoLossCode::FeatureSurfaceOperationIncomplete.note(format!(
+            "Feature {feature_id} has no resolved section placement; its section remains native and its model-space profile is unresolved"
+        )).with_entity(crate::identity::text(&crate::identity::MODEL_FEATURE, feature_id)));
     }
     let resolved_sections = source_carriers.resolved_sections();
     for transform in unique_section_transforms(&scan.features.section_transforms) {
@@ -374,13 +372,17 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
             let refused = refusal.take_records();
             let Some(surface) = surface.filter(|_| refused.is_empty()) else {
                 for record in &refused {
-                    crate::loss::CreoLossCode::FeatureSurfaceOperationIncomplete.push(
-                        losses,
-                        format_args!(
-                            "Feature {feature_id} states a revolved saved spline at offset {} \
+                    losses.push(
+                        crate::loss::CreoLossCode::FeatureSurfaceOperationIncomplete
+                            .note(format!(
+                                "Feature {feature_id} states a revolved saved spline at offset {} \
                              that forms no surface carrier: {record}",
-                            spline.offset
-                        ),
+                                spline.offset
+                            ))
+                            .with_entity(crate::identity::text(
+                                &crate::identity::MODEL_FEATURE,
+                                feature_id,
+                            )),
                     );
                 }
                 continue;

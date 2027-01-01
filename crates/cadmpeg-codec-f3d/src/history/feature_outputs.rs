@@ -68,19 +68,25 @@ pub(crate) fn combine_deletes_solid(
         .then_some(false)
 }
 
-pub(crate) fn state_inserted_body_kinds(
-    scopes: &mut [DesignParameterScope],
+/// The kind of the bodies that each scope inserts, by scope id, for the scopes
+/// whose record does not state their form.
+pub(crate) fn inserted_body_kinds(
+    scopes: &[DesignParameterScope],
     histories: &[AsmHistory],
     scope_histories: &ScopeHistories,
-) {
-    for scope in scopes {
-        scope.inserted_body_kind = makes_bodies_of_unstated_form(scope)
-            .then(|| inserted_body_kind(scope, histories, scope_histories))
-            .flatten();
-    }
+    made: &MadeBodies,
+) -> HashMap<String, BodyKind> {
+    scopes
+        .iter()
+        .filter(|scope| needs_inserted_form(scope, made))
+        .filter_map(|scope| {
+            let kind = inserted_body_kind(scope, histories, scope_histories)?;
+            Some((scope.id.clone(), kind))
+        })
+        .collect()
 }
 
-fn makes_bodies_of_unstated_form(scope: &DesignParameterScope) -> bool {
+fn needs_inserted_form(scope: &DesignParameterScope, made: &MadeBodies) -> bool {
     let (operation, solid) = match scope.payload() {
         DesignScopePayload::Loft(Some(loft)) => (loft.operation, loft.solid_flag),
         DesignScopePayload::Sweep(Some(DesignSweepScope {
@@ -89,7 +95,9 @@ fn makes_bodies_of_unstated_form(scope: &DesignParameterScope) -> bool {
         })) => (sweep.operation, sweep.solid_flag),
         _ => return false,
     };
-    operation == DesignExtrudeOperation::NewBody && solid.and_then(DesignStoredFlag::set).is_none()
+    operation == DesignExtrudeOperation::NewBody
+        && (solid.and_then(DesignStoredFlag::set).is_none()
+            || made.of(&scope.id).published().0.is_empty())
 }
 
 fn inserted_body_kind(
@@ -120,10 +128,7 @@ pub(crate) struct SourceOutputs {
 }
 
 pub(crate) fn bind_source_outputs(
-    StoredResults {
-        producers,
-        released,
-    }: &StoredResults<'_>,
+    StoredResults { producers, named }: &StoredResults<'_>,
     histories: &mut [AsmHistory],
     active_bodies: &[cadmpeg_ir::topology::Body],
     scope_histories: &ScopeHistories,
@@ -319,9 +324,6 @@ pub(crate) fn bind_source_outputs(
         };
         made.push((producer.scope.id.clone(), bodies));
     }
-    let released = released
-        .iter()
-        .map(|(scope, bodies)| ((*scope).to_owned(), Made::Named(bodies.clone())));
     let intervals = output_chains
         .iter()
         .map(|chain| {
@@ -360,7 +362,7 @@ pub(crate) fn bind_source_outputs(
         losses,
         placements,
         intervals,
-        made: made.into_iter().chain(released).collect(),
+        made: MadeBodies::settled(named, made),
     })
 }
 

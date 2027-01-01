@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Checked physical chart layouts and paired samples for solved charts.
 
+use crate::precision::MM_PER_METRE;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -39,7 +40,7 @@ impl ChartSamples {
         let mut previous = None::<FinitePoint3>;
         for point in points {
             if let Some(before) = previous {
-                let chord_m = before.get().distance(point.get()) / 1000.0;
+                let chord_m = before.get().distance(point.get()) / MM_PER_METRE;
                 parameter += chord_m * preamble.base_scale();
             }
             samples.push((point, FiniteReal::new(parameter)?));
@@ -149,7 +150,7 @@ impl ChartSamples {
             (*self.samples.last(), 1.0)
         };
         (terminal.0 != point).then_some(())?;
-        let chord_m = terminal.0.get().distance(point.get()) / 1000.0;
+        let chord_m = terminal.0.get().distance(point.get()) / MM_PER_METRE;
         let parameter = FiniteReal::new(terminal.1.get() + direction * chord_m * base_scale)?;
         if end == 0 {
             samples.insert(0, (point, parameter));
@@ -217,7 +218,7 @@ impl ChartSamples {
 pub(super) fn distance_past(beside: Point3, end: Point3, limit: Point3) -> f64 {
     let step = limit.vector_from(end);
     if step.dot(end.vector_from(beside)) > 0.0 {
-        step.norm() / 1000.0
+        step.norm() / MM_PER_METRE
     } else {
         0.0
     }

@@ -182,8 +182,8 @@ fn emit_looks_produces_appearance_textures_and_physical_material() {
                 slot: "generic_diffuse".to_owned(),
                 schema: "UnifiedBitmapSchema".to_owned(),
                 paths: vec!["1/Mats/tex.png".to_owned()],
-                scale_mm: Some((300.0, 300.0)),
-                offset_mm: Some((0.0, 0.0)),
+                scale_mm: (Some(300.0), Some(300.0)),
+                offset_mm: (Some(0.0), Some(0.0)),
                 rotation_deg: Some(90.0),
                 repeat_uv: Some((true, true)),
                 is_bump: false,
@@ -400,4 +400,36 @@ fn decodes_material_elem_from_raw_record_bytes_and_reports_unfinished_native_rec
     assert!(losses
         .iter()
         .any(|n| RvtLossCode::MaterialUnreadable.matches(n)));
+}
+
+#[test]
+fn a_surface_value_outside_the_unit_range_is_reported() {
+    let arena = DecodeArena::new();
+    let ctx = test_ctx(&arena);
+    let mut ir = CadIr::empty();
+    let mut model = RvtModel::default();
+    model.appearance_assets.insert(
+        900,
+        AppearanceAssetEntry {
+            id: 900,
+            root_schema: "GenericSchema".to_owned(),
+            roughness: Some(2.0),
+            ..AppearanceAssetEntry::default()
+        },
+    );
+    model.materials.insert(
+        700,
+        MaterialEntry {
+            id: 700,
+            appearance_asset_id: Some(900),
+            ..MaterialEntry::default()
+        },
+    );
+
+    let mut losses = Vec::new();
+    emit_looks_ir(&ctx, &model, &mut ir, &mut losses).expect("emit looks");
+
+    assert!(losses
+        .iter()
+        .any(|note| RvtLossCode::MaterialValueClamped.matches(note)));
 }

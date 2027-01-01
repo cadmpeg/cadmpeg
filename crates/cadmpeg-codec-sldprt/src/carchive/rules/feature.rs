@@ -1450,14 +1450,14 @@ mod tests;
 
 use super::super::reader::{
     bad, MarkOwner, MeshSource, ParameterRecord, PointPlace, Ptr, RadiusForm, Reader, Res, Stop,
-    ThreadValues, TurnReference, WalkedFill, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
+    TurnReference, WalkedFill, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
 };
 use super::favhandle::view_frames_end;
 use super::frame::{frame, frame_end};
-use super::refs::{handle_run, handle_run_end, pmark_close_refs_at, refblock};
+use super::refs::{face_handle_start, handle_run, handle_run_end, pmark_close_refs_at, refblock};
 use super::{contact, ctx, sketch};
 use crate::declaration::{declaration_at, schema_one_declarations, Declaration, LONGEST_NAME};
 use crate::layout::bend_block_trailer as bend_trailer;
@@ -3920,8 +3920,10 @@ fn record(
     object_id: Option<u32>,
 ) {
     if let Some(t) = entry {
+        let holder = r.open.iter().rev().nth(1).map(|(class, _)| class.clone());
         r.parameters.push(ParameterRecord {
             class: t.class.clone(),
+            holder,
             name: name.clone(),
             value: val.as_f64().unwrap_or(f64::NAN),
             at: t.at,
@@ -4198,14 +4200,7 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
     } else if !face.is_null() {
         return Err(bad("thread face form"));
     }
-    let mut one_one = vec![1, 0, 0, 0, 1, 0, 0, 0];
-    one_one.extend_from_slice(&[0; 26]);
-    if !at_eq(r, r.p, 40, &one_one) && at_obj(r, r.p, 74) {
-        r.skip(74);
-    } else {
-        r.skip(40);
-        r.expect_bytes(&one_one, "thread 1 1 26 zero")?;
-    }
+    let method = thread::method_block(r, &end)?;
     let mut cylinder = None;
     while objat(r, r.p) {
         let at = r.p;
@@ -4229,6 +4224,7 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
             axis,
             start,
             end,
+            method,
             face: cylinder,
         });
     }
@@ -7487,8 +7483,8 @@ pub(crate) fn threaddata(r: &mut Reader<'_>) -> Res<V> {
     let Some(next) = next_object_tag(r, from)? else {
         return Err(bad("thread data: no next object"));
     };
-    if let Some(per_mm) = thread::per_mm(r, from) {
-        r.thread_values.push(ThreadValues { at: r.p, per_mm });
+    if let Some(values) = thread::values(r, from) {
+        r.thread_values.push(values);
     }
     r.jump(next)?;
     Ok(V::None)
@@ -9349,6 +9345,7 @@ pub(crate) fn onepointref(r: &mut Reader<'_>) -> Res<V> {
 
 pub(crate) fn facecenterpt(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(None)?;
+    face_handle_start(r);
     refblock(r)?;
     let bx = f64s(r, 4)?;
     let k = find_in(r.p, 40, |p| objat(r, p));

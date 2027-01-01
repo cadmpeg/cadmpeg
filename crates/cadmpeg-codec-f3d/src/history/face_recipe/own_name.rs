@@ -268,6 +268,40 @@ pub(in crate::history) fn earlier_feature_name_face(
     Ok(faces.next().filter(|_| faces.next().is_none()))
 }
 
+/// The one face of `topology` that repeats in full every name of the own face
+/// of the recipe of `operand` without its negative Design references, where
+/// such a reference stands beside positive ones. A negative reference marks a
+/// feature that changes the face, so a state before that feature holds the face
+/// under the positive references alone.
+pub(in crate::history) fn face_before_change(
+    operand: &DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    work: &WorkBudget,
+) -> Result<Option<i64>, BudgetExhausted> {
+    let Some(references) = own_references(operand) else {
+        return Ok(None);
+    };
+    let positive = references
+        .iter()
+        .copied()
+        .filter(|reference| reference.design_reference >= 0)
+        .collect::<Vec<_>>();
+    let names = own_names(&positive);
+    if names.is_empty()
+        || positive.len() == references.len()
+        || names.len() != own_names(&references).len()
+    {
+        return Ok(None);
+    }
+    let faces = topology.faces.iter().copied().collect();
+    let carried = carried_names(&faces, &names, topology, work)?;
+    let mut faces = carried
+        .into_iter()
+        .filter(|(_, repeated)| repeated.len() == names.len())
+        .map(|(face, _)| face);
+    Ok(faces.next().filter(|_| faces.next().is_none()))
+}
+
 /// The face of `faces` that outranks every other, and these others.
 fn rank_named_faces(mut faces: Vec<NamedFace>) -> Option<(NamedFace, Vec<NamedFace>)> {
     let best = (0..faces.len()).reduce(|best, face| {

@@ -6516,21 +6516,20 @@ Parsed by:
 
 ## `sheet_metal_convert_parameters_head`
 
-Spec §Extrusion feature objects · layout: byte offsets · size: 121 B
+Spec §Extrusion feature objects · layout: byte offsets · size: 103 B
 
-The head of the parameters of a Convert to Sheet Metal, from the end of the `moCompSheetmetalFeat_c` declaration to the class of its fixed face.
+The head of the parameters of a Convert to Sheet Metal, from the end of the `moCompSheetmetalFeat_c` declaration to its list of object references.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/conversions.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 111 | 8 | `thickness` | `f64` | little | spec | Metres. |
-| 119 | 2 | `fixed_face_class` | `bytes[2]` | little | spec | The first two bytes of the class: a class token, or the start of the `moSingleFaceRef_w` declaration where the stream first writes it. |
+| 101 | 2 | `bend_reference_count` | `u16` | little | spec | at +101, a u16 count of object references |
 
 Unstated regions:
 
-- `0..111` (111 B): The specification states no field of the parameters before the thickness.
+- `0..101` (101 B): The component of the feature (93 bytes) and eight bytes whose role the specification does not state.
 
 ## `context_form_a_tail`
 
@@ -7604,6 +7603,27 @@ Parsed by:
 | 12 | 4 | `version` | `u32` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
 | 16 | 8 | `zeros` | `bytes[8]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
 | 24 | 24 | `point` | `f64[3]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
+
+## `modeled_thread_method_block`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 74 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/thread.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `zero_lead` | `bytes[8]` | little | spec | and are zero elsewhere |
+| 8 | 4 | `lead_first` | `u32` | little | spec | their roles are open (EV-21) |
+| 12 | 4 | `zero_12` | `bytes[4]` | little | spec | and are zero elsewhere |
+| 16 | 4 | `lead_second` | `u32` | little | spec | their roles are open (EV-21) |
+| 20 | 8 | `zero_20` | `bytes[8]` | little | spec | and are zero elsewhere |
+| 28 | 4 | `method` | `u32` | little | spec | Method `0` cuts the profile out of the body, and method `1` adds the profile to the body |
+| 32 | 4 | `end_reference` | `u32` | little | spec | The flag at +32 is `1` where the thread ends at a face or an edge |
+| 36 | 4 | `zero_36` | `bytes[4]` | little | spec | and are zero elsewhere |
+| 40 | 4 | `tail_first` | `u32` | little | spec | their roles are open (EV-21) |
+| 44 | 4 | `tail_second` | `u32` | little | spec | their roles are open (EV-21) |
+| 48 | 26 | `zero_tail` | `bytes[26]` | little | spec | and are zero elsewhere |
 
 ## `loft_group_member_tail`
 

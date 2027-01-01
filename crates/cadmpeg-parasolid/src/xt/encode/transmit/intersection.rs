@@ -28,6 +28,7 @@
 //! record declares the `intersection_data` field of INTERSECTION at its first
 //! use.
 
+use crate::precision::MM_PER_METRE;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
@@ -331,7 +332,7 @@ fn unit_steps(
         chart
             .points
             .windows(2)
-            .map(|pair| Point3::distance(pair[0], pair[1]) / 1000.0)
+            .map(|pair| Point3::distance(pair[0], pair[1]) / MM_PER_METRE)
             .collect::<Vec<_>>()
     };
     if let ([Some(first), Some(second)], 3..) = (&chart.supports, chart.points.len()) {
@@ -465,7 +466,7 @@ impl<'a> ScaleRuns<'a> {
         ) else {
             return;
         };
-        let step = points[0].distance(points[1]) / 1000.0 * scale;
+        let step = points[0].distance(points[1]) / MM_PER_METRE * scale;
         if step <= 0.0 {
             return;
         }
@@ -524,7 +525,7 @@ fn unscaled_chart(
     let span = *parameters.last()? - base_parameter;
     let chord_length: f64 = points
         .windows(2)
-        .map(|pair| Point3::distance(pair[0], pair[1]) / 1000.0)
+        .map(|pair| Point3::distance(pair[0], pair[1]) / MM_PER_METRE)
         .sum();
     if !(span > 0.0 && chord_length > 0.0) {
         return None;

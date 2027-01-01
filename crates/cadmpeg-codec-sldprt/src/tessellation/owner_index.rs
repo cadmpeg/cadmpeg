@@ -684,10 +684,7 @@ fn cylinder_fields(
     cylinder: &cadmpeg_ir::geometry::analytic::CylinderSurface,
 ) -> Option<(Vector3, Vector3, f64, f64, f64)> {
     let raw_axis = *cylinder.frame().axis().as_raw();
-    let raw_axis_norm = raw_axis.norm();
-    if !raw_axis_norm.is_finite()
-        || (raw_axis_norm - 1.0).abs() > CYLINDER_AXIS_NORM_ULPS * f64::EPSILON
-    {
+    if !raw_axis.is_unit_within(CYLINDER_AXIS_NORM_ULPS * f64::EPSILON) {
         return None;
     }
     let axis = canonical_axis(raw_axis)?;

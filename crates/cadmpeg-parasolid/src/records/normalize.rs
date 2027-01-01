@@ -6,6 +6,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::decode::insert_unique;
+use cadmpeg_lower::joined_knots::knot_runs;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
@@ -517,12 +519,6 @@ struct LegacySurfaceData {
     v_knots: Vec<f64>,
 }
 
-fn insert_unique_node<'a>(map: &mut BTreeMap<u32, Option<Node<'a>>>, node: Node<'a>) {
-    map.entry(node.index())
-        .and_modify(|slot| *slot = None)
-        .or_insert(Some(node));
-}
-
 fn unique_node<'a>(map: &BTreeMap<u32, Option<Node<'a>>>, xmt: u32) -> Option<Node<'a>> {
     if xmt <= NULL_XMT {
         return None;
@@ -550,17 +546,17 @@ impl LegacySurfaceSynthesis {
 
         for node in primary.nodes() {
             match node.kind() {
-                LEGACY_KNOT_VECTOR => insert_unique_node(&mut knots, node),
-                node_type::BSPLINE_VERTICES => insert_unique_node(&mut vertices, node),
-                LEGACY_BEZIER_PATCH => insert_unique_node(&mut bezier_patches, node),
-                LEGACY_BSPLINE_SURF_DATA => insert_unique_node(&mut bspline_data, node),
+                LEGACY_KNOT_VECTOR => insert_unique(&mut knots, node.index(), node),
+                node_type::BSPLINE_VERTICES => insert_unique(&mut vertices, node.index(), node),
+                LEGACY_BEZIER_PATCH => insert_unique(&mut bezier_patches, node.index(), node),
+                LEGACY_BSPLINE_SURF_DATA => insert_unique(&mut bspline_data, node.index(), node),
                 LEGACY_CP_SURFACE => {
-                    insert_unique_node(&mut cp_surfaces, node);
+                    insert_unique(&mut cp_surfaces, node.index(), node);
                     targets.push((LEGACY_CP_SURFACE, node));
                 }
                 LEGACY_PATCH_SURFACE => targets.push((LEGACY_PATCH_SURFACE, node)),
-                LEGACY_BEZIER_GRID => insert_unique_node(&mut bezier_grids, node),
-                LEGACY_SPLIT_PATCH => insert_unique_node(&mut split_patches, node),
+                LEGACY_BEZIER_GRID => insert_unique(&mut bezier_grids, node.index(), node),
+                LEGACY_SPLIT_PATCH => insert_unique(&mut split_patches, node.index(), node),
                 _ => {}
             }
         }
@@ -691,28 +687,12 @@ fn compress_knots(knots: &[f64], expected_len: usize) -> Option<(Vec<f64>, Vec<u
     if knots.len() != expected_len || knots.is_empty() {
         return None;
     }
-    let mut distinct = Vec::new();
-    let mut mult = Vec::new();
-    let mut prev: Option<f64> = None;
-    for &k in knots {
-        if !k.is_finite() {
-            return None;
-        }
-        if let Some(p) = prev {
-            if k < p {
-                return None;
-            }
-            if k == p {
-                let last: &mut u16 = mult.last_mut()?;
-                *last = last.checked_add(1)?;
-                continue;
-            }
-        }
-        distinct.push(k);
-        mult.push(1_u16);
-        prev = Some(k);
+    if knots.iter().any(|knot| !knot.is_finite()) || knots.windows(2).any(|at| at[1] < at[0]) {
+        return None;
     }
-    Some((distinct, mult))
+    let (distinct, runs) = knot_runs(knots);
+    let mult = runs.into_iter().map(|run| u16::try_from(run).ok());
+    Some((distinct, mult.collect::<Option<_>>()?))
 }
 
 fn extract_cp_surface(

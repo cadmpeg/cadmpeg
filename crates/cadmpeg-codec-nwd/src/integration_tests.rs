@@ -439,3 +439,19 @@ fn enforces_decompression_resource_limit_on_oversized_zlib_payload() {
         "expected ResourceLimit, got {err:?}"
     );
 }
+
+#[test]
+fn a_stream_with_a_broken_chain_is_given_up() {
+    let mut bytes = synthetic_navisworks_cfb();
+    cadmpeg_test_support::compound::break_stream_chain(&mut bytes, "\x05SummaryInformation");
+    let decoded = NwdCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("decode");
+    let given_up = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
+        .count();
+    assert_eq!(given_up, 1);
+}

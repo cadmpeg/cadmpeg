@@ -679,6 +679,9 @@ mod tests {
                 },
             ],
             suppressed_ids: BTreeSet::new(),
+            suppression_unread: false,
+            ranked: Vec::new(),
+            damaged_steps: BTreeMap::new(),
             damaged_nodes: Vec::new(),
             scan_capped: false,
         }
@@ -773,6 +776,9 @@ mod tests {
             steps: Vec::new(),
             var_defs: Vec::new(),
             suppressed_ids: BTreeSet::new(),
+            suppression_unread: false,
+            ranked: Vec::new(),
+            damaged_steps: BTreeMap::new(),
             damaged_nodes: Vec::new(),
             scan_capped: false,
         };
