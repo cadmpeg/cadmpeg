@@ -1,3 +1,4 @@
+use super::super::Stop;
 use super::*;
 use cadmpeg_ir::design::ops::surface::{MeshFeature, MeshKind};
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
@@ -49,6 +50,49 @@ fn assert_holds_the_state_before_it(item: &str) {
 #[test]
 fn a_joint_with_no_state_id_holds_the_state_of_the_item_before_it() {
     assert_holds_the_state_before_it("joint");
+}
+
+#[test]
+fn a_state_loss_names_each_of_its_features() {
+    let joints = (10..30)
+        .map(|item| format!("joint{item}"))
+        .collect::<Vec<_>>();
+    let mut names = vec!["a"];
+    names.extend(joints.iter().map(String::as_str));
+    names.push("c");
+    let design = design(&names, "c", Vec::new());
+    let (stored, reads) = two_state_fixture();
+    let mut kinds = vec![bound(0, 1, None)];
+    kinds.extend(joints.iter().map(|_| Kind::NoState));
+    kinds.push(bound(0, 2, Some(1)));
+    let outcome = run_unconsumed(&design, kinds, &stored, &reads);
+
+    let features = joints
+        .iter()
+        .map(|name| feature_id(name))
+        .collect::<Vec<_>>();
+    let list = features
+        .iter()
+        .map(FeatureId::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let held = outcome
+        .losses
+        .iter()
+        .find(|loss| loss.code == F3dLossCode::HistoryStateHeld.kind())
+        .expect("the held states");
+    let stop = Stop {
+        reason: "the reason".to_owned(),
+        features,
+    };
+    let definition = &design.scope.definition;
+    for loss in [
+        held.clone(),
+        bridged(definition, &stop).expect("the inferred states"),
+        stopped(definition, &stop).expect("the unread states"),
+    ] {
+        assert!(loss.message.contains(&list), "{}", loss.message);
+    }
 }
 
 #[test]

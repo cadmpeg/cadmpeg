@@ -2451,7 +2451,7 @@ offset = 8
 type = "u32"
 source = "spec"
 anchor = "the `u32` eight bytes after the last operand names a reference line,"
-note = "Read at the count offsets 144, 124, 112, 92 and 88."
+note = "Read at the count offsets 144, 124, 112, 100, 92 and 88. An angle with one operand reads only when the word is zero."
 
 [[record.gap]]
 offset = 12

@@ -375,6 +375,7 @@ fn body_recipe_and_edge_identity_bind_expected_slots() {
         &mut recipe_operands,
         &[],
         &recipe_scopes,
+        &[],
         &histories,
     );
     assert!(recipe_operands

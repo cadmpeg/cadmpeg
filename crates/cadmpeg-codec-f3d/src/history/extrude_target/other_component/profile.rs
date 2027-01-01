@@ -15,7 +15,7 @@ use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history::brep_source::historical_brep_source;
 use crate::history::extrude_target::{share_plane, sole};
 use crate::history::face_operand_history::bind_historical_recipe_reference_candidates;
-use crate::history::face_recipe::own_name::named_faces;
+use crate::history::face_recipe::own_name::{face_before_change, named_faces};
 use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::history::recipe_index::RecipeTopologyCache;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
@@ -170,7 +170,11 @@ fn named_slots(
         }
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
         let slot = sole(named_faces(&operand, topology).into_iter()).or_else(|| {
-            match index.resolve_own_name(&operand, topology, &work) {
+            let named = match index.resolve_own_name(&operand, topology, &work) {
+                Ok(None) => face_before_change(&operand, topology, &work),
+                named => named,
+            };
+            match named {
                 Ok(slot) => slot,
                 Err(cadmpeg_core::decode::BudgetExhausted) => {
                     losses.push(crate::history::deleted_named_face::work_exceeded(&operand));

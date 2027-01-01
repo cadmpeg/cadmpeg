@@ -21,6 +21,7 @@ mod edge_treatment_face;
 mod every_name;
 mod full_round_center;
 mod full_split_names;
+mod offset_face;
 mod own_name;
 mod prior_feature;
 mod profile_copy;

@@ -963,7 +963,9 @@ edge, in the older version. Compare the five tag bytes and the embedded curves.
 ### DR-4524. Sketch dimension angle sectors and remaining dimension kinds
 
 **Question.** Which field encodes the angular sector of a sketch `CLSID_JDim`
-dimension of kind `3`, what do linear
+dimension of kind `3`, what does a nonzero reference word mean in such a
+dimension with one operand, does its axis bit apply at the count offsets `140`,
+`136`, `120` and `104`, what do linear
 orientation bits `0x05` equal to `0x05` in byte 11 mean, does byte 15 state
 the driving state of a diameter in kind `5` and without a trailing value, and how should
 concentric radial differences, and hole diameters that no hole step states, be
@@ -973,6 +975,13 @@ represented in the neutral IR?
 for kinds `1`, `2`, `3`, `4` and `5`. Kind `3` stores the displayed angle in
 radians, which can equal the minor, supplementary or reflex angle between the
 two lines; byte 11 varies across those cases without a settled bit assignment.
+With one operand, the angle is between a sketch line and a sketch axis, and bit
+`0x04` of byte 11 selects the axis: set for y, clear for x (section 5.5). This
+is settled at the count offsets `144`, `124`, `112`, `100`, `92` and `88` with a
+zero reference word. The bits `0x08`, `0x10` and `0x20` of byte 11 differ
+between records with one operand, and no sector rule for them is known. With a
+nonzero reference word, the value agrees with neither axis. That dimension stays
+unread, as does each dimension with one operand at the other count offsets.
 Kinds `4` and `5` on `CLSID_JHole2d` (99 bytes) store the hole radius at offset
 66 of the hole object as the header value, and twice that radius in the trailing
 value block. The bore diameter of the hole step states this size, and the
@@ -992,7 +1001,8 @@ those parameters.
 
 **Need.** Save a base sketch with two intersecting lines and one circle. Save
 one variant for each angular sector placement (minor, supplementary and reflex)
-without moving the lines. Save a copy with a hole diameter dimension and a
+without moving the lines. Save the same variants for the angle between one line
+and each sketch axis. Save a copy with a hole diameter dimension and a
 diagonal linear dimension whose orientation bits are `0x05`. Save a copy with a
 radius and a diameter display of the circle in kind `5`. Compare the header
 bytes, operand entries and trailing value block.

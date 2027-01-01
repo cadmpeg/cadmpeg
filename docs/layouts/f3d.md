@@ -3284,7 +3284,7 @@ Offsets are relative to the recipe prefix. N variable-length counted operand gro
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 10 | `zero_run_10` | `bytes[10]` | little | spec | stores ten zero bytes |
 | 10 | 4 | `constant_one` | `u32` | little | spec | `u32 1` |
-| 14 | 4 | `group_count` | `u32` | little | spec | a `u32 N` with `N >= 4`, and exactly `N` groups |
+| 14 | 4 | `group_count` | `u32` | little | spec | a positive `u32 N`, and exactly `N` groups |
 
 ## `combine_standard_operation_prefix`
 
@@ -4336,6 +4336,42 @@ Parsed by:
 | 9 | 4 | `guid_length` | `u32` | little | spec | The u32 at offset 9 gives the 36-byte ASCII · value `36` |
 | 13 | 36 | `guid` | `bytes[36]` | little | spec | The GUID at offset 13 is the Body presentation type |
 | 49 | 6 | `reference_field` | `bytes[6]` | little | spec | The six-byte field at offset 49 |
+
+## `timeline_owned_base_feature_face_body_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 21 B
+
+Offsets are relative to the primary indexed header. The property block starts at its presence byte.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/base_feature/owned_body_runs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs |
+| 20 | 1 | `property_presence` | `u8` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs · value `1` |
+
+## `timeline_owned_base_feature_face_body_tail`
+
+Spec §3.1 · layout: byte offsets · size: 52 B
+
+Offsets are relative to the first byte after the property block, with compact local references. An inline-type reference width shifts the following fields.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/base_feature/owned_body_runs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 5 | `zero_run_5` | `bytes[5]` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs |
+| 5 | 1 | `count_marker` | `u8` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs · value `1` |
+| 6 | 4 | `body_count` | `u32` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs · value `1` |
+| 10 | 11 | `parameter_body_reference` | `bytes[11]` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs |
+| 21 | 1 | `null_byte` | `u8` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs · value `0` |
+| 22 | 11 | `result_reference` | `bytes[11]` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs |
+| 33 | 4 | `zero_run_4` | `bytes[4]` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs |
+| 37 | 4 | `node_count` | `u32` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs · value `1` |
+| 41 | 11 | `node_reference` | `bytes[11]` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs |
 
 ## `timeline_owned_paste_source_pairs`
 
@@ -6400,9 +6436,9 @@ Offsets are relative to the record's indexed header. The record has no paired he
 
 ## `early_distance_extrude_absent_prefix`
 
-Spec §3.1 · layout: byte offsets · size: 34 B
+Spec §3.1 · layout: byte offsets · size: 57 B
 
-Offsets are relative to the early distance-only Extrude primary indexed header. The scope reference-count field is at offset 208.
+Offsets are relative to the early distance-only Extrude primary indexed header. The scope reference-count field is at offset 208 for one-sided travel with one body or body-group reference.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes.rs`
@@ -6413,7 +6449,9 @@ Parsed by:
 | 21 | 4 | `operation` | `u32` | little | spec | places the operation u32 at offset 21 |
 | 25 | 4 | `extent_kind` | `u32` | little | spec | The extent-kind u32 value `2` follows the operation |
 | 29 | 1 | `direction_reversed` | `u8` | little | spec | The direction-reversal Boolean follows the extent kind |
-| 30 | 4 | `geometry_kind` | `u32` | little | spec | A u32 geometry-kind discriminator follows the Boolean |
+| 30 | 1 | `geometry_kind` | `u8` | little | spec | A geometry-kind byte follows the Boolean |
+| 31 | 2 | `zero_run_2` | `bytes[2]` | little | spec | Two zero bytes follow the geometry kind |
+| 33 | 24 | `profile_normal` | `f64[3]` | little | spec | a unit profile normal of three f64 values follows the zero bytes |
 
 Unstated regions:
 
@@ -6421,9 +6459,9 @@ Unstated regions:
 
 ## `early_distance_extrude_present_prefix`
 
-Spec §3.1 · layout: byte offsets · size: 38 B
+Spec §3.1 · layout: byte offsets · size: 61 B
 
-Offsets are relative to the early distance-only Extrude primary indexed header. The scope reference-count field is at offset 212.
+Offsets are relative to the early distance-only Extrude primary indexed header. The scope reference-count field is at offset 212 for one-sided travel with one body or body-group reference.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes.rs`
@@ -6435,7 +6473,9 @@ Parsed by:
 | 25 | 4 | `operation` | `u32` | little | spec | places the operation at offset 25 |
 | 29 | 4 | `extent_kind` | `u32` | little | spec | The extent-kind u32 value `2` follows the operation |
 | 33 | 1 | `direction_reversed` | `u8` | little | spec | The direction-reversal Boolean follows the extent kind |
-| 34 | 4 | `geometry_kind` | `u32` | little | spec | A u32 geometry-kind discriminator follows the Boolean |
+| 34 | 1 | `geometry_kind` | `u8` | little | spec | A geometry-kind byte follows the Boolean |
+| 35 | 2 | `zero_run_2` | `bytes[2]` | little | spec | Two zero bytes follow the geometry kind |
+| 37 | 24 | `profile_normal` | `f64[3]` | little | spec | a unit profile normal of three f64 values follows the zero bytes |
 
 Unstated regions:
 

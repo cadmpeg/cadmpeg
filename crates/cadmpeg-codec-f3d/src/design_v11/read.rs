@@ -233,6 +233,8 @@ pub(super) struct Index<'a> {
     history: &'a [Feature],
     records: &'a Records,
     scope_histories: ScopeHistories,
+    /// The component-mirror items that are one operation with their steps.
+    pub(super) mirrors: super::component_mirror::Items<'a>,
 }
 
 /// The order of the features in the containers of a design (cadir-v11.md
@@ -809,6 +811,7 @@ impl<'a> Index<'a> {
             history,
             records,
             scope_histories: scope_histories.clone(),
+            mirrors: super::component_mirror::Items::default(),
             body_rows: BodyRows::new(&records.design_body_bindings),
             meshes,
             partial_meshes,
@@ -1073,16 +1076,6 @@ impl<'a> Read<'a> {
                 .map(|scope| scope.record_index),
         )?;
         Some((context.record, led))
-    }
-
-    pub(super) fn outputs_are(&self, scope: &DesignParameterScope, kind: BodyKind) -> bool {
-        BodyForm::of_kinds(scope.output_bodies.iter().map(|output| {
-            self.index
-                .bodies
-                .get(output)
-                .map_or(BodyKind::General, |body| body.kind)
-        })) == BodyForm::of_kinds(Some(kind))
-            && !scope.output_bodies.is_empty()
     }
 
     pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
@@ -2118,6 +2111,14 @@ impl<'a> Read<'a> {
         component: Option<&ProductDefinitionId>,
     ) -> Option<Picked> {
         self.path(occurrence, component).map(component_pick)
+    }
+
+    /// The component-mirror item that is one operation with its step `scope`.
+    pub(super) fn mirror_item(
+        &self,
+        scope: &DesignParameterScope,
+    ) -> Option<&'a super::component_mirror::Item<'a>> {
+        self.index.mirrors.of_step(scope)
     }
 
     /// The pick of the component `occurrence` in a feature of `component`, and
