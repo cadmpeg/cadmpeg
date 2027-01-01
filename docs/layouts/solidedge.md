@@ -1034,7 +1034,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 8 | 4 | `reference_line` | `u32` | little | spec | Read at the count offsets 144, 124, 112, 92 and 88. |
+| 8 | 4 | `reference_line` | `u32` | little | spec | Read at the count offsets 144, 124, 112, 100, 92 and 88. An angle with one operand reads only when the word is zero. |
 | 16 | 8 | `value` | `f64` | little | spec | The value starts 16 bytes after the |
 
 Unstated regions:
