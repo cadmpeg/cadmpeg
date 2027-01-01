@@ -1223,57 +1223,72 @@ impl Graph {
     /// Decode validated type-67 swept-surface records.
     pub fn swept_surfaces(&self) -> Vec<SweptSurface> {
         self.of_kind(NodeKind::SweptSurface)
-            .filter_map(|node| {
-                let mut at = node.common_header()?.1;
-                let section = pointer::read_at(&node.bytes, &mut at)?;
-                let direction = vec3_be_at(&node.bytes, at)?;
-                let direction = SumSquaresUnitVector3::new(Vector3::new(
-                    direction[0],
-                    direction[1],
-                    direction[2],
-                ))?;
-                let scale = View::f64_be_at(&node.bytes, at + 24)?;
-                scale.is_finite().then_some(())?;
-                Some(SweptSurface {
-                    xmt: node.xmt(),
-                    section,
-                    direction,
-                    scale: (!is_null_real(scale)).then_some(scale),
-                    pos: node.pos(),
-                })
-            })
+            .filter_map(Self::swept_surface)
             .collect()
     }
-}
 
-impl Graph {
+    fn swept_surface(node: &Node) -> Option<SweptSurface> {
+        let mut at = node.common_header()?.1;
+        let section = pointer::read_at(&node.bytes, &mut at)?;
+        let direction = vec3_be_at(&node.bytes, at)?;
+        let direction =
+            SumSquaresUnitVector3::new(Vector3::new(direction[0], direction[1], direction[2]))?;
+        let scale = View::f64_be_at(&node.bytes, at + 24)?;
+        scale.is_finite().then_some(())?;
+        Some(SweptSurface {
+            xmt: node.xmt(),
+            section,
+            direction,
+            scale: (!is_null_real(scale)).then_some(scale),
+            pos: node.pos(),
+        })
+    }
+
     /// Decode validated type-68 spun-surface records.
     pub fn spun_surfaces(&self) -> Vec<SpunSurface> {
         self.of_kind(NodeKind::SpunSurface)
-            .filter_map(|node| {
-                let mut at = node.common_header()?.1;
-                let profile = pointer::read_at(&node.bytes, &mut at)?;
-                let base = vec3_be_at(&node.bytes, at)?;
-                let axis = vec3_be_at(&node.bytes, at + 24)?;
-                let limits = [
-                    View::f64_be_at(&node.bytes, at + 48)?,
-                    View::f64_be_at(&node.bytes, at + 72)?,
-                    View::f64_be_at(&node.bytes, at + 96)?,
-                    View::f64_be_at(&node.bytes, at + 104)?,
-                ];
-                let axis = SumSquaresUnitVector3::new(Vector3::new(axis[0], axis[1], axis[2]))?;
-                base.iter().all(|value| value.is_finite()).then_some(())?;
-                Some(SpunSurface {
-                    xmt: node.xmt(),
-                    profile,
-                    base,
-                    axis,
-                    full_revolution: is_full_revolution(limits),
-                    profile_range: spun_profile_range([limits[2], limits[3]]),
-                    pos: node.pos(),
-                })
-            })
+            .filter_map(Self::spun_surface)
             .collect()
+    }
+
+    fn spun_surface(node: &Node) -> Option<SpunSurface> {
+        let mut at = node.common_header()?.1;
+        let profile = pointer::read_at(&node.bytes, &mut at)?;
+        let base = vec3_be_at(&node.bytes, at)?;
+        let axis = vec3_be_at(&node.bytes, at + 24)?;
+        let limits = [
+            View::f64_be_at(&node.bytes, at + 48)?,
+            View::f64_be_at(&node.bytes, at + 72)?,
+            View::f64_be_at(&node.bytes, at + 96)?,
+            View::f64_be_at(&node.bytes, at + 104)?,
+        ];
+        let axis = SumSquaresUnitVector3::new(Vector3::new(axis[0], axis[1], axis[2]))?;
+        base.iter()
+            .all(|value| (value * MM_PER_METRE).is_finite())
+            .then_some(())?;
+        Some(SpunSurface {
+            xmt: node.xmt(),
+            profile,
+            base,
+            axis,
+            full_revolution: is_full_revolution(limits),
+            profile_range: spun_profile_range([limits[2], limits[3]]),
+            pos: node.pos(),
+        })
+    }
+
+    /// The record type and position of each swept or spun surface that no
+    /// decoder returns, because one of its fields does not read.
+    pub(crate) fn unread_sweeps(&self) -> impl Iterator<Item = (&'static str, usize)> + '_ {
+        let swept = self
+            .of_kind(NodeKind::SweptSurface)
+            .filter(|node| Self::swept_surface(node).is_none())
+            .map(|node| ("SWEPT_SURF", node.pos()));
+        let spun = self
+            .of_kind(NodeKind::SpunSurface)
+            .filter(|node| Self::spun_surface(node).is_none())
+            .map(|node| ("SPUN_SURF", node.pos()));
+        swept.chain(spun)
     }
 }
 

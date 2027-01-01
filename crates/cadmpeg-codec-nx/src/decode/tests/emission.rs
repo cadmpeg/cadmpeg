@@ -1210,7 +1210,7 @@ fn a_swept_or_spun_surface_with_a_null_profile_is_charged() {
 
 #[test]
 fn a_swept_or_spun_surface_with_a_zero_vector_is_charged() {
-    for (kind, len, name) in [(67, 53, "SWEPT_SURF"), (68, 165, "SPUN_SURF")] {
+    for (kind, len) in [(67, 53), (68, 165)] {
         let mut stream = topology_partition_stream();
         let mut surface = record(kind, len);
         put_ref(&mut surface, 2, 200);
@@ -1223,7 +1223,7 @@ fn a_swept_or_spun_surface_with_a_zero_vector_is_charged() {
                 .report()
                 .losses
                 .iter()
-                .any(|loss| loss.message.contains(name)),
+                .any(|loss| loss.code == NxLossCode::CarrierSweepUnread.kind()),
             "node type {kind}: {:?}",
             result.report().losses
         );

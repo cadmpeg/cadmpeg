@@ -53,6 +53,7 @@ cadmpeg_ir::loss_codes! {
     /// parameter speed.
     CarrierSweptScaleAssumed => ("carrier.swept-scale-assumed", Warning, ObjectRecordsUntransferred),
     CarrierSurfaceProfileUnresolved => ("carrier.surface-profile-unresolved", Warning, ObjectRecordsUntransferred),
+    CarrierSweepUnread => ("carrier.sweep-unread", Warning, ObjectRecordsUntransferred),
     CarrierReferenceNull => ("carrier.reference-null", Warning, ObjectRecordsUntransferred),
     CarrierSpunFrameAssumed => ("carrier.spun-frame-assumed", Warning, ObjectRecordsUntransferred),
     CarrierMeshReceiveAssumed => ("carrier.mesh-receive-assumed", Warning, ObjectRecordsUntransferred),
@@ -229,6 +230,7 @@ pub(crate) fn xt_loss(fact: &cadmpeg_parasolid::xt::issue::XtLoss) -> LossNote {
         XtLoss::CarrierSurfaceProfileUnresolved { .. } => {
             NxLossCode::CarrierSurfaceProfileUnresolved
         }
+        XtLoss::CarrierSweepUnread { .. } => NxLossCode::CarrierSweepUnread,
         XtLoss::CarrierReferenceNull { .. } => NxLossCode::CarrierReferenceNull,
         XtLoss::CarrierSpunFrameAssumed { .. } => NxLossCode::CarrierSpunFrameAssumed,
         XtLoss::CarrierMeshReceiveAssumed { .. } => NxLossCode::CarrierMeshReceiveAssumed,
@@ -349,6 +351,7 @@ mod tests {
                 "carrier.linear-pcurve-extension-assumed",
                 "carrier.swept-scale-assumed",
                 "carrier.surface-profile-unresolved",
+                "carrier.sweep-unread",
                 "carrier.reference-null",
                 "carrier.spun-frame-assumed",
                 "carrier.mesh-receive-assumed",
