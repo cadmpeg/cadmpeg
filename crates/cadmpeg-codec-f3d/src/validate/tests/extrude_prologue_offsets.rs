@@ -181,6 +181,29 @@ fn conflicts(
 }
 
 #[test]
+fn a_cut_from_a_face_without_a_start_group_holds_its_profile_and_bodies() {
+    use DesignConstructionOperandRole::{ExtrudeBodiesA, ExtrudeProfile};
+
+    for (bodies, conflicting) in [(true, false), (false, true)] {
+        let mut scope = plain_one_sided_scope(28);
+        let record = scope.record_index;
+        let extrude = scope.extrude_mut().expect("an Extrude scope");
+        let Some(DesignExtrudePrologue::ReferenceAware { common, .. }) =
+            extrude.extrude_prologue.as_mut()
+        else {
+            panic!("reference-aware prologue");
+        };
+        common.operation = DesignExtrudeOperation::Cut;
+        common.start = DesignExtrudeStart::FromFace;
+        let groups = std::iter::once(group(record, 95, &[96], ExtrudeProfile))
+            .chain(bodies.then(|| group(record, 97, &[98], ExtrudeBodiesA)))
+            .collect();
+        let parameters = ["ProfileOffset", "AlongDistance"];
+        assert_eq!(conflicts(scope, &parameters, groups), conflicting);
+    }
+}
+
+#[test]
 fn a_through_all_side_and_a_distance_take_one_second_distance() {
     for reversed in [false, true] {
         assert!(!extent_conflicts(&["AgainstDistance"], reversed));
