@@ -690,3 +690,38 @@ fn an_edge_with_an_identity_of_its_own_keeps_the_two_faces_that_bound_it() {
     assert_eq!(reader.edge_faces_in(10..20), None);
     assert_eq!(reader.edge_faces_in(20..30), None);
 }
+
+/// `docs/formats/sldprt.md` §2.3: a passed object that a later declaration showed is not counted
+/// again where the tag of a class declared before it shows it too.
+#[test]
+fn a_passed_object_that_two_class_tags_show_counts_once() {
+    let moved = |shifts: &[(u32, u32)]| {
+        let ctx = service_decode_context();
+        let known = [10, 20, 30].map(|index| (index, Arc::<str>::from(format!("moAt{index}_c"))));
+        let mut reader = Reader::new(&ctx, &[], 0, HashMap::from(known), 40, None);
+        for &(below, shift) in shifts {
+            assert!(reader.shift_passed(below, shift));
+        }
+        let index = |class: &str| {
+            (0..60).find(|index| {
+                reader
+                    .known
+                    .get(index)
+                    .is_some_and(|known| &**known == class)
+            })
+        };
+        let indices = ["moAt10_c", "moAt20_c", "moAt30_c"].map(|class| index(class).expect(class));
+        (indices, reader.counter)
+    };
+    assert_eq!(moved(&[(20, 1)]), ([10, 21, 31], 41));
+    // The class before it: the same object, so nothing behind it moves again.
+    assert_eq!(moved(&[(20, 1), (10, 1)]), ([11, 21, 31], 41));
+    // Two objects before the first class: one of them is new.
+    assert_eq!(moved(&[(20, 1), (10, 2)]), ([12, 22, 32], 42));
+    // One of two objects stood before the first class.
+    assert_eq!(moved(&[(20, 2), (10, 1)]), ([11, 22, 32], 42));
+    assert_eq!(moved(&[(20, 2), (10, 1), (11, 1)]), ([12, 22, 32], 42));
+    // A class behind it: a further object.
+    assert_eq!(moved(&[(10, 1), (21, 1)]), ([11, 22, 32], 42));
+    assert_eq!(moved(&[(30, 1), (20, 1), (10, 2)]), ([12, 22, 32], 42));
+}

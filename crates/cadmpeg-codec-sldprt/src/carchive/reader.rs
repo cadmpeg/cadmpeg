@@ -1629,6 +1629,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     pub(crate) positions: LayeredMap<u32, usize>,
     declared_openings: LayeredMap<u32, [u8; OPENING_BYTES]>,
+    /// The passed objects that [`Self::shift_passed`] counted: the first index behind them and
+    /// their number, in the order of the indices.
+    passed_runs: Vec<(u32, u32)>,
     passed_indices: PassedIndices,
     pub(crate) profile_inputs: Vec<(String, String)>,
     pub(crate) pattern_seeds: Vec<PatternSeedList>,
@@ -1801,6 +1804,7 @@ snapshot_fields! {
         objs: ClassTable,
         known: ClassTable,
         declared_openings: LayeredMap<u32, [u8; OPENING_BYTES]>,
+        passed_runs: Vec<(u32, u32)>,
         st: super::rules::State,
         open: Vec<(Arc<str>, usize)>,
         ends: LayeredMap<usize, usize>,
@@ -2033,6 +2037,7 @@ impl<'b> Reader<'b> {
             sheet_allowances: Vec::new(),
             positions: LayeredMap::default(),
             declared_openings: LayeredMap::default(),
+            passed_runs: Vec::new(),
             passed_indices: PassedIndices::Names,
             profile_inputs: Vec::new(),
             pattern_seeds: Vec::new(),
@@ -2655,26 +2660,53 @@ impl<'b> Reader<'b> {
         owned.next().is_none().then_some(found)
     }
 
-    /// Moves every map index from `below` up by `shift`, and the counter with them.
+    /// Moves every map index from `below` up by `shift`, and the counter with them. A class tag
+    /// shows only that the walk passed the objects before the class's declaration, so the objects
+    /// that an earlier call counted before a later declaration can be the same ones: an index
+    /// behind those moves only by what they leave of `shift`.
     fn shift_passed(&mut self, below: u32, shift: u32) -> bool {
-        let Some(counter) = self.counter.checked_add(shift) else {
+        let mut left = shift;
+        let mut moves = vec![(below, shift)];
+        let mut runs: Vec<(u32, u32)> = Vec::new();
+        for &(start, passed) in &self.passed_runs {
+            if start <= below {
+                runs.push((start, passed));
+                continue;
+            }
+            let shared = passed.min(left);
+            let (Some(more), Some(rest)) = (passed.checked_sub(shared), left.checked_sub(shared))
+            else {
+                return false;
+            };
+            left = rest;
+            moves.push((start, left));
+            if more > 0 {
+                let Some(start) = start.checked_add(left) else {
+                    return false;
+                };
+                runs.push((start, more));
+            }
+        }
+        let (Some(behind), Some(counter)) =
+            (below.checked_add(shift), self.counter.checked_add(left))
+        else {
             return false;
         };
         let raise = |kept: u32| {
-            if kept >= below {
-                if let Some(next) = kept.checked_add(shift) {
-                    next
-                } else {
-                    kept
-                }
-            } else {
-                kept
-            }
+            moves
+                .iter()
+                .rev()
+                .find(|&&(from, _)| kept >= from)
+                .and_then(|&(_, by)| kept.checked_add(by))
+                .unwrap_or(kept)
         };
         self.known.rekey(raise);
         self.objs.rekey(raise);
         self.positions.rekey(raise);
         self.declared_openings.rekey(raise);
+        runs.push((behind, shift));
+        runs.sort_unstable();
+        self.passed_runs = runs;
         self.counter = counter;
         true
     }
