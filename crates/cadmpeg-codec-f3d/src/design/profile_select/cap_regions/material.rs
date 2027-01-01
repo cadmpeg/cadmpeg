@@ -20,6 +20,10 @@
 //! have that curve on its outline, and the rings would name it. When this rule
 //! does not decide each such region, the rings pick the ones around which they
 //! run.
+//!
+//! A region over which nothing changes can hold a point where no face shows
+//! whether the step had work there. Such a region is open: the rings can rule it
+//! out as above, and the reading states no regions when they pick it.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -1902,14 +1906,24 @@ fn read_at_edges(
     Some(())
 }
 
-/// The regions that the step changes, and the regions without work for the
-/// step.
-fn picked(
+/// What the step does over the regions of a Sketch, without the regions over
+/// which it leaves material, or air for a Join.
+struct Shown {
+    /// The regions that it changes.
+    changed: Vec<Picked>,
+    /// The regions over which nothing changes.
+    idle: Vec<usize>,
+    /// The regions of `idle` with a point where no face shows whether the step
+    /// had work there.
+    open: FastSet<usize>,
+}
+
+fn shown_by(
     change: &Change,
     travel: &ExtrudeTravel,
     (sampled, outlines): (&[Sampled<'_>], &[Outline<'_>]),
     tolerance: f64,
-) -> Option<(Vec<Picked>, Vec<usize>)> {
+) -> Option<Shown> {
     let sides = outlines.iter().flat_map(|outline| &outline.sides);
     let uses = cadmpeg_core::decode::unique_index(sides.map(|side| (side.key, ())));
     let points = uses
@@ -1955,6 +1969,7 @@ fn picked(
     }
     let mut selected = Vec::new();
     let mut idle = Vec::new();
+    let mut open = FastSet::default();
     for (region, reading) in readings.into_iter().enumerate() {
         let left = reading.leaves(change, reach, tolerance);
         let RegionReading { is_whole, read } = reading;
@@ -1971,7 +1986,12 @@ fn picked(
         match (!columns.is_empty(), left) {
             (true, false) if fits => selected.push(Picked { region, columns }),
             (false, true) => {}
-            (false, false) if fits && is_whole => idle.push(region),
+            (false, false) if is_whole => {
+                idle.push(region);
+                if !fits {
+                    open.insert(region);
+                }
+            }
             _ => return None,
         }
     }
@@ -1989,7 +2009,11 @@ fn picked(
     if asks_edges && change.changes_beside(&regions, tolerance)? {
         return None;
     }
-    Some((selected, idle))
+    Some(Shown {
+        changed: selected,
+        idle,
+        open,
+    })
 }
 
 /// Whether each corner of a new side wall lies on the outline of `regions`.
@@ -2263,7 +2287,12 @@ fn changed_regions_with(
         return Ok(None);
     };
     let read = (sampled.as_slice(), outlines.as_slice());
-    let Some((shown, idle)) = picked(change, travel, read, tolerance) else {
+    let Some(Shown {
+        changed: shown,
+        idle,
+        open,
+    }) = shown_by(change, travel, read, tolerance)
+    else {
         return Ok(None);
     };
     let mut selected = shown.iter().map(|picked| picked.region).collect::<Vec<_>>();
@@ -2289,6 +2318,9 @@ fn changed_regions_with(
             selected.extend(around);
             selected.sort_unstable();
         }
+    }
+    if selected.iter().any(|region| open.contains(region)) {
+        return Ok(None);
     }
     let has_whole_holes = selected.iter().all(|region| {
         let sample = &sampled[*region];

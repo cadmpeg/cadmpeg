@@ -163,13 +163,17 @@ fn a_region_partly_over_air_needs_no_names() {
     );
 }
 
+/// Nothing changes over the first cell. An unread face that the Cut leaves can
+/// bound material there, and one that the Cut takes can bound a change.
 #[test]
-fn a_region_under_an_unread_face_is_not_ruled_out() {
+fn an_omitted_side_rules_out_a_region_under_an_unread_face_that_the_cut_leaves() {
     let middle = block(12, [1.0, 2.0], -1.0, 2.0);
     let last = block(13, [2.0, 3.0], -1.0, 2.0);
-    let states = [unread(&[middle, last], UNREAD), unread(&[last], UNREAD)];
-    let shown = cut_between(&cells(), states, Some((&MIDDLE, &["left"])));
-    assert_eq!(shown, None);
+    for (face, expected) in [(UNREAD, Some((vec![cell(MIDDLE)], 1))), (12_003, None)] {
+        let states = [unread(&[middle, last], face), unread(&[last], face)];
+        let shown = cut_between(&cells(), states, Some((&MIDDLE, &["left"])));
+        assert_eq!(shown, expected, "{face}");
+    }
 }
 
 /// The Sketch holds a separate part of three cells. The Cut takes the first

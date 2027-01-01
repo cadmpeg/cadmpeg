@@ -1548,9 +1548,10 @@ fn picks_beside_a_wall_on_the_shared_edge(opposite: bool) -> bool {
     let through = travel(cut, TravelSides::One(TravelEnd::ThroughAll));
     let work = ProfileGeometryWork::new();
     let outlines = outlines(&sampled, &entities, &work, TOLERANCE).unwrap();
-    let shown = super::picked(&change, &through, (&sampled, &outlines), TOLERANCE);
-    shown.is_some_and(|(shown, _)| {
-        let regions = shown.iter().map(|picked| picked.region).collect::<Vec<_>>();
+    let shown = super::shown_by(&change, &through, (&sampled, &outlines), TOLERANCE);
+    shown.is_some_and(|shown| {
+        let changed = shown.changed.iter();
+        let regions = changed.map(|picked| picked.region).collect::<Vec<_>>();
         super::holds_corners(&change, &sampled, &regions, (&entities, &work), TOLERANCE)
     })
 }
