@@ -1944,7 +1944,9 @@ pub(super) fn compressed_brep_to_input(
             same_sense: face.orientation_surface_with_shell,
             tolerance: Some(brep.tolerance),
             name: None,
+            trim: None,
             outer_loop,
+            lists_loops: !face.loops.is_empty(),
             loops: loops_out,
         });
     }
