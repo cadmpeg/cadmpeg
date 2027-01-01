@@ -2,15 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -23,8 +18,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -44,7 +38,7 @@
       "surfaces": [],
       "vertices": []
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -78,7 +72,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": [
         {
@@ -380,7 +373,7 @@
       "decoded 1/1 Rhino object records; retained metadata/digests for 1 records and complete bytes for 1; document cap 268435456 bytes, per-record cap 16777216 bytes"
     ],
     "transfer": {
-      "geometry_transferred": false,
+      "geometry_transferred": true,
       "kind": "design"
     },
     "transfer_ledger": {
@@ -391,9 +384,10 @@
     "annotations": {
       "exactness": {
         "rhino:object:tessellation#record-000000-offset-177": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
+          "fields": {
+            "mesh.triangles": "derived"
+          },
+          "kind": "fields"
         }
       },
       "provenance": {}

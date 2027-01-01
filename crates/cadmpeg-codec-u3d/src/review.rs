@@ -14,7 +14,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::U3dLossCode;
-use crate::pdf::{Pdf3dAnnotation, Pdf3dView, PdfCalloutAnnotation, StreamLinkStatus};
+use cadmpeg_pdf::{Pdf3dAnnotation, Pdf3dView, PdfCalloutAnnotation, StreamLinkStatus};
 
 /// Declared read/write capability summary for the U3D and 3D PDF codec.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

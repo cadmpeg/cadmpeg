@@ -13,8 +13,8 @@ Universal 3D (U3D, ECMA-363 4th Edition) data appears in two container forms:
 
 A 3D PDF embeds a U3D stream in one of two PDF stream structures:
 
-- **3D stream annotation:** A PDF indirect stream object whose top-level stream dictionary specifies `/Subtype /U3D` (typically paired with `/Type /3D`). The stream body is either stored uncompressed (no `/Filter` or an empty `/Filter []`) or compressed with a single `/Filter /FlateDecode` (or `/Filter [/FlateDecode]`) zlib stream.
-- **RichMedia / embedded file stream:** A PDF indirect stream object stored uncompressed or with `/Filter /FlateDecode` whose decoded payload opens with a valid ECMA-363 File Header Block (`U3D\0`).
+- **3D stream annotation:** A PDF indirect stream object whose top-level stream dictionary specifies `/Subtype /U3D` (typically paired with `/Type /3D`). The stream body is stored uncompressed or with a `/Filter` chain (§1.3).
+- **RichMedia / embedded file stream:** A PDF indirect stream object stored uncompressed or with a `/Filter` chain (§1.3), whose decoded payload opens with a valid ECMA-363 File Header Block (`U3D\0`).
 
 PDF files that contain neither a `/Subtype /U3D` stream nor an embedded stream opening with a valid U3D File Header Block (including ordinary 2D PDFs and PRC-only 3D PDFs with `/Subtype /PRC`) are outside the U3D format.
 
@@ -29,6 +29,14 @@ Alongside `/Subtype /U3D` streams, 3D PDF containers carry ISO 32000-1 §13.6 in
 Stream, annotation, view, node, and cross-section identity follows owning PDF object numbers `(obj, gen)` and indirect references resolved over the document object index regardless of object order. Missing or failed targets are reported explicitly without substituting another readable stream or view. In mixed containers, non-U3D 3D payloads (such as `/Subtype /PRC` or other `/Type /3D` subtypes) are recorded separately from U3D streams.
 
 When comparing a selected 3D PDF view against an external product assembly (such as a STEP AP242 delivery), association requires explicit persistent-ID mappings. Matching filenames, part labels, camera display names, callout text, or spatial proximity never establish or reattach an occurrence association. Exact geometry, semantic PMI, and occurrence association losses are tracked separately. The U3D codec is currently decode-only and refuses unsupported lossless write requests.
+
+### 1.3 PDF container
+
+- Objects are located with cross-reference tables, cross-reference streams, hybrid `/XRefStm` files, `/Prev` update chains, and `/Type /ObjStm` object streams. If the cross-reference data is missing or damaged, the objects are found by a scan of the file, and the decode reports the loss `pdf.xref-rebuilt`.
+- The stream filters are `FlateDecode`, `LZWDecode`, `ASCIIHexDecode`, `ASCII85Decode`, `RunLengthDecode`, and `Crypt`, with TIFF and PNG predictors. A U3D stream with a different filter is not read.
+- A document encrypted by the standard security handler is read if the empty user password opens it (RC4 or AES). A document that requires a password is not read.
+- Embedded files that are not 3D models are not decoded. `inspect` lists them, and the decode reports the loss `pdf.attachment-not-decoded` with the name and kind of each one.
+- The stream payload ends at the file size that its U3D header declares.
 
 ## 2. U3D binary framing
 
@@ -91,7 +99,7 @@ When `meta_data_size > 0`, the Meta Data section starts with `pair_count: u32` f
 | `0xFFFFFF45` | Shading Modifier | Per-`shading_id` shader list mapping attached to a modifier chain for binding materials to whole meshes or per-face `TessellationTriangleGroup` partitions. |
 | `0xFFFFFF51`–`0xFFFFFF52`, `0xFFFFFF56` | Light, View, Motion Resources | Light, View, and Motion resource blocks. |
 | `0xFFFFFF53` | Lit Texture Shader | Shader attributes, alpha test/blend settings, shader channels, material reference, and texture layer references lowered onto CADIR `Appearance::textures` when backed by embedded PNG/JPEG assets. |
-| `0xFFFFFF54` | Material Resource | Ambient, diffuse, specular, emissive RGB triples, reflectivity, and opacity lowered to CADIR `Appearance` records. |
+| `0xFFFFFF54` | Material Resource | Ambient, diffuse, specular, emissive RGB triples, reflectivity, and opacity lowered to CADIR `Appearance` records. A value outside 0 to 1 is moved to the range and reported (`u3d/material.value-clamped`). |
 | `0xFFFFFF55` | Texture Declaration | ECMA-363 §9.8.5 texture metadata (name, dimensions, image type, continuation descriptors with compression code `1`=24-bit JPEG, `2`=PNG, `3`=8-bit JPEG, `4`=TIFF, channel masks, byte count, and external URL flag). |
 | `0xFFFFFF5C` | Texture Continuation | ECMA-363 §9.8.6 embedded image payload bytes validated by magic signature and stored as CADIR `Asset` records (external URLs, TIFF, missing continuations, and corrupt signatures emit `u3d/shading.resources-pending`). |
 

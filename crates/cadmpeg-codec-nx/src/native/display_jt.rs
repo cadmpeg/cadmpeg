@@ -11,6 +11,7 @@ mod index_admission_tests;
 #[cfg(test)]
 mod segment_admission_tests;
 
+use cadmpeg_core::bytes::{take_at_checked, RangeError};
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::error::readable;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -1775,7 +1776,7 @@ pub(super) fn display_jt_indices(
                     return fail(unread, "invalid index row header offset");
                 }
                 let Some(row_source_offset) =
-                    source_offset.checked_add(cadmpeg_core::decode::u64_from_index(row_offset))
+                    crate::om::checked_relocate(source_offset, row_offset)
                 else {
                     return fail(unread, "index row source offset overflow");
                 };
@@ -1937,7 +1938,7 @@ pub(super) fn display_jt_documents(
             continue;
         };
         let Some(document_source_offset) =
-            stream_source_offset.checked_add(cadmpeg_core::decode::u64_from_index(document_start))
+            crate::om::checked_relocate(stream_source_offset, document_start)
         else {
             unread.note(&document_id, "document source offset overflow");
             continue;
@@ -1975,7 +1976,7 @@ pub(super) fn display_jt_documents(
                 continue 'docs;
             }
             let Some(entry_source_offset) =
-                document_source_offset.checked_add(cadmpeg_core::decode::u64_from_index(offset))
+                crate::om::checked_relocate(document_source_offset, offset)
             else {
                 unread.note(&document_id, "TOC entry source offset overflow");
                 continue 'docs;
@@ -2184,13 +2185,10 @@ pub(super) fn display_jt_shape_lod_elements(
                 unread.note(&segment.document, "unexpected shape LOD base type");
                 continue 'segments;
             }
-            let Some(source_offset) =
-                segment
-                    .source_offset
-                    .checked_add(24_u64)
-                    .and_then(|offset| {
-                        offset.checked_add(cadmpeg_core::decode::u64_from_index(element.offset))
-                    })
+            let Some(source_offset) = segment
+                .source_offset
+                .checked_add(24_u64)
+                .and_then(|offset| crate::om::checked_relocate(offset, element.offset))
             else {
                 unread.note(&segment.document, "shape LOD element offset overflow");
                 continue 'segments;
@@ -2402,16 +2400,20 @@ pub(super) fn display_jt_topology_packet_sequences(
                 }
                 None => decode_int32_cdp2(ctx, work_bound, remaining)?,
             };
-            let Some(packet_end) = cursor.checked_add(byte_len) else {
-                unread.note(&element.id, "topology packet range overflow");
-                continue 'lods;
-            };
-            let Some(packet) = representation.get(cursor..packet_end) else {
-                unread.note(&element.id, "topology packet out of bounds");
-                continue 'lods;
+            let packet_start = cursor;
+            let packet = match take_at_checked(representation, &mut cursor, byte_len) {
+                Ok(packet) => packet,
+                Err(RangeError::Overflow) => {
+                    unread.note(&element.id, "topology packet range overflow");
+                    continue 'lods;
+                }
+                Err(_) => {
+                    unread.note(&element.id, "topology packet out of bounds");
+                    continue 'lods;
+                }
             };
             let (Ok(byte_len), Ok(representation_offset)) =
-                (u32::try_from(byte_len), u32::try_from(cursor))
+                (u32::try_from(byte_len), u32::try_from(packet_start))
             else {
                 unread.note(&element.id, "topology packet length exceeds u32");
                 continue 'lods;
@@ -2437,7 +2439,6 @@ pub(super) fn display_jt_topology_packet_sequences(
                 representation_offset,
                 values,
             });
-            cursor = packet_end;
         }
         let Some(composite_hash) = View::u32_le_at(representation, cursor) else {
             unread.note(&element.id, "truncated topology composite hash");
@@ -4128,11 +4129,7 @@ fn first_by_key<'a, T, K: Eq + Hash>(
     records: &'a [T],
     key: impl Fn(&'a T) -> K,
 ) -> HashMap<K, &'a T> {
-    let mut map = HashMap::new();
-    for record in records {
-        map.entry(key(record)).or_insert(record);
-    }
-    map
+    cadmpeg_ir::queries::design::first_by(records, key, |_, record| record)
 }
 
 // Vertex arrays follow each other: coordinates, normals (binding 0x8), colors (0x30).
@@ -4294,7 +4291,7 @@ fn resolve_display_jt_node_paths(
     Ok(Some(results))
 }
 
-const MM_PER_METRE: f64 = 1000.0;
+const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 
 fn jt_point([x, y, z]: [FiniteBinary32; 3]) -> Option<FinitePoint3> {
     let millimetres = |metres: FiniteBinary32| f64::from(metres.get()) * MM_PER_METRE;

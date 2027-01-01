@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Drawing sets, sheets and views.
 
+use cadmpeg_core::collections::insert_consistent_option;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_check::validate::PmiContexts;
@@ -219,14 +220,7 @@ impl<'a> Plan<'a> {
     }
 
     fn frame(&mut self, id: &'a str, frame: Option<Frame<'a>>) {
-        self.frames
-            .entry(id)
-            .and_modify(|known| {
-                if *known != frame {
-                    *known = None;
-                }
-            })
-            .or_insert(frame);
+        insert_consistent_option(&mut self.frames, id, frame);
     }
 
     fn flatten(
@@ -378,11 +372,13 @@ impl<'a> Plan<'a> {
 }
 
 fn owners(definitions: &[ProductDefinition]) -> HashMap<&str, Option<&str>> {
-    let mut owners = HashMap::new();
+    let listed: HashMap<_, _> =
+        cadmpeg_ir::products::first_listing(definitions, |definition| &definition.bodies);
+    let mut owners: HashMap<_, _> = listed
+        .into_iter()
+        .map(|(body, definition)| (body.as_str(), Some(definition.id.as_str())))
+        .collect();
     for definition in definitions {
-        for body in &definition.bodies {
-            owners.insert(body.as_str(), Some(definition.id.as_str()));
-        }
         for body in definition.instance_bodies.iter().flat_map(|of| &of.bodies) {
             owners.insert(body.as_str(), None);
         }

@@ -123,13 +123,27 @@ fn shared_loops_and_coedges_preserve_face_ambiguity() {
         (Pcurve, 31),
         (Surface, 40),
     ]);
-    let mut found = super::FastMap::default();
-    super::identity_faces(&topology, &queries, |kind, key, face| {
-        found.insert((kind, key), face);
-    });
+    let history = crate::test_support::history::history(
+        "f3d:test:history".into(),
+        0,
+        None,
+        false,
+        vec![(
+            crate::test_support::history::delta_state(
+                "f3d:test:state#1".into(),
+                "f3d:test:history",
+                1,
+            ),
+            Some(topology.clone()),
+            Vec::new(),
+        )],
+    );
+    let mut by_state = super::FastMap::default();
+    by_state.insert(0, queries.clone());
+    let found = super::StateFaces::collect_history_faces(&history, &by_state);
     for key in queries {
         assert_eq!(
-            found.get(&key).copied(),
+            found.get(&(0, key.0, key.1)).copied(),
             super::unique_identity_face(key, &topology)
         );
     }
@@ -361,6 +375,7 @@ fn body_recipe_and_edge_identity_bind_expected_slots() {
         &mut recipe_operands,
         &[],
         &recipe_scopes,
+        &[],
         &histories,
     );
     assert!(recipe_operands

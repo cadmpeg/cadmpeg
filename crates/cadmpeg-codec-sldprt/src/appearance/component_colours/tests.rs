@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The colours of the components of an appearance stream.
 
-use super::{body_identity, visual_states, FaceScope, Possible};
+use super::{body_identity, visual_states, FaceScope, Layer, Possible};
 use crate::carchive::display_states::{DisplayState, DisplayStates};
 use crate::carchive::reader::{WalkedEntity, WalkedFaceHop};
 use crate::layout::visual_component_named_bodies as prefix;
@@ -35,6 +35,10 @@ fn a_body_component_states_its_body_and_an_earlier_one() {
     assert_eq!(surface(&body_prefix(4, 907, 31)), Some([907, 31]));
     assert_eq!(solid(&body_prefix(4, 907, 31)), None);
     assert_eq!(solid(&body_prefix(0, 0, 907)), None);
+    // A stream with many objects has the class tag in its long form.
+    let mut long = crate::word::class_tag_bytes(40_000);
+    long.extend(&bytes[prefix::ZERO_PADDING..]);
+    assert_eq!(solid(&long), Some([907, 907]));
     for at in prefix::ZERO_PADDING..prefix::KIND {
         let mut changed = bytes.clone();
         changed[at] ^= 1;
@@ -1196,12 +1200,12 @@ fn the_stream_of_an_assembly_is_a_loss_where_it_holds_a_colour() {
     }
 }
 
-type Row = (u32, u8, Option<[u8; 3]>, usize);
+type Row = (u32, Layer, Option<[u8; 3]>, usize);
 
-/// A plan with the colour of each row, or its lack, at a rank and an offset.
+/// A plan with the colour of each row, or its lack, at a layer and an offset.
 fn found(rows: &[Row]) -> super::Plan {
-    let choice = |rank, rgb: Option<[u8; 3]>, record_offset| super::Choice {
-        rank,
+    let choice = |layer, rgb: Option<[u8; 3]>, record_offset| super::Choice {
+        layer,
         ordinal: 1,
         definition: rgb.map(|[r, g, b]| super::AppearanceDefinition {
             name: "found".into(),
@@ -1215,7 +1219,7 @@ fn found(rows: &[Row]) -> super::Plan {
     let rows = rows.iter();
     super::Plan {
         faces: rows
-            .map(|&(number, rank, rgb, at)| (face(number), choice(rank, rgb, at)))
+            .map(|&(number, layer, rgb, at)| (face(number), choice(layer, rgb, at)))
             .collect(),
         ..Default::default()
     }
@@ -1243,39 +1247,47 @@ fn filled(read: &[Row], found: super::Found) -> super::Plan {
 #[test]
 fn the_search_replaces_only_a_colour_of_the_part_or_a_body() {
     const STOP: usize = 100;
-    for (rank, found_rank, at, replaced) in [
-        (1, 4, STOP, true),
-        (1, 3, STOP, true),
-        (1, 2, STOP, true),
-        (2, 4, STOP, true),
-        (super::THREAD_RANK, 1, STOP, true),
-        (2, 1, STOP, false),
-        (1, 1, STOP, false),
-        (3, 4, STOP, false),
-        (4, 4, STOP, false),
-        (1, 4, STOP - 1, false),
+    for (layer, found_layer, at, replaced) in [
+        (Layer::Part, Layer::Face, STOP, true),
+        (Layer::Part, Layer::Feature, STOP, true),
+        (Layer::Part, Layer::Body, STOP, true),
+        (Layer::Body, Layer::Face, STOP, true),
+        (Layer::Thread, Layer::Part, STOP, true),
+        (Layer::Body, Layer::Part, STOP, false),
+        (Layer::Part, Layer::Part, STOP, false),
+        (Layer::Feature, Layer::Face, STOP, false),
+        (Layer::Face, Layer::Face, STOP, false),
+        (Layer::Part, Layer::Face, STOP - 1, false),
     ] {
         let search = super::Found {
             unopened: super::Plan::default(),
-            stopped: found(&[(10, found_rank, Some(RED), at)]),
+            stopped: found(&[(10, found_layer, Some(RED), at)]),
             stops: [(1, STOP)].into(),
         };
-        let plan = filled(&[(10, rank, Some(GREY), 1)], search);
+        let plan = filled(&[(10, layer, Some(GREY), 1)], search);
         let colour = if replaced { RED } else { GREY };
-        assert_eq!(coloured(&plan), [(10, colour)], "{rank} {found_rank} {at}");
+        assert_eq!(
+            coloured(&plan),
+            [(10, colour)],
+            "{layer:?} {found_layer:?} {at}"
+        );
     }
 }
 
 #[test]
-fn the_search_gives_a_colour_of_no_lower_rank_after_the_stop_to_a_face_without_one() {
+fn the_search_gives_a_colour_of_no_lower_layer_after_the_stop_to_a_face_without_one() {
     const STOP: usize = 4;
-    let read = [(10, 1, None, 1), (11, 4, None, 2), (12, 4, None, 3)];
+    let read = [
+        (10, Layer::Part, None, 1),
+        (11, Layer::Face, None, 2),
+        (12, Layer::Face, None, 3),
+    ];
     let search = [
-        (10, 4, Some(RED), STOP),
-        (11, 1, Some(RED), STOP),
-        (12, 4, None, STOP),
-        (13, 1, Some(BLUE), STOP),
-        (14, 4, Some(BLUE), STOP - 1),
+        (10, Layer::Face, Some(RED), STOP),
+        (11, Layer::Part, Some(RED), STOP),
+        (12, Layer::Face, None, STOP),
+        (13, Layer::Part, Some(BLUE), STOP),
+        (14, Layer::Face, Some(BLUE), STOP - 1),
     ];
     let plan = filled(
         &read,
@@ -1292,14 +1304,14 @@ fn the_search_gives_a_colour_of_no_lower_rank_after_the_stop_to_a_face_without_o
 #[test]
 fn the_order_of_two_searched_streams_does_not_matter() {
     let first = [
-        (10, 1, Some(RED), 1),
-        (11, 3, Some(RED), 1),
-        (12, 4, Some(RED), 1),
+        (10, Layer::Part, Some(RED), 1),
+        (11, Layer::Feature, Some(RED), 1),
+        (12, Layer::Face, Some(RED), 1),
     ];
     let second = [
-        (10, 3, Some(BLUE), 2),
-        (11, 3, Some(BLUE), 2),
-        (12, 4, Some(RED), 2),
+        (10, Layer::Feature, Some(BLUE), 2),
+        (11, Layer::Feature, Some(BLUE), 2),
+        (12, Layer::Face, Some(RED), 2),
     ];
     for [one, other] in [[&first, &second], [&second, &first]] {
         let search = super::Found {
@@ -1307,7 +1319,7 @@ fn the_order_of_two_searched_streams_does_not_matter() {
             stopped: found(other),
             stops: BTreeMap::new(),
         };
-        let plan = filled(&[(12, 3, Some(GREY), 0)], search);
+        let plan = filled(&[(12, Layer::Feature, Some(GREY), 0)], search);
         assert_eq!(coloured(&plan), [(10, BLUE), (12, GREY)]);
         assert!(plan.faces[&face(11)].definition.is_none());
     }

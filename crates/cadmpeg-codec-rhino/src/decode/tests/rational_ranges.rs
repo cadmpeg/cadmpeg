@@ -111,7 +111,23 @@ fn a_part_of_a_circle_keeps_its_ends_when_the_circle_becomes_a_spline() {
                 .get();
         let placed = Point3::new(2.0 * 1.0_f64.cos(), 1.0_f64.sin(), 0.0);
         assert!(end.distance(placed) < 1.0e-12, "{end:?}");
+        assert_eq!(
+            field_exactness(&context, &geometry.edges[0].id, "carrier.param_range"),
+            Some(cadmpeg_ir::Exactness::Derived)
+        );
     });
+}
+
+fn field_exactness(
+    context: &DecodeContext<'_>,
+    key: impl Into<cadmpeg_ir::annotations::AnnotationKey>,
+    field: &str,
+) -> Option<cadmpeg_ir::Exactness> {
+    let note = context.annotations.exactness().get(&key.into())?;
+    note.fields()
+        .iter()
+        .find(|(name, _)| name.as_str() == field)
+        .map(|(_, exactness)| *exactness)
 }
 
 #[test]
@@ -186,5 +202,101 @@ fn scaling_instance_stretches_edge_vertex_and_face_tolerances() {
         ] {
             assert!((actual - expected).abs() < 1.0e-12, "{actual}");
         }
+        for key in [
+            cadmpeg_ir::annotations::AnnotationKey::from(&geometry.edges[0].id),
+            (&geometry.vertices[0].id).into(),
+            (&geometry.faces[0].id).into(),
+        ] {
+            assert_eq!(
+                field_exactness(&context, key, "tolerance"),
+                Some(cadmpeg_ir::Exactness::Derived)
+            );
+        }
     });
+}
+
+/// The ranges of the edge and of the coedge that use `part` of a quarter arc
+/// with the domain `[0, 1]`, and the exactness of each range.
+fn ranges_on_a_quarter_arc(part: [f64; 2]) -> [([f64; 2], Option<cadmpeg_ir::Exactness>); 2] {
+    let (mut data, mut raw) = source_shaped_plane_brep();
+    let class = crate::wire::Uuid::from_wire(crate::test_support::test_archive::ARC_CLASS);
+    let mut push = |dimension: i32| {
+        let mut arc = crate::test_support::test_archive::arc_payload([0.0, FRAC_PI_2], [0.0, 1.0]);
+        let stated = arc.len() - 4;
+        arc[stated..].copy_from_slice(&dimension.to_le_bytes());
+        let start = data.len();
+        data.extend(arc);
+        Some(super::child(class, start..data.len()))
+    };
+    raw.c3[0] = push(3);
+    raw.c2[0] = push(2);
+    raw.edges[0].proxy_domain = super::finite_interval(part);
+    raw.trims[0].proxy_domain = super::finite_interval(part);
+    let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("a Brep with an arc edge");
+    with_expand_bytes(&data, |expand| {
+        let staged = stage_brep(BrepTransferInput {
+            expand,
+            data: &data,
+            archive: ArchiveVersion::V5,
+            writer_version: Some(200_206_180),
+            brep: &brep,
+            key: "arc",
+            association: &test_association(),
+            display: &ObjectDisplay::default(),
+            scale: crate::settings::MillimeterScale::IDENTITY,
+            mesh_budget: &mut crate::mesh::MeshBudget::new(),
+        })
+        .expect("stage the Brep");
+        let mut ir = super::CadIr::empty();
+        let mut annotations = cadmpeg_ir::Annotations::default();
+        staged
+            .draft
+            .commit(&mut ir, &mut annotations, expand.ctx())
+            .expect("commit")
+            .expect("draft commit");
+        let exactness = |id: &str, field: &str| {
+            let note = annotations.exactness().get(id)?;
+            note.fields()
+                .iter()
+                .find(|(name, _)| name.as_str() == field)
+                .map(|(_, exactness)| *exactness)
+        };
+        let edge = &ir.geometry.edges[0];
+        let coedge = &ir.geometry.coedges[0];
+        [
+            (
+                edge.param_range().expect("edge range").get(),
+                exactness(edge.id.as_str(), "carrier.param_range"),
+            ),
+            (
+                coedge.pcurves[0]
+                    .parameter_range
+                    .expect("use range")
+                    .endpoints(),
+                exactness(coedge.id.as_str(), "pcurves.0.parameter_range"),
+            ),
+        ]
+    })
+}
+
+/// The quarter arc is the conic of the poles (1, 0), (1, 1), (0, 1) with the
+/// weights 1, sqrt(2)/2, 1. At its parameter `s`, `r = s / (1 - s)` and the
+/// tangent `k` of the angle satisfy `r^2 + sqrt(2) (1 - k) r - k = 0`. A quarter
+/// of the quarter arc has `k = sqrt(2) - 1`, so `r = sqrt(k^2 + k) - k`.
+#[test]
+fn only_a_range_that_the_spline_of_an_arc_moves_is_derived() {
+    let tangent = std::f64::consts::SQRT_2 - 1.0;
+    let ratio = (tangent * tangent + tangent).sqrt() - tangent;
+    let end = ratio / (1.0 + ratio);
+    for (range, exactness) in ranges_on_a_quarter_arc([0.0, 0.25]) {
+        assert!(
+            range[0].abs() < 1.0e-12 && (range[1] - end).abs() < 1.0e-12,
+            "{range:?}"
+        );
+        assert_eq!(exactness, Some(cadmpeg_ir::Exactness::Derived));
+    }
+    for (range, exactness) in ranges_on_a_quarter_arc([0.0, 1.0]) {
+        assert_eq!(range, [0.0, 1.0]);
+        assert_eq!(exactness, None);
+    }
 }

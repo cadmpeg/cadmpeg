@@ -8,15 +8,16 @@
 //! accounting.
 
 use cadmpeg_ir::eval::decode;
+use cadmpeg_lower::joined_knots::knot_runs;
 use std::borrow::Cow;
 use std::collections::HashMap;
 type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::parallelism::{Schedule, WorkerLease};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, StreamHandle};
+use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey, Annotations, StreamHandle};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
@@ -39,7 +40,7 @@ use crate::xt::emitted::carrier::{chart_between, LINEAR_RESOLUTION_MM};
 use crate::xt::emitted::evaluate::{self, finite};
 use crate::xt::emitted::lane_refusal::LaneRefusals;
 use crate::xt::emitted::polar_fit::{fitted_polar_pcurve, polar_fit_departure};
-use crate::xt::emitted::replay_solves::{ReplaySolves, SurfaceDigestScope};
+use crate::xt::emitted::replay_solves::{lease_workers, ReplaySolves, SurfaceDigestScope};
 use crate::xt::identity::{XtIdentityKind, XtScopeRole};
 use crate::xt::policy::{EmittedProjectionHost, IdentityCandidate, XtKeySources, XtProjectionSite};
 use cadmpeg_ir::eval::edge_range::{conic_angle_within, forward_arc, is_full_turn};
@@ -149,6 +150,9 @@ pub struct ProjectedBrep {
     pub approximations: Vec<ApproximationEvent>,
     /// The curves of [`Self::curves`] that copy an intersection chart.
     pub bounded_charts: std::collections::BTreeMap<CurveId, BoundedChart>,
+    /// The fields of stated records that the completion replaced with a value
+    /// it computed.
+    pub computed_fields: std::collections::BTreeSet<(AnnotationKey, &'static str)>,
 }
 
 pub(crate) fn mint<T: From<Identity>>(
@@ -725,10 +729,7 @@ fn ordered_on_workers_with_serial_warm<I: Sync, T: Send>(
     let workers = cadmpeg_core::parallelism()
         .min(max_workers)
         .min(inputs.len());
-    let permit = solves
-        .filter(|_| workers > 1)
-        .map(|shared| shared.fit_workers(workers));
-    let workers = permit.as_ref().map_or(workers, WorkerLease::count);
+    let (permit, workers) = lease_workers(solves, workers);
     if permit.as_ref().is_some_and(|lease| lease.count() == 0) {
         warm_serial(ctx, inputs);
     }
@@ -1144,29 +1145,16 @@ pub(crate) fn quadratic_nurbs_has_constant_radius(
         return false;
     }
     let radius = radius.get();
-    let mut runs = 0usize;
-    let mut previous = 0.0;
-    let mut count = 0usize;
-    for knot in knots {
-        if !knot.is_finite() {
-            return false;
-        }
-        if runs == 0 {
-            previous = *knot;
-            count = 1;
-            runs = 1;
-        } else if *knot == previous {
-            count += 1;
-        } else {
-            if *knot <= previous || count != if runs == 1 { 3 } else { 2 } {
-                return false;
-            }
-            previous = *knot;
-            count = 1;
-            runs += 1;
-        }
-    }
-    if runs < 2 || count != 3 || runs - 1 != (radial_control_points.len() - 1) / 2 {
+    let (values, multiplicities) = knot_runs(knots);
+    let spans = (radial_control_points.len() - 1) / 2;
+    if values.iter().any(|value| !value.is_finite())
+        || values.windows(2).any(|pair| pair[1] <= pair[0])
+        || multiplicities.len() != spans + 1
+        || multiplicities
+            .iter()
+            .enumerate()
+            .any(|(run, &count)| count != if run == 0 || run == spans { 3 } else { 2 })
+    {
         return false;
     }
     let weight = |index: usize| weights.map_or(1.0, |weights| weights[index]);

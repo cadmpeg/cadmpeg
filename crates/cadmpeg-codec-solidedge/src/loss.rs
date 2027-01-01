@@ -60,6 +60,7 @@ pub(crate) enum SolidEdgeLossCode {
     ParameterExpressionUnread,
     ParameterLinkMismatch,
     ParameterDiameterAssumed,
+    ParameterDoubledDistanceAssumed,
     ObjectReadsCapped,
     FeatureStorageUnread,
     FeatureChainAssumed,
@@ -95,7 +96,12 @@ pub(crate) enum SolidEdgeLossCode {
     SketchProjectionEndsDiffer,
     SketchDimensionDrivingAssumed,
     SketchDimensionPointsAssumed,
+    SketchDimensionKindAssumed,
+    SketchDimensionReferenceAssumed,
     SketchDimensionFormulaUnread,
+    SketchProxyTagAssumed,
+    SketchProjectedOperandAssumed,
+    SketchExternalProjectionUnchecked,
     SketchPolynomialAssumed,
     SketchArcDirectionAssumed,
     SketchArcFieldAssumed,
@@ -106,6 +112,7 @@ pub(crate) enum SolidEdgeLossCode {
     SketchCurrentMemberAssumed,
     SketchSharedCurveLinkNotTransferred,
     FeatureExtentUnread,
+    FeatureAxisSourceUnread,
     FeatureRevolveSenseAssumed,
     FeatureRevolveAngleAssumed,
     FeatureLoftGuidesAssumed,
@@ -457,6 +464,10 @@ impl SolidEdgeLossCode {
                 "parameters.diameter-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::ParameterDoubledDistanceAssumed => (
+                "parameters.doubled-distance-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::AssemblyCopyHeaderUnread => (
                 "assembly.copy-header-unread",
                 LossTaxonomy::MetadataNotTransferred,
@@ -554,9 +565,28 @@ impl SolidEdgeLossCode {
                 "sketch.dimension-points-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::SketchDimensionKindAssumed => (
+                "sketch.dimension-kind-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchDimensionReferenceAssumed => (
+                "sketch.dimension-reference-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::SketchDimensionFormulaUnread => (
                 "sketch.dimension-formula-unread",
                 LossTaxonomy::RecordNotTyped,
+            ),
+            Self::SketchProxyTagAssumed => {
+                ("sketch.proxy-tag-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::SketchProjectedOperandAssumed => (
+                "sketch.projected-operand-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchExternalProjectionUnchecked => (
+                "sketch.external-projection-unchecked",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeatureFolderNameUnread => (
                 "feature.folder-name-unread",
@@ -592,6 +622,10 @@ impl SolidEdgeLossCode {
             Self::FeatureProfileSideAssumed => (
                 "feature.profile-side-assumed",
                 LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::FeatureAxisSourceUnread => (
+                "feature.axis-source-unread",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::FeatureRevolveSenseAssumed => (
                 "feature.revolve-sense-assumed",
@@ -1276,9 +1310,11 @@ mod tests {
             SolidEdgeLossCode::ParameterExpressionUnread,
             SolidEdgeLossCode::ParameterLinkMismatch,
             SolidEdgeLossCode::ParameterDiameterAssumed,
+            SolidEdgeLossCode::ParameterDoubledDistanceAssumed,
             SolidEdgeLossCode::SketchRelationDisagrees,
             SolidEdgeLossCode::SketchFixedPointAssumed,
             SolidEdgeLossCode::SketchProjectionEndsDiffer,
+            SolidEdgeLossCode::SketchExternalProjectionUnchecked,
             SolidEdgeLossCode::FeatureLoftCutoutAssumed,
             SolidEdgeLossCode::FeatureLoftProxySectionAssumed,
             SolidEdgeLossCode::FeatureHelixCutoutAssumed,
@@ -1295,6 +1331,10 @@ mod tests {
             (
                 SolidEdgeLossCode::SketchProjectionEndsDiffer,
                 "sketch.projection-ends-differ",
+            ),
+            (
+                SolidEdgeLossCode::SketchExternalProjectionUnchecked,
+                "sketch.external-projection-unchecked",
             ),
             (
                 SolidEdgeLossCode::FeatureLoftCutoutAssumed,
@@ -1323,6 +1363,10 @@ mod tests {
             (
                 SolidEdgeLossCode::FeaturePatternCurveAssumed,
                 "feature.pattern-curve-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeatureAxisSourceUnread,
+                "feature.axis-source-unread",
             ),
             (
                 SolidEdgeLossCode::SheetMetalTabAssumed,

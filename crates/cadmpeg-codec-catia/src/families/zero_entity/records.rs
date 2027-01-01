@@ -6,6 +6,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 /// Zero-entity `a9 03` stream surface decoders.
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::decode::{DecodeContext, View};
 
@@ -881,15 +882,10 @@ pub(crate) fn zero_entity_support_runs_from_records(
     if loop_roster_is_valid {
         let mut loop_index = 0_usize;
         for (face, terminals) in faces.iter().zip(&face_terminals) {
-            let Some(loop_end) = loop_index.checked_add(terminals.len()) else {
+            let Some(face_loops) = take_at(&loops, &mut loop_index, terminals.len()) else {
                 loop_roster_is_valid = false;
                 break;
             };
-            let Some(face_loops) = loops.get(loop_index..loop_end) else {
-                loop_roster_is_valid = false;
-                break;
-            };
-            loop_index = loop_end;
             if !face_loops.first().is_some_and(|outer| {
                 matches!(
                     (face.terminal_control, outer.loop_class),
@@ -1526,15 +1522,7 @@ pub(super) fn zero_entity_neutral_pcurve(
             }
         }
     }
-    let weights = match nurbs.pole_rows() {
-        cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial { .. } => None,
-        cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational { points } => {
-            let mut weights = Vec::new();
-
-            weights.extend(points.iter().map(|pole| pole.weight));
-            Some(weights)
-        }
-    };
+    let weights = nurbs.weights();
     let knots = nurbs.knots().clone();
     crate::nurbs::note_refusal(
         PcurveNurbs::from_checked_lanes(

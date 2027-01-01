@@ -110,7 +110,7 @@ fn mesh_losses_are_emitted() {
 }
 
 #[test]
-fn a_concave_face_with_too_many_vertices_is_reported() {
+fn a_concave_face_past_the_limit_is_triangulated_without_loss() {
     const VERTICES: u32 = 8200;
     let points: Vec<String> = (0..VERTICES)
         .map(|at| {
@@ -120,13 +120,21 @@ fn a_concave_face_with_too_many_vertices_is_reported() {
         })
         .collect();
     let indices: Vec<String> = (0..VERTICES).map(|at| at.to_string()).collect();
-    assert_decode_emits(
-        &mesh(&format!(
-            "int[] faceVertexCounts = [{VERTICES}]\nint[] faceVertexIndices = [{}]\npoint3f[] points = [{}]",
-            indices.join(", "),
-            points.join(", ")
-        )),
-        UsdLossCode::MeshFaceCutApproximated,
+    let decoded = decode(&mesh(&format!(
+        "int[] faceVertexCounts = [{VERTICES}]\nint[] faceVertexIndices = [{}]\npoint3f[] points = [{}]",
+        indices.join(", "),
+        points.join(", ")
+    )));
+    assert!(
+        !emitted(
+            &decoded.report().losses,
+            UsdLossCode::MeshFaceCutApproximated
+        ),
+        "simple concave face past the ear-clip limit should triangulate without loss"
+    );
+    assert_eq!(
+        decoded.ir().model.tessellations[0].triangle_count(),
+        usize::try_from(VERTICES - 2).unwrap()
     );
 }
 

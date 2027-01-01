@@ -24,7 +24,7 @@ const MAX_TOP_LEVEL_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 const DESIGN_ASSET_TYPE: &str = "FusionAssetType";
 pub(crate) const TOP_LEVEL_MANIFEST_VERSION: &str = "3-2-0-0";
 
-fn parse_malformed(field: &str, message: impl std::fmt::Display) -> CodecError {
+fn malformed(field: &str, message: impl std::fmt::Display) -> CodecError {
     CodecError::malformed(format_args!("F3D {field}: {message}"))
 }
 
@@ -118,15 +118,25 @@ impl<'a> Cursor<'a> {
         self.view.u8().ok_or_else(|| truncated(field))
     }
 
-    fn expect_u8(&mut self, field: &str, expected: u8) -> Result<(), CodecError> {
-        let actual = self.u8(field)?;
-        if actual != expected {
-            return Err(parse_malformed(
+    fn expect_eq<T: std::fmt::Debug, E: std::fmt::Debug>(
+        &mut self,
+        field: &str,
+        expected: E,
+        read: impl FnOnce(&mut Self, &str) -> Result<T, CodecError>,
+        eq: impl FnOnce(&T, &E) -> bool,
+    ) -> Result<(), CodecError> {
+        let actual = read(self, field)?;
+        if !eq(&actual, &expected) {
+            return Err(malformed(
                 field,
-                format_args!("expected {expected}, found {actual}"),
+                format_args!("expected {expected:?}, found {actual:?}"),
             ));
         }
         Ok(())
+    }
+
+    fn expect_u8(&mut self, field: &str, expected: u8) -> Result<(), CodecError> {
+        self.expect_eq(field, expected, Self::u8, |a, e| a == e)
     }
 
     fn u32(&mut self, field: &str) -> Result<u32, CodecError> {
@@ -134,26 +144,16 @@ impl<'a> Cursor<'a> {
     }
 
     fn expect_u32(&mut self, field: &str, expected: u32) -> Result<(), CodecError> {
-        let actual = self.u32(field)?;
-        if actual != expected {
-            return Err(parse_malformed(
-                field,
-                format_args!("expected {expected}, found {actual}"),
-            ));
-        }
-        Ok(())
+        self.expect_eq(field, expected, Self::u32, |a, e| a == e)
     }
 
     fn ascii(&mut self, field: &str) -> Result<&'a str, CodecError> {
         let raw = self.ascii_bytes(field)?;
         if !raw.iter().all(|byte| matches!(byte, 0x20..=0x7e)) {
-            return Err(parse_malformed(
-                field,
-                "contains a non-printable ASCII byte",
-            ));
+            return Err(malformed(field, "contains a non-printable ASCII byte"));
         }
         std::str::from_utf8(raw)
-            .map_err(|_| parse_malformed(field, "contains a non-printable ASCII byte"))
+            .map_err(|_| malformed(field, "contains a non-printable ASCII byte"))
     }
 
     fn ascii_bytes(&mut self, field: &str) -> Result<&'a [u8], CodecError> {
@@ -164,14 +164,7 @@ impl<'a> Cursor<'a> {
     }
 
     fn expect_ascii(&mut self, field: &str, expected: &str) -> Result<(), CodecError> {
-        let actual = self.ascii(field)?;
-        if actual != expected {
-            return Err(parse_malformed(
-                field,
-                format_args!("expected {expected:?}, found {actual:?}"),
-            ));
-        }
-        Ok(())
+        self.expect_eq(field, expected, Self::ascii, |a, e| a == e)
     }
 
     fn utf16(&mut self, field: &str) -> Result<Utf16View<'a>, CodecError> {
@@ -181,7 +174,7 @@ impl<'a> Cursor<'a> {
 
     fn utf16_with_count(&mut self, count: usize, field: &str) -> Result<Utf16View<'a>, CodecError> {
         let raw = self.utf16_bytes_with_count(count, field)?;
-        Utf16View::new(raw).ok_or_else(|| parse_malformed(field, "contains invalid UTF-16LE"))
+        Utf16View::new(raw).ok_or_else(|| malformed(field, "contains invalid UTF-16LE"))
     }
 
     fn utf16_bytes_with_count(
@@ -215,42 +208,25 @@ impl<'a> Cursor<'a> {
     }
 
     fn expect_utf16(&mut self, field: &str, expected: &str) -> Result<(), CodecError> {
-        let actual = self.utf16(field)?;
-        if !actual.eq_str(expected) {
-            return Err(parse_malformed(
-                field,
-                format_args!("expected {expected:?}, found {actual:?}"),
-            ));
-        }
-        Ok(())
+        self.expect_eq(field, expected, Self::utf16, |a, e| a.eq_str(e))
     }
 
     fn guid(&mut self, field: &str) -> Result<Utf16View<'a>, CodecError> {
         let value = self.utf16(field)?;
         if !value.is_guid_hyphenated() {
-            return Err(parse_malformed(
-                field,
-                format_args!("invalid GUID {value:?}"),
-            ));
+            return Err(malformed(field, format_args!("invalid GUID {value:?}")));
         }
         Ok(value)
     }
 
     fn count(&mut self, field: &str, max: usize) -> Result<usize, CodecError> {
-        let count = usize::try_from(self.u32(field)?)
-            .map_err(|_| parse_malformed(field, "count does not fit memory"))?;
-        if count > max {
-            return Err(parse_malformed(
-                field,
-                format_args!("count {count} exceeds the limit {max}"),
-            ));
-        }
-        Ok(count)
+        let value = self.u32(field)?;
+        bounded_count(value, 0..=max, field)
     }
 
     fn finish(&self, field: &str) -> Result<(), CodecError> {
         if !self.view.is_empty() {
-            return Err(parse_malformed(
+            return Err(malformed(
                 field,
                 format_args!("{} trailing byte(s)", self.view.remaining()),
             ));
@@ -262,7 +238,7 @@ impl<'a> Cursor<'a> {
 pub(crate) fn parse_top_level(bytes: &[u8]) -> Result<TopLevelManifest, CodecError> {
     let parsed = (|| {
         if bytes.len() > MAX_TOP_LEVEL_MANIFEST_BYTES {
-            return Err(parse_malformed(
+            return Err(malformed(
                 "top-level manifest",
                 format_args!(
                     "{} bytes exceed the limit {MAX_TOP_LEVEL_MANIFEST_BYTES}",
@@ -281,7 +257,7 @@ pub(crate) fn parse_top_level(bytes: &[u8]) -> Result<TopLevelManifest, CodecErr
             if error.is_fatal() {
                 error
             } else {
-                parse_malformed("top-level manifest", format_args!(
+                malformed("top-level manifest", format_args!(
                     "the {TOP_LEVEL_MANIFEST_VERSION} grammar does not fit; declared version {}: {error}",
                     version.unwrap_or("unreadable")
                 ))
@@ -343,39 +319,19 @@ fn parse_top_level_body<'a>(
     )?;
 
     let generation = cursor.u32("top-level manifest generation")?;
-    let registry_count = if generation == 1234 {
+    if generation == 1234 {
         let _generation_major = cursor.u32("top-level manifest generation major")?;
         let _generation_minor = cursor.u32("top-level manifest generation minor")?;
         let _generation_flags = cursor.u32("top-level manifest generation flags")?;
-        bounded_count(
-            cursor.u32("top-level manifest registry count")?,
-            MAX_REGISTRY_ENTRIES,
-            "top-level manifest registry count",
-        )?
     } else {
         let _legacy_generation = cursor.u32("top-level manifest legacy generation")?;
-        bounded_count(
-            cursor.u32("top-level manifest registry count")?,
-            MAX_REGISTRY_ENTRIES,
-            "top-level manifest registry count",
-        )?
-    };
-
-    let mut registry_names = BTreeSet::new();
-    for ordinal in 0..registry_count {
-        let field = format!("top-level manifest registry name {ordinal}");
-        let name = cursor.ascii(&field)?;
-
-        if name.is_empty() || registry_names.contains(&name) {
-            return Err(parse_malformed(
-                "top-level manifest registry",
-                format_args!("empty or duplicate name {name:?}"),
-            ));
-        }
-        registry_names.insert(name);
-        let field = format!("top-level manifest registry value {ordinal}");
-        let _value = cursor.u32(&field)?;
     }
+    parse_capability_registry(
+        &mut cursor,
+        "top-level manifest registry count",
+        "top-level manifest registry",
+        "top-level manifest registry",
+    )?;
 
     let start = cursor.position();
     let (bases, end) = parse_asset_tail(bytes, start)?;
@@ -413,20 +369,20 @@ fn parse_asset_tail(bytes: &[u8], start: usize) -> Result<(AssetTail<'_>, usize)
             }
         };
         if selected.replace((candidate, at)).is_some() {
-            return Err(parse_malformed(
+            return Err(malformed(
                 "top-level manifest asset-folder tail",
                 "more than one exact tail framing is valid",
             ));
         }
     }
     selected.ok_or_else(|| match deepest_error {
-        Some((offset, error)) => parse_malformed(
+        Some((offset, error)) => malformed(
             "top-level manifest asset-folder tail",
             format_args!(
                 "no exact tail framing is valid; furthest candidate stopped at stream offset {offset}: {error}"
             ),
         ),
-        None => parse_malformed(
+        None => malformed(
             "top-level manifest asset-folder tail",
             "no exact tail framing is valid",
         ),
@@ -442,7 +398,7 @@ fn expect_lineage_urn(lineage_urn: Utf16View<'_>) -> Result<(), CodecError> {
             .eq("urn:".chars())
         || !lineage_urn.chars().skip(4).all(|ch| ch.is_ascii_graphic())
     {
-        return Err(parse_malformed(
+        return Err(malformed(
             "top-level manifest lineage URN",
             "value is not a nonempty ASCII URN",
         ));
@@ -459,10 +415,10 @@ fn take_asset_folder_bases<'a>(
         let ordinal = asset_folder_bases.len();
         let field = format!("top-level manifest asset-folder base {ordinal}");
         let base = cursor.utf16(&field)?;
-        validate_asset_base_view(base)?;
+        validate_asset_base(base, base.chars())?;
 
         if asset_folder_bases.contains(&base) {
-            return Err(parse_malformed(
+            return Err(malformed(
                 "top-level manifest asset-folder run",
                 format_args!("duplicate base name {base:?}"),
             ));
@@ -474,16 +430,16 @@ fn take_asset_folder_bases<'a>(
 
 fn parse_asset_tail_at<'a>(cursor: &mut Cursor<'a>) -> Result<AssetTail<'a>, CodecError> {
     let _active_asset_guid = cursor.guid("top-level manifest active-asset GUID")?;
-    let asset_folder_count = bounded_nonzero_count(
+    let asset_folder_count = bounded_count(
         cursor.u32("top-level manifest asset-folder count")?,
-        MAX_ASSET_FOLDERS,
+        1..=MAX_ASSET_FOLDERS,
         "top-level manifest asset-folder count",
     )?;
     let mut asset_folder_bases = Vec::new();
     take_asset_folder_bases(cursor, asset_folder_count, &mut asset_folder_bases)?;
     let secondary_folder_count = bounded_count(
         cursor.u32("top-level manifest secondary asset-folder count")?,
-        MAX_ASSET_FOLDERS,
+        0..=MAX_ASSET_FOLDERS,
         "top-level manifest secondary asset-folder count",
     )?;
     take_asset_folder_bases(cursor, secondary_folder_count, &mut asset_folder_bases)?;
@@ -498,7 +454,7 @@ fn parse_asset_tail_at<'a>(cursor: &mut Cursor<'a>) -> Result<AssetTail<'a>, Cod
         0 => {
             let display_name = cursor.utf16("top-level manifest terminal display name")?;
             if display_name.is_empty() {
-                return Err(parse_malformed(
+                return Err(malformed(
                     "top-level manifest terminal display name",
                     "value is empty",
                 ));
@@ -527,7 +483,7 @@ fn parse_asset_tail_at<'a>(cursor: &mut Cursor<'a>) -> Result<AssetTail<'a>, Cod
         }
         1 => {}
         value => {
-            return Err(parse_malformed(
+            return Err(malformed(
                 "top-level manifest terminal byte",
                 format_args!("expected 0 or 1, found {value}"),
             ))
@@ -573,7 +529,7 @@ pub(crate) fn resolve_design_folder<'a, 'n>(
         let folder = match folder_matches {
             [Some(folder), None] | [None, Some(folder)] => folder,
             [None, None] => {
-                return Err(parse_malformed(
+                return Err(malformed(
                     "top-level manifest asset-folder run",
                     format_args!("listed base {base:?} has no archive folder"),
                 ))
@@ -591,7 +547,7 @@ pub(crate) fn resolve_design_folder<'a, 'n>(
                         active_folder
                     }
                     _ => {
-                        return Err(parse_malformed(
+                        return Err(malformed(
                             "top-level manifest asset-folder run",
                             format_args!(
                                 "listed base {base:?} resolves to multiple archive folders"
@@ -603,7 +559,7 @@ pub(crate) fn resolve_design_folder<'a, 'n>(
         };
         let manifest_name = format!("{folder}/Manifest.dat");
         let bytes = entry_bytes(&manifest_name).ok_or_else(|| {
-            parse_malformed(
+            malformed(
                 "asset manifest",
                 format_args!("listed folder {folder:?} has no Manifest.dat"),
             )
@@ -611,7 +567,7 @@ pub(crate) fn resolve_design_folder<'a, 'n>(
         let header = parse_asset_header(bytes)?;
 
         if !header.base_name.eq_str(base) {
-            return Err(parse_malformed(
+            return Err(malformed(
                 "asset manifest base name",
                 format_args!(
                     "folder {folder:?} declares {:?}, expected {base:?}",
@@ -645,11 +601,11 @@ pub(crate) fn resolve_design_folder<'a, 'n>(
                 .ok_or_else(|| CodecError::malformed("missing admitted Design asset folder"))?;
             Ok(name)
         }
-        0 => Err(parse_malformed(
+        0 => Err(malformed(
             "top-level manifest asset-folder run",
             "no listed folder declares the Design asset",
         )),
-        _ => Err(parse_malformed(
+        _ => Err(malformed(
             "top-level manifest asset-folder run",
             "more than one listed folder declares the Design asset",
         )),
@@ -660,12 +616,12 @@ fn parse_asset_header(bytes: &[u8]) -> Result<AssetManifestHeader<'_>, CodecErro
     let parsed = (|| {
         let mut cursor = Cursor::new(bytes);
         let base_name = cursor.utf16("asset manifest base name")?;
-        validate_asset_base_view(base_name)?;
+        validate_asset_base(base_name, base_name.chars())?;
         let primary_guid = cursor.guid("asset manifest primary GUID")?;
         let _secondary_guid = cursor.guid("asset manifest secondary GUID")?;
         let asset_type = cursor.ascii("asset manifest asset type")?;
         if !asset_type.ends_with("AssetType") {
-            return Err(parse_malformed(
+            return Err(malformed(
                 "asset manifest asset type",
                 format_args!("invalid asset type {asset_type:?}"),
             ));
@@ -687,7 +643,7 @@ fn parse_asset_header(bytes: &[u8]) -> Result<AssetManifestHeader<'_>, CodecErro
                 if error.is_fatal() {
                     error
                 } else {
-                    parse_malformed("Fusion asset manifest",
+                    malformed("Fusion asset manifest",
                         format_args!(
                             "current grammar does not fit; declared revision {revision} is the probable cause: {error}"
                         ),
@@ -708,31 +664,38 @@ fn parse_asset_header(bytes: &[u8]) -> Result<AssetManifestHeader<'_>, CodecErro
     parsed
 }
 
-fn parse_capability_registry(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
-    let capability_count = cursor.count(
-        "Fusion asset manifest capability count",
-        MAX_REGISTRY_ENTRIES,
-    )?;
+fn parse_capability_registry(
+    cursor: &mut Cursor<'_>,
+    count_field: &str,
+    registry_field: &str,
+    entry_label: &str,
+) -> Result<(), CodecError> {
+    let capability_count = cursor.count(count_field, MAX_REGISTRY_ENTRIES)?;
     let mut capability_names = BTreeSet::new();
     for ordinal in 0..capability_count {
-        let field = format!("Fusion asset manifest capability name {ordinal}");
+        let field = format!("{entry_label} name {ordinal}");
         let name = cursor.ascii(&field)?;
 
         if name.is_empty() || capability_names.contains(&name) {
-            return Err(parse_malformed(
-                "Fusion asset manifest capabilities",
+            return Err(malformed(
+                registry_field,
                 format_args!("empty or duplicate name {name:?}"),
             ));
         }
         capability_names.insert(name);
-        let field = format!("Fusion asset manifest capability value {ordinal}");
+        let field = format!("{entry_label} value {ordinal}");
         let _value = cursor.u32(&field)?;
     }
     Ok(())
 }
 
 fn parse_current_design_asset<'a>(cursor: &mut Cursor<'a>) -> Result<Option<&'a str>, CodecError> {
-    parse_capability_registry(cursor)?;
+    parse_capability_registry(
+        cursor,
+        "Fusion asset manifest capability count",
+        "Fusion asset manifest capabilities",
+        "Fusion asset manifest capability",
+    )?;
     cursor.expect_ascii("Fusion asset manifest kind", "Neutron3DAssetType")?;
     cursor.expect_u8("Fusion asset manifest subtype mode", 0)?;
     let subtype = cursor.ascii("Fusion asset manifest subtype")?;
@@ -754,7 +717,12 @@ fn parse_revision_zero_design_asset(cursor: &mut Cursor<'_>) -> Result<(), Codec
 }
 
 fn parse_revision_ten_design_asset(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
-    parse_capability_registry(cursor)?;
+    parse_capability_registry(
+        cursor,
+        "Fusion asset manifest capability count",
+        "Fusion asset manifest capabilities",
+        "Fusion asset manifest capability",
+    )?;
     cursor.expect_ascii("revision-10 Fusion asset kind", "Neutron3DAssetType")?;
     cursor.expect_u8("revision-10 Fusion asset subtype mode", 0)?;
     let mut link_count = 0_usize;
@@ -765,7 +733,7 @@ fn parse_revision_ten_design_asset(cursor: &mut Cursor<'_>) -> Result<(), CodecE
             break;
         }
         if marker != 2 {
-            return Err(parse_malformed(
+            return Err(malformed(
                 "revision-10 Fusion asset entry marker",
                 format_args!("expected 0 or 2, found {marker}"),
             ));
@@ -778,7 +746,7 @@ fn parse_revision_ten_design_asset(cursor: &mut Cursor<'_>) -> Result<(), CodecE
             break;
         }
         if link_count == MAX_REGISTRY_ENTRIES {
-            return Err(parse_malformed(
+            return Err(malformed(
                 "revision-10 Fusion asset links",
                 format_args!("count exceeds the limit {MAX_REGISTRY_ENTRIES}"),
             ));
@@ -792,7 +760,7 @@ fn parse_revision_ten_design_asset(cursor: &mut Cursor<'_>) -> Result<(), CodecE
             last == ['u', 'r', 'n', ':']
         });
         if !contains_urn {
-            return Err(parse_malformed(
+            return Err(malformed(
                 "revision-10 Fusion asset link locator",
                 format_args!("expected an embedded URN, found {locator:?}"),
             ));
@@ -803,7 +771,7 @@ fn parse_revision_ten_design_asset(cursor: &mut Cursor<'_>) -> Result<(), CodecE
         let _second_guid = cursor.guid(&field)?;
         link_count = link_count
             .checked_add(1)
-            .ok_or_else(|| parse_malformed("revision-10 Fusion asset link count", "overflow"))?;
+            .ok_or_else(|| malformed("revision-10 Fusion asset link count", "overflow"))?;
     }
     cursor.expect_u32("revision-10 Fusion asset root marker", 1)?;
     cursor.expect_u32("revision-10 Fusion asset reserved word", 0)?;
@@ -825,7 +793,7 @@ pub(crate) fn encode_top_level(
     }
     let mut unique = BTreeSet::new();
     for base in asset_folder_bases {
-        validate_asset_base(base)?;
+        validate_asset_base(*base, base.chars())?;
         if !unique.insert(*base) {
             return Err(malformed(
                 "top-level manifest asset-folder run",
@@ -935,7 +903,7 @@ pub(crate) fn encode_asset_header(
     secondary_guid: &str,
     asset_type: &str,
 ) -> Result<Vec<u8>, CodecError> {
-    validate_asset_base(base_name)?;
+    validate_asset_base(base_name, base_name.chars())?;
     validate_guid(primary_guid, "asset manifest primary GUID")?;
     validate_guid(secondary_guid, "asset manifest secondary GUID")?;
     if !asset_type.ends_with("AssetType") {
@@ -994,9 +962,12 @@ fn asset_base_is_valid(mut characters: impl Iterator<Item = char>) -> bool {
         .all(|character| !matches!(character, '/' | '\\' | '\0'))
 }
 
-fn validate_asset_base_view(value: Utf16View<'_>) -> Result<(), CodecError> {
-    if !asset_base_is_valid(value.chars()) {
-        return Err(parse_malformed(
+fn validate_asset_base(
+    value: impl std::fmt::Debug,
+    chars: impl Iterator<Item = char>,
+) -> Result<(), CodecError> {
+    if !asset_base_is_valid(chars) {
+        return Err(malformed(
             "asset-folder base name",
             format_args!("invalid path component {value:?}"),
         ));
@@ -1004,35 +975,24 @@ fn validate_asset_base_view(value: Utf16View<'_>) -> Result<(), CodecError> {
     Ok(())
 }
 
-fn validate_asset_base(value: &str) -> Result<(), CodecError> {
-    if !asset_base_is_valid(value.chars()) {
-        return Err(malformed(
-            "asset-folder base name",
-            format!("invalid path component {value:?}"),
-        ));
-    }
-    Ok(())
-}
-
-fn bounded_nonzero_count(value: u32, max: usize, field: &str) -> Result<usize, CodecError> {
-    let count = bounded_count(value, max, field)?;
-    if count == 0 {
-        return Err(parse_malformed(
-            field,
-            format_args!("count {count} is outside 1..={max}"),
-        ));
-    }
-    Ok(count)
-}
-
-fn bounded_count(value: u32, max: usize, field: &str) -> Result<usize, CodecError> {
+fn bounded_count(
+    value: u32,
+    range: std::ops::RangeInclusive<usize>,
+    field: &str,
+) -> Result<usize, CodecError> {
     let count =
-        usize::try_from(value).map_err(|_| parse_malformed(field, "count does not fit memory"))?;
-    if count > max {
-        return Err(parse_malformed(
-            field,
-            format_args!("count {count} exceeds the limit {max}"),
-        ));
+        usize::try_from(value).map_err(|_| malformed(field, "count does not fit memory"))?;
+    let max = *range.end();
+    if !range.contains(&count) {
+        let start = *range.start();
+        return Err(if start == 0 {
+            malformed(field, format_args!("count {count} exceeds the limit {max}"))
+        } else {
+            malformed(
+                field,
+                format_args!("count {count} is outside {start}..={max}"),
+            )
+        });
     }
     Ok(count)
 }
@@ -1064,12 +1024,8 @@ fn push_u32(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
-fn malformed(field: &str, message: impl std::fmt::Display) -> CodecError {
-    CodecError::malformed(format_args!("F3D {field}: {message}"))
-}
-
 fn truncated(field: &str) -> CodecError {
-    parse_malformed(field, "truncated")
+    malformed(field, "truncated")
 }
 
 #[cfg(test)]

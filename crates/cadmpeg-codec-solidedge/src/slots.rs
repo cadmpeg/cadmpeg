@@ -146,7 +146,7 @@ pub(crate) fn scalar_value(
 
 /// The direction of `axis` where its length is one within `tolerance`.
 pub(crate) fn unit_axis(axis: Vector3, tolerance: f64) -> Option<UnitVector3> {
-    ((axis.norm() - 1.0).abs() <= tolerance)
+    axis.is_unit_within(tolerance)
         .then(|| UnitVector3::normalized(axis))
         .flatten()
 }

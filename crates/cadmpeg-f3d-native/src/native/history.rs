@@ -3,7 +3,8 @@
 //! the parts join again.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{hash_map::Entry, HashMap};
+use cadmpeg_core::decode::insert_unique;
+use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::{parallelism, Schedule};
@@ -38,14 +39,7 @@ impl<'a> Owners<'a> {
         let count = ids.len();
         let mut positions = HashMap::with_capacity(count);
         for (position, id) in ids.enumerate() {
-            match positions.entry(id) {
-                Entry::Vacant(entry) => {
-                    entry.insert(Some(position));
-                }
-                Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-            }
+            insert_unique(&mut positions, id, position);
         }
         Self {
             arena,

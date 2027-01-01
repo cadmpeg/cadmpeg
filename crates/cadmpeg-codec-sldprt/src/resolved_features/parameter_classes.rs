@@ -11,7 +11,7 @@ use std::iter;
 
 use cadmpeg_core::decode::View;
 
-use super::{is_class_token, scalar_header_end, COMPACT_SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER};
+use super::{scalar_header_end, COMPACT_SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER};
 use crate::archive::{compound_opening, resolved_count};
 use crate::layout::feature_input_scalar_class_prefix as prefix;
 use crate::records::{
@@ -20,7 +20,7 @@ use crate::records::{
 };
 use crate::sole::{sole, unanimous};
 use crate::stored::finite_f64;
-use crate::word::CLASS_TAG_BIT;
+use crate::word::short_class_index;
 
 /// The bytes of a class declaration before its name: the `ff ff 01 00`
 /// marker and the u16 name length.
@@ -257,18 +257,19 @@ fn framed_count(
 ) -> Option<StatedParameter> {
     let offset = usize::try_from(scalar.offset).ok()?;
     let cell = count_cell(payload, offset)?;
+    let classed = scalar.archive_class == Some(ArchiveParameterClass::Integer);
     if scalar.value.is_some()
         || scalar.object_id.is_none()
         || scalar
             .archive_class
             .is_some_and(|class| class != ArchiveParameterClass::Integer)
-        || (cell != offset && !(compact_header && cell == offset.checked_add(COUNT_LEN)?))
+        || (cell != offset
+            && !((compact_header || classed) && cell == offset.checked_add(COUNT_LEN)?))
         || ambiguous_count_cell(payload, offset)
     {
         return None;
     }
     let count = View::i32_le_at(payload, cell)?;
-    let classed = scalar.archive_class == Some(ArchiveParameterClass::Integer);
     (count != 0 || classed).then_some(StatedParameter::Count(count))
 }
 
@@ -515,7 +516,7 @@ fn relation_token(
         .checked_sub(prefix::PARAMETER_CLASS_TOKEN)?;
     let token = View::u16_le_at(payload, start.checked_add(prefix::RELATION_CLASS_TOKEN)?)?;
     let zero = View::u32_le_at(payload, start.checked_add(prefix::ZERO)?)?;
-    (is_class_token(token) && zero == 0).then_some(token & !CLASS_TAG_BIT)
+    short_class_index(token).filter(|_| zero == 0)
 }
 
 /// The slot of a sketch dimension's relation object that a class takes (§2).
@@ -624,7 +625,7 @@ fn slot<'a>(payload: &[u8], declarations: &HashMap<u64, &'a str>, name: u64) -> 
         .ok()?
         .checked_sub(prefix::LEN - prefix::PARAMETER_CLASS_TOKEN)?;
     let token = View::u16_le_at(payload, start)?;
-    is_class_token(token).then_some(Slot::Token(token & !CLASS_TAG_BIT))
+    short_class_index(token).map(Slot::Token)
 }
 
 fn stated(

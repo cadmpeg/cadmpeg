@@ -13,17 +13,16 @@ use crate::design::sketches::{
     SpatialSketchConstraintDefinition as SpatialDefinition,
 };
 use crate::design::test_support::{
-    annotation_frame, annotation_frame_of, typed_annotation_of, AnnotationFrameSpec,
+    annotation_frame, annotation_frame_of, millimetre_parameter, typed_annotation_of,
+    AnnotationFrameSpec,
 };
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionRecipeRecord,
 };
-use cadmpeg_f3d_native::records::identity::{Located, RecordedValue};
 use cadmpeg_f3d_native::records::parameters::{
-    DesignCompanionPayload, DesignParameter, DesignParameterCompanion,
-    DesignParameterDiscriminator, DesignParameterDraft, DesignParameterOwner,
-    DesignParameterOwnerWire, DesignParameterSource,
+    DesignCompanionPayload, DesignParameter, DesignParameterCompanion, DesignParameterOwner,
+    DesignParameterOwnerWire,
 };
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::references::DesignClassTag;
@@ -42,34 +41,7 @@ fn class_tag(tag: &str) -> DesignClassTag {
 }
 
 fn parameter() -> DesignParameter {
-    DesignParameter::try_from(DesignParameterDraft {
-        id: format!("{STREAM}:design-parameter#20"),
-        byte_offset: 0,
-        class_tag: class_tag("305"),
-        record_index: 20,
-        source_ordinal: 4,
-        source: DesignParameterSource::new(
-            "Linear Dimension-4".into(),
-            Some(21),
-            Some(Located {
-                value: DesignParameterDiscriminator::Code0,
-                offset: 22,
-            }),
-        )
-        .unwrap(),
-        expression: "2 mm".into(),
-        expression_offset: 40,
-        source_kind_offset: 60,
-        unit: Some(RecordedValue {
-            value: "mm".into(),
-            offset: 70,
-        }),
-        name: "d4".into(),
-        name_offset: 80,
-        evaluated_value: 0.2,
-        evaluated_value_offset: 90,
-    })
-    .unwrap()
+    millimetre_parameter(4, "Linear Dimension-4", "2 mm", "d4", 0.2)
 }
 
 fn owner() -> DesignParameterOwner {
@@ -138,7 +110,25 @@ fn dimensions(
     (sketches.constraints, losses)
 }
 
+/// The sketches with the losses that report an assumed frame relation.
 fn sketches(
+    curves: &[SketchCurveIdentity],
+    surfaces: &[SketchSurface],
+    frames: &[DesignDimensionAnnotationFrame],
+    recipes: &[DesignDimensionRecipeRecord],
+) -> (super::super::Sketches, Vec<LossNote>) {
+    let (sketches, mut losses) = read_sketches(curves, surfaces, frames, recipes);
+    losses.retain(|loss| {
+        [
+            F3dLossCode::DimensionCompanionRelationAssumed.kind(),
+            F3dLossCode::DimensionFrameRelationAssumed.kind(),
+        ]
+        .contains(&loss.code)
+    });
+    (sketches, losses)
+}
+
+fn read_sketches(
     curves: &[SketchCurveIdentity],
     surfaces: &[SketchSurface],
     frames: &[DesignDimensionAnnotationFrame],
@@ -180,13 +170,6 @@ fn sketches(
     let mut losses = Vec::new();
     let sketches = crate::test_support::with_decode_context(|ctx| read(ctx, &sources, &mut losses))
         .expect("sketches read");
-    losses.retain(|loss| {
-        [
-            F3dLossCode::DimensionCompanionRelationAssumed.kind(),
-            F3dLossCode::DimensionFrameRelationAssumed.kind(),
-        ]
-        .contains(&loss.code)
-    });
     (sketches, losses)
 }
 
@@ -446,11 +429,11 @@ fn a_typed_frame_of_two_lines_beside_a_searched_offset_keeps_the_repeated_length
 }
 
 #[test]
-fn an_offset_of_two_named_lines_replaces_the_repeated_length() {
+fn a_distance_of_two_named_lines_replaces_the_repeated_length() {
     let mut curves = [horizontal(40, 0.0, 2.0), horizontal(41, 2.0, 2.0)];
     curves[1].secondary_id = 7;
     let mut annotation = vec![0; 148];
-    annotation[97..105].copy_from_slice(&0.3_f64.to_le_bytes());
+    annotation[97..105].copy_from_slice(&0.2_f64.to_le_bytes());
     annotation[129] = 1;
     annotation[146] = 1;
     let frame = typed_annotation_of(STREAM, annotation);
@@ -460,11 +443,8 @@ fn an_offset_of_two_named_lines_replaces_the_repeated_length() {
     };
     assert!(matches!(
         &constraint.definition,
-        Definition::Offset { pairs, .. } if matches!(
-            pairs.as_slice(),
-            [pair] if pair.source == line_id(constraint, 40, 0)
-                && pair.result == line_id(constraint, 41, 7)
-        )
+        Definition::Distance { entities, .. }
+            if *entities == [line_id(constraint, 40, 0), line_id(constraint, 41, 7)]
     ));
     assert_eq!(constraint.native_ref.as_deref(), Some(frame.id.as_str()));
     let [loss] = losses.as_slice() else {
@@ -625,4 +605,55 @@ fn each_conflict_of_a_typed_frame_charges_its_loss() {
             F3dLossCode::DimensionCompanionRelationAssumed.kind()
         );
     }
+}
+
+#[test]
+fn a_dimension_without_operands_reports_that_its_operands_were_found_by_size() {
+    let (read, losses) = read_sketches(&[horizontal(1, 0.0, 2.0)], &[], &[], &[]);
+    let constraints = read.constraints;
+    assert!(
+        matches!(
+            constraints.as_slice(),
+            [SketchConstraint {
+                definition: Definition::DistanceLoci { .. },
+                ..
+            }]
+        ),
+        "{constraints:#?}"
+    );
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>(),
+        [F3dLossCode::DimensionOperandsFoundBySize.kind()]
+    );
+}
+
+#[test]
+fn a_recipe_group_dimension_reports_that_its_operands_were_found_by_size() {
+    let (read, losses) = read_sketches(
+        &[horizontal(1, 0.0, 5.0), horizontal(2, 2.0, 5.0)],
+        &[],
+        &[],
+        &[recipe()],
+    );
+    assert!(
+        matches!(
+            read.constraints.as_slice(),
+            [SketchConstraint {
+                definition: Definition::Distance { .. },
+                ..
+            }]
+        ),
+        "{:#?}",
+        read.constraints
+    );
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>(),
+        [F3dLossCode::DimensionOperandsFoundBySize.kind()]
+    );
 }

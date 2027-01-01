@@ -10,6 +10,7 @@ use crate::layout::component_edge_type_signature as signature;
 use crate::records::is_dissected_profile_feature;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane};
 use crate::sole::unanimous;
+use cadmpeg_core::collections::insert_consistent_option;
 use cadmpeg_core::decode::View;
 use std::collections::{HashMap, HashSet};
 
@@ -281,19 +282,8 @@ pub(super) fn profile_owns_intervening_sketch_blocks<'a>(
     profile: &crate::records::Feature,
     objects: impl IntoIterator<Item = &'a crate::records::Feature>,
 ) -> bool {
-    let explicit_children = if let Some(encoded) = profile.properties.get("DissectableChildren") {
-        let mut children = HashSet::new();
-        for value in encoded.split(',') {
-            let Ok(source) = value.trim().parse::<u32>() else {
-                return false;
-            };
-            if source == 0 || !children.insert(source) {
-                return false;
-            }
-        }
-        Some(children)
-    } else {
-        None
+    let Ok(explicit_children) = super::profiles::dissectable_child_sources(profile) else {
+        return false;
     };
     let mut definitions = HashSet::new();
     let mut referenced_definitions = HashSet::new();
@@ -421,14 +411,7 @@ pub(crate) fn sketch_block_hosts<'a>(
                     == NativeClassKind::SketchBlockInstance
             }) {
                 let host = hosts.get(instance.id.as_str()).copied();
-                votes
-                    .entry(instance.id.as_str())
-                    .and_modify(|previous| {
-                        if *previous != host {
-                            *previous = None;
-                        }
-                    })
-                    .or_insert(host);
+                insert_consistent_option(&mut votes, instance.id.as_str(), host);
             }
         }
     }

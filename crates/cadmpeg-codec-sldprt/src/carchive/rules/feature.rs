@@ -1450,17 +1450,16 @@ mod tests;
 
 use super::super::reader::{
     bad, MarkOwner, MeshSource, ParameterRecord, PointPlace, Ptr, RadiusForm, Reader, Res, Stop,
-    ThreadValues, TurnReference, WalkedFill, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
+    TurnReference, WalkedFill, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
 };
 use super::favhandle::view_frames_end;
 use super::frame::{frame, frame_end};
-use super::refs::{handle_run, handle_run_end, pmark_close_refs_at, refblock};
+use super::refs::{face_handle_start, handle_run, handle_run_end, pmark_close_refs_at, refblock};
 use super::{contact, ctx, sketch};
 use crate::declaration::{declaration_at, schema_one_declarations, Declaration, LONGEST_NAME};
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::bend_block_trailer as bend_trailer;
 use crate::layout::bend_flange_block_lead as flange_lead;
 use crate::layout::bend_table_axes_end as table_axes_end;
@@ -1485,11 +1484,14 @@ use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::linear_edge_geometry as edge_geometry;
+use crate::layout::mate_operand_head as mate_operand_head_layout;
 use crate::layout::mfc_new_class_header as new_class_header;
 use crate::layout::revolution_end_spec as rev_end;
 use crate::sole::sole;
-use crate::word::{tagword, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN};
+use crate::stored::{fixed_tail, mate_operand_counts};
+use crate::word::{short_class_index, tag_at, tagword, CLASS_TAG_BIT, LONG_TAG_LEN, TAG_LEN};
 use axis::axistail;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use dimension::{
     display_object_at, display_object_within, display_within, displays, next_display_object,
     DISPLAY,
@@ -2102,6 +2104,9 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
                 }
                 found
             } {
+                reader.layout_assumptions.push(format!(
+                    "{class}: assume the block tail is the first one found by a byte scan"
+                ));
                 reader.p = at
                     .checked_sub(fixed(class))
                     .ok_or_else(|| bad("block tail offset"))?;
@@ -3476,6 +3481,9 @@ pub(crate) fn mateanalysis(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::None)
 }
 
+/// The four u32 words before the operand head of a mate.
+const MATE_HEAD_WORDS: usize = 16;
+
 /// Whether a mate's head starts at `q`: four u32 (each `0` or `1`), five
 /// flag bytes, an entity count, entity index `0` and an object.
 fn mate_head_at(r: &Reader<'_>, q: usize) -> bool {
@@ -3483,11 +3491,15 @@ fn mate_head_at(r: &Reader<'_>, q: usize) -> bool {
         k.checked_mul(4)
             .and_then(|off| q.checked_add(off))
             .is_some_and(|at| r.pu32(at).is_ok_and(|word| word <= 1))
-    }) && q.checked_add(21).is_some_and(|at| {
-        r.pu32(at)
-            .is_ok_and(|count| (1..=MATE_SELECTIONS).contains(&count))
-    }) && at_pu32_ok(r, q, 25, |index| index == 0)
-        && at_obj(r, q, 29)
+    }) && q
+        .checked_add(MATE_HEAD_WORDS)
+        .and_then(|at| mate_operand_counts(r.b.get(at..)?))
+        .is_some_and(|(_, count)| count <= MATE_SELECTIONS)
+        && at_obj(
+            r,
+            q,
+            const { MATE_HEAD_WORDS + mate_operand_head_layout::LEN },
+        )
 }
 
 /// The zero bytes after a short mate head's flags, when the head opens at
@@ -3782,10 +3794,11 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
             }
             let op = r.u16()?;
             ops.push(V::from(op));
-            if op & 0x8000 != 0 && r.zeros(r.p, 4) {
+            if op & CLASS_TAG_BIT != 0 && r.zeros(r.p, 4) {
                 // A class tag: an object written in place whose body is u32 0,
                 // which takes the next index and closes the operand list.
-                if let Some(class) = r.known.get(&u32::from(op & 0x7fff)).cloned() {
+                let class = short_class_index(op).and_then(|index| r.known.get(&u32::from(index)));
+                if let Some(class) = class.cloned() {
                     r.objs.insert(r.counter, class);
                 }
                 r.bump_counter()?;
@@ -3796,20 +3809,24 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
     } else {
         let mut ptrs: Vec<Ptr> = Vec::new();
         for _ in 0..cnt {
-            let snapshot = (ptrs.len() >= 2).then(|| r.snapshot());
-            let x = r.ptr(None)?;
-            if ptrs.len() >= 2
-                && x.is_ref()
-                && !x.ref_class().unwrap_or("").ends_with("Handle")
-                && ptrs
-                    .iter()
-                    .all(|o| o.obj_class().is_some_and(|c| c.ends_with("Handle")))
-            {
-                if let Some(snapshot) = snapshot {
-                    r.restore(snapshot);
-                }
-                break;
-            }
+            let x = if ptrs.len() < 2 {
+                r.ptr(None)?
+            } else {
+                // A reference after two handles that is no handle is not an operand.
+                let Some(x) = r.form(|r| {
+                    let x = r.ptr(None)?;
+                    let past = x.is_ref()
+                        && !x.ref_class().unwrap_or("").ends_with("Handle")
+                        && ptrs
+                            .iter()
+                            .all(|o| o.obj_class().is_some_and(|c| c.ends_with("Handle")));
+                    Ok((!past).then_some(x))
+                })?
+                else {
+                    break;
+                };
+                x
+            };
             ptrs.push(x);
         }
         ops = ptrs.into_iter().map(V::from).collect();
@@ -3903,8 +3920,10 @@ fn record(
     object_id: Option<u32>,
 ) {
     if let Some(t) = entry {
+        let holder = r.open.iter().rev().nth(1).map(|(class, _)| class.clone());
         r.parameters.push(ParameterRecord {
             class: t.class.clone(),
+            holder,
             name: name.clone(),
             value: val.as_f64().unwrap_or(f64::NAN),
             at: t.at,
@@ -3918,7 +3937,7 @@ pub(crate) fn intparameter(r: &mut Reader<'_>) -> Res<V> {
     parameter(r, true)
 }
 
-const SCALE_BODY_GAP: usize = 8;
+pub(crate) const SCALE_BODY_GAP: usize = 8;
 
 pub(crate) fn scale(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moScale_c")?;
@@ -3945,12 +3964,16 @@ pub(crate) fn scale(r: &mut Reader<'_>) -> Res<V> {
 /// scale factors, the center word, u16 `0` and the scaled bodies. The factors
 /// and the center are recorded under `name`.
 fn scale_tail(r: &mut Reader<'_>, name: Option<&str>) -> Res<Vec<V>> {
-    r.u32()?;
-    let factors = [r.f64()?, r.f64()?, r.f64()?];
-    let Some(center) = crate::carchive::reader::ScaleCenter::from_word(r.u32()?) else {
-        return Err(bad("scale center word"));
+    let at = r.p;
+    let count_at = at
+        .checked_add(scale_layout::BODY_COUNT)
+        .filter(|&count_at| count_at <= r.len())
+        .ok_or(Stop::End(at))?;
+    let Some(tail) = fixed_tail(r.b, at) else {
+        return Err(bad(format!("scale tail at +{at}")));
     };
-    r.expect_zeros(2, "scale u16 0")?;
+    let (factors, center) = (tail.factors, tail.center);
+    r.p = count_at;
     let bodies = scaled_bodies(r)?;
     if crate::carchive::reader::Scale::is_stated(factors) {
         r.scale_tails.push(crate::carchive::reader::ScaleTail {
@@ -4047,15 +4070,16 @@ fn selector_with_zero_words(r: &mut Reader<'_>, what: &str) -> Res<(Vec<V>, V)> 
 
 /// The bytes of the body selector at `at`, where it holds an identifier.
 pub(crate) fn body_selector_len(r: &Reader<'_>, at: usize) -> Option<usize> {
-    let count = r
-        .pu32(at)
-        .ok()
-        .filter(|count| (1..=BODY_SELECTOR_IDS).contains(count))?;
-    usize::try_from(count)
-        .ok()?
-        .checked_mul(4)?
-        .checked_add(4)?
-        .checked_add(BODY_SELECTOR_TAIL)
+    let count = r.pu32(at).ok().filter(|count| *count != 0)?;
+    body_id_list_len(count)?.checked_add(BODY_SELECTOR_TAIL)
+}
+
+/// The bytes of a body identifier list: its `u32` count and its identifiers.
+pub(crate) fn body_id_list_len(count: u32) -> Option<usize> {
+    if count > BODY_SELECTOR_IDS {
+        return None;
+    }
+    usize::try_from(count).ok()?.checked_mul(4)?.checked_add(4)
 }
 
 /// A u16 count and that many bodies, with a body selector before a body after
@@ -4176,14 +4200,7 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
     } else if !face.is_null() {
         return Err(bad("thread face form"));
     }
-    let mut one_one = vec![1, 0, 0, 0, 1, 0, 0, 0];
-    one_one.extend_from_slice(&[0; 26]);
-    if !at_eq(r, r.p, 40, &one_one) && at_obj(r, r.p, 74) {
-        r.skip(74);
-    } else {
-        r.skip(40);
-        r.expect_bytes(&one_one, "thread 1 1 26 zero")?;
-    }
+    let method = thread::method_block(r, &end)?;
     let mut cylinder = None;
     while objat(r, r.p) {
         let at = r.p;
@@ -4207,6 +4224,7 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
             axis,
             start,
             end,
+            method,
             face: cylinder,
         });
     }
@@ -7465,8 +7483,8 @@ pub(crate) fn threaddata(r: &mut Reader<'_>) -> Res<V> {
     let Some(next) = next_object_tag(r, from)? else {
         return Err(bad("thread data: no next object"));
     };
-    if let Some(per_mm) = thread::per_mm(r, from) {
-        r.thread_values.push(ThreadValues { at: r.p, per_mm });
+    if let Some(values) = thread::values(r, from) {
+        r.thread_values.push(values);
     }
     r.jump(next)?;
     Ok(V::None)
@@ -7477,6 +7495,10 @@ const SHELL_TAIL_MAX: usize = 1200;
 const SHELL_LIST_MAX: usize = 400;
 
 const SHELL_LIST_NONZERO_MAX: usize = 8;
+
+/// The reading of the bytes that `shell` frames but does not read (EV-53).
+const SHELL_SELECTION_ASSUMED: &str =
+    "moShell_c: assume the selection data around the thickness states no further thickness (EV-53)";
 
 /// `moShell_c`: the feature, the 58 bytes and the mark record of a fillet (its `suObList` of faces included),
 /// then a block whose fields are open (EV-53) and the thickness, a `moLengthParameter_c` shown as a feature
@@ -7521,6 +7543,8 @@ pub(crate) fn shell(r: &mut Reader<'_>) -> Res<V> {
     r.jump(list)?;
     r.ptr(Some(SUOBLIST))?;
     r.expect_bytes(&[0, 0], "shell list zero")?;
+    r.layout_assumptions
+        .push(SHELL_SELECTION_ASSUMED.to_owned());
     Ok(n)
 }
 
@@ -8915,11 +8939,9 @@ pub(crate) fn next_named_object(r: &Reader<'_>, from: usize, reach: usize) -> Re
 /// A u16 back-reference, or the long form (u16 `0x7fff` and a u32) that a
 /// stream past index `0x7ffe` writes; returns the index.
 pub(crate) fn short_or_long_ref(r: &mut Reader<'_>) -> Res<u32> {
-    if r.pu16(r.p)? == LONG_TAG_WORD {
-        r.skip(2);
-        return r.u32();
-    }
-    Ok(u32::from(r.u16()?))
+    let tag = tag_at(r.b, r.p).ok_or(Stop::End(r.p))?;
+    r.p = tag.end;
+    Ok(tag.raw)
 }
 
 pub(crate) fn bodyref(r: &mut Reader<'_>) -> Res<V> {
@@ -9323,6 +9345,7 @@ pub(crate) fn onepointref(r: &mut Reader<'_>) -> Res<V> {
 
 pub(crate) fn facecenterpt(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(None)?;
+    face_handle_start(r);
     refblock(r)?;
     let bx = f64s(r, 4)?;
     let k = find_in(r.p, 40, |p| objat(r, p));

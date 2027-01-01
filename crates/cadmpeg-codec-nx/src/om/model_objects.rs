@@ -7,11 +7,12 @@
 //! `DatumAxis`/`DatumPlane` records).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::find;
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::sketch::{EllipseAxes, PlanarCurve};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -73,8 +74,7 @@ pub(crate) fn scan_om_sections(payload: &[u8], payload_file_offset: u64) -> Vec<
     super::section_envelopes(payload)
         .into_iter()
         .filter_map(|(start, end)| {
-            let file_offset =
-                payload_file_offset.checked_add(cadmpeg_core::decode::u64_from_index(start))?;
+            let file_offset = super::checked_relocate(payload_file_offset, start)?;
             Some(OmSectionSpan {
                 file_offset,
                 bytes: &payload[start..end],
@@ -597,7 +597,7 @@ fn read_unit_direction(bytes: &[u8], at: &mut usize) -> Option<UnitVector3> {
     let dy = read_om_scalar(bytes, at)?;
     let dz = read_om_scalar(bytes, at)?;
     let vec = Vector3::new(dx, dy, dz);
-    if (vec.dot(vec).sqrt() - 1.0).abs() > ORTHONORMAL_TOLERANCE {
+    if !vec.is_unit_within(ORTHONORMAL_TOLERANCE) {
         return None;
     }
     UnitVector3::normalized(vec)
@@ -864,15 +864,15 @@ fn parse_model_ellipse(
     let ey = read_om_scalar(bytes, &mut at)? * length_scale;
     let cx = read_om_scalar(bytes, &mut at)? * length_scale;
     let cy = read_om_scalar(bytes, &mut at)? * length_scale;
-    let mut semi_major = read_om_scalar(bytes, &mut at)? * length_scale;
-    let mut semi_minor = read_om_scalar(bytes, &mut at)? * length_scale;
+    let semi_major = read_om_scalar(bytes, &mut at)? * length_scale;
+    let semi_minor = read_om_scalar(bytes, &mut at)? * length_scale;
     let sin_rot = read_om_scalar(bytes, &mut at)?;
     let cos_rot = read_om_scalar(bytes, &mut at)?;
 
     if semi_major <= 0.0 || semi_minor <= 0.0 || end_angle <= start_angle {
         return None;
     }
-    if (sin_rot.portable_hypot(cos_rot) - 1.0).abs() > ORTHONORMAL_TOLERANCE {
+    if !Vector3::new(sin_rot, cos_rot, 0.0).is_unit_within(ORTHONORMAL_TOLERANCE) {
         return None;
     }
     // Verify start and end points against the parametric ellipse equation.
@@ -899,15 +899,17 @@ fn parse_model_ellipse(
         cx * eu.y + cy * ev.y + cz * ew.y,
         cx * eu.z + cy * ev.z + cz * ew.z,
     );
-    let (mut start_angle, mut end_angle) = (start_angle, end_angle);
-    let (rot_cos, rot_sin) = if semi_minor > semi_major {
-        std::mem::swap(&mut semi_major, &mut semi_minor);
-        start_angle -= std::f64::consts::FRAC_PI_2;
-        end_angle -= std::f64::consts::FRAC_PI_2;
+    let stored = EllipseAxes {
+        range: Some([start_angle, end_angle]),
+        ..EllipseAxes::new(0.0, [semi_major, semi_minor])
+    };
+    let (rot_cos, rot_sin) = if stored.is_minor_first() {
         (-sin_rot, cos_rot)
     } else {
         (cos_rot, sin_rot)
     };
+    let axes = stored.major_first();
+    let ([semi_major, semi_minor], [start_angle, end_angle]) = (axes.radii, axes.range?);
     let major_dir_world = Vector3::new(
         rot_cos * eu.x + rot_sin * ev.x,
         rot_cos * eu.y + rot_sin * ev.y,
@@ -1023,36 +1025,24 @@ pub(crate) fn parse_sketch_from_tol_csys(
 }
 
 fn extract_compact_ascii_name(bytes: &[u8]) -> Option<String> {
-    let mut at = 0_usize;
-    while at.checked_add(4).is_some_and(|end| end <= bytes.len()) {
-        let next_at = at.checked_add(1)?;
-        if bytes[at] == 0x03 {
-            let frame_len = usize::from(*bytes.get(next_at)?);
-            if frame_len >= 3 {
-                if let (Some(frame_start), Some(frame_end)) =
-                    (at.checked_add(2), next_at.checked_add(frame_len))
-                {
-                    if let Some(raw) = bytes.get(frame_start..frame_end) {
-                        if let Some(text) = raw.strip_suffix(&[0]) {
-                            if !text.is_empty()
-                                && text
-                                    .iter()
-                                    .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
-                            {
-                                if let Ok(name) = std::str::from_utf8(text) {
-                                    if !name.trim().is_empty() {
-                                        return Some(name.to_owned());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        at = next_at;
-    }
-    None
+    // A value is `03`, the length of the text and two, the text and `00`.
+    super::values_at_marker(
+        bytes,
+        &[0x03],
+        |offset| {
+            let declared = usize::from(*bytes.get(offset.checked_add(1)?)?);
+            let text_len = declared.checked_sub(2).filter(|length| *length > 0)?;
+            Some((offset.checked_add(2)?, text_len))
+        },
+        |_, text| {
+            let printable = text
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic() || byte == b' ');
+            (printable && !text.trim().is_empty()).then(|| text.to_owned())
+        },
+    )
+    .into_iter()
+    .next()
 }
 
 fn parse_sketch_new_sketch(
@@ -1364,7 +1354,7 @@ fn project_ellipse(
         return None;
     }
     let major = UnitVector2::new([mu / mnorm, mv / mnorm])?;
-    let range = if (sweep - std::f64::consts::TAU).abs() <= FULL_CIRCLE_SWEEP_TOLERANCE {
+    let range = if cadmpeg_ir::scalar::is_full_turn(sweep, FULL_CIRCLE_SWEEP_TOLERANCE) {
         None
     } else if normal_dot > 0.0 {
         Some([
@@ -1422,7 +1412,7 @@ fn project_arc(
         return None;
     }
     let center = project_point(arc.center_world, origin, [u, v, w], plane_tol)?;
-    if (sweep - std::f64::consts::TAU).abs() <= FULL_CIRCLE_SWEEP_TOLERANCE {
+    if cadmpeg_ir::scalar::is_full_turn(sweep, FULL_CIRCLE_SWEEP_TOLERANCE) {
         return Some(PlanarCurve::Circle { center, radius });
     }
     let project_angle = |theta: f64| {
@@ -1646,11 +1636,9 @@ fn section_chains(table: &ModelObjectTable<'_>, index: usize) -> Option<Vec<usiz
     for _ in 0..4 {
         read_om_scalar(bytes, &mut at)?;
     }
-    let tag_end = at.checked_add(2)?;
-    if bytes.get(at..tag_end) != Some(&[0x01, 0x01]) {
+    if take_at(bytes, &mut at, 2)? != [0x01, 0x01] {
         return None;
     }
-    at = tag_end;
     let len = read_list_len(bytes, &mut at).filter(|len| *len < 64)?;
     Some(
         (0..len)
@@ -1665,9 +1653,7 @@ fn read_chain_refs(bytes: &[u8], at: &mut usize, chain: usize) -> Option<[Option
     for slot in &mut refs {
         *slot = read_model_ref(bytes, at, chain)?.index();
     }
-    let tag_end = at.checked_add(2)?;
-    (bytes.get(*at..tag_end)? == [0x03, 0x00]).then_some(())?;
-    *at = tag_end;
+    (take_at(bytes, at, 2)? == [0x03, 0x00]).then_some(())?;
     Some(refs)
 }
 

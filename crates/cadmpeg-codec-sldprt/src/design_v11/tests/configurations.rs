@@ -16,14 +16,17 @@ use cadmpeg_ir::design::construction::{AxisValue, Construction};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
-use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::units::UnitSymbol;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::scalar::UnitVector3;
 
@@ -908,6 +911,73 @@ fn a_partial_turn_the_other_way_is_named() {
     }
 }
 
+#[test]
+fn a_full_turn_that_a_parent_configuration_states_holds_in_the_child() {
+    let (ir, _) = with_configured_end("Default", [0, 1]);
+    let boss = design::feature(&ir, "Boss");
+    let FeatureOperation::Extrude(extrude) = &boss.definition.operation else {
+        panic!("an extrude: {boss:#?}");
+    };
+    let scope = ir.design.scopes[0].definition.clone();
+    let angle: ParameterId = mint("sldprt:model:parameter#angle");
+    let number = |value| Some(ParameterValue::Number(FiniteReal::new(value).unwrap()));
+    let parameters = [DesignParameter {
+        kind: Some(ValueKind::Quantity(Quantity::ANGLE)),
+        value: number(1.0),
+        ..DesignParameter::new(angle.clone(), scope.clone(), ParameterDefinition::Unset)
+    }];
+    let revolve = |z: f64| {
+        let mut feature = boss.clone();
+        let axis = AxisValue {
+            origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            direction: UnitVector3::new(Vector3::new(0.0, 0.0, z)).unwrap(),
+        };
+        feature.definition.operation = FeatureOperation::Revolve(Box::new(Revolve {
+            axis: Some(Construction::new(Vec::new(), Some(axis))),
+            span: Some(Span::Between {
+                start: Box::new(Limit::AtOrigin),
+                end: Box::new(Limit::Amount(Dimension::Parameter(angle.clone()))),
+            }),
+            ..Revolve::new(extrude.profile.clone(), extrude.output.clone())
+        }));
+        feature
+    };
+    let (base, own) = (revolve(1.0), revolve(-1.0));
+    let full = ParameterOverride {
+        value: number(std::f64::consts::TAU),
+        ..ParameterOverride::new()
+    };
+    let parent = DesignConfiguration::new(
+        mint("sldprt:model:configuration#parent"),
+        scope,
+        Overrides {
+            parameters: [(angle.clone(), full)].into(),
+            ..Overrides::default()
+        },
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lanes = &native.feature_input_lanes[..1];
+    for (inherits, named_in_loss) in [(true, false), (false, true)] {
+        let mut child = named(&ir, "Long").clone();
+        child.overrides = Overrides::default();
+        child.parent = inherits.then(|| parent.id.clone());
+        let mut configurations = crate::design_v11::configurations::Configurations {
+            records: vec![named(&ir, "Default").clone(), parent.clone(), child],
+            active: Some(named(&ir, "Default").id.clone()),
+        };
+        let note = crate::design_v11::configurations::definitions::project(
+            &mut configurations,
+            &mut [base.clone()],
+            &[stated(&ir, "Long", &own)],
+            &[],
+            &objects(&native.feature_histories, lanes),
+            &crate::design_read::DesignRead::default(),
+            &parameters,
+        );
+        assert_eq!(note.is_some(), named_in_loss, "{inherits}");
+    }
+}
+
 fn applied(op: BooleanOp) -> Boolean {
     Boolean::Apply {
         op,
@@ -984,6 +1054,62 @@ fn an_unread_flag_keeps_the_base_suppression_and_is_named() {
             .ends_with(&format!("{} in {}", boss.id.as_str(), long.as_str())),
         "{note:#?}"
     );
+}
+
+#[test]
+fn features_without_an_active_configuration_keep_the_tree_suppression_and_are_named() {
+    let named_features = |losses: &[cadmpeg_ir::report::loss::LossNote]| {
+        losses
+            .iter()
+            .filter(|note| note.code == SldprtLossCode::DesignConfigurationSuppressionUnread.kind())
+            .map(|note| note.message.clone())
+            .collect::<Vec<_>>()
+    };
+    for (attributes, suppressed) in [("", false), (r#" Suppressed="1""#, true)] {
+        let (ir, losses) = with_suppression("Missing", attributes, [1, 1]);
+        let boss = design::feature(&ir, "Boss");
+        assert_eq!(boss.suppressed, Some(Dimension::Literal(suppressed)));
+        let messages = named_features(&losses);
+        let [message] = messages.as_slice() else {
+            panic!("one note: {losses:#?}");
+        };
+        assert!(message.contains(boss.id.as_str()), "{message}");
+    }
+
+    let (_, losses) = with_suppression("Default", "", [0, 1]);
+    assert!(named_features(&losses).is_empty(), "{losses:#?}");
+}
+
+#[test]
+fn a_lane_without_a_stored_configuration_leaves_the_suppression_unread() {
+    let unread = |lane: Option<u16>| {
+        let mut source = sldprt_with_body(&triangle_body());
+        source.extend(make_block(
+            0x42,
+            "swXmlContents/KeyWords",
+            br#"<Keywords Name="Bracket">
+                <Extrusion Name="Boss" Type="BossExtrude" id="7">
+                    <Dimension Name="Depth">10mm</Dimension>
+                </Extrusion>
+            </Keywords>"#,
+        ));
+        if let Some(flag) = lane {
+            source.extend(make_block(
+                0x45,
+                "Contents/Config-0-ResolvedFeatures",
+                &resolved_feature_objects(&[("moExtrusion_c", "Boss", 7, flag)]),
+            ));
+        }
+        let (ir, losses) = decoded(&source);
+        let boss = design::feature(&ir, "Boss");
+        assert_eq!(boss.suppressed, Some(Dimension::Literal(false)));
+        losses
+            .iter()
+            .filter(|note| note.code == SldprtLossCode::DesignConfigurationSuppressionUnread.kind())
+            .count()
+    };
+    assert_eq!(unread(None), 0);
+    assert_eq!(unread(Some(1)), 1);
 }
 
 #[test]

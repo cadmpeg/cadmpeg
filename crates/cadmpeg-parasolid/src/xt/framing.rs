@@ -12,12 +12,13 @@
 #![deny(clippy::disallowed_methods)]
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::xmt::past_escape;
 use cadmpeg_core::decode::View;
 
 use crate::pointer;
 use crate::records::node_type;
 use crate::xmt::NonNullXmt;
-use crate::xt::attribute::attribute_record_end;
+use crate::xt::attribute::{attribute_record_end, tag_values_start};
 use crate::xt::node_kind::NodeKind;
 use crate::xt::record::FixedLayout;
 
@@ -54,8 +55,8 @@ pub(crate) fn identity_starts(
 ) -> impl Iterator<Item = usize> {
     let direct = pos.checked_add(2);
     let escaped = direct
-        .filter(|at| stream.get(*at) == Some(&0xff))
-        .and_then(|at| at.checked_add(1));
+        .and_then(|at| past_escape(stream, at))
+        .filter(|at| Some(*at) != direct);
     if escaped_first {
         [escaped, direct]
     } else {
@@ -146,7 +147,10 @@ fn starts_known_record(layout: &dyn FixedLayout, stream: &[u8], at: usize) -> bo
             .is_some_and(|tag| {
                 layout.kind(*tag).is_some()
                     || ATTRIBUTE_RECORDS.contains(tag)
-                    || matches!(*tag, CHART | TERM | MEMBER_OF_FEATURE | RING_LINK)
+                    || matches!(
+                        *tag,
+                        CHART | TERM | MEMBER_OF_FEATURE | RING_LINK | TAG_VALUES
+                    )
             })
 }
 
@@ -181,6 +185,7 @@ pub(crate) fn fixed_record_boundary(layout: &dyn FixedLayout, stream: &[u8], end
             read_sequence_at::<5>(stream, &mut at)
                 .is_some_and(|references| references.iter().all(|reference| *reference > 1))
         }
+        TAG_VALUES => tag_values_start(stream, end),
         tag if ATTRIBUTE_RECORDS.contains(&tag) => attribute_record_end(stream, end).is_some(),
         _ => false,
     }
@@ -195,6 +200,8 @@ const CHART: u8 = node_type::CHART.to_be_bytes()[1];
 const TERM: u8 = node_type::LIMIT.to_be_bytes()[1];
 
 const RING_LINK: u8 = node_type::GEOMETRIC_OWNER.to_be_bytes()[1];
+
+const TAG_VALUES: u8 = node_type::TAG_VALUES.to_be_bytes()[1];
 
 pub(crate) const ATTRIBUTE_RECORDS: std::ops::RangeInclusive<u8> = 0x4f..=0x54;
 

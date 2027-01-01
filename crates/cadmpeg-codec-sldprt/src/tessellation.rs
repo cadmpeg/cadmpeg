@@ -5,6 +5,8 @@
 
 mod owner_index;
 
+use crate::word::short_class_index;
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
 use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses, segments_intersect};
 use cadmpeg_ir::scalar::FinitePoint2;
@@ -14,11 +16,10 @@ use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
 use crate::container::{ContainerScan, Section};
 use crate::declaration::schema_one_declarations;
-use crate::framed_string::text_range;
 use crate::sole::unanimous;
 use crate::stored::millimetres;
-use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::mfc_string::text_range;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{
@@ -295,11 +296,6 @@ pub(crate) enum ReusedTagVerdict {
 /// Length of one reused-tag probe: the u16 tag and the two u32 counts.
 const REUSED_TAG_PROBE_LEN: usize = 10;
 
-const CLASS_TAG_FAMILY_BIT: u16 = 0x8000;
-
-const CLASS_TAG_ABSENT_HIGH: u16 = 0xffff;
-const CLASS_TAG_ABSENT_LOW: u16 = 0x8000;
-
 pub(crate) struct FaceTessIntervals {
     ranges: Vec<(usize, usize)>,
 }
@@ -361,10 +357,7 @@ fn admit_reused_face_tag_indexed(
         let Some(tag) = View::u16_le_at(payload, at) else {
             continue;
         };
-        if tag & CLASS_TAG_FAMILY_BIT == 0
-            || tag == CLASS_TAG_ABSENT_HIGH
-            || tag == CLASS_TAG_ABSENT_LOW
-        {
+        if short_class_index(tag).is_none_or(|index| index == 0) {
             continue;
         }
         let (Some(triangle_count), Some(strip_count)) = (
@@ -559,14 +552,7 @@ pub(crate) fn scene_feature_classes(scan: &ContainerScan) -> HashMap<u32, String
     let mut candidates = HashMap::<u32, Option<String>>::new();
     for section in scan.sections() {
         for (source, class) in scene_classes(section.payload()) {
-            candidates
-                .entry(source)
-                .and_modify(|existing| {
-                    if existing.as_deref() != Some(class.as_str()) {
-                        *existing = None;
-                    }
-                })
-                .or_insert_with(|| Some(class));
+            insert_consistent(&mut candidates, source, class);
         }
     }
     let mut resolved = HashMap::new();

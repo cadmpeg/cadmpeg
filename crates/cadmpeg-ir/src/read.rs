@@ -36,7 +36,8 @@ use crate::design::state_chain::Cycles;
 
 use crate::brep::{Topology, TopologyReadWire};
 use crate::document::{
-    admit_state_chains, check_ir_version, one_zero, CadIr, Design, Model, Process,
+    admit_state_chains, check_ir_version, legacy, omitted_while_empty, one_zero, CadIr, Design,
+    Model, Process,
 };
 use crate::drawings::Drawing;
 use crate::geometry::pcurve::Pcurve;
@@ -153,7 +154,7 @@ pub enum ReadFailure {
     /// The input holds no JSON object.
     #[error("the input holds no JSON object: {0}")]
     Malformed(String),
-    /// `ir_version` is not `"12"` (§3.6).
+    /// `ir_version` is not `"11"` (§3.6).
     #[error("{0}")]
     Version(String),
     /// `units` is not the canonical record (§2).
@@ -1166,8 +1167,13 @@ impl<'r, 'a> Reader<'r, 'a> {
                     self.note(
                         ReadLossCode::MemberIgnored,
                         format!(
-                            "{path}: member `{}` is no member of {path} and is not stated",
-                            member.key
+                            "{path}: member `{}` is no member of {path} and is not stated{}",
+                            member.key,
+                            if path == "model" {
+                                legacy::omitted_arena_hint(&member.key)
+                            } else {
+                                String::new()
+                            }
                         ),
                     );
                     continue;
@@ -1533,7 +1539,7 @@ struct Home<'h, 'r, 'a> {
 
 impl Home<'_, '_, '_> {
     fn names(&mut self) -> NameTable {
-        self.arena_spans("names", |entry: &(EntityRef, NameEntry)| &entry.0)
+        self.arena_spans("names", false, |entry: &(EntityRef, NameEntry)| &entry.0)
             .into_iter()
             .map(|(entry, _)| entry)
             .collect::<BTreeMap<_, _>>()
@@ -1543,10 +1549,11 @@ impl Home<'_, '_, '_> {
     fn arena<T: DeserializeOwned>(
         &mut self,
         name: &str,
+        omitted_while_empty: bool,
         id: fn(&T) -> &str,
         keep_spans: bool,
     ) -> Vec<T> {
-        self.arena_spans(name, id)
+        self.arena_spans(name, omitted_while_empty, id)
             .into_iter()
             .map(|(record, span)| {
                 if keep_spans {
@@ -1560,10 +1567,13 @@ impl Home<'_, '_, '_> {
     fn arena_spans<T: DeserializeOwned, K: Ord + AsRef<str> + ?Sized>(
         &mut self,
         name: &str,
+        omitted_while_empty: bool,
         id: fn(&T) -> &K,
     ) -> Vec<(T, Span)> {
         let Some(span) = self.members.take(name) else {
-            self.reader.omitted(&self.members, self.path, name);
+            if !omitted_while_empty {
+                self.reader.omitted(&self.members, self.path, name);
+            }
             return Vec::new();
         };
         let path = format!("{}.{name}", self.path);
@@ -1616,7 +1626,7 @@ macro_rules! declare_home_reads {
             fn topology(&mut self) -> Topology {
                 let mut wire = TopologyReadWire::default();
                 $(in_home!(geometry $home {
-                    wire.$field = self.arena(stringify!($field), model_read_id!($field, $ty), true);
+                    wire.$field = self.arena(stringify!($field), omitted_while_empty!($($attribute),*), model_read_id!($field, $ty), true);
                 });)*
                 let read = Topology::from_read_wire(wire, &mut |arena, id, error| {
                     self.give_up_record(arena, id, &error);
@@ -1631,7 +1641,7 @@ macro_rules! declare_home_reads {
             fn model(&mut self) -> Model {
                 let mut model = Model::default();
                 $(in_home!(model $home {
-                    model.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity, false);
+                    model.$field = self.arena(stringify!($field), omitted_while_empty!($($attribute),*), <$ty as ArenaRecord>::record_identity, false);
                 });)*
                 model
             }
@@ -1639,7 +1649,7 @@ macro_rules! declare_home_reads {
             fn design(&mut self) -> Design {
                 let mut design = Design::default();
                 $(in_home!(design $home {
-                    design.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity, false);
+                    design.$field = self.arena(stringify!($field), omitted_while_empty!($($attribute),*), <$ty as ArenaRecord>::record_identity, false);
                 });)*
                 design.names = self.names();
                 design
@@ -1648,7 +1658,7 @@ macro_rules! declare_home_reads {
             fn process(&mut self) -> Process {
                 let mut process = Process::default();
                 $(in_home!(process $home {
-                    process.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity, false);
+                    process.$field = self.arena(stringify!($field), omitted_while_empty!($($attribute),*), <$ty as ArenaRecord>::record_identity, false);
                 });)*
                 process
             }

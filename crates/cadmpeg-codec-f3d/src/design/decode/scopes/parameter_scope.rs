@@ -59,9 +59,8 @@ use super::fixed_parameters::exact_fixed_fillet_parameters;
 use super::full_round::full_round_list;
 use super::hole::exact_hole_construction;
 use super::path_feature::{
-    exact_path_feature_construction, loft_lists_loss, loft_version_losses,
+    exact_path_feature_construction, loft_lists_loss, loft_settings_loss, loft_version_losses,
     marker_one_revolve_assumed_length, referenced_revolve_reference_loss,
-    three_flag_loft_settings_loss,
 };
 use super::pattern::exact_circular_pattern_construction_with_owners;
 use super::pattern::exact_rectangular_pattern_construction;
@@ -396,6 +395,19 @@ fn read_streams(
             .unwrap_or_default();
         let paste_metadata = metadata.as_ref().filter(|_| needs_browser_metadata);
         let paste_nodes = super::base_feature::PasteNodes {
+            placed: if body_owners
+                .values()
+                .flatten()
+                .all(TimelineBodyOwner::pastes)
+            {
+                HashMap::new()
+            } else {
+                super::base_feature::placed_bodies(
+                    bytes,
+                    &records,
+                    crate::design::decode::meta::bulk_stream_types(types, &entry.name),
+                )
+            },
             sources: paste_metadata
                 .and_then(|metadata| {
                     super::super::meta::scan_design_primary_frames(scan, &entry.name, metadata)
@@ -1360,7 +1372,7 @@ fn decode_header_chunk(
                 value,
             ) = &construction
             {
-                losses.extend(three_flag_loft_settings_loss(bytes, &scope, value));
+                losses.extend(loft_settings_loss(bytes, &scope, value));
                 losses.extend(loft_lists_loss(&scope, value));
                 let type_version = class_types
                     .get(&scope.class_tag.code())
@@ -2623,12 +2635,15 @@ pub(in crate::design::decode) enum ItemForm {
 impl ItemForm {
     pub(in crate::design::decode) fn of(meta: &crate::metastream::MetaStream) -> Option<Self> {
         let version = |guid: &str| {
-            let mut rows = meta.types.iter().filter(|row| {
-                row.module == cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION
-                    && row.is_type(guid)
-            });
-            let version = rows.next()?.version;
-            rows.next().is_none().then_some(version)
+            crate::metastream::sole_type_version(
+                meta.types
+                    .iter()
+                    .map(|row| (row.module.as_str(), row.type_guid.as_str(), row.version)),
+                (
+                    guid,
+                    Some(cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION),
+                ),
+            )
         };
         match (
             version(super::position::OPERATION_BASE_TYPE_GUID)?,

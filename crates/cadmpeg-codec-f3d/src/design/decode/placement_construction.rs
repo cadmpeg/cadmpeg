@@ -134,12 +134,10 @@ pub(crate) struct DecodedPlacements {
 
 impl DecodedPlacements {
     pub(crate) fn untyped_loss(&self) -> Option<cadmpeg_ir::report::loss::LossNote> {
-        (!self.unparsed.is_empty()).then(|| {
-            crate::loss::F3dLossCode::PlacementConstructionUntyped.note_records(
-                &self.unparsed,
-                "placement construction record(s) remain source-only because their registration or bounded member layout is unsupported or ambiguous.",
-            )
-        })
+        crate::loss::F3dLossCode::PlacementConstructionUntyped.note_records_if_any(
+            &self.unparsed,
+            "placement construction record(s) remain source-only because their registration or bounded member layout is unsupported or ambiguous.",
+        )
     }
 }
 

@@ -9,7 +9,7 @@ mod point_edges;
 mod reversed_torus;
 mod wire_edges;
 
-use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, HyperbolaCurve, ParabolaCurve};
+use cadmpeg_ir::geometry::analytic::{EllipseCurve, HyperbolaCurve, ParabolaCurve};
 use cadmpeg_ir::geometry::{PlacedCurve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
@@ -35,7 +35,7 @@ fn origin() -> Point3 {
 }
 
 fn unit_circle() -> SolvedCurveGeometry {
-    SolvedCurveGeometry::Circle(CircleCurve::try_new(origin(), z(), x(), 1.0).unwrap())
+    cadmpeg_test_support::model::xy_circle(1.0)
 }
 
 fn samples(curve: &NurbsCurveRecord<3>, range: [f64; 2]) -> Vec<[f64; 3]> {

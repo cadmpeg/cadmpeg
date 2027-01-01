@@ -79,6 +79,7 @@ fn bind(
         axis: None,
         axis_sense: None,
         face_against: None,
+        side_faces: None,
         elsewhere: false,
     }];
     let resolution = SketchProfileResolution {
@@ -221,6 +222,35 @@ fn a_revolve_ring_that_closes_without_a_lost_curve_is_read_with_a_loss() {
 
 /// Three sides of the rectangle do not close, and a ring of lost curves alone
 /// states nothing.
+/// The Sketch lost the curve 99, which ran along the lower side and ended
+/// beside the left part. The line 2 still cuts this side.
+#[test]
+fn a_revolve_ring_joins_the_pieces_that_a_lost_curve_cut() {
+    let shapes = vec![
+        line((0.0, 0.0), (4.0, 0.0)),
+        line((2.0, 0.0), (2.0, 5.0)),
+        line((2.0, 5.0), (0.0, 5.0)),
+        line((0.0, 5.0), (0.0, 0.0)),
+    ];
+    let whole = [0, 1, 1];
+    let entries = [
+        (1, [0, 1, 3]),
+        (1, [0, 2, 3]),
+        (2, whole),
+        (3, whole),
+        (4, whole),
+        (99, whole),
+    ];
+    assert_eq!(
+        bind(shapes, &entries, false),
+        (
+            Some(4),
+            true,
+            codes(&[F3dLossCode::FeatureProfileRegionIdentitiesStale])
+        )
+    );
+}
+
 #[test]
 fn a_revolve_ring_that_needs_a_lost_curve_stays_native() {
     let open = rectangle()[..3].to_vec();

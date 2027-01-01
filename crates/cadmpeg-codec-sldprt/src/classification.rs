@@ -14,10 +14,14 @@ pub(crate) enum PrincipalPlane {
 impl PrincipalPlane {
     pub(crate) const ALL: [Self; 3] = [Self::Front, Self::Top, Self::Right];
 
+    /// The source ordinals of the built-in planes, in the order of [`Self::ALL`].
+    pub(crate) const ORDINALS: [u32; 3] = [2, 3, 4];
+
     pub(crate) fn from_ordinal(ordinal: u32) -> Option<Self> {
         Self::ALL
-            .get(usize::try_from(ordinal.checked_sub(2)?).ok()?)
-            .copied()
+            .into_iter()
+            .zip(Self::ORDINALS)
+            .find_map(|(plane, stated)| (stated == ordinal).then_some(plane))
     }
 }
 
@@ -645,6 +649,30 @@ mod tests {
             principal_plane_with_siblings(&planes[2], &planes),
             Some(PrincipalPlane::Right)
         );
+    }
+
+    #[test]
+    fn a_plane_triplet_at_the_first_source_ids_has_principal_plane_identity() {
+        let triplet = |first: u32| {
+            [0, 1, 2].map(|offset| Feature {
+                source_id: FeatureSource::from_value(first + offset),
+                ..feature("Feature", "Plane", "Plane", Some("moRefPlane_c"))
+            })
+        };
+        let roles = |planes: &[Feature]| {
+            planes
+                .iter()
+                .map(|plane| principal_plane_with_siblings(plane, planes))
+                .collect::<Vec<_>>()
+        };
+        let named = [
+            Some(PrincipalPlane::Front),
+            Some(PrincipalPlane::Top),
+            Some(PrincipalPlane::Right),
+        ];
+        assert_eq!(roles(&triplet(1)), named);
+        assert_eq!(roles(&triplet(2)), named);
+        assert_eq!(roles(&triplet(3)), [None; 3]);
     }
 
     #[test]

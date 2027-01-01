@@ -3,17 +3,19 @@
 
 use crate::classification::{FeatureClass, NativeClassKind, TreeNodeRole};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
-use crate::equation::{self, Name, Naming, ParameterNames};
+use crate::equation::{self, Mark, Name, Naming, ParameterNames};
 use crate::records::classify;
 use crate::records::{Feature, FeatureHistory};
 use crate::sheet_classes::{BODY_CLASS, EDGE_FLANGE_CLASS, TEMPLATE_CLASS};
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
+use cadmpeg_core::bytes::{SpliceError, TextRewrite};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use crate::history::classify::{
     feature_family, feature_input_class, is_chamfer, is_extrude, is_fillet, is_offset_plane,
@@ -29,31 +31,26 @@ use crate::history::project::{
     neutral_feature_id, neutral_parameter_id, projected_parameter_names,
 };
 
-const EPS_PARAMETERS_EQUIVALENT_PARAMETER_VALUES_E9: f64 = 1.0e-9;
-
 pub(crate) fn rewrite_parameter_expression(
     expression: &str,
     aliases: &HashMap<String, String>,
-) -> Option<String> {
-    let mut rewritten = String::new();
-    let mut tail = 0;
-    for name in equation::names(expression)? {
+) -> Result<Option<String>, SpliceError> {
+    let mut rewrite = TextRewrite::new(expression);
+    let Some(names) = equation::names(expression) else {
+        return Ok(None);
+    };
+    for name in names {
         let Some(replacement) = aliases.get(&*name.text) else {
             continue;
         };
-        rewritten.push_str(&expression[tail..name.at.start]);
+        let out = rewrite.replace(name.at)?;
         if name.quoted || !unquoted_expression_identifier(replacement) {
-            rewritten.push_str(&equation::quoted(replacement));
+            out.push_str(&equation::quoted(replacement));
         } else {
-            rewritten.push_str(replacement);
+            out.push_str(replacement);
         }
-        tail = name.at.end;
     }
-    if tail == 0 {
-        return None;
-    }
-    rewritten.push_str(&expression[tail..]);
-    Some(rewritten)
+    Ok(rewrite.finish())
 }
 
 fn unquoted_expression_identifier(value: &str) -> bool {
@@ -219,6 +216,16 @@ pub(crate) fn apply_evaluated_parameters(
     histories: &mut [FeatureHistory],
 ) -> Result<(), CodecError> {
     let evaluated = project_parameters(ctx, histories)?;
+    // A later parameter of one name replaces an earlier one.
+    let values = evaluated
+        .iter()
+        .filter_map(|parameter| {
+            Some((
+                (parameter.owner.as_ref()?, parameter.name.as_str()),
+                parameter.value.as_ref()?,
+            ))
+        })
+        .collect::<HashMap<_, _>>();
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)
@@ -229,16 +236,7 @@ pub(crate) fn apply_evaluated_parameters(
             if parse_native_parameter_literal(feature, name.as_str(), expression).is_some() {
                 continue;
             }
-            let value = evaluated
-                .iter()
-                .rev()
-                .find(|parameter| {
-                    parameter.value.is_some()
-                        && parameter.owner.as_ref() == Some(&owner)
-                        && parameter.name == name.as_str()
-                })
-                .and_then(|parameter| parameter.value.as_ref());
-            let Some(value) = value else {
+            let Some(&value) = values.get(&(&owner, name.as_str())) else {
                 continue;
             };
             let value = match value {
@@ -429,14 +427,14 @@ pub(crate) fn format_native_scalar(
     if let Some(display) = expression.and_then(dimension_display) {
         let trimmed =
             expression.map(|value| crate::history::literals::strip_dimension_count(value.trim()));
-        let prefix = match display {
-            DimensionDisplay::Diameter => trimmed
-                .filter(|value| value.starts_with("&lt;MOD-DIAM&gt;"))
-                .map_or("<MOD-DIAM>", |_| "&lt;MOD-DIAM&gt;"),
-            DimensionDisplay::Radius => trimmed
-                .filter(|value| value.starts_with("&lt;MOD-RHO&gt;"))
-                .map_or("<MOD-RHO>", |_| "&lt;MOD-RHO&gt;"),
+        let mark = match display {
+            DimensionDisplay::Diameter => Mark::Diameter,
+            DimensionDisplay::Radius => Mark::Radius,
         };
+        let [raw, escaped] = mark.tokens();
+        let prefix = trimmed
+            .filter(|value| value.starts_with(escaped))
+            .map_or(raw, |_| escaped);
         Some(format!(
             "{prefix}{}",
             format_length_number(Length::new(value * NATIVE_TO_IR)?)
@@ -527,25 +525,37 @@ fn evaluate_parameter_expressions(
             None => waiting.push((index, Equation::read(&parameter.expression))),
         }
     }
+    // An equation that asks for a value that is not there yet waits for that
+    // parameter, so each one is read once for each value it lacks.
+    let mut blocked = HashMap::<ParameterId, Vec<usize>>::new();
+    let mut ready = (0..waiting.len()).collect::<VecDeque<_>>();
     let mut evaluated = Vec::new();
-    loop {
-        let before = evaluated.len();
-        let mut unvalued = Vec::new();
-        for (index, equation) in waiting {
-            let parameter = &parameters[index];
-            let read = |name: &str| values.get(names.resolve(name, parameter.owner.as_ref())?);
-            match equation.value(ctx, length_unit, read)? {
-                Some(value) => {
-                    insert_parameter_value(&mut values, &parameter.id, &value);
-                    evaluated.push((index, value));
+    while let Some(position) = ready.pop_front() {
+        let (index, equation) = &waiting[position];
+        let parameter = &parameters[*index];
+        let missing = OnceCell::new();
+        let read = |name: &str| {
+            let id = names.resolve(name, parameter.owner.as_ref())?;
+            let value = values.get(id);
+            if value.is_none() {
+                missing.get_or_init(|| id.clone());
+            }
+            value
+        };
+        match equation.value(ctx, length_unit, read)? {
+            Some(value) => {
+                insert_parameter_value(&mut values, &parameter.id, &value);
+                if let Some(waiters) = blocked.remove(&parameter.id) {
+                    ready.extend(waiters);
                 }
-                None => unvalued.push((index, equation)),
+                evaluated.push((*index, value));
+            }
+            None => {
+                if let Some(missing) = missing.into_inner() {
+                    blocked.entry(missing).or_default().push(position);
+                }
             }
         }
-        if evaluated.len() == before {
-            break;
-        }
-        waiting = unvalued;
     }
     for (index, value) in evaluated {
         parameters[index].value = Some(value);
@@ -591,32 +601,18 @@ pub(crate) fn parameters_with_unevaluable_expressions(
     global_owners: &HashSet<FeatureId>,
     configurations: &[&BTreeMap<ParameterId, ParameterValue>],
 ) -> Result<usize, CodecError> {
-    if parameters.is_empty() {
-        return Ok(0);
-    }
+    let states = parameter_value_states(parameters, configurations, false);
     let names = parameter_names(parameters, feature_names, global_owners);
-    let mut states = parameter_value_states(parameters, configurations, false);
-    let mut count = 0_usize;
-    for parameter in parameters {
-        let equation = Equation::read(&parameter.expression);
-        for values in &mut states {
-            let own = values.remove_entry(&parameter.id);
-            let read = |name: &str| values.get(names.resolve(name, parameter.owner.as_ref())?);
-            let evaluated = equation.value(ctx, None, read)?;
-            if let Some((id, value)) = own {
-                values.insert(id, value);
-            }
-            if evaluated.is_none()
+    count_parameters(
+        ctx,
+        parameters.iter(),
+        &names,
+        states,
+        |parameter, _, evaluated| {
+            evaluated.is_none()
                 && text_parameter_literal(&parameter.name, &parameter.expression).is_none()
-            {
-                count = count.checked_add(1).ok_or_else(|| {
-                    CodecError::malformed("SLDPRT unevaluable parameter count overflow")
-                })?;
-                break;
-            }
-        }
-    }
-    Ok(count)
+        },
+    )
 }
 
 pub(crate) fn parameters_with_incoherent_dependencies(
@@ -640,33 +636,45 @@ pub(crate) fn parameters_with_incoherent_evaluated_values(
     global_owners: &HashSet<FeatureId>,
     configurations: &[&BTreeMap<ParameterId, ParameterValue>],
 ) -> Result<usize, CodecError> {
-    if parameters.is_empty() {
-        return Ok(0);
-    }
+    let states = parameter_value_states(parameters, configurations, true);
     let names = parameter_names(parameters, feature_names, global_owners);
-    let mut states = parameter_value_states(parameters, configurations, true);
+    count_parameters(
+        ctx,
+        parameters
+            .iter()
+            .filter(|parameter| !parameter.dependencies.is_empty()),
+        &names,
+        states,
+        |_, own, evaluated| {
+            own.zip(evaluated.as_ref())
+                .is_some_and(|(actual, evaluated)| !equivalent_parameter_values(actual, evaluated))
+        },
+    )
+}
+
+/// The count of the `parameters` for which `fails` holds in one value state.
+/// Each parameter is evaluated without its own value in the state.
+fn count_parameters<'a>(
+    ctx: &DecodeContext<'_>,
+    parameters: impl Iterator<Item = &'a Parameter>,
+    names: &ParameterNames,
+    mut states: Vec<HashMap<ParameterId, ParameterValue>>,
+    fails: impl Fn(&Parameter, Option<&ParameterValue>, &Option<ParameterValue>) -> bool,
+) -> Result<usize, CodecError> {
     let mut count = 0_usize;
-    for parameter in parameters
-        .iter()
-        .filter(|parameter| !parameter.dependencies.is_empty())
-    {
+    for parameter in parameters {
         let equation = Equation::read(&parameter.expression);
         for values in &mut states {
             let own = values.remove_entry(&parameter.id);
             let read = |name: &str| values.get(names.resolve(name, parameter.owner.as_ref())?);
             let evaluated = equation.value(ctx, None, read)?;
-            let incoherent =
-                own.as_ref()
-                    .zip(evaluated.as_ref())
-                    .is_some_and(|((_, actual), evaluated)| {
-                        !equivalent_parameter_values(actual, evaluated)
-                    });
+            let failed = fails(parameter, own.as_ref().map(|(_, value)| value), &evaluated);
             if let Some((id, value)) = own {
                 values.insert(id, value);
             }
-            if incoherent {
+            if failed {
                 count = count.checked_add(1).ok_or_else(|| {
-                    CodecError::malformed("SLDPRT incoherent parameter count overflow")
+                    CodecError::malformed("SLDPRT audited parameter count overflow")
                 })?;
                 break;
             }
@@ -705,18 +713,16 @@ fn parameter_value_states(
 }
 
 pub(crate) fn equivalent_parameter_values(left: &ParameterValue, right: &ParameterValue) -> bool {
-    let close = |left: f64, right: f64| {
-        (left - right).abs()
-            <= EPS_PARAMETERS_EQUIVALENT_PARAMETER_VALUES_E9 * (1.0 + left.abs().max(right.abs()))
-    };
     match (left, right) {
         (ParameterValue::Length(left), ParameterValue::Length(right)) => {
-            close(left.get(), right.get())
+            cadmpeg_ir::scalar::scalar_close(left.get(), right.get())
         }
         (ParameterValue::Angle(left), ParameterValue::Angle(right)) => {
-            close(left.get(), right.get())
+            cadmpeg_ir::scalar::scalar_close(left.get(), right.get())
         }
-        (ParameterValue::Real(left), ParameterValue::Real(right)) => close(left.get(), right.get()),
+        (ParameterValue::Real(left), ParameterValue::Real(right)) => {
+            cadmpeg_ir::scalar::scalar_close(left.get(), right.get())
+        }
         (ParameterValue::Integer(left), ParameterValue::Integer(right)) => left == right,
         (ParameterValue::Boolean(left), ParameterValue::Boolean(right)) => left == right,
         (ParameterValue::Integer(integer), ParameterValue::Real(real))

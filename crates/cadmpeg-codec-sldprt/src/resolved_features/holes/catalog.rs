@@ -9,8 +9,8 @@ use cadmpeg_ir::design::ops::dressup::StandardSize;
 
 use crate::carchive::rules::feature::hole_data;
 use crate::framed_string::text_at;
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::{hole_wizard_data_header as header, hole_wizard_second_data_form as second};
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EndCondition {
@@ -140,6 +140,15 @@ fn end_condition(bytes: &[u8]) -> Option<EndCondition> {
     }
 }
 
+/// The catalogue size of a standard, a type and a size designation. `None` without a standard.
+pub(crate) fn standard_size([standard, kind, size]: [String; 3]) -> Option<StandardSize> {
+    Some(StandardSize {
+        kind: NonBlankString::new(kind),
+        size: NonBlankString::new(size).map(Dimension::Literal),
+        ..StandardSize::new(NonBlankString::new(standard)?)
+    })
+}
+
 fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
     let data_header = bytes.get(offset.checked_sub(header::LEN)?..offset)?;
     if !hole_data::data_header_valid(data_header) {
@@ -161,11 +170,7 @@ fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
     let standard = text(&mut tail)?;
     let kind = text(&mut tail)?;
     let size = text(&mut tail)?;
-    let designation = NonBlankString::new(standard).map(|standard| StandardSize {
-        kind: NonBlankString::new(kind),
-        size: NonBlankString::new(size).map(Dimension::Literal),
-        ..StandardSize::new(standard)
-    });
+    let designation = standard_size([standard, kind, size]);
     Some(HoleData {
         end: Field::of(end_condition(data_header).filter(|_| !in_second_form)),
         type_end: Field::of(TypeEnd::of(hole_type)),

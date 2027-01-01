@@ -5,6 +5,8 @@
 
 mod binary_support;
 mod codec_conformance;
+#[cfg(all(feature = "sldprt", feature = "step"))]
+mod component_files;
 mod convert;
 mod corpus_manifest;
 mod diff;
@@ -43,6 +45,8 @@ mod query_support;
 mod refusals;
 #[cfg(feature = "rhino")]
 mod registry;
+#[cfg(feature = "fcstd")]
+mod released_wire;
 mod reports;
 mod repro;
 mod resource_refusals;

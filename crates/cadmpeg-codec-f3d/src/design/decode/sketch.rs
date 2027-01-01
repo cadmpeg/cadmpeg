@@ -5,6 +5,7 @@
 
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::loss::named_records::NamedRecords;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{u64_from_index, unique_index};
 use cadmpeg_f3d_native::bytes::{empty_prologue_end, zeros_in, Utf16Controls};
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
@@ -463,7 +464,12 @@ fn decode_sketch_visibilities_with_frames(
         if names.is_empty() {
             "no sketch lists it".to_owned()
         } else {
-            format!("sketches {} list it", names.join(", "))
+            format!(
+                "sketches {} list it",
+                names
+                    .iter()
+                    .collect::<crate::loss::named_records::NamedRecords>()
+            )
         }
     };
     let refuse = |refused: Vec<(u64, CodecError)>,
@@ -1065,7 +1071,9 @@ fn in_own_frame(
 }
 
 /// The one placement frame that the scope references. The scope references the
-/// record of its Sketch too, which can have the length of such a frame.
+/// record of its Sketch too, which can have the length of such a frame. Zero
+/// bytes after a byte `1` of another field read as a reference to record 0,
+/// which is no placement frame.
 pub(in crate::design) fn parse_scope_sketch_placement(
     bytes: &[u8],
     frame: &[u8],
@@ -1083,7 +1091,7 @@ pub(in crate::design) fn parse_scope_sketch_placement(
             continue;
         };
         let is_sketch = u64::from(record_index) == entity_id.suffix();
-        if !is_sketch && referenced_indices.insert(record_index) {
+        if record_index != 0 && !is_sketch && referenced_indices.insert(record_index) {
             candidates.extend(parse_sketch_placement_candidates(
                 bytes,
                 scope_record_index,
@@ -2104,15 +2112,13 @@ pub(crate) fn decode_sketch_relations(
                 (&mut final_ones, given_up),
             )?;
         }
-        if !final_ones.is_empty() {
-            losses.push(F3dLossCode::SketchRelationFinalByteAssumed.note_records(
+        losses.extend(F3dLossCode::SketchRelationFinalByteAssumed.note_records_if_any(
                 &final_ones,
                 &format!(
                     "sketch relation(s) in {} store 1 in their final byte; their members, mask and return order are read as for 0.",
                     entry.name
                 ),
             ));
-        }
     }
     Ok(out)
 }
@@ -2771,12 +2777,6 @@ fn read_sketch_text_color(payload: &[u8], cursor: &mut usize) -> Option<Color> {
     Color::new(r, g, b, a)
 }
 
-enum FrameTextPlacement {
-    /// A planar rigid placement: an anchor in millimetres and a rotation.
-    Planar(TextPlacement<FinitePoint2>),
-    Mirrored,
-}
-
 /// Read the row-major 4×4 f64 placement transform a frame-text record stores,
 /// advancing `cursor` past it.
 ///
@@ -2785,7 +2785,7 @@ enum FrameTextPlacement {
 /// 2×2 rotation basis of determinant `+1`, or `(0, 0, -1, 0)` with a 2×2
 /// reflection basis of determinant `-1`. A run failing that is not a
 /// placement, so the record is misframed.
-fn read_text_placement(payload: &[u8], cursor: &mut usize) -> Option<FrameTextPlacement> {
+fn read_text_placement(payload: &[u8], cursor: &mut usize) -> Option<TextPlacement<FinitePoint2>> {
     let elements = f64s_at::<16>(payload, *cursor)?;
     *cursor = cursor.checked_add(128)?;
     let at = |row: usize, column: usize| {
@@ -2794,7 +2794,7 @@ fn read_text_placement(payload: &[u8], cursor: &mut usize) -> Option<FrameTextPl
     };
     let constant = |value: f64, expected: f64| (value - expected).abs() <= TEXT_PLACEMENT_TOLERANCE;
     let normal = at(2, 2)?;
-    let mirrored = constant(normal, -1.0);
+    let turned_over = constant(normal, -1.0);
     let planar = [
         (0, 2, 0.0),
         (1, 2, 0.0),
@@ -2809,20 +2809,18 @@ fn read_text_placement(payload: &[u8], cursor: &mut usize) -> Option<FrameTextPl
     .into_iter()
     .all(|(row, column, expected)| at(row, column).is_some_and(|value| constant(value, expected)));
     let determinant = at(0, 0)? * at(1, 1)? - at(0, 1)? * at(1, 0)?;
-    (planar && (mirrored || constant(normal, 1.0)) && constant(determinant, normal))
+    (planar && (turned_over || constant(normal, 1.0)) && constant(determinant, normal))
         .then_some(())?;
-    if mirrored {
-        return Some(FrameTextPlacement::Mirrored);
-    }
     let anchor = Point2::new(
         at(0, 3)? * DESIGN_LENGTH_TO_MILLIMETRE,
         at(1, 3)? * DESIGN_LENGTH_TO_MILLIMETRE,
     );
     let anchor = FinitePoint2::new(anchor)?;
-    Some(FrameTextPlacement::Planar(TextPlacement {
+    Some(TextPlacement {
         anchor,
         rotation: Angle::new(at(1, 0)?.atan2(at(0, 0)?))?,
-    }))
+        turned_over,
+    })
 }
 
 fn reference_index<G: AsRef<str>, L>(reference: &Reference<G, L>) -> Option<u32> {
@@ -2842,12 +2840,28 @@ struct SketchTextHead {
     cursor: usize,
 }
 
+/// The mirrors that the flip bytes of a sketch text select.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TextFlips {
+    pub(crate) horizontal: bool,
+    pub(crate) vertical: bool,
+}
+
+fn flip_byte(byte: u8) -> Option<bool> {
+    match byte {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
 struct SketchTextTail {
     layout: SketchTextLayout,
     text: String,
     font_weight: i32,
     owner_reference: u32,
-    neutral_orientation: bool,
+    /// `None` when a flip byte or a flag byte beside it has no known meaning.
+    flips: Option<TextFlips>,
 }
 
 fn read_sketch_text_leading_block(payload: &[u8], cursor: &mut usize) -> Option<()> {
@@ -3024,16 +3038,13 @@ fn decode_sketch_text_members(
 fn textex_class_tail(
     payload: &[u8],
     mut cursor: usize,
-) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)> {
+) -> Option<(Option<TextPlacement<FinitePoint2>>, u32)> {
     let text_type = View::u32_le_at(payload, cursor)?;
     (u32::from(*payload.get(cursor.checked_add(4)?)?) == text_type).then_some(())?;
     cursor = cursor.checked_add(5)?;
-    let (placement, mirrored) = match text_type {
-        0 => match read_text_placement(payload, &mut cursor)? {
-            FrameTextPlacement::Planar(placement) => (Some(placement), false),
-            FrameTextPlacement::Mirrored => (None, true),
-        },
-        1 => (None, false),
+    let placement = match text_type {
+        0 => Some(read_text_placement(payload, &mut cursor)?),
+        1 => None,
         _ => return None,
     };
     cursor = cursor.checked_add(SKETCH_TEXT_TRAILING_RUN)?;
@@ -3042,10 +3053,10 @@ fn textex_class_tail(
         let owner = take_reference(payload, &mut at)?;
         (at == payload.len()).then_some(owner)
     })?;
-    Some((placement, mirrored, reference_index(&owner)?))
+    Some((placement, reference_index(&owner)?))
 }
 
-type ReadClassTail = fn(&[u8], usize) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)>;
+type ReadClassTail = fn(&[u8], usize) -> Option<(Option<TextPlacement<FinitePoint2>>, u32)>;
 
 fn decode_sketch_text_tail(
     payload: &[u8],
@@ -3057,8 +3068,11 @@ fn decode_sketch_text_tail(
 ) -> Option<SketchTextTail> {
     let first_reference = read_text_reference(payload, &mut cursor, first_slot)?;
     let horizontal_alignment = View::u32_le_at(payload, cursor)?;
-    let horizontal_neutral = payload.get(cursor.checked_add(4)?..cursor.checked_add(7)?)? == [0; 3];
-    cursor = cursor.checked_add(7)?;
+    cursor = cursor.checked_add(4)?;
+    let horizontal_flip = match take_at(payload, &mut cursor, 3)? {
+        &[flip, 0, 0] => flip_byte(flip),
+        _ => None,
+    };
     let text_count = usize::try_from(View::u32_le_at(payload, cursor)?).ok()?;
     if text_count == 0 || text_count > 1_048_576 {
         return None;
@@ -3067,10 +3081,10 @@ fn decode_sketch_text_tail(
     cursor = after_text;
     let second_reference = read_text_reference(payload, &mut cursor, second_slot)?;
     let vertical_alignment = View::u32_le_at(payload, cursor)?;
-    let vertical_neutral = payload.get(cursor.checked_add(4)?)? == &0;
+    let vertical_flip = flip_byte(*payload.get(cursor.checked_add(4)?)?);
     let font_weight = View::i32_le_at(payload, cursor.checked_add(5)?)?;
     cursor = cursor.checked_add(9)?;
-    let (placement, mirrored, owner) = class_tail(payload, cursor)?;
+    let (placement, owner) = class_tail(payload, cursor)?;
     Some(SketchTextTail {
         layout: SketchTextLayout::TextexTag {
             width_factor,
@@ -3085,7 +3099,12 @@ fn decode_sketch_text_tail(
         text,
         font_weight,
         owner_reference: owner,
-        neutral_orientation: horizontal_neutral && vertical_neutral && !mirrored,
+        flips: horizontal_flip
+            .zip(vertical_flip)
+            .map(|(horizontal, vertical)| TextFlips {
+                horizontal,
+                vertical,
+            }),
     })
 }
 
@@ -3212,8 +3231,13 @@ fn decode_txt_tag_sketch_text_tail(
     class_version: u32,
     rotation: Angle,
 ) -> Option<SketchTextTail> {
-    let neutral_orientation = payload.get(cursor..cursor.checked_add(2)?)? == [0; 2];
-    cursor = cursor.checked_add(2)?;
+    let flips = match take_at(payload, &mut cursor, 2)? {
+        &[flip, 0] => flip_byte(flip).map(|horizontal| TextFlips {
+            horizontal,
+            vertical: false,
+        }),
+        _ => None,
+    };
     let anchor = Point2::new(
         View::f64_le_at(payload, cursor)? * DESIGN_LENGTH_TO_MILLIMETRE,
         View::f64_le_at(payload, cursor.checked_add(8)?)? * DESIGN_LENGTH_TO_MILLIMETRE,
@@ -3251,25 +3275,29 @@ fn decode_txt_tag_sketch_text_tail(
     (cursor == payload.len()).then_some(())?;
     Some(SketchTextTail {
         layout: SketchTextLayout::TxtTag {
-            placement: TextPlacement { anchor, rotation },
+            placement: TextPlacement {
+                anchor,
+                rotation,
+                turned_over: false,
+            },
         },
         text,
         font_weight,
         owner_reference: reference_index(&owner)?,
-        neutral_orientation,
+        flips,
     })
 }
 
 fn indexed_textex_class_tail(
     payload: &[u8],
     cursor: usize,
-) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)> {
+) -> Option<(Option<TextPlacement<FinitePoint2>>, u32)> {
     let text_type = View::u32_le_at(payload, cursor)?;
     let suffix = matches!(text_type, 0 | 1)
         .then(|| indexed_text_suffix(payload, cursor.checked_add(4)?))
         .flatten();
     match (suffix, text_type) {
-        (Some(owner), _) => Some((None, false, owner)),
+        (Some(owner), _) => Some((None, owner)),
         (None, 0) => textex_class_tail(payload, cursor),
         (None, _) => None,
     }
@@ -3325,8 +3353,15 @@ pub(crate) fn sketch_text_neutral_state(text: &SketchText) -> Option<bool> {
     Some(
         head.style & !1 == 0
             && (head.style & 1 == 0 || text.font_weight == 750)
-            && tail.neutral_orientation,
+            && tail.flips.is_some(),
     )
+}
+
+/// The flips of `text`. `None` when a byte that states them has no known
+/// meaning.
+pub(crate) fn sketch_text_flips(text: &SketchText) -> Option<TextFlips> {
+    let (_, tail) = decode_sketch_text_members(&text.raw_bytes, text.class_version)?;
+    tail.flips
 }
 
 pub(crate) fn decode_sketch_text_record(
@@ -3401,11 +3436,9 @@ fn decode_version_zero_sketch_point(
     header_end: usize,
 ) -> Option<DecodedSketchPoint> {
     let mut cursor = header_end;
-    let prefix_end = cursor.checked_add(10)?;
-    if payload.get(cursor..prefix_end) != Some(&[0; 10][..]) {
+    if take_at(payload, &mut cursor, 10)? != [0; 10] {
         return None;
     }
-    cursor = prefix_end;
     let paired_reference = take_same_segment_sketch_reference(payload, &mut cursor)?;
     let flag = *payload.get(cursor)?;
     if flag > 1 {
@@ -3416,17 +3449,16 @@ fn decode_version_zero_sketch_point(
     let x = View::f64_le_at(payload, cursor)?;
     let y = View::f64_le_at(payload, cursor.checked_add(8)?)?;
     cursor = cursor.checked_add(16)?;
-    if payload.get(cursor..cursor.checked_add(20)?) != Some(&[0; 20][..])
-        || View::f32_le_at(payload, cursor.checked_add(20)?) != Some(1.0)
-        || payload.get(cursor.checked_add(24)?..cursor.checked_add(36)?) != Some(&[0; 12][..])
-        || View::f32_le_at(payload, cursor.checked_add(36)?) != Some(1.0)
-        || View::f32_le_at(payload, cursor.checked_add(40)?) != Some(1.0)
-        || payload.get(cursor.checked_add(44)?..cursor.checked_add(54)?)
-            != Some(&[1, 1, 0, 0, 0, 0, 1, 0, 0, 0][..])
+    let trailer = take_at(payload, &mut cursor, 54)?;
+    if trailer[..20] != [0; 20]
+        || View::f32_le_at(trailer, 20) != Some(1.0)
+        || trailer[24..36] != [0; 12]
+        || View::f32_le_at(trailer, 36) != Some(1.0)
+        || View::f32_le_at(trailer, 40) != Some(1.0)
+        || trailer[44..] != [1, 1, 0, 0, 0, 0, 1, 0, 0, 0]
     {
         return None;
     }
-    cursor = cursor.checked_add(54)?;
     if take_same_segment_sketch_reference(payload, &mut cursor)? != paired_reference {
         return None;
     }
@@ -3461,10 +3493,9 @@ fn decode_derived_sketch_point_record(
     let primary = &bytes[frame.start..frame.end];
     let (_, after_class_tag) = lp_ascii_filtered_view(primary, 0, 3..=3, u8::is_ascii_digit)?;
     let mut cursor = after_class_tag.checked_add(4)?;
-    if primary.get(cursor..cursor.checked_add(9)?) != Some(&[0; 9][..]) {
+    if take_at(primary, &mut cursor, 9)? != [0; 9] {
         return None;
     }
-    cursor = cursor.checked_add(9)?;
     let properties = PropertyBlock::read(primary, cursor)?;
     cursor = properties.end();
     let nested_at = frame.start.checked_add(cursor)?;
@@ -3540,14 +3571,12 @@ fn decode_sketch_point_members(
         _ => return None,
     };
     let flag_count = if class_version == 11 { 8 } else { 7 };
-    let flags_end = cursor.checked_add(flag_count)?;
-    let source_flags = payload.get(cursor..flags_end)?;
+    let source_flags = take_at(payload, &mut cursor, flag_count)?;
     if source_flags.iter().any(|flag| *flag > 1) {
         return None;
     }
     let mut flags = [0; 8];
     flags[..flag_count].copy_from_slice(source_flags);
-    cursor = flags_end;
     let coordinate_offset = u32::try_from(cursor).ok()?;
     let coordinates = [
         View::f64_le_at(payload, cursor)?,
@@ -4096,7 +4125,7 @@ const CONIC_REFERENCE_SLOTS: usize = 5;
 /// Largest difference of the shape ratio that the weights of a conic give from
 /// its stored shape ratio.
 const CONIC_SHAPE_RATIO_TOLERANCE: f64 = 1.0e-9;
-const SKETCH_CURVE_BASE_TYPE: (&str, &str) = ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", "Geometry");
+use crate::metastream::SKETCH_CURVE_BASE_TYPE;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SketchCurveClass {
@@ -4355,25 +4384,19 @@ fn decode_sketch_curve_identities_with_frames(
         });
     }
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);
-    if !unread_fixed.is_empty() {
-        let scope = ids::native_scope(stream);
-        losses.push(F3dLossCode::SketchFixedLineUnprojected.note_records(
-            &unread_fixed,
-            &format!("sketch curve(s) in {scope} store the fixed byte `1` but are neither circular curves nor lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."),
-        ));
-    }
-    if !assumed_spline_layout.is_empty() {
-        losses.push(F3dLossCode::SketchSplineLayoutAssumed.note_records(
+    let scope = ids::native_scope(stream);
+    losses.extend(F3dLossCode::SketchFixedLineUnprojected.note_records_if_any(
+        &unread_fixed,
+        &format!("sketch curve(s) in {scope} store the fixed byte `1` but are neither circular curves nor lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."),
+    ));
+    losses.extend(F3dLossCode::SketchSplineLayoutAssumed.note_records_if_any(
             &assumed_spline_layout,
             &format!("sketch spline(s) in {stream} store a u32 other than 0 and 5 after the fit tolerance, a run of references that f3d.md §3.1 does not settle, or a value that is not usable at its place; each is read in the form that its other values fit (DR-4614)."),
         ));
-    }
-    if !typed_reference_curves.is_empty() {
-        losses.push(F3dLossCode::SketchTypedReferenceCurveAssumed.note_records(
+    losses.extend(F3dLossCode::SketchTypedReferenceCurveAssumed.note_records_if_any(
             &typed_reference_curves,
             &format!("sketch line(s), circle(s), arc(s), or ellipse(s) in {stream} store an inline-typed reference after their identity properties; each is assumed to store its values after that reference (DR-4614)."),
         ));
-    }
     for (code, curves, what) in [
         (
             F3dLossCode::SketchFixedLineAssumed,
@@ -4386,26 +4409,20 @@ fn decode_sketch_curve_identities_with_frames(
             "circular sketch curve(s)",
         ),
     ] {
-        if !curves.is_empty() {
-            let scope = ids::native_scope(stream);
-            losses.push(code.note_records(
-                curves,
-                &format!("{what} in {scope} store the fixed byte `1` and a display colour other than the colour that f3d.md §3.1 gives for a fixed curve; each is read as a fixed curve."),
-            ));
-        }
+        let scope = ids::native_scope(stream);
+        losses.extend(code.note_records_if_any(
+            curves,
+            &format!("{what} in {scope} store the fixed byte `1` and a display colour other than the colour that f3d.md §3.1 gives for a fixed curve; each is read as a fixed curve."),
+        ));
     }
-    if !open_construction.is_empty() {
-        losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note_records(
+    losses.extend(F3dLossCode::SketchCurveTailConstructionAssumed.note_records_if_any(
             &open_construction,
             &format!("sketch curve(s) in {stream} store construction value 2, whose meaning is open (DR-463); each is read as profile geometry."),
         ));
-    }
-    if !unread_members.is_empty() {
-        losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note_records(
+    losses.extend(F3dLossCode::SketchCurveTailConstructionAssumed.note_records_if_any(
             &unread_members,
             &format!("sketch curve(s) in {stream} do not store the base members that f3d.md §3.1 gives for the version of the sketch-curve base type; each keeps its construction state unread and is read as profile geometry."),
         ));
-    }
     Ok(out)
 }
 
@@ -4854,11 +4871,12 @@ struct SketchCurveMembers {
 const FIXED_CURVE_COLOUR: [f32; 3] = [0.0, 0.4, 0.0];
 
 fn sketch_curve_base_version(meta: &crate::metastream::MetaStream) -> Option<u32> {
-    let mut rows = meta.types.iter().filter(|row| {
-        row.module == SKETCH_CURVE_BASE_TYPE.1 && row.is_type(SKETCH_CURVE_BASE_TYPE.0)
-    });
-    let version = rows.next()?.version;
-    rows.next().is_none().then_some(version)
+    crate::metastream::sole_type_version(
+        meta.types
+            .iter()
+            .map(|row| (row.module.as_str(), row.type_guid.as_str(), row.version)),
+        (SKETCH_CURVE_BASE_TYPE.0, Some(SKETCH_CURVE_BASE_TYPE.1)),
+    )
 }
 
 struct CurveMembersHead {
@@ -4928,7 +4946,7 @@ fn sketch_curve_members(
     for _ in 0..slots.count {
         take_curve_reference(payload, &mut at)?;
     }
-    let head = payload.get(at..at.checked_add(layout.len)?)?;
+    let head = take_at(payload, &mut at, layout.len)?;
     if layout.flags.iter().any(|&flag| head[flag] > 1)
         || layout.zeros.iter().any(|&zero| head[zero] != 0)
         || head[layout.fixed] > 1
@@ -4946,7 +4964,6 @@ fn sketch_curve_members(
         2 => CurveConstruction::Open,
         _ => return None,
     };
-    at = at.checked_add(layout.len)?;
     let references = View::u32_le_at(payload, at)?;
     at = at.checked_add(4)?;
     for _ in 0..references {
@@ -6078,11 +6095,7 @@ fn parse_relation_class_members(
                 }
             }
             SketchRelationClass::RectangularPattern => {
-                let flags = payload
-                    .get(*cursor..cursor.checked_add(3)?)?
-                    .try_into()
-                    .ok()?;
-                *cursor = cursor.checked_add(3)?;
+                let flags = take_at(payload, cursor, 3)?.try_into().ok()?;
                 let reference_count = View::u32_le_at(payload, *cursor)?;
                 let references = usize::try_from(reference_count).ok()?;
                 if references > MAX_RELATION_RUN {

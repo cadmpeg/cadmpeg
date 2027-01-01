@@ -30,6 +30,8 @@ struct Document {
     components: HashMap<String, StoredOwner>,
     changed: BTreeMap<String, HistoryOwner>,
     settled: Option<ScopeHistories>,
+    /// The bodies that the body history changes, by scope id.
+    outputs: HashMap<String, Vec<BodyId>>,
 }
 impl Document {
     fn new(scopes: impl IntoIterator<Item = (u32, DesignFeatureKind)>) -> Self {
@@ -60,6 +62,7 @@ impl Document {
             components: HashMap::new(),
             changed: BTreeMap::new(),
             settled: None,
+            outputs: HashMap::new(),
         }
     }
 
@@ -95,7 +98,12 @@ impl Document {
     fn result(&mut self, record: u32, definition: usize) {
         let body = body(&record.to_string());
         self.definitions[definition].bodies.push(body.clone());
-        self.scope(record).output_bodies.push(body);
+        self.outputs(record).push(body);
+    }
+
+    fn outputs(&mut self, record: u32) -> &mut Vec<BodyId> {
+        let scope = self.scope(record).id.clone();
+        self.outputs.entry(scope).or_default()
     }
 
     fn derived_histories(&self) -> HistoryDraft {
@@ -118,7 +126,9 @@ impl Document {
 
     fn read(&self) -> (Vec<Owned>, Vec<LossNote>) {
         let mut losses = Vec::new();
+        let made = crate::test_support::producers::made_bodies(&self.native, &self.outputs);
         let sources = Sources {
+            made: &made,
             sketches: &self.sketches,
             definitions: &self.definitions,
             bodies: &[],
@@ -136,7 +146,7 @@ impl Document {
                 scopes: &native.design_parameter_scopes,
                 ordinals: crate::design::features::ordinals(
                     &native.design_parameter_scopes,
-                    &native.design_feature_timelines,
+                    native.order_records(),
                 ),
                 annotation_frames: &native.design_dimension_annotation_frames,
                 presentation_frames: &native.design_dimension_presentation_frames,
@@ -146,7 +156,7 @@ impl Document {
         let scope_histories = self
             .settled
             .clone()
-            .unwrap_or_else(|| self.derived_histories().settle(&[]));
+            .unwrap_or_else(|| self.derived_histories().settle(&[]).0);
         let owned =
             super::read(native, &sources, &parameters, &scope_histories, &mut losses).unwrap();
         (owned, losses)
@@ -158,6 +168,16 @@ impl Document {
         self.definitions
             .iter()
             .position(|definition| definition.id == owner)
+    }
+
+    /// The bodies that the scope keeps, where it does not keep all of them.
+    fn kept(&self, owned: Vec<Owned>, record: u32) -> Option<Vec<BodyId>> {
+        let scopes = &self.native.design_parameter_scopes;
+        let scope = scopes.iter().find(|scope| scope.record_index == record);
+        by_scope(owned, scopes)
+            .remove(&scope.unwrap().id)
+            .unwrap()
+            .kept
     }
 
     fn feature<'a>(&self, owned: &'a [Owned], record: u32) -> &'a Owned {
@@ -323,12 +343,11 @@ fn a_feature_keeps_the_outputs_that_its_definition_owns() {
     document.result(20, 0);
     let foreign = body("foreign");
     document.definitions[1].bodies = vec![foreign.clone()];
-    document.scope(20).output_bodies.push(foreign);
+    document.outputs(20).push(foreign);
     let (owned, losses) = document.read();
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code, F3dLossCode::ScopeOutputOwnerMismatch.kind());
-    super::state(&owned, &mut document.native.design_parameter_scopes);
-    assert_eq!(document.scope(20).output_bodies, [body("20")]);
+    assert_eq!(document.kept(owned, 20), Some(vec![body("20")]));
 }
 #[test]
 fn unadmitted_output_membership_retains_every_output_and_releases_the_owner() {
@@ -350,7 +369,7 @@ fn unadmitted_output_membership_retains_every_output_and_releases_the_owner() {
         .unwrap(),
     );
     let outputs = vec![owned, unadmitted];
-    document.scope(20).output_bodies.clone_from(&outputs);
+    document.outputs(20).clone_from(&outputs);
     let (rows, losses) = document.read();
     let row = document.feature(&rows, 20);
     assert_eq!(row.outputs, outputs);
@@ -483,7 +502,7 @@ fn unstitched(
             face_group: located(329),
         });
     }
-    scope.output_bodies = vec![consumed.clone(), owned.clone()];
+    *document.outputs(20) = vec![consumed.clone(), owned.clone()];
     (document, owned, consumed)
 }
 fn assert_unresolved(document: &Document, owned: BodyId, consumed: BodyId, case: &str) {
@@ -500,16 +519,12 @@ fn assert_unresolved(document: &Document, owned: BodyId, consumed: BodyId, case:
 }
 #[test]
 fn an_unstitch_feature_takes_its_owner_from_the_bodies_it_keeps() {
-    let (mut document, owned, consumed) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    let (document, owned, consumed) = unstitch("Design/BulkStream.dat", 281, &[281]);
     let (rows, losses) = document.read();
     assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(
-        document.feature(&rows, 20).outputs,
-        [consumed.clone(), owned.clone()]
-    );
+    assert_eq!(document.feature(&rows, 20).outputs, [consumed, owned]);
     assert_eq!(document.owner(20), Some(0));
-    super::state(&rows, &mut document.native.design_parameter_scopes);
-    assert_eq!(document.scope(20).output_bodies, [consumed, owned]);
+    assert_eq!(document.kept(rows, 20), None);
 }
 #[test]
 fn an_unstitch_feature_counts_a_source_body_that_stays_in_the_product() {
@@ -633,12 +648,19 @@ fn changed(
             )
         })
         .collect();
-    let inactive_outputs = document
+    let made = document
         .native
         .design_parameter_scopes
         .iter()
         .filter(|scope| inactive.contains(&scope.record_index))
-        .map(|scope| scope.id.clone())
+        .map(|scope| {
+            let made = Made::Changed {
+                bodies: Vec::new(),
+                unbound: Vec::new(),
+                inactive: true,
+            };
+            (scope.id.clone(), made)
+        })
         .collect();
     changed_histories(
         &document.native,
@@ -648,7 +670,10 @@ fn changed(
             sketches: &document.sketches,
             parameters: &[],
             scope_histories: &scope_histories,
-            inactive_outputs: &inactive_outputs,
+            outputs: &ScopeOutputs {
+                made,
+                ..ScopeOutputs::default()
+            },
             history_owners: &history_owners,
         },
     )

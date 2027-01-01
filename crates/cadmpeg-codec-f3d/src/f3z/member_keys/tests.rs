@@ -190,3 +190,80 @@ fn the_placer_of_a_member_does_not_depend_on_reference_order() {
         assert_eq!(scope_findings(&decoded), Vec::<String>::new());
     }
 }
+
+#[test]
+fn root_parameter_scope_rescopes_member_scoped_placed_occurrences() {
+    use cadmpeg_ir::ids::{Identity, OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+    use cadmpeg_ir::ExternalDocument;
+    use std::collections::BTreeMap;
+
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut fidelity = cadmpeg_ir::SourceFidelity::new(Sha256Digest::digest(b""));
+    let mut joints = Vec::new();
+    let mut losses = Vec::new();
+
+    let source = cadmpeg_ir::SourceMeta::classified(
+        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
+            cadmpeg_core::dialect::DialectId::parse("f3d:manifest-3-2-0-0").unwrap(),
+        )),
+        BTreeMap::new(),
+    );
+    let part_def_id = ProductDefinitionId::mint("f3d:xref:product-definition#occ-0").unwrap();
+    ir.model.product_definitions.push(ProductDefinition::new(
+        part_def_id.clone(),
+        Storage::File {
+            document: ExternalDocument::path("part.f3d"),
+            source: Some(source),
+        },
+    ));
+    let placing_id = OccurrenceId::mint("f3d:model:occurrence#place-0").unwrap();
+    let child_id = OccurrenceId::mint("f3d:occ-0@model:occurrence#child").unwrap();
+    ir.model.occurrences.push(Occurrence::new(
+        placing_id.clone(),
+        part_def_id.clone(),
+        None,
+    ));
+    ir.model
+        .occurrences
+        .push(Occurrence::new(child_id.clone(), part_def_id, None));
+
+    let mut scope_fields = serde_json::Map::new();
+    scope_fields.insert(
+        "placed_occurrences".to_owned(),
+        cadmpeg_core::json!({
+            "occurrences": [child_id.as_str()],
+        }),
+    );
+    let root_scope = cadmpeg_ir::NativeRecord::new(
+        Identity::new("f3d:Design.dat:design-parameter-scope#1").unwrap(),
+        scope_fields,
+    )
+    .unwrap();
+    ir.native.own_mut(token).arenas_mut().insert(
+        cadmpeg_core::text::NonBlankString::new("design_parameter_scopes").unwrap(),
+        vec![root_scope],
+    );
+
+    let instance_scopes = BTreeMap::from([(placing_id, "f3d:occ-0".to_owned())]);
+    let keys = super::MemberKeys::new(&ir.model, &instance_scopes, &BTreeMap::new());
+    keys.apply(
+        &ctx,
+        token,
+        &mut ir,
+        &mut joints,
+        &mut fidelity,
+        &mut losses,
+    )
+    .unwrap();
+
+    let scope =
+        &ir.native.own(token).expect("f3d namespace").arenas()["design_parameter_scopes"][0];
+    let json = scope.canonical_json_view();
+    assert!(
+        json.contains("f3d:part.f3d@model:occurrence#child"),
+        "root scope kept stale member-scoped occurrence: {json}"
+    );
+}

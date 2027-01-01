@@ -42,7 +42,7 @@ fn distance_tags_convert_to_millimetres() {
 }
 
 #[test]
-fn unknown_texture_distance_unit_has_no_usable_texture_or_zero_scale() {
+fn unknown_texture_distance_unit_states_no_scale() {
     let mut record = distance_record(0x0002_1008, 7.0);
     record.schema = "UnifiedBitmapSchema".into();
     record.properties = std::collections::BTreeMap::from([(
@@ -52,10 +52,15 @@ fn unknown_texture_distance_unit_has_no_usable_texture_or_zero_scale() {
             .remove("test_Depth")
             .expect("fixture has a distance"),
     )]);
-    assert!(matches!(
-        super::texture_asset(&record),
-        Ok(super::TextureAssetResult::UnknownDistanceUnit { count: 1 })
-    ));
+    let super::TextureAssetResult::Usable {
+        texture,
+        untyped_distances,
+    } = super::texture_asset(&record).unwrap()
+    else {
+        panic!("texture is usable");
+    };
+    assert_eq!(untyped_distances, 1);
+    assert_eq!(texture.mapping.real_world_scale_x, None);
 }
 
 fn float_record(schema: &str, suffix: &str, value: f64) -> crate::DecodedRecord {
@@ -79,7 +84,8 @@ fn float_record(schema: &str, suffix: &str, value: f64) -> crate::DecodedRecord 
 #[test]
 fn stated_mapping_values_are_marked_inferred() {
     let record = float_record("UnifiedBitmapSchema", "WAngle", 90.0);
-    let super::TextureAssetResult::Usable(texture) = super::texture_asset(&record).unwrap() else {
+    let super::TextureAssetResult::Usable { texture, .. } = super::texture_asset(&record).unwrap()
+    else {
         panic!("texture is usable");
     };
     let mapping = texture.mapping;
@@ -119,4 +125,40 @@ fn stated_mapping_values_are_marked_inferred() {
             cadmpeg_ir::Exactness::Inferred
         )]
     );
+}
+
+#[test]
+fn a_texture_keeps_its_readable_values_when_one_distance_unit_is_unknown() {
+    let mut texture = distance_record(0x0002_1008, 7.0);
+    texture.schema = "UnifiedBitmapSchema".into();
+    texture.guid = "texture".into();
+    let distance = texture.properties.remove("test_Depth").unwrap();
+    texture
+        .properties
+        .insert("texture_RealWorldOffsetX".into(), distance);
+    let mut asset = float_record("GenericSchema", "Glossiness", 0.5);
+    asset.guid = "asset".into();
+    asset.properties.insert(
+        "generic_diffuse".into(),
+        crate::property::DecodedProperty {
+            value_offset: 0,
+            content: crate::property::PropertyContent::Value {
+                value: crate::property::PropertyValue::Float(
+                    cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+                ),
+                connections: vec!["texture".into()],
+            },
+        },
+    );
+    let records = [texture, asset];
+    let catalog =
+        super::appearance_catalog(records.iter().map(|record| ((), record)), |(), record| {
+            Ok(cadmpeg_ir::ids::AppearanceId::compose(
+                &cadmpeg_ir::identity_namespace!("test", "protein", "appearance"),
+                cadmpeg_ir::ids::IdentityKey::encode_key_text(&record.guid),
+            ))
+        })
+        .unwrap();
+    assert_eq!(catalog.untyped_distances, 1);
+    assert_eq!(catalog.appearances[0].textures.len(), 1);
 }

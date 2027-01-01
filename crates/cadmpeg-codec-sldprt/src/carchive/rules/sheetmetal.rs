@@ -1,9 +1,9 @@
 //! The sheet-metal rules: flat patterns and their per-body data, fold transform data, bends and
-//! their bend line records, and the edges of a multiple-edge flange.
+//! their bend line records, the edges of a multiple-edge flange, and the edge chain of a hem.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::super::reader::{bad, Ptr, Reader, Res, WalkedEntity, V};
+use super::super::reader::{bad, FixedFace, Ptr, Reader, Res, V};
 use super::feature::{
     f64s, feature, framed_tail_from, isblob, isclass, list, next_object_within, objat, ptrs, u32s,
     BLOB_MARK, FRAME_REACH, PMARK,
@@ -256,7 +256,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
 }
 
 /// Reads the two fixed faces of the flat pattern `pattern`, u16 `0` between them, and keeps the
-/// list of the face, where both name one.
+/// face that they name.
 fn fixed_faces(r: &mut Reader<'_>, pattern: &V) -> Res<[Ptr; 2]> {
     let first_at = r.p;
     let first = r.ptr(Some(&["moCompFace_c"]))?;
@@ -266,13 +266,8 @@ fn fixed_faces(r: &mut Reader<'_>, pattern: &V) -> Res<[Ptr; 2]> {
     let second = r.ptr(Some(&["moCompFace_c"]))?;
     let again = r.entity_in(second_at..r.p);
     if let V::Str(name) = pattern.get("name") {
-        let list = match &named {
-            Some(WalkedEntity::Face(list)) if again.is_none() || again == named => {
-                Some(list.clone())
-            }
-            _ => None,
-        };
-        r.flat_faces.push((name.clone(), list));
+        let face = FixedFace::of(named, again.as_ref());
+        r.flat_faces.push((name.clone(), face));
     }
     Ok([first, second])
 }
@@ -598,12 +593,42 @@ pub(crate) fn flangeperedge(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([("edge", V::from(edge)), ("geom", V::from(geom))]))
 }
 
+/// The least bytes of an element of a hem edge chain: a u16 pointer.
+const HEM_EDGE_LEN: usize = 2;
+
+/// `moHemEdgeChain_c`: a u16 count, or u16 `0xffff` and a u32 count, and that many
+/// `moHemEdgeChainElement_c` objects. Keeps what each element names, with `None` for an element
+/// that names no edge.
+pub(crate) fn hem_chain(r: &mut Reader<'_>) -> Res<V> {
+    let start = r.p;
+    let mut count = u32::from(r.u16()?);
+    if count == u32::from(u16::MAX) {
+        count = r.u32()?;
+    }
+    // As in every object list, the lists inside this one are no cut list's bodies.
+    r.st.sk.set_body_list(false);
+    let mut elements = r.list_storage(count, HEM_EDGE_LEN, "read SLDPRT hem edge chain")?;
+    let mut edges = Vec::new();
+    for item in &mut elements {
+        let at = r.p;
+        let element = r.ptr(None)?;
+        edges.push(r.hem_edge(at, &element));
+        *item = V::from(element);
+    }
+    r.hem_chains.push((start, edges));
+    Ok(V::List(elements))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::flatpattern;
+    use super::{flatpattern, hem_chain};
+    use crate::carchive::reader::{Stop, WalkedEntity};
+    use crate::layout::identity_reference_header::MARKER_VALUE;
+    use crate::sheet_classes::HEM_EDGE_CLASS;
     use crate::test_support::carchive::{
-        declaration, named_feature_object, read_with_classes, AFTER_NAMED_OBJECT,
+        declaration, named_feature_object, read_with, read_with_classes, AFTER_NAMED_OBJECT,
     };
+    use cadmpeg_test_support::bytes::push_fields;
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -669,5 +694,104 @@ mod tests {
                 .any(|name| &**name == "moFavoriteFolder_c")
         });
         assert!(found, "skipped declaration must be recorded in known");
+    }
+
+    /// An element whose edge lies between the faces `locals` of one feature.
+    fn hem_element(locals: [u32; 2]) -> Vec<u8> {
+        let mut bytes = declaration(HEM_EDGE_CLASS);
+        bytes.extend(declaration("moCompEdge_c"));
+        bytes.extend(declaration("moUnitComponent_c"));
+        push_fields(&mut bytes, "02 00 00 00 00*39 ff*16 00*20 00");
+        bytes.extend(declaration("moEdgeRef_c"));
+        push_fields(&mut bytes, "u32:1 u32:0 u32:2 u32:0 u32:0");
+        bytes.extend(MARKER_VALUE);
+        bytes.extend([0, 0]);
+        for local in locals {
+            bytes.extend(declaration("moFromSktEntSurfIdRep_c"));
+            bytes.extend([0, 0]);
+            bytes.extend(declaration("moFR_c"));
+            push_fields(&mut bytes, "00 00 u32:31 u32:77");
+            bytes.extend(local.to_le_bytes());
+        }
+        bytes.extend([0; 8]);
+        bytes
+    }
+
+    fn hem_edge(locals: [u32; 2]) -> WalkedEntity {
+        let lists = locals.map(|local| vec![74, 31, 77, 0, local]);
+        WalkedEntity::Edge(lists.to_vec())
+    }
+
+    /// Reads the hem edge chain of `elements`, and checks that it keeps `edges`.
+    fn assert_hem_chain(elements: &[Vec<u8>], edges: Vec<Option<WalkedEntity>>) {
+        let count = u16::try_from(elements.len()).unwrap();
+        let bytes = [count.to_le_bytes().to_vec(), elements.concat()].concat();
+        read_with(&bytes, Some(17000), |reader| {
+            hem_chain(reader).expect("the counted edge chain");
+            assert_eq!(reader.hem_chains, [(0, edges)]);
+            assert_eq!(reader.p, bytes.len());
+        });
+    }
+
+    #[test]
+    fn a_hem_chain_keeps_each_counted_edge() {
+        assert_hem_chain(&[hem_element([3, 0])], vec![Some(hem_edge([3, 0]))]);
+        assert_hem_chain(
+            &[hem_element([3, 0]), hem_element([4, 0])],
+            vec![Some(hem_edge([3, 0])), Some(hem_edge([4, 0]))],
+        );
+    }
+
+    #[test]
+    fn a_hem_chain_keeps_the_place_of_an_element_that_names_no_edge() {
+        let mut empty = declaration(HEM_EDGE_CLASS);
+        empty.extend([0, 0]);
+        assert_hem_chain(
+            &[hem_element([3, 0]), empty],
+            vec![Some(hem_edge([3, 0])), None],
+        );
+        assert_hem_chain(
+            &[hem_element([3, 0]), vec![0, 0]],
+            vec![Some(hem_edge([3, 0])), None],
+        );
+    }
+
+    #[test]
+    fn a_hem_chain_follows_a_pointer_to_an_earlier_element() {
+        // The class takes the map index 0, and its first object the index 1.
+        let repeated = 1_u16.to_le_bytes().to_vec();
+        assert_hem_chain(
+            &[hem_element([3, 0]), repeated],
+            vec![Some(hem_edge([3, 0])), Some(hem_edge([3, 0]))],
+        );
+    }
+
+    #[test]
+    fn a_hem_chain_reads_its_long_count() {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, "u16:0xffff u32:1");
+        bytes.extend(hem_element([3, 0]));
+        read_with(&bytes, Some(17000), |reader| {
+            hem_chain(reader).expect("the counted edge chain");
+            assert_eq!(reader.hem_chains, [(0, vec![Some(hem_edge([3, 0]))])]);
+            assert_eq!(reader.p, bytes.len());
+        });
+    }
+
+    #[test]
+    fn a_hem_chain_that_counts_more_elements_than_its_bytes_hold_is_refused() {
+        read_with(&[3, 0, 0, 0], Some(17000), |reader| {
+            assert!(matches!(hem_chain(reader), Err(Stop::End(2))));
+            assert!(reader.hem_chains.is_empty());
+        });
+    }
+
+    #[test]
+    fn a_hem_chain_is_no_list_of_the_bodies_of_a_cut_list() {
+        read_with(&[0, 0], Some(17000), |reader| {
+            reader.st.sk.set_body_list(true);
+            hem_chain(reader).expect("an empty chain");
+            assert!(!reader.st.sk.body_list());
+        });
     }
 }

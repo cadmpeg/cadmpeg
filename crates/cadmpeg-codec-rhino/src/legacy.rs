@@ -49,7 +49,7 @@ use crate::container::{framing_error, give_up_part, V1_RECORD_PART};
 use crate::curves::DecodedGeometry;
 use crate::decode::unplaced::{object_body_ids, push_wire_body, Wire};
 use crate::decode::ObjectDisplay;
-use crate::decoded_curve::DecodedCurve;
+use crate::decoded_curve::{DecodedCurve, LeafSource};
 use crate::layout::file_header;
 use crate::loss::{Diagnostics, RhinoLossCode};
 use crate::nurbs_join::NurbsJoin;
@@ -1592,10 +1592,15 @@ fn curve_ends(
 
 fn curve_carrier(joined: NurbsJoin) -> RawBrepCarrier {
     RawBrepCarrier::Decoded(DecodedGeometry::Curve {
-        curve: DecodedCurve::leaf(
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(joined.curve)),
-            joined.warnings,
-        ),
+        curve: DecodedCurve::Leaf {
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(joined.curve)),
+            source: if joined.computed {
+                LeafSource::Joined
+            } else {
+                LeafSource::Stored
+            },
+            warnings: joined.warnings,
+        },
     })
 }
 
@@ -1603,7 +1608,6 @@ fn surface_carrier(surface: NurbsSurface) -> RawBrepCarrier {
     RawBrepCarrier::Decoded(DecodedGeometry::Surface {
         surface: DecodedSurface::Typed {
             geometry: TypedSurface::Nurbs(surface),
-            derived: true,
         },
         warnings: Diagnostics::new(),
     })
@@ -2560,7 +2564,6 @@ pub(crate) fn decode_v1(
     let mut brep_losses = Vec::new();
     let mut curve_losses = Vec::new();
     let mut direct_losses = Vec::new();
-    let mut direct_geometry = false;
     let mut annotations = cadmpeg_ir::Annotations::default();
     let mut scale = MillimeterScale::IDENTITY;
     let bump_usize = |counter: &mut usize| -> Result<(), CodecError> {
@@ -2696,8 +2699,6 @@ pub(crate) fn decode_v1(
                     ))? {
                         Ok(mut losses) => {
                             direct_losses.append(&mut losses);
-                            direct_geometry |=
-                                !matches!(record.payload, V1DirectPayload::Annotation(_));
                         }
                         Err(error) => {
                             direct_losses.push(RhinoLossCode::ObjectFamilyNotTransferred.note(
@@ -2983,17 +2984,14 @@ pub(crate) fn decode_v1(
         records.given_up,
         &mut losses,
     )?;
+    let transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
+        cadmpeg_core::decode::DecodeDepth::Design,
+        ir.has_transferred_geometry(),
+    );
     Ok(Decoded {
         ir,
         body: {
-            let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
-                cadmpeg_core::decode::DecodeDepth::Design,
-                direct_geometry
-                    || decoded > 0
-                    || decoded_curves > 0
-                    || decoded_meshes > 0
-                    || decoded_breps > 0,
-            ));
+            let mut body = DecodeBody::new(transfer);
             body.coverage = coverage;
             body.losses = losses;
             body.notes = notes;

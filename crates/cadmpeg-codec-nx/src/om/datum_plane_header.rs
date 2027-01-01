@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::num::NonZeroU8;
 
 use super::compact::CompactIndexAtom;
@@ -147,7 +148,7 @@ impl<B> DatumPlaneBranch<B> {
             .checked_add(second_len)?
             .checked_add(suffix.0.len())?
             .checked_add(suffix.1.len())?;
-        10_u64.checked_add(cadmpeg_core::decode::u64_from_index(length))
+        crate::om::checked_relocate(10_u64, length)
     }
 }
 
@@ -173,9 +174,10 @@ impl<B> DatumPlaneFrame<B> {
                 objects: [first, _],
             } => (first.0.raw().len(), form.separator().len()),
         };
-        let second_offset = first_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(first_len))?
-            .checked_add(cadmpeg_core::decode::u64_from_index(separator_len))?;
+        let second_offset = crate::om::checked_relocate(
+            crate::om::checked_relocate(first_offset, first_len)?,
+            separator_len,
+        )?;
         Some(Self {
             origin,
             first_offset,
@@ -288,9 +290,7 @@ fn read_datum_plane_branch<A>(
     let payload = record.payload();
     let (first, first_width) = read_first(payload.get(10..)?)?;
     let mut at = 10_usize.checked_add(first_width)?;
-    let sep_end = at.checked_add(separator.len())?;
-    (payload.get(at..sep_end) == Some(separator)).then_some(())?;
-    at = sep_end;
+    (take_at(payload, &mut at, separator.len())? == separator).then_some(())?;
     let second = PayloadIndexToken::read(payload.get(at..)?)?;
     let rest = payload.get(at.checked_add(second.raw().len())?..)?;
     rest.strip_prefix(suffix.0)?.strip_prefix(suffix.1)?;

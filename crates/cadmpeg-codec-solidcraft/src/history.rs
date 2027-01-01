@@ -634,6 +634,25 @@ pub(crate) const POINT_ROLE_AGREEMENT_MM: f64 = 1.0e-5;
 /// `writer::expr::turn_degrees` uses the tighter 1e-9 deg band so bound angles near `TAU` stay parameterized; literal and bound spans give the same result in sketch and body patterns.
 const FULL_TURN_ROUNDING: f64 = 1.0e-9;
 
+/// Adds the side that one curve gives to `key`. Curves of two sides give "both".
+pub(crate) fn note_side<K: Ord>(sides: &mut BTreeMap<K, &'static str>, key: K, side: &'static str) {
+    sides
+        .entry(key)
+        .and_modify(|held| {
+            if *held != side {
+                *held = "both";
+            }
+        })
+        .or_insert(side);
+}
+
+/// The angle, in radians, of one side of a revolve: more than nothing and at
+/// most a full turn.
+pub(crate) fn stated_turn(angle: f64) -> Option<f64> {
+    let angle = rounded_turn(angle);
+    (angle > 0.0 && angle <= TAU).then_some(angle)
+}
+
 pub(crate) fn curve_side(geometry: Option<&PlanarCurve>, reversed: bool) -> Option<&'static str> {
     match geometry {
         Some(PlanarCurve::Line { .. }) => Some(if reversed { "right" } else { "left" }),
@@ -645,7 +664,7 @@ pub(crate) fn curve_side(geometry: Option<&PlanarCurve>, reversed: bool) -> Opti
 }
 
 pub(crate) fn is_full_turn(angle: f64) -> bool {
-    (angle.abs() - TAU).abs() <= FULL_TURN_ROUNDING
+    cadmpeg_ir::scalar::is_full_turn(angle, FULL_TURN_ROUNDING)
 }
 
 /// `angle`, in radians, with a full turn made exact.
@@ -1011,7 +1030,7 @@ impl Walk<'_, '_> {
                 &sketch_id,
                 geometry,
                 Vec::new(),
-                (flag("construction") || flag("infinite")).then_some(true),
+                Some(flag("construction") || flag("infinite") || flag("centerline")),
                 flag("centerline").then_some(true),
             ));
         }
@@ -1731,10 +1750,7 @@ const DUPLICATE_LINE_TOLERANCE: f64 = 1.0e-9;
 fn line_endpoints(
     entity: &SketchEntity<Planar>,
 ) -> Option<(cadmpeg_ir::math::Point2, cadmpeg_ir::math::Point2)> {
-    let geometry = match &entity.definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }?;
+    let geometry = entity.definition.solved_curve()?;
     match geometry {
         PlanarCurve::Line { start, end } => Some((start.get(), end.get())),
         _ => None,
@@ -1819,21 +1835,12 @@ pub(super) fn decode_profile(
                     valid = false;
                     break;
                 };
-                let geometry = match &entity.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                };
+                let geometry = entity.definition.solved_curve();
                 let Some(side) = curve_side(geometry, usage.reversed) else {
                     valid = false;
                     break;
                 };
-                got.entry(name)
-                    .and_modify(|existing| {
-                        if *existing != side {
-                            *existing = "both";
-                        }
-                    })
-                    .or_insert(side);
+                note_side(&mut got, name, side);
             }
             if !valid || got != *want_sides {
                 continue;
@@ -2267,8 +2274,7 @@ fn revolve(
         angle = -angle;
     }
     let turn = |expr: &Value, angle: f64| {
-        let angle = rounded_turn(angle);
-        (angle > 0.0 && angle <= TAU).then(|| linked_angle(scope, expr, angle))?
+        stated_turn(angle).and_then(|angle| linked_angle(scope, expr, angle))
     };
     let (span, total_turn) = if record.get("symmetric").and_then(Value::as_bool) == Some(true) {
         (

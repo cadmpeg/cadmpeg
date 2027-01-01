@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::{contains, find_from, find_in};
@@ -1001,11 +1002,11 @@ fn geometry_table_at(
     {
         cursor = cursor.checked_add(1)?;
     }
-    if body.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
+    let (count, Some((entity_class, _)), mut after_class) =
+        psb::array_count_and_entity_ref(body, cursor)?
+    else {
         return None;
-    }
-    let (count, after_count) = psb::compact_int(body, cursor.checked_add(1)?)?;
-    let (entity_class, mut after_class) = psb::entity_ref(body, after_count)?;
+    };
     if body.get(after_class) == Some(&0xfb) {
         after_class = after_class.checked_add(1)?;
     }
@@ -1202,7 +1203,7 @@ fn replay_extent(
 ) -> Option<(u32, ReplayExtentSource, usize)> {
     let cursor = skip_replay_field_label(run, cursor, field_name)?;
     if run.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-        let (count, after) = psb::compact_int(run, cursor.checked_add(1)?)?;
+        let (count, after) = psb::array_count_at(run, cursor)?;
         Some((count, ReplayExtentSource::Explicit, after))
     } else {
         inherited.map(|count| (count, ReplayExtentSource::Inherited, cursor))
@@ -1249,8 +1250,7 @@ fn replay_affected_pair(run: &[u8], extents: [Option<u32>; 2]) -> Option<ReplayA
 /// The integers of the counted array `f8 <count>` at `opener`, and the offset
 /// after them.
 fn counted_ids(run: &[u8], opener: usize) -> Option<(Vec<u32>, usize)> {
-    (run.get(opener) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-    let (count, cursor) = psb::compact_int(run, opener.checked_add(1)?)?;
+    let (count, cursor) = psb::array_count_at(run, opener)?;
     replay_ids(run, count, cursor)
 }
 
@@ -1532,13 +1532,11 @@ pub(crate) fn surface_merge_replay_affected_ids(
     let mut extents = BTreeMap::<usize, [Option<u32>; 3]>::new();
     let mut arrays = BTreeMap::new();
     for record in named {
-        let ids = Some(record.ids.as_slice());
-        let agreed = arrays
-            .entry((record.feature_id, record.kind))
-            .or_insert(ids);
-        if *agreed != ids {
-            *agreed = None;
-        }
+        insert_consistent(
+            &mut arrays,
+            (record.feature_id, record.kind),
+            record.ids.as_slice(),
+        );
     }
     for row in rows {
         if row.root_schema_class != Some(SchemaClass::SurfaceMerge) {
@@ -1701,13 +1699,8 @@ pub(crate) fn loop_history_entries(
         let Some(array_offset) = label_offset.checked_add(LABEL.len()) else {
             continue;
         };
-        if row.body.get(array_offset) != Some(&psb::token::ARRAY_OPEN) {
-            continue;
-        }
-        let Some(count_offset) = array_offset.checked_add(1) else {
-            continue;
-        };
-        let Some((RECORD_WIDTH, roster_offset)) = psb::compact_int(&row.body, count_offset) else {
+        let Some((RECORD_WIDTH, roster_offset)) = psb::array_count_at(&row.body, array_offset)
+        else {
             continue;
         };
         let Ok(count) = usize::try_from(table.count) else {

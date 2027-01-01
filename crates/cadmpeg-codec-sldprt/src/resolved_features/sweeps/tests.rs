@@ -9,7 +9,7 @@ use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
 use crate::test_support::records::feature_node;
 use crate::test_support::sketch_records::sketch_record_head;
-use crate::test_support::sweeps::sweep_operand;
+use crate::test_support::sweeps::{put_sweep_twist, sweep_operand};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_test_support::bytes::push_fields;
@@ -201,7 +201,7 @@ fn apply(input: &mut Input) -> Vec<LossNote> {
 }
 
 fn read(input: &mut Input) -> (Vec<LossNote>, HashMap<String, SweepPath>) {
-    let mut losses = Vec::new();
+    let mut assumed = SweepAssumptions::default();
     let paths = sweeps(
         &input.nodes,
         std::slice::from_ref(&input.history),
@@ -211,10 +211,10 @@ fn read(input: &mut Input) -> (Vec<LossNote>, HashMap<String, SweepPath>) {
             entities: &mut input.entities,
             spatial_entities: &mut input.spatial_entities,
         },
-        &mut losses,
+        &mut assumed,
         &|_| None,
     );
-    (losses, paths)
+    (assumed.into_notes().collect(), paths)
 }
 
 #[test]
@@ -242,7 +242,7 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
     };
     let point = sketch.point(2).unwrap();
     other.native_payload[point + 82..point + 90].copy_from_slice(&0.010f64.to_le_bytes());
-    let mut losses = Vec::new();
+    let mut assumed = SweepAssumptions::default();
     let paths = sweeps(
         &input.nodes,
         &[input.history],
@@ -252,7 +252,7 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
             entities: &mut input.entities,
             spatial_entities: &mut input.spatial_entities,
         },
-        &mut losses,
+        &mut assumed,
         &|_| None,
     );
     assert!(input.spatial_entities.is_empty());
@@ -301,7 +301,7 @@ fn a_configuration_path_that_differs_in_its_last_digits_is_the_same_path() {
         let at = sketch.point(2).unwrap() + 82;
         let stored = cadmpeg_core::decode::View::f64_le_at(&other.native_payload, at).unwrap();
         other.native_payload[at..at + 8].copy_from_slice(&(stored + 1.0e-14).to_le_bytes());
-        let mut losses = Vec::new();
+        let mut assumed = SweepAssumptions::default();
         let paths = sweeps(
             &input.nodes,
             &[input.history],
@@ -311,7 +311,7 @@ fn a_configuration_path_that_differs_in_its_last_digits_is_the_same_path() {
                 entities: &mut input.entities,
                 spatial_entities: &mut input.spatial_entities,
             },
-            &mut losses,
+            &mut assumed,
             &|_| None,
         );
         assert!(matches!(
@@ -347,6 +347,79 @@ fn configurations_that_disagree_on_the_diameter_keep_the_path() {
     other.native_payload.truncate(at - 40);
     assert_eq!(read(&other, None), PositiveLength::new(4.0));
     assert_eq!(read(&other, Some(1)), PositiveLength::new(4.0));
+}
+
+#[test]
+fn configurations_that_disagree_on_the_twist_keep_the_path() {
+    use cadmpeg_ir::scalar::Angle;
+
+    let input = input(false, true);
+    let histories = std::slice::from_ref(&input.history);
+    let sweep = &input.history.features[1];
+    let options = input
+        .lane
+        .native_payload
+        .windows(8)
+        .position(|bytes| bytes == 0.008f64.to_le_bytes())
+        .unwrap()
+        - 90;
+    let twisted = |lane: &FeatureInputLane, turns: Option<f64>| {
+        let mut lane = lane.clone();
+        if let Some(turns) = turns {
+            let twist = turns * std::f64::consts::TAU;
+            put_sweep_twist(&mut lane.native_payload[options..], twist, turns);
+        }
+        lane
+    };
+    let quarter = SweepTwist::Angle(Angle::QUARTER_TURN);
+    for (first, second, stated) in [
+        (Some(0.25), Some(0.25), quarter),
+        (Some(0.25), Some(-0.25), SweepTwist::Conflicting),
+        (Some(0.25), Some(2.5), SweepTwist::Conflicting),
+        (Some(0.25), None, SweepTwist::Conflicting),
+        (Some(0.0), None, SweepTwist::Unstated),
+        (None, None, SweepTwist::Unstated),
+    ] {
+        let lanes = [
+            twisted(&input.lane, first),
+            twisted(&other_configuration(&input.lane), second),
+        ];
+        let read = twist(sweep, histories, &lanes, &ExactProfiles::default());
+        assert_eq!(read, Some(stated));
+        let found = operands(sweep, histories, &lanes, &StreamVotes::default()).unwrap();
+        assert_eq!(found.path.as_deref(), Some("source"));
+        assert_eq!(found.radius, PositiveLength::new(4.0));
+    }
+}
+
+#[test]
+fn the_walk_states_the_twist_of_a_lane_whose_path_does_not_read() {
+    use crate::carchive::reader::{WalkedSweep, WalkedSweepCurve, WalkedSweepOptions};
+    use cadmpeg_ir::scalar::Angle;
+
+    let input = input(false, true);
+    let histories = std::slice::from_ref(&input.history);
+    let sweep = &input.history.features[1];
+    let mut lane = input.lane.clone();
+    lane.classes.clear();
+    lane.native_payload.fill(0);
+    let read = |exact: &ExactProfiles| twist(sweep, histories, std::slice::from_ref(&lane), exact);
+    let mut exact = ExactProfiles::default();
+    assert_eq!(read(&exact), None);
+    let stated = SweepTwist::Angle(Angle::HALF_TURN);
+    crate::test_support::carchive::walk_of(&mut exact, &lane.id).sweeps = vec![WalkedSweep {
+        name: sweep.name.clone(),
+        section: None,
+        path: None,
+        chain: None,
+        partial: false,
+        options: Some(WalkedSweepOptions {
+            twist: stated,
+            ..WalkedSweepOptions::default()
+        }),
+        curve: WalkedSweepCurve::Unread,
+    }];
+    assert_eq!(read(&exact), Some(stated));
 }
 
 #[test]

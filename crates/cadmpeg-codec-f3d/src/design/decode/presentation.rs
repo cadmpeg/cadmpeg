@@ -2,6 +2,7 @@
 //! Parse typed Design body-presentation and browser-node records.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -30,9 +31,10 @@ use cadmpeg_f3d_native::records::presentation::{
     BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_MATERIAL_ENVELOPE_ID,
     BODY_PRESENTATION_TYPE_GUID, BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID,
     BODY_SCENE_NODE_TYPE_VERSION, BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION,
-    BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, GUID_LEN,
-    MODERN_APPEARANCE_LIBRARY_IDS, PHYSICAL_MATERIAL_LIBRARY_ID, PROTEIN_ASSET_MANAGER_TYPE_GUID,
+    BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, GUID_LEN, MODERN_APPEARANCE_LIBRARY_IDS,
+    PHYSICAL_MATERIAL_LIBRARY_ID, PROTEIN_ASSET_MANAGER_TYPE_GUID,
 };
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 use cadmpeg_ir::report::loss::LossNote;
 
 // resource-cap: MAX_ENVELOPE_GAP = 1
@@ -49,7 +51,7 @@ pub(crate) struct BrowserNodeRecord {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PresentationMaterial {
-    node_guid: Option<String>,
+    pub(crate) node_guid: Option<String>,
     pub(crate) rgba: Option<cadmpeg_ir::topology::Color>,
     pub(crate) physical_guid: Option<String>,
     pub(crate) body_name: Option<String>,
@@ -103,10 +105,7 @@ fn registered_frames<'a>(
         .iter()
         .map(|record| record.entity_id)
         .collect::<std::collections::HashSet<_>>();
-    meta.types
-        .iter()
-        .filter(move |row| row.is_type(type_guid))
-        .flat_map(|row| row.entities.values().copied())
+    meta.entities_for_guid(type_guid)
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .filter_map(move |entity| match frames.get(&entity) {
@@ -217,44 +216,6 @@ pub(crate) fn parse_browser_node_payload(record: &[u8]) -> Option<BrowserNodePay
     parse_browser_node_from_guid(record, node_prefix::GUID_CODE_UNIT_COUNT)
 }
 
-/// Browser-node GUID -> body entity suffix for MetaStream-registered
-/// `BROWSER_NODE_TYPE_GUID` primary frames in `bytes`. Ambiguous GUIDs that map
-/// to different entity suffixes are omitted.
-pub(crate) fn typed_browser_node_entities(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<cadmpeg_f3d_native::history_records::fast_map::FastMap<String, u64>, CodecError> {
-    let frames = crate::metastream::primary_record_frames(meta, bytes.len())?;
-    let registered = meta.typed_versions(BROWSER_NODE_TYPE_GUID);
-    let mut entities = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
-    let mut ambiguous = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
-    for frame in frames {
-        let Some(&version) = registered.get(&frame.entity_id) else {
-            continue;
-        };
-        if version != Some(BROWSER_NODE_TYPE_VERSION) {
-            continue;
-        }
-        let record = &bytes[frame.start..frame.end];
-        if View::u32_le_at(record, 7).map(u64::from) != Some(frame.entity_id) {
-            continue;
-        }
-        let Some(payload) = parse_browser_node_payload(record) else {
-            continue;
-        };
-        let key = payload.guid.to_ascii_lowercase();
-        if let Some(previous) = entities.get(&key) {
-            if *previous != payload.entity_suffix {
-                ambiguous.insert(key);
-            }
-        } else {
-            entities.insert(key, payload.entity_suffix);
-        }
-    }
-    entities.retain(|guid, _| !ambiguous.contains(guid));
-    Ok(entities)
-}
-
 fn browser_node(
     bytes: &[u8],
     frame: &TypedPrimaryFrame<'_>,
@@ -268,7 +229,7 @@ fn browser_node(
     frame.require_registration(
         "browser-node",
         DESIGN_MODULE_FUSION,
-        BROWSER_NODE_BASE_TYPE_GUID,
+        DATA_MODEL_BASE_TYPE_GUID,
     )?;
     let record = &bytes[frame.start..frame.end];
     let record_index = View::u32_le_at(record, 7).ok_or_else(|| {
@@ -419,6 +380,42 @@ fn scene_node_guid(bytes: &[u8], start: usize, end: usize) -> Result<Option<Stri
         }
     }
     Ok(found)
+}
+
+/// Index browser-node GUIDs (lowercased) to body entity suffixes from
+/// [`browser_nodes`]. Unreadable-record notes are discarded here so the
+/// stream's visibility reader reports them once; GUIDs mapping to conflicting
+/// entity suffixes are dropped with
+/// [`crate::loss::F3dLossCode::BodyVisibilityAmbiguous`].
+pub(crate) fn browser_node_entities(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+    primary_frames: &[DesignPrimaryFrame<'_>],
+    losses: &mut Vec<LossNote>,
+) -> Result<cadmpeg_f3d_native::history_records::fast_map::FastMap<String, u64>, CodecError> {
+    let nodes = browser_nodes(bytes, meta, primary_frames, &mut Vec::new())?;
+    let mut entities = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+    let mut ambiguous = crate::loss::named_records::NamedRecords::default();
+    let mut dropped = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
+    for node in nodes {
+        let key = node.guid.to_ascii_lowercase();
+        if let Some(previous) = entities.get(&key) {
+            if *previous != node.entity_suffix {
+                ambiguous.push(&key);
+                dropped.insert(key);
+            }
+        } else {
+            entities.insert(key, node.entity_suffix);
+        }
+    }
+    entities.retain(|guid, _| !dropped.contains(guid));
+    losses.extend(
+        crate::loss::F3dLossCode::BodyVisibilityAmbiguous.note_records_if_any(
+            &ambiguous,
+            "browser-node GUID(s) name more than one body entity; omitted from the browser-node index.",
+        ),
+    );
+    Ok(entities)
 }
 
 pub(super) fn browser_node_suffixes(
@@ -1134,16 +1131,11 @@ pub(crate) fn collect_body_presentation_names(
         if !is_custom_body_name(name) {
             continue;
         }
-        match stream_entity_names.entry((stream.to_owned(), presentation.entity_suffix)) {
-            std::collections::btree_map::Entry::Vacant(v) => {
-                v.insert(Some(name.to_string()));
-            }
-            std::collections::btree_map::Entry::Occupied(mut o) => {
-                if o.get().as_deref() != Some(name) {
-                    o.insert(None);
-                }
-            }
-        }
+        insert_consistent(
+            stream_entity_names,
+            (stream.to_owned(), presentation.entity_suffix),
+            name.to_string(),
+        );
     }
 }
 
@@ -1165,10 +1157,10 @@ mod tests {
         APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID,
         BODY_PRESENTATION_MATERIAL_ENVELOPE_ID, BODY_PRESENTATION_TYPE_GUID,
         BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION,
-        BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, BROWSER_NODE_BASE_TYPE_GUID,
-        BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, MODERN_APPEARANCE_LIBRARY_IDS,
-        PHYSICAL_MATERIAL_LIBRARY_ID,
+        BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, BROWSER_NODE_TYPE_GUID,
+        BROWSER_NODE_TYPE_VERSION, MODERN_APPEARANCE_LIBRARY_IDS, PHYSICAL_MATERIAL_LIBRARY_ID,
     };
+    use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
     use cadmpeg_test_support::bytes::push_lp;
 
     const SCENE_NODE_TAIL: [u8; 11] = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -1275,7 +1267,7 @@ mod tests {
     fn browser_node_type(version: u32, records: Vec<u64>) -> SegmentTypeData {
         design_type(
             BROWSER_NODE_TYPE_GUID,
-            Some(BROWSER_NODE_BASE_TYPE_GUID),
+            Some(DATA_MODEL_BASE_TYPE_GUID),
             version,
             DESIGN_MODULE_FUSION,
             records,
@@ -1725,8 +1717,11 @@ mod tests {
             )],
             vec![primary_record(43, 0)],
         );
-        let entities = super::typed_browser_node_entities(&bytes, &meta).unwrap();
+        let frames = design_primary_frames(&bytes, &meta).unwrap();
+        let mut losses = Vec::new();
+        let entities = super::browser_node_entities(&bytes, &meta, &frames, &mut losses).unwrap();
         assert!(entities.is_empty());
+        assert!(losses.is_empty());
     }
 
     #[test]

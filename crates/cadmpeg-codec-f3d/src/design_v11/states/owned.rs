@@ -8,12 +8,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 
-use super::{before, scope_history, History, Kind, Part, Tail};
+use super::{before, unique_or_scope_history, History, Kind, Part, Tail};
 use crate::design_v11::records::Records;
 use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
 use cadmpeg_f3d_native::records::feature::derived_base::{
-    derived_base_groups, is_derived_base, named_owner, timeline_items,
+    derived_base_groups, is_derived_base, named_owner, timeline_items, NamedOwner,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
@@ -103,6 +103,7 @@ impl<'a> Items<'a> {
             let is_linked = linked.contains(&own);
             let derived = is_derived_base(scope);
             let named = named_owner(scope)
+                .map(NamedOwner::record_index)
                 .filter(|owner| derived && items.contains(&(stream, u64::from(*owner))));
             if scope.component_unread && named.is_none() && !is_linked {
                 unread.insert((stream, false));
@@ -142,7 +143,10 @@ impl<'a> Items<'a> {
             };
         let mut owned = HashMap::new();
         if !components.is_empty() {
-            for ((stream, owner), group) in derived_base_groups(scopes) {
+            for ((stream, owner), group) in
+                derived_base_groups(scopes, &records.design_body_bindings)
+            {
+                let group = group.scopes;
                 let Some((first, parts)) = group
                     .first()
                     .zip(components.get(&(stream, u64::from(owner))))
@@ -356,8 +360,7 @@ fn place(
             "the scope tail that stores state {state} flags it as rolled back or as holding no current result"
         ));
     }
-    let storing = (0..histories.len()).filter(|at| histories[*at].states.contains_key(&state));
-    let history = scope_history(histories, &owned.tail, storing).ok_or_else(|| {
+    let history = unique_or_scope_history(histories, &owned.tail, state).map_err(|_| {
         format!("the history that stores state {state} of a scope that it owns is not known")
     })?;
     let states = &histories[history].states;

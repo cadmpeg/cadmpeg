@@ -8,6 +8,8 @@ pub(crate) mod sweep;
 
 pub(crate) mod revolution_frames;
 
+use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::bytes::{assemble_f32_be, assemble_f64_be};
@@ -166,28 +168,25 @@ fn compact_rotation<const N: usize>(
         }
     }
     repeated.then_some(())?;
-    let [u, v, normal] = [
-        [slots[0], slots[3], slots[6]],
-        [slots[1], slots[4], slots[7]],
-        [slots[2], slots[5], slots[8]],
-    ];
+    let mut frame = [0.0; 12];
+    frame[..9].copy_from_slice(&slots[..9]);
+    let [u, v, normal, _] = crate::vecmath::local_system_columns(frame);
     if ![u, v, normal]
         .into_iter()
-        .all(|axis| axis.into_iter().map(|value| value * value).sum::<f64>() == 1.0)
+        .all(|axis| crate::vecmath::dot(axis, axis) == 1.0)
         || crate::vecmath::dot(u, v) != 0.0
         || crate::vecmath::dot(u, normal) != 0.0
         || crate::vecmath::dot(v, normal) != 0.0
     {
         return None;
     }
-    let cross = cadmpeg_ir::math::Vector3::from(u).cross(cadmpeg_ir::math::Vector3::from(v));
     Some(CompactRotation {
         slots,
         filled,
         u,
         v,
         normal,
-        right_handed: <[f64; 3]>::from(cross) == normal,
+        right_handed: crate::vecmath::cross(u, v) == normal,
     })
 }
 
@@ -251,30 +250,28 @@ fn decode_compact_plane_rotation_impl(
         ));
     }
     let origin = (|| {
-        while slot < values.len() {
-            let (value, repeat, end) = decode_stateful_scalar_run(
-                body,
-                view.read_len(),
-                Some(values[slot.checked_sub(1)?]),
-                cache,
-                StatefulScalarKind::Plane,
-            )?;
-            let next = slot.checked_add(repeat)?;
-            values.get_mut(slot..next)?.fill(value);
-            view.seek(end)?;
-            slot = next;
-        }
+        let mut cursor = view.read_len();
+        fill_scalar_runs(
+            &mut values,
+            &mut slot,
+            &mut cursor,
+            12,
+            |offset, previous| {
+                decode_stateful_scalar_run(body, offset, previous, cache, StatefulScalarKind::Plane)
+            },
+        )?;
+        view.seek(cursor)?;
         (!require_full || view.is_empty()).then_some(())?;
+        let [.., origin] = crate::vecmath::local_system_lanes(values);
         cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            [values[9], values[10], values[11]].into(),
+            origin.into(),
             normal.into(),
             u.into(),
         )
         .ok()?;
         Some((
             FiniteVector::new([
-                u[0], u[1], u[2], 0.0, 0.0, 0.0, v[0], v[1], v[2], values[9], values[10],
-                values[11],
+                u[0], u[1], u[2], 0.0, 0.0, 0.0, v[0], v[1], v[2], origin[0], origin[1], origin[2],
             ])?,
             view.read_len(),
         ))
@@ -325,16 +322,7 @@ impl ScalarCache {
             let mut ieee = raw;
             ieee[0] = 0x40;
             let tail = [raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]];
-            match paired_byte_1_by_tail.entry(tail) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(raw[1]));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    if (*entry.get()).is_some_and(|existing| existing != raw[1]) {
-                        *entry.get_mut() = None;
-                    }
-                }
-            }
+            insert_consistent(&mut paired_byte_1_by_tail, tail, raw[1]);
             // endian-exception: reconstructed-scalar
             entries.push(f64::from_be_bytes(ieee));
         }
@@ -382,9 +370,13 @@ pub(crate) fn decode_in_lane(
     match *data.get(offset)? {
         0x18 => {
             let next_offset = offset.checked_add(1)?;
-            let next = *data.get(next_offset)?;
-            if GENERIC_LANE_OPENERS.contains(&next)
-                || matches!(next, 0xe0..=0xe3 | 0xf1 | 0xf2 | 0xf7 | 0xf8)
+            if crate::psb::zero_prefix(data, offset, |at| {
+                data.get(at).is_some_and(|next| {
+                    GENERIC_LANE_OPENERS.contains(next)
+                        || matches!(next, 0xe0..=0xe3 | 0xf1 | 0xf2 | 0xf7 | 0xf8)
+                })
+            })
+            .is_some()
             {
                 return Some((0.0, next_offset));
             }
@@ -392,16 +384,9 @@ pub(crate) fn decode_in_lane(
             Some((cache.value(index)?, end))
         }
         0x9e | 0xa3 => {
-            let start = offset.checked_add(1)?;
-            let end = offset.checked_add(7)?;
-            let tail = data.get(start..end)?;
-            let byte_1 = cache.paired_byte_1(tail)?;
-            let mut raw = [0; 8];
-            raw[0] = if data[offset] == 0x9e { 0x40 } else { 0xc0 };
-            raw[1] = byte_1;
-            raw[2..].copy_from_slice(tail);
-            // endian-exception: reconstructed-scalar
-            Some((f64::from_be_bytes(raw), end))
+            let tail = data.get(offset.checked_add(1)?..offset.checked_add(7)?)?;
+            let first = if data[offset] == 0x9e { 0x40 } else { 0xc0 };
+            ieee7_with_prefix(data, offset, first, cache.paired_byte_1(tail)?)
         }
         head @ (0x76 | 0xb3) => ieee7_dict(data, offset, dict_head(head)?),
         0xe8 if offset.checked_add(1).and_then(|next| data.get(next)) == Some(&0) => {
@@ -422,7 +407,7 @@ pub(crate) fn decode_in_row_lane(
     cache: &ScalarCache,
 ) -> Option<(f64, usize)> {
     let next = offset.checked_add(1)?;
-    if data.get(offset) == Some(&0x18) && data.get(next) == Some(&0x0e) {
+    if crate::psb::zero_prefix(data, offset, |next| data.get(next) == Some(&0x0e)).is_some() {
         return Some((0.0, next));
     }
     if data.get(offset) == Some(&0x0e) {
@@ -448,19 +433,15 @@ pub(crate) fn decode_in_surface_row_lane(
     cache: &ScalarCache,
 ) -> Option<(f64, usize)> {
     let next = offset.checked_add(1)?;
-    if data.get(offset) == Some(&0x18)
-        && matches!(data.get(next), Some(0x73 | 0x92 | 0xa0 | 0xbb | 0xda))
+    if crate::psb::zero_prefix(data, offset, |next| {
+        matches!(data.get(next), Some(0x73 | 0x92 | 0xa0 | 0xbb | 0xda))
+    })
+    .is_some()
     {
         return Some((0.0, next));
     }
     if data.get(offset) == Some(&0xa0) {
-        let end = offset.checked_add(7)?;
-        let tail = data.get(next..end)?;
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&[0xc0, 0x15]);
-        raw[2..].copy_from_slice(tail);
-        // endian-exception: reconstructed-scalar
-        return Some((f64::from_be_bytes(raw), end));
+        return ieee7_dict(data, offset, 0xc015);
     }
     if matches!(data.get(offset), Some(0x92 | 0xda)) {
         let payload = data.get(next..)?.first_chunk::<6>()?;
@@ -507,17 +488,11 @@ pub(crate) fn decode_in_torus_row_lane(
     cache: &ScalarCache,
 ) -> Option<(f64, usize)> {
     if data.get(offset) == Some(&0x2d) {
-        let next = offset.checked_add(1)?;
         let end = offset.checked_add(7)?;
         if data.get(end).is_none()
             || matches!(data.get(end), Some(0xe0..=0xe3 | 0xf1 | 0xf2 | 0xf6..=0xf8))
         {
-            let tail = data.get(next..end)?;
-            let mut raw = [0; 8];
-            raw[0] = 0xc0;
-            raw[1..7].copy_from_slice(tail);
-            // endian-exception: reconstructed-scalar
-            return Some((f64::from_be_bytes(raw), end));
+            return ieee7(data, offset, 0xc0);
         }
     }
     decode_in_surface_row_lane(data, offset, cache)
@@ -1098,11 +1073,7 @@ fn compact_inline_frame(axes: CompactFrameAxes, reference_sign: f64, axis_sign: 
     reference_direction[reference] = reference_sign;
     let mut values = [0.0; 12];
     values[..3].copy_from_slice(&reference_direction);
-    values[3..6].copy_from_slice(&[
-        axis_direction[1] * reference_direction[2] - axis_direction[2] * reference_direction[1],
-        axis_direction[2] * reference_direction[0] - axis_direction[0] * reference_direction[2],
-        axis_direction[0] * reference_direction[1] - axis_direction[1] * reference_direction[0],
-    ]);
+    values[3..6].copy_from_slice(&crate::vecmath::cross(axis_direction, reference_direction));
     values[6..9][axis] = axis_sign;
     values
 }
@@ -1338,24 +1309,16 @@ pub(crate) fn valid_equal_scale_orthogonal_directions(first: [f64; 3], second: [
 }
 
 fn plane_support_layout(values: &[f64; 12], saw_zero_slot_prefix: bool) -> PlaneSupportFrameLayout {
-    let direct_zero_rank = values[3..6].iter().all(|value| *value == 0.0);
-    let direct_frame = direct_zero_rank
-        && valid_equal_scale_orthogonal_directions(
-            [values[0], values[1], values[2]],
-            [values[6], values[7], values[8]],
-        );
+    let [first, second, third, _] = crate::vecmath::local_system_lanes(*values);
+    let direct_zero_rank = second.iter().all(|value| *value == 0.0);
+    let direct_frame = direct_zero_rank && valid_equal_scale_orthogonal_directions(first, third);
     if direct_frame {
         return PlaneSupportFrameLayout::DirectNormalTriples;
     }
 
-    let matrix_zero_rank = [values[1], values[4], values[7]]
-        .into_iter()
-        .all(|value| value == 0.0);
-    let matrix_frame = matrix_zero_rank
-        && valid_equal_scale_orthogonal_directions(
-            [values[0], values[3], values[6]],
-            [values[2], values[5], values[8]],
-        );
+    let [first, second, third, _] = crate::vecmath::local_system_columns(*values);
+    let matrix_zero_rank = second.into_iter().all(|value| value == 0.0);
+    let matrix_frame = matrix_zero_rank && valid_equal_scale_orthogonal_directions(first, third);
     if saw_zero_slot_prefix && matrix_frame {
         PlaneSupportFrameLayout::MatrixColumns
     } else {
@@ -1543,15 +1506,11 @@ fn plane_support_values_have_valid_frame(
     layout: PlaneSupportFrameLayout,
 ) -> bool {
     if matches!(layout, PlaneSupportFrameLayout::MatrixColumns) {
-        let first = [values[0], values[3], values[6]];
-        let second = [values[2], values[5], values[8]];
-        return valid_equal_scale_orthogonal_directions(first, second);
+        let [first, _, third, _] = crate::vecmath::local_system_columns(*values);
+        return valid_equal_scale_orthogonal_directions(first, third);
     }
-    let supports = [
-        [values[0], values[1], values[2]],
-        [values[3], values[4], values[5]],
-        [values[6], values[7], values[8]],
-    ];
+    let [first, second, third, _] = crate::vecmath::local_system_lanes(*values);
+    let supports = [first, second, third];
     [(0, 1), (0, 2), (1, 2)]
         .into_iter()
         .filter(|(first, second)| {
@@ -1674,10 +1633,10 @@ fn decode_plane_support_lane_variants(
         else {
             return Ok(());
         };
-        if body.get(cursor) == Some(&0x18)
-            && body
-                .get(next_cursor)
-                .is_some_and(|byte| matches!(byte, 0x10 | 0xe4 | 0xe6))
+        if crate::psb::zero_prefix(body, cursor, |next| {
+            matches!(body.get(next), Some(0x10 | 0xe4 | 0xe6))
+        })
+        .is_some()
         {
             values[slot] = 0.0;
             walk(
@@ -1690,11 +1649,13 @@ fn decode_plane_support_lane_variants(
                 progress,
             )?;
         }
-        if body.get(cursor) == Some(&0x18)
-            && slot < 11
-            && plane_support_coordinate_variants(body, next_cursor, next_slot, cache)
-                .iter()
-                .any(Option::is_some)
+        if slot < 11
+            && crate::psb::zero_prefix(body, cursor, |next| {
+                plane_support_coordinate_variants(body, next, next_slot, cache)
+                    .iter()
+                    .any(Option::is_some)
+            })
+            .is_some()
         {
             values[slot] = 0.0;
             walk(
@@ -1719,7 +1680,7 @@ fn decode_plane_support_lane_variants(
                 progress,
             )?;
         }
-        if body.get(cursor) == Some(&0x18) && next_cursor == body.len() {
+        if crate::psb::zero_prefix(body, cursor, |next| next == body.len()).is_some() {
             values[slot] = 0.0;
             walk(
                 ctx,
@@ -1830,16 +1791,18 @@ fn decode_positional_torus_local_system_slots(
             continue;
         }
         let next_cursor = cursor.checked_add(1)?;
-        let (value, next) = if token == 0x18
-            && (next_cursor == body.len()
-                || body.get(next_cursor).is_some_and(|byte| {
+        let (value, next) = if crate::psb::zero_prefix(body, cursor, |next| {
+            next == body.len()
+                || body.get(next).is_some_and(|byte| {
                     matches!(
                         byte,
                         0x0e | 0x0f | 0x10 | 0x18 | 0x19 | 0x32 | 0x41 | 0xe4..=0xe7
                     ) || positive_dict_head(*byte).is_some()
                 })
-                || decode_tabulated_cylinder_first_coordinate(body, next_cursor, cache).is_some()
-                || surface_row_tiny_literal(body, next_cursor).is_some())
+                || decode_tabulated_cylinder_first_coordinate(body, next, cache).is_some()
+                || surface_row_tiny_literal(body, next).is_some()
+        })
+        .is_some()
         {
             saw_zero_slot_prefix = true;
             (0.0, next_cursor)
@@ -1899,7 +1862,9 @@ pub(crate) fn decode_shared_local_system_token(
     let Some(next_cursor) = cursor.checked_add(1) else {
         return SharedLocalSystemToken::NoMatch;
     };
-    if allow_trailing_zero && head == 0x18 && next_cursor == body.len() {
+    if allow_trailing_zero
+        && crate::psb::zero_prefix(body, cursor, |next| next == body.len()).is_some()
+    {
         return SharedLocalSystemToken::Matched(&[0.0], next_cursor);
     }
     if let Some(pair_end) = cursor.checked_add(2) {
@@ -1911,10 +1876,12 @@ pub(crate) fn decode_shared_local_system_token(
             };
         }
     }
-    if head == 0x18
-        && (body.get(next_cursor).is_some_and(|byte| {
+    if crate::psb::zero_prefix(body, cursor, |next| {
+        body.get(next).is_some_and(|byte| {
             matches!(byte, 0x10 | 0xe4 | 0xe6) || (allow_inherited_lookahead && *byte == 0xe7)
-        }) || next_is_valid_coordinate())
+        }) || next_is_valid_coordinate()
+    })
+    .is_some()
     {
         return SharedLocalSystemToken::Matched(&[0.0], next_cursor);
     }
@@ -2117,17 +2084,15 @@ pub(crate) fn support_slots_frame(
     slots: FiniteVector<12>,
     row_major: bool,
 ) -> Option<FiniteVector<12>> {
-    let slots = slots.get();
-    let u = [slots[0], slots[1], slots[2]];
-    let v = [slots[6], slots[7], slots[8]];
+    let [u, _, v, [ox, oy, oz]] = crate::vecmath::local_system_lanes(slots.get());
     let n = crate::vecmath::cross(u, v);
     let packed = if row_major {
         [
-            u[0], u[1], u[2], v[0], v[1], v[2], n[0], n[1], n[2], slots[9], slots[10], slots[11],
+            u[0], u[1], u[2], v[0], v[1], v[2], n[0], n[1], n[2], ox, oy, oz,
         ]
     } else {
         [
-            u[0], v[0], n[0], u[1], v[1], n[1], u[2], v[2], n[2], slots[9], slots[10], slots[11],
+            u[0], v[0], n[0], u[1], v[1], n[1], u[2], v[2], n[2], ox, oy, oz,
         ]
     };
     FiniteVector::new(packed)
@@ -2158,9 +2123,10 @@ fn has_orthonormal_columns(values: &[f64; 12]) -> bool {
 pub(crate) fn rotation_plane_axes(values: &[f64; 12]) -> Option<([f64; 3], [f64; 3])> {
     let frame = crate::vecmath::local_system_transform(*values)?;
     (frame.rigid_mirrored(EPS_SUPPORT_FRAME_AGREEMENT) == Some(false)).then_some(())?;
+    let [reference, _, axis, _] = crate::vecmath::local_system_columns(*values);
     Some((
-        crate::vecmath::normalize([values[0], values[3], values[6]])?,
-        crate::vecmath::normalize([values[2], values[5], values[8]])?,
+        crate::vecmath::normalize(reference)?,
+        crate::vecmath::normalize(axis)?,
     ))
 }
 
@@ -2366,9 +2332,8 @@ fn decode_reflected_xy_cylinder_local_system(
         decode_positional_cylinder_support_coordinate(body, cursor.checked_add(1)?, 3, cache)?;
     let (stored_first_x, cursor) =
         decode_positional_cylinder_support_coordinate(body, cursor, 4, cache)?;
-    let marker_end = cursor.checked_add(3)?;
-    (body.get(cursor..marker_end) == Some(&[0x18, 0xe5, 0x0f])).then_some(())?;
-    let mut cursor = marker_end;
+    let mut cursor = cursor;
+    (take_at(body, &mut cursor, 3)? == [0x18, 0xe5, 0x0f]).then_some(())?;
 
     let scale = unit_support_scale(first_x, first_y, &[stored_first_y, stored_first_x])?;
     ((stored_first_y - first_y).abs() <= EPS_SUPPORT_FRAME_AGREEMENT * scale).then_some(())?;
@@ -2631,13 +2596,11 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     let mut view = View::over_retained(body);
     view.seek(cursor)?;
     let value = match view.u8()? {
-        head @ 0x01..=0x02 => {
-            let selector = view.u8()?;
-            let base = matches!(selector, 0x03..=0x04 | 0x0c..=0x16 | 0x18)
+        head @ 0x01..=0x02 => replaced_constant(head, &mut view, |selector| {
+            matches!(selector, 0x03..=0x04 | 0x0c..=0x16 | 0x18)
                 .then(|| named_constant(selector))
-                .flatten()?;
-            replace_constant_tail(base, &mut view, usize::from(head).checked_add(1)?)?
-        }
+                .flatten()
+        })?,
         0x1b | 0x34 => return grouped_lattice_literal(body, cursor),
         tag @ (0x11 | 0x13) => named_constant(tag)?,
         _ => return None,
@@ -2661,11 +2624,11 @@ pub(crate) fn two_chart_constant_literal(body: &[u8], cursor: usize) -> Option<(
     if head > 0x02 {
         return None;
     }
-    let selector = view.u8()?;
-    let base = matches!(selector, 0x03..=0x04 | 0x0c..=0x18)
-        .then(|| named_constant(selector))
-        .flatten()?;
-    let value = replace_constant_tail(base, &mut view, usize::from(head).checked_add(1)?)?;
+    let value = replaced_constant(head, &mut view, |selector| {
+        matches!(selector, 0x03..=0x04 | 0x0c..=0x18)
+            .then(|| named_constant(selector))
+            .flatten()
+    })?;
     value.is_finite().then_some((value, view.read_len()))
 }
 
@@ -2692,8 +2655,11 @@ fn surface_row_tiny_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> 
         0x00 => {
             let mut view = View::over_retained(data);
             view.seek(offset.checked_add(1)?)?;
-            (view.u8()? == 0x04).then_some(())?;
-            let value = replace_constant_tail(named_constant(0x04)?, &mut view, 1)?;
+            let value = replaced_constant(0x00, &mut view, |selector| {
+                (selector == 0x04)
+                    .then(|| named_constant(selector))
+                    .flatten()
+            })?;
             Some((value, view.read_len()))
         }
         _ => None,
@@ -2726,11 +2692,11 @@ fn plane_constant_replacement(body: &[u8], cursor: usize) -> Option<(f64, usize)
     ) {
         return None;
     }
-    let selector = view.u8()?;
-    let base = matches!(selector, 0x04 | 0x0c | 0x0e..=0x10 | 0x18)
-        .then(|| named_constant(selector))
-        .flatten()?;
-    let value = replace_constant_tail(base, &mut view, usize::from(head).checked_add(1)?)?;
+    let value = replaced_constant(head, &mut view, |selector| {
+        matches!(selector, 0x04 | 0x0c | 0x0e..=0x10 | 0x18)
+            .then(|| named_constant(selector))
+            .flatten()
+    })?;
     Some((value, view.read_len()))
 }
 
@@ -2785,12 +2751,7 @@ pub(crate) fn decode_stateful_scalar_run(
         return Some((value, 1, end));
     }
     if matches!(kind, StatefulScalarKind::Plane | StatefulScalarKind::Pcurve) && token == 0xec {
-        let mut image = [0; 8];
-        let start = cursor.checked_add(1)?;
-        let end = cursor.checked_add(8)?;
-        image[..7].copy_from_slice(body.get(start..end)?);
-        let value = be_f64(image);
-        return value.is_finite().then_some((value, 1, end));
+        return framed_run(body, cursor);
     }
     if matches!(kind, StatefulScalarKind::Pcurve) && token == 0xa4 {
         let (value, end) = ieee7_dict(body, cursor, DICT_A4_HEAD)?;
@@ -2889,22 +2850,14 @@ pub(crate) fn decode_stateful_scalar_run(
                 | StatefulScalarKind::RevolutionEndpoint
         ) =>
         {
-            let mut image = [0; 8];
-            let start = cursor.checked_add(1)?;
-            let end = cursor.checked_add(4)?;
-            image[..3].copy_from_slice(body.get(start..end)?);
-            (be_f64(image), 1, end)
+            framed_run(body, cursor)?
         }
         0xeb if matches!(
             kind,
             StatefulScalarKind::Pcurve | StatefulScalarKind::LegacyTwoChart
         ) =>
         {
-            let mut image = [0; 8];
-            let start = cursor.checked_add(1)?;
-            let end = cursor.checked_add(5)?;
-            image[..4].copy_from_slice(body.get(start..end)?);
-            (be_f64(image), 1, end)
+            framed_run(body, cursor)?
         }
         0x12 if matches!(kind, StatefulScalarKind::LegacyTwoChart) => {
             (named_constant(0x12)?, 1, cursor.checked_add(1)?)
@@ -2930,6 +2883,14 @@ pub(crate) fn decode_stateful_scalar_run(
         }
     };
     (run.0.is_finite() && run.2 > cursor && run.2 <= body.len()).then_some(run)
+}
+
+/// The one scalar at `cursor` as [`frame_scalar`] reads it.
+fn framed_run(body: &[u8], cursor: usize) -> Option<(f64, usize, usize)> {
+    let mut view = View::over_retained(body);
+    view.seek(cursor)?;
+    let head = view.u8()?;
+    Some((frame_scalar(head, &mut view)?, 1, view.position()))
 }
 
 pub(crate) fn pcurve_chart_coordinate(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
@@ -3161,6 +3122,17 @@ pub(crate) fn replace_constant_tail(
     Some(be_f64(raw))
 }
 
+/// The `00..02 <selector> <bytes>` form: the constant that `constant` gives for
+/// the selector, with `head + 1` low bytes replaced.
+pub(crate) fn replaced_constant(
+    head: u8,
+    view: &mut View<'_>,
+    constant: impl FnOnce(u8) -> Option<f64>,
+) -> Option<f64> {
+    let base = constant(view.u8()?)?;
+    replace_constant_tail(base, view, usize::from(head).checked_add(1)?)
+}
+
 pub(crate) fn constant_bits(selector: u8) -> Option<u64> {
     matches!(selector, 0x04 | 0x0c | 0x0f | 0x10)
         .then(|| named_constant(selector))
@@ -3172,9 +3144,10 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
     let mut raw = [0_u8; 8];
     match head {
         0x00..=0x02 => {
-            let base = f64::from_bits(constant_bits(view.u8()?)?);
-            return replace_constant_tail(base, view, usize::from(head).checked_add(1)?)
-                .filter(|value| value.is_finite());
+            return replaced_constant(head, view, |selector| {
+                constant_bits(selector).map(f64::from_bits)
+            })
+            .filter(|value| value.is_finite());
         }
         0x04 | 0x0f | 0x10 => raw = constant_bits(head)?.to_be_bytes(),
         0x18 => {}
@@ -3266,6 +3239,14 @@ pub(crate) fn decode_grouped_ieee_f64(head: u8, view: &mut View<'_>) -> Option<f
 pub(crate) fn decode_grouped_frame_scalars_prefix<const N: usize>(
     body: &[u8],
 ) -> Option<(FiniteVector<N>, usize)> {
+    let (slots, length, saw_grouped_lattice) = frame_scalar_slots(body)?;
+    saw_grouped_lattice.then_some(())?;
+    Some((FiniteVector::new(slots)?, length))
+}
+
+/// `N` consecutive scalar slots, the bytes that they occupy, and whether one
+/// of them is a grouped-lattice token.
+fn frame_scalar_slots<const N: usize>(body: &[u8]) -> Option<([f64; N], usize, bool)> {
     let mut view = View::over_retained(body);
     let mut slots = [0.0_f64; N];
     let mut filled = 0usize;
@@ -3283,8 +3264,36 @@ pub(crate) fn decode_grouped_frame_scalars_prefix<const N: usize>(
             }
         }
     }
-    saw_grouped_lattice.then_some(())?;
-    Some((FiniteVector::new(slots)?, view.read_len()))
+    Some((slots, view.read_len(), saw_grouped_lattice))
+}
+
+/// A rigid frame whose linear part can be a reflection.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RigidFrame {
+    /// The x axis, the y axis, the z axis, and the origin.
+    pub(crate) lanes: FiniteVector<12>,
+    pub(crate) mirrored: bool,
+    /// The bytes that the frame occupies.
+    pub(crate) length: usize,
+}
+
+/// Decode a row-major rotation or reflection and its origin in the §9.1
+/// `frame_scalar` lattice.
+pub(crate) fn decode_rigid_frame_prefix(body: &[u8]) -> Option<RigidFrame> {
+    let (slots, length, _) = frame_scalar_slots::<12>(body)?;
+    let mirrored = crate::vecmath::local_system_transform(slots)?
+        .rigid_mirrored(EPS_SUPPORT_FRAME_AGREEMENT)?;
+    Some(RigidFrame {
+        lanes: frame_columns(FiniteVector::new(slots)?)?,
+        mirrored,
+        length,
+    })
+}
+
+/// The columns of a row-major frame and then its origin.
+pub(crate) fn frame_columns(slots: FiniteVector<12>) -> Option<FiniteVector<12>> {
+    let columns = crate::vecmath::local_system_columns(slots.get());
+    FiniteVector::new(columns.as_flattened().try_into().ok()?)
 }
 
 /// Decode `count` consecutive scalar slots using the §9.1 `frame_scalar`

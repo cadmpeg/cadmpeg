@@ -50,6 +50,7 @@ mod units;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use crate::brep::attrib::NativeIdentity;
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -67,7 +68,7 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::{CadIr, Design};
-use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, FaceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::ExternalDocument;
@@ -119,6 +120,9 @@ pub(crate) struct Part<'a> {
     /// that the file saves for the active configuration.
     pub(crate) saved_solids: Option<usize>,
     pub(crate) persistent: Persistent<'a>,
+    /// The wrapped face lists of faces that no current body holds; only
+    /// other configurations name those faces.
+    pub(crate) held_wrapped: &'a [NativeIdentity<FaceId>],
     pub(crate) body_modifiers: &'a [(String, u32)],
     /// The Imported feature that owns the bodies of each imported-body site, by
     /// site key (spec §3.3).
@@ -314,6 +318,7 @@ pub(crate) fn project(
         mut bodies,
         saved_solids,
         persistent,
+        held_wrapped,
         body_modifiers,
         local_body_owners,
         length,
@@ -410,7 +415,7 @@ pub(crate) fn project(
         .map(|sources| states::between::joins(sources, &timeline.features));
     let base_flanges = crate::resolved_features::base_flanges::read(histories, lanes);
     let edge_flanges = crate::resolved_features::edge_flanges::read(histories, lanes);
-    let hems = crate::resolved_features::hems::read(histories, lanes);
+    let hems = crate::resolved_features::hems::read(histories, lanes, witnessed.exact_profiles);
     let corner_reliefs = crate::resolved_features::corner_reliefs::read(histories, lanes);
     let conversions = crate::resolved_features::conversions::read(histories, lanes);
     if !listed
@@ -616,6 +621,7 @@ pub(crate) fn project(
         sheet: sheet_metal::Inputs {
             base_flanges: &base_flanges,
             edge_flanges: &edge_flanges,
+            hems: &hems,
             rules: &sheet_metal_rules,
             conversions: &conversions,
             overridden: &overridden,
@@ -769,10 +775,17 @@ pub(crate) fn project(
         &brep,
         &hem::Inputs {
             hems: &hems,
+            edges: &typed.hem_edges,
+            names: &names,
             histories,
             parameters: &parameters,
             entries: &entries,
             identities: persistent.faces,
+            sketches: hem::Sketches {
+                base_flanges: &base_flanges,
+                entities: &sketches.entities,
+                stated: read,
+            },
         },
     ));
     losses.extend(corner_relief::project(
@@ -882,11 +895,13 @@ pub(crate) fn project(
                 stored: &read.configurations,
                 current: &bodies,
                 given_up: given_up_configurations,
+                held_wrapped,
             };
             let mut states = states::configuration_states(ctx, ir, &scope, &names, losses)?;
             let caps = states::between::Caps {
                 sketches: &sketches.records,
                 entities: &sketches.entities,
+                evaluated_ends: &sketches.evaluated_ends,
                 generators: names.generators(),
                 producers: timeline
                     .features
@@ -1250,6 +1265,14 @@ pub(crate) fn project(
     }
     design.sheet_metal_rules.extend(sheet_metal_rules);
     design.parameters.extend(parameters);
+    losses.extend(
+        cadmpeg_ir::design::ops::sheet_metal::refuse_k_factors_outside_sheet(
+            &mut design.sheet_metal_rules,
+            &design.parameters,
+        )
+        .into_iter()
+        .map(|refused| SldprtLossCode::DesignSheetAllowanceUnread.note(refused)),
+    );
     design.configurations.extend(configurations.records);
     design.evaluations.extend(states.evaluations);
     design.evaluations.extend(between.evaluations);

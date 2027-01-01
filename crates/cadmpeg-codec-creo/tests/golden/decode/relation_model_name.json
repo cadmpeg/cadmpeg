@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -66,8 +63,6 @@
           "native_ref": "creo:depdb:curve_expression#active-7-125"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [
         {
@@ -143,8 +138,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -164,7 +158,7 @@
       "surfaces": [],
       "vertices": []
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -199,7 +193,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -527,6 +520,7 @@
       "transferred_incomplete_hole_termination_feature_count": 0,
       "transferred_incomplete_knit_surface_feature_count": 0,
       "transferred_incomplete_other_construction_feature_count": 0,
+      "transferred_incomplete_path_sweep_feature_count": 0,
       "transferred_incomplete_pattern_feature_count": 0,
       "transferred_incomplete_recognized_feature_count": 0,
       "transferred_incomplete_revolve_extent_feature_count": 0,
@@ -692,6 +686,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:depdb:curve_expression_feature#7-125",
         "message": "Features retain only source-native semantics: creo:depdb:curve_expression_feature#7-125",
         "severity": "warning"
       }

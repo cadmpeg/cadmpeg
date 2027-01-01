@@ -10,6 +10,7 @@ use crate::design::decode::scopes::shared_frames::zero_run_end;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::loss::named_records::NamedRecords;
 use crate::metastream::next_indexed_record_offset;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -96,18 +97,14 @@ pub(crate) fn project_decal_images(
     }
     assets.sort_by(|a, b| a.id.cmp(&b.id));
     assets.dedup_by(|a, b| a.id == b.id);
-    if !unresolved_images.is_empty() {
-        losses.push(F3dLossCode::DecalImageUnresolved.note_records(
+    losses.extend(F3dLossCode::DecalImageUnresolved.note_records_if_any(
             &unresolved_images,
             "Decal feature(s) name an image basename with no unique readable archive entry; the decoder retains an external source identity for that image.",
         ));
-    }
-    if !unresolved_definitions.is_empty() {
-        losses.push(F3dLossCode::DecalDefinitionUnresolved.note_records(
+    losses.extend(F3dLossCode::DecalDefinitionUnresolved.note_records_if_any(
             &unresolved_definitions,
             "Decal feature(s) have no decoded image definition; the decoder retains the scope identity as the external image source (DR-485).",
         ));
-    }
     Ok(assets)
 }
 
@@ -378,8 +375,7 @@ fn parse_decal_placement_record(
     let u_axis = axis(cursor)?;
     let v_axis = axis(cursor.checked_add(12)?)?;
     cursor = cursor.checked_add(24)?;
-    let flag_bytes: [u8; 3] = bytes.get(cursor..cursor.checked_add(3)?)?.try_into().ok()?;
-    cursor = cursor.checked_add(3)?;
+    let flag_bytes: [u8; 3] = take_at(bytes, &mut cursor, 3)?.try_into().ok()?;
     decal_reference(bytes, cursor, typed, TYPED_PLACEMENT_SECOND_TYPE)?;
     cursor = cursor.checked_add(reference_len)?;
     if !View::f64_le_at(bytes, cursor)?.is_finite()

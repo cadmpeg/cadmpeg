@@ -8,14 +8,16 @@ use super::nurbs::{oriented_sketch_nurbs_curve, sketch_nurbs_pcurve};
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
 use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::eval::edge_range::{canonical_periodic_range, forward_arc, seam_allowance};
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, pcurve::PcurveGeometry};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::numeric::planar::segment::{angle_in_sweep, loop_winding, PlanarSegment};
+use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
+use cadmpeg_ir::scalar::is_full_turn;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::scalar::{FinitePoint2, FiniteReal, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, FiniteReal, PositiveLength};
 
 macro_rules! require_some {
     ($value:expr) => {
@@ -154,8 +156,10 @@ pub(in super::super) fn oriented_arc_range(
     };
     let span = end - start;
     if span.is_finite()
-        && (span.abs() - std::f64::consts::TAU).abs()
-            <= EPS_PARAMETER_SCALE * span.abs().max(std::f64::consts::TAU)
+        && is_full_turn(
+            span,
+            EPS_PARAMETER_SCALE * span.abs().max(std::f64::consts::TAU),
+        )
     {
         return forward_arc([start; 2]);
     }
@@ -829,21 +833,27 @@ pub(in super::super) fn point_on_profile_arc(
     tolerance: f64,
 ) -> bool {
     let (center, radius, start, delta) = arc;
-    let relative = [point[0] - center[0], point[1] - center[1]];
-    let distance = relative[0].hypot(relative[1]);
-    if !distance.is_finite()
-        || !radius.is_finite()
-        || radius <= 0.0
-        || !tolerance.is_finite()
-        || tolerance < 0.0
-        || !start.is_finite()
-        || !delta.is_finite()
-        || (distance - radius).abs() > tolerance
-    {
+    // The arc of the IR runs counterclockwise; a negative `delta` runs from the other end.
+    let [first, last] = if delta < 0.0 {
+        [start + delta, start]
+    } else {
+        [start, start + delta]
+    };
+    let (Some(center), Some(radius), Some(start), Some(end)) = (
+        FinitePoint2::new(Point2::new(center[0], center[1])),
+        PositiveLength::new(radius),
+        Angle::new(first),
+        Angle::new(last),
+    ) else {
         return false;
-    }
-    let angle = relative[1].atan2(relative[0]);
-    angle_in_sweep(angle, start, start + delta, tolerance / radius)
+    };
+    let arc = PlanarCurve::Arc {
+        center,
+        radius,
+        start,
+        end,
+    };
+    arc.passes_through(Point2::new(point[0], point[1]), tolerance)
 }
 
 pub(in super::super) fn line_arc_intersect(

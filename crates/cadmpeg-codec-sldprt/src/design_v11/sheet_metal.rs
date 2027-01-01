@@ -26,6 +26,7 @@ use super::swept::Context;
 use super::tree::Timeline;
 use super::typed::{counted_note, profile_unchecked};
 use super::{base_flange, convert, edge_flange};
+use crate::carchive::reader::FixedFace;
 use crate::history::flat_sketches::pairs;
 use crate::history::parameters::sheet_thickness_name;
 use crate::loss::SldprtLossCode;
@@ -33,6 +34,7 @@ use crate::records::FeatureHistory;
 use crate::resolved_features::base_flanges::BaseFlange;
 use crate::resolved_features::conversions::Conversion;
 use crate::resolved_features::edge_flanges::EdgeFlange;
+use crate::resolved_features::hems::Hem;
 use crate::resolved_features::template_dimensions::{same_length, TemplateDimensions};
 use crate::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
 use crate::sole::{sole, unanimous};
@@ -76,6 +78,7 @@ pub(super) fn restate_native(operation: &mut FeatureOperation, kind: SheetMetalK
 pub(super) struct Inputs<'a> {
     pub(super) base_flanges: &'a [BaseFlange],
     pub(super) edge_flanges: &'a [EdgeFlange],
+    pub(super) hems: &'a [Hem],
     pub(super) rules: &'a [SheetMetalRule],
     pub(super) conversions: &'a [Conversion],
     pub(super) overridden: &'a [Override],
@@ -542,7 +545,7 @@ pub(super) fn is_flat(feature: &Feature) -> bool {
 
 pub(super) fn fix_faces(
     timeline: &mut Timeline,
-    named: impl Fn(&Feature) -> Option<Vec<u32>>,
+    named: impl Fn(&Feature) -> Option<FixedFace>,
     names: &super::names::Names<'_>,
 ) -> Vec<LossNote> {
     let folded = folded_members(timeline);
@@ -556,7 +559,9 @@ pub(super) fn fix_faces(
         .iter_mut()
         .filter(|feature| is_flat(feature))
     {
-        let picked = named(feature).and_then(|list| {
+        let face = named(feature);
+        let differs = face.as_ref().is_some_and(|face| face.differs);
+        let picked = face.and_then(|FixedFace { list, .. }| {
             let mut picked = Picked::new(PickTarget::Entity(names.face(&list, folded)?));
             picked.native = Some(super::names::native(&list));
             Members::new(vec![picked]).ok()
@@ -568,6 +573,13 @@ pub(super) fn fix_faces(
             )));
             continue;
         };
+        if differs {
+            losses.push(SldprtLossCode::DesignFlatPatternFixedAssumed.note(format!(
+                "feature {}: the object of the flat pattern names two faces, and no field that \
+                 tells which one is fixed is known; the first is taken.",
+                feature.id
+            )));
+        }
         if let FeatureOperation::SheetMetal(sheet) = &mut feature.definition.operation {
             let after = super::container_id(cadmpeg_ir::identity_key!("timeline"));
             sheet.kind = SheetMetalKind::FlatPattern {
@@ -714,12 +726,23 @@ mod tests {
             &histories,
             &records,
         );
-        for (producer, stated) in [(10, true), (11, false), (99, false)] {
+        for (producer, stated, differs) in [
+            (10, true, false),
+            (10, true, true),
+            (11, false, false),
+            (99, false, false),
+        ] {
             let mut timeline = crate::design_v11::tree::timeline(&histories).unwrap();
-            let named =
-                |feature: &Feature| (feature.id == id(3)).then(|| vec![40, producer, 7, 0, 0, 0]);
+            let named = |feature: &Feature| {
+                let list = vec![40, producer, 7, 0, 0, 0];
+                (feature.id == id(3)).then_some(super::FixedFace { list, differs })
+            };
             let losses = super::fix_faces(&mut timeline, named, &names);
-            assert_eq!(losses.len(), if stated { 1 } else { 2 });
+            let assumed = crate::loss::SldprtLossCode::DesignFlatPatternFixedAssumed.kind();
+            let (assumed, unread): (Vec<_>, Vec<_>) =
+                losses.iter().partition(|note| note.code == assumed);
+            assert_eq!(assumed.len(), usize::from(differs));
+            assert_eq!(unread.len(), if stated { 1 } else { 2 });
             let flat = timeline.features.iter().find(|row| row.id == id(3));
             let FeatureOperation::SheetMetal(sheet) = &flat.unwrap().definition.operation else {
                 panic!("a sheet-metal feature")

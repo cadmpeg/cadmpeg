@@ -161,10 +161,7 @@ impl KnotVector {
     }
 
     pub(super) fn reverse_negated(&mut self) {
-        self.0.reverse();
-        for knot in &mut self.0 {
-            *knot = -*knot;
-        }
+        crate::scalar::arithmetic::reverse_negated_knots(&mut self.0);
     }
 
     pub(super) fn reverse_reflected(&mut self, start: FiniteReal, end: FiniteReal) -> Option<()> {
@@ -872,13 +869,18 @@ impl<P> NurbsPoles<P> {
 
     /// Rational weights in pole order, absent on a polynomial curve.
     #[must_use]
-    pub fn weights(&self) -> Option<Vec<f64>> {
+    pub(super) fn checked_weights(&self) -> Option<Vec<NonZeroReal>> {
         match self {
             Self::Polynomial { .. } => None,
-            Self::Rational { points } => {
-                Some(points.iter().map(|pole| pole.weight.get()).collect())
-            }
+            Self::Rational { points } => Some(points.iter().map(|pole| pole.weight).collect()),
         }
+    }
+
+    /// Rational weights in pole order, absent on a polynomial curve.
+    #[must_use]
+    pub fn weights(&self) -> Option<Vec<f64>> {
+        self.checked_weights()
+            .map(|weights| weights.into_iter().map(NonZeroReal::get).collect())
     }
 
     /// Reverse the pole order.
@@ -1969,16 +1971,18 @@ impl<'de> Deserialize<'de> for NurbsSurface {
     where
         D: serde::Deserializer<'de>,
     {
-        let wire = NurbsSurfaceWire::deserialize(deserializer)?;
-        let mut surface = NurbsSurface::new(
-            NurbsSurfaceAxis::new(wire.u_degree, wire.u_knots, wire.u_periodic),
-            NurbsSurfaceAxis::new(wire.v_degree, wire.v_knots, wire.v_periodic),
-            wire.poles,
-            wire.normal_reversed,
-        )
-        .map_err(serde::de::Error::custom)?;
-        surface.set_cache_fit_tolerance(wire.cache_fit_tolerance);
-        Ok(surface)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: NurbsSurfaceWire| {
+            NurbsSurface::new(
+                NurbsSurfaceAxis::new(wire.u_degree, wire.u_knots, wire.u_periodic),
+                NurbsSurfaceAxis::new(wire.v_degree, wire.v_knots, wire.v_periodic),
+                wire.poles,
+                wire.normal_reversed,
+            )
+            .map(|mut surface| {
+                surface.set_cache_fit_tolerance(wire.cache_fit_tolerance);
+                surface
+            })
+        })
     }
 }
 
@@ -2173,10 +2177,9 @@ impl JsonSchema for NurbsCurve {
 
 impl<'de> Deserialize<'de> for NurbsCurve {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = SplineWire::<Point3>::deserialize(deserializer)?;
-        SplineCurve::new(wire.degree, wire.knots, wire.poles, wire.periodic)
-            .map(Self)
-            .map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: SplineWire<Point3>| {
+            SplineCurve::new(wire.degree, wire.knots, wire.poles, wire.periodic).map(Self)
+        })
     }
 }
 
@@ -2249,6 +2252,16 @@ impl<P: CurvePole> crate::schema::rewrite::typed::RewriteIdentities for SplineCu
         &self,
         _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         _visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        Ok(())
+    }
+    fn visit_typed_references(
+        &self,
+        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        _visitor: &mut dyn FnMut(
+            &str,
+            crate::schema::rewrite::typed::ReferenceKind,
+        ) -> Result<(), cadmpeg_core::CodecError>,
     ) -> Result<(), cadmpeg_core::CodecError> {
         Ok(())
     }
@@ -2452,12 +2465,7 @@ where
 
     /// Rational weights in pole order.
     pub fn weights(&self) -> Option<Vec<NonZeroReal>> {
-        match &self.inner.poles {
-            NurbsPoles::Polynomial { .. } => None,
-            NurbsPoles::Rational { points } => {
-                Some(points.iter().map(|pole| pole.weight).collect())
-            }
-        }
+        self.inner.poles.checked_weights()
     }
 
     /// Whether the curve is periodic.

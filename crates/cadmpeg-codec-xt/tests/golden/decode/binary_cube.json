@@ -2,15 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -23,8 +18,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -1055,7 +1049,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -1088,7 +1082,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -1244,165 +1237,9 @@
           },
           "kind": "entity"
         },
-        "xt:s0:crv#0": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:crv#1": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:crv#10": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:crv#11": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:crv#2": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:crv#3": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:crv#4": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:crv#5": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:crv#6": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:crv#7": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:crv#8": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:crv#9": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:pt#0": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:pt#1": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:pt#2": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:pt#3": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:pt#4": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:pt#5": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:pt#6": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:pt#7": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
         "xt:s0:region#3": {
           "fields": {
             "body": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:surf#0": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:surf#1": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:surf#2": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:surf#3": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:surf#4": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:surf#5": {
-          "fields": {
-            "geometry": "derived"
           },
           "kind": "fields"
         }

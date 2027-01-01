@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -111,8 +108,6 @@
           "unstated": "members"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -149,8 +144,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -170,7 +164,7 @@
       "surfaces": [],
       "vertices": []
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -202,7 +196,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -541,6 +534,7 @@
       "transferred_incomplete_hole_termination_feature_count": 0,
       "transferred_incomplete_knit_surface_feature_count": 0,
       "transferred_incomplete_other_construction_feature_count": 0,
+      "transferred_incomplete_path_sweep_feature_count": 0,
       "transferred_incomplete_pattern_feature_count": 0,
       "transferred_incomplete_recognized_feature_count": 0,
       "transferred_incomplete_revolve_extent_feature_count": 0,
@@ -718,6 +712,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#8053",
         "message": "Profile sweep features retain incomplete required construction operands: creo:model:feature#8053",
         "severity": "warning"
       },
@@ -730,6 +725,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#8053",
         "message": "Extrusion travel directions are unread; source feature records remain native: creo:model:feature#8053",
         "severity": "warning"
       },
@@ -742,6 +738,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#8053",
         "message": "Extrusion start relative to the profile is unread; source feature records remain native: creo:model:feature#8053",
         "severity": "warning"
       },
@@ -754,6 +751,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#8053",
         "message": "Extrusion termination is unread; source choices and dimensions remain native: creo:model:feature#8053",
         "severity": "warning"
       }

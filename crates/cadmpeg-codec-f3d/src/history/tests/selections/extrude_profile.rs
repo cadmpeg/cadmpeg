@@ -4,6 +4,7 @@ use crate::history::profile_face_groups::bind_profile_face_group_cardinality;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::AsmDeltaState;
+use cadmpeg_f3d_native::history_records::AsmEntityVersion;
 use cadmpeg_f3d_native::history_records::AsmHistoricalCarrierBinding;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 
@@ -19,31 +20,25 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
         let member_offsets = (0..members.len())
             .map(|index| u64_from_index(index) * 11)
             .collect::<Vec<_>>();
-        json::from_value::<DesignConstructionOperandGroup>(cadmpeg_core::json!({
-            "id": format!(
-                "f3d:Design/BulkStream.dat:design-construction-operand-group#{record_index}"
+        json::from_value::<DesignConstructionOperandGroup>(
+            crate::test_support::history::operand_group_with(
+                &format!(
+                    "f3d:Design/BulkStream.dat:design-construction-operand-group#{record_index}"
+                ),
+                42,
+                &members,
+                &cadmpeg_core::json!({
+                    "scope_reference_ordinal": scope_reference_ordinal,
+                    "record_index": record_index,
+                    "class_tag": "267",
+                    "member_offsets": member_offsets,
+                    "role": 279_172_874_240_u64,
+                    "extrude_role": "profile",
+                    "paired_class_tag": "260",
+                    "paired_byte_offset": 0,
+                }),
             ),
-            "scope_record_index": 42,
-            "scope_reference_ordinal": scope_reference_ordinal,
-            "record_index": record_index,
-            "byte_offset": 0,
-            "class_tag": "267",
-            "members": members,
-            "member_offsets": member_offsets,
-            "frame": {
-                "member_count_offset": 0,
-                "opaque_index": 1,
-                "opaque_index_offset": 18,
-                "opaque_scalar": 0.0,
-                "opaque_scalar_offset": 22,
-                "variant": false
-            },
-            "role": 279_172_874_240_u64,
-            "extrude_role": "profile",
-            "role_offset": 0,
-            "paired_class_tag": "260",
-            "paired_byte_offset": 0
-        }))
+        )
         .expect("profile group")
     };
     let paired_prefix = || {
@@ -262,6 +257,7 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
         crate::test_support::history::drafted_histories([(scope.id.clone(), bound_history_id)]);
 
     let unbound = operands.clone();
+    let mut sources = crate::history::fallback_face::Withdrawals::default();
     crate::test_support::with_decode_context(|decode_ctx| {
         bind_profile_face_group_cardinality(
             decode_ctx,
@@ -270,12 +266,15 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
             &groups,
             &histories,
             &scope_histories,
-            &mut crate::history::fallback_face::Withdrawals::default(),
+            &mut sources,
         )
     })
     .unwrap();
     assert_eq!(operands[0].resolved_face_slots, [10]);
     assert_eq!(operands[1].resolved_face_slots, [11]);
+    let given =
+        [(&operands[0], 10), (&operands[1], 11)].map(|(operand, face)| (operand.id.clone(), face));
+    assert_eq!(sources.unnamed_faces, given.into_iter().collect());
     let profile = crate::test_support::with_decode_context(|decode_ctx| {
         crate::design::face_resolve::resolved_extrude_profile_face_group(
             decode_ctx,
@@ -382,31 +381,25 @@ fn profile_face_group_cardinality_emits_order_assumed_loss() {
         let member_offsets = (0..members.len())
             .map(|index| u64_from_index(index) * 11)
             .collect::<Vec<_>>();
-        json::from_value::<DesignConstructionOperandGroup>(cadmpeg_core::json!({
-            "id": format!(
-                "f3d:Design/BulkStream.dat:design-construction-operand-group#{record_index}"
+        json::from_value::<DesignConstructionOperandGroup>(
+            crate::test_support::history::operand_group_with(
+                &format!(
+                    "f3d:Design/BulkStream.dat:design-construction-operand-group#{record_index}"
+                ),
+                42,
+                &members,
+                &cadmpeg_core::json!({
+                    "scope_reference_ordinal": scope_reference_ordinal,
+                    "record_index": record_index,
+                    "class_tag": "267",
+                    "member_offsets": member_offsets,
+                    "role": 279_172_874_240_u64,
+                    "extrude_role": "profile",
+                    "paired_class_tag": "260",
+                    "paired_byte_offset": 0,
+                }),
             ),
-            "scope_record_index": 42,
-            "scope_reference_ordinal": scope_reference_ordinal,
-            "record_index": record_index,
-            "byte_offset": 0,
-            "class_tag": "267",
-            "members": members,
-            "member_offsets": member_offsets,
-            "frame": {
-                "member_count_offset": 0,
-                "opaque_index": 1,
-                "opaque_index_offset": 18,
-                "opaque_scalar": 0.0,
-                "opaque_scalar_offset": 22,
-                "variant": false
-            },
-            "role": 279_172_874_240_u64,
-            "extrude_role": "profile",
-            "role_offset": 0,
-            "paired_class_tag": "260",
-            "paired_byte_offset": 0
-        }))
+        )
         .unwrap()
     };
     let operand = |record_index, group_record_index, group_member_ordinal| {
@@ -462,7 +455,6 @@ fn profile_face_group_cardinality_emits_order_assumed_loss() {
         })
         .unwrap();
     let groups = vec![group(100, 0, vec![110, 120])];
-    let mut operands = vec![operand(110, 100, 0), operand(120, 100, 1)];
     let state = |state_id, topology, next_ref| {
         (
             AsmDeltaState {
@@ -504,43 +496,60 @@ fn profile_face_group_cardinality_emits_order_assumed_loss() {
         .into(),
         ..Default::default()
     };
-    let previous = state(1, Some(previous_topology), None);
-    let current = state(
-        2,
-        Some(AsmHistoricalTopology {
-            faces: vec![20].into(),
-            ..Default::default()
-        }),
-        Some(1),
-    );
-    let history = crate::test_support::history::history(
-        "f3d:history".into(),
-        0,
-        None,
-        false,
-        vec![previous, current],
-    );
-    let scope_histories =
-        crate::test_support::history::drafted_histories([(scope.id.clone(), history.id.clone())]);
-    let mut withdrawals = crate::history::fallback_face::Withdrawals::default();
-    crate::test_support::with_decode_context(|decode_ctx| {
-        bind_profile_face_group_cardinality(
-            decode_ctx,
-            &mut operands,
-            std::slice::from_ref(&scope),
-            &groups,
-            std::slice::from_ref(&history),
-            &scope_histories,
-            &mut withdrawals,
-        )
-    })
-    .unwrap();
-    assert_eq!(operands[0].resolved_face_slots, [10]);
-    assert_eq!(operands[1].resolved_face_slots, [11]);
     let order = crate::loss::F3dLossCode::FeatureExtrudeProfileFaceOrderAssumed.kind();
-    assert!(
-        withdrawals.losses.iter().any(|loss| loss.code == order),
-        "expected {order:?}, got {:?}",
-        withdrawals.losses
-    );
+    for (kept, deleted) in [(&[20][..], &[10, 11][..]), (&[11, 20], &[10])] {
+        let mut operands = [operand(110, 100, 0), operand(120, 100, 1)];
+        let mut previous = state(1, Some(previous_topology.clone()), None);
+        let mut current = state(
+            2,
+            Some(AsmHistoricalTopology {
+                faces: kept.to_vec().into(),
+                ..Default::default()
+            }),
+            Some(1),
+        );
+        for (state, record_ref) in [(&mut previous, 1), (&mut current, 2)] {
+            state.2 = vec![AsmEntityVersion {
+                entity_ref: 11,
+                record_ref,
+            }];
+        }
+        let history = crate::test_support::history::history(
+            "f3d:history".into(),
+            0,
+            None,
+            false,
+            vec![previous, current],
+        );
+        let scope_histories = crate::test_support::history::drafted_histories([(
+            scope.id.clone(),
+            history.id.clone(),
+        )]);
+        let mut withdrawals = crate::history::fallback_face::Withdrawals::default();
+        crate::test_support::with_decode_context(|decode_ctx| {
+            bind_profile_face_group_cardinality(
+                decode_ctx,
+                &mut operands,
+                std::slice::from_ref(&scope),
+                &groups,
+                std::slice::from_ref(&history),
+                &scope_histories,
+                &mut withdrawals,
+            )
+        })
+        .unwrap();
+        assert_eq!(operands[0].resolved_face_slots, [10]);
+        assert_eq!(operands[1].resolved_face_slots, [11]);
+        assert!(
+            withdrawals.losses.iter().any(|loss| loss.code == order),
+            "expected {order:?}, got {:?}",
+            withdrawals.losses
+        );
+        let given = operands
+            .iter()
+            .zip([10, 11])
+            .filter(|(_, face)| deleted.contains(face))
+            .map(|(operand, face)| (operand.id.clone(), face));
+        assert_eq!(withdrawals.unnamed_faces, given.collect());
+    }
 }

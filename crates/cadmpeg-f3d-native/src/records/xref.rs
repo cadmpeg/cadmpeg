@@ -11,6 +11,11 @@ cadmpeg_core::named_optional_field!(
     XrefOperationPose,
     "operation_pose"
 );
+cadmpeg_core::named_optional_field!(
+    deserialize_last_operation_record_index,
+    u64,
+    "last_operation_record_index"
+);
 cadmpeg_core::named_optional_field!(deserialize_type_guid, String, "type_guid");
 cadmpeg_core::named_optional_field!(deserialize_owner, XrefLocalOwner, "owner");
 cadmpeg_core::named_optional_field!(
@@ -168,6 +173,15 @@ pub struct XrefCurrentPose {
         deserialize_with = "deserialize_transform"
     )]
     pub transform: Option<XrefPlacementTransform>,
+    /// The timeline item that wrote the final entry of the occurrence's
+    /// operation table. Stated for an external occurrence with
+    /// `nested_contained_poses`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_last_operation_record_index"
+    )]
+    pub last_operation_record_index: Option<u64>,
     /// Whether the occurrence chain of the carrier is superseded: a move after
     /// the carrier was written left it the present chain of no instance. The
     /// decoder does not apply a superseded pose
@@ -211,6 +225,35 @@ pub struct XrefContainedPose {
         deserialize_with = "deserialize_transform"
     )]
     pub transform: Option<XrefPlacementTransform>,
+}
+
+/// The world pose that a component-path carrier stores for one occurrence two
+/// or more placements inside an external occurrence
+/// ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct XrefNestedContainedPose {
+    pub carrier_record_index: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frame_bytes: cadmpeg_ir::native::bytes::NativeBytes,
+    /// The placement records from the referenced design's occurrence to the
+    /// placed occurrence, outermost first, each in the design that stores it.
+    pub path_record_indices: Vec<u64>,
+    /// The local occurrence carriers that hold the external occurrence,
+    /// innermost first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owner_record_indices: Vec<u64>,
+    /// World pose in centimetres. `None` is the stored identity form.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_transform"
+    )]
+    pub transform: Option<XrefPlacementTransform>,
+    /// Whether the occurrence that the path names first moved after the pose of
+    /// the carrier was current. The decoder does not apply a superseded pose
+    /// ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub superseded: bool,
 }
 
 /// The world pose that a component-path carrier stores for an external
@@ -294,6 +337,10 @@ pub struct XrefReference {
     /// this external occurrence, each through this placement.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contained_poses: Vec<XrefContainedPose>,
+    /// World poses that component-path carriers store for occurrences two or
+    /// more placements inside this external occurrence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nested_contained_poses: Vec<XrefNestedContainedPose>,
     /// World poses that component-path carriers store for this external
     /// occurrence below its local owners.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -302,4 +349,24 @@ pub struct XrefReference {
     /// hidden-occurrence record hides inside this external occurrence.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_contained: Vec<u64>,
+}
+
+impl XrefReference {
+    /// The last operation of the external occurrence, where it supersedes
+    /// `pose` unless a timeline step stands between it and the carrier.
+    ///
+    /// The last operation that moved the external occurrence writes the poses
+    /// of the occurrences inside it again. A carrier written with that
+    /// operation, without one for the first placement of its path, states where
+    /// the occurrence stood before that placement moved in its own design.
+    pub fn superseding_operation(&self, pose: &XrefNestedContainedPose) -> Option<u64> {
+        let operation = self.current_pose.as_ref()?.last_operation_record_index?;
+        let [first, _, ..] = pose.path_record_indices.as_slice() else {
+            return None;
+        };
+        let first_stated = self.contained_poses.iter().any(|stated| {
+            stated.carrier_record_index > operation && stated.contained_record_index == *first
+        });
+        (pose.carrier_record_index > operation && !first_stated).then_some(operation)
+    }
 }

@@ -4,7 +4,10 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::{point_distance, sketch_geometry_parameter_range, sketch_geometry_speed_bound, Point2};
+use super::{
+    elliptical_arcs, point_distance, sketch_geometry_parameter_range, sketch_geometry_speed_bound,
+    Point2,
+};
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
@@ -52,9 +55,9 @@ impl CurvePieces {
     /// As [`Self::numbered`], for a closed spline that `count` nodes away from
     /// its ends divide. The first of its `count` pieces runs through the ends
     /// of its parameter range, and `ranges` has the two parts of this piece. A
-    /// ring along this piece lists the parts as two entries. When two nodes
-    /// divide the spline, the entries have the ordinals one and two, and the
-    /// second is the part before the end of the range when `runs` holds for it.
+    /// ring along this piece lists the parts as two entries with the ordinals one
+    /// and two, and the second is the part before the end of the range when `runs`
+    /// holds for it.
     pub(super) fn numbered_through_ends(
         &self,
         ordinal: u32,
@@ -65,7 +68,7 @@ impl CurvePieces {
         if !self.closed_spline || count < 2 || ordinal > count {
             return None;
         }
-        if (ordinal, count) == (2, 2) {
+        if ordinal == 2 {
             let part = numbered(&self.ranges, with_both_parts, with_both_parts)?;
             if runs(part) {
                 return Some(part);
@@ -185,6 +188,9 @@ pub(super) fn split_parameters(
                     }
                 }
             }
+        }
+        SketchGeometry::Curve(curve @ PlanarCurve::Ellipse { .. }) => {
+            parameters.extend(elliptical_arcs::node_angles(curve, range, nodes, tolerance));
         }
         _ => {}
     }

@@ -214,12 +214,11 @@ pub(super) fn project_feature(
                 unvalued
                     .iter()
                     .map(u32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                    .collect::<crate::loss::named_records::NamedRecords>()
             )
         };
         return Err(format!(
-            "GeometricRelationship holds {} constraints; CADIR has no constraint-set operation{left_out}",
+            "GeometricRelationship holds {} constraints; CADIR v11 has no constraint-set operation{left_out}",
             relationship.constraints.len()
         ));
     }

@@ -88,6 +88,7 @@ fn records(native: &cadmpeg_f3d_native::native::F3dNative) -> ConfigurationTarge
         parameters: &native.design_parameters,
         owners: &native.design_parameter_owners,
         scopes: &native.design_parameter_scopes,
+        operations: crate::design::features::Operations::new(),
         document: None,
     }
 }
@@ -1060,7 +1061,7 @@ fn an_authored_active_description_lost_on_v11_readback_is_charged() {
     );
     assert!(
         losses.iter().any(|loss| {
-            loss.message.contains("in CADIR")
+            loss.message.contains("CADIR v11")
                 && loss.message.contains(".description")
                 && loss.message.contains("Blue")
         }),

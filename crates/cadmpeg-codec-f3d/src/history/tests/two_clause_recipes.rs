@@ -4,8 +4,8 @@
 
 use super::one_side_recipes::{bind_recipe, bind_recipe_updating, Names};
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
-    AsmHistoricalPickTags, AsmHistoricalRelation, AsmHistoricalTopology,
+    AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPickTags, AsmHistoricalRelation,
+    AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -109,18 +109,9 @@ fn solid(
         .sort_unstable_by_key(|row| row.coedge);
     topology.persistent_subentity_tags = names
         .iter()
-        .map(
-            |&(entity_ref, token, design_references)| AsmHistoricalPersistentSubentityTag {
-                entity_kind: AsmHistoricalEntityKind::Face,
-                entity_ref,
-                selector: 1,
-                token: token.into(),
-                token_integer: 0,
-                discriminator: 0,
-                design_references: design_references.to_vec().into(),
-                ordinal: 0,
-            },
-        )
+        .map(|&(entity_ref, token, design_references)| {
+            crate::test_support::history::face_name_tag(entity_ref, token, design_references)
+        })
         .collect();
     topology
 }

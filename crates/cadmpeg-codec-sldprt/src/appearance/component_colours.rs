@@ -17,10 +17,10 @@ use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::topology::Color;
 
 use super::visual_states::{
-    self, bump_unresolved, faces_of_bodies, faces_of_others, feature_faces, merge,
-    named_configuration, own_word_runs, Choice, FeatureFaces, Inputs, Plan,
+    self, bump_unresolved, faces_of_bodies, faces_of_others, feature_faces, named_configuration,
+    FeatureFaces, Inputs, Plan,
 };
-use super::AppearanceDefinition;
+use super::{merge, AppearanceDefinition, Choice, Layer};
 use crate::brep::attrib::NativeIdentity;
 use crate::brep::feature_source::FeatureSourceId;
 use crate::carchive::display_states::{
@@ -32,17 +32,13 @@ use crate::design_read::configurations::Configuration;
 use crate::layout::visual_component_named_bodies as named_bodies;
 use crate::layout::visual_states_lead;
 use crate::sole::{sole, sole_in, unanimous};
+use crate::word::{class_tag_at, TAG_LEN};
 
 /// The kind word of a body component.
 const SOLID_KIND: u32 = 0;
 const SURFACE_KIND: u32 = 4;
 const SURFACE_CLASS: &str = "moCompSurfaceBody_c";
 const FACE_CLASS: &str = "moCompFace_c";
-/// Below the rank of the part: a face takes the colour of a cosmetic thread last.
-const THREAD_RANK: u8 = 0;
-/// The rank of a body, above the one of the part and below the one of a feature.
-const BODY_RANK: u8 = 2;
-const FEATURE_RANK: u8 = 3;
 
 /// A colour for a face, and where the component stands that has it.
 struct Pick {
@@ -66,11 +62,10 @@ impl Draft {
     fn choose<'f>(
         &mut self,
         faces: impl IntoIterator<Item = &'f FaceId>,
-        rank: u8,
+        layer: Layer,
         (section, component, assumed): (Section<'_>, &ColouredComponent, bool),
         definition: Option<&AppearanceDefinition>,
     ) {
-        let colour = definition.map(|row| row.color);
         let image = component
             .colour
             .as_ref()
@@ -83,30 +78,29 @@ impl Draft {
             (true, false) => 2,
             (true, true) => 3,
         };
+        let choice = Choice {
+            layer,
+            ordinal: section.ordinal(),
+            definition: definition.cloned(),
+        };
         let pick = || Pick {
             component: component.at,
             losses,
-            choice: Choice {
-                rank,
-                ordinal: section.ordinal(),
-                definition: definition.cloned(),
-            },
+            choice: choice.clone(),
         };
         for face in faces {
-            match self.picks.get_mut(face) {
-                None => {
-                    self.picks.insert(face.clone(), pick());
-                }
-                Some(earlier) if rank > earlier.choice.rank => *earlier = pick(),
-                Some(earlier) if rank == earlier.choice.rank => {
-                    let given = &mut earlier.choice.definition;
-                    if given.as_ref().map(|row| row.color) != colour {
-                        *given = None;
-                    } else if given.is_some() && losses < earlier.losses {
-                        *earlier = pick();
-                    }
-                }
-                Some(_) => {}
+            let Some(earlier) = self.picks.get_mut(face) else {
+                self.picks.insert(face.clone(), pick());
+                continue;
+            };
+            if earlier.choice.merge(&choice) {
+                earlier.component = component.at;
+                earlier.losses = losses;
+            } else if earlier.choice.layer == layer
+                && earlier.choice.definition.is_some()
+                && losses < earlier.losses
+            {
+                *earlier = pick();
             }
         }
     }
@@ -160,7 +154,7 @@ impl Draft {
             let choice = self.picks.get(&face).map(|pick| &pick.choice);
             let choice = choice.or_else(|| self.plan.faces.get(&face));
             let chosen = || Some(choice?.definition.as_ref()?.color.to_rgba8());
-            if stored.is_none() && choice.is_some_and(|choice| choice.rank == THREAD_RANK) {
+            if stored.is_none() && choice.is_some_and(|choice| choice.layer == Layer::Thread) {
                 target.reason = super::NO_STORED_COLOUR;
                 self.plan.assumed.push(target);
             } else if stored
@@ -283,8 +277,8 @@ impl Found {
 
     /// Gives the faces of `draft` the colours that it lacks. Where a stream stops, only a record
     /// after that place counts, because the components before it state their colours. A colour of
-    /// the part or of a body gives way to one with a higher rank, and a withheld one to a colour
-    /// that has at least its rank.
+    /// the part or of a body gives way to one of a higher layer, and a withheld one to a colour
+    /// that has at least its layer.
     ///
     /// A stream that stops has its loss, so only the colours that faces take from it count.
     fn fill(self, draft: &mut Draft) {
@@ -316,9 +310,9 @@ impl Found {
             let record = choice.definition.as_ref().map(|row| row.record_offset);
             if let Some(Pick { choice: given, .. }) = draft.picks.get(&face) {
                 let gives_way = if given.definition.is_some() {
-                    given.rank <= BODY_RANK && choice.rank > given.rank
+                    given.layer <= Layer::Body && choice.layer > given.layer
                 } else {
-                    choice.rank >= given.rank
+                    choice.layer >= given.layer
                 };
                 if record.is_none() || !gives_way {
                     continue;
@@ -558,8 +552,10 @@ pub(super) fn feature_assignments(
 /// The bodies that the unit component at the start of `bytes`, in a body component of `class`,
 /// states: the body of the component and an earlier one.
 fn body_identity(class: &str, bytes: &[u8]) -> Option<[u32; 2]> {
+    // The fields stand where they do after a class tag in its short form.
+    let (_, tag_end) = class_tag_at(bytes, named_bodies::CLASS_TOKEN)?;
+    let bytes = bytes.get(tag_end.checked_sub(TAG_LEN)?..)?;
     let bytes = bytes.get(..named_bodies::LEN)?;
-    let token = View::u16_le_at(bytes, named_bodies::CLASS_TOKEN)?;
     let kind = View::u32_le_at(bytes, named_bodies::KIND)?;
     let class_kind = if class == SURFACE_CLASS {
         SURFACE_KIND
@@ -568,10 +564,8 @@ fn body_identity(class: &str, bytes: &[u8]) -> Option<[u32; 2]> {
     };
     let identity = View::u32_le_at(bytes, named_bodies::BODY)?;
     let earlier = View::u32_le_at(bytes, named_bodies::EARLIER_BODY)?;
-    (token > 0x8000
-        && token != u16::MAX
-        && bytes.get(named_bodies::ZERO_PADDING..named_bodies::KIND)
-            == Some(&named_bodies::ZERO_PADDING_VALUE)
+    (bytes.get(named_bodies::ZERO_PADDING..named_bodies::KIND)
+        == Some(&named_bodies::ZERO_PADDING_VALUE)
         && kind == class_kind
         && identity != 0)
         .then_some([identity, earlier])
@@ -705,6 +699,15 @@ impl<'a> ScopeFaces<'a> {
     fn stores(&self, face: &FaceId, colour: Color) -> bool {
         self.stored.get(face) == Some(&colour.to_rgba8())
     }
+}
+
+/// The words of an identity object's own-word run, longest first, at least one word. A run that
+/// compares no word names a face on the producer and the timestamp alone, which the component does
+/// not state (`sldprt.md` §8).
+fn own_word_runs(own: &[u8]) -> impl Iterator<Item = &[u8]> {
+    (1..=own.len() / 4)
+        .rev()
+        .filter_map(|words| own.get(..words.checked_mul(4_usize)?))
 }
 
 /// Whether a `FACE_ID_2001` list carries the own words `own` after its first four words, whatever
@@ -1074,7 +1077,7 @@ fn draw(
         let scope = faces_of_bodies(inputs.geometry, &bodies);
         let faces = ScopeFaces::new(&inputs, &scope);
         let bodies = ScopeBodies::new(&inputs, &bodies);
-        // A withheld colour stays withheld at its rank, so each set of faces is withheld once.
+        // A withheld colour stays withheld at its layer, so each set of faces is withheld once.
         let mut scope_withheld = BTreeSet::new();
         let (mut open_withheld, mut every_withheld) = (false, false);
         let (mut nameless, mut open_of_features) = (false, false);
@@ -1102,8 +1105,8 @@ fn draw(
                 source_offset: colour.at,
                 packed_hex: Some(definition.packed_hex.clone()),
             };
-            let (rank, named) = match &component.names {
-                ComponentName::Part => (1, Some(Cow::Borrowed(&scope))),
+            let (layer, named) = match &component.names {
+                ComponentName::Part => (Layer::Part, Some(Cow::Borrowed(&scope))),
                 ComponentName::Entity(entity) if component.class == FACE_CLASS => {
                     let mut assume = |identity, reason| {
                         draft.plan.assumed.push(super::AssumedFaceTarget {
@@ -1129,7 +1132,7 @@ fn draw(
                         // The colour of a thread is the last one that a face takes.
                         FaceScope::Assumed(face, identity) if colour.of_thread => {
                             draft.threads.push(thread(&face, identity));
-                            draft.choose([&face], THREAD_RANK, place, Some(&definition));
+                            draft.choose([&face], Layer::Thread, place, Some(&definition));
                         }
                         FaceScope::Differs(face, identity) if colour.of_thread => {
                             draft.threads.push(thread(&face, identity));
@@ -1141,19 +1144,19 @@ fn draw(
                                 "the appearance colour differs from the colour stored on the \
                                  face it names",
                             ));
-                            draft.choose([&face], 4, place, None);
+                            draft.choose([&face], Layer::Face, place, None);
                         }
                         FaceScope::Assumed(face, identity) => {
                             assume(identity, super::NO_STORED_COLOUR);
-                            draft.choose([&face], 4, place, Some(&definition));
+                            draft.choose([&face], Layer::Face, place, Some(&definition));
                         }
                         FaceScope::Confirmed(confirmed) => {
-                            draft.choose(&confirmed, 4, place, Some(&definition));
+                            draft.choose(&confirmed, Layer::Face, place, Some(&definition));
                         }
                         FaceScope::Settled => {}
                         FaceScope::Unlisted(confirmed, identity) => {
                             assume(identity, "a face without an identity stores the colour");
-                            draft.choose(&confirmed, 4, place, Some(&definition));
+                            draft.choose(&confirmed, Layer::Face, place, Some(&definition));
                         }
                         FaceScope::Nameless(identity) => {
                             // One loss stands for each such component of the stream.
@@ -1179,14 +1182,14 @@ fn draw(
                                     if !std::mem::replace(&mut every_withheld, true) {
                                         let listed = faces.by_producer.values().flatten();
                                         let listed = listed.map(|identity| &identity.target);
-                                        draft.choose(listed, 4, place, None);
+                                        draft.choose(listed, Layer::Face, place, None);
                                     }
                                     (BTreeSet::new(), true)
                                 }
                             };
-                            draft.choose(&named, 4, place, None);
+                            draft.choose(&named, Layer::Face, place, None);
                             if open && !std::mem::replace(&mut open_withheld, true) {
-                                draft.choose(&faces.open, 4, place, None);
+                                draft.choose(&faces.open, Layer::Face, place, None);
                             }
                         }
                     }
@@ -1196,7 +1199,7 @@ fn draw(
                     let bytes = bytes.get(component.body..);
                     let named = bytes.and_then(|bytes| bodies.named(&component.class, bytes));
                     let settled = faces.bare.is_empty().then_some(Cow::Borrowed(&scope));
-                    (BODY_RANK, named.map(Cow::Owned).or(settled))
+                    (Layer::Body, named.map(Cow::Owned).or(settled))
                 }
                 &ComponentName::Feature { source, timestamp } => {
                     let made = faces.made_by(source, timestamp);
@@ -1235,9 +1238,9 @@ fn draw(
                             .plan
                             .unresolved_details
                             .push(owner(identity(), reason));
-                        draft.choose(uncertain, FEATURE_RANK, place, None);
+                        draft.choose(uncertain, Layer::Feature, place, None);
                         if !std::mem::replace(&mut open_of_features, true) {
-                            draft.choose(&faces.open, FEATURE_RANK, place, None);
+                            draft.choose(&faces.open, Layer::Feature, place, None);
                         }
                         continue;
                     }
@@ -1248,7 +1251,7 @@ fn draw(
                                 .plan
                                 .unresolved_details
                                 .push(owner(identity(), others));
-                            draft.choose(uncertain, FEATURE_RANK, place, None);
+                            draft.choose(uncertain, Layer::Feature, place, None);
                         }
                         if let Ok(source) = FeatureSourceId::try_from(source) {
                             draft.plan.feature_sources.insert(source);
@@ -1268,7 +1271,7 @@ fn draw(
                             }));
                         }
                         let resolved = feature.resolved.intersection(&scope);
-                        draft.choose(resolved, FEATURE_RANK, place, Some(&definition));
+                        draft.choose(resolved, Layer::Feature, place, Some(&definition));
                         continue;
                     }
                     // No single feature object states which faces the feature changes. A face that
@@ -1281,37 +1284,37 @@ fn draw(
                         settle();
                     }
                     let settled = settled.then(|| Cow::Owned(targets(made)));
-                    (FEATURE_RANK, settled)
+                    (Layer::Feature, settled)
                 }
             };
             if let Some(named) = named {
-                draft.choose(named.intersection(&scope), rank, place, Some(&definition));
+                draft.choose(named.intersection(&scope), layer, place, Some(&definition));
             } else {
                 bump_unresolved(&mut draft.plan, 1);
                 draft.plan.unresolved_details.push(owner(
                     component_identity(component, &faces),
                     "appearance target does not resolve to in-scope faces",
                 ));
-                if scope_withheld.insert(rank) {
-                    draft.choose(&scope, rank, place, None);
+                if scope_withheld.insert(layer) {
+                    draft.choose(&scope, layer, place, None);
                 }
             }
         }
         // A colour that is not known is missing where a face has none of its own and none of a
-        // component with a higher rank.
+        // component with a higher layer.
         for component in components {
             let Stated::Unclear(reason) = component.stated else {
                 continue;
             };
-            let rank = match &component.names {
-                ComponentName::Part => 1,
-                ComponentName::Feature { .. } => 3,
-                ComponentName::Entity(_) if component.class == FACE_CLASS => 4,
-                ComponentName::Entity(_) => 2,
+            let layer = match &component.names {
+                ComponentName::Part => Layer::Part,
+                ComponentName::Feature { .. } => Layer::Feature,
+                ComponentName::Entity(_) if component.class == FACE_CLASS => Layer::Face,
+                ComponentName::Entity(_) => Layer::Body,
             };
             let lacks = |face: &FaceId| {
                 let choice = draft.picks.get(face).map(|pick| &pick.choice);
-                faces.bare.contains(face) && choice.is_none_or(|choice| choice.rank <= rank)
+                faces.bare.contains(face) && choice.is_none_or(|choice| choice.layer <= layer)
             };
             let feature = || match component.names {
                 ComponentName::Feature { source, timestamp } => {

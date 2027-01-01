@@ -476,22 +476,21 @@ fn uncached_carriers_that_no_face_uses_are_dropped_alone() {
 }
 
 #[test]
-fn an_uncached_helix_surface_drops_only_the_face_on_it() {
+fn an_uncached_helix_surface_is_written_as_a_spline() {
     let mut ir = cube();
-    let face = ir.geometry.faces[0].id.as_str().to_owned();
     let owner = ir.geometry.faces[0].surface.clone();
     state_uncached_helix_surface(&mut ir, &owner);
 
     let synthesis = dropping(&ir);
-    let omitted = charged(&synthesis.losses, "iges/writer.face-omitted");
-    assert_eq!(omitted.len(), 1, "{omitted:?}");
-    assert!(omitted[0].contains(&face), "{omitted:?}");
-    assert!(omitted[0].contains(owner.as_str()), "{omitted:?}");
-    assert!(charged(&synthesis.losses, "export/output.empty").is_empty());
-    let read = IgesCodec
-        .decode(&mut Cursor::new(synthesis.bytes), &DecodeOptions::default())
-        .expect("the written file decodes");
-    assert_eq!(read.ir().geometry.faces.len(), 5);
+    for code in ["iges/writer.face-omitted", "export/output.empty"] {
+        assert!(
+            charged(&synthesis.losses, code).is_empty(),
+            "{:#?}",
+            synthesis.losses
+        );
+    }
+    let written = String::from_utf8(synthesis.bytes).expect("an ASCII file");
+    assert!(written.lines().any(|line| line.starts_with("128,")));
 }
 
 #[test]
@@ -636,4 +635,23 @@ fn dropping_one_face_per_shell_in_a_two_shell_body_keeps_remaining_faces() {
         "{omitted:?}"
     );
     assert_eq!(synthesis.counts.get("510_face"), Some(&4));
+}
+
+#[test]
+fn a_construction_without_a_carrier_is_a_free_record() {
+    let mut ir = cube();
+    let construction =
+        ProceduralSurfaceId::mint("test:model:procedural-surface#free").expect("valid identity");
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        ProceduralSurfaceDefinition::Unknown {
+            record: None,
+            cache: None,
+        },
+        None,
+    ));
+    let free = super::free_records(&ir);
+    assert!(free.contains(construction.as_str()), "{free:?}");
+    let body = ir.geometry.bodies[0].id.as_str();
+    assert!(!free.contains(body), "{free:?}");
 }

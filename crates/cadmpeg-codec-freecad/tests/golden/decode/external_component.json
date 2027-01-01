@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "unordered",
@@ -45,8 +42,6 @@
           "native_ref": "fcstd:native:object#ExternalPrototype"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -86,8 +81,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -707,7 +701,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -740,7 +734,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -959,7 +952,17 @@
     "content_digest": "<elided: digest over tolerantly compared geometry>",
     "decode_digest": "e1a563bd89e46c00237b65ac543482aaa361c833deef759164143687d0de557b",
     "file_digests": {},
-    "retained_records": {},
+    "retained_records": {
+      "fcstd:file:archive-framing#0": {
+        "bytes": {
+          "data": "UEsDBBQAAAAIAAAAIQAdUzz03wUAAAAdAAAMAAAARG9jdW1lbnQueG1sUEsDBBQAAAAIAAAAIQA/sZRHtgEAACENAAAbAAAARXh0ZXJuYWxQcm90b3R5cGUuU2hhcGUuYnJwUEsBAhQDFAAAAAgAAAAhAB1TPPTfBQAAAB0AAAwAAAAAAAAAAAAAAKSBAAAAAERvY3VtZW50LnhtbFBLAQIUAxQAAAAIAAAAIQA/sZRHtgEAACENAAAbAAAAAAAAAAAAAACkgQkGAABFeHRlcm5hbFByb3RvdHlwZS5TaGFwZS5icnBQSwUGAAAAAAIAAgCDAAAA+AcAABkAY2FkbXBlZyBDQzAgRkNTdGQgZml4dHVyZQ==",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "archive-framing",
+        "untyped": []
+      }
+    },
     "unrepresented": []
   }
 }

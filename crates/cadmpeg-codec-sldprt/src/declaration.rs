@@ -33,21 +33,41 @@ impl Declaration<'_> {
     }
 }
 
-pub(crate) fn declaration_at(bytes: &[u8], at: usize) -> Option<Declaration<'_>> {
+/// Appends the declaration of the class `name`.
+pub(crate) fn push_declaration(
+    bytes: &mut Vec<u8>,
+    schema: u16,
+    name: &str,
+) -> Result<(), std::num::TryFromIntError> {
+    let length = u16::try_from(name.len())?;
+    bytes.extend(u16::MAX.to_le_bytes());
+    bytes.extend(schema.to_le_bytes());
+    bytes.extend(length.to_le_bytes());
+    bytes.extend_from_slice(name.as_bytes());
+    Ok(())
+}
+
+/// The schema and the name bytes of the declaration header at `at`, whatever
+/// the name holds. [`declaration_at`] also asks for a class name.
+pub(crate) fn declaration_head(bytes: &[u8], at: usize) -> Option<(u16, &[u8])> {
     let start = at.checked_add(header::LEN)?;
     let head = bytes.get(at..start)?;
-    let schema = View::u16_le_at(head, header::SCHEMA)?;
-    let length = usize::from(View::u16_le_at(head, header::NAME_LENGTH)?);
-    if View::u16_le_at(head, header::TAG)? != u16::MAX
-        || schema == u16::MAX
-        || !(1..=LONGEST_NAME).contains(&length)
-    {
+    if View::u16_le_at(head, header::TAG)? != u16::MAX {
         return None;
     }
-    let end = start.checked_add(length)?;
-    let name = bytes.get(start..end)?;
+    let schema = View::u16_le_at(head, header::SCHEMA)?;
+    let length = usize::from(View::u16_le_at(head, header::NAME_LENGTH)?);
+    Some((schema, bytes.get(start..start.checked_add(length)?)?))
+}
+
+pub(crate) fn declaration_at(bytes: &[u8], at: usize) -> Option<Declaration<'_>> {
+    let (schema, name) = declaration_head(bytes, at)?;
     let letter = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
-    if name[0].is_ascii_digit() || !name.iter().all(letter) {
+    if schema == u16::MAX
+        || !(1..=LONGEST_NAME).contains(&name.len())
+        || name[0].is_ascii_digit()
+        || !name.iter().all(letter)
+    {
         return None;
     }
     Some(Declaration {

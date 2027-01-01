@@ -253,6 +253,18 @@ impl Lineage {
         self.unavailable_features.extend(marked);
     }
 
+    /// Forgets `bodies`, which no longer exist: nothing later can use the
+    /// features that made or changed them.
+    pub(super) fn drop_bodies(&mut self, bodies: &[String]) {
+        for body in bodies {
+            self.seal_body(body);
+            self.unavailable_bodies.remove(body);
+        }
+        self.active_bodies.retain(|body| !bodies.contains(body));
+        self.feature_bodies.retain(|_, body| !bodies.contains(body));
+        self.body_ids.retain(|_, body| !bodies.contains(body));
+    }
+
     pub(super) fn body_total(&self) -> BodyTotal {
         BodyTotal {
             count: self.active_bodies.len(),
@@ -690,27 +702,19 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
                 None => return Err(refuse(format!("feature {id} has unresolved suppression"))),
             }
         } else {
-            match &feature.suppressed {
-                None => false,
-                Some(Dimension::Literal(value)) => *value,
-                Some(Dimension::Parameter(id) | Dimension::Negated(id)) => {
-                    let negated = matches!(feature.suppressed, Some(Dimension::Negated(_)));
-                    match ir
-                        .design
-                        .parameters
-                        .iter()
-                        .find(|p| &p.id == id)
-                        .and_then(|p| p.value.as_ref())
+            feature
+                .suppressed_under([], |id| {
+                    match (ir.design.parameters.iter())
+                        .find(|parameter| &parameter.id == id)
+                        .and_then(|parameter| parameter.value.as_ref())
                     {
-                        Some(ParameterValue::Boolean(value)) => *value != negated,
-                        _ => return Err(refuse("a feature has unresolved suppression")),
+                        Some(ParameterValue::Boolean(value)) => Ok(Some(*value)),
+                        _ => Err(refuse("a feature has unresolved suppression")),
                     }
-                }
-            }
+                })?
+                .unwrap_or(false)
         };
-        if let Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) =
-            &feature.suppressed
-        {
+        if let Some((parameter, _)) = feature.suppressed.as_ref().and_then(Dimension::binding) {
             lineage
                 .losses
                 .get_mut()
@@ -748,11 +752,8 @@ pub(super) fn identity_state(
     position: &Position,
     limits: &ResourceLimits,
 ) -> Result<Option<ResolvedState>, CodecError> {
-    let Some(evaluation) = ir.design.evaluations.iter().find(|e| {
-        &e.scope == scope
-            && e.configuration.as_ref() == configuration
-            && e.of == Evaluated::State(position.clone())
-    }) else {
+    let of = Evaluated::State(position.clone());
+    let Some(evaluation) = ir.design.evaluation_of(Some(scope), configuration, &of) else {
         return Ok(None);
     };
     match states.resolve(&evaluation.id, limits) {

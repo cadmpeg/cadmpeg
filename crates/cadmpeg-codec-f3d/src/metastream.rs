@@ -2,6 +2,7 @@
 //! Shared Fusion `MetaStream` segment framing.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::HashSet;
 
 use cadmpeg_core::collections::insert_consistent;
@@ -51,6 +52,24 @@ pub(crate) fn indexed_header_tag(
     (View::u32_le_at(index, 0).map(u64::from) == Some(entity_id)
         || View::u64_le_at(index, 0) == Some(entity_id))
     .then_some(tag)
+}
+
+/// The `(type_guid, module)` of a sketch curve base row in a Design metastream.
+pub(crate) const SKETCH_CURVE_BASE_TYPE: (&str, &str) =
+    ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", "Geometry");
+
+/// The version of the sole type row matching `guid` (and `module`, if stated).
+pub(crate) fn sole_type_version<'a>(
+    rows: impl Iterator<Item = (&'a str, &'a str, u32)>,
+    (guid, module): (&str, Option<&str>),
+) -> Option<u32> {
+    let mut matched = rows
+        .filter(|&(row_module, row_guid, _)| {
+            module.is_none_or(|m| row_module == m) && row_guid.eq_ignore_ascii_case(guid)
+        })
+        .map(|(_, _, version)| version);
+    let version = matched.next()?;
+    matched.next().is_none().then_some(version)
 }
 
 /// The ordinal of the only row of `rows` that registers each entity, and `None`
@@ -146,6 +165,22 @@ impl MetaStream {
     /// The only type row of each entity ([`sole_rows`]).
     pub(crate) fn registrations(&self) -> FastMap<u64, Option<usize>> {
         sole_rows(self.types.iter().enumerate())
+    }
+
+    /// Entity IDs registered by any type row satisfying `predicate`.
+    pub(crate) fn entities_matching<'a>(
+        &'a self,
+        predicate: impl Fn(&SegmentTypeData) -> bool + 'a,
+    ) -> impl Iterator<Item = u64> + 'a {
+        self.types
+            .iter()
+            .filter(move |row| predicate(row))
+            .flat_map(|row| row.entities.values().copied())
+    }
+
+    /// Entity IDs registered by any type row whose GUID matches `guid`.
+    pub(crate) fn entities_for_guid<'a>(&'a self, guid: &'a str) -> impl Iterator<Item = u64> + 'a {
+        self.entities_matching(move |row| row.is_type(guid))
     }
 
     /// The version of each entity that a row of type `guid` registers, and
@@ -544,9 +579,7 @@ fn take_version_context(bytes: &[u8], at: &mut usize) -> Result<(), ParseFailure
         count_at,
     )?;
     for _ in 0..count {
-        let token_end = require(at.checked_add(8), "version-context token", *at)?;
-        require(bytes.get(*at..token_end), "version-context token", *at)?;
-        *at = token_end;
+        require(take_at(bytes, at, 8), "version-context token", *at)?;
         take_version_asset(bytes, at)?;
 
         let legacy_full_at = *at;
@@ -751,9 +784,12 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
     )?;
 
     if at < bytes.len() {
-        let end = require(at.checked_add(8), "next-entity counter", at)?;
-        require(bytes.get(at..end), "next-entity counter", at)?;
-        at = end;
+        let counter_at = at;
+        require(
+            take_at(bytes, &mut at, 8),
+            "next-entity counter",
+            counter_at,
+        )?;
     }
     if at < bytes.len() {
         take_version_context(bytes, &mut at)?;
@@ -1050,22 +1086,6 @@ pub(crate) fn indexed_record_offsets(
     LEN3_FINDER
         .find_iter(bytes)
         .filter_map(|at| indexed_record_header_at(bytes, at))
-}
-
-pub(crate) fn next_indexed_record_offset_with_index(
-    bytes: &[u8],
-    mut position: usize,
-    record_index: u32,
-) -> Option<usize> {
-    loop {
-        let offset = next_indexed_record_offset(bytes, position)?;
-        if indexed_record_header_at(bytes, offset)
-            .is_some_and(|header| header.record_index == record_index)
-        {
-            return Some(offset);
-        }
-        position = offset.checked_add(1)?;
-    }
 }
 
 #[cfg(test)]

@@ -165,6 +165,8 @@ pub fn file_source_image_id() -> cadmpeg_ir::ids::UnknownId {
 
 pub const ARCHIVE_PRODUCT_DEFINITION_ID: &str = "f3d:archive:product-definition#0";
 
+pub const FILE_ROOT_DEFINITION_ID: &str = "f3d:model:product-definition#root";
+
 pub fn archive_product_definition_id() -> cadmpeg_ir::ids::ProductDefinitionId {
     cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("f3d", "archive", "product-definition"),

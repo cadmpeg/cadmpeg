@@ -61,7 +61,15 @@ fn a_cloud_names_a_definition_of_the_document() {
     ir.model
         .point_clouds
         .push(scan("test:model:definition#missing"));
-    let found = findings(&ir);
+    let report = crate::validate::validate_neutral(&ir).expect("validate");
+    let found: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| {
+            finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+        })
+        .map(|finding| finding.message.as_str())
+        .collect();
     assert_eq!(
         found,
         ["references missing product definition `test:model:definition#missing`"]

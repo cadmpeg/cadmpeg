@@ -7,28 +7,28 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::references::WRAPPER_SUFFIX;
+use super::references::{Named, WRAPPER_SUFFIX};
 use super::surface_words::CLOSED_CLASSES;
-use crate::word::{
-    self, word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN,
-};
+use crate::stored::ScaleCenter;
+use crate::word::{self, short_class_index, tag_at, word_at, Word, LONG_TAG_WORD, TAG_LEN};
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::text::lower_hex;
+use cadmpeg_ir::scalar::Angle;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 
 use cadmpeg_container::compression::inflate_zlib_exact_owned;
-use cadmpeg_core::decode::{
-    u64_from_index, utf16le_lossy, DecodeContext, ExpandSpec, ResourceLimit, View,
-};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
 use super::layered_map::LayeredMap;
 use crate::archive::clipped;
 use crate::axis_tail::AxisTail;
-use crate::declaration::declaration_at;
-use crate::framed_string::{text_range, MARKER as STRING_MARKER};
+use crate::declaration::{declaration_at, declaration_head};
+use crate::layout::mfc_new_class_header as header;
 use crate::layout::stream_end_trailer;
 use crate::sole::sole;
+use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Stop {
@@ -169,31 +169,6 @@ impl Scale {
     /// zero, a subnormal number and a number that is not finite are no factor.
     pub(crate) fn is_stated(factors: [f64; 3]) -> bool {
         factors.into_iter().all(f64::is_normal)
-    }
-}
-
-/// The point a `moScale_c` object scales about, by its center word
-/// (sldprt.md §2.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScaleCenter {
-    Centroid,
-    Origin,
-}
-
-impl ScaleCenter {
-    pub(crate) fn from_word(word: u32) -> Option<Self> {
-        match word {
-            0 => Some(Self::Centroid),
-            1 => Some(Self::Origin),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn property(self) -> &'static str {
-        match self {
-            Self::Centroid => "Centroid",
-            Self::Origin => "Origin",
-        }
     }
 }
 
@@ -351,6 +326,8 @@ pub(crate) struct Trace {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ParameterRecord {
     pub(crate) class: Arc<str>,
+    /// The class of the object that writes the parameter in place; `None` where it stands alone.
+    pub(crate) holder: Option<Arc<str>>,
     pub(crate) name: V,
     pub(crate) value: f64,
     pub(crate) at: usize,
@@ -358,6 +335,23 @@ pub(crate) struct ParameterRecord {
     /// The object identifier after the trailer's zero byte and tolerance
     /// pointer (§2.3); `None` where the rule reads no identifier.
     pub(crate) object_id: Option<u32>,
+}
+
+/// The class of the second size of a circle that another dimension of the sketch sizes.
+const SAME_CIRCLE_CLASS: &str = "sgSameCircleDim";
+
+/// The object identifier of a parameter that has none.
+const NO_OBJECT_ID: u32 = u32::MAX;
+
+impl ParameterRecord {
+    /// Whether the parameter is the second size of a circle that another dimension sizes
+    /// (`docs/formats/sldprt.md` §2): its name pointer is null and it has no object identifier,
+    /// so it is no dimension of a feature.
+    pub(crate) fn is_same_circle_size(&self) -> bool {
+        self.holder.as_deref() == Some(SAME_CIRCLE_CLASS)
+            && self.object_id == Some(NO_OBJECT_ID)
+            && matches!(&self.name, V::Ptr(name) if name.is_null())
+    }
 }
 
 /// The class of the projection of a split line, whose end the reader keeps.
@@ -477,8 +471,7 @@ impl GlyphOutline {
                 if count < 2 {
                     return None;
                 }
-                let end = point.checked_add(count)?;
-                let points = self.points.get(point..end)?;
+                let points = take_at(&self.points, &mut point, count)?;
                 if points.iter().flatten().any(|value| !value.is_finite()) {
                     return None;
                 }
@@ -488,7 +481,6 @@ impl GlyphOutline {
                 }
                 first.get_or_insert(start);
                 previous = points.last().copied();
-                point = end;
                 segment = segment.checked_add(1_usize)?;
             }
             closed = closed.checked_add(usize::from(connected && first == previous))?;
@@ -600,16 +592,35 @@ pub(crate) enum WalkedSweepCurve {
     Class(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct WalkedSweepOptions {
     pub(crate) thin: Option<u32>,
     pub(crate) diameter_m: Option<f64>,
+    pub(crate) twist: SweepTwist,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// What the options of a sweep state about the turn of its section along the path.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) enum SweepTwist {
+    /// The options do not have the form that holds a twist.
+    #[default]
+    Unstated,
+    /// The whole turn, right-handed about the direction of the path.
+    Angle(Angle),
+    /// The options have the form that holds a twist, and their values differ or are negative.
+    Conflicting,
+}
+
+/// The values of a cosmetic thread (`moCThreadData_c`).
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ThreadValues {
     pub(crate) at: usize,
-    pub(crate) per_mm: f64,
+    /// The threads on one millimetre.
+    pub(crate) per_mm: Option<f64>,
+    /// The pitch in metres.
+    pub(crate) pitch: Option<f64>,
+    /// Its standard, its type and its size designation. An empty text states none.
+    pub(crate) names: [String; 3],
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -621,7 +632,15 @@ pub(crate) struct WalkedThread {
     pub(crate) axis: [f64; 6],
     pub(crate) start: Option<Vec<Vec<u32>>>,
     pub(crate) end: WalkedThreadEnd,
+    pub(crate) method: Option<WalkedThreadMethod>,
     pub(crate) face: Option<Vec<u32>>,
+}
+
+/// How a modeled thread changes the body with its profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WalkedThreadMethod {
+    Cut,
+    Add,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -789,6 +808,8 @@ pub(crate) enum WalkedEntity {
     },
     /// The sketch or the curve whose feature has this number.
     Curve(u32),
+    /// One contour of a sketch.
+    Contour(GuideContour),
     /// The members of an entity group.
     Group(Vec<WalkedEntity>),
 }
@@ -969,6 +990,35 @@ pub(crate) struct WalkedProjection {
     /// Whether the record names the temporary axis of the entity.
     pub(crate) axis: bool,
     pub(crate) entity: Option<WalkedEntity>,
+    /// The entity of another document that the record names.
+    pub(crate) copied: Option<WalkedCopy>,
+}
+
+/// An entity of another document, and the copy of its geometry that the reference keeps.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedCopy {
+    /// The class of the component, and the identities that it holds.
+    pub(crate) component: ForeignVertex,
+    pub(crate) held: Option<HeldCopy>,
+}
+
+/// The copy of an entity, in metres. A point, a line and an arc are in the frame of the sketch
+/// that refers to them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum HeldCopy {
+    Point([f64; 3]),
+    Line([[f64; 3]; 2]),
+    /// An arc that runs counter-clockwise about the sketch normal from the first end to the
+    /// second, or a circle where the ends are one point.
+    Arc {
+        ends: [[f64; 3]; 2],
+        center: [f64; 3],
+    },
+    /// A temporary axis, in the frame of the part.
+    Axis {
+        point: [f64; 3],
+        direction: [f64; 3],
+    },
 }
 
 /// The most identifiers of one body.
@@ -1066,6 +1116,29 @@ pub(crate) struct GuideContour {
     pub(crate) curves: Vec<u32>,
 }
 
+/// The fixed face of an object of a flat pattern.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FixedFace {
+    pub(crate) list: Vec<u32>,
+    /// Whether the second component of the object names another face.
+    pub(crate) differs: bool,
+}
+
+impl FixedFace {
+    /// The face that the two components of the object name: that of the first one.
+    pub(crate) fn of(first: Option<WalkedEntity>, second: Option<&WalkedEntity>) -> Option<Self> {
+        let Some(WalkedEntity::Face(list)) = first else {
+            return None;
+        };
+        let differs = match second {
+            None => false,
+            Some(WalkedEntity::Face(other)) => *other != list,
+            Some(_) => return None,
+        };
+        Some(Self { list, differs })
+    }
+}
+
 impl WalkedEntity {
     /// Whether the entity is a body of this part.
     pub(crate) fn is_body(&self) -> bool {
@@ -1146,6 +1219,11 @@ impl WalkedEntity {
         }
     }
 
+    /// Whether it names an edge with a reference that has no list.
+    pub(crate) fn is_unlisted_edge(&self) -> bool {
+        self.is_edge() && !matches!(self, Self::Edge(_))
+    }
+
     /// Whether it names an edge.
     pub(crate) fn names_edge(&self) -> bool {
         match self {
@@ -1174,6 +1252,9 @@ const HANDLE_RUN: [u8; 12] = [
     0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
 ];
 const HELD_LINE_REACH: usize = 64;
+/// The end of the names of the classes that hold a copy of the geometry of an entity.
+const COPY_SUFFIX: &str = "BackedUpData_c";
+const POINT_COPY_CLASS: &str = "moPointBackedUpData_c";
 
 const REFERENCE_CLASSES: &[&str] = &["moFaceRef_c", "moEdgeRef_c", "moVertexRef_c"];
 /// The identities of a curve of a sketch that others trim; the first word is its chain
@@ -1195,7 +1276,7 @@ const CURVE_CLASSES: &[&str] = &[
     "moCompReferenceCurve_c",
 ];
 /// The class of a component that names a group of entities.
-const GROUP_CLASS: &str = "moCompEntGroup_c";
+pub(super) const GROUP_CLASS: &str = "moCompEntGroup_c";
 const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
 
 /// The tables of the mesh of a macro feature: the offset of the first record of each and the
@@ -1204,6 +1285,28 @@ const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
 pub(crate) struct MacroMesh {
     pub(crate) vertices: (usize, u32),
     pub(crate) faces: (usize, u32),
+}
+
+/// What a reference of a macro feature names.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum MacroReference {
+    Entity(WalkedEntity),
+    /// The point or curve at `slot` of the sketch `sketch`.
+    InSketch {
+        sketch: u32,
+        slot: u16,
+    },
+}
+
+/// What a part of a macro feature (`moMacroFeature_c`) holds.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct WalkedMacro {
+    /// What each reference that the user selected names, in stream order.
+    pub(crate) references: Vec<Option<MacroReference>>,
+    /// The selection mark of each reference.
+    pub(crate) marks: Vec<u32>,
+    /// The name, the type word and the text of each setting.
+    pub(crate) settings: Vec<(String, u32, String)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1440,7 +1543,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) open: Vec<(Arc<str>, usize)>,
     pub(crate) checkpoints: Vec<Checkpoint>,
     /// Where each profile-family object and each object of [`CLOSED_CLASSES`], each
-    /// component and each wrapper of a component ends, by its tag position.
+    /// component, each wrapper of a component and each element of a hem edge chain ends, by its
+    /// tag position.
     pub(crate) ends: LayeredMap<usize, usize>,
     pub(crate) profile_bodies: Vec<ProfileBody>,
     pub(crate) sketch_planes: Vec<SketchPlanePointer>,
@@ -1464,13 +1568,18 @@ pub(crate) struct Reader<'b> {
     pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     edge_identities: Vec<(usize, WalkedFaceHop)>,
     edge_sides: Vec<(usize, Vec<WalkedFaceHop>)>,
+    /// The edges with a reference that has no list, such as an identity of the edge itself, each
+    /// with the lists of the two faces that bound it.
+    pub(crate) unlisted_edges: Vec<(WalkedEntity, [Vec<u32>; 2])>,
     pub(crate) end_specs: Vec<WalkedEndSpec>,
     pub(crate) end_direction: Option<[f64; 3]>,
     pub(crate) threads: Vec<WalkedThread>,
     /// The fixed face of each flat pattern object read, with its name, in stream order.
-    pub(crate) flat_faces: Vec<(String, Option<Vec<u32>>)>,
+    pub(crate) flat_faces: Vec<(String, Option<FixedFace>)>,
     /// The edge of each edge record of an edge flange, with the name of the flange, in stream order.
     pub(crate) flange_edges: Vec<(String, Option<WalkedEntity>)>,
+    /// What each element of a hem edge chain names, with where the chain starts, in stream order.
+    pub(crate) hem_chains: Vec<(usize, Named)>,
     pub(crate) lines: Vec<WalkedLine>,
     /// The parts of structural members, each with the place of its object, in stream order.
     pub(crate) member_parts: Vec<(usize, MemberPart)>,
@@ -1489,6 +1598,10 @@ pub(crate) struct Reader<'b> {
     pub(crate) surface_turns: Vec<(usize, u32)>,
     pub(crate) chamfers: Vec<WalkedChamfer>,
     pub(crate) mesh_sources: Vec<(u32, MeshSource)>,
+    pub(crate) macros: Vec<(u32, WalkedMacro)>,
+    /// The sketch and the slot that each sketch entity component names, with the place of the
+    /// component.
+    pub(crate) sketch_slots: Vec<(usize, u32, u16)>,
     pub(crate) displayed: Vec<(usize, Option<f64>)>,
     pub(crate) handle_value: Option<f64>,
     pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
@@ -1546,6 +1659,8 @@ pub(crate) struct Reader<'b> {
     component_paths: LayeredMap<usize, Arc<ComponentPath>>,
     external_features: LayeredMap<usize, [Option<String>; 2]>,
     pub(crate) contexts: Vec<WalkedContext>,
+    /// Where the seven values of each temporary axis start.
+    axes: Vec<usize>,
     pub(crate) names: LayeredMap<usize, String>,
     pub(crate) marks: Vec<MarkOwner>,
     /// Whether a jump took map indices for objects that no rule read.
@@ -1768,6 +1883,8 @@ snapshot_fields! {
         profile_names,
         member_parts,
         plain_domes,
+        sketch_slots,
+        macros,
         slots,
         selections,
         contour_holders,
@@ -1787,9 +1904,11 @@ snapshot_fields! {
         edge_refs,
         edge_identities,
         edge_sides,
+        unlisted_edges,
         threads,
         flat_faces,
         flange_edges,
+        hem_chains,
         lines,
         thread_values,
         thin_walls,
@@ -1824,6 +1943,7 @@ snapshot_fields! {
         starts,
         start_types,
         contexts,
+        axes,
         marks,
         hole_scopes,
         made_bodies,
@@ -1890,9 +2010,11 @@ impl<'b> Reader<'b> {
             edge_refs: Vec::new(),
             edge_identities: Vec::new(),
             edge_sides: Vec::new(),
+            unlisted_edges: Vec::new(),
             threads: Vec::new(),
             flat_faces: Vec::new(),
             flange_edges: Vec::new(),
+            hem_chains: Vec::new(),
             lines: Vec::new(),
             member_parts: Vec::new(),
             member_next: None,
@@ -1904,6 +2026,8 @@ impl<'b> Reader<'b> {
             surface_turns: Vec::new(),
             chamfers: Vec::new(),
             mesh_sources: Vec::new(),
+            macros: Vec::new(),
+            sketch_slots: Vec::new(),
             displayed: Vec::new(),
             handle_value: None,
             feature_children: Vec::new(),
@@ -1945,6 +2069,7 @@ impl<'b> Reader<'b> {
             external_features: LayeredMap::default(),
             start_types: Vec::new(),
             contexts: Vec::new(),
+            axes: Vec::new(),
             fr_ids: LayeredMap::default(),
             active_face_refs: Vec::new(),
             names: LayeredMap::default(),
@@ -2037,6 +2162,20 @@ impl<'b> Reader<'b> {
             Stop::Refused(_) | Stop::DepthLimit => Err(stop),
             _ => Ok(Err(stop)),
         }
+    }
+
+    /// Reads a form that the bytes can fail to have: `Ok(None)` puts the reader back where the form
+    /// started. An error passes on.
+    pub(crate) fn form<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> Res<Option<T>>,
+    ) -> Res<Option<T>> {
+        let snapshot = self.snapshot();
+        let found = read(self)?;
+        if found.is_none() {
+            self.restore(snapshot);
+        }
+        Ok(found)
     }
 
     pub(crate) fn look_ahead<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
@@ -2419,26 +2558,23 @@ impl<'b> Reader<'b> {
                     at = end;
                     continue;
                 }
-            } else if word == LONG_TAG_WORD
-                && at.checked_add(LONG_TAG_LEN).is_some_and(|end| end <= to)
-            {
-                let index_at = at.checked_add(TAG_LEN).ok_or(Stop::End(at))?;
-                let index = View::u32_le_at(bytes, index_at).ok_or(Stop::End(at))?;
-                if index & LONG_CLASS_TAG_BIT == 0 {
-                    if (1..self.counter).contains(&index) {
-                        at = at.checked_add(LONG_TAG_LEN).ok_or(Stop::End(at))?;
+            } else if word == LONG_TAG_WORD {
+                if let Some(tag) = tag_at(bytes, at).filter(|tag| tag.end <= to) {
+                    if !tag.class {
+                        if (1..self.counter).contains(&tag.index) {
+                            at = tag.end;
+                            continue;
+                        }
+                    } else if let Some(class) = self.known.get(&tag.index).cloned() {
+                        self.count_skipped_object(class, at)?;
+                        at = tag.end;
                         continue;
                     }
-                } else if let Some(class) = self.known.get(&(index & !LONG_CLASS_TAG_BIT)).cloned()
-                {
-                    self.count_skipped_object(class, at)?;
-                    at = at.checked_add(LONG_TAG_LEN).ok_or(Stop::End(at))?;
-                    continue;
                 }
-            } else if word & CLASS_TAG_BIT != 0
-                && at.checked_add(TWO_TAGS).is_some_and(|end| end <= to)
+            } else if let Some(index) = short_class_index(word)
+                .filter(|_| at.checked_add(TWO_TAGS).is_some_and(|end| end <= to))
             {
-                let class = self.known.get(&u32::from(word & !CLASS_TAG_BIT)).cloned();
+                let class = self.known.get(&u32::from(index)).cloned();
                 let next_at = at.checked_add(TAG_LEN).ok_or(Stop::End(at))?;
                 let next = View::u16_le_at(bytes, next_at).ok_or(Stop::End(at))?;
                 if let Some(class) = class.filter(|class| self.opens_object(at, class, next)) {
@@ -2481,7 +2617,7 @@ impl<'b> Reader<'b> {
                 declaration_at(self.b, after_tag).is_some_and(|found| found.is_distinct())
             }
             Word::String => true,
-            Word::Tag => self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT)),
+            Word::Tag => self.tagged_class_at(after_tag).is_some(),
             Word::Small | Word::Data if next != 0 && class.ends_with(REFERENCE_CLASS_SUFFIX) => {
                 let named = self.objs.get(&u32::from(next));
                 named.is_some_and(|named| named.starts_with(COMPONENT_CLASS_PREFIX))
@@ -2588,15 +2724,12 @@ impl<'b> Reader<'b> {
     pub(crate) fn take_tagged_object(&mut self) -> Res<()> {
         self.check_depth_stop()?;
         let at = self.p;
-        let word = self.pu16(at)?;
         let class = self
-            .known
-            .get(&u32::from(word & !CLASS_TAG_BIT))
-            .filter(|_| word & CLASS_TAG_BIT != 0 && word != NEW_CLASS_WORD)
+            .tagged_class_at(at)
             .cloned()
             .ok_or_else(|| bad(format!("no class tag at {at}")))?;
         self.count_skipped_object(class, at)?;
-        self.skip(TAG_LEN);
+        self.p = self.tag_end(at);
         Ok(())
     }
 
@@ -2688,6 +2821,21 @@ impl<'b> Reader<'b> {
         text_range(self.b, self.p).ok_or(Stop::End(self.p))
     }
 
+    /// The class that the declaration at `at` names, leaving the reader at the object's body. The
+    /// name is taken as written: a name of no known class stops the walk where it opens.
+    pub(crate) fn declared_class(&mut self, at: usize) -> Res<Arc<str>> {
+        let (_, name) = declaration_head(self.b, at).ok_or(Stop::End(at))?;
+        self.p = at
+            .checked_add(header::LEN)
+            .and_then(|start| start.checked_add(name.len()))
+            .ok_or(Stop::End(at))?;
+        Ok(name
+            .iter()
+            .map(|&byte| char::from(byte))
+            .collect::<String>()
+            .into())
+    }
+
     pub(crate) fn ptr(&mut self, want: Option<&[&str]>) -> Res<Ptr> {
         self.check_depth_stop()?;
         let w = self.u16()?;
@@ -2704,50 +2852,30 @@ impl<'b> Reader<'b> {
             return Ok(Ptr::Null);
         }
         self.last_tag = Some((at, w));
-        let opens_object = if w == LONG_TAG_WORD {
-            self.pu32(self.p)? & LONG_CLASS_TAG_BIT != 0
-        } else {
-            w & CLASS_TAG_BIT != 0
-        };
-        if opens_object {
+        if tag_at(self.b, at).is_some_and(|tag| tag.class) {
             self.check_object_depth()?;
         }
         let class: Arc<str> = if w == 0xffff {
-            self.u16()?;
-            let n = usize::from(self.u16()?);
-            let start = self.p;
-            let end = start.checked_add(n).ok_or(Stop::End(start))?;
-            let bytes = &self.b[start.min(self.b.len())..end.min(self.b.len())];
-            let class: Arc<str> = bytes
-                .iter()
-                .map(|&byte| char::from(byte))
-                .collect::<String>()
-                .into();
-            self.p = end;
-            self.note_declared_opening(self.counter, end);
+            let class = self.declared_class(at)?;
+            self.note_declared_opening(self.counter, self.p);
             self.known.insert(self.counter, class.clone());
             self.bump_counter()?;
             class
         } else if w == LONG_TAG_WORD {
-            let v = self.u32()?;
-            if v & LONG_CLASS_TAG_BIT == 0 {
-                self.note_ref_pointer(v)?;
+            self.u32()?;
+            let tag = tag_at(self.b, at).ok_or(Stop::End(at))?;
+            if !tag.class {
+                self.note_ref_pointer(tag.index)?;
                 return Ok(Ptr::Ref {
-                    index: v,
-                    class: self.objs.get(&v).cloned(),
+                    index: tag.index,
+                    class: self.objs.get(&tag.index).cloned(),
                 });
             }
             self.known
-                .get(&(v & !LONG_CLASS_TAG_BIT))
+                .get(&tag.index)
                 .cloned()
-                .ok_or_else(|| {
-                    bad(format!(
-                        "unknown long class index {}",
-                        v & !LONG_CLASS_TAG_BIT
-                    ))
-                })?
-        } else if w & CLASS_TAG_BIT != 0 {
-            let index = u32::from(w & !CLASS_TAG_BIT);
+                .ok_or_else(|| bad(format!("unknown long class index {}", tag.index)))?
+        } else if let Some(index) = short_class_index(w).map(u32::from) {
             match self.known.get(&index).cloned() {
                 Some(class) => class,
                 None => self
@@ -2883,6 +3011,8 @@ impl<'b> Reader<'b> {
             || &*class == SPLIT_PROJECTION_CLASS
             || ENTITY_CLASSES.contains(&&*class)
             || CURVE_CLASSES.contains(&&*class)
+            || &*class == GROUP_CLASS
+            || &*class == crate::sheet_classes::HEM_EDGE_CLASS
             || class.ends_with(WRAPPER_SUFFIX)
         {
             self.ends.insert(at, self.p);
@@ -2914,6 +3044,10 @@ impl<'b> Reader<'b> {
                     .contains(&&*class)
                     .then(|| self.numbered_body())
             });
+            let unlisted = entity.as_ref().filter(|entity| entity.is_unlisted_edge());
+            if let Some((edge, faces)) = unlisted.zip(self.edge_faces_in(at..self.p)) {
+                self.unlisted_edges.push((edge.clone(), faces));
+            }
             self.entities.insert(at, entity.clone());
             self.entity_reads.push((self.p, entity));
         }
@@ -2961,7 +3095,10 @@ impl<'b> Reader<'b> {
     /// The sketch or the curve feature that the component `value`, read from `at` on, names.
     fn curve_feature(&self, at: usize, value: &V) -> Option<WalkedEntity> {
         let feature = u32::try_from(value.get("fid").as_int()?).ok()?;
-        (!self.in_context(at)).then_some(WalkedEntity::Curve(feature))
+        if self.in_context(at) {
+            return None;
+        }
+        self.curve(at, feature)
     }
 
     fn entity(&self, class: &str, at: usize, value: &V) -> Option<WalkedEntity> {
@@ -3071,6 +3208,23 @@ impl<'b> Reader<'b> {
     pub(crate) fn referred(&self, at: usize) -> Option<WalkedEntity> {
         let mut read = self.trace.iter().rev();
         self.component(read.find(|object| object.at == at)?.body)
+    }
+
+    /// What the component of the sketch or the curve `feature`, whose tag stands at `at`, names:
+    /// one contour where it holds a contour chooser.
+    fn curve(&self, at: usize, feature: u32) -> Option<WalkedEntity> {
+        let mut contours = self.contours.iter().rev();
+        let Some((_, contour)) = contours.next().filter(|(end, _)| *end > at) else {
+            return Some(WalkedEntity::Curve(feature));
+        };
+        let chains = self.sketch_chains.iter().filter(|chain| chain.end > at);
+        let chain = crate::sole::sole(chains.filter(|chain| chain.contour == *contour))?;
+        (!chain.curves.is_empty()).then(|| {
+            WalkedEntity::Contour(GuideContour {
+                sketch: feature,
+                curves: chain.curves.clone(),
+            })
+        })
     }
 
     /// The members of the entity group whose tag stands at `at`: what each component in it names
@@ -3401,6 +3555,7 @@ impl<'b> Reader<'b> {
                 slot,
                 held: None,
             };
+            self.sketch_curves.insert(at, point.clone());
             self.entities.insert(at, Some(point));
         }
     }
@@ -3428,11 +3583,101 @@ impl<'b> Reader<'b> {
             .pointed_at(reference_at, pointer)
             .and_then(|at| self.trace.iter().rev().find(|object| object.at == at));
         let axis = reference.is_some_and(|object| &*object.class == "moTempAxisRef_w");
-        let entity = reference.map(|object| object.body).and_then(|at| {
-            let curve = || self.sketch_curves.get(&at).cloned();
-            self.component(at).or_else(curve)
+        let copied = reference.and_then(|reference| self.copied(reference));
+        let entity = reference
+            .filter(|_| copied.is_none())
+            .map(|object| object.body)
+            .and_then(|at| {
+                let curve = || self.sketch_curves.get(&at).cloned();
+                self.component(at).or_else(curve)
+            });
+        self.projections.push(WalkedProjection {
+            at,
+            axis,
+            entity,
+            copied,
         });
-        self.projections.push(WalkedProjection { at, axis, entity });
+    }
+
+    /// Keep that the values of a temporary axis start here.
+    pub(crate) fn note_axis(&mut self) {
+        self.axes.push(self.p);
+    }
+
+    /// The entity of another document that `reference` names through a context component.
+    fn copied(&self, reference: &Trace) -> Option<WalkedCopy> {
+        let span = reference.at..*self.ends.get(&reference.at)?;
+        let place = |own| {
+            let mut contexts = self.contexts.iter();
+            contexts
+                .find(|context| span.contains(&context.at) && context.own == own)
+                .map(|context| context.path.clone())
+        };
+        let target = Some(place(false)?);
+        let component = self.trace.iter().rev();
+        let component = component
+            .take_while(|object| object.at >= reference.at)
+            .find(|object| object.at == reference.body)?;
+        let lists = match self.sketch_curves.get(&component.at) {
+            Some(WalkedEntity::SketchCurve { sketch, slot, .. }) => {
+                vec![vec![*sketch, u32::from(*slot)]]
+            }
+            Some(WalkedEntity::SketchPoint { sketch, slot, .. }) => {
+                let slot = slot.map(u32::from);
+                vec![std::iter::once(*sketch).chain(slot).collect()]
+            }
+            _ => self.lists_in(span.clone()).unwrap_or_default(),
+        };
+        Some(WalkedCopy {
+            component: ForeignVertex {
+                class: component.class.to_string(),
+                lists,
+                place: ForeignEntity {
+                    target,
+                    own: place(true),
+                },
+            },
+            held: self.held_copy(span),
+        })
+    }
+
+    /// The copy of the geometry of an entity that the reference in `span` keeps.
+    fn held_copy(&self, span: std::ops::Range<usize>) -> Option<HeldCopy> {
+        let triple = |at: usize| {
+            let second = at.checked_add(size_of::<f64>())?;
+            let third = second.checked_add(size_of::<f64>())?;
+            let value = |at| self.pf64(at).ok().filter(|value| value.is_finite());
+            Some([value(at)?, value(second)?, value(third)?])
+        };
+        if let Some(at) = self.axes.iter().rev().find(|at| span.contains(at)) {
+            // One f64 stands before the point.
+            let point = at.checked_add(size_of::<f64>())?;
+            let direction = point.checked_add(size_of::<[f64; 3]>())?;
+            return Some(HeldCopy::Axis {
+                point: triple(point)?,
+                direction: triple(direction)?,
+            });
+        }
+        let first = self
+            .trace
+            .iter()
+            .rposition(|object| object.at == span.start)?;
+        let mut objects = self.trace.get(first..)?.iter();
+        let copy = objects.find(|object| object.class.ends_with(COPY_SUFFIX))?;
+        let position = |object: &Trace| triple(object.body);
+        let mut points = objects
+            .filter(|object| &*object.class == POINT_COPY_CLASS)
+            .map(position);
+        let mut point = || points.next().flatten();
+        match &*copy.class {
+            POINT_COPY_CLASS => position(copy).map(HeldCopy::Point),
+            "moLineBackedUpData_c" => Some(HeldCopy::Line([point()?, point()?])),
+            "moArcBackedUpData_c" => Some(HeldCopy::Arc {
+                ends: [point()?, point()?],
+                center: point()?,
+            }),
+            _ => None,
+        }
     }
 
     /// Keep the line `slot` of the sketch `sketch` that the component being read names, where its
@@ -3654,6 +3899,17 @@ impl<'b> Reader<'b> {
             let edge = self.entity_in(span);
             self.flange_edges.push((flange, edge));
         }
+    }
+
+    /// The edge that the element of a hem edge chain names to which `pointer`, read at `at`,
+    /// points.
+    pub(crate) fn hem_edge(&self, at: usize, pointer: &Ptr) -> Option<WalkedEntity> {
+        if pointer.class() != Some(crate::sheet_classes::HEM_EDGE_CLASS) {
+            return None;
+        }
+        let start = self.pointed_at(at, pointer)?;
+        let end = self.ends.get(&start).copied()?;
+        self.entity_in(start..end).filter(WalkedEntity::is_edge)
     }
 
     pub(crate) fn obj(&mut self, want: Option<&[&str]>) -> Res<Ptr> {
@@ -3891,6 +4147,17 @@ impl<'b> Reader<'b> {
 
     pub(crate) fn edge_ref_in(&self, span: std::ops::Range<usize>) -> Option<Vec<Vec<u32>>> {
         only_in(&self.edge_refs, &span).cloned()
+    }
+
+    /// The lists of the two faces that bound the one edge that the bytes `span` refer to.
+    pub(crate) fn edge_faces_in(&self, span: std::ops::Range<usize>) -> Option<[Vec<u32>; 2]> {
+        if let Some([first, second, ..]) = only_in(&self.edge_refs, &span).map(Vec::as_slice) {
+            return Some([first.clone(), second.clone()]);
+        }
+        let [first, second, ..] = only_in(&self.edge_sides, &span)?.as_slice() else {
+            return None;
+        };
+        Some([first.list()?, second.list()?])
     }
 
     pub(crate) fn note_edge_identity(&mut self, marker: usize, before: usize) {
@@ -4160,7 +4427,9 @@ impl<'b> Reader<'b> {
     pub(crate) fn retained_utf16(&self, range: Range<usize>, label: &'static str) -> Res<String> {
         self.check_depth_stop()?;
         let end = range.end;
-        let value = utf16le_lossy(self.b.get(range).ok_or(Stop::End(end))?);
+        let value = self
+            .ctx
+            .utf16le_kept(self.b.get(range).ok_or(Stop::End(end))?);
         self.ctx
             .retain_bytes(u64_from_index(value.len()), label)
             .map_err(stopped)?;

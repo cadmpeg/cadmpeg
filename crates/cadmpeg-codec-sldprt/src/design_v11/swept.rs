@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::brep::attrib::NativeIdentity;
+use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -15,6 +16,7 @@ use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::{FaceId, SurfaceId};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::topology::Face;
 
 use super::names::Names;
@@ -43,6 +45,8 @@ pub(super) struct Context<'a> {
     pub(super) spatial: &'a [super::sketch::spatial::Restated],
     pub(super) stated_profiles: HashMap<String, crate::design_read::nodes::Profile>,
     pub(super) entities: &'a [SketchEntity<Planar>],
+    /// The ends of each planar curve that states none, as evaluated.
+    pub(super) evaluated_ends: &'a HashMap<SketchEntityId, [FinitePoint2; 2]>,
     pub(super) merged: &'a [(SketchEntity<Planar>, SketchEntityId)],
     pub(super) helper_points: &'a HashMap<SketchEntityId, crate::design_read::sketches::Helper>,
     /// Each point that a record of a planar sketch states, with its helper kind.
@@ -56,6 +60,8 @@ pub(super) struct Context<'a> {
     /// The entity of the record that each handle of a sketch selects.
     pub(super) slots: &'a HashMap<(SketchId, ArrayKind, u16), SketchEntityId>,
     pub(super) stored: &'a HashMap<SketchId, Stored>,
+    /// The frame of each planar sketch in the model.
+    pub(super) frames: HashMap<SketchId, FrameValue>,
     pub(super) surfaces: &'a [Surface],
     pub(super) faces: &'a [Face],
     pub(super) last_body: Option<FeatureId>,

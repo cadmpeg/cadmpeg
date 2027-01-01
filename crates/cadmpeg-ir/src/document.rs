@@ -38,7 +38,7 @@ use crate::native::unknown::NativeUnknownRecord;
 use crate::native::Native;
 use crate::products::{Occurrence, ProductDefinition};
 use crate::subd::SubdSurface;
-use crate::tessellation::Tessellation;
+use crate::tessellation::{Meshed, Tessellation};
 use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::up_axis::UpAxis;
@@ -48,7 +48,7 @@ pub mod census;
 #[doc(hidden)]
 pub mod design_records;
 mod design_references;
-mod legacy;
+pub(crate) mod legacy;
 #[doc(hidden)]
 pub mod native_view;
 mod occurrence_references;
@@ -110,7 +110,7 @@ macro_rules! classified_arena_registry {
             solver_settings: $crate::physics::solver::SolverSettings, model, model, "Solver settings arena.", [];
             declared_measures: $crate::declared_measures::DeclaredMeasure, model, model, "Declared measure arena.", [];
             point_clouds: $crate::point_cloud::PointCloud, model, model, "Point cloud arena.", [];
-            saved_views: $crate::views::SavedView, model, model, "Saved view arena.", [];
+            saved_views: $crate::views::SavedView, model, model, "Saved view arena.", [serde(default, skip_serializing_if = "Vec::is_empty")];
             scopes: $crate::design::scope::DesignScope, design, design, "The design scopes, one per product definition that has a design.", [];
             containers: $crate::design::container::Container, design, design, "The ordered and unordered containers of the scopes' histories.", [];
             features: $crate::design::feature::Feature, design, design, "The features of the scopes' histories.", [];
@@ -128,12 +128,12 @@ macro_rules! classified_arena_registry {
             arrangements: $crate::design::configuration::Arrangement, design, design, "The arrangements of the scopes' occurrences.", [];
             publications: $crate::design::configuration::Publication, design, design, "The publications: named entry points into the scopes.", [];
             evaluations: $crate::design::evaluation::Evaluation, design, design, "The evaluations: the states of the scopes other than their current states, and aliases of current states.", [];
-            welds: $crate::design::weld::Weld, design, design, "The welds of the scopes.", [];
-            cable_routes: $crate::design::route::CableRoute, design, design, "The cable routes of the scopes.", [];
-            motion_studies: $crate::design::motion::MotionStudy, design, design, "The motion studies of the scopes.", [];
-            motion_traces: $crate::design::motion::MotionTrace, design, design, "The curves that points trace under a motion.", [];
-            contact_sets: $crate::design::motion::ContactSet, design, design, "The contact sets of the scopes.", [];
-            configuration_rules: $crate::design::configuration_rules::ConfigurationRules, design, design, "The conditional configuration rules, one list per scope that has rules.", [];
+            welds: $crate::design::weld::Weld, design, design, "The welds of the scopes.", [serde(default, skip_serializing_if = "Vec::is_empty")];
+            cable_routes: $crate::design::route::CableRoute, design, design, "The cable routes of the scopes.", [serde(default, skip_serializing_if = "Vec::is_empty")];
+            motion_studies: $crate::design::motion::MotionStudy, design, design, "The motion studies of the scopes.", [serde(default, skip_serializing_if = "Vec::is_empty")];
+            motion_traces: $crate::design::motion::MotionTrace, design, design, "The curves that points trace under a motion.", [serde(default, skip_serializing_if = "Vec::is_empty")];
+            contact_sets: $crate::design::motion::ContactSet, design, design, "The contact sets of the scopes.", [serde(default, skip_serializing_if = "Vec::is_empty")];
+            configuration_rules: $crate::design::configuration_rules::ConfigurationRules, design, design, "The conditional configuration rules, one list per scope that has rules.", [serde(default, skip_serializing_if = "Vec::is_empty")];
             setups: $crate::process::setup::Setup, process, process, "The setups: placements of workpieces on a machine.", [];
             operations: $crate::process::operation::Operation, process, process, "The operations and modifiers of the setups.", [];
             features: $crate::process::feature::MachiningFeature, process, process, "The machining features.", [];
@@ -473,6 +473,7 @@ macro_rules! declare_design {
         #[serde(deny_unknown_fields)]
         pub struct Design {
             $(
+                $(#[$attribute])*
                 #[doc = $doc]
                 pub $field: Vec<$ty>,
             )*
@@ -486,7 +487,7 @@ macro_rules! declare_design {
         /// Every design arena borrowed in canonical identity order.
         #[derive(Serialize)]
         pub(crate) struct SortedDesign<'a> {
-            $(#[serde(serialize_with = "crate::arena_records::records")] $field: Vec<&'a $ty>,)*
+            $($(#[$attribute])* #[serde(serialize_with = "crate::arena_records::records")] $field: Vec<&'a $ty>,)*
             names: &'a crate::design::names::NameTable,
         }
 
@@ -495,7 +496,7 @@ macro_rules! declare_design {
         #[derive(Serialize)]
         #[serde(rename = "Design")]
         struct DesignWriteWire<'a> {
-            $(#[serde(serialize_with = "crate::arena_records::records")] $field: &'a Vec<$ty>,)*
+            $($(#[$attribute])* #[serde(serialize_with = "crate::arena_records::records")] $field: &'a Vec<$ty>,)*
             names: &'a crate::design::names::NameTable,
         }
 
@@ -762,6 +763,18 @@ macro_rules! assert_arena_records {
     };
 }
 
+/// Whether the canonical form omits an arena with these registry attributes
+/// while it is empty (§3.6). The one attribute that the registry states omits it.
+macro_rules! omitted_while_empty {
+    () => {
+        false
+    };
+    ($attribute:meta) => {
+        true
+    };
+}
+pub(crate) use omitted_while_empty;
+
 macro_rules! declare_arena_name {
     ($($field:ident: $ty:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
         /// Name of a registered neutral arena.
@@ -809,6 +822,16 @@ macro_rules! declare_arena_name {
             #[must_use]
             pub const fn home(self) -> ArenaHome {
                 self.home
+            }
+
+            /// Whether the canonical form omits this arena while it is empty.
+            /// A home that does not hold such an arena states an empty one.
+            #[must_use]
+            pub fn omitted_while_empty(self) -> bool {
+                $(if self.key == stringify!($field) && self.home.as_str() == stringify!($home) {
+                    return omitted_while_empty!($($attribute),*);
+                })*
+                false
             }
 
             /// Parse an arena name.
@@ -934,7 +957,7 @@ macro_rules! declare_arena_name {
 }
 
 /// The IR schema version this build produces and accepts.
-pub const IR_VERSION: &str = "12";
+pub const IR_VERSION: &str = "11";
 
 /// The current IR wire version. Every value writes [`IR_VERSION`].
 /// Deserialization refuses any other version.
@@ -2035,6 +2058,20 @@ impl CadIr {
             || !self.model.point_clouds.is_empty()
     }
 
+    /// Returns whether the document holds geometry that no display mesh
+    /// stands for: a geometry carrier, a point cloud, or a mesh that is itself
+    /// geometry of its definition.
+    #[must_use]
+    pub fn has_geometry_besides_display_meshes(&self) -> bool {
+        self.geometry.has_transferred_geometry()
+            || !self.model.point_clouds.is_empty()
+            || self
+                .model
+                .tessellations
+                .iter()
+                .any(|tessellation| matches!(tessellation.of, Meshed::Definition { .. }))
+    }
+
     /// Strict parser for tests that refuses any addition to the document.
     #[doc(hidden)]
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
@@ -2052,7 +2089,12 @@ impl CadIr {
 
         let probe = crate::bounds::read_json::<VersionProbe>(s)?;
         check_ir_version(probe.ir_version.as_ref())?;
-        let wire = one_zero::from_str::<CadIrReadWire>(s)?;
+        let wire = one_zero::from_str::<CadIrReadWire>(s).map_err(|error| {
+            match legacy::omitted_arena_refusal(&error.to_string()) {
+                Some(refusal) => serde::de::Error::custom(refusal),
+                None => error,
+            }
+        })?;
         check_ir_version(wire.ir_version.as_ref())?;
         wire.check_arena_order().map_err(serde::de::Error::custom)?;
         wire.admit()

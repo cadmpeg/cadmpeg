@@ -825,3 +825,76 @@ fn decodes_alt_dim_prefixes_from_dim_object_value_and_rejects_bad_markers() {
         ]
     );
 }
+
+#[test]
+fn entity_refs_ignore_trailing_list_marker_and_reject_null_after_owner() {
+    let geo_tail = [
+        0x80, 0xf3, 0x03, 0x04, 0x01, 0xc0, 0x40, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x01,
+        0x13, 0x01,
+    ];
+
+    // Real ENT_ONE_MARKER sits immediately after OWNER_MARKER (target = line 0),
+    // while ENT_LIST_MARKER bytes appear later in the payload tail (target = line 1).
+    let mut after_owner_one = vec![0xe0, 0x38, 0x01, 0x10, 0x81, 0x80, 0x00];
+    after_owner_one.extend_from_slice(&ENT_ONE_MARKER);
+    after_owner_one.extend_from_slice(&abs_ref(0));
+    after_owner_one.extend_from_slice(&geo_tail);
+    after_owner_one.extend_from_slice(&ENT_LIST_MARKER);
+    after_owner_one.push(2);
+    after_owner_one.extend_from_slice(&abs_ref(1));
+
+    // No entity refs before or immediately after OWNER_MARKER; trailing marker is ignored.
+    let mut trailing_only = vec![0xe0, 0x38, 0x01, 0x10, 0x81, 0x80, 0x00];
+    trailing_only.extend_from_slice(&geo_tail);
+    trailing_only.extend_from_slice(&ENT_LIST_MARKER);
+    trailing_only.push(2);
+    trailing_only.extend_from_slice(&abs_ref(0));
+
+    // Null model ref (0xff) immediately after OWNER_MARKER is rejected.
+    let mut null_after_owner = vec![0xe0, 0x38, 0x01, 0x10, 0x81, 0x80, 0x00];
+    null_after_owner.extend_from_slice(&ENT_LIST_MARKER);
+    null_after_owner.extend_from_slice(&[2, 0xff]);
+    null_after_owner.extend_from_slice(&geo_tail);
+
+    let mut sketch = SKETCH_CONSTRAINTS_MARKER.to_vec();
+    sketch.push(4);
+    for idx in [2_u16, 3, 4] {
+        sketch.extend_from_slice(&abs_ref(idx));
+    }
+    let objects = vec![
+        line_obj([0, 0, 0], [1, 0, 0]),
+        line_obj([0, 1, 0], [1, 1, 0]),
+        after_owner_one,
+        trailing_only,
+        null_after_owner,
+        sketch,
+    ];
+    let l0 = test_line(0.0, 0.0, 1.0, 0.0);
+    let l1 = test_line(0.0, 1.0, 1.0, 1.0);
+    let geom_entities = BTreeMap::from([
+        (
+            0usize,
+            GeomEntityEntry {
+                object_id: 100,
+                kind: GeomEntityKind::Line,
+                curve: &l0,
+            },
+        ),
+        (
+            1usize,
+            GeomEntityEntry {
+                object_id: 101,
+                kind: GeomEntityKind::Line,
+                curve: &l1,
+            },
+        ),
+    ]);
+    let parsed = run_parse(&objects, 5, &geom_entities, &BTreeSet::new());
+    assert!(parsed.list_decoded);
+    assert_eq!(parsed.unread_count, 2);
+    assert_eq!(parsed.constraints.len(), 1);
+    assert_eq!(
+        parsed.constraints[0].kind,
+        ResolvedConstraintKind::Fixed(ResolvedConstraintOperand::Entity(100))
+    );
+}

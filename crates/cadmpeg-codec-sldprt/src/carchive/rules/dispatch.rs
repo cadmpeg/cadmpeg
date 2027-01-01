@@ -364,7 +364,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moMoldShutOffSrfData_c" => |r| feature::owner_objects(r),
         "moldLoopLink_c" => |r| feature::loop_link(r),
         "moHemEdgeChainData_c" => |r| feature::single_object(r),
-        "moHemEdgeChain_c" => |r| sketch::oblist(r),
+        "moHemEdgeChain_c" => |r| sheetmetal::hem_chain(r),
         "moHemEdgeChainElement_c" => |r| feature::single_object(r),
         "moHistoryCompItemData_c" => |r| feature::histitem(r),
         "moHistoryFeatItemData_c" => |r| feature::histitem(r),

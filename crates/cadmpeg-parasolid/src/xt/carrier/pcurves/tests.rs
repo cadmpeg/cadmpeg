@@ -308,7 +308,10 @@ fn deferred_fin_pcurve_attachment(
     }];
     let assumed = crate::test_support::with_decode_context(|ctx| {
         let budget = super::GeometryWorkBudget::from_context(ctx, 10_000);
-        super::attach_deferred_fin_pcurves_with_budget(&mut ir, &deferred, &budget)
+        budget
+            .with_workers(1, || {
+                super::attach_deferred_fin_pcurves_with_budget(&mut ir, &deferred, &budget, None)
+            })
             .expect("the deferred pass completes")
     });
     (ir, assumed)
@@ -433,7 +436,10 @@ fn deferred_ring_pcurve(vertexless_ring: bool, aside: f64) -> super::DeferredFin
     }];
     crate::test_support::with_decode_context(|ctx| {
         let budget = super::GeometryWorkBudget::from_context(ctx, 10_000);
-        super::attach_deferred_fin_pcurves_with_budget(&mut ir, &deferred, &budget)
+        budget
+            .with_workers(1, || {
+                super::attach_deferred_fin_pcurves_with_budget(&mut ir, &deferred, &budget, None)
+            })
             .expect("the deferred pass completes")
     })
 }
@@ -579,7 +585,10 @@ fn a_deferred_fin_pcurve_check_takes_its_own_slice_of_an_exhausted_budget() {
     let outcome = crate::test_support::with_decode_context(|ctx| {
         let budget = super::GeometryWorkBudget::from_context(ctx, 1);
         budget.exhaust();
-        super::attach_deferred_fin_pcurves_with_budget(&mut ir, &deferred, &budget)
+        budget
+            .with_workers(1, || {
+                super::attach_deferred_fin_pcurves_with_budget(&mut ir, &deferred, &budget, None)
+            })
             .expect("the deferred pass completes")
     });
     assert_eq!(outcome.assumed, 0);
@@ -617,18 +626,24 @@ fn a_cache_raise_check_stops_at_its_lane_slice_and_leaves_the_model_budget() {
     crate::test_support::with_decode_context(|ctx| {
         let mut checked = ir.clone();
         let model = GeometryWorkBudget::from_context(ctx, MODEL_WORK);
-        let raises = super::raise_cache_tolerances_within_lane_work(
-            &mut checked,
-            &ledger,
-            &model,
-            super::MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK,
-        )
-        .expect("the check stays within session limits");
+        let raises = model
+            .with_workers(1, || {
+                super::raise_cache_tolerances_within_lane_work(
+                    &mut checked,
+                    &ledger,
+                    &model,
+                    super::MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK,
+                )
+            })
+            .expect("the check stays within session limits");
         assert_eq!(raises, super::CacheRaises::default());
         assert_eq!(cache_tolerance(&checked), Some(SERIALIZED));
 
         let model = GeometryWorkBudget::from_context(ctx, MODEL_WORK);
-        let raises = super::raise_cache_tolerances_within_lane_work(&mut ir, &ledger, &model, 1)
+        let raises = model
+            .with_workers(1, || {
+                super::raise_cache_tolerances_within_lane_work(&mut ir, &ledger, &model, 1)
+            })
             .expect("the check stays within session limits");
         let expected = super::CacheRaises {
             missed: 0,
@@ -676,13 +691,16 @@ fn a_completed_lane_beside_its_curve_raises_the_cache_tolerance_and_is_counted()
     );
     crate::test_support::with_decode_context(|ctx| {
         let model = GeometryWorkBudget::from_context(ctx, 1 << 24);
-        let raises = super::raise_cache_tolerances_within_lane_work(
-            &mut ir,
-            &ledger,
-            &model,
-            super::MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK,
-        )
-        .expect("the check stays within session limits");
+        let raises = model
+            .with_workers(1, || {
+                super::raise_cache_tolerances_within_lane_work(
+                    &mut ir,
+                    &ledger,
+                    &model,
+                    super::MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK,
+                )
+            })
+            .expect("the check stays within session limits");
         let expected = super::CacheRaises {
             missed: 1,
             unverified: 0,
@@ -707,7 +725,7 @@ fn boundary_attempts_rejects_exhausted_forks_and_stops_when_transfers_exhaust() 
         let ctx_addr = std::ptr::from_ref(ctx).addr();
         let mut results = Vec::new();
         super::boundary_attempts(
-            (&[0usize, 1], 2),
+            &[0usize, 1],
             (&geometry, &transfers),
             &mut results,
             |_, _| true,
@@ -741,7 +759,7 @@ fn boundary_attempts_rejects_exhausted_forks_and_stops_when_transfers_exhaust() 
         let transfers = super::WorkBudget::new(5);
         let mut results = Vec::new();
         super::boundary_attempts(
-            (&[0usize, 1], 2),
+            &[0usize, 1],
             (&geometry, &transfers),
             &mut results,
             |_, _| true,
@@ -772,7 +790,7 @@ fn boundary_attempts_rejects_exhausted_forks_and_stops_when_transfers_exhaust() 
         transfers.exhaust();
         let mut results = Vec::new();
         super::boundary_attempts(
-            (&[0usize, 1, 2], 4),
+            &[0usize, 1, 2],
             (&geometry, &transfers),
             &mut results,
             |_, _| true,
@@ -1272,9 +1290,7 @@ mod fin_endpoint_key_tests {
     use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
     use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, EdgeEnds, Point, Sense, Vertex};
 
-    use super::super::{
-        attach_deferred_fin_pcurves_with_budget_and_workers_and_solves, DeferredFinPcurve,
-    };
+    use super::super::{attach_deferred_fin_pcurves_with_budget, DeferredFinPcurve};
     use crate::xt::carrier::blend::rail_inputs;
     use crate::xt::carrier::geometry_work::{
         GeometryWorkBudget, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK,
@@ -1536,10 +1552,11 @@ mod fin_endpoint_key_tests {
         solves: Option<&ReplaySolves>,
     ) -> (usize, usize, usize) {
         let budget = GeometryWorkBudget::from_context(ctx, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
-        let outcome = attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
-            ir, deferred, &budget, 1, solves,
-        )
-        .unwrap();
+        let outcome = budget
+            .with_workers(1, || {
+                attach_deferred_fin_pcurves_with_budget(ir, deferred, &budget, solves)
+            })
+            .unwrap();
         (
             ir.geometry.coedges[0].pcurves.len(),
             outcome.assumed,
@@ -1653,20 +1670,22 @@ mod fin_endpoint_key_tests {
         };
 
         // 1. Exhausted geometry_budget must NOT publish negative Ok(None) into
-        //    fin_endpoints via attach_deferred_fin_pcurves_with_budget_and_workers_and_solves.
+        //    fin_endpoints via attach_deferred_fin_pcurves_with_budget.
         let (miss_ir, miss_def, miss_blend) = blend_fin_fixture(50.0, 0.001, None);
         let miss_key = fin_key(&miss_ir, &miss_def, &miss_blend);
         let exhausted_budget =
             GeometryWorkBudget::from_context(&ctx, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
         exhausted_budget.exhaust();
-        let exhausted_outcome = attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
-            &mut miss_ir.clone(),
-            &miss_def,
-            &exhausted_budget,
-            workers,
-            Some(&solves),
-        )
-        .unwrap();
+        let exhausted_outcome = exhausted_budget
+            .with_workers(workers, || {
+                attach_deferred_fin_pcurves_with_budget(
+                    &mut miss_ir.clone(),
+                    &miss_def,
+                    &exhausted_budget,
+                    Some(&solves),
+                )
+            })
+            .unwrap();
         assert_eq!(exhausted_outcome.rejected, 1);
         solves.next_state();
         assert!(
@@ -1677,14 +1696,16 @@ mod fin_endpoint_key_tests {
         // 2. Committed non-exhausted Ok(None) IS published and replays its trace.
         let miss_budget =
             GeometryWorkBudget::from_context(&ctx, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
-        let miss_outcome = attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
-            &mut miss_ir.clone(),
-            &miss_def,
-            &miss_budget,
-            workers,
-            Some(&solves),
-        )
-        .unwrap();
+        let miss_outcome = miss_budget
+            .with_workers(workers, || {
+                attach_deferred_fin_pcurves_with_budget(
+                    &mut miss_ir.clone(),
+                    &miss_def,
+                    &miss_budget,
+                    Some(&solves),
+                )
+            })
+            .unwrap();
         assert!(!miss_budget.exhausted());
         assert_eq!(miss_outcome.rejected, 1);
         solves.next_state();
@@ -1709,14 +1730,16 @@ mod fin_endpoint_key_tests {
         let mut full_ir = ir;
         let full_budget =
             GeometryWorkBudget::from_context(&ctx, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
-        let full_outcome = attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
-            &mut full_ir,
-            &deferred,
-            &full_budget,
-            workers,
-            Some(&solves),
-        )
-        .unwrap();
+        let full_outcome = full_budget
+            .with_workers(workers, || {
+                attach_deferred_fin_pcurves_with_budget(
+                    &mut full_ir,
+                    &deferred,
+                    &full_budget,
+                    Some(&solves),
+                )
+            })
+            .unwrap();
         assert_eq!(full_ir.geometry.coedges[0].pcurves.len(), 1);
         assert_eq!((full_outcome.assumed, full_outcome.rejected), (0, 0));
         solves.next_state();
@@ -1780,4 +1803,152 @@ fn boundary_curve_speed_bound_respects_reversed_torus_frame() {
     assert!((speed_at(false, pi, du) - 8.0 * du).abs() < 1.0e-12);
     assert!((speed_at(true, 0.0, du) - 8.0 * du).abs() < 1.0e-12);
     assert!((speed_at(false, 0.0, du) - 12.0 * du).abs() < 1.0e-12);
+}
+
+#[test]
+fn a_corner_of_the_source_between_the_transfer_samples_is_in_the_transferred_pcurve() {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::math::Vector3;
+
+    let surface = |name: &str| {
+        let id = SurfaceId::mint(format!("test:transfer-corner:surface#{name}"))
+            .expect("identity grammar");
+        let plane = PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("plane");
+        (
+            id.clone(),
+            Surface::new(
+                id,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+            ),
+        )
+    };
+    let mut ir = CadIr::empty();
+    let (source, plane) = surface("1");
+    ir.geometry.surfaces.push(plane);
+    let (target, plane) = surface("2");
+    ir.geometry.surfaces.push(plane);
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let curve = CurveId::mint("test:transfer-corner:curve#1").expect("identity grammar");
+    // The corner stands between the parameters 9 and 10 that the samples of
+    // the segment from 8 to 12 read.
+    let pcurve = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 9.3, 9.5, 9.7, 64.0, 64.0],
+            [(0.0, 0.0), (9.3, 0.0), (9.5, 5.0), (9.7, 0.0), (64.0, 0.0)]
+                .map(|(u, v)| Point2::new(u, v))
+                .to_vec(),
+            None,
+            false,
+        )
+        .expect("pcurve"),
+    };
+    let corner = crate::test_support::with_decode_context(|ctx| {
+        let geometry = super::GeometryWorkBudget::from_context(ctx, 1 << 20);
+        let transfers = super::WorkBudget::new(1 << 16);
+        let grids = super::BlendGrids::new();
+        let transferred = super::transfer_intersection_pcurve(
+            &index,
+            &super::PcurveTransfer {
+                curve: &curve,
+                source_surface: &source,
+                source_pcurve: &pcurve,
+                target_surface: &target,
+                parameter_range: [0.0, 64.0],
+                tolerance: 1.0e-6,
+            },
+            &transfers,
+            &geometry,
+            &mut super::LaneGrids::new(&grids),
+        )
+        .expect("within budget")
+        .expect("transferred");
+        cadmpeg_ir::eval::decode::pcurve_uv(ctx, &transferred, 9.5)
+            .expect("point")
+            .get()
+    });
+    assert!((corner.v - 5.0).abs() < 1.0e-6, "{corner:?}");
+}
+
+#[test]
+fn a_corner_that_leaves_the_target_surface_keeps_the_transferred_pcurve() {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::math::Vector3;
+
+    let surface = |name: &str, normal| {
+        let id = SurfaceId::mint(format!("test:transfer-leaves:surface#{name}"))
+            .expect("identity grammar");
+        let plane = PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            normal,
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("plane");
+        (
+            id.clone(),
+            Surface::new(
+                id,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+            ),
+        )
+    };
+    // The planes meet in the x axis, which is `v = 0` of both.
+    let mut ir = CadIr::empty();
+    let (source, plane) = surface("1", Vector3::new(0.0, 1.0, 0.0));
+    ir.geometry.surfaces.push(plane);
+    let (target, plane) = surface("2", Vector3::new(0.0, 0.0, 1.0));
+    ir.geometry.surfaces.push(plane);
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let curve = CurveId::mint("test:transfer-leaves:curve#1").expect("identity grammar");
+    // The source leaves the target surface at its knot 9.5, which no uniform
+    // sample reads.
+    let pcurve = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 9.3, 9.5, 9.7, 64.0, 64.0],
+            [(0.0, 0.0), (9.3, 0.0), (9.5, 5.0), (9.7, 0.0), (64.0, 0.0)]
+                .map(|(u, v)| Point2::new(u, v))
+                .to_vec(),
+            None,
+            false,
+        )
+        .expect("pcurve"),
+    };
+    let point = crate::test_support::with_decode_context(|ctx| {
+        let geometry = super::GeometryWorkBudget::from_context(ctx, 1 << 20);
+        let transfers = super::WorkBudget::new(1 << 16);
+        let grids = super::BlendGrids::new();
+        let transferred = super::transfer_intersection_pcurve(
+            &index,
+            &super::PcurveTransfer {
+                curve: &curve,
+                source_surface: &source,
+                source_pcurve: &pcurve,
+                target_surface: &target,
+                parameter_range: [0.0, 64.0],
+                tolerance: 1.0e-6,
+            },
+            &transfers,
+            &geometry,
+            &mut super::LaneGrids::new(&grids),
+        )
+        .expect("within budget")
+        .expect("transferred");
+        cadmpeg_ir::eval::decode::pcurve_uv(ctx, &transferred, 9.5)
+            .expect("point")
+            .get()
+    });
+    assert!(
+        (point.u - 9.5).abs() < 1.0e-6 && point.v.abs() < 1.0e-6,
+        "{point:?}"
+    );
 }

@@ -25,6 +25,7 @@ use cadmpeg_ir::scalar::Angle;
 use std::collections::BTreeSet;
 use std::f64::consts::{PI, TAU};
 
+mod cut_by_lost_curve;
 mod later_curves;
 
 const BOTTOM: u64 = 103;
@@ -100,6 +101,8 @@ struct Case<'a> {
     cap: Option<(f64, f64)>,
     group: bool,
     twin: bool,
+    /// A curve whose record has no geometry that is read.
+    unread: Option<u64>,
 }
 
 impl Default for Case<'_> {
@@ -118,6 +121,7 @@ impl Default for Case<'_> {
             cap: None,
             group: false,
             twin: false,
+            unread: None,
         }
     }
 }
@@ -261,6 +265,9 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
             )
             .unwrap(),
         ));
+    }
+    if let Some(id) = case.unread {
+        curves.push(stream_sketch_curve(61, id, secondary(id)));
     }
     if case.twin {
         curves.push(stream_sketch_curve(60, LEFT, TWIN));
@@ -450,7 +457,7 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &groups,
+                    groups: &crate::design::scope_members::ScopeGroups::of(&groups),
                     paths: EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: if case.form == Form::Nested {
@@ -963,6 +970,43 @@ fn bind_line_beside_holes(
         profile: &[],
         ..Case::default()
     })
+}
+
+#[test]
+fn a_hole_of_an_outline_that_is_stored_several_times_is_one_hole() {
+    let hole: [Stored; 4] = HOLE.map(|id| (id, true, [1, 1]));
+    let left = [&LEFT_PART[..], &hole[..]].concat();
+    let right = right_part((DIVIDER, true, [1, 1]));
+    let bound = bind(Case {
+        segments: &[&RECTANGLE[..], &square(HOLE, (4.0, 4.0), 2.0)[..]].concat(),
+        loops: &[
+            (true, &OUTLINE),
+            (false, &hole),
+            (true, &OUTLINE),
+            (false, &hole),
+        ],
+        parts: &[&left, &right],
+        tracked: Vec::new(),
+        profile: &[],
+        ..Case::default()
+    });
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile else {
+        panic!("no regions: {:?}", bound.losses);
+    };
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = regions.as_slice()
+    else {
+        panic!("not one trimmed region");
+    };
+    assert_eq!(outer_boundary.as_slice().len(), 4);
+    let [hole] = hole_boundaries.as_slice() else {
+        panic!("not one hole");
+    };
+    assert_eq!(hole.as_slice().len(), 4);
+    let assumed = F3dLossCode::FeatureProfilePartsOutlineAssumed.kind();
+    assert!(bound.losses.iter().any(|loss| loss.code == assumed));
 }
 
 /// The line runs from the inside of the hole to the bottom of the outline. The

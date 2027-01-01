@@ -31,6 +31,7 @@ pub mod io;
 pub mod iter_wire;
 mod json_macro;
 pub mod matching;
+pub mod mfc_string;
 pub mod nonempty;
 pub mod parallelism;
 pub mod printable;

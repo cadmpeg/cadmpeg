@@ -282,7 +282,10 @@ fn a_canvas_and_a_decal_take_the_names_of_their_image_records() {
     ];
     let named = |canvases: &[DesignCanvasImage], decals: &[DesignDecalImage]| {
         let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes);
-        let ordinals = crate::design::features::ordinals(&scopes, &timelines);
+        let ordinals = crate::design::features::ordinals(
+            &scopes,
+            crate::design::test_support::order_of(&timelines),
+        );
         let mut losses = Vec::new();
         let mut features = crate::design::features::read(&scopes, &ordinals, &[], &mut losses);
         super::names(&mut features, canvases, decals, &mut losses);

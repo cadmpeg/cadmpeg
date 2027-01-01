@@ -377,6 +377,35 @@ fn a_linked_scope_that_repeats_an_item_consumes_as_a_timeline_item() {
 }
 
 #[test]
+fn an_extrude_consumes_through_its_run_with_three_or_one_zero_before_its_table() {
+    const TABLE_AND_TAIL: usize = size_of::<u32>() + LOCAL_REFERENCE_LEN + 4;
+    for (zeros, consumers) in [(3, &[40][..]), (2, &[]), (1, &[40])] {
+        let runs = Runs {
+            prologue: PROLOGUE,
+            created: &[],
+            consumed: &[30],
+            typed: false,
+        };
+        let (mut bytes, mut meta) = extrude_source(1, &runs, true);
+        let removed = 3 - zeros;
+        let group = usize::try_from(meta.records[3].bulk_offset).unwrap();
+        let table = group - TABLE_AND_TAIL;
+        assert_eq!(View::u32_le_at(&bytes, table), Some(1));
+        bytes.drain(table - removed..table);
+        meta.records[3] = primary_record(GROUP, group - removed);
+        let expected: HashMap<_, _> = consumers
+            .iter()
+            .map(|scope| (50, BTreeSet::from([*scope])))
+            .collect();
+        assert_eq!(
+            consumption(&bytes, &meta),
+            (expected, BTreeSet::new()),
+            "{zeros} zero bytes"
+        );
+    }
+}
+
+#[test]
 fn an_extrude_that_two_rows_register_has_no_version_and_consumes_once() {
     const OTHER: &str = "0F1E2D3C-4B5A-4978-8695-A4B3C2D1E0F0";
     let bodies = |version, consumed, again: Option<&str>| {

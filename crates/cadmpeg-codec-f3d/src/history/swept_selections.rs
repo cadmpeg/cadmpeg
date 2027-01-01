@@ -22,9 +22,10 @@ use crate::design::decode::operands::sketch_profiles::{
 };
 use crate::design::extrude_travel::LimitGroups;
 use crate::design::extrusions::Extrusion;
-use crate::design::face_resolve::{body_recipe_faces, group_faces};
+use crate::design::face_resolve::{body_recipe_faces, group_faces, FaceGroupMembers};
 use crate::design::profile_select::ellipse_rings::stated_regions;
 use crate::design::revolutions::Revolution;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::{Operands, ScopeGroups};
 use crate::design::trimmed_regions::TrimmedRegions;
 use crate::history::extrude_target::Targets;
@@ -48,6 +49,7 @@ use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOp
 
 pub(crate) struct Sources<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) faces: &'a [DesignFaceOperand],
     pub(crate) bodies: &'a [DesignBodyRecipeOperand],
@@ -154,13 +156,17 @@ pub(crate) fn read<'a>(
     let groups = ScopeGroups::of(sources.groups);
     let operands = (&Operands::of(sources.bodies), &faces);
     for scope in sources.scopes {
-        for (group, state_id, slots, body) in
-            limits(scope, groups.of_scope(scope), targets, operands)
-        {
+        let history_known = sources.scope_histories.of(&scope.id).is_some();
+        for (group, state_id, slots, body) in limits(
+            (scope, history_known),
+            groups.of_scope(scope),
+            targets,
+            operands,
+        ) {
             selected.faces(sources.groups, &faces, &group, state_id, &slots, false);
             // A limit takes one face or one body. Several faces of a body are
             // that body, not a set that the group selects beside its members.
-            if body && slots.len() > 1 {
+            if body && slots.len() != 1 {
                 if let Some(selection) = selected.groups.get_mut(&group) {
                     selection.member_slots.clear();
                 }
@@ -240,7 +246,7 @@ impl Selected {
 }
 
 fn limits(
-    scope: &DesignParameterScope,
+    (scope, history_known): (&DesignParameterScope, bool),
     groups: &[&DesignConstructionOperandGroup],
     targets: &Targets,
     (bodies, faces): (
@@ -271,11 +277,11 @@ fn limits(
     let limit = |group: &DesignConstructionOperandGroup| {
         let body = group.extrude_face_role().is_none();
         let (state_id, slots) = match target {
-            _ if body => body_recipe_faces(scope, group, bodies),
+            _ if body => body_recipe_faces(scope, history_known, group, bodies),
             Some(target) if target.group == group.id => {
                 target.face.map(|(state_id, slot)| (state_id, vec![slot]))
             }
-            _ => group_faces(scope, group, faces),
+            _ => group_faces(scope, group, faces, FaceGroupMembers::Resolved),
         }?;
         Some((group.id.clone(), state_id, slots, body))
     };

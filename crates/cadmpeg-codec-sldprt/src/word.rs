@@ -7,7 +7,7 @@
 
 use cadmpeg_core::decode::View;
 
-use crate::framed_string::MARKER as STRING_MARKER;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 pub(crate) const CLASS_TAG_BIT: u16 = 0x8000;
 
@@ -23,29 +23,54 @@ pub(crate) const TAG_LEN: usize = 2;
 /// The length of the long form, a u16 `0x7fff` and a u32.
 pub(crate) const LONG_TAG_LEN: usize = 6;
 
-/// The map index that the class tag at `at` names, and where the tag ends: a u16 with bit 15 set, or u16 `0x7fff`
-/// and a u32 with bit 31 set.
-pub(crate) fn class_tag_at(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
-    let word = View::u16_le_at(bytes, at)?;
-    if word == LONG_TAG_WORD {
-        let long = View::u32_le_at(bytes, at.checked_add(TAG_LEN)?)?;
-        return (long & LONG_CLASS_TAG_BIT != 0)
-            .then_some((long & !LONG_CLASS_TAG_BIT, at.checked_add(LONG_TAG_LEN)?));
-    }
-    is_class_token(word).then_some((u32::from(word & !CLASS_TAG_BIT), at.checked_add(TAG_LEN)?))
+/// A class tag or back-reference: a u16, or u16 `0x7fff` and a u32. The top bit of the number is set in a class tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TagWord {
+    /// The number as stored, with its top bit.
+    pub(crate) raw: u32,
+    /// The number without its top bit.
+    pub(crate) index: u32,
+    pub(crate) class: bool,
+    pub(crate) end: usize,
 }
 
-/// The map index that the back-reference at `at` names, and where the reference ends: a non-zero u16 with bit 15
-/// clear, or u16 `0x7fff` and a non-zero u32 with bit 31 clear.
-pub(crate) fn back_ref_at(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
+pub(crate) fn tag_at(bytes: &[u8], at: usize) -> Option<TagWord> {
     let word = View::u16_le_at(bytes, at)?;
-    let (index, class_bit, len) = if word == LONG_TAG_WORD {
+    let (raw, class_bit, len) = if word == LONG_TAG_WORD {
         let long = View::u32_le_at(bytes, at.checked_add(TAG_LEN)?)?;
         (long, LONG_CLASS_TAG_BIT, LONG_TAG_LEN)
     } else {
         (u32::from(word), u32::from(CLASS_TAG_BIT), TAG_LEN)
     };
-    (index != 0 && index & class_bit == 0).then_some((index, at.checked_add(len)?))
+    Some(TagWord {
+        raw,
+        index: raw & !class_bit,
+        class: raw & class_bit != 0,
+        end: at.checked_add(len)?,
+    })
+}
+
+/// The map index that the class tag at `at` names, and where the tag ends: a tag with its top bit set that is not the
+/// word that opens a declaration.
+pub(crate) fn class_tag_at(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
+    let tag = tag_at(bytes, at).filter(|tag| tag.class && tag.raw != u32::from(u16::MAX))?;
+    Some((tag.index, tag.end))
+}
+
+/// The map index of the class tag that ends at `end`, in either form, and where the tag starts.
+pub(crate) fn class_tag_before(bytes: &[u8], end: usize) -> Option<(u32, usize)> {
+    [LONG_TAG_LEN, TAG_LEN].into_iter().find_map(|len| {
+        let start = end.checked_sub(len)?;
+        let (index, stop) = class_tag_at(bytes, start)?;
+        (stop == end).then_some((index, start))
+    })
+}
+
+/// The map index that the back-reference at `at` names, and where the reference ends: a non-zero number with its top
+/// bit clear.
+pub(crate) fn back_ref_at(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
+    let tag = tag_at(bytes, at).filter(|tag| !tag.class && tag.index != 0)?;
+    Some((tag.index, tag.end))
 }
 
 /// Where the class tag or back-reference at `at` ends.
@@ -82,6 +107,11 @@ fn tag_bytes(index: u32, short_bit: u16, long_bit: u32) -> Vec<u8> {
 /// Whether `word` is a class tag in its short form: bit 15 set, and not the word that opens a declaration.
 pub(crate) fn is_class_token(word: u16) -> bool {
     word & CLASS_TAG_BIT != 0 && word != u16::MAX
+}
+
+/// The map index of the short class tag `word`, for a place whose layout holds one u16.
+pub(crate) fn short_class_index(word: u16) -> Option<u16> {
+    is_class_token(word).then_some(word & !CLASS_TAG_BIT)
 }
 
 /// Whether `w` can open an object: the first word of a declaration, of a class tag or of its long form.
@@ -246,7 +276,7 @@ pub(crate) fn word_at(payload: &[u8], at: usize) -> Word {
         == Some(&STRING_MARKER[..])
     {
         Word::String
-    } else if word & CLASS_TAG_BIT != 0 {
+    } else if class_tag_at(payload, at).is_some() {
         Word::Tag
     } else if word < DATA_WORD_FLOOR {
         Word::Small

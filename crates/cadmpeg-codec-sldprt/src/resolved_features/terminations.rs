@@ -31,6 +31,8 @@ use crate::sole::{sole, unanimous, unanimous_by};
 use crate::stored::{finite_f64, triple, NATIVE_TO_IR};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::math::Vector3;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -73,10 +75,13 @@ pub(crate) enum Termination {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedFace {
     pub(crate) list: Vec<u32>,
     pub(crate) foreign: Option<ForeignEntity>,
+    /// The plane of a flat face of another document, in the coordinates of the
+    /// part, from the copy that the end of an extrude stores.
+    pub(crate) plane: Option<Box<PlaneSurface>>,
 }
 
 #[derive(Clone)]
@@ -194,6 +199,38 @@ impl Termination {
             Self::ToVertex { reference, .. } => Some(reference),
             Self::Face { reference, .. } => reference.as_str(),
             _ => None,
+        }
+    }
+
+    /// The offset of the marker of its face's reference, in the payload of the
+    /// lane with the key `lane_key`.
+    fn face_marker(&self, lane_key: &str) -> Option<usize> {
+        let Self::Face {
+            reference: FaceReference::Lane { reference, .. },
+            ..
+        } = self
+        else {
+            return None;
+        };
+        scanned_marker(reference, lane_key)
+    }
+
+    /// The plane of the face of another document that it names.
+    fn plane(&self) -> Option<&PlaneSurface> {
+        match self {
+            Self::Face {
+                walked: Some(face), ..
+            } => face.plane.as_deref(),
+            _ => None,
+        }
+    }
+
+    fn set_plane(&mut self, plane: Option<PlaneSurface>) {
+        if let Self::Face {
+            walked: Some(face), ..
+        } = self
+        {
+            face.plane = plane.map(Box::new);
         }
     }
 
@@ -338,6 +375,21 @@ pub(crate) struct EndSpec {
 pub(crate) enum SecondEnd {
     Read(Termination),
     Unread,
+}
+
+impl SecondEnd {
+    fn plane(&self) -> Option<&PlaneSurface> {
+        match self {
+            Self::Read(end) => end.plane(),
+            Self::Unread => None,
+        }
+    }
+
+    fn set_plane(&mut self, plane: Option<PlaneSurface>) {
+        if let Self::Read(end) = self {
+            end.set_plane(plane);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -827,10 +879,18 @@ fn end_specs(
                 0 => grouped,
                 _ => None,
             };
-            let (vote, anchor, travel) = match chosen {
+            let (mut vote, anchor, travel) = match chosen {
                 Some((vote, anchor, travel)) => (Some(vote), anchor, travel),
                 None => (None, None, None),
             };
+            let second_end = match &mut second {
+                Some(SecondEnd::Read(end)) => Some(end),
+                Some(SecondEnd::Unread) | None => None,
+            };
+            for end in vote.as_mut().into_iter().chain(second_end) {
+                let marker = end.face_marker(lane_key);
+                end.set_plane(marker.and_then(|marker| walked.plane(&lane.id, marker)));
+            }
             terminations
                 .entry(feature_id.clone())
                 .or_default()
@@ -859,7 +919,17 @@ fn common_second(seconds: &[Option<SecondEnd>]) -> Option<SecondEnd> {
         _ => false,
     };
     match unanimous_by(seconds, agree) {
-        Some(second) => second.clone(),
+        Some(second) => {
+            let planes = seconds
+                .iter()
+                .map(|second| second.as_ref().and_then(SecondEnd::plane));
+            let plane = unanimous(planes).flatten().copied();
+            let mut second = second.clone();
+            if let Some(second) = &mut second {
+                second.set_plane(plane);
+            }
+            second
+        }
         None => (!seconds.is_empty()).then_some(SecondEnd::Unread),
     }
 }
@@ -910,6 +980,7 @@ fn start_face(walked: &WalkedStartTags, lane: &str, kind_at: usize) -> Option<Wa
     Some(WalkedFace {
         list: list.clone()?,
         foreign: foreign.clone(),
+        plane: None,
     })
 }
 
@@ -995,7 +1066,7 @@ fn layout_depth_dimension_travel(
     let (start, end, direction) = layout_dimension_points(payload, value, layout)?;
     let span = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
     let length = dot(span, span).sqrt();
-    let unit = (dot(direction, direction).sqrt() - 1.0).abs() <= EPS_DEPTH_DIMENSION_TRAVEL;
+    let unit = Vector3::from(direction).is_unit_within(EPS_DEPTH_DIMENSION_TRAVEL);
     let along = dot(direction, span) >= (1.0 - EPS_DEPTH_DIMENSION_TRAVEL) * length;
     (length > 0.0 && unit && along).then_some(direction)
 }
@@ -1153,6 +1224,10 @@ fn consensus_termination_vote(votes: &[Option<Termination>]) -> Option<Terminati
             *reference = reference.canonical();
         }
     }
+    let planes = votes
+        .iter()
+        .map(|vote| vote.as_ref().and_then(Termination::plane));
+    consensus.set_plane(unanimous(planes).flatten().copied());
     Some(consensus)
 }
 
@@ -1387,19 +1462,24 @@ pub(crate) fn enrich_history_sweep_profiles(
             .insert(cadmpeg_core::nonblank_literal!("Profile"), profile);
         if identified {
             notes.push(
-                SldprtLossCode::FeatureSweepSectionSourceAssumed.note(format!(
-                    "{} reads its cross-section from a component source record whose reference word holds a feature identifier.",
+                SldprtLossCode::FeatureSweepSectionSourceAssumed
+                    .note(format!(
+                    "{} reads its cross-section from a component source record whose reference \
+                     word holds a feature identifier.",
                     feature.id
-                )),
+                ))
+                    .with_entity(feature.id.as_str()),
             );
         }
         if preferred {
             notes.push(
-                SldprtLossCode::FeatureSweepSectionDeclarationPreferred.note(format!(
+                SldprtLossCode::FeatureSweepSectionDeclarationPreferred
+                    .note(format!(
                     "{} reads its cross-section from the reference its object declares where a \
                      section candidate that states no class stands at another offset.",
                     feature.id
-                )),
+                ))
+                    .with_entity(feature.id.as_str()),
             );
         }
     }
@@ -1900,12 +1980,20 @@ fn walked_end(
                     at,
                     entity,
                     foreign,
-                } => Termination::ToVertex {
-                    foreign: foreign.clone(),
-                    reference: format!("sldprt:feature-input:point-ref:{lane_key}:{at}"),
-                    point: stored_vertex_point(payload, *at, walked.end),
-                    entity: entity.clone(),
-                },
+                } => {
+                    // The vertex of the second direction stands between this one and the end.
+                    let next = targets.clone().flatten().find_map(|target| match target {
+                        WalkedEndTarget::Vertex { at: next, .. } => Some(*next),
+                        _ => None,
+                    });
+                    let stop = next.map_or(walked.end, |next| next.min(walked.end));
+                    Termination::ToVertex {
+                        foreign: foreign.clone(),
+                        reference: format!("sldprt:feature-input:point-ref:{lane_key}:{at}"),
+                        point: stored_vertex_point(payload, *at, stop),
+                        entity: entity.clone(),
+                    }
+                }
                 _ => return None,
             },
             end_code::TO_SURFACE | end_code::OFFSET_FROM_SURFACE | end_code::TO_BODY => {
@@ -1983,20 +2071,14 @@ fn walked_face(
         *walked = Some(WalkedFace {
             list: list.clone(),
             foreign: foreign.cloned(),
+            plane: None,
         });
     }
     vote
 }
 
 fn after_end(vote: &Termination, lane_key: &str, end: &WalkedEndSpec) -> bool {
-    let Termination::Face {
-        reference: FaceReference::Lane { reference, .. },
-        ..
-    } = vote
-    else {
-        return false;
-    };
-    scanned_marker(reference, lane_key).is_some_and(|at| at >= end.end)
+    vote.face_marker(lane_key).is_some_and(|at| at >= end.end)
 }
 
 /// The offset in its lane that a scanned face reference names.
@@ -2031,6 +2113,7 @@ fn walked_target(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
             *walked = Some(WalkedFace {
                 list: list.clone(),
                 foreign: foreign.clone(),
+                plane: None,
             });
         }
         (

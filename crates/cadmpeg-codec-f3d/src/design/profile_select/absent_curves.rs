@@ -13,13 +13,14 @@ use crate::container::ContainerScan;
 use crate::design::decode::operands::tracked_curves::{bind_tracked_curves, TrackedCurve};
 use crate::design::extrusions::{AbsentProfileCurves, Extrusion};
 use crate::design::geometry::counted_incidence::named_pieces::{
-    members_of_whole_curves, named_piece,
+    members_of_whole_curves, named_piece, piece_counts,
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
     arrangement_regions_matching_member_rings, entities_share_carrier, ProfileGeometryWork,
 };
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::scope_members::ScopeGroups;
 use crate::design::sketch_curves::{native_stream_fast, CurveName, SketchCurveIndex};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::loss::F3dLossCode;
@@ -39,6 +40,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub(super) mod construction_curves;
+mod later_chains;
 mod later_curves;
 
 /// The entries of the curves inside the area of `region` that do not lie
@@ -287,7 +289,7 @@ struct StoredProfile<'a> {
 impl<'a> StoredProfile<'a> {
     fn of(
         scope: &'a DesignParameterScope,
-        groups: &[DesignConstructionOperandGroup],
+        groups: &ScopeGroups<'_>,
         profile_curves: &[DesignProfileCurveSelection],
     ) -> Option<Self> {
         let stream = native_stream(&scope.id)?;
@@ -297,11 +299,10 @@ impl<'a> StoredProfile<'a> {
         {
             return Self::of_operand(stream, operand, selection);
         }
-        let mut groups = groups.iter().filter(|group| {
-            native_stream(&group.id) == Some(stream)
-                && group.scope_record_index == scope.record_index
-                && group.role() == DesignOperandRole::PROFILE
-        });
+        let mut groups = groups
+            .of_scope(scope)
+            .iter()
+            .filter(|group| group.role() == DesignOperandRole::PROFILE);
         let group = groups.next().filter(|_| groups.next().is_none())?;
         Self::of_group(stream, group, profile_curves)
     }
@@ -376,8 +377,9 @@ pub(crate) fn bind_absent_profile_curves(
         .map(|(stream, owner, _)| (*stream, *owner))
         .collect::<HashSet<_>>();
     let mut any = false;
+    let scope_groups = ScopeGroups::of(groups);
     for extrusion in &mut *extrusions {
-        let Some(stored) = StoredProfile::of(extrusion.scope, groups, profile_curves)
+        let Some(stored) = StoredProfile::of(extrusion.scope, &scope_groups, profile_curves)
             .filter(|stored| owners.contains(&(stored.stream, stored.owner)))
         else {
             continue;
@@ -927,24 +929,55 @@ pub(super) fn from_rings(
     let Some(held) = HeldCurves::of(&stored, &selection.paths, curves) else {
         return Ok(None);
     };
-    if let Some(profile) = beside_held_pieces(&stored, &held, resolution)? {
+    without_lost_curves(&stored, &held, selection.paths.curve_identities, resolution)
+}
+
+/// The profile of `stored` whose rings close without the lost curves, or with
+/// later curves in the places of these curves or in the gaps that they left.
+fn without_lost_curves(
+    stored: &StoredProfile<'_>,
+    held: &HeldCurves<'_>,
+    curves: &[SketchCurveIdentity],
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<StaleProfile>, CodecError> {
+    if let Some(profile) = beside_held_pieces(stored, held, resolution)? {
         return Ok(Some(profile));
     }
     let work = resolution.profile_work.with_isolated_flags();
-    let profile = later_curves::profile(
-        &stored,
-        &held,
-        selection.paths.curve_identities,
-        ScopedExtrudeProfileResolution {
-            profile_work: &work,
-            ..resolution
-        },
-    )?;
+    let isolated = ScopedExtrudeProfileResolution {
+        profile_work: &work,
+        ..resolution
+    };
+    let mut profile = later_curves::profile(stored, held, curves, isolated)?;
+    if profile.is_none() {
+        profile = later_chains::profile(stored, held, curves, isolated)?;
+    }
     resolution.profile_work.note_skips_of(&work);
     if profile.is_some() && work.assumed().holds(ProfileNotes::COINCIDENT) {
         resolution.profile_work.note(ProfileNotes::COINCIDENT);
     }
     Ok(profile)
+}
+
+/// The profile of the counted rings of `operand`, by the rules of
+/// [`from_rings`].
+pub(super) fn from_operand_rings(
+    stream: &str,
+    operand: &DesignSketchProfileOperand,
+    path: &EntitySelectionPathResolution<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<StaleProfile>, CodecError> {
+    let curves = SketchCurveIndex::for_slice(path.curve_identities);
+    let Some(stored) = operand
+        .planar_region_selection()
+        .and_then(|selection| StoredProfile::of_operand(stream, operand, selection))
+    else {
+        return Ok(None);
+    };
+    let Some(held) = HeldCurves::of(&stored, path, &curves) else {
+        return Ok(None);
+    };
+    without_lost_curves(&stored, &held, path.curve_identities, resolution)
 }
 
 /// The profile of the stored rings of the only profile group of a Revolve that
@@ -1033,10 +1066,237 @@ fn area_beside(
             })
             .collect::<Option<Vec<_>>>()
     });
-    match current {
-        Some(rings) => own_rings::region(&rings, held.sketch, resolution, Coincident::Assumed),
-        None => Ok(None),
+    let area = match current {
+        Some(rings) => own_rings::region(&rings, held.sketch, resolution, Coincident::Assumed)?,
+        None => None,
+    };
+    match area {
+        Some(area) => Ok(Some(area)),
+        None => area_without_cuts(region, held, resolution),
     }
+}
+
+/// The largest number of places for the lost curves of one region. A region with
+/// more keeps its native profile.
+// resource-cap: MAX_CUT_CHOICES = 4
+const MAX_CUT_CHOICES: usize = 256;
+
+/// The one area that the rings of `region` enclose when each lost curve ran
+/// along one held curve of its ring and cut it at one or both of its ends.
+///
+/// The curve has one piece less today for each of these cuts. The lost curve lay
+/// on the ring with its whole length, so the entries of the other curve name the
+/// pieces on both sides of each cut. `None` when no place of the lost curves closes the rings, or when
+/// two areas are found.
+fn area_without_cuts(
+    region: &StoredRegion,
+    held: &HeldCurves<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<SketchProfileRegion>, CodecError> {
+    if held.lost_in(region).is_empty() {
+        return Ok(None);
+    }
+    let shared = resolution.profile_work;
+    let work = shared.with_isolated_flags();
+    let area = area_of_one_place(
+        region,
+        held,
+        ScopedExtrudeProfileResolution {
+            profile_work: &work,
+            ..resolution
+        },
+    );
+    shared.note_skips_of(&work);
+    let area = area?;
+    if area.is_some() && work.assumed().holds(ProfileNotes::COINCIDENT) {
+        shared.note(ProfileNotes::COINCIDENT);
+    }
+    Ok(area)
+}
+
+/// As [`area_without_cuts`]. The rings are compared for the places that give
+/// each curve of today its number of pieces.
+fn area_of_one_place(
+    region: &StoredRegion,
+    held: &HeldCurves<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<SketchProfileRegion>, CodecError> {
+    let mut choices = Vec::new();
+    let mut counts = Vec::new();
+    for (ring, stored) in region.first.iter().enumerate() {
+        let (kept, lost) = stored
+            .entries
+            .iter()
+            .partition::<Vec<_>, _>(|entry| held.holds(entry.primary_id));
+        let names = kept
+            .iter()
+            .map(|entry| entry.identity())
+            .collect::<BTreeSet<_>>();
+        let today = kept
+            .iter()
+            .map(|entry| {
+                let use_ = SketchEntityUse {
+                    entity: held.entity(entry)?,
+                    reversed: entry.reversed,
+                };
+                Some((use_, entry.piece))
+            })
+            .collect::<Option<Vec<_>>>()
+            .and_then(|kept| {
+                piece_counts(
+                    &kept,
+                    resolution.entities,
+                    resolution.linear_tolerance,
+                    resolution.profile_work,
+                )
+            });
+        let names = names
+            .into_iter()
+            .filter(|name| {
+                let entries = kept.iter().filter(|entry| entry.identity() == *name);
+                !has_counts(entries.copied(), today.as_deref(), held) || today.is_none()
+            })
+            .collect::<Vec<_>>();
+        counts.push(today);
+        for entry in lost {
+            if entry.piece != [1, 1] {
+                return Ok(None);
+            }
+            let cut = names
+                .iter()
+                .flat_map(|name| [1_u32, 2].map(move |cuts| Some((ring, *name, cuts))));
+            choices.push(std::iter::once(None).chain(cut).collect::<Vec<_>>());
+        }
+    }
+    let count = choices
+        .iter()
+        .try_fold(1_usize, |count, places| count.checked_mul(places.len()))
+        .filter(|count| *count <= MAX_CUT_CHOICES);
+    let work = resolution.profile_work;
+    let Some(count) = count else {
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
+        return Ok(None);
+    };
+    if !work.charge_walks(count.checked_mul(resolution.entities.len())) {
+        return Ok(None);
+    }
+    let mut found = None;
+    for mut number in 1..count {
+        let mut cuts = BTreeMap::<_, u32>::new();
+        for places in &choices {
+            let place = number
+                .checked_rem(places.len())
+                .and_then(|place| places.get(place).copied().flatten());
+            if let Some((ring, name, added)) = place {
+                let cuts = cuts.entry((ring, name)).or_default();
+                *cuts = cuts
+                    .checked_add(added)
+                    .ok_or_else(|| CodecError::malformed("curve cut count overflows u32"))?;
+            }
+            number = number
+                .checked_div(places.len())
+                .ok_or_else(|| CodecError::malformed("a lost curve has no place"))?;
+        }
+        let loops = region
+            .first
+            .iter()
+            .enumerate()
+            .map(|(ring, stored)| without_cuts(stored, ring, &cuts, held))
+            .collect::<Option<Vec<_>>>()
+            .filter(|loops| {
+                loops
+                    .iter()
+                    .zip(&counts)
+                    .all(|(stored, counts)| has_counts(&stored.entries, counts.as_deref(), held))
+            });
+        let Some(rings) = loops.and_then(|loops| rings(&loops, |entry| held.entity(entry))) else {
+            continue;
+        };
+        let area = own_rings::region(&rings, held.sketch, resolution, Coincident::Assumed)?;
+        let Some(area) = area else {
+            continue;
+        };
+        if found.as_ref().is_some_and(|known| *known != area) {
+            return Ok(None);
+        }
+        found = Some(area);
+    }
+    Ok(found)
+}
+
+/// Whether each entry counts the pieces of its curve in `counts`, which is
+/// `None` for a ring with a curve that is not read.
+fn has_counts<'a>(
+    entries: impl IntoIterator<Item = &'a Entry>,
+    counts: Option<&[(SketchEntityId, [u32; 3])]>,
+    held: &HeldCurves<'_>,
+) -> bool {
+    counts.is_none_or(|counts| {
+        entries.into_iter().all(|entry| {
+            held.entity(entry).is_some_and(|curve| {
+                counts
+                    .iter()
+                    .any(|(id, counts)| *id == curve && counts.contains(&entry.piece[1]))
+            })
+        })
+    })
+}
+
+/// The held entries of `stored` with the pieces that their curves have without
+/// `cuts`.
+fn without_cuts(
+    stored: &Loop,
+    ring: usize,
+    cuts: &BTreeMap<(usize, (u64, u64)), u32>,
+    held: &HeldCurves<'_>,
+) -> Option<Loop> {
+    let mut entries = stored
+        .entries
+        .iter()
+        .filter(|entry| held.holds(entry.primary_id))
+        .cloned()
+        .collect::<Vec<_>>();
+    for ((_, name), cuts) in cuts.iter().filter(|((at, _), _)| *at == ring) {
+        let (of_curve, others) = entries
+            .into_iter()
+            .partition::<Vec<_>, _>(|entry| entry.identity() == *name);
+        entries = others;
+        entries.extend(joined_pieces(&of_curve, *cuts)?);
+    }
+    Some(Loop {
+        entries,
+        outer: stored.outer,
+    })
+}
+
+/// The entries of one curve that has `cuts` pieces less than they count. The
+/// entries name one run of pieces in one direction, and the cuts lie inside
+/// this run.
+fn joined_pieces(entries: &[Entry], cuts: u32) -> Option<Vec<Entry>> {
+    let first = entries.first()?;
+    let [_, count] = first.piece;
+    let mut ordinals = entries
+        .iter()
+        .map(|entry| entry.piece[0])
+        .collect::<Vec<_>>();
+    ordinals.sort_unstable();
+    let (start, end) = (*ordinals.first()?, *ordinals.last()?);
+    let is_run = ordinals.iter().copied().eq(start..=end)
+        && entries
+            .iter()
+            .all(|entry| entry.piece[1] == count && entry.reversed == first.reversed);
+    let end = end
+        .checked_sub(cuts)
+        .filter(|end| is_run && *end >= start)?;
+    let count = count.checked_sub(cuts)?;
+    Some(
+        (start..=end)
+            .map(|ordinal| Entry {
+                piece: [ordinal, count],
+                ..first.clone()
+            })
+            .collect(),
+    )
 }
 
 pub(super) struct CurrentProfile {

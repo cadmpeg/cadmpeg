@@ -8,12 +8,12 @@ pub(crate) mod paths;
 pub(crate) mod placed;
 pub(crate) mod suppressed;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_asm::units::LEN_TO_MM;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{first_listing, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
 
@@ -23,7 +23,7 @@ use crate::loss::F3dLossCode;
 use crate::xref::pose_rows;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::component_path::DesignComponentPath;
-use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::feature::{
     assembly::DesignAssemblyOperandQualifier,
     assembly_features::{
@@ -309,12 +309,8 @@ fn agreed_fallback_bodies(
             .or_insert(true);
         *entry &= placed;
     }
-    let mut clusters = BTreeMap::new();
-    for definition in definitions.values() {
-        for body in &definition.bodies {
-            clusters.entry(body).or_insert(definition.id.as_str());
-        }
-    }
+    let clusters: HashMap<_, _> =
+        first_listing(definitions.values(), |definition| &definition.bodies);
     let mut owners = BTreeMap::new();
     for sibling in sources.body_bindings {
         let Some(stream) = cadmpeg_f3d_native::ids::native_stream(sibling.id()) else {
@@ -354,7 +350,7 @@ fn agreed_fallback_bodies(
         }
         let (Some(stream), Some(cluster)) = (
             cadmpeg_f3d_native::ids::native_stream(binding.id()),
-            clusters.get(body).copied(),
+            clusters.get(body).map(|definition| definition.id.as_str()),
         ) else {
             continue;
         };
@@ -1856,8 +1852,7 @@ impl<'a> Projector<'a> {
                 .kept
                 .iter()
                 .map(|(stream, record)| format!("{record} of {stream}"))
-                .collect::<Vec<_>>()
-                .join(", ");
+                .collect::<crate::loss::named_records::NamedRecords>();
             losses.push(F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
                 "component-path carriers whose occurrence chain passes a fixed local component-occurrence frame with a source reference and leaves its containers are assumed not to be superseded: {carriers}"
             )));
@@ -1876,17 +1871,14 @@ impl<'a> Projector<'a> {
                 ),
             ));
         }
-        if !self.path_poses.changed.is_empty() {
-            losses.push(F3dLossCode::LocalOccurrencePathPose.note_records(
+        losses.extend(F3dLossCode::LocalOccurrencePathPose.note_records_if_any(
                 &self.path_poses.changed,
                 &format!(
                     "local occurrence(s) take the world pose of their component-path carrier in place of their stored placement; the largest translation change is {:.3} mm.",
                     self.path_poses.largest_shift_mm,
                 ),
             ));
-        }
-        if !self.path_poses.inferred_carriers.is_empty() {
-            losses.push(F3dLossCode::LocalOccurrencePathPoseInferred.note_records(
+        losses.extend(F3dLossCode::LocalOccurrencePathPoseInferred.note_records_if_any(
                 &self.path_poses.inferred_carriers,
                 &format!(
                     "component-path carrier(s) name several expanded local occurrences; {} occurrence(s) in {} target(s) take them by the one assignment to distinct occurrences that gives every definition-local pose the same value.",
@@ -1894,37 +1886,26 @@ impl<'a> Projector<'a> {
                     self.path_poses.inferred_groups,
                 ),
             ));
-        }
-        if !self.path_poses.marked_prelude_placements.is_empty() {
-            losses.push(F3dLossCode::LocalOccurrenceMarkedPreludeAssumed.note_records(
+        losses.extend(F3dLossCode::LocalOccurrenceMarkedPreludeAssumed.note_records_if_any(
                 &self.path_poses.marked_prelude_placements,
                 "local occurrence(s) are placed from the closing matrix of an object-prelude carrier with a source marker and no component-path proof; the reference frame of that matrix is assumed to be the component frame.",
             ));
-        }
-        if !self.path_poses.object_prelude_placements.is_empty() {
-            losses.push(F3dLossCode::LocalOccurrenceObjectPreludeAssumed.note_records(
+        losses.extend(F3dLossCode::LocalOccurrenceObjectPreludeAssumed.note_records_if_any(
                 &self.path_poses.object_prelude_placements,
                 "local occurrence(s) are placed from the closing matrix of an object-prelude carrier that no component-path carrier names as its target; every component-path carrier of its Design stream names an expanded occurrence, and the reference frame of the closing matrix is assumed to be the component frame.",
             ));
-        }
-        if !self.path_poses.pathless_prelude_placements.is_empty() {
-            losses.push(F3dLossCode::LocalOccurrencePathlessPreludeAssumed.note_records(
+        losses.extend(F3dLossCode::LocalOccurrencePathlessPreludeAssumed.note_records_if_any(
                 &self.path_poses.pathless_prelude_placements,
                 "local occurrence(s) are placed from the closing matrix of an object-prelude carrier in a Design stream that stores no component-path record; the closing matrix is assumed to be the current local placement in the component frame (DR-530).",
             ));
-        }
-        if !self.path_poses.ordinal_prefix_one_placements.is_empty() {
-            losses.push(F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed.note_records(
+        losses.extend(F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed.note_records_if_any(
                 &self.path_poses.ordinal_prefix_one_placements,
                 "local occurrence(s) come from a carrier whose one-byte ordinal prefix is 1; the carrier is placed by the rules of the zero prefix, and the meaning of the value 1 is not known.",
             ));
-        }
-        if !self.path_poses.unresolved.is_empty() {
-            losses.push(F3dLossCode::LocalOccurrencePathPoseUnresolved.note_records(
+        losses.extend(F3dLossCode::LocalOccurrencePathPoseUnresolved.note_records_if_any(
                 &self.path_poses.unresolved,
                 "component-path carrier(s) name no unique expanded local occurrence, or their pose gives no finite placement; they are not applied.",
             ));
-        }
         for (supersession, carriers) in &self.path_poses.superseded {
             let instances = self
                 .path_poses
@@ -1944,66 +1925,48 @@ impl<'a> Projector<'a> {
                 },
             ));
         }
-        if !self.path_poses.unresolved_chains.is_empty() {
-            losses.push(F3dLossCode::LocalOccurrencePathChainUnresolved.note_records(
+        losses.extend(F3dLossCode::LocalOccurrencePathChainUnresolved.note_records_if_any(
                 &self.path_poses.unresolved_chains,
                 "component-path carrier(s) close with references or occurrence numbers that give no chain of local occurrences to their target; their elements select the occurrence, and the chain is assumed not to be superseded (DR-1244).",
             ));
-        }
-        if !self.path_poses.disagreeing.is_empty() {
-            losses.push(F3dLossCode::LocalOccurrencePathPoseDisagrees.note_records(
+        losses.extend(F3dLossCode::LocalOccurrencePathPoseDisagrees.note_records_if_any(
                 &self.path_poses.disagreeing,
                 "local occurrence(s) are named by component-path carriers with different poses; they keep their stored placement.",
             ));
-        }
-        if !unresolved_owners.is_empty() {
-            losses.push(F3dLossCode::ComponentBodyOwnerUnresolved.note_records(
+        losses.extend(
+            F3dLossCode::ComponentBodyOwnerUnresolved.note_records_if_any(
                 &unresolved_owners,
                 "solved body binding(s) have no unique admitted Body-container component owner.",
-            ));
-        }
-        if !undefined_roster_owners.is_empty() {
-            losses.push(F3dLossCode::ComponentBodyOwnerUnresolved.note_records(
+            ),
+        );
+        losses.extend(F3dLossCode::ComponentBodyOwnerUnresolved.note_records_if_any(
                 &undefined_roster_owners,
                 "solved body binding(s) keep their stored frames because no product definition of the component definition that the owner roster names holds the body (DR-114).",
             ));
-        }
-        if !roster_owners.is_empty() {
-            losses.push(F3dLossCode::ComponentBodyOwnerRosterAssumed.note_records(
+        losses.extend(F3dLossCode::ComponentBodyOwnerRosterAssumed.note_records_if_any(
                 &roster_owners,
                 "solved body binding(s) are in a Body container whose owner is not a component definition; the component definition of the roster that lists that owner is assumed to own them, and each occurrence of it places them (DR-114).",
             ));
-        }
-        if !stored_frame_occurrences.is_empty() {
-            losses.push(F3dLossCode::StoredFrameOccurrence.note_records(
+        losses.extend(F3dLossCode::StoredFrameOccurrence.note_records_if_any(
                 &stored_frame_occurrences,
                 "component definition(s) own bodies but have no placed occurrence; each is placed once below the document root with the identity transform, so its bodies keep their stored frames.",
             ));
-        }
-        if !instance_names.is_empty() {
-            losses.push(F3dLossCode::LocalOccurrenceInstanceNameAssumed.note_records(
+        losses.extend(F3dLossCode::LocalOccurrenceInstanceNameAssumed.note_records_if_any(
                 &instance_names,
                 "local occurrence(s) take the instance name of their carrier frame as their occurrence name; the role of that name is assumed (DR-1100).",
             ));
-        }
-        if !agreed_bodies.is_empty() {
-            losses.push(F3dLossCode::ComponentBodyOwnerPlacementAgreed.note_records(
-                &agreed_bodies.iter().map(BodyId::as_str).collect(),
-                "body(ies) without Body-container membership have several candidate owners, and every candidate places them at the stored frame; the owner is unproven and the bodies stay in their entity-cluster component at that placement.",
-            ));
-        }
-        if !fallback_owners.is_empty() {
-            losses.push(F3dLossCode::ComponentBodyOwnerFallback.note_records(
+        losses.extend(F3dLossCode::ComponentBodyOwnerPlacementAgreed.note_records_if_any(
+            &agreed_bodies.iter().map(BodyId::as_str).collect(),
+            "body(ies) without Body-container membership have several candidate owners, and every candidate places them at the stored frame; the owner is unproven and the bodies stay in their entity-cluster component at that placement.",
+        ));
+        losses.extend(F3dLossCode::ComponentBodyOwnerFallback.note_records_if_any(
                 &fallback_owners,
                 "solved body binding(s) keep their stored frames because their Body-container component ownership is unadmitted.",
             ));
-        }
-        if !native_poses.is_empty() {
-            losses.push(F3dLossCode::LocalOccurrenceCurrentPoseNative.note_records(
+        losses.extend(F3dLossCode::LocalOccurrenceCurrentPoseNative.note_records_if_any(
                 &native_poses,
                 "local occurrence(s) keep their stored placement; the pose of their component-path carrier stays native.",
             ));
-        }
         for (records, code, message) in [
             (self.derived.carrier_placements, F3dLossCode::FeatureDerivedInstanceCarrierPlacementAssumed,
              "occurrence placement(s) use the carrier matrix because the scope has no unique usable source matrix (DR-486)"),
@@ -2018,9 +1981,7 @@ impl<'a> Projector<'a> {
             (self.derived.definitions, F3dLossCode::FeatureDerivedInstanceDefinitionUnresolved,
              "derived occurrence(s) reference partial component definitions identified by their stream and component record; definition metadata is unresolved (DR-75)"),
         ] {
-            if !records.is_empty() {
-                losses.push(code.note_records(&records, &format!("{message}.")));
-            }
+            losses.extend(code.note_records_if_any(&records, &format!("{message}.")));
         }
         Ok(LocalComponentProjection {
             definitions: self.definitions.into_values().collect(),
@@ -2406,7 +2367,7 @@ pub(crate) fn state_component_properties(
             unassigned.len(),
             format!(
                 "stored component propert(ies) of a named property set, or of a name other than Part Number and Description, are not stated: {}",
-                unassigned.join("; ")
+                unassigned.iter().collect::<crate::loss::named_records::NamedRecords>()
             ),
         ),
         (
@@ -2414,7 +2375,7 @@ pub(crate) fn state_component_properties(
             unplaced.len(),
             format!(
                 "component(s) store a part number or a description that no product definition states: {}",
-                unplaced.join("; ")
+                unplaced.iter().collect::<crate::loss::named_records::NamedRecords>()
             ),
         ),
     ]
@@ -2457,7 +2418,7 @@ struct UnresolvedComponentInsert {
 impl ComponentInserts {
     pub(crate) fn decide(
         scopes: &[DesignParameterScope],
-        timelines: &[DesignFeatureTimeline],
+        records: OrderRecords<'_>,
         references: &[cadmpeg_f3d_native::records::xref::XrefReference],
     ) -> Self {
         let mut inserts = Self::default();
@@ -2469,7 +2430,7 @@ impl ComponentInserts {
         }
         let authored =
             crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
-                scopes, timelines,
+                scopes, records,
             )
             .ok();
         for scope in scopes {
@@ -2618,34 +2579,26 @@ impl ComponentInserts {
 
     pub(crate) fn losses(&self) -> Vec<LossNote> {
         let mut losses = self.frame_assumptions.clone();
-        if !self.assumed_containers.is_empty() {
-            losses.push(F3dLossCode::ComponentInsertContainerAssumed.note_records(
+        losses.extend(F3dLossCode::ComponentInsertContainerAssumed.note_records_if_any(
                 &self.assumed_containers,
                 "Component Insert occurrence(s) use their decoded scope placement in the document root with an unresolved prototype; the container frame is assumed (DR-491).",
             ));
-        }
-        if !self.unplaced.is_empty() {
-            losses.push(F3dLossCode::ComponentInsertUnplaced.note_records(
+        losses.extend(F3dLossCode::ComponentInsertUnplaced.note_records_if_any(
                 &self.unplaced,
                 "unresolved Component Insert occurrence(s) were not projected: the placement has no finite millimetre transform.",
             ));
-        }
-        if !self.moved.is_empty() {
-            losses.push(F3dLossCode::ComponentInsertCurrentPoseAssumed.note_records(
+        losses.extend(F3dLossCode::ComponentInsertCurrentPoseAssumed.note_records_if_any(
                 &self.moved,
                 "unresolved Component Insert occurrence(s) stand at the insertion frame of their scope: their carrier does not repeat that matrix, so the current placement can be another one.",
             ));
-        }
-        if !self.unordered.is_empty() {
-            losses.push(F3dLossCode::ComponentInsertOrderUnknown.note_records(
+        losses.extend(F3dLossCode::ComponentInsertOrderUnknown.note_records_if_any(
                 &self.unordered,
                 "unresolved Component Insert occurrence(s) were not projected: no authored timeline order tells top-level inserts from internal operands.",
             ));
-        }
         for (scope, candidates) in &self.ambiguous {
             losses.push(F3dLossCode::FeatureComponentInsertAmbiguous.note(format!(
                 "component insert {scope} matches multiple xref references ({}): no unresolved occurrence was added",
-                candidates.join(", ")
+                candidates.iter().collect::<crate::loss::named_records::NamedRecords>()
             )));
         }
         losses
@@ -3128,6 +3081,7 @@ mod tests {
                             carrier_record_index: 99,
                             frame_bytes: cadmpeg_ir::native::bytes::NativeBytes::default(),
                             transform: Some(rows.try_into().unwrap()),
+                            last_operation_record_index: None,
                             superseded: false,
                         });
                 }
@@ -3657,6 +3611,7 @@ mod tests {
                 carrier_record_index: 900,
                 frame_bytes: Vec::new().into(),
                 transform: Some(rows.try_into().unwrap()),
+                last_operation_record_index: None,
                 superseded: false,
             })
         };
@@ -4347,6 +4302,7 @@ mod tests {
             operation_pose: None,
             contained_poses: Vec::new(),
             owned_poses: Vec::new(),
+            nested_contained_poses: Vec::new(),
             hidden_contained: Vec::new(),
             id: "f3d:xref:reference#0-occurrence-0".into(),
             ordinal: 0,
@@ -4408,7 +4364,11 @@ mod tests {
                     .unwrap();
             occurrence.id = cadmpeg_f3d_native::ids::nested_xref_occurrence_id(&parent, 0, 0);
             projected.push(occurrence);
-            let mut inserts = super::ComponentInserts::decide(&scopes, &timelines, &references);
+            let mut inserts = super::ComponentInserts::decide(
+                &scopes,
+                crate::design::test_support::order_of(&timelines),
+                &references,
+            );
             inserts.bind_external_paths(&references, &projected);
             let mut held = [scope.clone()];
             let timeline = std::collections::HashSet::from([scope.id.clone()]);
@@ -4453,8 +4413,11 @@ mod tests {
         let scopes = [unresolved.clone(), resolved.clone()];
         let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes);
 
-        let inserts =
-            super::ComponentInserts::decide(&scopes, &timelines, &[resolved_role_reference()]);
+        let inserts = super::ComponentInserts::decide(
+            &scopes,
+            crate::design::test_support::order_of(&timelines),
+            &[resolved_role_reference()],
+        );
         let (definitions, occurrences) = inserts.unresolved_occurrences().unwrap();
 
         assert_eq!(occurrences.len(), 1);
@@ -4484,8 +4447,11 @@ mod tests {
         let timelines =
             crate::design::test_support::synthetic_feature_timelines(std::slice::from_ref(&listed));
 
-        let inserts =
-            super::ComponentInserts::decide(&[listed.clone(), operand.clone()], &timelines, &[]);
+        let inserts = super::ComponentInserts::decide(
+            &[listed.clone(), operand.clone()],
+            crate::design::test_support::order_of(&timelines),
+            &[],
+        );
 
         let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
         assert_eq!(occurrences.len(), 1);
@@ -4501,7 +4467,11 @@ mod tests {
             component_insert_scope(50, "second-role"),
         ];
 
-        let inserts = super::ComponentInserts::decide(&scopes, &[], &[]);
+        let inserts = super::ComponentInserts::decide(
+            &scopes,
+            crate::design::test_support::order_of(&[]),
+            &[],
+        );
 
         assert!(inserts.unresolved_occurrences().unwrap().1.is_empty());
         assert_eq!(inserts.occurrence(&scopes[0].id), None);
@@ -4522,7 +4492,11 @@ mod tests {
             )];
             let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes);
 
-            let inserts = super::ComponentInserts::decide(&scopes, &timelines, &[]);
+            let inserts = super::ComponentInserts::decide(
+                &scopes,
+                crate::design::test_support::order_of(&timelines),
+                &[],
+            );
 
             assert_eq!(inserts.unresolved_occurrences().unwrap().1.len(), 1);
             let expected =
@@ -4539,7 +4513,11 @@ mod tests {
         let scopes = [unplaced.clone(), placed.clone()];
         let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes);
 
-        let inserts = super::ComponentInserts::decide(&scopes, &timelines, &[]);
+        let inserts = super::ComponentInserts::decide(
+            &scopes,
+            crate::design::test_support::order_of(&timelines),
+            &[],
+        );
 
         let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
         assert_eq!(occurrences.len(), 1);

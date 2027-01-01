@@ -70,7 +70,7 @@ mod physx;
 
 use physics::chain::Chains;
 
-const MILLIMETRES_PER_METRE: f64 = 1000.0;
+const MILLIMETRES_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 /// `metersPerUnit` when a layer does not state it (spec §10.1).
 const DEFAULT_METERS_PER_UNIT: f64 = 0.01;
 const RETAIN_NAME: &str = "usd_prim_name";
@@ -317,7 +317,6 @@ struct Builder<'s, 'l, 'c, 'a> {
     joint_features: BTreeMap<cadmpeg_ir::products::JointId, cadmpeg_ir::design::ids::FeatureId>,
     pending_physx: Vec<physx::PendingSettings>,
     admitted: u64,
-    transferred: bool,
     design_beyond_depth: bool,
     /// The path of the first prim of each definition key.
     first_paths: BTreeMap<String, String>,
@@ -333,7 +332,7 @@ pub(crate) fn build<'a>(
     metrics: &Metrics,
     ir: &mut CadIr,
     body: &mut DecodeBody,
-) -> Result<bool, CodecError> {
+) -> Result<(), CodecError> {
     let stage = crate::stage::compose(ctx, layers)?;
     let admitted = u64_from_index(ir.entity_count());
     let mut builder = Builder {
@@ -363,7 +362,6 @@ pub(crate) fn build<'a>(
         joint_features: BTreeMap::new(),
         pending_physx: Vec::new(),
         admitted,
-        transferred: false,
         design_beyond_depth: false,
         first_paths: BTreeMap::new(),
         joint_paths: BTreeMap::new(),
@@ -479,7 +477,6 @@ pub(crate) fn build<'a>(
     if builder.reads_design() {
         builder.design()?;
     }
-    let transferred = builder.transferred;
     let design_beyond_depth = builder.design_beyond_depth;
     let mut issues = std::mem::take(&mut builder.issues);
     for entry in std::mem::take(&mut builder.breps).into_values() {
@@ -520,7 +517,7 @@ pub(crate) fn build<'a>(
     if design_beyond_depth {
         body.source_holds(ArenaClass::Design);
     }
-    Ok(transferred)
+    Ok(())
 }
 
 impl Builder<'_, '_, '_, '_> {
@@ -1040,7 +1037,10 @@ impl Builder<'_, '_, '_, '_> {
         if dropped {
             self.tallies.display_colors.insert(prim.path.clone());
         }
-        color.and_then(|values| color_from_values(values, Some(space)))
+        color.and_then(|values| {
+            self.issues.note_clamped(&prim.path, &values);
+            color_from_values(values, Some(space))
+        })
     }
 
     fn body(&mut self, prim: &Prim<'_>, key: &str, kind: BodyKind) {
@@ -1083,7 +1083,6 @@ impl Builder<'_, '_, '_, '_> {
         for subset in &mesh.subsets {
             self.subset_material(&subset.path, key)?;
         }
-        self.transferred = true;
         self.admit("usd_mesh")?;
         Ok(None)
     }
@@ -1171,6 +1170,11 @@ impl Builder<'_, '_, '_, '_> {
                 .checked_add(1)
                 .ok_or_else(|| CodecError::malformed("subdivision count overflows"))?;
         }
+        if let (Some((_, values)), Some(_)) = (mesh.colors.as_ref(), space) {
+            for value in values {
+                self.issues.note_clamped(key, value);
+            }
+        }
         let tessellation = match self.tessellation(key, mesh, space) {
             Ok(tessellation) => tessellation,
             Err(reason) => {
@@ -1183,9 +1187,10 @@ impl Builder<'_, '_, '_, '_> {
                 .display_colors
                 .insert(format!("{}:primvars:{name}", prim.path));
         }
-        let color = mesh
-            .color
-            .and_then(|values| color_from_values(values, space));
+        let color = mesh.color.and_then(|values| {
+            self.issues.note_clamped(&prim.path, &values);
+            color_from_values(values, space)
+        });
         Ok(Some((tessellation, color)))
     }
 
@@ -1439,6 +1444,11 @@ impl Builder<'_, '_, '_, '_> {
             self.tallies.materials.insert(surface.material.clone());
         }
         if self.appearances.insert(surface.material.clone()) {
+            if !surface.base_color_unsupported {
+                let (rgb, opacity) = base_color(surface);
+                self.issues
+                    .note_clamped(&surface.material, &[rgb[0], rgb[1], rgb[2], opacity]);
+            }
             let mut record = surface_appearance(surface);
             record.textures = self.textures(surface)?;
             record.library_id = self.module(surface);
@@ -1519,14 +1529,25 @@ impl Builder<'_, '_, '_, '_> {
                         package,
                         name: member,
                         ..
-                    } => Asset::embed(
-                        self.ctx,
-                        "retain USD texture image",
-                        asset.clone(),
-                        name,
-                        media_type,
-                        package.snapshot.open(self.ctx, &member)?.window(),
-                    )?,
+                    } => match package.snapshot.open(self.ctx, &member) {
+                        Ok(view) => Asset::embed(
+                            self.ctx,
+                            "retain USD texture image",
+                            asset.clone(),
+                            name,
+                            media_type,
+                            view.window(),
+                        )?,
+                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                        Err(error) => {
+                            self.tallies.given_up.push(GivenUpRecord::new(
+                                &asset,
+                                Cause::Unreadable,
+                                format!("{member}: {error}"),
+                            ));
+                            None
+                        }
+                    },
                     Resource::Located(_) | Resource::Unlocated => {
                         NonBlankString::new(path).map(|uri| Asset {
                             name: name.and_then(NonBlankString::new),
@@ -1536,6 +1557,7 @@ impl Builder<'_, '_, '_, '_> {
                     }
                 };
                 let Some(stated) = stated else {
+                    self.assets.remove(&identity);
                     self.tallies.materials.insert(surface.material.clone());
                     continue;
                 };
@@ -1734,7 +1756,6 @@ impl Builder<'_, '_, '_, '_> {
             body.name = Some(definition_name(prim, key).to_owned());
             body.color = color;
         }
-        self.transferred = true;
         self.admit("usd_curves")?;
         Ok(Some(crate::ids::body(key)))
     }
@@ -1852,7 +1873,6 @@ impl Builder<'_, '_, '_, '_> {
             vec![shell],
         ));
         self.body(prim, key, BodyKind::Sheet);
-        self.transferred = true;
         self.admit("usd_patch")?;
         Ok(Some(crate::ids::body(key)))
     }
@@ -2461,6 +2481,14 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
              or its first sample: {}",
             issues.animated.len(),
             joined(issues.animated.iter().cloned())
+        ),
+    );
+    push(
+        UsdLossCode::MaterialValueClamped,
+        !issues.clamped.is_empty(),
+        format!(
+            "colors or opacities outside 0 to 1 were clamped to the range: {}",
+            joined(issues.clamped.iter().cloned())
         ),
     );
     losses.extend(tallies.given_up.iter().cloned().map(GivenUpRecord::loss));

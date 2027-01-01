@@ -31,10 +31,13 @@ use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
 
 use crate::container::{normalized_section_name, ContainerScan, Section};
+use crate::declaration::declarations;
 use crate::design_read::DesignRead;
 use crate::dialect::LayerClassification;
 use crate::framed_string;
 use crate::loss::{named, SldprtLossCode};
+use crate::metadata::saved_properties::xml::property_children;
+use cadmpeg_core::mfc_string;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
 use cadmpeg_ir::codec::DecodeBody;
 
@@ -48,7 +51,7 @@ const SHEET_IMAGE_PREFIX: &str = "images/sheet_";
 
 const SHEET_SIZE_TRAILER: &[u8] = &[0x00, 0x00, 0x00, 0x00, 0x00];
 use cadmpeg_ir::assets::PNG_MAGIC;
-const METRES_TO_MILLIMETRES: f64 = 1000.0;
+const METRES_TO_MILLIMETRES: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 const MIN_SHEET_METRES: f64 = 0.001;
 // resource-cap: MAX_SHEET_METRES = N
 const MAX_SHEET_METRES: f64 = 100.0;
@@ -149,7 +152,7 @@ fn scan_definition_summary(bytes: &[u8]) -> DefinitionSummary {
     let mut summary = DefinitionSummary::default();
     let mut seen_templates = BTreeSet::new();
 
-    for offset in memchr::memmem::find_iter(bytes, framed_string::MARKER.as_slice()) {
+    for offset in memchr::memmem::find_iter(bytes, mfc_string::MARKER.as_slice()) {
         // Expect `01 <u16> 00 00 00 00 00` immediately before the framed string,
         // preceded by `height_m: f64 LE`, `width_m: f64 LE`.
         let Some(record_head) = offset.checked_sub(8) else {
@@ -206,29 +209,9 @@ fn scan_definition_summary(bytes: &[u8]) -> DefinitionSummary {
 }
 
 fn count_view_declarations(bytes: &[u8]) -> usize {
-    let mut count = 0_usize;
-    for pos in memchr::memmem::find_iter(bytes, &[0xff, 0xff]) {
-        let Some(len) = pos.checked_add(4).and_then(|at| View::u16_le_at(bytes, at)) else {
-            continue;
-        };
-        let Some(start) = pos.checked_add(6) else {
-            continue;
-        };
-        let Some(end) = start.checked_add(usize::from(len)) else {
-            continue;
-        };
-        let Some(raw) = bytes.get(start..end) else {
-            continue;
-        };
-        if let Ok(name) = std::str::from_utf8(raw) {
-            if VIEW_CLASS_NAMES.contains(&name) {
-                if let Some(next) = count.checked_add(1) {
-                    count = next;
-                }
-            }
-        }
-    }
-    count
+    declarations(bytes)
+        .filter(|declaration| VIEW_CLASS_NAMES.contains(&declaration.name))
+        .count()
 }
 
 fn parse_format_size_mm(text: &str) -> Option<(f64, f64)> {
@@ -267,10 +250,8 @@ fn extract_format_size_from_custom_xml(
     };
     for node in doc.descendants().filter(roxmltree::Node::is_element) {
         if node.tag_name().name() == "property" && node.attribute("name") == Some("SWFormatSize") {
-            let value = node
-                .descendants()
-                .find(roxmltree::Node::is_element)
-                .and_then(|child| child.text());
+            let (typed, _) = property_children(node);
+            let value = typed.unwrap_or(node).text();
             if let Some(size) = value.and_then(parse_format_size_mm) {
                 return Ok(Some(size));
             }
@@ -335,7 +316,7 @@ fn referenced_model_paths(scan: &ContainerScan<'_>) -> Vec<String> {
 fn collect_model_paths(bytes: &[u8]) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    for pos in memchr::memmem::find_iter(bytes, framed_string::MARKER.as_slice()) {
+    for pos in memchr::memmem::find_iter(bytes, mfc_string::MARKER.as_slice()) {
         let Some((text, _)) = framed_string::text_at(bytes, pos) else {
             continue;
         };
@@ -355,7 +336,10 @@ fn path_basename(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
-fn collect_sheet_images<'a>(scan: &'a ContainerScan<'_>) -> BTreeMap<usize, &'a [u8]> {
+fn collect_sheet_images<'a>(
+    scan: &'a ContainerScan<'_>,
+    losses: &mut Vec<LossNote>,
+) -> BTreeMap<usize, &'a [u8]> {
     let mut images = BTreeMap::new();
     for section in scan.sections() {
         let Some(name) = section.name() else {
@@ -371,6 +355,10 @@ fn collect_sheet_images<'a>(scan: &'a ContainerScan<'_>) -> BTreeMap<usize, &'a 
         let payload = section.payload();
         if payload.starts_with(&PNG_MAGIC) {
             images.insert(index, payload);
+        } else {
+            losses.push(SldprtLossCode::DrawingSheetImageUnreadable.note(format!(
+                "the preview image section {name} holds no PNG; the sheet has no preview"
+            )));
         }
     }
     images
@@ -499,7 +487,7 @@ pub(crate) fn decode(
         .map(|section| scan_definition_summary(section.payload()))
         .unwrap_or_default();
     let fallback_size = extract_format_size_from_custom_xml(ctx, scan, &mut losses)?;
-    let sheet_images = collect_sheet_images(scan);
+    let sheet_images = collect_sheet_images(scan, &mut losses);
     let model_paths = referenced_model_paths(scan);
 
     let sheet_count = sheet_names
@@ -778,6 +766,22 @@ mod tests {
     }
 
     #[test]
+    fn a_format_size_in_a_typed_property_child_is_read() {
+        let mut bytes = outer_header();
+        bytes.extend(make_block(
+            0x01,
+            "docProps/custom.xml",
+            br#"<?xml version="1.0"?><Properties xmlns:vt="u"><property name="SWFormatSize"><vt:lpwstr>210mm*297mm</vt:lpwstr></property></Properties>"#,
+        ));
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
+        let scan = crate::container::scan(&ctx, root).unwrap();
+        let size = extract_format_size_from_custom_xml(&ctx, &scan, &mut Vec::new()).unwrap();
+        assert_eq!(size, Some((210.0, 297.0)));
+    }
+
+    #[test]
     fn parse_format_size_mm_accepts_metric_pair() {
         assert_eq!(parse_format_size_mm("210mm*297mm"), Some((210.0, 297.0)));
         assert_eq!(
@@ -785,6 +789,22 @@ mod tests {
             Some((215.9, 279.4))
         );
         assert_eq!(parse_format_size_mm("invalid"), None);
+    }
+
+    #[test]
+    fn a_sheet_image_that_is_not_a_png_is_reported() {
+        let mut bytes = synthetic_slddrw();
+        bytes.extend(make_block(0x01, "Images/Sheet_1", b"not a png"));
+        let decoded = crate::SldprtCodec
+            .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+            .expect("slddrw decodes");
+        let found = decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "drawing.sheet-image-unreadable")
+            .count();
+        assert_eq!(found, 1);
     }
 
     #[test]

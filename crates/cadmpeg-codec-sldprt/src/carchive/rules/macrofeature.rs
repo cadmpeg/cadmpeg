@@ -3,16 +3,18 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::super::reader::{bad, MacroMesh, MeshSource, Reader, Res, V};
+use super::super::reader::{
+    bad, MacroMesh, MacroReference, MeshSource, Reader, Res, WalkedMacro, V,
+};
 use super::feature::{
     block, body_selector, f64s, feature, isclass, objat, M12345, PLANE_SELECTOR_TAIL, PMARK,
 };
 use super::sketch;
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::macro_curve_component_tail as curve_tail;
 use crate::layout::three_sentinel_box_block as sentinel_box;
 use crate::layout::{macro_mesh_face, macro_mesh_vertex};
 use crate::word::tagword;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 const MACRO_HEAD: usize = 58;
 const MACRO_ICON_GAP: usize = 64;
@@ -100,7 +102,8 @@ pub(crate) fn macrofeature(r: &mut Reader<'_>) -> Res<V> {
     if r.p >= r.len() {
         return Ok(head);
     }
-    let mut parts = vec![macro_part(r)?];
+    let (first, held) = macro_part(r)?;
+    let (mut parts, mut held) = (vec![first], vec![held]);
     loop {
         let z = r.zero_run(r.p, MACRO_ZERO_REACH);
         let Some(after) = r.p.checked_add(z) else {
@@ -114,9 +117,16 @@ pub(crate) fn macrofeature(r: &mut Reader<'_>) -> Res<V> {
         if r.attempt(|r| block(r, "moMacroFeature_c", false))?.is_err() {
             break;
         }
-        parts.push(macro_part(r)?);
+        let (part, holds) = macro_part(r)?;
+        parts.push(part);
+        held.push(holds);
     }
     note_mesh_sources(r, &head, &parts);
+    let number = head.get("oid").as_int();
+    if let Some(number) = number.and_then(|number| u32::try_from(number).ok()) {
+        let held = held.into_iter();
+        r.macros.extend(held.map(|part| (number, part)));
+    }
     Ok(V::map([("head", head), ("parts", V::List(parts))]))
 }
 
@@ -186,11 +196,21 @@ fn macro_mesh(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([("mesh", V::List(counts))]))
 }
 
+/// What the reference from `from` up to the cursor names.
+fn reference(r: &Reader<'_>, from: usize) -> Option<MacroReference> {
+    let first = r.sketch_slots.partition_point(|(at, ..)| *at < from);
+    match r.sketch_slots.get(first..)? {
+        [] => r.entity_in(from..r.p).map(MacroReference::Entity),
+        &[(_, sketch, slot)] => Some(MacroReference::InSketch { sketch, slot }),
+        _ => None,
+    }
+}
+
 /// One macro-feature part: 58 bytes, a mark record, twelve strings, u32 `0`,
 /// a 3x3 rotation, u32 `1` or `0`, an identifier, a translation, a scale, zero
 /// bytes, the component lead and a component, zero bytes, u32 `1` and the
 /// icon paths.
-fn macro_part(r: &mut Reader<'_>) -> Res<V> {
+fn macro_part(r: &mut Reader<'_>) -> Res<(V, WalkedMacro)> {
     let mut hops = Vec::new();
     let n = r.pu16(r.p)?;
     if n != 0
@@ -245,6 +265,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
         r.skip(MACRO_HEAD);
     }
     r.ptr(Some(PMARK))?;
+    let mut part = WalkedMacro::default();
     let mut strings = Vec::new();
     for _ in 0..MACRO_STRINGS {
         r.skip(r.zero_run(r.p, r.len()));
@@ -286,14 +307,18 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
         let k = macro_lead_words(r, r.p).ok_or_else(|| bad("macro feature lead"))?;
         r.skip(const { MACRO_LEAD_HEAD.len() + 4 });
         for _ in 0..k {
-            values.push(V::from(r.u32()?));
+            let mark = r.u32()?;
+            part.marks.push(mark);
+            values.push(V::from(mark));
         }
         let components = r.u16()?;
         for _ in 0..components {
             if !objat(r, r.p) {
                 break;
             }
+            let from = r.p;
             values.push(V::from(r.ptr(None)?));
+            part.references.push(reference(r, from));
             if curve_tail_at(r) {
                 r.skip(curve_tail::LEN);
             } else if let Some(end) = face_box_end(r) {
@@ -354,6 +379,12 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
         for _ in 0..values {
             strings.push(V::Str(r.cstring()?));
         }
+        let settings = names.iter().zip(&words).zip(&strings);
+        part.settings
+            .extend(settings.filter_map(|((name, word), value)| {
+                let word = u32::try_from(word.as_int()?).ok()?;
+                Some((name.as_str()?.to_owned(), word, value.as_str()?.to_owned()))
+            }));
         maps.push(V::map([
             ("names", V::List(names)),
             ("words", V::List(words)),
@@ -399,7 +430,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
         r.skip(z);
         icons.push(V::Str(r.cstring()?));
     }
-    Ok(V::map([
+    let read = V::map([
         ("strings", V::List(strings)),
         ("word", V::from(word)),
         ("hops", V::List(hops)),
@@ -410,7 +441,8 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
         ("scale", V::from(scale)),
         ("component", component),
         ("icons", V::List(icons)),
-    ]))
+    ]);
+    Ok((read, part))
 }
 
 #[cfg(test)]
@@ -446,5 +478,47 @@ mod tests {
         assert_eq!(reader.macro_meshes, [mesh]);
         reader.restore(snap);
         assert!(reader.macro_meshes.is_empty());
+    }
+
+    #[test]
+    fn a_macro_part_keeps_its_references_their_marks_and_its_settings() {
+        use crate::test_support::carchive::{inline_declaration, read_with};
+        use crate::test_support::cstring;
+
+        let words = |words: &[u32]| {
+            let words = words.iter().flat_map(|word| word.to_le_bytes());
+            words.collect::<Vec<_>>()
+        };
+        let mut bytes = vec![0; super::MACRO_HEAD + 2];
+        for _ in 0..super::MACRO_STRINGS {
+            bytes.extend(cstring(""));
+        }
+        bytes.extend([0; 4 + 9 * 8 + 4 + 4 + 3 * 8 + 8]);
+        bytes.extend(super::MACRO_LEAD_HEAD);
+        bytes.extend(words(&[1, 8]));
+        bytes.extend([1, 0]);
+        bytes.extend(inline_declaration("moMacroFeatSurfIdRep_c"));
+        bytes.extend([0, 0]);
+        bytes.extend(inline_declaration("moFR_c"));
+        bytes.extend([0, 0]);
+        bytes.extend(words(&[33, 7, 3, 14, 16]));
+        bytes.extend([2, 0]);
+        bytes.extend(cstring("BossType"));
+        bytes.extend(cstring("Style"));
+        bytes.extend(super::MACRO_LEAD_HEAD);
+        bytes.extend(words(&[2, 2, 0]));
+        bytes.extend([2, 0]);
+        bytes.extend(cstring("1"));
+        bytes.extend(cstring(""));
+        bytes.extend([1, 0, 0, 0]);
+        bytes.extend(cstring("icon"));
+        bytes.extend([0; 80]);
+        read_with(&bytes, None, |reader| {
+            let (_, part) = super::macro_part(reader).unwrap();
+            assert_eq!((part.references.len(), part.marks), (1, vec![8]));
+            let settings = [("BossType", 2, "1"), ("Style", 0, "")];
+            let settings = settings.map(|(name, word, value)| (name.into(), word, value.into()));
+            assert_eq!(part.settings, settings);
+        });
     }
 }

@@ -38,6 +38,7 @@ mod boundary_fill;
 mod captured_positions;
 mod coil;
 mod combine_tools;
+mod component_mirror;
 pub(crate) mod configurations;
 mod datum;
 pub(crate) mod derived_context;
@@ -158,6 +159,9 @@ pub(crate) struct Reads<'a> {
     /// The history that each scope of an archive binds, in its root document
     /// and in its members.
     pub(crate) member_scope_histories: Option<&'a ScopeHistories>,
+    /// The Design assets of the documents in the container, in lowercase,
+    /// where each one is known.
+    pub(crate) held_assets: Option<&'a BTreeSet<String>>,
     pub(crate) removed_occurrences:
         Option<&'a crate::design::decode::removed_occurrences::RemovalTargets>,
     pub(crate) history_facts: records::HistoryFacts,
@@ -270,6 +274,7 @@ pub(crate) fn project(
         walk,
         retain_member_scopes,
         member_scope_histories,
+        held_assets,
         removed_occurrences,
         history_facts,
         root_body_tails,
@@ -315,7 +320,7 @@ pub(crate) fn project(
     let history = ctx.depth() < DecodeDepth::Design || ctx.wants(Product::ModelingHistory);
     let timelines = &records.design_feature_timelines;
     let scope_records = records.design_parameter_scopes.as_slice();
-    let mut ordinals = features::ordinals(scope_records, timelines);
+    let mut ordinals = features::ordinals(scope_records, records.order_records());
     for histories in walk
         .map(|walk| walk.scope_histories)
         .into_iter()
@@ -426,6 +431,11 @@ pub(crate) fn project(
             losses,
         );
     }
+    let mirrors = component_mirror::Items::new(
+        records,
+        &ir.model.product_definitions,
+        &ir.model.occurrences,
+    );
     let removal_options = removed_occurrences::options(ir, &records.removed_occurrences);
     let mut documents = timeline::project(
         ctx,
@@ -435,6 +445,7 @@ pub(crate) fn project(
         timeline::ItemRecords {
             types: &records.design_types,
             removals: Some(&removal_options),
+            mirrors: Some(&mirrors),
         },
         &records.design_timeline_groups,
         losses,
@@ -532,6 +543,13 @@ pub(crate) fn project(
             )?;
             Some((feature.id.clone(), owner))
         })
+        .chain(mirrors.iter().filter_map(|item| {
+            let owner = item.owner(
+                &ir.model.product_definitions,
+                &records.design_component_naming_spaces,
+            )?;
+            Some((item.feature(), owner))
+        }))
         .collect::<HashMap<_, _>>();
     let unstated = unstated_components(scope_records);
     let mut placement_losses = Vec::new();
@@ -708,12 +726,15 @@ pub(crate) fn project(
         Some(tails) => tails?,
         None => root_body_tails.to_vec(),
     };
+    index.mirrors = mirrors.clone();
     index.body_tails = [body_tails.as_slice(), member_body_tails].concat();
     let inserted = merged_document.then(|| combine_tools::Inserted {
+        assets: held_assets,
         references: &records.xref_references,
         visibilities: &records.body_visibilities,
         definitions: &ir.model.product_definitions,
         occurrences: &ir.model.occurrences,
+        places: &component_places,
         current: scopes
             .iter()
             .filter(|(_, (_, projected))| !projected.containers.is_empty())
@@ -727,6 +748,7 @@ pub(crate) fn project(
             && cadmpeg_f3d_native::ids::native_stream(binding.id())
                 .is_some_and(|stream| cadmpeg_f3d_native::ids::document_prefix(stream).is_empty())
     });
+    let operations = features::operations(scope_records, records.order_records());
     let mut root = None;
     let mut member_scopes = Vec::new();
     let mut unwalked = Vec::new();
@@ -749,7 +771,7 @@ pub(crate) fn project(
             &mut projected.features,
             &projected.containers,
             &projected.items,
-            records,
+            (records, &mirrors),
             &component_places,
             &spanned,
         );
@@ -836,6 +858,7 @@ pub(crate) fn project(
             },
         );
         read.tolerances = ir.tolerances;
+        read.held_assets = held_assets;
         read.order = Some(read::FeatureOrder::new(&projected.containers));
         read.unordered_sketches.extend(
             scope_sketches
@@ -877,12 +900,23 @@ pub(crate) fn project(
             .chain(scope_sketches.spatial.iter().map(|sketch| &sketch.owner))
             .filter_map(|owner| Some((owner.clone(), (*components.get(owner)?).clone())))
             .collect();
+        let operation_parameters = in_scope
+            .iter()
+            .copied()
+            .filter(|parameter| {
+                let record = parameter.native_ref.as_ref();
+                let place = record.and_then(|id| places.get(id.as_str()));
+                place.is_none_or(|place| {
+                    !operations.contains_key(&(place.list.0.as_str(), place.list.1))
+                })
+            })
+            .collect::<Vec<_>>();
         let body_projected = body::project(
             ctx,
             &mut projected.features,
             &read,
             body::Inputs {
-                parameters: &in_scope,
+                parameters: &operation_parameters,
                 scopes: scope_records,
                 places: &places,
                 transfers: &transfers,
@@ -1013,12 +1047,21 @@ pub(crate) fn project(
         losses,
     );
     ir.design.sheet_metal_rules = sheet_metal::rules(ctx, records, &definitions, losses)?;
+    losses.extend(
+        cadmpeg_ir::design::ops::sheet_metal::refuse_k_factors_outside_sheet(
+            &mut ir.design.sheet_metal_rules,
+            &ir.design.parameters,
+        )
+        .into_iter()
+        .map(|refused| F3dLossCode::SheetMetalRuleControlsNative.note(refused)),
+    );
     thread::unowned(&ir.design.features, scope_records, losses);
     native_values::project(&mut ir.design.features, &ir.design.parameters, losses);
     let reported = incomplete
         .union(&native_incomplete)
         .cloned()
         .collect::<BTreeSet<_>>();
+    stored.retain(|feature| mirrors.of_step(feature.scope).is_none());
     gaps::report(records, &stored, &ir.design, &reported, histories, losses);
     for (definition, prefix, bodiless, range) in unwalked {
         if retain_member_scopes
@@ -1323,11 +1366,7 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
                 "scope {}: the stored states do not establish production of bodies {}.",
                 scope.definition,
-                missing
-                    .iter()
-                    .map(BodyId::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                states::join(missing.iter().map(BodyId::as_str))
             )));
         }
     }
@@ -1344,6 +1383,7 @@ pub(crate) struct StateTailsIndex<'a> {
     entries: Vec<(&'a str, u32, &'a DesignParameterScope)>,
     timelines: &'a [DesignFeatureTimeline],
     contexts: states::Tails<'a>,
+    operations: features::Operations<'a>,
 }
 
 fn unlinked_derive_tails(
@@ -1369,10 +1409,8 @@ fn unlinked_derive_tails(
 
 impl<'a> StateTailsIndex<'a> {
     pub(crate) fn new(records: &'a Records) -> Self {
-        let derived = derived_base_result_scopes(
-            &records.design_parameter_scopes,
-            &records.design_feature_timelines,
-        );
+        let derived =
+            derived_base_result_scopes(&records.design_parameter_scopes, records.order_records());
         let mut entries = Vec::with_capacity(records.design_parameter_scopes.len());
         let mut threads_by_hole: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>> =
             HashMap::default();
@@ -1419,6 +1457,10 @@ impl<'a> StateTailsIndex<'a> {
             entries,
             contexts: unlinked_derive_tails(&records.design_feature_timelines).collect(),
             timelines: &records.design_feature_timelines,
+            operations: features::operations(
+                &records.design_parameter_scopes,
+                records.order_records(),
+            ),
         }
     }
 
@@ -1449,12 +1491,10 @@ impl<'a> StateTailsIndex<'a> {
             is_assumed.then_some(scope.id.as_str())
         });
         let holes = assumed.collect::<crate::loss::named_records::NamedRecords>();
-        (!holes.is_empty()).then(|| {
-            F3dLossCode::HistoryHoleThreadStateAssumed.note_records(
+        F3dLossCode::HistoryHoleThreadStateAssumed.note_records_if_any(
                 &holes,
                 "Hole scope(s) have no current result body, and no linked-scope entry that the decoder reads names their Thread. The state after such a Hole is assumed to be the state after its Thread.",
             )
-        })
     }
 
     pub(crate) fn tails<'h: 'a>(
@@ -1490,6 +1530,14 @@ impl<'a> StateTailsIndex<'a> {
                     linked: &scope.linked_scopes,
                 },
             );
+        }
+        for (stream, record_index, item) in &self.entries {
+            let Some(operation) = self.operations.get(&(*stream, *record_index)) else {
+                continue;
+            };
+            if let Some(tail) = out.get_mut(&(*stream, u64::from(operation.record_index))) {
+                tail.linked = &item.linked_scopes;
+            }
         }
         paste_tails(self.timelines, &mut out);
         out
@@ -1573,7 +1621,7 @@ fn unread_scope(
     if !later.is_empty() {
         losses.push(F3dLossCode::HistoryStateUnread.note(format!(
             "scope {definition}: the states after features {} are not stated: they lie in a timeline after the first of the scope.",
-            later.into_iter().collect::<Vec<_>>().join(", ")
+            states::join(later)
         )));
     }
 }
@@ -1828,7 +1876,7 @@ fn settle_components(
         for (owner, features) in withheld {
             losses.push(F3dLossCode::HistoryMemberComponentUnstated.note(format!(
                 "scope {definition}: features {} retain component None; their model owner is {owner}",
-                features.join(", ")
+                features.iter().collect::<crate::loss::named_records::NamedRecords>()
             )));
         }
     }

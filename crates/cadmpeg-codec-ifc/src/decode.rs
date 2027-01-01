@@ -173,7 +173,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 
     ir.source = Some(SourceMeta::classified(layers, attributes));
     let source_fidelity = SourceFidelity::for_root(root);
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
     Ok(Decoded {
         ir,
@@ -449,10 +452,10 @@ fn populate_inventory_attributes(
             );
         }
     }
-    if inventory.duplicate_entity_ids > 0 {
+    if !inventory.repeats.is_empty() {
         attributes.insert(
             cadmpeg_core::nonblank_const!("ifc.duplicate_entity_ids"),
-            inventory.duplicate_entity_ids.to_string(),
+            inventory.repeats.len().to_string(),
         );
     }
 }

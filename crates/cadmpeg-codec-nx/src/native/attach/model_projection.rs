@@ -2,6 +2,7 @@
 //! Cross-section projection of `model` and `expressions` OM records onto
 //! `feature_history` operations.
 
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
@@ -98,7 +99,7 @@ impl ModelProjection {
                 continue;
             };
             let Some(section_file_offset) =
-                entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(section.offset))
+                crate::om::checked_relocate(entry_offset, section.offset)
             else {
                 continue;
             };
@@ -130,23 +131,16 @@ impl ModelProjection {
                 if record.label().value != "SKETCH" {
                     continue;
                 }
-                let Some(label_offset) = entry_offset.checked_add(
-                    cadmpeg_core::decode::u64_from_index(record.label().header.end_offset()),
-                ) else {
+                let Some(label_offset) =
+                    crate::om::checked_relocate(entry_offset, record.label().header.end_offset())
+                else {
                     continue;
                 };
                 if let Some((tol_csys_oid, sketch)) =
                     resolve_sketch(record, &ext_links, tables, length_scale, tolerances)
                 {
                     let mut note_owner = |oid: u32| {
-                        curve_oid_to_sketch
-                            .entry(oid)
-                            .and_modify(|existing| {
-                                if *existing != Some(label_offset) {
-                                    *existing = None;
-                                }
-                            })
-                            .or_insert(Some(label_offset));
+                        insert_consistent(&mut curve_oid_to_sketch, oid, label_offset);
                     };
                     note_owner(tol_csys_oid);
                     for entity in &sketch.entities {
@@ -162,9 +156,9 @@ impl ModelProjection {
 
             // Pass 2: resolve datums and feature constructions.
             for (_ordinal, record) in records {
-                let Some(label_offset) = entry_offset.checked_add(
-                    cadmpeg_core::decode::u64_from_index(record.label().header.end_offset()),
-                ) else {
+                let Some(label_offset) =
+                    crate::om::checked_relocate(entry_offset, record.label().header.end_offset())
+                else {
                     continue;
                 };
                 match record.label().value {

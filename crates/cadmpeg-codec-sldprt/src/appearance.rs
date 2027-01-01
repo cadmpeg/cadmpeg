@@ -2,6 +2,7 @@
 //! `SolidWorks` appearance definitions, assignments, and resolution.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -40,7 +41,53 @@ enum DisplayAppearanceTarget {
 #[derive(Debug, Clone)]
 struct DisplayAppearanceAssignment {
     target: DisplayAppearanceTarget,
-    definition: AppearanceDefinition,
+    definition: Option<AppearanceDefinition>,
+}
+
+/// The layer that states a colour, lowest first (`sldprt.md`, effective appearance precedence).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Layer {
+    /// The appearance of a cosmetic thread, which a face takes last.
+    Thread,
+    Part,
+    Body,
+    Feature,
+    Face,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Choice {
+    pub(crate) layer: Layer,
+    pub(crate) ordinal: usize,
+    /// `None` where the layer states a colour but no unique one.
+    pub(crate) definition: Option<AppearanceDefinition>,
+}
+
+impl Choice {
+    /// Takes `incoming` where its layer is higher, and states whether it does. Two different
+    /// statements of one layer give no colour.
+    fn merge(&mut self, incoming: &Self) -> bool {
+        let colour = |choice: &Self| choice.definition.as_ref().map(|row| row.color);
+        let order = incoming.layer.cmp(&self.layer);
+        match order {
+            Ordering::Greater => self.clone_from(incoming),
+            Ordering::Equal if colour(self) != colour(incoming) => self.definition = None,
+            Ordering::Equal | Ordering::Less => {}
+        }
+        order.is_gt()
+    }
+}
+
+/// Keeps the statement of the highest layer.
+pub(crate) fn merge<K: Ord>(choices: &mut BTreeMap<K, Choice>, key: K, incoming: Choice) {
+    match choices.entry(key) {
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            entry.insert(incoming);
+        }
+        std::collections::btree_map::Entry::Occupied(mut entry) => {
+            entry.get_mut().merge(&incoming);
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -209,7 +256,7 @@ fn display_assignments(
                 .iter()
                 .all(|definition| definition.packed_hex == first.packed_hex)
             {
-                return Some(first.clone());
+                return Some(Some(first.clone()));
             }
             let offsets = definitions
                 .iter()
@@ -226,9 +273,9 @@ fn display_assignments(
                 source_offset: first.record_offset,
                 packed_hex: Some(first.packed_hex.clone()),
             });
-            return None;
+            return Some(None);
         }
-        sole(definitions)
+        sole(definitions).map(Some)
     };
     for (table_index, face) in faces.iter().enumerate() {
         let Some(class) = classes
@@ -412,15 +459,26 @@ pub(crate) fn resolve_display_appearances(
 ) -> Result<ResolvedDisplayAppearances, cadmpeg_core::CodecError> {
     let (native_assignments, mut unresolved) = display_assignments(ctx, section, faces)?;
     let mut by_face = BTreeMap::new();
+    let mut state = |face: usize, layer, definition| {
+        merge(
+            &mut by_face,
+            face,
+            Choice {
+                layer,
+                ordinal: section.ordinal(),
+                definition,
+            },
+        );
+    };
     for assignment in &native_assignments {
-        if let DisplayAppearanceTarget::Body(face_indexes) = &assignment.target {
-            for face_index in face_indexes {
-                by_face.insert(
-                    *face_index,
-                    ResolvedDisplayDefinition {
-                        definition: assignment.definition.clone(),
-                    },
-                );
+        match &assignment.target {
+            DisplayAppearanceTarget::Body(face_indexes) => {
+                for &face in face_indexes {
+                    state(face, Layer::Body, assignment.definition.clone());
+                }
+            }
+            DisplayAppearanceTarget::Face(face) => {
+                state(*face, Layer::Face, assignment.definition.clone());
             }
         }
     }
@@ -476,6 +534,9 @@ pub(crate) fn resolve_display_appearances(
                 source_offset: first.record_offset,
                 packed_hex: Some(first.packed_hex.clone()),
             });
+            for face_index in face_indexes {
+                state(face_index, Layer::Feature, None);
+            }
             continue;
         }
         let assignment = first;
@@ -496,25 +557,21 @@ pub(crate) fn resolve_display_appearances(
             if let Some(message) = assumed {
                 assumed_states.insert(face_index, message.clone());
             }
-            by_face.insert(
-                face_index,
-                ResolvedDisplayDefinition {
-                    definition: definition.clone(),
-                },
-            );
+            state(face_index, Layer::Feature, Some(definition.clone()));
         }
     }
-    for assignment in native_assignments {
-        if let DisplayAppearanceTarget::Face(face_index) = assignment.target {
-            assumed_states.remove(&face_index);
-            by_face.insert(
-                face_index,
-                ResolvedDisplayDefinition {
-                    definition: assignment.definition,
-                },
-            );
-        }
-    }
+    assumed_states.retain(|face, _| {
+        by_face
+            .get(face)
+            .is_some_and(|choice| choice.layer == Layer::Feature && choice.definition.is_some())
+    });
+    let by_face = by_face
+        .into_iter()
+        .filter_map(|(face, choice)| {
+            let definition = choice.definition?;
+            Some((face, ResolvedDisplayDefinition { definition }))
+        })
+        .collect();
     Ok(ResolvedDisplayAppearances {
         by_face,
         matched_feature_sources,

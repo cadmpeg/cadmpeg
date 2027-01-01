@@ -3,7 +3,10 @@
 
 use super::plane;
 use crate::design::scope_histories::HistoryDraft;
-use crate::history::selection::bind_mirror_selection_planes;
+use crate::history::selection::{
+    finish_mirror_selection_planes, prepare_mirror_selection_planes, visit_mirror_face_plane_job,
+    MirrorFacePlaneOutcome,
+};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
@@ -121,16 +124,18 @@ fn bound(faces: &[i64]) -> (Option<Vector3>, Vec<cadmpeg_ir::report::loss::LossK
         }))
         .unwrap(),
     );
-    let group = json::from_value(cadmpeg_core::json!({
-        "id": "f3d:Design/BulkStream.dat:group#30", "scope_record_index": 42,
-        "scope_reference_ordinal": 0, "record_index": 30, "byte_offset": 0,
-        "class_tag": "282", "members": [40], "member_offsets": [0],
-        "frame": {"member_count_offset": 0, "opaque_index": 1,
-            "opaque_index_offset": 18, "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22, "variant": false},
-        "role": 21_474_836_480u64, "role_offset": 0,
-        "paired_class_tag": "261", "paired_byte_offset": 0
-    }))
+    let group = json::from_value(crate::test_support::history::operand_group_with(
+        "f3d:Design/BulkStream.dat:group#30",
+        42,
+        &[40],
+        &cadmpeg_core::json!({
+            "record_index": 30,
+            "class_tag": "282",
+            "role": 21_474_836_480u64,
+            "paired_class_tag": "261",
+            "paired_byte_offset": 0,
+        }),
+    ))
     .unwrap();
     let operand = json::from_value(cadmpeg_core::json!({
         "id": "f3d:Design/BulkStream.dat:design-face-operand#40",
@@ -183,17 +188,33 @@ fn bound(faces: &[i64]) -> (Option<Vector3>, Vec<cadmpeg_ir::report::loss::LossK
             state(1, &BEFORE),
         ],
     );
-    let losses = bind_mirror_selection_planes(
-        std::slice::from_mut(&mut scope),
-        &crate::history::selection::MirrorSelectionInputs {
-            groups: &[group],
-            operands: &[],
-            face_operands: &[operand],
-            identities: &[],
-            histories: std::slice::from_ref(&history),
-            scope_histories: &HistoryDraft::default(),
-            design_types: &[],
+    let inputs = crate::history::selection::MirrorSelectionInputs {
+        groups: &[group],
+        operands: &[],
+        face_operands: &[operand],
+        identities: &[],
+        histories: std::slice::from_ref(&history),
+        scope_histories: &HistoryDraft::default(),
+        design_types: &[],
+    };
+    let (plan, jobs) = prepare_mirror_selection_planes(std::slice::from_mut(&mut scope), &inputs);
+    let batches = crate::history::binding_histories::visit_histories_with_topology(
+        inputs.histories,
+        jobs,
+        true,
+        |all, h, _s, topology, group, out: &mut Vec<MirrorFacePlaneOutcome>| {
+            for job in group {
+                out.push(visit_mirror_face_plane_job(&all[h], topology, &job));
+            }
         },
+    );
+    let losses = finish_mirror_selection_planes(
+        plan,
+        batches.into_iter().flatten(),
+        std::slice::from_mut(&mut scope),
+        inputs.operands,
+        inputs.identities,
+        (inputs.histories, inputs.scope_histories),
     );
     let plane = scope.mirror_construction().unwrap().plane;
     (

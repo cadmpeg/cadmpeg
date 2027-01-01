@@ -101,8 +101,7 @@ impl JournalRow {
             schema,
             ordinal,
         };
-        row.end_offset = offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(row.byte_len()))
+        row.end_offset = crate::om::checked_relocate(offset, row.byte_len())
             .ok_or("source_offset: journal row extent overflows")?;
         Ok(row)
     }
@@ -143,29 +142,24 @@ impl Serialize for JournalRow {
 
 impl<'de> Deserialize<'de> for JournalRow {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = Wire::deserialize(deserializer)?;
-        let schema =
-            StateIndexToken::from_wire(wire.schema_id, &wire.raw_schema_id).map_err(|error| {
-                serde::de::Error::custom(format!("schema_id/raw_schema_id: {error}"))
-            })?;
-        let ordinal = StateIndexToken::from_wire(wire.state_ordinal, &wire.raw_state_ordinal)
-            .map_err(|error| {
-                serde::de::Error::custom(format!("state_ordinal/raw_state_ordinal: {error}"))
-            })?;
-        let row = Self::new(
-            wire.source_offset,
-            wire.timestamp,
-            wire.value,
-            schema,
-            ordinal,
-        )
-        .map_err(serde::de::Error::custom)?;
-        if wire.end_offset != row.end_offset() {
-            return Err(serde::de::Error::custom(
-                "end_offset: disagrees with journal row extent",
-            ));
-        }
-        Ok(row)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: Wire| {
+            let schema = StateIndexToken::from_wire(wire.schema_id, &wire.raw_schema_id)
+                .map_err(|error| format!("schema_id/raw_schema_id: {error}"))?;
+            let ordinal = StateIndexToken::from_wire(wire.state_ordinal, &wire.raw_state_ordinal)
+                .map_err(|error| format!("state_ordinal/raw_state_ordinal: {error}"))?;
+            let row = Self::new(
+                wire.source_offset,
+                wire.timestamp,
+                wire.value,
+                schema,
+                ordinal,
+            )
+            .map_err(ToString::to_string)?;
+            if wire.end_offset != row.end_offset() {
+                return Err("end_offset: disagrees with journal row extent".to_string());
+            }
+            Ok(row)
+        })
     }
 }
 

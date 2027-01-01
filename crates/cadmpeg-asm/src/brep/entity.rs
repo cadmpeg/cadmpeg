@@ -126,25 +126,46 @@ pub(super) fn vertex_leading_tolerances(
     }
 }
 
+/// The parameter range of an edge in the neutral chart of its curve.
+#[derive(Clone, Copy)]
+pub(super) struct EdgeChartRange {
+    pub(super) ends: [f64; 2],
+    /// Whether the ends are other than the stored parameters and more than
+    /// whole turns from them.
+    pub(super) computed: bool,
+}
+
 /// The stored parameter range of an edge in the neutral chart of its curve: an
 /// ellipse range moves to the canonical turn, and a straight range is scaled
 /// to millimetres along the unit direction.
 pub(super) fn edge_chart_range(
     edge: &Record,
     curve: Option<(RecordKind, &Record)>,
-) -> Option<[f64; 2]> {
+) -> Option<EdgeChartRange> {
     let range = [double_at(edge, 4)?, double_at(edge, 6)?];
-    Some(match curve {
-        Some((RecordKind::Ellipse, _)) => {
+    let (ends, computed) = match curve {
+        Some((RecordKind::Ellipse, curve)) => {
+            let carrier = super::geometry::collect_carrier(curve);
+            let shift = super::geometry::ellipse_carrier(&carrier).map_or(0.0, |(_, shift)| shift);
+            // A reversed edge states the negated parameters of its record.
+            let shift = match sense_at(edge, 9) {
+                Sense::Forward => shift,
+                Sense::Reversed => -shift,
+            };
+            let range = range.map(|parameter| parameter + shift);
             let seam = seam_allowance(IncreasingParameterInterval::TURN);
-            canonical_conic_range(range, seam).unwrap_or(range)
+            (
+                canonical_conic_range(range, seam).unwrap_or(range),
+                shift != 0.0,
+            )
         }
         Some((RecordKind::Straight, curve)) => {
             let scale = straight_parameter_scale(curve) * LEN_TO_MM;
-            range.map(|parameter| parameter * scale)
+            (range.map(|parameter| parameter * scale), true)
         }
-        _ => range,
-    })
+        _ => (range, false),
+    };
+    Some(EdgeChartRange { ends, computed })
 }
 
 /// How far an edge range can pass the knot domain of its curve by rounding, as
@@ -387,7 +408,7 @@ impl TolerantUse {
             let curve = oriented_cache(record, inputs.token_table, reversed)?;
             let ends = clamp_to_knot_domain(range.ok()?, &curve).endpoints();
             let edge_curve = oriented_cache(carrier, inputs.token_table, record_reversed(carrier))?;
-            let edge_range = ParameterInterval::new(edge_chart_range(edge, None)?).ok()?;
+            let edge_range = ParameterInterval::new(edge_chart_range(edge, None)?.ends).ok()?;
             let mut edge_ends = clamp_to_knot_domain(edge_range, &edge_curve).endpoints();
             if sense_at(record, 7) == Sense::Reversed {
                 edge_ends.reverse();
@@ -467,3 +488,6 @@ pub(super) fn pcurve_use(id: PcurveId, range: Option<[f64; 2]>) -> Result<Pcurve
         ..PcurveUse::new(id)
     })
 }
+
+#[cfg(test)]
+mod tests;

@@ -425,9 +425,7 @@ pub(in super::super) fn revolution_face_sense(
         after_v.y - before_v.y,
         after_v.z - before_v.z,
     ];
-    let carrier_normal = require_some!(normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(du).cross(cadmpeg_ir::math::Vector3::from(dv))
-    )));
+    let carrier_normal = require_some!(normalize(crate::vecmath::cross(du, dv)));
     let alignment = dot(carrier_normal, outward);
     if !matches!(
         (alignment.abs()).partial_cmp(&(EPS_SENSE_ALIGN)),

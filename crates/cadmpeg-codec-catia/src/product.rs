@@ -39,28 +39,83 @@ pub(crate) mod structure;
 use constraints::{Constraints, Geometry};
 use joints::occurrence_path;
 use paths::Step;
-use structure::{Component, DocumentLink, Instance, Placement, Structure, Texts};
+use structure::{Component, ContextualState, DocumentLink, Instance, Placement, Structure, Texts};
 
 const DOCUMENT_EXTENSIONS: [&str; 4] = [".catpart", ".catproduct", ".catshape", ".cgr"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProductAdmission {
     NotTransferred,
-    Transferred(ProductLosses),
+    Transferred(Box<ProductLosses>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ProductLosses {
     placements: PlacementLosses,
     unread_instances: bool,
     unread_components: bool,
-    recorded_part_number: bool,
-    assumed_paths: u64,
+    recorded_part_numbers: Vec<Option<Subject>>,
+    assumed_paths: AssumedPaths,
     external_occurrences: u64,
     external_documents: u64,
-    inactive: u64,
+    inactive: Vec<Option<Subject>>,
     connections: ConnectionLosses,
 }
+
+/// What a loss is about: the record of the document that holds the value, and the instance that
+/// the value comes from where that is another one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Subject {
+    holder: String,
+    instance: Option<Vec<Step>>,
+}
+
+impl Subject {
+    fn of(holder: &impl std::fmt::Display) -> Self {
+        Self {
+            holder: holder.to_string(),
+            instance: None,
+        }
+    }
+
+    /// The state of the instance at `path`, which the outermost occurrence of the path holds.
+    fn at(path: &[Step]) -> Option<Self> {
+        let Some((Step::Stored(outermost), below)) = path.split_first() else {
+            return None;
+        };
+        Some(Self {
+            instance: (!below.is_empty()).then(|| below.to_vec()),
+            ..Self::of(&occurrence_id(*outermost))
+        })
+    }
+
+    fn note(&self, code: CatiaLossCode, text: &str) -> LossNote {
+        let Self { holder, instance } = self;
+        let Some(steps) = instance else {
+            return code
+                .note(format!("{holder}: {text}"))
+                .with_entity(holder.as_str());
+        };
+        let named = steps.iter().map(|step| match step {
+            Step::Stored(instance) => occurrence_id(*instance).to_string(),
+            Step::Linked(entity_id) => format!("entity {entity_id} of another document"),
+            Step::Named(name) => name.as_str().to_owned(),
+        });
+        let note = code
+            .note(format!(
+                "{holder}: {text}; that instance is {}",
+                named.collect::<Vec<_>>().join(" > ")
+            ))
+            .with_entity(holder.as_str());
+        match steps.last() {
+            Some(Step::Stored(instance)) => note.about(occurrence_id(*instance)),
+            _ => note,
+        }
+    }
+}
+
+/// The components whose stored file path is one of several that fit.
+type AssumedPaths = Vec<Option<Subject>>;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct ConnectionLosses {
@@ -136,12 +191,26 @@ impl ConnectionLosses {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct PlacementLosses {
     unread: bool,
-    assumed: bool,
-    contextual: u64,
+    assumed: Vec<Option<Subject>>,
+    contextual: Vec<Option<Subject>>,
     unread_contextual: u64,
+}
+
+/// One note of `code` about each subject, and one that gives the number of those without a record.
+fn notes_about(code: CatiaLossCode, subjects: &[Option<Subject>], text: &str) -> Vec<LossNote> {
+    let mut notes = subjects
+        .iter()
+        .flatten()
+        .map(|subject| subject.note(code, text))
+        .collect::<Vec<_>>();
+    let unnamed = subjects.iter().filter(|subject| subject.is_none()).count();
+    if unnamed > 0 {
+        notes.push(code.note_count(unnamed, format!("{unnamed} time(s): {text}")));
+    }
+    notes
 }
 
 pub(crate) fn record_losses(
@@ -157,22 +226,17 @@ pub(crate) fn record_losses(
                         .note("the product stores a component instance without a rigid position"),
                 );
             }
-            if found.placements.assumed {
-                losses.push(CatiaLossCode::AssemblyInstancePlacementAssumed.note(
-                    "a component instance stores no position and takes the frame of its assembly",
-                ));
-            }
-            if found.placements.contextual > 0 {
-                losses.push(
-                    CatiaLossCode::AssemblyNestedPlacementAssumed
-                        .note(format!(
-                            "{} position(s) of an instance inside a component are read in the \
-                             frame of the component",
-                            found.placements.contextual
-                        ))
-                        .with_count(found.placements.contextual),
-                );
-            }
+            losses.extend(notes_about(
+                CatiaLossCode::AssemblyInstancePlacementAssumed,
+                &found.placements.assumed,
+                "a component instance stores no position and takes the frame of its assembly",
+            ));
+            losses.extend(notes_about(
+                CatiaLossCode::AssemblyNestedPlacementAssumed,
+                &found.placements.contextual,
+                "the position of an instance inside a component is read in the frame of the component \
+                 that directly holds it",
+            ));
             if found.placements.unread_contextual > 0 {
                 losses.push(
                     CatiaLossCode::AssemblyNestedStateNotTransferred
@@ -184,17 +248,12 @@ pub(crate) fn record_losses(
                         .with_count(found.placements.unread_contextual),
                 );
             }
-            if found.inactive > 0 {
-                losses.push(
-                    CatiaLossCode::AssemblyActivationAssumed
-                        .note(format!(
-                            "{} component instance(s) with an activation state of zero are read \
-                             as left out of the product or of the bill of materials",
-                            found.inactive
-                        ))
-                        .with_count(found.inactive),
-                );
-            }
+            losses.extend(notes_about(
+                CatiaLossCode::AssemblyActivationAssumed,
+                &found.inactive,
+                "a component instance with an activation state of zero is read as left out of the \
+                 product or of the bill of materials",
+            ));
             if found.unread_instances {
                 losses.push(
                     CatiaLossCode::AssemblyInstancesNotTransferred.note(
@@ -208,22 +267,18 @@ pub(crate) fn record_losses(
                 ));
             }
             losses.extend(found.connections.notes());
-            if found.recorded_part_number {
-                losses.push(CatiaLossCode::AssemblyInstancePartNumberAssumed.note(
-                    "a component of another document takes the part number that its instance recorded at insertion",
-                ));
-            }
-            if found.assumed_paths > 0 {
-                losses.push(
-                    CatiaLossCode::AssemblyComponentPathAssumed
-                        .note(format!(
-                            "{} component(s) take the first of several stored filenames that \
-                             have the stem of their part number",
-                            found.assumed_paths
-                        ))
-                        .with_count(found.assumed_paths),
-                );
-            }
+            losses.extend(notes_about(
+                CatiaLossCode::AssemblyInstancePartNumberAssumed,
+                &found.recorded_part_numbers,
+                "the part number of a component of another document is read only from its instance \
+                 inserted last, and that document can state another number",
+            ));
+            losses.extend(notes_about(
+                CatiaLossCode::AssemblyComponentPathAssumed,
+                &found.assumed_paths,
+                "a component takes the first of several stored filenames that have the stem of its \
+                 part number",
+            ));
             if found.external_occurrences > 0 {
                 losses.push(
                     CatiaLossCode::AssemblyComponentsExternal
@@ -302,10 +357,13 @@ pub(crate) fn admission(
         &layer.entity_records,
     );
     let structure = graph::read(ctx, design.bytes(), &named, &[])?;
-    match structure.as_ref() {
-        Some(structure) => admitted(structure),
-        None => Ok(ProductAdmission::NotTransferred),
-    }
+    Ok(match structure.as_ref() {
+        Some(structure) => {
+            let components = external_components(structure)?;
+            ProductAdmission::Transferred(Box::new(losses(structure, &components, |_| None)))
+        }
+        None => ProductAdmission::NotTransferred,
+    })
 }
 
 pub(crate) fn read(
@@ -331,81 +389,79 @@ pub(crate) fn apply(
     let Some(structure) = structure else {
         return Ok(ProductAdmission::NotTransferred);
     };
-    let (definitions, assumed_paths) = emit(ctx, ir, structure, own_name, references)?;
+    let components = external_components(structure)?;
+    let (definitions, assumed_paths) = emit(ctx, ir, structure, &components, own_name, references)?;
     joints::emit(ctx, ir, structure, &definitions)?;
-    Ok(ProductAdmission::Transferred(ProductLosses {
+    Ok(ProductAdmission::Transferred(Box::new(ProductLosses {
         assumed_paths,
-        ..losses(structure)?
-    }))
+        ..losses(structure, &components, Some)
+    })))
 }
 
-fn admitted(structure: &Structure) -> Result<ProductAdmission, CodecError> {
-    Ok(ProductAdmission::Transferred(losses(structure)?))
-}
-
-fn losses(structure: &Structure) -> Result<ProductLosses, CodecError> {
-    let placed = |placement| {
+/// The losses of `structure`. `record` keeps a subject where the decode makes its record.
+fn losses(
+    structure: &Structure,
+    components: &[ExternalComponent<'_>],
+    record: impl Fn(Subject) -> Option<Subject>,
+) -> ProductLosses {
+    let instances = |of: &dyn Fn(&Instance) -> bool| {
         structure
             .instances()
-            .any(|instance| instance.placement == placement)
+            .filter(|instance| of(instance))
+            .map(|instance| record(Subject::of(&occurrence_id(instance.entity_id))))
+            .collect::<Vec<_>>()
     };
-    let inactive_instances = u64_from_index(
-        structure
-            .instances()
-            .map(|instance| instance.activation)
-            .filter(|activation| activation.is_inactive())
-            .count(),
-    );
-    let inactive_contextual = u64_from_index(
+    let contextual = |of: &dyn Fn(&ContextualState) -> bool| {
         structure
             .contextual
             .iter()
-            .filter(|instance| instance.state.activation.suppressed() == Some(true))
-            .count(),
-    );
-    let inactive = inactive_instances
-        .checked_add(inactive_contextual)
-        .ok_or_else(|| CodecError::malformed("CATIA inactive product instance count overflow"))?;
-    let mut external_occurrences = 0_usize;
-    let mut external_documents = HashSet::new();
-    for instance in structure.instances() {
-        if matches!(
-            instance.component,
-            Component::Document(_) | Component::Unlinked { .. }
-        ) {
-            external_occurrences = external_occurrences
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("external occurrence count overflows"))?;
-            external_documents.insert(&instance.component);
-        }
-    }
-    Ok(ProductLosses {
+            .filter(|instance| of(&instance.state))
+            .map(|instance| Subject::at(&instance.path).and_then(&record))
+            .collect::<Vec<_>>()
+    };
+    let mut inactive = instances(&|instance| instance.activation.is_inactive());
+    inactive.extend(contextual(&|state| {
+        state.activation.suppressed() == Some(true)
+    }));
+    let external: Vec<_> = structure
+        .instances()
+        .map(|instance| &instance.component)
+        .filter(|component| {
+            matches!(
+                component,
+                Component::Document(_) | Component::Unlinked { .. }
+            )
+        })
+        .collect();
+    ProductLosses {
         placements: PlacementLosses {
-            unread: placed(Placement::Unread),
-            assumed: placed(Placement::AssumedFrame),
-            contextual: u64_from_index(
-                structure
-                    .contextual
-                    .iter()
-                    .filter(|instance| instance.state.transform.is_some())
-                    .count(),
-            ),
+            unread: structure
+                .instances()
+                .any(|instance| instance.placement == Placement::Unread),
+            assumed: instances(&|instance| instance.placement == Placement::AssumedFrame),
+            contextual: contextual(&|state| state.transform.is_some()),
             unread_contextual: u64_from_index(structure.unread_contextual),
         },
         unread_instances: structure.unread_instances,
         unread_components: structure
             .instances()
             .any(|instance| matches!(instance.component, Component::Unread(_))),
-        recorded_part_number: structure.instances().any(|instance| {
-            instance.recorded_part_number.is_some()
-                && !matches!(instance.component, Component::Embedded(_))
-        }),
-        assumed_paths: 0,
-        external_occurrences: u64_from_index(external_occurrences),
-        external_documents: u64_from_index(external_documents.len()),
+        recorded_part_numbers: components
+            .iter()
+            .filter(|component| component.records_part_number)
+            .map(|component| {
+                record(Subject {
+                    instance: Some(vec![Step::Stored(component.last.entity_id)]),
+                    ..Subject::of(&component.id)
+                })
+            })
+            .collect(),
+        assumed_paths: Vec::new(),
+        external_occurrences: u64_from_index(external.len()),
+        external_documents: u64_from_index(external.iter().collect::<HashSet<_>>().len()),
         inactive,
         connections: ConnectionLosses::of(&structure.constraints),
-    })
+    }
 }
 
 fn occurrence_id(instance: u32) -> OccurrenceId {
@@ -507,16 +563,17 @@ fn emit(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     structure: &Structure,
+    components: &[ExternalComponent<'_>],
     own_name: Option<&str>,
     references: &[ExternalReference],
-) -> Result<(HashMap<u32, ProductDefinitionId>, u64), CodecError> {
+) -> Result<(HashMap<u32, ProductDefinitionId>, AssumedPaths), CodecError> {
     let Some(root) = ir
         .model
         .product_definitions
         .iter()
         .position(ProductDefinition::is_root)
     else {
-        return Ok((HashMap::new(), 0));
+        return Ok((HashMap::new(), Vec::new()));
     };
     let root_id = &ir.model.product_definitions[root].id;
     let embedded = structure
@@ -528,7 +585,7 @@ fn emit(
         })
         .collect::<HashMap<_, _>>();
     let mut overrides = overrides(ctx, structure)?;
-    let (documents, assumed_paths) = emit_documents(ctx, ir, structure, own_name, references)?;
+    let (documents, assumed_paths) = emit_documents(ctx, ir, components, own_name, references)?;
     for (index, definition) in structure.definitions.iter().enumerate() {
         let mut occurrences = Vec::with_capacity(definition.instances.len());
         for instance in &definition.instances {
@@ -638,59 +695,81 @@ fn emit_attributes(
     Ok(())
 }
 
-fn emit_documents<'s>(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    structure: &'s Structure,
-    own_name: Option<&str>,
-    references: &[ExternalReference],
-) -> Result<(HashMap<&'s Component, ProductDefinitionId>, u64), CodecError> {
-    let mut latest = HashMap::<&Component, &Instance>::new();
-    let mut components = Vec::new();
+/// A component that the document does not store.
+struct ExternalComponent<'s> {
+    id: ProductDefinitionId,
+    component: &'s Component,
+    /// The instance that was inserted last, which gives the part number and the kind.
+    last: &'s Instance,
+    records_part_number: bool,
+}
+
+fn external_components(structure: &Structure) -> Result<Vec<ExternalComponent<'_>>, CodecError> {
+    let mut components = Vec::<ExternalComponent<'_>>::new();
+    let mut places = HashMap::new();
     for instance in structure.instances() {
         if matches!(instance.component, Component::Embedded(_)) {
             continue;
         }
-        latest
-            .entry(&instance.component)
-            .and_modify(|last| {
-                if instance.entity_id > last.entity_id {
-                    *last = instance;
-                }
-            })
-            .or_insert_with(|| {
-                components.push(&instance.component);
-                instance
-            });
+        let records_part_number = instance.recorded_part_number.is_some();
+        let next = components.len();
+        let place = *places.entry(&instance.component).or_insert(next);
+        if let Some(known) = components.get_mut(place) {
+            known.records_part_number |= records_part_number;
+            if instance.entity_id > known.last.entity_id {
+                known.last = instance;
+            }
+            continue;
+        }
+        let ordinal = u32::try_from(place)
+            .map_err(|_| CodecError::malformed("product document ordinal overflow"))?;
+        components.push(ExternalComponent {
+            id: ProductDefinitionId::compose(
+                &cadmpeg_ir::identity_namespace!("catia", "product", "document"),
+                ordinal,
+            ),
+            component: &instance.component,
+            last: instance,
+            records_part_number,
+        });
     }
+    Ok(components)
+}
+
+fn emit_documents<'s>(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    components: &[ExternalComponent<'s>],
+    own_name: Option<&str>,
+    references: &[ExternalReference],
+) -> Result<(HashMap<&'s Component, ProductDefinitionId>, AssumedPaths), CodecError> {
     let unique_stems = cadmpeg_core::decode::unique_keys(
-        latest
-            .values()
-            .filter_map(|instance| instance.recorded_part_number.as_deref().map(stem)),
+        components
+            .iter()
+            .filter_map(|component| component.last.recorded_part_number.as_deref().map(stem)),
     );
     let mut ids = HashMap::new();
-    let mut assumed_paths = 0_u64;
-    for (index, component) in components.into_iter().enumerate() {
+    let mut assumed_paths = Vec::new();
+    for ExternalComponent {
+        id,
+        component,
+        last,
+        ..
+    } in components
+    {
         ctx.charge_entities(1, "catia product document")?;
-        let ordinal = u32::try_from(index)
-            .map_err(|_| CodecError::malformed("product document ordinal overflow"))?;
-        let id = ProductDefinitionId::compose(
-            &cadmpeg_ir::identity_namespace!("catia", "product", "document"),
-            ordinal,
-        );
-        let latest = latest.get(component);
-        let part_number = latest.and_then(|instance| instance.recorded_part_number.clone());
+        let part_number = last.recorded_part_number.clone();
         let stated_kind = match component {
-            Component::Document(_) => latest.and_then(|instance| instance.document_kind),
+            Component::Document(_) => last.document_kind,
             _ => None,
         };
         let linked = part_number
             .as_deref()
             .filter(|name| unique_stems.contains(&stem(name)))
             .and_then(|name| linked_path(name, stated_kind, own_name, references));
-        assumed_paths = assumed_paths
-            .checked_add(u64::from(linked.as_ref().is_some_and(|path| path.assumed)))
-            .ok_or_else(|| CodecError::malformed("CATIA assumed product path count overflow"))?;
+        if linked.as_ref().is_some_and(|path| path.assumed) {
+            assumed_paths.push(Some(Subject::of(id)));
+        }
         let mut document = ExternalDocument {
             path: linked.and_then(|path| NonBlankString::new(path.name)),
             ..ExternalDocument::default()
@@ -709,7 +788,7 @@ fn emit_documents<'s>(
         definition.part_number = part_number;
         definition.kind = kind;
         ir.model.product_definitions.push(definition);
-        ids.insert(component, id);
+        ids.insert(*component, id.clone());
     }
     Ok((ids, assumed_paths))
 }

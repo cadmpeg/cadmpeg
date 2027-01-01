@@ -541,6 +541,50 @@ fn merge_standard_with_wire_renames_released_ids_on_given_up_parts() {
 }
 
 #[test]
+fn a_wire_merge_moves_the_links_of_an_unknown_record_with_the_ids_that_it_renames() {
+    let colliding = cadmpeg_ir::ids::VertexId::mint("catia:test:vertex#0").expect("vertex id");
+    let side = || {
+        let mut side = crate::families::FamilyOutput {
+            ir: cadmpeg_ir::CadIr::empty(),
+            report: cadmpeg_ir::codec::DecodeBody::new(
+                cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {},
+            ),
+            annotations: cadmpeg_ir::Annotations::default(),
+            unknowns: Vec::new(),
+            given_up: Vec::new(),
+            admitted_model_entities: 0,
+            face_families: crate::face_family::FaceFamilies::default(),
+        };
+        side.ir
+            .geometry
+            .vertices
+            .push(cadmpeg_ir::topology::Vertex::new(
+                colliding.clone(),
+                cadmpeg_ir::ids::PointId::mint("catia:test:point#0").expect("point id"),
+            ));
+        side
+    };
+    let mut fallback = side();
+    fallback
+        .unknowns
+        .push(cadmpeg_ir::native::unknown::UnknownRecord::retained(
+            cadmpeg_ir::ids::UnknownId::mint("catia:test:unknown#0").expect("unknown id"),
+            0,
+            vec![1],
+            vec![colliding.to_string()],
+        ));
+
+    let merged = crate::test_support::with_service_context(|ctx| {
+        super::merge_standard_with_wire(ctx, side(), fallback)
+    })
+    .expect("merge succeeds");
+
+    let renamed = merged.ir.geometry.vertices[1].id.to_string();
+    assert_ne!(renamed, colliding.to_string());
+    assert_eq!(merged.unknowns[0].links(), [renamed]);
+}
+
+#[test]
 fn dropped_legacy_run_count_tracks_runs_omitted_from_inventory() {
     assert_eq!(
         super::dropped_legacy_run_count(3, 2).expect("one dropped"),

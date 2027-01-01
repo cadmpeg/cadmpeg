@@ -5,6 +5,7 @@ use crate::layout::base_feature_class_377_prefix as class_377;
 use crate::layout::base_feature_class_452_262_compact as class_452_compact;
 use crate::layout::base_feature_class_452_262_expanded as class_452_expanded;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
@@ -901,7 +902,9 @@ fn parse_timeline_body_owner(
 ) -> Option<(u32, TimelineBodyOwner)> {
     let offsets = records.offsets(record);
     let start = *offsets.first()?;
-    let end = offsets.iter().copied().find(|offset| *offset > start);
+    let end = start
+        .checked_add(1)
+        .and_then(|after| records.first_at_or_after(after, record));
     let bytes = match end {
         Some(end) => bytes.get(..end)?,
         None => bytes,
@@ -980,8 +983,43 @@ struct PasteGuidPair {
     copy: String,
 }
 
+/// The body that a browser node names, and the scope that created the node.
+pub(super) struct PlacedBody {
+    pub(super) body: u64,
+    pub(super) scope: u64,
+}
+
+/// The browser nodes of a stream that name the scope that created them, by
+/// record index.
+pub(super) fn placed_bodies<'a>(
+    bytes: &[u8],
+    records: &crate::metastream::IndexedRecordOffsets,
+    types: impl Iterator<Item = &'a cadmpeg_f3d_native::records::entity_header::SegmentType>,
+) -> HashMap<u64, PlacedBody> {
+    use crate::layout::combine_body_node_prefix as node_prefix;
+    crate::metastream::sole_types(types.map(|row| &**row))
+        .into_iter()
+        .filter(|(_, row)| {
+            row.is_type(cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID)
+        })
+        .filter_map(|(entity, _)| {
+            let start = *records.offsets(u32::try_from(entity).ok()?).first()?;
+            let node = crate::design::decode::presentation::parse_browser_node_from_guid(
+                bytes,
+                start.checked_add(node_prefix::GUID_CODE_UNIT_COUNT)?,
+            )?;
+            let placed = PlacedBody {
+                body: node.entity_suffix,
+                scope: node.creating_scope?,
+            };
+            Some((entity, placed))
+        })
+        .collect()
+}
+
 #[derive(Default)]
 pub(super) struct PasteNodes {
+    pub(super) placed: HashMap<u64, PlacedBody>,
     pub(super) sources: HashMap<String, Option<u64>>,
     pub(super) copies: HashMap<u64, String>,
     pub(super) groups: HashMap<u64, DesignPasteSource>,
@@ -1042,8 +1080,7 @@ pub(super) fn timeline_owned_base_feature(
             owners
                 .iter()
                 .map(|owner| owner.record.to_string())
-                .collect::<Vec<_>>()
-                .join(", "),
+                .collect::<crate::loss::named_records::NamedRecords>(),
             owner.record
         )));
         if let DesignBaseFeatureConstruction::TimelineOwnedBodies {
@@ -1094,6 +1131,7 @@ pub(super) fn exact_timeline_owned_base_feature(
         end,
         typed,
     }) = owned_body_runs::decode(ctx, stream, scope, owner)?
+        .or_else(|| owned_body_runs::from_faces(stream, scope, owner, nodes))
     else {
         return Ok(None);
     };
@@ -1786,12 +1824,8 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         let metadata_record = u32::try_from(View::u64_le_at(bytes, metadata_at)?).ok()?;
         let metadata_record_offset = u64::try_from(metadata_at).ok()?;
         let metadata_field_width = ordinary_metadata_width.unwrap_or(2_usize);
-        let metadata_field_start = cursor.checked_add(9)?;
-        let metadata_field_end = metadata_field_start.checked_add(metadata_field_width)?;
-        let metadata_field = bytes
-            .get(metadata_field_start..metadata_field_end)?
-            .to_vec();
-        cursor = metadata_field_end;
+        cursor = cursor.checked_add(9)?;
+        let metadata_field = take_at(bytes, &mut cursor, metadata_field_width)?.to_vec();
         if usize::try_from(View::u32_le_at(bytes, cursor)?).ok()? != body_count {
             return None;
         }

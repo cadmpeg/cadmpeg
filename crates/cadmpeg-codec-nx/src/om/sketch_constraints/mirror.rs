@@ -3,6 +3,7 @@
 //! constraints and shared symmetry verification for `(0x0c, 0x1d)`.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{Operand, Planar, SketchRelation};
 use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
@@ -10,7 +11,7 @@ use cadmpeg_ir::units::Tolerances;
 
 use super::super::model_objects::{read_list_len, read_model_ref, read_om_scalar, ModelRef};
 use super::{
-    parse_version_tail, ConstraintOutcome, DecodeEnv, ResolvedConstraintKind,
+    parse_constraint_head, ConstraintHead, ConstraintOutcome, DecodeEnv, ResolvedConstraintKind,
     ResolvedConstraintOperand,
 };
 
@@ -93,7 +94,7 @@ pub(super) fn parse_mirror_constraint_record(
     object_id: u32,
     source_offset: u64,
 ) -> Option<MirrorConstraintRecord> {
-    let (is_dim, _, after) = parse_version_tail(bytes, self_idx)?;
+    let ConstraintHead { is_dim, after, .. } = parse_constraint_head(bytes, self_idx)?;
     if is_dim {
         return None;
     }
@@ -107,11 +108,9 @@ pub(super) fn parse_mirror_constraint_record(
         return None;
     }
     let first = read_mirror_ref_list(rest, &mut at, self_idx)?;
-    let sep_end = at.checked_add(2)?;
-    if rest.get(at..sep_end) != Some(&[0x01, 0x02]) {
+    if take_at(rest, &mut at, 2)? != [0x01, 0x02] {
         return None;
     }
-    at = sep_end;
     match read_model_ref(rest, &mut at, self_idx)? {
         ModelRef::Index(_) => {}
         ModelRef::Null => return None,
@@ -128,12 +127,10 @@ pub(super) fn parse_mirror_constraint_record(
     if flag_count != first.len() {
         return None;
     }
-    let flags_end = at.checked_add(flag_count)?;
-    let flags = rest.get(at..flags_end)?;
+    let flags = take_at(rest, &mut at, flag_count)?;
     if flags.iter().any(|&f| f > 1) {
         return None;
     }
-    at = flags_end;
     let axis_tail = rest.get(at..)?;
     let after_hdr = axis_tail
         .strip_prefix(&MIRROR_AXIS_FORM_A)

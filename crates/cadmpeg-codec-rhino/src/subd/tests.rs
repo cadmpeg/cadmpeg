@@ -1047,9 +1047,8 @@ fn subd_decode_commits_association_link_exactness_status_and_report() {
             .source_fidelity()
             .annotations
             .exactness()
-            .get(subd.id.as_str())
-            .map(cadmpeg_ir::ExactnessNote::entity),
-        Some(cadmpeg_ir::Exactness::Derived)
+            .get(subd.id.as_str()),
+        None
     );
     assert_eq!(
         result
@@ -1069,6 +1068,46 @@ fn subd_decode_commits_association_link_exactness_status_and_report() {
     assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
+}
+
+#[test]
+fn the_plane_of_a_subd_symmetry_is_derived() {
+    let archive = ArchiveVersion::V7;
+    let fixture = Fixture {
+        archive,
+        minor: 2,
+        ..Fixture::default()
+    };
+    let uuid = [
+        0xd9, 0xa4, 0x9b, 0xf0, 0x5b, 0x45, 0xc3, 0x42, 0xba, 0x3b, 0xe6, 0xcc, 0xac, 0xef, 0x85,
+        0x3b,
+    ];
+    let payload = payload_with(fixture, &symmetry_of(1, &[0.0, 0.0, 2.0, -6.0]));
+    let object = object_record_with_payload(archive, 0x0004_0000, uuid, &payload);
+    let bytes = minimal_document(
+        "70",
+        &[
+            table(archive, 0x1000_0014, &[]),
+            table(archive, 0x1000_0015, &[]),
+            table(archive, 0x1000_0013, &[object]),
+        ],
+    );
+    let mut scan = crate::container::scan_owned(bytes).expect("required invariant");
+    set_test_units(&mut scan, 1.0);
+    let result = EditableDecodeResult::from(crate::decode::decode_for_test(&scan));
+    let subd = &result.ir().geometry.subds[0];
+    assert_eq!(subd.cage.symmetries().len(), 1);
+    let note = &result.source_fidelity().annotations.exactness()[subd.id.as_str()];
+    assert_eq!(note.entity(), cadmpeg_ir::Exactness::ByteExact);
+    let fields = note
+        .fields()
+        .iter()
+        .map(|(field, exactness)| (field.as_str(), *exactness))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        fields,
+        [("cage.symmetries.0.plane", cadmpeg_ir::Exactness::Derived)]
+    );
 }
 
 #[test]

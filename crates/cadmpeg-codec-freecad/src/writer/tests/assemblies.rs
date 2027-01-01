@@ -136,7 +136,10 @@ fn placed(ir: &CadIr) -> Vec<Placed> {
             for x in [low.x, high.x] {
                 for y in [low.y, high.y] {
                     for z in [low.z, high.z] {
-                        for (axis, row) in instance.placement.affine_rows().into_iter().enumerate()
+                        for (axis, row) in (instance.placement.or_from_origins())
+                            .affine_rows()
+                            .into_iter()
+                            .enumerate()
                         {
                             let at = row[0] * x + row[1] * y + row[2] * z + row[3];
                             bounds[axis] = bounds[axis].min(at);
@@ -486,4 +489,31 @@ fn definitions_that_place_each_other_are_not_written_as_groups_in_a_cycle() {
     place(&mut ir, "pin", "box", "pin", translation(40.0, 0.0, 0.0));
     place(&mut ir, "box", "pin", "box", translation(0.0, 40.0, 0.0));
     assert_eq!(top_objects(&write(&ir).0), ["Product0", "Product1"]);
+}
+
+/// Per-instance body overrides cannot be written as plain `FreeCAD` links, so
+/// the export report names them in a loss.
+#[test]
+fn instance_body_overrides_are_named_in_export_losses() {
+    use cadmpeg_ir::products::InstanceBodies;
+
+    let mut ir = box_and_pin();
+    let body = ir.model.product_definitions[1].bodies[0].clone();
+    place(&mut ir, "box", "top", "box", translation(0.0, 0.0, 0.0));
+    let occ_id = ir.model.occurrences[0].id.clone();
+    let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occ_id))]);
+    ir.model.product_definitions[0]
+        .instance_bodies
+        .push(InstanceBodies {
+            bodies: vec![body],
+            ..InstanceBodies::new(path)
+        });
+    let (_, report) = write(&ir);
+    assert!(
+        report.losses.iter().any(|loss| loss
+            .message
+            .contains("per-instance body overrides (instance_bodies)")),
+        "expected instance_bodies loss, got: {:?}",
+        report.losses
+    );
 }

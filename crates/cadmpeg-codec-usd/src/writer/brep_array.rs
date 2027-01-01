@@ -121,6 +121,8 @@ pub(super) struct Prepared<'ir> {
     pub(super) unprojected_guides: usize,
     pub(super) outside_pcurve_ranges: usize,
     pub(super) faults: super::brep::FaceFaults,
+    /// The resource limit that stopped the export of the body's B-rep.
+    pub(super) refusal: Option<cadmpeg_core::decode::ResourceLimit>,
     pub(super) tessellated: bool,
 }
 
@@ -144,21 +146,34 @@ impl<'ir> Prepared<'ir> {
             unprojected_guides: 0,
             outside_pcurve_ranges: 0,
             faults: super::brep::FaceFaults::default(),
+            refusal: None,
             tessellated: false,
         };
         let mut meshes = FaceMeshes::new();
         if exact_brep && !job.faces.is_empty() {
             batch.set_options(super::brep::pcurve_options(index, job.display));
-            if let Some(mut exported) = records::export(index, body, batch) {
+            let exported = match records::export(index, body, batch) {
+                Ok(exported) => exported,
+                Err(limit) => {
+                    result.refusal = Some(limit);
+                    return result;
+                }
+            };
+            if let Some(mut exported) = exported {
                 let mut converted = Self::convert_exported(units, &exported);
                 if exported.placed_skipped && !Self::joined(&converted) {
-                    if let Some(placed) =
-                        records::export_placed(index, body, exported.meshes.clone())
-                    {
-                        let placed_converted = Self::convert_exported(units, &placed);
-                        if Self::joined(&placed_converted) {
-                            exported = placed;
-                            converted = placed_converted;
+                    match records::export_placed(index, body, exported.meshes.clone()) {
+                        Ok(Some(placed)) => {
+                            let placed_converted = Self::convert_exported(units, &placed);
+                            if Self::joined(&placed_converted) {
+                                exported = placed;
+                                converted = placed_converted;
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(limit) => {
+                            result.refusal = Some(limit);
+                            return result;
                         }
                     }
                 }
@@ -381,7 +396,7 @@ impl<'ir> BodyJobPrep<'_, 'ir> {
     }
 }
 
-impl<'ir> Writer<'ir, '_> {
+impl<'ir> Writer<'ir> {
     pub(super) fn mesh_ahead(&mut self, bodies: &[QueuedBody<'ir>], target: usize) -> usize {
         self.mesh_ahead_with_workers(bodies, target, cadmpeg_core::parallelism::parallelism())
     }
@@ -731,7 +746,7 @@ fn exact_carriers(out: &mut super::Emitter, carrier: &exact::Instance) {
     }
 }
 
-impl Writer<'_, '_> {
+impl Writer<'_> {
     fn hold_elements(&mut self, brep: &BrepPrim) {
         use crate::design::{EDGE, FACE, VERTEX};
         let path = self.out.path();

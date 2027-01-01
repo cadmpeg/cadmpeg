@@ -4,14 +4,17 @@ use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use super::{interval, InPlaneSketch};
+use super::{interval, InPlaneSketch, Pick};
 use crate::design::extrusions::Extrusion;
+use crate::design::profile_select::tests::selection_fixtures::loop_selection;
 use crate::design::profile_select::{
     bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeBindInputs,
     ExtrudeProfileResolution, ProfileGeometryWork, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::sketch_curves::SketchCurveIndex;
 use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
+use crate::design::test_support::{located_members, operand_group_draft};
 use crate::loss::F3dLossCode;
 use crate::test_support::region_selection::sketch_placement;
 use cadmpeg_core::json;
@@ -21,6 +24,12 @@ use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
 use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandRole,
+};
+use cadmpeg_f3d_native::records::topology::entity_selection::{
+    DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
+};
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -207,6 +216,89 @@ fn with_extrude_of<T>(
     regions: &[&[&[Member]]],
     run: impl FnOnce(&mut Extrusion<'_>, &ExtrudeBindInputs<'_>) -> T,
 ) -> (ProfileRef, bool, T) {
+    let sketch = crate::record_ids::neutral_sketch_id(&sketch_placement());
+    let profile = PlanarProfileRef::Sketch(sketch);
+    with_pick((curves, Some(operand(regions))), (profile, &[], &[]), run)
+}
+
+/// Runs `run` on an Extrude over a Sketch of `curves`, which picks the curves of
+/// the regions by a profile group.
+fn with_group<T>(
+    curves: &[(u32, SketchCurveGeometry)],
+    regions: &[&[&[Member]]],
+    run: impl FnOnce(&mut Extrusion<'_>, &ExtrudeBindInputs<'_>) -> T,
+) -> (ProfileRef, bool, T) {
+    let selections = regions
+        .iter()
+        .zip(0_u32..)
+        .map(|(rings, ordinal)| curve_selection(ordinal, rings))
+        .collect::<Vec<_>>();
+    let members = selections
+        .iter()
+        .map(|selection| selection.record_index)
+        .collect::<Vec<_>>();
+    let group = DesignConstructionOperandGroup::try_from(operand_group_draft(
+        "f3d:Design/BulkStream.dat:group#9".into(),
+        10,
+        9,
+        located_members(&members, 0),
+        DesignConstructionOperandRole::ExtrudeProfile,
+    ))
+    .unwrap();
+    let profile = PlanarProfileRef::Native(group.id.clone());
+    with_pick((curves, None), (profile, &[group], &selections), run)
+}
+
+fn curve_selection(ordinal: u32, rings: &[&[Member]]) -> DesignProfileCurveSelection {
+    let mut selection = loop_selection(30 + ordinal, ordinal, &[1], true);
+    selection.id = format!("f3d:Design/BulkStream.dat:profile#{}", 30 + ordinal);
+    selection.scope_record_index = 10;
+    let entry = &selection.groups[0].region[0].entries[0];
+    let mut offset = entry.primary_id_offset;
+    let loops = rings
+        .iter()
+        .enumerate()
+        .map(|(place, ring)| {
+            let entries = ring
+                .iter()
+                .map(|(primary, reversed, [piece, count])| {
+                    let entry = DesignProfileCurveEntry {
+                        primary_id: u64::from(*primary),
+                        primary_id_offset: offset,
+                        secondary_id: 0,
+                        entry_fields: [u32::from(*reversed), *piece, *count],
+                        assumed_kind: None,
+                    };
+                    offset += 40;
+                    entry
+                })
+                .collect();
+            offset += 5;
+            DesignProfileCurveLoop {
+                outer: place == 0,
+                entries,
+            }
+        })
+        .collect();
+    selection.groups[0].region = loops;
+    selection.identity_end_offset = selection.lists_end().unwrap();
+    selection
+}
+
+type GroupPick<'a> = (
+    PlanarProfileRef,
+    &'a [DesignConstructionOperandGroup],
+    &'a [DesignProfileCurveSelection],
+);
+
+fn with_pick<T>(
+    (curves, operand): (
+        &[(u32, SketchCurveGeometry)],
+        Option<DesignSketchProfileOperand>,
+    ),
+    (profile, groups, selections): GroupPick<'_>,
+    run: impl FnOnce(&mut Extrusion<'_>, &ExtrudeBindInputs<'_>) -> T,
+) -> (ProfileRef, bool, T) {
     let placements = [sketch_placement()];
     let id = crate::record_ids::neutral_spatial_sketch_id(&placements[0]);
     let entities: Vec<_> = curves
@@ -233,17 +325,14 @@ fn with_extrude_of<T>(
     let scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#10",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
-            extrude_profile: Some(operand(regions)),
+            extrude_profile: operand,
             ..DesignExtrudeScope::default()
         })),
         10,
     )
     .unwrap();
-    let sketch = crate::record_ids::neutral_sketch_id(&placements[0]);
-    let mut extrusion = crate::test_support::extrusion::new_body(
-        &scope,
-        ProfileRef::Planar(PlanarProfileRef::Sketch(sketch)),
-    );
+    let mut extrusion =
+        crate::test_support::extrusion::new_body(&scope, ProfileRef::Planar(profile));
     let work = ProfileGeometryWork::new();
     let result = crate::test_support::with_decode_context(|ctx| {
         run(
@@ -253,10 +342,10 @@ fn with_extrude_of<T>(
                 members: &[],
                 sketches: &[],
                 curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &[],
+                    groups: &crate::design::scope_members::ScopeGroups::of(groups),
                     paths: EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
-                        profile_curves: &[],
+                        profile_curves: selections,
                         placements: &placements,
                         curve_identities: &identities,
                         sketches: &[],
@@ -290,19 +379,20 @@ fn bound(regions: &[&[&[Member]]]) -> (ProfileRef, bool, Vec<LossNote>) {
 
 fn names_in_plane_curves(ring: &[Member]) -> bool {
     let (.., held) = with_extrude(&[&[ring]], |extrusion, inputs| {
-        let operand = extrusion.scope.extrude_profile().unwrap();
-        let stream = native_stream(&extrusion.scope.id).unwrap();
-        let sketch = crate::record_ids::neutral_spatial_sketch_id(
-            &inputs.curve_resolution.paths.placements[0],
-        );
-        InPlaneSketch::read(stream, operand, (&sketch, 0.0), inputs)
+        let paths = inputs.curve_resolution.paths;
+        let sketch = crate::record_ids::neutral_spatial_sketch_id(&paths.placements[0]);
+        let index = SketchCurveIndex::with_owners(paths.curve_identities);
+        let pick = Pick::of_operand(
+            native_stream(&extrusion.scope.id).unwrap(),
+            extrusion.scope.extrude_profile().unwrap(),
+            &sketch,
+            inputs.curve_resolution,
+        )
+        .unwrap();
+        InPlaneSketch::read(&pick, 0.0, inputs, &index)
             .unwrap()
             .unwrap()
-            .holds_every_member(
-                stream,
-                operand,
-                inputs.curve_resolution.paths.curve_identities,
-            )
+            .holds_every_curve(&pick, &index)
     });
     held
 }
@@ -446,6 +536,67 @@ fn a_ring_that_names_a_curve_off_the_plane_leaves_the_pick_native() {
     let (profile, inferred, losses) = bound(&[&[&ring]]);
     assert!(matches!(profile, ProfileRef::SpatialSketchSelection { .. }));
     assert!(!inferred, "the pick stays native");
+    let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
+    assert_eq!(codes, [F3dLossCode::FeatureProfileRegionUnresolved.kind()]);
+}
+
+#[test]
+fn a_curve_that_the_sketch_lost_lies_on_no_other_plane() {
+    const LOST: u32 = 90;
+    let mut ring = LEFT_CELL;
+    ring[3] = (LOST, false, [1, 1]);
+    assert!(names_in_plane_curves(&ring));
+    assert!(!names_in_plane_curves(&[(LOST, false, [1, 1])]));
+}
+
+#[test]
+fn a_profile_group_states_pieces_of_in_plane_curves() {
+    let (profile, inferred, losses) =
+        with_group(&curves(), &[&[&LEFT_CELL]], |extrusion, inputs| {
+            bind_extrude_profile_selections(std::slice::from_mut(extrusion), inputs).unwrap()
+        });
+    assert_pieces(
+        &profile,
+        &[
+            (BOTTOM, Some([0.0, 4.0])),
+            (POST, Some([2.0, 8.0])),
+            (TOP, Some([6.0, 10.0])),
+            (LEFT, None),
+        ],
+    );
+    assert!(inferred);
+    let has = |code: F3dLossCode| losses.iter().any(|loss| loss.code == code.kind());
+    assert!(has(F3dLossCode::FeatureSpatialProfileTransitionAssumed));
+    assert!(!has(F3dLossCode::FeatureProfileRegionUnresolved));
+}
+
+#[test]
+fn a_profile_group_states_the_hole_of_its_region() {
+    let mut undivided = curves();
+    undivided.retain(|(primary, _)| *primary != POST);
+    let outer = [BOTTOM, RIGHT, TOP, LEFT].map(|curve| (curve, false, [1, 1]));
+    let disc = [(DISC, true, [1, 1])];
+    let (profile, ..) = with_group(&undivided, &[&[&outer, &disc]], |extrusion, inputs| {
+        bind_extrude_profile_selections(std::slice::from_mut(extrusion), inputs).unwrap()
+    });
+    assert_pieces(
+        &profile,
+        &[BOTTOM, RIGHT, TOP, LEFT, DISC].map(|curve| (curve, None)),
+    );
+}
+
+#[test]
+fn a_profile_group_with_a_curve_off_the_plane_stays_native() {
+    let mut ring = LEFT_CELL;
+    ring[1] = (RAISED, false, [1, 1]);
+    let (profile, inferred, losses) = with_group(&curves(), &[&[&ring]], |extrusion, inputs| {
+        bind_extrude_profile_selections(std::slice::from_mut(extrusion), inputs).unwrap()
+    });
+    assert!(matches!(
+        profile,
+        ProfileRef::Planar(PlanarProfileRef::Native(_))
+    ));
+    assert!(!inferred);
     let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
     assert_eq!(codes, [F3dLossCode::FeatureProfileRegionUnresolved.kind()]);
 }

@@ -6,12 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::design::selection::{PickContext, Picked};
+use cadmpeg_ir::design::selection::{OccurrencePath, PickContext, PickTarget, Picked};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::joint::Places;
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::ids::{member_definition_key, member_key};
 use cadmpeg_f3d_native::records::bodies::BodyVisibility;
 use cadmpeg_f3d_native::records::feature::combine::{
     DesignCombineBodySelection, DesignCombineLegacyExternalBodyIdentity, DesignCombineOperation,
@@ -24,6 +26,10 @@ pub(super) struct Inserted<'a> {
     pub(super) visibilities: &'a [BodyVisibility],
     pub(super) definitions: &'a [ProductDefinition],
     pub(super) occurrences: &'a [Occurrence],
+    pub(super) places: &'a Places<'a>,
+    /// The Design assets of the documents in the container, in lowercase, where
+    /// each one is known.
+    pub(super) assets: Option<&'a BTreeSet<String>>,
     pub(super) current: BTreeMap<ProductDefinitionId, BTreeSet<BodyId>>,
 }
 
@@ -63,6 +69,45 @@ pub(super) fn refusal(feature: &FeatureId, operation: &DesignCombineOperation) -
     })
 }
 
+/// The asset GUID of the design that the cross-document selector of `tool`
+/// names.
+fn selector_asset(tool: &DesignCombineBodySelection) -> Option<&str> {
+    let linked = tool.external_identity.as_ref();
+    let legacy = tool.legacy_external_identity.as_ref();
+    linked
+        .map(|identity| identity.selector().selector_asset_id.as_str())
+        .or_else(|| legacy.map(|identity| identity.selector_asset_id.as_str()))
+}
+
+fn not_contained(tool: &DesignCombineBodySelection) -> String {
+    format!(
+        "the design that tool record {} names is not in the container",
+        tool.record_index
+    )
+}
+
+/// The loss for a Combine `feature` of a document that inserts no design, where
+/// a tool selector names a design other than those with the assets `held` and the
+/// pick of the tool in `picks` states no body.
+pub(super) fn absent(
+    feature: &FeatureId,
+    operation: &DesignCombineOperation,
+    picks: &[Picked],
+    held: Option<&BTreeSet<String>>,
+) -> Option<LossNote> {
+    let (tool, _) = operation.tools.iter().zip(picks).find(|(tool, pick)| {
+        selector_asset(tool).is_some_and(|asset| {
+            held.is_none_or(|held| !held.contains(&asset.to_ascii_lowercase()))
+        }) && matches!(pick.target, PickTarget::Native { .. })
+            && pick.resolved.is_none()
+            && pick.witness.is_none()
+    })?;
+    Some(F3dLossCode::FeatureCombineToolExternalBodyUnbound.note(format!(
+        "Combine {feature}: {}; the design does not state the body of another design that a tool names",
+        not_contained(tool)
+    )))
+}
+
 fn one<T>(
     items: impl Iterator<Item = T>,
     reason: impl FnOnce(usize) -> String,
@@ -71,6 +116,33 @@ fn one<T>(
     <[T; 1]>::try_from(items)
         .map(|[item]| item)
         .map_err(|items| reason(items.len()))
+}
+
+/// `context` with the steps `inner` below the instance that it reaches.
+fn within(context: PickContext, inner: OccurrencePath) -> PickContext {
+    if inner.0.is_empty() {
+        return context;
+    }
+    match context {
+        PickContext::Occurrence(mut path) => {
+            path.0.extend(inner.0);
+            PickContext::Occurrence(path)
+        }
+        PickContext::InContext {
+            assembly,
+            own,
+            target,
+        } => {
+            let mut path = target.unwrap_or_else(|| OccurrencePath(Vec::new()));
+            path.0.extend(inner.0);
+            PickContext::InContext {
+                assembly,
+                own,
+                target: Some(path),
+            }
+        }
+        definition @ PickContext::Definition(_) => definition,
+    }
 }
 
 impl Inserted<'_> {
@@ -119,7 +191,9 @@ impl Inserted<'_> {
             F3dLossCode::FeatureCombineToolExternalFinalStateAssumed
                 .note(format!(
                     "Combine {feature}: the tool bodies are the final bodies {}",
-                    bound.join(", ")
+                    bound
+                        .iter()
+                        .collect::<crate::loss::named_records::NamedRecords>()
                 ))
                 .with_entity(feature.as_str()),
         )
@@ -133,16 +207,20 @@ impl Inserted<'_> {
     ) -> Result<Vec<Tool<'_>>, String> {
         let mut tools = Vec::<Tool<'_>>::new();
         for selection in operation.tools.iter() {
-            let (None, Some(identity)) = (
+            let named = match (
                 &selection.external_identity,
                 &selection.legacy_external_identity,
-            ) else {
-                return Err(format!(
+            ) {
+                (None, Some(identity)) => self.tool(scope, identity, &context),
+                _ => Err(format!(
                     "tool record {} stores a selector other than a legacy cross-document selector",
                     selection.record_index
-                ));
+                )),
             };
-            let tool = self.tool(scope, identity, &context)?;
+            let tool = named.map_err(|reason| match selector_asset(selection) {
+                Some(asset) if self.lacks(asset) => not_contained(selection),
+                _ => reason,
+            })?;
             if tools
                 .iter()
                 .any(|found| (found.occurrence, found.body) == (tool.occurrence, tool.body))
@@ -154,16 +232,22 @@ impl Inserted<'_> {
         Ok(tools)
     }
 
+    /// Whether no document in the container has the Design asset `asset`.
+    fn lacks(&self, asset: &str) -> bool {
+        self.assets
+            .is_some_and(|assets| !assets.contains(&asset.to_ascii_lowercase()))
+    }
+
     fn tool(
         &self,
         scope: &DesignParameterScope,
         identity: &DesignCombineLegacyExternalBodyIdentity,
         context: &impl Fn(&OccurrenceId) -> Option<PickContext>,
     ) -> Result<Tool<'_>, String> {
-        let member = cadmpeg_f3d_native::ids::member_key(&scope.id);
+        let member = member_key(&scope.id);
         let reference = one(
             self.references.iter().filter(|reference| {
-                cadmpeg_f3d_native::ids::member_key(&reference.id) == member
+                member_key(&reference.id) == member
                     && reference.placement_source.as_ref().is_some_and(|source| {
                         crate::xref::legacy_source_occurrence_identity(&source.frame_bytes)
                             == Some(identity.source_occurrence_identity)
@@ -197,21 +281,30 @@ impl Inserted<'_> {
                 )
             },
         )?;
-        let bodies = self
+        let named = self
             .visibilities
             .iter()
-            .filter(|visibility| {
-                visibility.browser_node_entity == identity.browser_node_entity
-                    && definition.bodies.contains(&visibility.body)
-            })
+            .filter(|visibility| visibility.browser_node_entity == identity.browser_node_entity);
+        let mut bodies = named
+            .clone()
             .map(|visibility| &visibility.body)
+            .filter(|body| definition.bodies.contains(body))
             .collect::<BTreeSet<_>>();
+        if let Some(key) =
+            member_definition_key(definition.id.as_str()).filter(|_| bodies.is_empty())
+        {
+            bodies = named
+                .filter(|visibility| member_key(visibility.id()) == Some(key))
+                .map(|visibility| &visibility.body)
+                .collect();
+        }
         let body = one(bodies.into_iter(), |count| {
             format!(
                 "{count} bodies of {} have the browser-node entity {}",
                 definition.id, identity.browser_node_entity
             )
         })?;
+        let inner = self.inside(definition, body)?;
         let Some(context) = context(&occurrence.id) else {
             return Err(format!(
                 "neither the component of the feature nor the definition of its scope places occurrence {}",
@@ -222,7 +315,35 @@ impl Inserted<'_> {
             occurrence: &occurrence.id,
             prototype: &definition.id,
             body,
-            context,
+            context: within(context, inner),
+        })
+    }
+
+    /// The path from `definition` to its one component that holds `body`.
+    fn inside(
+        &self,
+        definition: &ProductDefinition,
+        body: &BodyId,
+    ) -> Result<OccurrencePath, String> {
+        if definition.bodies.contains(body) {
+            return Ok(OccurrencePath(Vec::new()));
+        }
+        let holders = self
+            .definitions
+            .iter()
+            .filter(|holder| holder.bodies.contains(body))
+            .map(|holder| &holder.id)
+            .collect::<BTreeSet<_>>();
+        let paths = self
+            .places
+            .occurrences
+            .iter()
+            .filter(|occurrence| holders.contains(&occurrence.prototype))
+            .map(|occurrence| self.places.every_path(&occurrence.id, &definition.id, 1))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| format!("several places of {} hold the body {body}", definition.id))?;
+        one(paths.into_iter().flatten(), |count| {
+            format!("{count} places of {} hold the body {body}", definition.id)
         })
     }
 }

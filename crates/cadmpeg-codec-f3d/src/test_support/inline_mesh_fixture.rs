@@ -9,6 +9,7 @@ use super::streams_fixture::{
 };
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
 use super::{lp_utf16, push_reference_u64};
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 use cadmpeg_test_support::bytes::push_lp;
 
 const SCOPE: u32 = 1400;
@@ -157,7 +158,7 @@ pub(crate) fn f3d_with_inline_mesh_versions(
     append(
         (
             "A8D4060F-FDFA-4149-B877-5D651339221E",
-            "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
+            DATA_MODEL_BASE_TYPE_GUID,
             mesh_version,
             "Fusion",
             &[1410],
