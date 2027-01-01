@@ -33,10 +33,13 @@ fn the_distance_ends_the_second_side_against_the_profile_normal() {
 }
 
 #[test]
-fn a_negative_first_distance_starts_the_through_all_side() {
+fn a_negative_first_distance_starts_the_through_all_side_with_a_loss() {
+    const ASSUMED: F3dLossCode = F3dLossCode::FeatureExtrudeSideControlAssumed;
     let form = to(DesignExtrudeExtent::TwoSidedDistanceThroughAll);
+    let ahead = length(document(form), "AlongDistance", 6.0).stated();
+    assert!(!charged(&ahead, ASSUMED), "{:?}", ahead.losses);
     let stated = length(document(form), "AlongDistance", -6.0).stated();
-    assert!(stated.complete(), "{:?}", stated.losses);
+    assert!(charged(&stated, ASSUMED), "{:?}", stated.losses);
     assert_eq!(reversed(&stated), Some(true));
     assert_eq!(
         limits(&stated),

@@ -152,6 +152,31 @@ fn a_distance_on_the_through_all_side_is_where_that_side_starts() {
 }
 
 #[test]
+fn a_travel_between_two_ends_of_one_side_counts_from_the_offset_start() {
+    use DesignExtrudeExtent as Extent;
+    for (extent, role, value, start) in [
+        (
+            Extent::TwoSidedDistanceThroughAll,
+            "AlongDistance",
+            -0.6,
+            -1.0,
+        ),
+        (
+            Extent::TwoSidedThroughAllDistance,
+            "AgainstDistance",
+            -0.6,
+            11.0,
+        ),
+    ] {
+        let prologue = prologue(extent, DesignExtrudeStart::OffsetProfilePlane);
+        let lengths = [(role, "mm", value), ("ProfileOffset", "mm", 0.5)];
+        let travel = stated(prologue, &lengths, &[]);
+        assert_eq!(travel.start, TravelStart::Offset(start), "{role}");
+        assert_eq!(travel.sides, TravelSides::One(TravelEnd::ThroughAll));
+    }
+}
+
+#[test]
 fn two_distances_of_opposite_sign_leave_one_side_between_them() {
     let travel = stated(
         to(DesignExtrudeExtent::TwoSidedDistance),

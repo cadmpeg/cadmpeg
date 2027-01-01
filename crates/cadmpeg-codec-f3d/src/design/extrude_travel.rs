@@ -533,8 +533,8 @@ impl<'a, P> StoredSides<'a, P> {
                 between(by_distance, StoredEnd::Origin, along(), Sides::One)
             }
             Some(Form::TwoSidedDistance) => Self::two_distances(numbers, stored),
-            // The second side goes through all against the profile normal, so a
-            // distance on its side is where the travel starts. With a control
+            // The second side is read as through all against the profile normal, so a
+            // distance on its side is where the travel starts (DR-4208). With a control
             // prefix it goes through all against the first side.
             Some(Form::TwoSidedDistanceThroughAll) if sign < 0.0 && limits.second_prefix == 0 => {
                 let start = StoredEnd::Distance {
@@ -785,12 +785,16 @@ pub(crate) fn read<'a>(
             Sides::Second | Sides::Ahead { .. } => TravelSides::Unread,
             Sides::Same => {
                 let near = near.distance().map_or(0.0, |distance| -distance);
-                start = match (start, reversed) {
-                    (TravelStart::ProfilePlane, Some(reversed)) => {
-                        TravelStart::Offset(if reversed { -near } else { near })
-                    }
-                    _ => TravelStart::Unread,
+                let plane = match start {
+                    TravelStart::ProfilePlane => Some(0.0),
+                    TravelStart::Offset(offset) => Some(offset),
+                    _ => None,
                 };
+                start = plane
+                    .zip(reversed)
+                    .map_or(TravelStart::Unread, |(plane, reversed)| {
+                        TravelStart::Offset(plane + if reversed { -near } else { near })
+                    });
                 let drafted = drafted(0)
                     .zip(drafted(1))
                     .map(|(first, second)| first || second);
