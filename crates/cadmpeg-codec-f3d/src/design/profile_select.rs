@@ -1032,6 +1032,56 @@ fn states_of_scope(
     Some((scope.history_state_id()?, previous))
 }
 
+/// The regions of `profile` without those that the stored step of `scope`
+/// leaves, when its stored area has more regions in the Sketch of today than its
+/// rings state. `None` when every region stays or the step does not decide them.
+fn profile_without_left_regions(
+    profile: &crate::design::profiles::ProfileRef,
+    scope: &DesignParameterScope,
+    sketch: Option<&crate::design::sketches::Sketch>,
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    resolution: &ExtrudeProfileResolution<'_>,
+) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+    let (
+        ProfileRef::Planar(PlanarProfileRef::SketchRegions {
+            sketch: id,
+            regions,
+        }),
+        Some(sketch),
+        Some(stored),
+    ) = (
+        profile,
+        sketch,
+        scope
+            .extrude_profile()
+            .and_then(DesignSketchProfileOperand::planar_region_selection),
+    )
+    else {
+        return Ok(None);
+    };
+    let exteriors = stored.regions.iter().filter(|ring| !ring.hole).count();
+    let regions = regions.as_slice();
+    if *id != sketch.id || regions.len() <= exteriors.max(stored.atomic_regions.len()) {
+        return Ok(None);
+    }
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
+    let Some(states) = states_of_scope(scope, histories) else {
+        return Ok(None);
+    };
+    let kept = cap_regions::material::divided::without_left_regions(
+        sketch,
+        regions,
+        resolution.scoped(histories),
+        states,
+        travel,
+    )?;
+    Ok(kept.and_then(|kept| PlanarProfileRef::sketch_regions(sketch.id.clone(), kept).ok()))
+}
+
 /// The profile that both end sections of the new body of an Extrude show.
 fn section_profile(
     scope: &DesignParameterScope,
@@ -2565,6 +2615,19 @@ fn bind_one_extrude_profile_selection_indexed(
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfileChangedCurveAssumed.note(
                     format!("Feature {feature_id} selects a whole Sketch loop whose curves run past their crossings; the profile is the only area that every curve of the loop bounds, and the parts of the curves beyond the crossings are assumed to bound nothing (DR-4294).")
+                ).with_entity(feature_id.as_str()));
+            }
+        }
+        if !has_unstated && !picks_text && profile_places.is_none() {
+            let (kept, assumptions) = resolution.profile_work.reading(|| {
+                profile_without_left_regions(profile, scope, planar_source, travel, &resolution)
+            });
+            if let Some(kept) = kept? {
+                resolution.profile_work.assume(assumptions);
+                *profile = ProfileRef::Planar(kept);
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(
+                    format!("Feature {feature_id} leaves out the regions of its stored area over which its stored step changes nothing although it reaches them; curves that its stored rings do not name divide this area, and they are assumed to be later than the step (DR-4294).")
                 ).with_entity(feature_id.as_str()));
             }
         }

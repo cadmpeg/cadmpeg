@@ -61,6 +61,7 @@ use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 
 mod curved_wall;
+pub(in crate::design::profile_select) mod divided;
 mod half_cylinder;
 pub(in crate::design::profile_select) mod ring_areas;
 

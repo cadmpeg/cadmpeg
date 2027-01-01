@@ -1053,7 +1053,7 @@ pub(super) fn joins_boundary_inside(
 }
 
 /// The lines and arcs of the boundary of `region`.
-fn boundary_segments(
+pub(super) fn boundary_segments(
     region: &SketchProfileRegion,
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,

@@ -26,6 +26,7 @@ use std::collections::BTreeSet;
 
 mod curved_sides;
 mod cylinders;
+mod divided_regions;
 mod idle_regions;
 mod islands;
 mod ring_sides;
