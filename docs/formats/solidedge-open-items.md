@@ -969,7 +969,7 @@ edge, in the older version. Compare the five tag bytes and the embedded curves.
 dimension of kind `3`, what do linear
 orientation bits `0x05` equal to `0x05` in byte 11 mean, does byte 15 state
 the driving state of a diameter in kind `5` and without a trailing value, what does
-bit `0x80` of byte 11 mean with byte 12 equal to `0`, and how should
+each of bit `0x80` of byte 11 and byte 12 equal to `1` mean without the other, and how should
 concentric radial differences, and hole diameters that no hole step states, be
 represented in the neutral IR?
 
@@ -989,8 +989,8 @@ such a diameter. A radial difference (offset 12 equal to `1` and bit
 5.5). The neutral IR accepts a `Distance` between two circles, but it defines no
 measure for it, and the check of a solved sketch does not compare its value. The
 dimension stays unread until the neutral IR defines that measure. A record with
-bit `0x80` set, offset 12 equal to `0` and a topology proxy as an operand also
-stays unread, because the meaning of its value is not known. DR-6415 holds kind `9`. Bit `0x01` of byte
+bit `0x80` set and offset 12 equal to `0`, or with offset 12 equal to `1` and bit
+`0x80` clear, also stays unread, because the meaning of its value is not known. DR-6415 holds kind `9`. Bit `0x01` of byte
 15 tells whether the header value of a diameter is the radius. This agrees with the trailing value of kind
 `4`, where few records have the bit clear. It is inferred for kind `5` and for
 records without a trailing value (`parameters.diameter-assumed`). A

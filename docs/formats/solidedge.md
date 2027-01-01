@@ -1673,8 +1673,8 @@ and its state flags at offset 15:
 | Offset | Field |
 | ---: | --- |
 | 8 | `u8` dimension kind |
-| 11 | `u8` linear orientation flags (bits `0x05`: `0x00` horizontal, `0x04` vertical, `0x01` aligned; bit `0x80`: radial difference) |
-| 12 | `u8` radial-difference flag (`1` for concentric radial difference) |
+| 11 | `u8` linear orientation flags (bits `0x05`: `0x00` horizontal, `0x04` vertical, `0x01` aligned; bit `0x80`: concentric radial difference when byte 12 is `1`) |
+| 12 | `u8` radial-difference flag (`1` for concentric radial difference when bit `0x80` of byte 11 is set) |
 | 15 | `u8` state flags; bit `0x01` is set for a driving dimension |
 | 17 | `u8` legacy measure flags; bit `0x01` selects an axis distance |
 
@@ -1822,8 +1822,9 @@ the two radii. The record has the count at `144`, `124` or `112`, and both
 operands have the keypoint selector `0x1` or both have `0x4`. Two circles follow
 the same rule by the same geometry. CADIR gives no measure for a distance
 between two circles, so the decoder states no relation, and the dimension stays
-unread (DR-4524). A record with bit `0x80` of byte 11 set, byte 12 equal to `0`
-and a topology proxy as an operand has no known meaning and stays unread.
+unread (DR-4524). A record of kind `1` with bit `0x80` of byte 11 set and byte
+12 equal to `0`, or with byte 12 equal to `1` and bit `0x80` clear, has no known
+meaning and stays unread, also when an operand is a topology proxy.
 
 An operand of a relation can name a `CLSID_JMTopologyProxy` in place of a
 sketch curve. The proxy then stands for a model edge, a reference plane seen
