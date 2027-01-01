@@ -103,7 +103,12 @@ pub(in crate::design::profile_select) fn without_left_regions(
             tolerance,
         )
         || (travel.operation == DesignExtrudeOperation::Join
-            && copies_another_body(&State::new(&frame, &before, tolerance), &changed, tolerance))
+            && copies_another_body(
+                (&State::new(&frame, &before, tolerance), &change),
+                &sampled,
+                &changed,
+                tolerance,
+            ))
     {
         return Ok(None);
     }

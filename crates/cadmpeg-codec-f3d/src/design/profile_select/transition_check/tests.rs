@@ -99,27 +99,36 @@ fn with_circles<T>(
             )
         })
         .collect::<Vec<_>>();
+    let profiles = (0..LOOPS)
+        .map(|index| {
+            vec![SketchEntityUse {
+                entity: circle(index),
+                reversed: false,
+            }]
+        })
+        .collect();
+    with_curves(&entities, profiles, read)
+}
+
+fn with_curves<T>(
+    entities: &[SketchEntity],
+    profiles: Vec<Vec<SketchEntityUse>>,
+    read: impl FnOnce(&Sketch, ScopedExtrudeProfileResolution<'_>) -> Result<T, CodecError>,
+) -> T {
     let sketch = Sketch {
         id: sketch_id(),
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
         origin: None,
-        profiles: (0..LOOPS)
-            .map(|index| {
-                vec![SketchEntityUse {
-                    entity: circle(index),
-                    reversed: false,
-                }]
-            })
-            .collect(),
+        profiles,
         native_ref: None,
     };
     let work = ProfileGeometryWork::new();
     let scope_histories = ScopeHistories::default();
     crate::test_support::with_decode_context(|ctx| {
         let resolution = ExtrudeProfileResolution {
-            entities: &entities,
+            entities,
             spatial_sketches: &[],
             spatial_entities: &[],
             histories: &[],
@@ -411,6 +420,68 @@ fn regions_on_the_other_side_of_every_stored_curve_are_refused() {
         };
         let checked = check(&shown, rings);
         assert_eq!(matches!(checked, Checked::Assumed(_)), assumed, "{sides:?}");
+    }
+}
+
+/// The curves 0 to 3 run clockwise around a rectangle, and the curves 4 to 7 run
+/// along them.
+#[test]
+fn a_second_curve_along_an_outline_curve_states_its_side_too() {
+    const FORWARD: [bool; 2] = [true, false];
+    const REVERSED: [bool; 2] = [false, true];
+    let corners = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (0.0, 1.0)];
+    let line = |index: usize, from: (f64, f64), to: (f64, f64)| {
+        let [from, to] = [from, to].map(|(u, v)| Point2::new(u, v));
+        SketchEntity::new(
+            circle(index),
+            sketch_id(),
+            SketchGeometry::line(from, to).unwrap(),
+        )
+    };
+    let boundary = (0..4)
+        .map(|side| SketchProfileBoundaryUse {
+            entity: circle(side),
+            parameter_range: DirectedParameterRange::new([0.0, 1.0]).unwrap(),
+            reversed: true,
+        })
+        .collect();
+    let rectangle = SketchProfileRegion::trimmed(boundary, Vec::new()).unwrap();
+    let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![rectangle]).unwrap();
+    for (against, second, assumed) in [
+        (true, Some(FORWARD), true),
+        (true, Some(REVERSED), false),
+        (false, Some(REVERSED), true),
+        (false, Some(FORWARD), false),
+        (true, None, false),
+    ] {
+        let sides = (0..4).map(|side| [corners[side], corners[(side + 1) % 4]]);
+        let entities = sides
+            .enumerate()
+            .flat_map(|(side, [from, to])| {
+                let along = if against { [from, to] } else { [to, from] };
+                [line(side, to, from), line(side + 4, along[0], along[1])]
+            })
+            .collect::<Vec<_>>();
+        let all = [0, 1, 2, 3, 4, 5, 6, 7];
+        let first = (0..4).map(|side| (circle(side), FORWARD));
+        let along = (4..8).filter_map(|side| Some((circle(side), second?)));
+        let rings = Stored {
+            sides: first.chain(along).collect(),
+            ..stored(&all, &all, &[], false)
+        };
+        let checked = with_curves(&entities, Vec::new(), |sketch, resolution| {
+            compare(&shown, rings, sketch, resolution)
+        });
+        assert_eq!(
+            matches!(checked, Checked::Assumed(_)),
+            assumed,
+            "{against} {second:?}"
+        );
+        assert_eq!(
+            matches!(checked, Checked::Refused),
+            !assumed,
+            "{against} {second:?}"
+        );
     }
 }
 
