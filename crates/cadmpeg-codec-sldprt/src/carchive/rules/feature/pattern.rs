@@ -553,6 +553,23 @@ fn note_body_seeds(reader: &mut Reader<'_>, seeds: &Ptr, count: Option<usize>, a
     }
 }
 
+/// The zero bytes between a mirror pattern's fourth `suObList` and its plane: 13, or 14 in the later
+/// form where its flag byte is `0`.
+fn mirror_plane_lead(reader: &Reader<'_>) -> usize {
+    const LEAD: usize = 13;
+    const LATER_LEAD: usize = 14;
+    let plane_at = |lead: usize| {
+        reader.p.checked_add(lead).is_some_and(|at| {
+            isclass(reader, at, &["moCompRefPlane_c", "moCompFace_c"]).unwrap_or(false)
+        })
+    };
+    if !plane_at(LEAD) && plane_at(LATER_LEAD) {
+        LATER_LEAD
+    } else {
+        LEAD
+    }
+}
+
 /// The zero bytes behind a pattern's fourth `suObList`: eleven zero bytes, or
 /// the flag byte `1` after them, or the four zero bytes that a display object
 /// follows.
@@ -581,7 +598,7 @@ fn pattern_list_end(reader: &mut Reader<'_>, class: &str) -> Res<()> {
         {
             PATTERN_SHORT_RUN
         } else if class == "moMirrorPattern_c" {
-            13
+            mirror_plane_lead(reader)
         } else {
             11
         };
@@ -1003,6 +1020,23 @@ mod tests {
                 (length, flagged, long),
                 "{class} {at}"
             );
+        }
+    }
+
+    /// `docs/formats/sldprt.md`, feature patterns: the bytes before the plane of a mirror pattern.
+    #[test]
+    fn the_plane_of_a_mirror_pattern_follows_a_flag_byte_of_one_or_zero() {
+        let plane = [2, 0x80];
+        let earlier = [[0; 13].as_slice(), &plane].concat();
+        let flag = |byte: u8| [[0; 11].as_slice(), &[byte, 0, 0], &plane].concat();
+        for (lead, end) in [(earlier, 13), (flag(0), 14), (flag(1), 14)] {
+            let mut bytes = lead;
+            bytes.resize(64, 0);
+            let ctx = service_decode_context();
+            let known = HashMap::from([(2, "moCompRefPlane_c".into())]);
+            let mut reader = Reader::new(&ctx, &bytes, 0, known, 3, None);
+            pattern_list_end(&mut reader, "moMirrorPattern_c").expect("the bytes before the plane");
+            assert_eq!(reader.p, end);
         }
     }
 
