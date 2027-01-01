@@ -2,9 +2,10 @@
 //! The bodies that each feature makes or changes, with the evidence that gives
 //! them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::topology::BodyKind;
 
 use super::stored_results::StoredResults;
 
@@ -94,4 +95,16 @@ impl FromIterator<(String, Made)> for MadeBodies {
     fn from_iter<T: IntoIterator<Item = (String, Made)>>(made: T) -> Self {
         Self(made.into_iter().collect())
     }
+}
+
+/// What the decode of a design decides about what its scopes make, before the
+/// scopes state it.
+#[derive(Debug, Default)]
+pub(crate) struct ScopeOutputs {
+    pub(crate) made: MadeBodies,
+    /// The scopes whose body history no stored data names.
+    pub(crate) inferred: HashSet<String>,
+    /// The kind of the bodies that a scope inserts, where its record does not
+    /// state their form.
+    pub(crate) inserted_kinds: HashMap<String, BodyKind>,
 }

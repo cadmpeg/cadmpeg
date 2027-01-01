@@ -46,6 +46,7 @@ pub(crate) struct WireEdgeFact {
     pub(crate) edge: EdgeId,
     pub(crate) edge_xmt: u32,
     pub(crate) carrier: EdgeCarrier,
+    pub(crate) range_computed: bool,
     pub(crate) ends: WireEnds,
     pub(crate) tolerance: Option<PositiveLength>,
     pub(crate) offset: usize,
@@ -274,24 +275,29 @@ fn resolve_wire_edge(
     let curve = curve_xmt.and_then(|xmt| curves.carrier(xmt));
     let resolved = if graph.closed_null_fin_edge(fin_xmt) || graph.closed_wire_ring_edge(fin_xmt) {
         match curve {
-            Some((curve, geometry, limits)) => whole_curve(ctx, curve, geometry, limits)?
-                .map(|(carrier, start)| (carrier, WireEnds::Ring(start))),
+            Some((curve, geometry, limits)) => {
+                whole_curve(ctx, curve, geometry, limits)?.map(|(carrier, start)| {
+                    let computed = limits.is_none() && carrier.param_range().is_some();
+                    (carrier, computed, WireEnds::Ring(start))
+                })
+            }
             None => None,
         }
     } else {
         let sense = curve_xmt.and_then(|xmt| curve_sense(graph, &curves.reversed, xmt));
         stored_wire_ends(graph, scope, profiles, points, fin_xmt, sense).map(|ends| {
             let curve = curve.map(|(curve, _, _)| curve.clone());
-            (EdgeCarrier::unbounded(curve), WireEnds::Stored(ends))
+            (EdgeCarrier::unbounded(curve), false, WireEnds::Stored(ends))
         })
     };
-    let Some((carrier, ends)) = resolved else {
+    let Some((carrier, range_computed, ends)) = resolved else {
         return Ok(None);
     };
     Ok(Some(WireEdgeFact {
         edge: scope.id_from_display_kind(profiles.identity.kind(XtIdentityKind::Edge), edge_xmt)?,
         edge_xmt,
         carrier,
+        range_computed,
         ends,
         tolerance: decoded_tolerance(fields.tolerance()),
         offset: node.pos(),
@@ -511,7 +517,7 @@ pub(crate) fn attach_wire_topology(
                         cadmpeg_core::decode::u64_from_index(edge.offset),
                         Some(profiles.annotation.label(XtAnnotationSite::Edge)),
                     );
-                    if matches!(edge.carrier, EdgeCarrier::Bounded(..)) {
+                    if edge.range_computed {
                         annotations.derived(&edge.edge, "carrier.param_range")?;
                     }
                 }
