@@ -1183,7 +1183,7 @@ fn compound_streams_with_workers(
     let snapshot = CompoundSnapshot::new(ctx, root)?;
     let mut compound = CompoundStreams::default();
     // The streams whose give-up states why they do not open.
-    let mut unopened = Vec::new();
+    let mut unopened = std::collections::BTreeSet::new();
     let stream_entries: Vec<_> = snapshot
         .entries()
         .iter()
@@ -1273,7 +1273,7 @@ fn compound_streams_with_workers(
                     &error,
                 )?;
                 compound.given_up.extend(outcome.give_up(ctx, false)?);
-                unopened.push(entry.id());
+                unopened.insert(entry.id());
                 continue;
             }
         };

@@ -485,3 +485,28 @@ fn ole2_disambiguation_rejects_foreign_cad_and_office_containers() {
         DecodeFailure::Codec(CodecError::WrongFormat(_))
     ));
 }
+
+#[test]
+fn detection_under_a_tight_budget_fails_and_does_not_answer_no() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WholeInput};
+
+    let bytes = synthetic_legacy_ole2_assembly();
+    let mut refusals = 0_usize;
+    for max_retained_bytes in (0..).step_by(256) {
+        let mut policy = DecodePolicy::default();
+        policy.limits.max_retained_bytes = max_retained_bytes;
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("root");
+        let whole = WholeInput::of_source(root, &mut std::io::Cursor::new(bytes.as_slice()))
+            .expect("length")
+            .expect("whole input");
+        match KompasCodec.detect_whole(&ctx, whole) {
+            Err(CodecError::ResourceLimit(_)) => refusals += 1,
+            found => {
+                assert_eq!(found.expect("detection"), Confidence::High);
+                break;
+            }
+        }
+    }
+    assert!(refusals > 0);
+}

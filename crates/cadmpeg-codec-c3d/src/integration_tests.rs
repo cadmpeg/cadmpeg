@@ -442,3 +442,18 @@ fn container_only_depth_skips_body_metadata_and_pending_losses() {
     assert_eq!(attr(&decoded, "c3d.model_name"), None);
     assert!(decoded.report().losses.as_slice().is_empty());
 }
+
+#[test]
+fn a_prefix_scan_reads_past_a_member_with_a_data_descriptor() {
+    let mut bytes = cadmpeg_test_support::zip_fixture::archive(&[
+        cadmpeg_test_support::zip_fixture::RawEntry::stored("notes.txt", b"notes").with_flags(0x08),
+        cadmpeg_test_support::zip_fixture::RawEntry::stored(
+            "part.c3d",
+            &synthetic_binary_le_model(),
+        ),
+    ]);
+    // A member with a data descriptor states no checksum or sizes before its data.
+    bytes[14..26].fill(0);
+    let prefix = cadmpeg_test_support::zip_fixture::local_members(&bytes);
+    assert_eq!(confidence(&C3dCodec, prefix), Confidence::High);
+}
