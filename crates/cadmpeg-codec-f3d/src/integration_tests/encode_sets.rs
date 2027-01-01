@@ -110,7 +110,7 @@ fn each_output_of_an_archive_holds_the_records_its_definition_reaches() {
                 scopes: &native.design_parameter_scopes,
                 ordinals: crate::design::features::ordinals(
                     &native.design_parameter_scopes,
-                    &native.design_feature_timelines,
+                    native.order_records(),
                 ),
                 ..Default::default()
             },

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CC0 Fusion API saves of an Extrude that picks one of two Sketch texts.
 
-use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
+use cadmpeg_ir::design::selection::PickTarget;
 
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{picks, sole_operation, wire};
@@ -57,29 +57,39 @@ fn an_extrude_of_one_of_two_texts_picks_that_text() {
 }
 
 #[test]
-fn an_extrude_of_a_flipped_text_names_the_text_in_its_loss() {
-    for bytes in [HORIZONTAL_FLIP, VERTICAL_FLIP, BOTH_FLIPS] {
+fn an_extrude_of_a_flipped_text_picks_the_text_with_its_mirror() {
+    for (bytes, mirror) in [
+        (HORIZONTAL_FLIP, "horizontal"),
+        (VERTICAL_FLIP, "vertical"),
+        (BOTH_FLIPS, "both"),
+    ] {
         let (target, texts, unresolved) = extruded_text(bytes);
-        assert!(
-            matches!(
-                target,
-                PickTarget::Native {
-                    within: Some(NativeOwner::Sketch(_))
-                }
-            ),
-            "{target:?}"
+        let PickTarget::SketchEntity(picked) = target else {
+            panic!("expected a sketch entity: {target:?}");
+        };
+        let result = super::corpus_decode(bytes);
+        let ir = wire(result.ir());
+        let entity = cadmpeg_test_support::wire::row(
+            &ir["design"]["sketch_entities"],
+            "id",
+            picked.as_str(),
         );
         let text = texts
             .iter()
-            .find(|text| text.text == "CD")
-            .expect("the picked text");
-        let [message] = unresolved.as_slice() else {
-            panic!("one unresolved profile: {unresolved:?}");
-        };
-        assert!(
-            message.contains(&format!("names Sketch text record {},", text.record_index)),
-            "{message}"
-        );
+            .find(|text| entity["native_ref"] == text.id.as_str())
+            .expect("the text of the picked entity");
+        assert_eq!(text.text, "CD");
+        let content = &entity["definition"]["value"]["form"]["value"]["text"];
+        assert_eq!(content["mirror"], mirror, "{content}");
+        assert_eq!(content["horizontal"]["kind"], "start", "{content}");
+        assert_eq!(content["vertical"]["kind"], "end", "{content}");
+        assert!(unresolved.is_empty(), "{unresolved:?}");
+        let native = F3dLossCode::DesignSketchEntityNative.kind();
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code != native));
     }
 }
 

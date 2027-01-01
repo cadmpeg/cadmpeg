@@ -1450,7 +1450,7 @@ mod tests;
 
 use super::super::reader::{
     bad, MarkOwner, MeshSource, ParameterRecord, PointPlace, Ptr, RadiusForm, Reader, Res, Stop,
-    ThreadValues, TurnReference, WalkedFill, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
+    TurnReference, WalkedFill, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -3920,8 +3920,10 @@ fn record(
     object_id: Option<u32>,
 ) {
     if let Some(t) = entry {
+        let holder = r.open.iter().rev().nth(1).map(|(class, _)| class.clone());
         r.parameters.push(ParameterRecord {
             class: t.class.clone(),
+            holder,
             name: name.clone(),
             value: val.as_f64().unwrap_or(f64::NAN),
             at: t.at,
@@ -7481,8 +7483,8 @@ pub(crate) fn threaddata(r: &mut Reader<'_>) -> Res<V> {
     let Some(next) = next_object_tag(r, from)? else {
         return Err(bad("thread data: no next object"));
     };
-    if let Some(per_mm) = thread::per_mm(r, from) {
-        r.thread_values.push(ThreadValues { at: r.p, per_mm });
+    if let Some(values) = thread::values(r, from) {
+        r.thread_values.push(values);
     }
     r.jump(next)?;
     Ok(V::None)

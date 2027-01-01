@@ -53,7 +53,7 @@ impl<'a> Columns<'a> {
                 scopes: &native.design_parameter_scopes,
                 operations: crate::design::features::operations(
                     &native.design_parameter_scopes,
-                    &native.design_feature_timelines,
+                    native.order_records(),
                 ),
                 document: None,
             },

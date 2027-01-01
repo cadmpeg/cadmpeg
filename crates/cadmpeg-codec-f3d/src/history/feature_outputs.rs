@@ -68,16 +68,21 @@ pub(crate) fn combine_deletes_solid(
         .then_some(false)
 }
 
-pub(crate) fn state_inserted_body_kinds(
-    scopes: &mut [DesignParameterScope],
+/// The kind of the bodies that each scope inserts, by scope id, for the scopes
+/// whose record does not state their form.
+pub(crate) fn inserted_body_kinds(
+    scopes: &[DesignParameterScope],
     histories: &[AsmHistory],
     scope_histories: &ScopeHistories,
-) {
-    for scope in scopes {
-        scope.inserted_body_kind = makes_bodies_of_unstated_form(scope)
-            .then(|| inserted_body_kind(scope, histories, scope_histories))
-            .flatten();
-    }
+) -> HashMap<String, BodyKind> {
+    scopes
+        .iter()
+        .filter(|scope| makes_bodies_of_unstated_form(scope))
+        .filter_map(|scope| {
+            let kind = inserted_body_kind(scope, histories, scope_histories)?;
+            Some((scope.id.clone(), kind))
+        })
+        .collect()
 }
 
 fn makes_bodies_of_unstated_form(scope: &DesignParameterScope) -> bool {

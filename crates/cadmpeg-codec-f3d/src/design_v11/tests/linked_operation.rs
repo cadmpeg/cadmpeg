@@ -7,6 +7,7 @@ use cadmpeg_ir::design::parameter::ParameterOwner;
 use super::joint_origin_parameters::zero;
 use super::linked_items::{item, records, stated};
 use super::*;
+use crate::design::test_support::order_of;
 use crate::design_v11::records::Records;
 use crate::design_v11::{Reads, Sources, StateTailsIndex};
 use crate::test_support::configuration_table::{bool_cell, object_target, table_document};
@@ -126,7 +127,7 @@ fn an_operation_with_a_state_is_not_read_as_a_feature_without_a_result() {
     let mut losses = Vec::new();
     let stored = crate::design::features::read(
         &scopes,
-        &crate::design::features::ordinals(&scopes, &[timeline(STREAM, 0, &[10])]),
+        &crate::design::features::ordinals(&scopes, order_of(&[timeline(STREAM, 0, &[10])])),
         &[],
         &mut losses,
     );
@@ -189,7 +190,7 @@ fn a_configuration_column_of_the_item_names_its_operation() {
         parameters: &[],
         owners: &[],
         scopes: &scopes,
-        operations: crate::design::features::operations(&scopes, &timelines),
+        operations: crate::design::features::operations(&scopes, order_of(&timelines)),
         document: None,
     };
     for (column, record) in [(10, 11), (20, 20)] {
@@ -240,7 +241,7 @@ fn no_part_of_the_design_names_the_feature_of_the_scope_of_the_item() {
             scopes: &records.design_parameter_scopes,
             ordinals: crate::design::features::ordinals(
                 &records.design_parameter_scopes,
-                &records.design_feature_timelines,
+                records.order_records(),
             ),
             ..Default::default()
         },

@@ -23,6 +23,7 @@ use cadmpeg_ir::design::regions::EPS_CUT_MM;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::disjoint_set::{root, roots, union_to_least};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{point_grid::PointGrid, Point2, Vector3};
 use cadmpeg_ir::numeric::planar::same_circle;
 use cadmpeg_ir::numeric::planar::segment::counterclockwise_sweep;
@@ -30,6 +31,7 @@ use cadmpeg_ir::scalar::{Angle, FinitePoint2, PositiveLength};
 use cadmpeg_ir::string_values::string_values;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 // Millimetres. The region search closes a gap of this size between two curve ends.
 const JOINT_GAP_MM: f64 = 4.0 * EPS_CUT_MM;
@@ -440,6 +442,11 @@ use crate::history::POINT_ROLE_AGREEMENT_MM as CARRIER_SNAP_MM;
 const DISTANCE_GAP_AGREEMENT_MM: f64 = 1.0e-4;
 
 const PARALLEL_LINE_SIN_TOLERANCE: f64 = 1.0e-6;
+
+/// How far a stored angle can be from the angle of the saved lines.
+const SECTOR_AGREEMENT_RAD: f64 = 1.0e-3;
+/// Two sectors that agree with the saved lines this equally are one sector.
+const SECTOR_TIE_RAD: f64 = 1.0e-9;
 
 struct Carrier {
     center: [f64; 2],
@@ -1091,6 +1098,76 @@ fn distance_record(
     Ok((record, binding))
 }
 
+/// The start-to-end direction of a saved line, from the sketch x axis, and the
+/// index of its curve.
+fn saved_direction(
+    ir: &CadIr,
+    map: &SketchEntityMap,
+    origin: usize,
+    operand: &Operand<Planar>,
+) -> Option<(usize, f64)> {
+    let DistEnd::Line { index, a, b } = dist_end(ir, map, origin, operand)? else {
+        return None;
+    };
+    let [du, dv] = unit_direction(a, b)?;
+    Some((index, dv.portable_atan2(du)))
+}
+
+/// The counterclockwise angle between two directions that an angle `value`
+/// gives when it runs clockwise or goes to the reversed second direction.
+fn sector_turn(value: f64, (clockwise, reversed): (bool, bool)) -> f64 {
+    let swept = if clockwise { -value } else { value };
+    swept + if reversed { PI } else { 0.0 }
+}
+
+/// Whether an angle `value` without a stated sector runs clockwise, and whether
+/// it goes to the reversed second direction. `turn` is the saved
+/// counterclockwise angle between the two directions.
+fn saved_sector(turn: f64, value: f64) -> Option<(bool, bool)> {
+    let mut nearest: Option<(f64, (bool, bool))> = None;
+    for (clockwise, reversed) in [(false, false), (true, false), (false, true), (true, true)] {
+        let off = (turn - sector_turn(value, (clockwise, reversed))).rem_euclid(TAU);
+        let off = off.min(TAU - off);
+        if nearest.is_none_or(|(least, _)| off < least - SECTOR_TIE_RAD) {
+            nearest = Some((off, (clockwise, reversed)));
+        }
+    }
+    nearest
+        .filter(|(off, _)| *off <= SECTOR_AGREEMENT_RAD)
+        .map(|(_, sector)| sector)
+}
+
+/// The `line_angle` of an angle without a stated sector between a sketch axis
+/// and a line: the curve, the angle, and whether the angle is `value` itself.
+/// `None` when neither operand is an axis.
+fn unsectored_line_angle(
+    ir: &CadIr,
+    map: &SketchEntityMap,
+    origin: usize,
+    (a, b): (&Operand<Planar>, &Operand<Planar>),
+    value: f64,
+) -> Result<Option<(usize, f64, bool)>, CodecError> {
+    let ((Operand::Frame(axis), line) | (line, Operand::Frame(axis))) = (a, b) else {
+        return Ok(None);
+    };
+    let from = match axis {
+        PrincipalEntity::XAxis => 0.0,
+        PrincipalEntity::YAxis => FRAC_PI_2,
+        _ => return Err(refuse("has an unsupported angle")),
+    };
+    let Some((index, direction)) = saved_direction(ir, map, origin, line) else {
+        return Err(refuse("angle has unsupported operands"));
+    };
+    let Some((clockwise, reversed)) = saved_sector(direction - from, value) else {
+        return Err(refuse("angle does not match the saved lines"));
+    };
+    if from == 0.0 && !clockwise && !reversed {
+        return Ok(Some((index, value, true)));
+    }
+    let turn = sector_turn(value, (clockwise, reversed));
+    Ok(Some((index, (from + turn).rem_euclid(TAU), false)))
+}
+
 /// `line_angle` is the stored start-to-end direction from the sketch x axis.
 /// A directed angle runs counter-clockwise from the first operand to the
 /// second. An axis in the first place adds its direction. An axis in the
@@ -1109,26 +1186,20 @@ fn axis_line_angle(
             clockwise: false,
         })
     );
-    let x_first = sector.is_none() && matches!(a, Operand::Frame(PrincipalEntity::XAxis));
-    if !directed && !x_first {
+    if !directed {
         return None;
     }
     let from_axis = match a {
         Operand::Frame(PrincipalEntity::XAxis) => Some((0.0, true)),
-        Operand::Frame(PrincipalEntity::YAxis) if directed => {
-            Some((std::f64::consts::FRAC_PI_2, false))
-        }
+        Operand::Frame(PrincipalEntity::YAxis) => Some((FRAC_PI_2, false)),
         _ => None,
     };
     if let Some((offset, identity)) = from_axis {
         return Some((map.curve(b)?, value + offset, identity));
     }
-    if !directed {
-        return None;
-    }
     let offset = match b {
         Operand::Frame(PrincipalEntity::XAxis) => 0.0,
-        Operand::Frame(PrincipalEntity::YAxis) => std::f64::consts::FRAC_PI_2,
+        Operand::Frame(PrincipalEntity::YAxis) => FRAC_PI_2,
         _ => return None,
     };
     Some((map.curve(a)?, offset - value, false))
@@ -1297,33 +1368,41 @@ fn constraint(
                 cadmpeg_ir::scalar::Angle::get,
                 " rad",
             )?;
-            if let Some((line, angle, identity)) =
+            let from_axis = if sector.is_none() {
+                unsectored_line_angle(source.ir, map, origin, (a, b), number)?
+            } else {
                 axis_line_angle(map, a, b, sector.as_ref(), number)
-            {
+            };
+            if let Some((line, angle, identity)) = from_axis {
                 if !identity && binding.is_some() {
                     return Err(refuse("has a parameterized transformed axis angle"));
                 }
                 param = binding;
                 json!({"type":"line_angle","l":line,"value":angle})
-            } else if sector.is_none() {
-                param = binding;
-                json!({"type":"angle","a":curve(a)?,"b":curve(b)?,"value":number})
-            } else if let (
-                Some(AngleSector::Directed {
-                    second_reversed,
-                    clockwise,
-                }),
-                Operand::Entity(_),
-                Operand::Entity(_),
-            ) = (sector, a, b)
-            {
+            } else if let (Operand::Entity(_), Operand::Entity(_)) = (a, b) {
+                let (clockwise, second_reversed) = match sector {
+                    Some(AngleSector::Directed {
+                        second_reversed,
+                        clockwise,
+                    }) => (*clockwise, *second_reversed),
+                    None => {
+                        let direction = |line| saved_direction(source.ir, map, origin, line);
+                        let (Some((_, first)), Some((_, second))) = (direction(a), direction(b))
+                        else {
+                            return Err(refuse("angle has unsupported operands"));
+                        };
+                        saved_sector(second - first, number)
+                            .ok_or_else(|| refuse("angle does not match the saved lines"))?
+                    }
+                    Some(_) => return Err(refuse("has an unsupported angle")),
+                };
                 // The stored angle runs counter-clockwise from `a` to `b`, plus
                 // a half turn when `flip` is set.
-                let (from, to) = if *clockwise { (b, a) } else { (a, b) };
+                let (from, to) = if clockwise { (b, a) } else { (a, b) };
                 param = binding;
                 let mut record =
                     json!({"type":"angle","a":curve(from)?,"b":curve(to)?,"value":number});
-                if *second_reversed {
+                if second_reversed {
                     record["flip"] = json!(true);
                 }
                 record
@@ -1470,6 +1549,17 @@ fn constraint(
         record["param"] = json!(param);
     }
     Ok(Some(record))
+}
+
+fn is_angle_without_sector(relation: &SketchRelation<Planar>) -> bool {
+    matches!(
+        relation,
+        SketchRelation::Angle {
+            between: AngleOperands::Between(_),
+            sector: None,
+            ..
+        }
+    )
 }
 
 /// Whether `relation` holds an entity to an axis of the sketch frame.
@@ -2341,12 +2431,18 @@ pub(super) fn record(
                 constraints.truncate(written);
                 redundant.omitted.push(entry.id.to_string());
             }
-            Err(CodecError::NotImplemented(reason)) if names_an_axis(relation) => {
+            Err(CodecError::NotImplemented(reason))
+                if names_an_axis(relation) || is_angle_without_sector(relation) =>
+            {
                 constraints.truncate(written);
+                let what = if names_an_axis(relation) {
+                    "a relation to a sketch axis"
+                } else {
+                    "an angle without a sector"
+                };
                 lineage.losses.borrow_mut().push(
-                    crate::loss::SolidcraftLossCode::WriterSketchRelationOmitted.note(format!(
-                        "The writer omits a relation of sketch {id} to a sketch axis. {reason}."
-                    )),
+                    crate::loss::SolidcraftLossCode::WriterSketchRelationOmitted
+                        .note(format!("The writer omits {what} in sketch {id}. {reason}.")),
                 );
             }
             Err(error) => return Err(error),
@@ -3787,7 +3883,6 @@ mod tests {
             value: Dimension::Literal(Angle::new(std::f64::consts::FRAC_PI_4).unwrap()),
         };
         for relation in [
-            angle(None),
             angle(Some(AngleSector::Directed {
                 second_reversed: false,
                 clockwise: true,
@@ -3878,6 +3973,126 @@ mod tests {
         assert_eq!(written(false, true), (second.clone(), first.clone(), false));
         assert_eq!(written(true, false), (first.clone(), second.clone(), true));
         assert_eq!(written(true, true), (second, first, true));
+    }
+
+    /// The record of an angle without a sector between the operands, in a sketch
+    /// with two lines from the origin at `directions` from the x axis.
+    fn unsectored_angle(
+        directions: [f64; 2],
+        operands: [Operand<Planar>; 2],
+        value: f64,
+    ) -> Option<Value> {
+        use cadmpeg_test_support::design;
+
+        let mut ir = line_sketch(
+            directions
+                .map(|at| design::line([0.0, 0.0], [3.0 * at.cos(), 3.0 * at.sin()]))
+                .to_vec(),
+        );
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "angle",
+            SketchRelation::Angle {
+                between: AngleOperands::Between(operands),
+                sector: None,
+                value: Dimension::Literal(Angle::new(value).unwrap()),
+            },
+        );
+        let lineage = super::super::lower::Lineage::default();
+        let (written, _) = lowered(&ir, &lineage).unwrap();
+        let records = written["sketch"]["constraints"].as_array().unwrap();
+        let record = records
+            .iter()
+            .find(|record| record["type"] == "angle" || record["type"] == "line_angle")
+            .cloned();
+        let omitted = crate::loss::SolidcraftLossCode::WriterSketchRelationOmitted.kind();
+        let losses = lineage.losses.borrow();
+        assert_eq!(
+            cadmpeg_test_support::losses::charged_kind(&losses, &omitted).len(),
+            usize::from(record.is_none())
+        );
+        record
+    }
+
+    fn turns_agree(a: f64, b: f64) -> bool {
+        let off = (a - b).rem_euclid(TAU);
+        off.min(TAU - off) < 1.0e-9
+    }
+
+    #[test]
+    fn an_angle_between_two_lines_without_a_sector_keeps_the_saved_lines() {
+        use cadmpeg_test_support::design;
+
+        let line = |key: &str| Operand::Entity(design::entity_id(key));
+        for (first, second) in [(0.3, 1.2), (1.2, 0.3), (0.3, 2.9), (2.9, 0.3), (0.3, 4.0)] {
+            let turn: f64 = second - first;
+            for value in [turn, -turn, PI - turn, PI + turn] {
+                let value = value.rem_euclid(TAU);
+                let record =
+                    unsectored_angle([first, second], [line("Sketch-0"), line("Sketch-1")], value)
+                        .unwrap();
+                assert_eq!(record["type"], "angle");
+                assert_eq!(record["value"], json!(value));
+                let direction = |field: &str| {
+                    if record[field] == json!(0) {
+                        first
+                    } else {
+                        second
+                    }
+                };
+                assert_ne!(record["a"], record["b"]);
+                let half = if record["flip"] == true { PI } else { 0.0 };
+                assert!(
+                    turns_agree(direction("b") - direction("a"), value + half),
+                    "{first} {second} {value}: {record}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_angle_between_a_sketch_axis_and_a_line_without_a_sector_keeps_the_saved_line() {
+        use cadmpeg_test_support::design;
+
+        let line = || Operand::Entity(design::entity_id("Sketch-0"));
+        for (axis, from) in [
+            (PrincipalEntity::XAxis, 0.0),
+            (PrincipalEntity::YAxis, FRAC_PI_2),
+        ] {
+            for direction in [0.4_f64, 2.0, 3.6, 5.5] {
+                let turn = direction - from;
+                for value in [turn, -turn, PI - turn, PI + turn] {
+                    let value = value.rem_euclid(TAU);
+                    for operands in [
+                        [Operand::Frame(axis), line()],
+                        [line(), Operand::Frame(axis)],
+                    ] {
+                        let record = unsectored_angle([direction, 1.0], operands, value).unwrap();
+                        assert_eq!(record["type"], "line_angle");
+                        let written = record["value"].as_f64().unwrap();
+                        assert!(
+                            turns_agree(written, direction),
+                            "{direction} {value}: {record}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_angle_without_a_sector_that_misses_the_saved_lines_is_left_out() {
+        use cadmpeg_test_support::design;
+
+        let line = |key: &str| Operand::Entity(design::entity_id(key));
+        for operands in [
+            [line("Sketch-0"), line("Sketch-1")],
+            [Operand::Frame(PrincipalEntity::XAxis), line("Sketch-1")],
+            [Operand::Frame(PrincipalEntity::YAxis), line("Sketch-1")],
+        ] {
+            assert_eq!(unsectored_angle([0.3, 1.2], operands, 0.7), None);
+        }
     }
 
     fn constraint_kinds(ir: &CadIr) -> Vec<String> {

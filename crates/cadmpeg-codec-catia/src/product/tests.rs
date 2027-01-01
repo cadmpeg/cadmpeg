@@ -5,6 +5,7 @@ use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::NativeNameValue;
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::{
@@ -13,6 +14,7 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::ExternalDocument;
 
 use super::structure::Structure;
@@ -233,28 +235,116 @@ fn a_component_stored_in_the_document_states_its_part_number() {
     );
 }
 
+fn notes_of(admission: ProductAdmission, code: CatiaLossCode) -> Vec<LossNote> {
+    let mut losses = Vec::new();
+    record_losses(&mut losses, admission, V5DocumentKind::CatProduct);
+    losses.retain(|loss| loss.code == code.kind());
+    losses
+}
+
+fn entities(notes: &[LossNote]) -> Vec<Option<&str>> {
+    notes.iter().map(|note| note.entity.as_deref()).collect()
+}
+
 #[test]
-fn an_assumption_about_an_instance_names_its_occurrence() {
-    let data = stream(frame());
-    let entities = |admission| {
-        let mut losses = Vec::new();
-        record_losses(&mut losses, admission, V5DocumentKind::CatProduct);
-        let recorded = CatiaLossCode::AssemblyInstancePartNumberAssumed.kind();
-        losses
-            .into_iter()
-            .filter(|loss| loss.code == recorded)
-            .map(|loss| loss.entity)
+fn an_assumed_part_number_is_named_once_on_its_component() {
+    let recorded = CatiaLossCode::AssemblyInstancePartNumberAssumed;
+    let mut unnumbered = instance(9, "Pin.1", "Bolt", external(9, 2));
+    unnumbered.0.prefix = vec![0x01];
+    let mut last_without_a_number = bolts(("Bolt", 9), ("Bolt", 9));
+    last_without_a_number[0] = definition(2, "Frame", &[5, 3, 9]);
+    last_without_a_number.extend([unnumbered, representation(10, Some(&IDENTITY))]);
+    for (records, components, last) in [
+        (frame(), 2, "catia:product:occurrence#5"),
+        (
+            bolts(("Pin", 9), ("Bolt", 9)),
+            1,
+            "catia:product:occurrence#5",
+        ),
+        (last_without_a_number, 1, "catia:product:occurrence#9"),
+    ] {
+        let data = stream(records);
+        let (ir, transferred) = transfer_admitted(&data, None, &[]);
+        let external = ir
+            .model
+            .product_definitions
+            .iter()
+            .filter(|definition| matches!(definition.storage, Storage::External(_)))
+            .map(|definition| Some(definition.id.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(external.len(), components);
+        let notes = notes_of(transferred, recorded);
+        assert_eq!(entities(&notes), external);
+        assert!(notes[0].is_about(last));
+
+        let container_only = notes_of(admission(V5DocumentKind::CatProduct, &data), recorded);
+        assert_eq!(entities(&container_only), [None]);
+        assert_eq!(
+            container_only[0].count,
+            Some(u64::try_from(components).expect("count"))
+        );
+    }
+}
+
+#[test]
+fn an_assumed_state_inside_a_component_names_the_override_holder_and_the_instance() {
+    let mut raised = IDENTITY[..11].to_vec();
+    raised.push(0xe7);
+    let mut records = frame()
+        .into_iter()
+        .map(|record| match record.0.entity_id {
+            3 => with_number(record, "_ComponentActivationState", 0x08, 0),
+            7 => with_list(record, "_Component", &[12, 18]),
+            9 => definition(9, "Hinge", &[10, 16]),
+            _ => record,
+        })
+        .collect::<Vec<_>>();
+    records.extend([
+        with_number(
+            instance(12, "Pin.1", "Pin", embedded(10, 7)),
+            "_ComponentActivationState",
+            0x08,
+            0,
+        ),
+        representation(13, Some(&raised)),
+        instance(16, "Pin.2", "Pin", external(12, 9)),
+        representation(17, None),
+        instance(18, "Pin.2", "Pin", embedded(16, 7)),
+        representation(19, Some(&raised)),
+    ]);
+    let data = stream(records);
+    let (ir, transferred) = transfer_admitted(&data, None, &[]);
+    let holder = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| !occurrence.overrides.is_empty())
+        .expect("overridden occurrence");
+    let inner = |of: fn(&NestedOverride) -> bool| {
+        holder
+            .overrides
+            .iter()
+            .filter(|inner| of(inner))
+            .map(|inner| inner.path.last_occurrence_id().expect("stored instance"))
             .collect::<Vec<_>>()
     };
-    let (ir, transferred) = transfer_admitted(&data, None, &[]);
-    let named = entities(transferred);
-    assert!(!named.is_empty());
-    for entity in named {
-        let mut occurrences = ir.model.occurrences.iter();
-        assert!(occurrences.any(|occurrence| Some(occurrence.id.as_str()) == entity.as_deref()));
+    let moved = notes_of(
+        transferred.clone(),
+        CatiaLossCode::AssemblyNestedPlacementAssumed,
+    );
+    assert_eq!(entities(&moved), [Some(holder.id.as_str()); 2]);
+    for (note, instance) in moved.iter().zip(inner(|inner| inner.transform.is_some())) {
+        assert!(note.is_about(instance));
     }
-    let container_only = admission(V5DocumentKind::CatProduct, &data);
-    assert_eq!(entities(container_only), [None]);
+    let inactive = notes_of(transferred, CatiaLossCode::AssemblyActivationAssumed);
+    assert_eq!(
+        entities(&inactive),
+        [Some("catia:product:occurrence#3"), Some(holder.id.as_str())]
+    );
+    assert_eq!(inactive[0].subjects().count(), 1);
+    let left_out = inner(|inner| inner.suppressed == Some(true));
+    assert_eq!(left_out.len(), 1);
+    assert!(inactive[1].is_about(left_out[0]));
 }
 
 #[test]
