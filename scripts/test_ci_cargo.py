@@ -20,8 +20,9 @@ from scripts.ci_rustc_lock import WORKSPACE, crate_name, evaluate_warnings, is_c
 
 # Answers `--list` like a libtest binary and runs the tests its arguments
 # select: `passes` passes, `fails` fails, `hangs` never finishes, `silent`
-# never finishes and prints nothing, `moves` takes half a second, and `slow`
-# reports 20 seconds. Like libtest, it flushes each line.
+# never finishes and prints nothing, `moves` takes half a second, `parts`
+# writes its result line in two parts half a second apart, and `slow` reports
+# 20 seconds. Like libtest, it flushes each line.
 FAKE_LIBTEST = textwrap.dedent('''\
     import sys, time
     TESTS = {TESTS}
@@ -43,6 +44,11 @@ FAKE_LIBTEST = textwrap.dedent('''\
         if 'moves' in name:
             time.sleep(0.5)
         seconds = 20 if 'slow' in name else 0.001
+        if name.endswith('parts'):
+            print(f'test {{name}} ... o', end='', flush=True)
+            time.sleep(0.5)
+            print(f'k <{{seconds:.3f}}s>', flush=True)
+            continue
         if name.endswith('fails'):
             print(f'test {{name}} ... FAILED <{{seconds:.3f}}s>', flush=True)
             failed = True
@@ -448,13 +454,13 @@ class RunTests(unittest.TestCase):
         self.directory = Path(directory.name)
 
     def plan_and_run(self, binaries: dict[str, list[str]], *, jobs: int = 2,
-                     seconds: float = math.inf) -> tuple[int, str, list]:
+                     seconds: float = math.inf, log_path: Path | None = None) -> tuple[int, str, list]:
         executables = [(name, fake_binary(self.directory / name, tests), str(self.directory))
                        for name, tests in binaries.items()]
         planned = plan(executables, threads=2)
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            status = run(planned, jobs=jobs, seconds=seconds)
+            status = run(planned, jobs=jobs, seconds=seconds, log_path=log_path)
         return status, output.getvalue(), planned
 
     def test_binaries_with_the_most_tests_start_first(self):
@@ -509,6 +515,26 @@ class RunTests(unittest.TestCase):
         self.assertNotIn('end of the test time', output)
         self.assertIn('TIMEOUT: crate', output)
 
+    def test_a_kill_counts_the_tests_that_finished_at_different_times(self):
+        with patch.object(ci_cargo, 'STALL_SECONDS', 3):
+            _, output, _ = self.plan_and_run(
+                {'crate': ['a::moves_0', 'a::moves_1', 'a::moves_2', 'a::hangs']})
+        self.assertIn('3 of 4 finished', output)
+
+    def test_a_result_line_written_in_parts_counts_as_one_finished_test(self):
+        with patch.object(ci_cargo, 'STALL_SECONDS', 3):
+            _, output, _ = self.plan_and_run({'crate': ['a::parts', 'a::hangs']})
+        self.assertIn('the last test finished', output)
+        self.assertIn('1 of 2 finished', output)
+
+    def test_the_telemetry_row_of_a_killed_binary_says_timeout(self):
+        log_path = self.directory / 'telemetry.tsv'
+        with patch.object(ci_cargo, 'STALL_SECONDS', 2):
+            self.plan_and_run({'crate': ['a::hangs']}, log_path=log_path)
+        rows = [ci_rustc_lock.parse_telemetry_row(line) for line in log_path.read_text().splitlines()]
+        [finish] = [row for row in rows if row is not None and row['event'] == 'finish']
+        self.assertEqual(finish['exit_status'], 'timeout')
+
     def test_a_hang_before_the_first_result_is_killed_at_the_progress_limit(self):
         with patch.object(ci_cargo, 'STALL_SECONDS', 2):
             status, output, _ = self.plan_and_run({'crate': ['a::silent', 'a::passes']})
@@ -521,7 +547,8 @@ class RunTests(unittest.TestCase):
         script = self.directory / 'hangs'
         script.write_text(f'#!{sys.executable}\nimport time\ntime.sleep(60)\n')
         script.chmod(0o755)
-        with patch.object(ci_cargo, 'STALL_SECONDS', 1), self.assertRaises(subprocess.TimeoutExpired):
+        with patch.object(ci_cargo, 'STALL_SECONDS', 1), \
+                self.assertRaisesRegex(SystemExit, 'did not list its tests in 1s'):
             plan([('hangs', str(script), str(self.directory))], threads=2)
 
     def test_a_slow_binary_whose_tests_finish_outlives_the_progress_limit(self):

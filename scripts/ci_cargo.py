@@ -172,8 +172,8 @@ def _poll_or_wait(process: subprocess.Popen, *, block: bool = False) -> tuple[bo
 # as many binaries at a time as the runner has cores. The time of a binary
 # depends on what runs beside it, so a hang shows in the tests that finish:
 # a binary in which no test finishes for this many seconds is killed. A
-# binary can be silent for as long as its longest test, which took up to
-# 458 seconds on a runner with every core busy.
+# binary can be silent for as long as its longest test, so this must stay
+# well above the longest test on a runner with every core busy.
 STALL_SECONDS = 900
 # A test that runs this many seconds or more is listed with its time.
 SLOW_SECONDS = 15
@@ -230,9 +230,12 @@ def test_binaries(messages: str) -> list[tuple[str, str, str]]:
 
 
 def count_tests(executable: str, cwd: str) -> int:
-    listed = subprocess.run([executable, '--list', '--format', 'terse'], cwd=cwd,
-                            capture_output=True, text=True, check=True,
-                            timeout=STALL_SECONDS).stdout
+    try:
+        listed = subprocess.run([executable, '--list', '--format', 'terse'], cwd=cwd,
+                                capture_output=True, text=True, check=True,
+                                timeout=STALL_SECONDS).stdout
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f'{executable} was killed: it did not list its tests in {STALL_SECONDS}s') from None
     return sum(1 for line in listed.splitlines() if line.endswith(': test'))
 
 
