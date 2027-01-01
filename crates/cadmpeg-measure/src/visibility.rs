@@ -9,7 +9,7 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
-use cadmpeg_ir::queries::DisplayQueries;
+use cadmpeg_ir::queries::{DisplayQueries, Standing};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::CadIr;
 
@@ -64,7 +64,7 @@ pub(crate) fn bodies<'ir>(
             .as_ref()
             .and_then(|path| Some((path, ir.current_instance(path)?)));
         if let Some((path, instance)) = instance {
-            if let Some(entry) = instance.entry {
+            if let Some(entry) = instance.shown.or_as_held().entry {
                 each_shown(&instance.products, entry, path, &mut visit)?;
             }
         }
@@ -72,6 +72,12 @@ pub(crate) fn bodies<'ir>(
         let products = ir.current_products();
         for &top in &products.tops {
             each_shown(&products, top, &[], &mut visit)?;
+        }
+        if let Standing::Open { held, .. } = &products.elsewhere {
+            for body in held.iter().flat_map(|definition| &definition.bodies) {
+                let hidden = !display.is_shown(body);
+                out.entry(body.as_str()).or_insert(hidden.then_some(false));
+            }
         }
     }
     for body in &ir.geometry.bodies {

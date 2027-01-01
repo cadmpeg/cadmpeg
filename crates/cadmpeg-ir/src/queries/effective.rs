@@ -23,7 +23,7 @@ use super::configured::{
     configured_statements, nested_statements, occurrence_overrides, prototype_in_force,
     Levels as ConfiguredLevels,
 };
-use super::EditError;
+use super::{EditError, Unsettled};
 use crate::appearance::{AppearanceBinding, AppearanceTarget};
 use crate::brep::Topology;
 use crate::design::configuration::AppearancePrecedence;
@@ -57,7 +57,8 @@ mod current;
 mod tests;
 
 pub use current::{
-    CurrentDefinition, CurrentInstance, CurrentOccurrence, CurrentProducts, Placement, Shows,
+    CurrentDefinition, CurrentInstance, CurrentOccurrence, CurrentProducts, OccurrenceState,
+    Placement, ShownInstance, Shows,
 };
 pub(crate) use current::{Held, Holders};
 
@@ -89,19 +90,25 @@ struct Level<'a> {
     start: Option<usize>,
     /// Whether the occurrence states overrides of occurrences below it.
     nests: bool,
-    configuration: Option<ConfigurationId>,
+    configuration: Option<&'a ConfigurationId>,
     prototype: &'a ProductDefinitionId,
     arrangements: Vec<&'a Arrangement>,
     chain: Vec<&'a DesignConfiguration>,
+    /// As in [`Below`].
+    unsettled: Option<Unsettled<'a>>,
 }
 
 /// What applies to the occurrences that an instance shows below it: their
 /// scope, the configuration of it, and what that configuration puts in force.
 struct Below<'a> {
     scope: Option<&'a DesignScope>,
-    configuration: Option<ConfigurationId>,
+    configuration: Option<&'a ConfigurationId>,
     arrangements: Vec<&'a Arrangement>,
     chain: Vec<&'a DesignConfiguration>,
+    /// The first record that leaves the values of the occurrences open. The
+    /// values of the chain, or those of the arrangements that no occurrence
+    /// above states, are then left out.
+    unsettled: Option<Unsettled<'a>>,
 }
 
 impl<'a> Level<'a> {
@@ -134,10 +141,11 @@ impl<'a> Level<'a> {
                 above.and_then(|above| above.start)
             },
             nests: nested_statements(overrides, record).next().is_some(),
-            configuration: below.configuration.clone(),
+            configuration: below.configuration,
             prototype: prototype_in_force(&configured_statements(&below.chain, record), record),
             arrangements: below.arrangements.clone(),
             chain: below.chain.clone(),
+            unsettled: below.unsettled,
         }
     }
 
@@ -476,9 +484,9 @@ impl CadIr {
         });
         let configuration = match held {
             Some(held) => Some(held),
-            None => self.active_configuration_of(reached.prototype)?.cloned(),
+            None => self.active_configuration_of(reached.prototype)?,
         };
-        let chain = match &configuration {
+        let chain = match configuration {
             Some(configuration) => self.design.configuration_chain(configuration)?,
             None => Vec::new(),
         };
@@ -488,7 +496,7 @@ impl CadIr {
         };
         for arrangement in self
             .design
-            .arrangements_in_force(reached.prototype, configuration.as_ref())?
+            .arrangements_in_force(reached.prototype, configuration)?
         {
             if !crate::design::configuration::replaced(&arrangements, arrangement) {
                 arrangements.push(arrangement);
@@ -751,7 +759,7 @@ impl CadIr {
             path.0.last().and_then(|step| step.configuration.as_ref()),
             Some(scope),
         );
-        if resolver.passed_over.get() || configuration == scope.active_configuration {
+        if resolver.passed_over.get() || configuration == scope.active_configuration.as_ref() {
             return Ok(None);
         }
         let entity = match &target.entity {
@@ -776,7 +784,7 @@ impl CadIr {
         let current_body = holding_body(&self.geometry, &entity);
         for current in &scope.current {
             let of = Evaluated::State(current.at.clone());
-            let Some(evaluation) = self.content_at(configuration.as_ref(), &of) else {
+            let Some(evaluation) = self.content_at(configuration, &of) else {
                 continue;
             };
             let records = self.resolved(&evaluation.id)?.records;
@@ -788,7 +796,7 @@ impl CadIr {
                     .is_some_and(|body| records.bodies.iter().any(|record| record.id == body))
             {
                 return Ok(Some(StateRef {
-                    configuration: configuration.clone(),
+                    configuration: configuration.cloned(),
                     ..StateRef::new(of)
                 }));
             }
@@ -1204,11 +1212,11 @@ impl<'a> PathResolver<'a> {
     /// force there (§5.1, §5.11).
     fn selected_reference(
         &self,
-        level: &Level<'_>,
-        stated: Option<&ConfigurationRef>,
-    ) -> Option<ConfigurationRef> {
+        level: &Level<'a>,
+        stated: Option<&'a ConfigurationRef>,
+    ) -> Option<&'a ConfigurationRef> {
         match (stated, level.scope) {
-            (Some(stated), _) => Some(stated.clone()),
+            (Some(stated), _) => Some(stated),
             (None, None) => None,
             (None, Some(scope)) => {
                 let statements = configured_statements(&level.chain, level.record);
@@ -1225,16 +1233,16 @@ impl<'a> PathResolver<'a> {
                 if selected.is_none() && stated {
                     self.passed_over.set(true);
                 }
-                selected.cloned()
+                selected
             }
         }
     }
 
     fn selected_configuration(
         &self,
-        level: &Level<'_>,
-        stated: Option<&ConfigurationRef>,
-    ) -> Option<ConfigurationId> {
+        level: &Level<'a>,
+        stated: Option<&'a ConfigurationRef>,
+    ) -> Option<&'a ConfigurationId> {
         match self.selected_reference(level, stated) {
             Some(ConfigurationRef::Local(configuration)) => Some(configuration),
             Some(ConfigurationRef::Named(_)) => {
@@ -1247,26 +1255,26 @@ impl<'a> PathResolver<'a> {
 
     fn applies_below(
         &self,
-        parent: &Level<'_>,
-        stated: Option<&ConfigurationRef>,
-        scope: Option<&DesignScope>,
-    ) -> Option<ConfigurationId> {
+        parent: &Level<'a>,
+        stated: Option<&'a ConfigurationRef>,
+        scope: Option<&'a DesignScope>,
+    ) -> Option<&'a ConfigurationId> {
         let Some(scope) = scope.filter(|scope| &scope.definition == parent.prototype) else {
             if stated.is_some() || self.selected_configuration(parent, None).is_some() {
                 self.passed_over.set(true);
             }
-            return parent.configuration.clone();
+            return parent.configuration;
         };
         if scope.unstated.is_some() {
             self.passed_over.set(true);
         }
         match self.selected_configuration(parent, stated) {
-            Some(selected) if self.holds(scope, &selected) => Some(selected),
+            Some(selected) if self.holds(scope, selected) => Some(selected),
             other => {
                 if other.is_some() {
                     self.passed_over.set(true);
                 }
-                scope.active_configuration.clone()
+                scope.active_configuration.as_ref()
             }
         }
     }
@@ -1326,11 +1334,7 @@ impl<'a> PathResolver<'a> {
                     && definition.occurrences.contains(level.occurrence)
             });
             let scoped = level.scope.is_some() || !self.mentioned(level.occurrence);
-            if !once
-                || !owned
-                || !scoped
-                || !self.applies_in(level.scope, level.configuration.as_ref())
-            {
+            if !once || !owned || !scoped || !self.applies_in(level.scope, level.configuration) {
                 return None;
             }
             above = Some(level.prototype);
@@ -1338,11 +1342,11 @@ impl<'a> PathResolver<'a> {
         let last = levels.last()?;
         let scope = self.design.design_scope(last.prototype).or(last.scope)?;
         let configuration = self.applies_below(last, None, Some(scope));
-        (!self.passed_over.get() && self.applies_in(Some(scope), configuration.as_ref())).then_some(
+        (!self.passed_over.get() && self.applies_in(Some(scope), configuration)).then_some(
             Selected {
                 prototype: last.prototype,
                 scope,
-                configuration,
+                configuration: configuration.cloned(),
             },
         )
     }
@@ -1376,9 +1380,9 @@ impl<'a> PathResolver<'a> {
             let stated = at
                 .checked_sub(1)
                 .and_then(|above| path.0[above].configuration.as_ref());
-            let (below, unresolved) = self.below(&levels, &ids[..at], scope, stated);
-            if let Some(error) = unresolved {
-                return Err(error);
+            let below = self.below(&levels, &ids[..at], scope, stated);
+            if let Some(reason) = below.unsettled {
+                return Err(reason.into());
             }
             let level = Level::new(&levels, self.owner(occurrence), record, &below);
             levels.push(level);
@@ -1397,43 +1401,43 @@ impl<'a> PathResolver<'a> {
 
     /// What applies to the occurrences of `scope` below the last of `levels`,
     /// whose path step states the configuration `stated`; for no level, to
-    /// those at the top of a path. An error leaves out what does not resolve:
-    /// the values of the chain, or those of the arrangements that no
-    /// occurrence above states.
+    /// those at the top of a path. Below an occurrence that is not settled,
+    /// nothing is: its part, the configuration that it selects, and what it
+    /// states for the occurrences below it are open.
     fn below(
         &self,
         levels: &[Level<'a>],
         ids: &[&OccurrenceId],
         scope: Option<&'a DesignScope>,
-        stated: Option<&ConfigurationRef>,
-    ) -> (Below<'a>, Option<EditError>) {
+        stated: Option<&'a ConfigurationRef>,
+    ) -> Below<'a> {
         let requested = scope.and_then(|scope| {
             let (_, configuration) =
                 (self.requested).filter(|(requested, _)| *requested == &scope.definition)?;
-            Some(configuration.cloned())
+            Some(configuration)
         });
         let configuration = match (requested, levels.last()) {
             (Some(requested), _) => requested,
-            (None, None) => scope.and_then(|scope| scope.active_configuration.clone()),
+            (None, None) => scope.and_then(|scope| scope.active_configuration.as_ref()),
             (None, Some(parent)) => self.applies_below(parent, stated, scope),
         };
-        let chain = match &configuration {
+        let chain = match configuration {
             Some(configuration) => self.design.configuration_chain(configuration),
             None => Ok(Vec::new()),
         };
-        let (chain, unresolved) = match chain {
+        let (chain, unchained) = match chain {
             Ok(chain) => (chain, None),
-            Err(error) => (Vec::new(), Some(error)),
+            Err(reason) => (Vec::new(), Some(reason)),
         };
-        let (arrangements, unarranged) =
-            self.arranged_for(levels, ids, scope, configuration.as_ref());
-        let below = Below {
+        let (arrangements, unarranged) = self.arranged_for(levels, ids, scope, configuration);
+        let above = levels.last().and_then(|parent| parent.unsettled);
+        Below {
             scope,
             configuration,
             arrangements,
             chain,
-        };
-        (below, unresolved.or(unarranged))
+            unsettled: above.or(unchained).or(unarranged),
+        }
     }
 
     fn resolve_level(
@@ -1488,8 +1492,8 @@ impl<'a> PathResolver<'a> {
         levels: &[Level<'a>],
         ids: &[&OccurrenceId],
         scope: Option<&'a DesignScope>,
-        configuration: Option<&ConfigurationId>,
-    ) -> (Vec<&'a Arrangement>, Option<EditError>) {
+        configuration: Option<&'a ConfigurationId>,
+    ) -> (Vec<&'a Arrangement>, Option<Unsettled<'a>>) {
         let Some(scope) = scope else {
             return (Vec::new(), None);
         };
@@ -1504,16 +1508,16 @@ impl<'a> PathResolver<'a> {
         let active = self
             .design
             .arrangements_in_force(&scope.definition, configuration);
-        let (active, unresolved) = match active {
+        let (active, unsettled) = match active {
             Ok(active) => (active, None),
-            Err(error) => (Vec::new(), Some(error)),
+            Err(reason) => (Vec::new(), Some(reason)),
         };
         for arrangement in active {
             if !crate::design::configuration::replaced(&in_force, arrangement) {
                 in_force.push(arrangement);
             }
         }
-        (in_force, unresolved)
+        (in_force, unsettled)
     }
 
     /// The arrangements of `scope` that the occurrences `above` name for the
@@ -1598,7 +1602,7 @@ impl<'a> PathResolver<'a> {
     ) -> Option<Transform> {
         let level = &levels[at];
         let scope = level.scope?;
-        if level.configuration != scope.active_configuration {
+        if level.configuration != scope.active_configuration.as_ref() {
             return None;
         }
         let key = &ids[level.start?..=at];

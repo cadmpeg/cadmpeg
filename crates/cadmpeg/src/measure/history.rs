@@ -162,22 +162,6 @@ pub(super) fn stale_current_warning(ir: &CadIr) -> Option<String> {
     })
 }
 
-/// What the measured instances leave out where the document does not state its
-/// current product in full.
-pub(super) fn unresolved_warning(ir: &CadIr) -> Option<String> {
-    let products = ir.current_products();
-    let (at, error) = products.unresolved.first()?;
-    let at: Vec<&str> = at.iter().map(|id| id.as_str()).collect();
-    let below = match at.as_slice() {
-        [] => String::new(),
-        at => format!(" below {}", at.join(" > ")),
-    };
-    Some(format!(
-        "warning: the current product does not resolve in full{below}: {error}; the instances \
-         show the values that do"
-    ))
-}
-
 fn evaluation_state(
     ir: &mut CadIr,
     request: &str,

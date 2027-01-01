@@ -26,7 +26,7 @@ const TEST_ABSOLUTE_FLOOR: f64 = 1.0e-9;
 
 #[cfg(feature = "step")]
 const FACE_HEADER: &str =
-    "face\tspace\toccurrence\tunstated_placement\tbody\tsurface\tkind\tradius_mm\tdiameter_mm\thalf_angle_rad\t\
+    "face\tspace\toccurrence\tunstated_placement\tunsettled_by\tbody\tsurface\tkind\tradius_mm\tdiameter_mm\thalf_angle_rad\t\
 major_radius_mm\tminor_radius_mm\taxial_min_mm\taxial_max_mm\taxial_extent_mm\t\
 angular_sweep_rad\tsweep_full\tarea_mm2\tboundary_length_mm\tseam_length_mm\tbbox_min_x_mm\t\
 bbox_min_y_mm\tbbox_min_z_mm\tbbox_max_x_mm\tbbox_max_y_mm\tbbox_max_z_mm\tbbox_kind\t\
@@ -34,7 +34,7 @@ orientation\tstatus\tunavailable\tcaveats";
 
 #[cfg(feature = "step")]
 const SURFACE_HEADER: &str =
-    "surface\tspace\toccurrence\tunstated_placement\tkind\tradius_mm\tdiameter_mm\t\
+    "surface\tspace\toccurrence\tunstated_placement\tunsettled_by\tkind\tradius_mm\tdiameter_mm\t\
 half_angle_rad\tmajor_radius_mm\tminor_radius_mm\tcarrier_placement\tbodies\tfaces\tstatus\t\
 unavailable";
 

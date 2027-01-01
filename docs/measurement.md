@@ -80,7 +80,7 @@ Each body row's `visible` field reports its effective display state. The body an
 
 - **Model space:** A body shared by multiple instances is visible if at least one instance is visible.
 - **Occurrence or instance space (`--occurrence` / `--instances`):** Visibility uses the complete path from the root to the placed instance (and through its descendants for `--occurrence`).
-- **Unplaced and hidden bodies:** An unplaced body uses its definition-space display state, and an explicitly hidden body remains hidden. A visibility resolution error yields `null` for affected bodies unless another instance establishes visibility.
+- **Unplaced and hidden bodies:** An unplaced body uses its definition-space display state, and an explicitly hidden body remains hidden. A visibility resolution error yields `null` for affected bodies unless another instance establishes visibility. A body that is unplaced because of values that the document leaves open also yields `null`.
 
 Decode losses identify source display state retained in native records, whereas measurement resolves the display gates defined in CADIR.
 
@@ -187,6 +187,7 @@ Caveats annotate measured values with facts callers should inspect (same stabili
 | `orientation.unconfirmed` | unsupported | face | Face region and normal rely on declared orientation with no confirming witness. |
 | `measure.provenance-not-recorded` | undefined | document | CADIR loaded without a decode sidecar (`exactness` is `not_recorded`). |
 | `measure.geometry-not-transferred` | input | document | Decode report indicates no geometry transferred. |
+| `instance.unsettled` | undefined | document | A record that the document does not state in full leaves the values of a measured instance open, or whether the product has it (`entity` identifies the record). |
 
 ## Comparison causes
 
@@ -204,6 +205,7 @@ Codes explaining why an ID-free geometric comparison is inconclusive or omits a 
 | `compare.signature-pair` | A pair matched by signature has no disagreeing row. |
 | `compare.incomplete-decode` | A decode report records omitted geometry, topology, components, or placements. |
 | `compare.surface-unverified` | A trimmed surface mesh could not be verified. The report lists each refused, exhausted, or unusable face and its reason. |
+| `compare.instance-unsettled` | A document leaves the values of an instance open, or states no placement for it. The instances compare as `--instances` places them. |
 
 ## Rings and boundaries
 
@@ -318,7 +320,9 @@ Face `orientation` compares `declared_normal` against `loop_normal` (`consistent
 
 Rows include `placement`: `{"space": "model"}`, `{"space": "occurrence", "occurrence": ID}`, `{"space": "instance", "chain": [ID, ...]}`, or `{"space": "stored"}`.
 
-`--occurrence` and `--instances` measure the current state of the product (`cadir-v11.md` §6.7): the active configurations, the arrangements, the overrides of each instance, and the current poses replace the stored placement, prototype, suppression, and visibility of an occurrence. When a part of the current state does not resolve, a warning names it, and the values that do resolve hold.
+`--occurrence` and `--instances` measure the current state of the product (`cadir-v11.md` §6.7): the active configurations, the arrangements, the overrides of each instance, and the current poses replace the stored placement, prototype, suppression, and visibility of an occurrence.
+
+The document can leave the values of an instance open: they resolve through a marked scope, configuration, or arrangement (`cadir-v11.md` §5.11, Unstated values), or through a configuration that the document does not hold. What is below such an instance is open also. The measurement then takes the values that the records hold and says so. An instance row has `unsettled_by`, the ID of the record that leaves it open; a scope has the ID of its definition. The member is absent when the document settles the instance. For each such record the report has the caveat `instance.unsettled`, and a warning names it. The caveat also covers an instance that has no row because the records hold it out of the product, and the instances of `--occurrence`. The tab-separated tables have the column `unsettled_by`.
 
 An occurrence can state no placement. The measurement then takes the occurrence at the origin of its owner and names it: an instance row has `unstated_placement`, the ID of the first such occurrence of its chain, and the `occurrence` block has `unstated_placements`. The tab-separated tables have the column `unstated_placement`. The members are absent when each placement is stated.
 
@@ -447,7 +451,7 @@ invalid counts remain opaque. See
 - `validation` (or absent `basis`) geometric disagreement -> `declared_measure` **error** (fails `check`).
 - `cache` disagreement -> `declared_measure` **warning**.
 - Missing targets (`declared.target-unresolved`, `declared.no-members`, `declared.not-reported`) and incomparable scopes (`declared.target-state`, `declared.target-assembly`, `declared.void-shell`, `declared.aggregate-unavailable`, `declared.geometry-class`, `declared.per-path-unavailable`, `declared.subject-unavailable`) -> `declared_measure` **warning**.
-- When an assembly with repeated occurrences of a shared component carries only a root-level aggregate centroid and no per-occurrence declared measures, `check` reports `declared.per-path-unavailable` instead of inferring per-path agreement from the aggregate.
+- When an assembly with repeated occurrences of a shared component carries only a root-level aggregate centroid and no per-occurrence declared measures, `check` reports `declared.per-path-unavailable` instead of inferring per-path agreement from the aggregate. It also reports the code for a declared value of an occurrence that the document leaves open (Placement space).
 - Structured comparison results (`cadmpeg_measure::compare_declared`) preserve source property, scope, units, declared value, computed value, tolerance, signed difference, and outcome class (`Matched`, `Mismatched`, `Missing`, `Incomparable`).
 
 ## Pass allowance and reader duties

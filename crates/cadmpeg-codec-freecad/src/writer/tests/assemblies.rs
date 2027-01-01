@@ -116,6 +116,7 @@ fn placed(ir: &CadIr) -> Vec<Placed> {
         .unwrap()
         .into_iter()
         .map(|instance| {
+            let instance = instance.or_as_held();
             let own = boxes
                 .iter()
                 .find(|row| row.body() == instance.body.as_str())

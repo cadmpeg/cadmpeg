@@ -22,7 +22,7 @@ use crate::design::scope::{at_most_one, DesignScope};
 use crate::document::Design;
 use crate::ids::ProductDefinitionId;
 use crate::queries::timeline::Timelines;
-use crate::queries::EditError;
+use crate::queries::{EditError, Unsettled};
 use crate::CadIr;
 
 pub(crate) type ParameterOverrides = BTreeMap<ParameterId, ParameterOverride>;
@@ -58,44 +58,44 @@ impl Design {
     ///
     /// # Errors
     ///
-    /// Returns [`EditError::UnknownConfiguration`] for a configuration the
-    /// design does not hold, [`EditError::ConfigurationCycle`] where its
-    /// parents form a cycle, and [`EditError::Unstated`] where one of them is
-    /// marked: what resolves through it is not known (§5.11).
-    pub(crate) fn configuration_chain(
-        &self,
-        configuration: &ConfigurationId,
-    ) -> Result<Vec<&DesignConfiguration>, EditError> {
+    /// Returns [`Unsettled::UnknownConfiguration`] for a configuration the
+    /// design does not hold, [`Unsettled::ConfigurationCycle`] where its
+    /// parents form a cycle, and [`Unsettled::Configuration`] where one of
+    /// them is marked: what resolves through it is not known (§5.11).
+    pub(crate) fn configuration_chain<'a: 'e, 'e>(
+        &'a self,
+        configuration: &'e ConfigurationId,
+    ) -> Result<Vec<&'a DesignConfiguration>, Unsettled<'e>> {
         let held = |id: &ConfigurationId| {
             self.configurations
                 .iter()
                 .find(|candidate| &candidate.id == id)
         };
         let chain = held(configuration)
-            .ok_or_else(|| EditError::UnknownConfiguration(configuration.clone()))?
+            .ok_or(Unsettled::UnknownConfiguration(configuration))?
             .chain(held);
         if let Some(marked) = chain.marked() {
-            return Err(EditError::Unstated(marked.id.as_str().to_owned()));
+            return Err(Unsettled::Configuration(&marked.id));
         }
         match chain.end {
             ChainEnd::Base => Ok(chain.levels),
-            ChainEnd::Cycle(id) => Err(EditError::ConfigurationCycle(id.clone())),
-            ChainEnd::Missing(id) => Err(EditError::UnknownConfiguration(id.clone())),
+            ChainEnd::Cycle(id) => Err(Unsettled::ConfigurationCycle(id)),
+            ChainEnd::Missing(id) => Err(Unsettled::UnknownConfiguration(id)),
         }
     }
 
-    pub(crate) fn arrangements_in_force(
-        &self,
+    pub(crate) fn arrangements_in_force<'a: 'e, 'e>(
+        &'a self,
         scope: &ProductDefinitionId,
-        configuration: Option<&ConfigurationId>,
-    ) -> Result<Vec<&Arrangement>, EditError> {
+        configuration: Option<&'e ConfigurationId>,
+    ) -> Result<Vec<&'a Arrangement>, Unsettled<'e>> {
         let chain = match configuration {
             Some(configuration) => self.configuration_chain(configuration)?,
             None => Vec::new(),
         };
         let base = self.design_scope(scope);
-        if base.is_some_and(|record| record.unstated.is_some()) {
-            return Err(EditError::Unstated(scope.as_str().to_owned()));
+        if let Some(marked) = base.filter(|record| record.unstated.is_some()) {
+            return Err(Unsettled::Scope(&marked.definition));
         }
         let base = base.map(|record| &record.active_arrangements);
         let in_force = crate::design::configuration::active_arrangements(chain, base, |id| {
@@ -105,7 +105,7 @@ impl Design {
         });
         for arrangement in &in_force {
             if arrangement.unstated.is_some() {
-                return Err(EditError::Unstated(arrangement.id.as_str().to_owned()));
+                return Err(Unsettled::Arrangement(&arrangement.id));
             }
         }
         Ok(in_force)

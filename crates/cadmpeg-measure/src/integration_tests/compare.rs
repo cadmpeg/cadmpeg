@@ -7,6 +7,7 @@ use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::product_state::{self, documents};
 
 use crate::compare::{compare, CompareOptions, Comparison, Operand, Pairing, Rule, Verdict};
 use crate::reason::CompareCause;
@@ -475,4 +476,34 @@ fn disjoint_bodies_evaluate_only_overlapping_pairs() {
     assert_eq!(result.verdict(), Verdict::Agree);
     assert_eq!(result.pairs().len(), 40);
     assert_eq!(result.work().used(), 40);
+}
+
+/// A placement that the document does not state, and one that it leaves open,
+/// compare as `measure` places them, and no agreement rests on them
+/// (`measurement.md`, Comparison causes).
+#[test]
+fn a_document_that_does_not_settle_its_instances_agrees_with_no_document() {
+    let document = |name: &str| {
+        let mut documents = documents().into_iter();
+        let stated = documents.find(|stated| stated.name == name);
+        stated.expect("the document").ir
+    };
+    let settled = document("suppressed by the active configuration");
+    let result = comparison(&settled, &settled);
+    assert_eq!(result.verdict(), Verdict::Agree);
+
+    let mut marked = settled.clone();
+    product_state::mark(&mut marked, "open");
+    for open in [marked, document("an unstated placement")] {
+        let result = comparison(&open, &open);
+        assert_eq!(result.verdict(), Verdict::Inconclusive);
+        assert_eq!(
+            result.inconclusive_causes(),
+            &[CompareCause::InstanceUnsettled]
+        );
+        let mut grown = open.clone();
+        let shift = FiniteVector3::new(Vector3::new(5.0, 0.0, 0.0)).expect("finite");
+        grown.geometry.bodies[0].transform = Some(Transform::identity().with_translation(shift));
+        assert_eq!(comparison(&open, &grown).verdict(), Verdict::Disagree);
+    }
 }

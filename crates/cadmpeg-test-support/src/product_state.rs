@@ -17,6 +17,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::queries::presence::Absence;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -239,6 +240,19 @@ pub fn occurrence(key: &str) -> OccurrenceId {
 #[must_use]
 pub fn configuration(key: &str) -> ConfigurationId {
     mint(&format!("test:product:configuration#{key}"))
+}
+
+/// Marks the configuration `key` of `ir`: the document omits members of it
+/// (§5.11, Unstated values).
+///
+/// # Panics
+///
+/// Where `ir` does not hold the configuration.
+pub fn mark(ir: &mut CadIr, key: &str) {
+    let id = configuration(key);
+    let mut configurations = ir.design.configurations.iter_mut();
+    let marked = configurations.find(|held| held.id == id);
+    marked.expect("the configuration").unstated = Some(Unstated::Members);
 }
 
 /// The identity of the body `key` of a document.
