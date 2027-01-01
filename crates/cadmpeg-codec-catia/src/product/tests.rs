@@ -249,7 +249,7 @@ fn entities(notes: &[LossNote]) -> Vec<Option<&str>> {
 #[test]
 fn an_assumed_part_number_is_named_once_on_its_component() {
     let recorded = CatiaLossCode::AssemblyInstancePartNumberAssumed;
-    let mut unnumbered = instance(9, "Bolt.3", "Bolt", external(9, 2));
+    let mut unnumbered = instance(9, "Pin.1", "Bolt", external(9, 2));
     unnumbered.0.prefix = vec![0x01];
     let mut last_without_a_number = bolts(("Bolt", 9), ("Bolt", 9));
     last_without_a_number[0] = definition(2, "Frame", &[5, 3, 9]);
