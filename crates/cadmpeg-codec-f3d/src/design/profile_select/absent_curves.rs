@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::ellipse_rings::region_of_whole_curves;
 use super::own_rings::{self, sole_region, Coincident};
 use super::stored_rings::{member_selections, rings, Entry, Loop, StoredRegion};
 use super::{
@@ -1020,6 +1021,15 @@ fn area_beside(
         if current.entries.is_empty() {
             return Ok(None);
         }
+    }
+    let curve = |entry: &Entry| {
+        let id = held.entity(entry)?;
+        resolution
+            .profile_work
+            .find_entity(resolution.entities, &id)
+    };
+    if let Some(area) = region_of_whole_curves(&loops, curve, resolution.linear_tolerance) {
+        return Ok(Some(area));
     }
     let current = rings(&loops, |entry| held.entity(entry)).and_then(|rings| {
         rings
