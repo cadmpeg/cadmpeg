@@ -2578,7 +2578,7 @@ The decoder states a name without a loss if the bytes show no other start or end
 
 A name that another source of the document states, or that a reference stream also holds without such a unit or count, is not assumed. The decoder charges `inventor/reference.name-unread` for an extension that gives no name, in these two cases:
 
-- The run starts with the extension, and a path can hold the unit before it, as in `Gehäuseä.ipt`.
+- The run starts with the extension, a path can hold the unit before it, and no `:` is directly after it, as in `Gehäuseä.ipt`.
 - A search character other than `:` is directly after the extension, and the extension is not at the start of the run. This is a value or a count that reads as such a character, as in `part.ipt` before the u32 value 50, or more text, as in `part.ipt.bak`. If the run also ends in an extension, the whole run is a name, and the loss is charged for the extension inside it. A `:` after the extension starts the number of an occurrence label, which gives no name and no loss.
 
 The bytes do not show each error. Three kinds stay without a loss:
