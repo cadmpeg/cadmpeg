@@ -332,6 +332,19 @@ impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
         }
     }
 
+    pub(crate) fn finish_result(
+        &mut self,
+        outcome: Result<(), SerError>,
+    ) -> Result<usize, RenderError> {
+        if let Some(value) = self.refused {
+            return Err(RenderError::NonFinite(value));
+        }
+        if let Err(ser_error) = outcome {
+            return Err(self.finish_error(&ser_error));
+        }
+        Ok(self.peak)
+    }
+
     pub(crate) fn finish_error(&mut self, ser_error: &SerError) -> RenderError {
         if let Some(value) = self.refused {
             return RenderError::NonFinite(value);
@@ -341,10 +354,6 @@ impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
             .take()
             .unwrap_or_else(|| ser::Error::custom(ser_error.to_string()));
         RenderError::Serialize(err)
-    }
-
-    pub(crate) fn refused(&self) -> Option<f64> {
-        self.refused
     }
 
     #[inline]
@@ -727,13 +736,7 @@ impl PrettyVecRenderer {
         outcome: Result<(), SerError>,
     ) -> Result<usize, RenderError> {
         std::mem::swap(&mut self.sink, out);
-        if let Some(value) = self.refused {
-            return Err(RenderError::NonFinite(value));
-        }
-        if let Err(ser_error) = outcome {
-            return Err(self.finish_error(&ser_error));
-        }
-        Ok(self.peak)
+        self.finish_result(outcome)
     }
 
     fn expect_infallible(result: &Result<(), SerError>) {
@@ -783,36 +786,21 @@ impl PrettyVecRenderer {
         out: &mut String,
         value: &T,
     ) -> Result<usize, RenderError> {
-        let mut renderer = PrettyRenderer {
-            sink: StrSink {
+        let mut renderer = PrettyRenderer::with_sink(
+            StrSink {
                 out,
                 scratch: &mut self.scratch,
             },
-            hooks: (),
-            floats: self.floats,
+            self.floats,
+            (),
             level,
-            depth: 0,
-            peak: 0,
-            refused: None,
-            json_error: None,
-            state_stack: std::mem::take(&mut self.state_stack),
-            raw_value: false,
-            scratch: Vec::new(),
-        };
+        );
+        renderer.state_stack = std::mem::take(&mut self.state_stack);
         renderer.state_stack.clear();
         let outcome = value.serialize(PrettyDirectSerializer::new(&mut renderer));
-        let refused = renderer.refused;
-        let json_error = renderer.json_error.take();
-        let peak = renderer.peak;
+        let result = renderer.finish_result(outcome);
         self.state_stack = renderer.state_stack;
-        if let Some(value) = refused {
-            return Err(RenderError::NonFinite(value));
-        }
-        if let Err(ser_error) = outcome {
-            let err = json_error.unwrap_or_else(|| ser::Error::custom(ser_error.to_string()));
-            return Err(RenderError::Serialize(err));
-        }
-        Ok(peak)
+        result
     }
 
     #[inline]

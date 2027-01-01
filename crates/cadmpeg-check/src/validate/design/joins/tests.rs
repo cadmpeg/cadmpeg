@@ -205,7 +205,8 @@ fn reverse_chain_body_presence_matches_bottom_up_replay() {
         let stated: Vec<_> = (deltas.iter())
             .zip(layers.iter().map(|&(_, removed)| removed))
             .collect();
-        let got = super::chain_body_presence(&stated, None, &arena);
+        let got =
+            super::chain_body_presence(&stated, None, |id| arena.get(id).map(|body| body.kind));
         let want = naive_bottom_up(&layers, &arena, &[]);
         assert_eq!(got, want, "{label}");
     }

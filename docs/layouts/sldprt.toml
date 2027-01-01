@@ -21820,31 +21820,22 @@ name = "sheet_metal_convert_parameters_head"
 kind = "byte"
 section = "Extrusion feature objects"
 anchor = "A Convert to Sheet Metal (`moSolidToSheetMetal_c`) writes its bend features"
-size = 121
+size = 103
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/conversions.rs"
-note = "The head of the parameters of a Convert to Sheet Metal, from the end of the `moCompSheetmetalFeat_c` declaration to the class of its fixed face."
+note = "The head of the parameters of a Convert to Sheet Metal, from the end of the `moCompSheetmetalFeat_c` declaration to its list of object references."
 
 [[record.field]]
-name = "thickness"
-offset = 111
-type = "f64"
+name = "bend_reference_count"
+offset = 101
+type = "u16"
 source = "spec"
-anchor = "at +111, an f64: the thickness in metres"
-note = "Metres."
-
-[[record.field]]
-name = "fixed_face_class"
-offset = 119
-type = "bytes[2]"
-source = "spec"
-anchor = "at +119, the class of the fixed face (`moSingleFaceRef_w`)"
-note = "The first two bytes of the class: a class token, or the start of the `moSingleFaceRef_w` declaration where the stream first writes it."
+anchor = "at +101, a u16 count of object references"
 
 [[record.gap]]
 offset = 0
-size = 111
-note = "The specification states no field of the parameters before the thickness."
+size = 101
+note = "The component of the feature (93 bytes) and eight bytes whose role the specification does not state."
 
 [[record]]
 name = "context_form_a_tail"
@@ -24321,6 +24312,92 @@ offset = 24
 type = "f64[3]"
 source = "spec"
 anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point"
+
+[[record]]
+name = "modeled_thread_method_block"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The 74 bytes hold the thread method as a little-endian u32 at +28"
+size = 74
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/thread.rs"
+
+[[record.field]]
+name = "zero_lead"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "and are zero elsewhere"
+
+[[record.field]]
+name = "lead_first"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "their roles are open (EV-21)"
+
+[[record.field]]
+name = "zero_12"
+offset = 12
+type = "bytes[4]"
+source = "spec"
+anchor = "and are zero elsewhere"
+
+[[record.field]]
+name = "lead_second"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "their roles are open (EV-21)"
+
+[[record.field]]
+name = "zero_20"
+offset = 20
+type = "bytes[8]"
+source = "spec"
+anchor = "and are zero elsewhere"
+
+[[record.field]]
+name = "method"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "Method `0` cuts the profile out of the body, and method `1` adds the profile to the body"
+
+[[record.field]]
+name = "end_reference"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "The flag at +32 is `1` where the thread ends at a face or an edge"
+
+[[record.field]]
+name = "zero_36"
+offset = 36
+type = "bytes[4]"
+source = "spec"
+anchor = "and are zero elsewhere"
+
+[[record.field]]
+name = "tail_first"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "their roles are open (EV-21)"
+
+[[record.field]]
+name = "tail_second"
+offset = 44
+type = "u32"
+source = "spec"
+anchor = "their roles are open (EV-21)"
+
+[[record.field]]
+name = "zero_tail"
+offset = 48
+type = "bytes[26]"
+source = "spec"
+anchor = "and are zero elsewhere"
 
 [[record]]
 name = "loft_group_member_tail"

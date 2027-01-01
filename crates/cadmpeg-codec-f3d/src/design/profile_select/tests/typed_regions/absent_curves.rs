@@ -21,10 +21,12 @@ use cadmpeg_f3d_native::records::feature::scope::{
 };
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire;
-use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, PositiveLength, UnitVector2};
 use std::collections::BTreeSet;
 use std::f64::consts::{PI, TAU};
 
+mod cut_by_lost_curve;
 mod later_curves;
 
 const BOTTOM: u64 = 103;
@@ -37,6 +39,8 @@ const TWIN: u64 = 91;
 
 type Segment = (u64, (f64, f64), (f64, f64));
 type Arc = (u64, (f64, f64), f64, [f64; 2]);
+/// Its identity, its center, its radii along and across `u`, and its angles.
+type Ellipse = (u64, (f64, f64), [f64; 2], Option<[f64; 2]>);
 type Stored = (u64, bool, [u32; 2]);
 
 fn secondary(primary: u64) -> u64 {
@@ -90,6 +94,7 @@ struct Case<'a> {
     form: Form,
     segments: &'a [Segment],
     arcs: &'a [Arc],
+    ellipses: &'a [Ellipse],
     loops: &'a [(bool, &'a [Stored])],
     second: &'a [Stored],
     further: bool,
@@ -100,6 +105,8 @@ struct Case<'a> {
     cap: Option<(f64, f64)>,
     group: bool,
     twin: bool,
+    /// A curve whose record has no geometry that is read.
+    unread: Option<u64>,
 }
 
 impl Default for Case<'_> {
@@ -108,6 +115,7 @@ impl Default for Case<'_> {
             form: Form::Nested,
             segments: &RECTANGLE,
             arcs: &[],
+            ellipses: &[],
             loops: &LEFT_REGION,
             second: &[],
             further: false,
@@ -118,6 +126,7 @@ impl Default for Case<'_> {
             cap: None,
             group: false,
             twin: false,
+            unread: None,
         }
     }
 }
@@ -261,6 +270,22 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
             )
             .unwrap(),
         ));
+    }
+    for (record, (id, center, radii, range)) in (71..).zip(case.ellipses) {
+        curves.push(stream_sketch_curve(record, *id, secondary(*id)));
+        entities.push(SketchEntity::new(
+            neutral_sketch_curve_id(&sketch_id, *id, secondary(*id)),
+            sketch_id.clone(),
+            SketchGeometry::Curve(PlanarCurve::Ellipse {
+                center: FinitePoint2::new(Point2::new(center.0, center.1)).unwrap(),
+                major: UnitVector2::new([1.0, 0.0]).unwrap(),
+                radii: radii.map(|radius| PositiveLength::new(radius).unwrap()),
+                range: range.map(|range| range.map(|angle| Angle::new(angle).unwrap())),
+            }),
+        ));
+    }
+    if let Some(id) = case.unread {
+        curves.push(stream_sketch_curve(61, id, secondary(id)));
     }
     if case.twin {
         curves.push(stream_sketch_curve(60, LEFT, TWIN));
@@ -435,6 +460,7 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
         .map(|(id, ..)| *id)
         .filter(|id| !case.segments.iter().any(|(held, ..)| held == id))
         .filter(|id| !case.arcs.iter().any(|(held, ..)| held == id))
+        .filter(|id| !case.ellipses.iter().any(|(held, ..)| held == id))
         .collect::<BTreeSet<_>>();
     if !identities.is_empty() {
         extrusion.absent_curves = Some(AbsentProfileCurves {
@@ -965,6 +991,43 @@ fn bind_line_beside_holes(
     })
 }
 
+#[test]
+fn a_hole_of_an_outline_that_is_stored_several_times_is_one_hole() {
+    let hole: [Stored; 4] = HOLE.map(|id| (id, true, [1, 1]));
+    let left = [&LEFT_PART[..], &hole[..]].concat();
+    let right = right_part((DIVIDER, true, [1, 1]));
+    let bound = bind(Case {
+        segments: &[&RECTANGLE[..], &square(HOLE, (4.0, 4.0), 2.0)[..]].concat(),
+        loops: &[
+            (true, &OUTLINE),
+            (false, &hole),
+            (true, &OUTLINE),
+            (false, &hole),
+        ],
+        parts: &[&left, &right],
+        tracked: Vec::new(),
+        profile: &[],
+        ..Case::default()
+    });
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile else {
+        panic!("no regions: {:?}", bound.losses);
+    };
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = regions.as_slice()
+    else {
+        panic!("not one trimmed region");
+    };
+    assert_eq!(outer_boundary.as_slice().len(), 4);
+    let [hole] = hole_boundaries.as_slice() else {
+        panic!("not one hole");
+    };
+    assert_eq!(hole.as_slice().len(), 4);
+    let assumed = F3dLossCode::FeatureProfilePartsOutlineAssumed.kind();
+    assert!(bound.losses.iter().any(|loss| loss.code == assumed));
+}
+
 /// The line runs from the inside of the hole to the bottom of the outline. The
 /// ring of the part lists its piece between the two once.
 #[test]
@@ -1320,4 +1383,64 @@ fn a_crossing_loop_without_one_area_of_all_its_curves_stays_whole() {
         ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. })
             if matches!(regions.as_slice(), [SketchProfileRegion::Loops { .. }])
     ));
+}
+
+/// Half an ellipse lies over the rectangle in the place of its upper side, and
+/// a whole one is a hole of it.
+#[test]
+fn a_ring_beside_an_ellipse_closes_without_its_lost_curve() {
+    const ARCH: u64 = 121;
+    const HOLE: u64 = 124;
+    const LOST: u64 = 127;
+    let sides = [RECTANGLE[0], RECTANGLE[1], RECTANGLE[3]];
+    let arch: Ellipse = (ARCH, (10.0, 10.0), [10.0, 4.0], Some([0.0, PI]));
+    let hole: Ellipse = (HOLE, (10.0, 5.0), [3.0, 2.0], None);
+    let outer = [BOTTOM, RIGHT, ARCH, LOST, LEFT].map(|id| (id, false, [1, 1]));
+    let inner = [(HOLE, true, [1, 1])];
+    let bound = |ellipses: &[Ellipse], segments: &[Segment], outer: &[Stored]| {
+        bind(Case {
+            segments,
+            ellipses,
+            loops: &[(true, outer), (false, &inner)],
+            tracked: Vec::new(),
+            profile: &[],
+            ..Case::default()
+        })
+    };
+    let read = bound(&[arch, hole], &sides, &outer);
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &read.profile else {
+        panic!("no regions: {:?}", read.losses);
+    };
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = regions.as_slice()
+    else {
+        panic!("not one trimmed region");
+    };
+    let curves = |ring: &[SketchProfileBoundaryUse]| {
+        ring.iter()
+            .map(|use_| use_.entity.clone())
+            .collect::<BTreeSet<_>>()
+    };
+    let named = |ids: &[u64]| {
+        ids.iter()
+            .map(|id| neutral_sketch_curve_id(&read.sketch, *id, secondary(*id)))
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(
+        curves(outer_boundary.as_slice()),
+        named(&[BOTTOM, RIGHT, ARCH, LEFT])
+    );
+    let [hole_boundary] = hole_boundaries.as_slice() else {
+        panic!("one hole");
+    };
+    assert_eq!(curves(hole_boundary.as_slice()), named(&[HOLE]));
+    read.assert_assumed("without the curves {127}", "{127}");
+
+    let gap: Segment = (LEFT, (0.0, 9.0), (0.0, 0.0));
+    bound(&[arch, hole], &[sides[0], sides[1], gap], &outer).assert_native();
+    let mut divided = outer;
+    divided[2].2 = [1, 2];
+    bound(&[arch, hole], &sides, &divided).assert_native();
 }

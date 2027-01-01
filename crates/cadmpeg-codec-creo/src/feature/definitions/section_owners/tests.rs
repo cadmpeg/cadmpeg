@@ -64,6 +64,13 @@ fn datum_references_correct_crossed_labels_but_conflicting_tables_do_not_choose(
         losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
         vec![&CreoLossCode::SectionOwnerInferred.kind(); 2]
     );
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.entity.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("creo:model:feature#50"), Some("creo:model:feature#40")]
+    );
     losses.clear();
     let confirmed = reconcile(corrected, &[], &tables, &rows, &mut losses);
     assert_eq!(

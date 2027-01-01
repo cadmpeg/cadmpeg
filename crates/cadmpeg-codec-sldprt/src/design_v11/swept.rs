@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::brep::attrib::NativeIdentity;
+use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -59,6 +60,8 @@ pub(super) struct Context<'a> {
     /// The entity of the record that each handle of a sketch selects.
     pub(super) slots: &'a HashMap<(SketchId, ArrayKind, u16), SketchEntityId>,
     pub(super) stored: &'a HashMap<SketchId, Stored>,
+    /// The frame of each planar sketch in the model.
+    pub(super) frames: HashMap<SketchId, FrameValue>,
     pub(super) surfaces: &'a [Surface],
     pub(super) faces: &'a [Face],
     pub(super) last_body: Option<FeatureId>,

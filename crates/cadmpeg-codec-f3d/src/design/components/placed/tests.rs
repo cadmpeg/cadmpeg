@@ -45,7 +45,11 @@ fn authored_partial_insert_retains_placement_and_an_unresolved_source() {
     let scope = scope();
     let scopes = std::slice::from_ref(&scope);
     let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-    let decision = ComponentInserts::decide(scopes, &timelines, &[]);
+    let decision = ComponentInserts::decide(
+        scopes,
+        crate::design::test_support::order_of(&timelines),
+        &[],
+    );
     let (definitions, occurrences) = decision.unresolved_occurrences().unwrap();
     assert_eq!(occurrences.len(), 1);
     let occurrence = &occurrences[0];
@@ -116,7 +120,11 @@ fn repeated_native_tokens_keep_per_scope_occurrences_with_membership_assumptions
         .unwrap();
     let scopes = [first, second];
     let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes);
-    let decision = ComponentInserts::decide(&scopes, &timelines, &[]);
+    let decision = ComponentInserts::decide(
+        &scopes,
+        crate::design::test_support::order_of(&timelines),
+        &[],
+    );
     let occurrences = decision.unresolved_occurrences().unwrap().1;
     assert_eq!(occurrences.len(), 2);
     assert_ne!(occurrences[0].id, occurrences[1].id);

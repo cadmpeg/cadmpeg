@@ -14,6 +14,8 @@ const WRAPPER_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 const OWNER_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
 const CARRIER_GUID: &str = "CAA55628-037B-4D01-9C74-26118F70B63E";
 const OVERRIDE_GUID: &str = "9C4242C5-68AE-4C93-B839-AA1989258D06";
+const ENTITY_SELECTION_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
+const CURVE_IDENTITY_GUID: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
 
 pub(crate) const SCOPE: u32 = 1500;
 pub(crate) const SETTINGS: u32 = 1510;
@@ -28,6 +30,9 @@ pub(crate) const PROFILE_GROUP: u32 = 1532;
 const CARRIER: u32 = 1533;
 const SECOND_GROUP: u32 = 1534;
 const OVERRIDE: u32 = 1535;
+const PICK: u32 = 1540;
+/// The entity container that the picks of a contour flange name.
+pub(crate) const PICKED_SKETCH: u64 = 1550;
 
 pub(crate) fn append_settings(records: &mut RecordArchive, rule: Rule) {
     append_controlled_settings(records, rule, NO_OVERRIDE);
@@ -112,6 +117,8 @@ pub(crate) struct ContourFlange {
     pub(crate) bend_radius_override: bool,
     pub(crate) control: u32,
     pub(crate) flip: u8,
+    /// The curves that the profile group names, each by a selection of its own.
+    pub(crate) picks: &'static [u64],
 }
 
 impl ContourFlange {
@@ -125,6 +132,7 @@ impl ContourFlange {
         bend_radius_override: false,
         control: 1,
         flip: 0,
+        picks: &[],
     };
 
     fn body(self, thickness: f64) -> Vec<u8> {
@@ -173,6 +181,27 @@ impl ContourFlange {
     }
 }
 
+fn append_picks(records: &mut RecordArchive, picks: &[u64]) {
+    let members = (PICK..).step_by(4).zip(picks).collect::<Vec<_>>();
+    let mut group = vec![0; 10];
+    let count = u32::try_from(members.len()).expect("the pick count");
+    group.extend_from_slice(&count.to_le_bytes());
+    for (member, _) in &members {
+        push_reference_u64(&mut group, u64::from(*member));
+    }
+    records.append_unpaired((GROUP_GUID, 1), PROFILE_GROUP, &group);
+    for (member, curve) in members {
+        let identity = member + 3;
+        let mut selection = vec![0; 10];
+        push_reference_u64(&mut selection, u64::from(identity));
+        records.append_unpaired((ENTITY_SELECTION_GUID, 1), member, &selection);
+        let mut body = vec![0; 18];
+        body.extend_from_slice(&PICKED_SKETCH.to_le_bytes());
+        body.extend_from_slice(&curve.to_le_bytes());
+        records.append_unpaired((CURVE_IDENTITY_GUID, 0), identity, &body);
+    }
+}
+
 pub(crate) fn f3d_with_contour_flange(
     smbh: &[u8],
     version: u32,
@@ -180,7 +209,12 @@ pub(crate) fn f3d_with_contour_flange(
     rule: Rule,
 ) -> Vec<u8> {
     let mut records = RecordArchive::new();
-    records.class(GROUP_GUID, 1, &[PROFILE_GROUP, SECOND_GROUP]);
+    if flange.picks.is_empty() {
+        records.class(GROUP_GUID, 1, &[PROFILE_GROUP]);
+    } else {
+        append_picks(&mut records, flange.picks);
+    }
+    records.class(GROUP_GUID, 1, &[SECOND_GROUP]);
     records.class(CARRIER_GUID, 0, &[CARRIER]);
     records.class(OWNER_GUID, 0, &[ALONG_OWNER]);
     let mut references = vec![PROFILE_GROUP, ALONG_OWNER, CARRIER, SETTINGS];

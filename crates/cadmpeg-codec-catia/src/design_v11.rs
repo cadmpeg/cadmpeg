@@ -30,7 +30,7 @@ use crate::classes;
 use crate::container::scene_tree::Symbol;
 use crate::families::stored_elements::StoredElement;
 use crate::formula::record::{Parameter, Program, Table};
-use crate::ids::neutral_history_id;
+use crate::ids::{neutral_container_id, neutral_parameter_id};
 use crate::loss::CatiaLossCode;
 use crate::naming_report::NamingReports;
 use crate::native::feature_tree::{feature_container_id, BODY_CLASSES};
@@ -181,6 +181,14 @@ pub(crate) fn project<'n>(
         owners,
     );
     parameters::own(&mut ir.design, records.parameters);
+    losses.extend(
+        cadmpeg_ir::design::ops::sheet_metal::refuse_k_factors_outside_sheet(
+            &mut ir.design.sheet_metal_rules,
+            &ir.design.parameters,
+        )
+        .into_iter()
+        .map(|refused| CatiaLossCode::DesignSheetMetalReadingAssumed.note(refused)),
+    );
     bind_constraint_parameters(&mut ir.design, records.constraints, &definition);
     let tolerance_option = cadmpeg_ir::design::names::CodecName::new(
         &cadmpeg_ir::codec_id!("catia"),
@@ -242,12 +250,9 @@ fn bind_constraint_parameters(
         let Some(&(value_ref, driven)) = by_id.get(constraint.id.as_str()) else {
             continue;
         };
-        let Ok(param_id) =
-            neutral_history_id(value_ref, &cadmpeg_ir::identity_component!("parameter"))
-        else {
+        let Ok(param_id) = neutral_parameter_id(value_ref) else {
             continue;
         };
-        let param_id = ParameterId::from(param_id);
         let Some(&index) = param_index.get(&param_id) else {
             continue;
         };
@@ -403,7 +408,7 @@ pub(crate) fn stale_records(named: &NamedRecords<'_>, scope: &ModelingGraphScope
             };
             let name = class.name.as_str();
             if BODY_CLASSES.contains(&name) {
-                if let Some(id) = current::container_id(&feature_container_id(
+                if let Ok(id) = neutral_container_id(&feature_container_id(
                     graph.byte_offset,
                     record.entity.entity_id,
                 )) {

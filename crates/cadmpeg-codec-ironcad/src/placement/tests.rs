@@ -244,3 +244,22 @@ fn a_part_copy_record_of_an_unknown_version_is_read_and_flagged() {
     assert_eq!(summary, [("Part", true, false), ("Copy", true, true)]);
     assert_eq!(scene[1].transform.unwrap().affine_rows()[0][3], 30.0);
 }
+
+#[test]
+fn an_unnamed_part_copy_record_of_an_unknown_version_is_read_and_flagged() {
+    let mut copy = object("", 3, PART_COPY_CLASS);
+    copy.extend(property("ModelGUID", "{1}"));
+    copy.extend(long_gap());
+    copy.extend(matrix(IDENTITY, [0.03, 0.0, 0.0]));
+    let payload = [
+        feature("Block"),
+        scene_record("Part", IDENTITY, [0.0; 3]),
+        copy,
+    ]
+    .concat();
+    let flags: Vec<bool> = records(&payload)
+        .iter()
+        .map(|record| record.version_unrecognized)
+        .collect();
+    assert_eq!(flags, [false, true]);
+}

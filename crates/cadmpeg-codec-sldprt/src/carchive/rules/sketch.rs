@@ -3123,6 +3123,7 @@ pub(crate) fn support(r: &mut Reader<'_>, st: i64) -> Res<V> {
         // A body selector in place of the u16 gap.
         super::feature::body_selector(r)?;
     } else if st == 1 {
+        super::refs::face_handle_start(r);
         r.expect_bytes(&[0, 0], "support gap")?;
     } else if r.eq(r.p, &[1, 0, 0, 0, 0, 0, 0, 0]) {
         // u32 `1` in place of u32 `2`.
@@ -3165,7 +3166,10 @@ pub(crate) fn support(r: &mut Reader<'_>, st: i64) -> Res<V> {
             r.u32()?;
             r.skip(24);
             r.u32()?;
-            r.expect_zeros(8, "support face 8 zero after the version")?;
+            // Before 9000 the box can follow the version at once.
+            if !before_handle_gap(r) || r.zeros(r.p, 8) {
+                r.expect_zeros(8, "support face 8 zero after the version")?;
+            }
         } else if r.zeros(r.p, 8)
             && off(r.p, 12)
                 .is_some_and(|p| r.eq(p, &[0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]))
@@ -4360,6 +4364,33 @@ fn curve_range_at(r: &Reader<'_>, at: usize) -> bool {
             || (r.eq(flag_at, &[1]) && super::feature::isblob(r, tail_at).unwrap_or(false)))
 }
 
+/// The bytes of a sketch entity's handle block with two i32 `-12345` before its point.
+const TWO_SENTINEL_POINT: usize = 44;
+
+/// Whether the handle block at `block`, with two i32 `-12345`, ends with a point whose first
+/// twelve bytes are zero: the version, eight zero bytes and three f64 before the next object. The
+/// zero bytes of that point otherwise read as those of the block.
+fn plane_point_at(r: &Reader<'_>, block: usize) -> bool {
+    const VERSION: usize = 32;
+    const ZEROS: usize = 8 + 12;
+    let coordinate = |index: usize| {
+        8_usize
+            .checked_mul(index)
+            .and_then(|delta| delta.checked_add(TWO_SENTINEL_POINT))
+            .and_then(|delta| off(block, delta))
+            .is_some_and(|at| {
+                r.pf64(at).is_ok_and(|value| {
+                    value == 0.0 || (CSEH_POINT_MIN..FACE_FORM_BOX_LIMIT).contains(&value.abs())
+                })
+            })
+    };
+    off(block, VERSION).is_some_and(|at| handle_version(r, at))
+        && off(block, VERSION + 4).is_some_and(|at| r.zeros(at, ZEROS))
+        && (0..3).all(coordinate)
+        && off(block, TWO_SENTINEL_POINT + 12).is_some_and(|at| !objat(r, at))
+        && off(block, TWO_SENTINEL_POINT + POINT_BYTES).is_some_and(|at| objat(r, at))
+}
+
 pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
     if !nok {
         r.u32()?;
@@ -4429,6 +4460,14 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             && off(p, 54).is_some_and(|q| r.eq(q, &STRING_MARKER))
         {
             Some(54)
+        } else if two
+            && version_word
+            && before_handle_gap(r)
+            && off(p, 36).is_some_and(|q| r.zeros(q, 10))
+            && off(p, 46).is_some_and(|q| r.eq(q, &STRING_MARKER))
+        {
+            // Files of an early version write ten zero bytes after the version word.
+            Some(46)
         } else {
             named_words_block(r, p).then(|| named_block_len(r))
         };
@@ -4456,6 +4495,12 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             // Eight zero bytes after the version, then a plane geometry's point form.
             r.skip(44);
             return Ok(V::List(vec![V::None, V::None]));
+        }
+        if two && r.st.sk.byref() && plane_point_at(r, p) {
+            // Eight zero bytes after the version, then the point of a plane's reference.
+            r.skip(TWO_SENTINEL_POINT);
+            let point = f64s(r, 3)?;
+            return Ok(V::List(vec![V::None, point]));
         }
         if two
             && off(p, 32).is_some_and(|q| handle_version(r, q) || r.zeros(q, 4))
@@ -4548,6 +4593,9 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             })
         {
             Some(3)
+        } else if super::endspec::tail_before_from_end(r, point_end) {
+            // The point of an extrusion's last end: the end specification reads its tail.
+            Some(0)
         } else if (objat(r, point_end) && !r.eq(point_end, &[0, 0]) && !r.st.sk.pattern_direction())
             || (r.st.sk.mirror()
                 && r.pf64(point_end)
@@ -5996,7 +6044,19 @@ fn line_handle_in(r: &Reader<'_>, mut reach: std::ops::Range<usize>) -> Option<u
 /// range, point and direction end.
 pub(crate) fn line_after_handle(r: &Reader<'_>) -> Option<([f64; 3], usize)> {
     let reach = r.p.checked_add(PLANE_LINE_REACH)?;
-    let run = line_handle_in(r, r.p..reach)?;
+    line_at(r, line_handle_in(r, r.p..reach)?)
+}
+
+/// The unit direction and the end of the line whose handle block ends four bytes before the
+/// reader's position, inside the line's range.
+pub(crate) fn line_behind(r: &Reader<'_>) -> Option<([f64; 3], usize)> {
+    let run = r.p.checked_sub(PLANE_LINE_HANDLE + 4)?;
+    line_at(r, line_handle_in(r, run..run.checked_add(1)?)?)
+}
+
+/// The unit direction of the line whose handle block starts at `run`, and where the line's range,
+/// point and direction end.
+fn line_at(r: &Reader<'_>, run: usize) -> Option<([f64; 3], usize)> {
     let at = run.checked_add(PLANE_LINE_HANDLE)?;
     let value = |index: usize| {
         8_usize
@@ -6751,6 +6811,12 @@ fn temp_axis_halves_at(r: &Reader<'_>, values_end: usize) -> Option<usize> {
         })
 }
 
+/// The seven values of a temporary axis, whose place the reader keeps for the reference.
+fn axis_values(r: &mut Reader<'_>) -> Res<V> {
+    r.note_axis();
+    f64s(r, TEMP_AXIS_VALUES)
+}
+
 pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     let e = r.ptr(None)?;
     if let Some(start) = mate_selection_start(r, r.p).filter(|_| r.st.mate) {
@@ -6785,7 +6851,7 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
         {
             return Ok(V::from(e));
         }
-        let ax = f64s(r, TEMP_AXIS_VALUES)?;
+        let ax = axis_values(r)?;
         r.expect_zeros(z, &format!("temp axis {z} zero"))?;
         let nm = r.cstring()?;
         return Ok(V::List(vec![V::from(e), ax, V::Str(nm)]));
@@ -6802,7 +6868,7 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
         r.u32()?;
         if r.zeros(r.p, 4)
             && off(r.p, 8).is_some_and(|p| r.zeros(p, 4))
-            && off(r.p, 12).is_some_and(|p| r.eq(p, &M12345))
+            && off(r.p, 12).is_some_and(|p| r.eq(p, &M12345) || super::feature::two_handle_at(r, p))
         {
             // An identifier in the middle of the twelve zero bytes.
             r.skip(4);
@@ -6857,18 +6923,18 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     if !off(values_end, z).is_some_and(|p| r.eq(p, &STRING_MARKER)) {
         if temp_axis_halves_at(r, values_end).is_some() {
             // No name: zero bytes with two f64 `0.5` among them, then the next object.
-            let ax = f64s(r, 7)?;
+            let ax = axis_values(r)?;
             r.p = at_off(values_end, TEMP_AXIS_HALVES_BLOCK, "tempaxis halves end")?;
             return Ok(V::List(vec![V::from(e), ax]));
         }
         if let Some(next) = object_after_zeros(r, values_end, TEMP_AXIS_UNNAMED_ZEROS) {
             // No name: zero bytes, then the next object.
-            let ax = f64s(r, 7)?;
+            let ax = axis_values(r)?;
             r.p = next;
             return Ok(V::List(vec![V::from(e), ax]));
         }
     }
-    let ax = f64s(r, 7)?;
+    let ax = axis_values(r)?;
     r.expect_zeros(z, &format!("temp axis {z} zero"))?;
     let nm = r.cstring()?;
     Ok(V::List(vec![V::from(e), ax, V::Str(nm)]))
@@ -7087,8 +7153,15 @@ fn read_chooser_bid(r: &mut Reader<'_>) -> Res<u32> {
 fn read_chooser_chain_arrays(r: &mut Reader<'_>, skip_hop_lead: bool) -> Res<()> {
     r.ptr(Some(&["suObArray"]))?;
     skip_ob_arrays(r)?;
-    if skip_hop_lead
-        && off(r.p, 2).is_some_and(|p| r.pu16(p).ok() == Some(0) && !objat(r, p))
+    if skip_hop_lead {
+        skip_chooser_hop_lead(r);
+    }
+    Ok(())
+}
+
+/// Skips the u32 below 65536 that a chooser can write before a u16 count and that many objects.
+fn skip_chooser_hop_lead(r: &mut Reader<'_>) {
+    if off(r.p, 2).is_some_and(|p| r.pu16(p).ok() == Some(0) && !objat(r, p))
         && off(r.p, 4).is_some_and(|p| {
             r.pu16(p)
                 .is_ok_and(|n| (1..=CONTOUR_HOP_LIMIT).contains(&n))
@@ -7097,7 +7170,6 @@ fn read_chooser_chain_arrays(r: &mut Reader<'_>, skip_hop_lead: bool) -> Res<()>
     {
         r.skip(4);
     }
-    Ok(())
 }
 
 fn contours_boxed(r: &mut Reader<'_>, g: u16, cs: &mut usize) -> Res<V> {
@@ -7233,6 +7305,42 @@ fn contour_boxes(r: &mut Reader<'_>, g: u16, cs: usize) -> Res<V> {
 
 const CONTOUR_GROUP_LEADS: [usize; 3] = [0, 4, 8];
 
+/// The bytes of a contour group block without groups: u32 `100000` and u16 `0`.
+const NO_GROUPS: usize = 6;
+
+/// Reads the ending that a chooser without boxes can write after its chain arrays in place of its
+/// hop lists: a small u32, a small nonzero u16, a null handle or a handle object and a contour
+/// group block without groups. Gives whether the chooser has it.
+fn read_chooser_no_groups(r: &mut Reader<'_>) -> Res<bool> {
+    let words = r.pu32(r.p).is_ok_and(|w| w <= CHOOSER_WORD_MAX)
+        && off(r.p, 4).is_some_and(|p| {
+            r.pu16(p)
+                .is_ok_and(|w| (1..=CONTOUR_HOP_LIMIT).contains(&w))
+        });
+    let Some(handle) = off(r.p, CHOOSER_PAIR).filter(|_| words) else {
+        return Ok(false);
+    };
+    let end = if r.zeros(handle, 2) {
+        off(handle, 2)
+    } else if known_handle_at(r, handle) {
+        handle_end(r, handle)
+    } else {
+        None
+    };
+    let Some(block) = end.filter(|&end| {
+        contour_group_at(r, end) == Some(0) && off(end, 4).is_some_and(|p| r.zeros(p, 2))
+    }) else {
+        return Ok(false);
+    };
+    r.skip(CHOOSER_PAIR);
+    r.ptr(None)?;
+    if r.p != block {
+        return Err(bad(format!("chooser handle end at +{}", r.p)));
+    }
+    r.skip(NO_GROUPS);
+    Ok(true)
+}
+
 /// The bytes of a contour chooser's word head before its `suObArray`: u32 `0`,
 /// two u32 and a u16.
 const CHOOSER_WORD_HEAD: usize = 14;
@@ -7245,7 +7353,11 @@ pub(crate) fn contourchooser(r: &mut Reader<'_>) -> Res<V> {
     {
         r.skip(4);
         let bid = read_chooser_bid(r)?;
-        read_chooser_chain_arrays(r, true)?;
+        read_chooser_chain_arrays(r, false)?;
+        if read_chooser_no_groups(r)? {
+            return Ok(V::List(vec![V::Int(0), V::List(vec![triple(bid, 0, 0)])]));
+        }
+        skip_chooser_hop_lead(r);
         chooser_handle(r)?;
         skip_chooser_group_id(r)?;
         skip_chooser_tail_word(r);
@@ -7262,6 +7374,13 @@ pub(crate) fn contourchooser(r: &mut Reader<'_>) -> Res<V> {
         let bid = r.u32()?;
         r.u16()?;
         read_chooser_chain_arrays(r, false)?;
+        if read_chooser_no_groups(r)? {
+            return Ok(V::List(vec![
+                V::Int(0),
+                V::from(count),
+                V::List(vec![triple(bid, 0, 0)]),
+            ]));
+        }
         skip_chooser_tail_word(r);
         if chooser_word_one_at(r) || chooser_word_before_handle_block_at(r) {
             // A small u32 in place of the hop lists, then the next object or a handle block.

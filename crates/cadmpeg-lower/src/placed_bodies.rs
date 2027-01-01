@@ -38,12 +38,13 @@ use cadmpeg_ir::scalar::{
     DirectionAboveEpsilon, FinitePoint3, FiniteVector, FiniteVector3, UnitVector3,
 };
 use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{PcurveUse, Sense};
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::CadIr;
 
-use crate::solved_form_pcurves::{redrawn_pcurves, RedrawnPcurves};
+use crate::solved_form_pcurves::{redrawn_pcurves, ReboundOwner, RedrawnPcurves};
 
 /// A document of which some bodies are replaced by their images.
 pub struct PlacedBodies<'ir> {
@@ -225,6 +226,8 @@ struct Records<'a> {
     /// Each parameter-space curve, `None` where the solved form of its surface
     /// has none.
     pcurves: HashMap<&'a str, Option<&'a Pcurve>>,
+    rebound: HashMap<(ReboundOwner, usize, &'a str), &'a cadmpeg_ir::ids::PcurveId>,
+    removed: HashSet<(ReboundOwner, usize, &'a str)>,
 }
 
 impl<'a> Records<'a> {
@@ -247,7 +250,52 @@ impl<'a> Records<'a> {
                 .map(|pcurve| (pcurve.id.as_str(), Some(pcurve)))
                 .chain(redrawn.undrawn.iter().map(|id| (id.as_str(), None)))
                 .collect(),
+            rebound: redrawn
+                .rebound
+                .iter()
+                .map(|r| ((r.owner.clone(), r.index, r.from.as_str()), &r.to))
+                .collect(),
+            removed: redrawn
+                .removed_uses
+                .iter()
+                .map(|(owner, index, from)| (owner.clone(), *index, from.as_str()))
+                .collect(),
         }
+    }
+
+    fn resolve_use<'s>(
+        &self,
+        image: &mut Image,
+        owner: impl FnOnce() -> ReboundOwner,
+        index: usize,
+        use_: &'s PcurveUse,
+    ) -> Result<&'s str, String>
+    where
+        'a: 's,
+    {
+        if self.rebound.is_empty() && self.removed.is_empty() {
+            return Ok(use_.pcurve.as_str());
+        }
+        let owner = owner();
+        let from = use_.pcurve.as_str();
+        if self.removed.contains(&(owner.clone(), index, from)) {
+            return Err(format!(
+                "pcurve '{from}' has no image in the parameters of its surface"
+            ));
+        }
+        if let Some(&to) = self.rebound.get(&(owner.clone(), index, from)) {
+            image
+                .rebound
+                .insert((owner, index, from.to_owned()), to.clone());
+            if let Some(Some(pcurve)) = self.pcurves.get(to.as_str()) {
+                image
+                    .rebound_pcurves
+                    .entry(to.as_str().to_owned())
+                    .or_insert_with(|| (*pcurve).clone());
+            }
+            return Ok(to.as_str());
+        }
+        Ok(from)
     }
 
     /// Place a single curve into `image`, returning its affine parameter scale.
@@ -701,7 +749,7 @@ impl<'a> Records<'a> {
             }
             self.place_surface(&mut image, id, transform, &mut charts, &mut visiting)?;
         }
-        let mut loops = HashMap::new();
+        let mut face_charts = HashMap::default();
         for face in &geometry.faces {
             if !used.contains(face.id.as_str()) {
                 continue;
@@ -713,12 +761,13 @@ impl<'a> Records<'a> {
             if reflected != (chart.determinant() < 0.0) {
                 image.turned.insert(face.id.as_str().to_owned());
             }
-            for id in face.loops.stated() {
-                loops.insert(id.as_str(), chart);
-            }
+            face_charts.insert(&face.id, chart);
         }
+        let loops = loops_from_faces(&face_charts, &geometry.loops);
         if reflected {
-            image.turned.extend(loops.keys().map(|id| (*id).to_owned()));
+            image
+                .turned
+                .extend(loops.keys().map(|id| id.as_str().to_owned()));
         }
         let edges: HashMap<_, _> = (geometry.edges.iter())
             .filter(|edge| used.contains(edge.id.as_str()))
@@ -732,20 +781,32 @@ impl<'a> Records<'a> {
             })
             .collect();
         for coedge in &geometry.coedges {
-            let Some(chart) = loops.get(coedge.owner_loop.as_str()) else {
+            let Some(chart) = loops.get(&coedge.owner_loop) else {
                 continue;
             };
             let (scale, range) = (edges.get(coedge.edge.as_str()).copied()).unwrap_or((1.0, None));
-            for use_ in &coedge.pcurves {
-                image.take_pcurve(&self.pcurves, use_, *chart, scale, range)?;
+            for (index, use_) in coedge.pcurves.iter().enumerate() {
+                let id = self.resolve_use(
+                    &mut image,
+                    || ReboundOwner::Coedge(coedge.id.clone()),
+                    index,
+                    use_,
+                )?;
+                image.take_pcurve(&self.pcurves, id, use_, *chart, scale, range)?;
             }
         }
         for loop_ in &geometry.loops {
-            let Some(chart) = loops.get(loop_.id.as_str()) else {
+            let Some(chart) = loops.get(&loop_.id) else {
                 continue;
             };
-            for use_ in loop_.vertex_pcurves() {
-                image.take_pcurve(&self.pcurves, use_, *chart, 1.0, None)?;
+            for (index, use_) in loop_.vertex_pcurves().enumerate() {
+                let id = self.resolve_use(
+                    &mut image,
+                    || ReboundOwner::Loop(loop_.id.clone()),
+                    index,
+                    use_,
+                )?;
+                image.take_pcurve(&self.pcurves, id, use_, *chart, 1.0, None)?;
             }
         }
         Ok(image)
@@ -790,6 +851,8 @@ struct Image {
     surfaces: HashMap<String, SurfaceGeometry>,
     procedural_surfaces: HashMap<String, ProceduralSurface>,
     pcurves: HashMap<String, PcurveImage>,
+    rebound: HashMap<(ReboundOwner, usize, String), cadmpeg_ir::ids::PcurveId>,
+    rebound_pcurves: HashMap<String, Pcurve>,
     /// The faces whose sense and the loops whose direction a reflection turns.
     turned: HashSet<String>,
     released: BTreeSet<String>,
@@ -810,12 +873,12 @@ impl Image {
     fn take_pcurve(
         &mut self,
         pcurves: &HashMap<&str, Option<&Pcurve>>,
+        id: &str,
         use_: &PcurveUse,
         chart: UvMap,
         scale: f64,
         edge_range: Option<[f64; 2]>,
     ) -> Result<(), String> {
-        let id = use_.pcurve.as_str();
         if let Some(known) = self.pcurves.get(id) {
             return if known.chart == chart && known.scale == scale {
                 Ok(())
@@ -882,6 +945,8 @@ impl Image {
         self.surfaces.extend(other.surfaces);
         self.procedural_surfaces.extend(other.procedural_surfaces);
         self.pcurves.extend(other.pcurves);
+        self.rebound.extend(other.rebound);
+        self.rebound_pcurves.extend(other.rebound_pcurves);
         self.turned.extend(other.turned);
         self.released.extend(other.released);
         self
@@ -968,7 +1033,16 @@ impl Image {
         }
         let stated = |_: &PcurveUse| Ok::<_, std::convert::Infallible>(None);
         for loop_ in &mut geometry.loops {
-            for use_ in loop_.boundary.vertex_pcurves_mut() {
+            let owner = (!self.rebound.is_empty()).then(|| ReboundOwner::Loop(loop_.id.clone()));
+            for (index, use_) in loop_.boundary.vertex_pcurves_mut().enumerate() {
+                if let Some(owner) = &owner {
+                    if let Some(to) =
+                        self.rebound
+                            .get(&(owner.clone(), index, use_.pcurve.as_str().to_owned()))
+                    {
+                        use_.pcurve = to.clone();
+                    }
+                }
                 self.restate_use(use_);
             }
             if self.turned.contains(loop_.id.as_str()) {
@@ -976,7 +1050,16 @@ impl Image {
             }
         }
         for coedge in &mut geometry.coedges {
-            for use_ in &mut coedge.pcurves {
+            let owner = (!self.rebound.is_empty()).then(|| ReboundOwner::Coedge(coedge.id.clone()));
+            for (index, use_) in coedge.pcurves.iter_mut().enumerate() {
+                if let Some(owner) = &owner {
+                    if let Some(to) =
+                        self.rebound
+                            .get(&(owner.clone(), index, use_.pcurve.as_str().to_owned()))
+                    {
+                        use_.pcurve = to.clone();
+                    }
+                }
                 self.restate_use(use_);
             }
             if self.turned.contains(coedge.owner_loop.as_str()) {
@@ -989,6 +1072,20 @@ impl Image {
                 use_curve.parameter_range = ParameterInterval::new(range)
                     .map_err(|_| out_of_range("coedge", coedge.id.as_str()))?;
             }
+        }
+        if !self.rebound_pcurves.is_empty() {
+            let existing: HashSet<String> = geometry
+                .pcurves
+                .iter()
+                .map(|p| p.id.as_str().to_owned())
+                .collect();
+            let mut extra: Vec<_> = self
+                .rebound_pcurves
+                .into_values()
+                .filter(|p| !existing.contains(p.id.as_str()))
+                .collect();
+            extra.sort_by(|left, right| left.id.cmp(&right.id));
+            geometry.pcurves.extend(extra);
         }
         for pcurve in &mut geometry.pcurves {
             if let Some(image) = self.pcurves.remove(pcurve.id.as_str()) {

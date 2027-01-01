@@ -440,6 +440,41 @@ impl RewriteIdentities for crate::ids::NativeId {
     }
 }
 
+/// Implements [`RewriteIdentities`] for a struct from one list of its fields.
+/// The two labels name the nesting depth that the walk and the rewrite charge;
+/// with no labels, neither charges one.
+#[macro_export]
+macro_rules! impl_rewrite_fields {
+    ($owner:ty, [$($walk:literal, $rewrite:literal)?]; $($field:ident),* $(,)?) => {
+        impl $crate::schema::rewrite::typed::RewriteIdentities for $owner {
+            fn visit_identity_references(
+                &self,
+                ctx: &::cadmpeg_core::decode::DecodeContext<'_>,
+                visitor: &mut dyn FnMut(&str) -> Result<(), ::cadmpeg_core::CodecError>,
+            ) -> Result<(), ::cadmpeg_core::CodecError> {
+                $(let _depth = ctx.enter_nested($walk)?;)?
+                $($crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(
+                    &self.$field, ctx, visitor,
+                )?;)*
+                Ok(())
+            }
+            fn rewrite_identities(
+                mut self,
+                ctx: &::cadmpeg_core::decode::DecodeContext<'_>,
+                map: &mut $crate::schema::rewrite::typed::IdentityMap<'_>,
+            ) -> Result<Self, ::cadmpeg_core::CodecError> {
+                $(let _depth = ctx.enter_nested($rewrite)?;)?
+                $(self.$field = $crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(
+                    self.$field,
+                    ctx,
+                    map,
+                )?;)*
+                Ok(self)
+            }
+        }
+    };
+}
+
 macro_rules! rewrite_scalars {
     ($($type:ty),* $(,)?) => {$(
         impl RewriteIdentities for $type {

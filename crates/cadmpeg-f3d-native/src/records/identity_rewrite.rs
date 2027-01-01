@@ -27,18 +27,11 @@ macro_rules! rewrite_scalar {
 
 macro_rules! rewrite_record {
     ($type:ty; {$($field:ident),* $(,)?}) => {
-        impl cadmpeg_ir::schema::rewrite::typed::RewriteIdentities for $type {
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("walk native typed references")?;
-                $(cadmpeg_ir::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.$field, ctx, visitor)?;)*
-                Ok(())
-            }
-            fn rewrite_identities(mut self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("rewrite native typed fields")?;
-                $(self.$field = cadmpeg_ir::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.$field, ctx, map)?;)*
-                Ok(self)
-            }
-        }
+        cadmpeg_ir::impl_rewrite_fields!(
+            $type,
+            ["walk native typed references", "rewrite native typed fields"];
+            $($field),*
+        );
     };
 }
 

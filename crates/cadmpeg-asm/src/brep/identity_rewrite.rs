@@ -81,35 +81,7 @@ impl Qualifier {
     }
 }
 
-macro_rules! graph {
-    ($owner:ty; $($field:ident),*) => {
-        impl RewriteIdentities for $owner {
-            fn visit_identity_references(&self, ctx: &DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>) -> Result<(), CodecError> {
-                let _depth = ctx.enter_nested("walk ASM graph references")?;
-                $(self.$field.visit_identity_references(ctx, visitor)?;)*
-                Ok(())
-            }
-            fn rewrite_identities(mut self, ctx: &DecodeContext<'_>, map: &mut IdentityMap<'_>) -> Result<Self, CodecError> {
-                let _depth = ctx.enter_nested("rewrite ASM graph fields")?;
-                $(self.$field = self.$field.rewrite_identities(ctx, map)?;)*
-                Ok(self)
-            }
-        }
-    };
-    (flat $owner:ty; $($field:ident),*) => {
-        impl RewriteIdentities for $owner {
-            fn visit_identity_references(&self, ctx: &DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>) -> Result<(), CodecError> {
-                $(self.$field.visit_identity_references(ctx, visitor)?;)*
-                Ok(())
-            }
-            fn rewrite_identities(mut self, ctx: &DecodeContext<'_>, map: &mut IdentityMap<'_>) -> Result<Self, CodecError> {
-                $(self.$field = self.$field.rewrite_identities(ctx, map)?;)*
-                Ok(self)
-            }
-        }
-    };
-}
-graph!(AsmBrep; bodies, regions, shells, faces, loops, coedges, edges, vertices, points, surfaces, curves, pcurves, procedural_surfaces, procedural_curves, edge_continuities, edge_ownerships, vertex_ownerships, face_sidedness, face_native_keys, tolerant_coedge_parameters, tolerant_edge_tails, tolerant_vertex_tails, mesh_surface_sentinels, transform_hints, body_native_keys, wire_topologies, attributes, unknowns, retained_kinds, stats, annotation_records, unbounded_faces, withheld, undecoded_procedural_curve_edges, approximated_procedural_curve_edges);
+cadmpeg_ir::impl_rewrite_fields!(AsmBrep, ["walk ASM graph references", "rewrite ASM graph fields"]; bodies, regions, shells, faces, loops, coedges, edges, vertices, points, surfaces, curves, pcurves, procedural_surfaces, procedural_curves, edge_continuities, edge_ownerships, vertex_ownerships, face_sidedness, face_native_keys, tolerant_coedge_parameters, tolerant_edge_tails, tolerant_vertex_tails, mesh_surface_sentinels, transform_hints, body_native_keys, wire_topologies, attributes, unknowns, retained_kinds, stats, annotation_records, unbounded_faces, withheld, undecoded_procedural_curve_edges, approximated_procedural_curve_edges);
 impl RewriteIdentities for super::loss::RetainedKind {
     fn visit_identity_references(
         &self,
@@ -127,9 +99,9 @@ impl RewriteIdentities for super::loss::RetainedKind {
         Ok(self)
     }
 }
-graph!(Stats; missing_face_surface_kinds, unknown_surface_kinds, mesh_surface_faces, nurbs_surfaces, nurbs_curves, procedural_curve_kinds, undecoded_pcurve_kinds, partial_procedural_supports, helix_axes_assumed, other_record_kinds, unread_record_kinds, duplicate_record_indices, pcurve_tail_flags_dropped, pcurve_interval_fallbacks);
-graph!(flat UnboundedFace; face);
-graph!(flat AnnotationRecord; id);
-graph!(flat WithheldRecord; dropped, marked);
-graph!(flat UndecodedProceduralCurveEdge; edge);
-graph!(flat ApproximatedProceduralCurveEdge; edge);
+cadmpeg_ir::impl_rewrite_fields!(Stats, ["walk ASM graph references", "rewrite ASM graph fields"]; missing_face_surface_kinds, unknown_surface_kinds, mesh_surface_faces, nurbs_surfaces, nurbs_curves, procedural_curve_kinds, undecoded_pcurve_kinds, partial_procedural_supports, helix_axes_assumed, other_record_kinds, unread_record_kinds, duplicate_record_indices, pcurve_tail_flags_dropped, pcurve_interval_fallbacks);
+cadmpeg_ir::impl_rewrite_fields!(UnboundedFace, []; face);
+cadmpeg_ir::impl_rewrite_fields!(AnnotationRecord, []; id);
+cadmpeg_ir::impl_rewrite_fields!(WithheldRecord, []; dropped, marked);
+cadmpeg_ir::impl_rewrite_fields!(UndecodedProceduralCurveEdge, []; edge);
+cadmpeg_ir::impl_rewrite_fields!(ApproximatedProceduralCurveEdge, []; edge);

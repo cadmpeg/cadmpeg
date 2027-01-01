@@ -13,6 +13,7 @@
 //! length unit.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -237,10 +238,7 @@ fn shape_contexts(exchange: &Exchange) -> BTreeMap<u64, Option<u64>> {
                 && partial.name != "SHAPE_DIMENSION_REPRESENTATION"
         });
         if let Some(context) = reference(represented, 2).filter(|_| geometric) {
-            let unique = contexts.entry(shape).or_insert(Some(context));
-            if *unique != Some(context) {
-                *unique = None;
-            }
+            insert_consistent(&mut contexts, shape, context);
         }
     }
     contexts

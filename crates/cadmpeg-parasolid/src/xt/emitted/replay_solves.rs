@@ -611,6 +611,28 @@ impl Drop for ActiveState<'_> {
     }
 }
 
+/// The lease of up to `requested` workers from the budget of `solves`, and the
+/// number of workers that the pass runs with. Without a shared budget, it runs
+/// with `requested`.
+#[must_use]
+pub fn lease_workers(
+    solves: Option<&ReplaySolves>,
+    requested: usize,
+) -> (Option<WorkerLease<'_>>, usize) {
+    let lease = |count| solves.map(|shared| shared.fit_workers(count));
+    lease_from(requested, lease)
+}
+
+/// [`lease_workers`] from the budget that `lease` draws from.
+pub(crate) fn lease_from<'a>(
+    requested: usize,
+    lease: impl FnOnce(usize) -> Option<WorkerLease<'a>>,
+) -> (Option<WorkerLease<'a>>, usize) {
+    let permit = Some(requested).filter(|&count| count > 1).and_then(lease);
+    let workers = permit.as_ref().map_or(requested, WorkerLease::count).max(1);
+    (permit, workers)
+}
+
 impl ReplaySolves {
     /// Bind a worker to its own mark while retaining the site's exact solves.
     #[must_use]
@@ -925,8 +947,7 @@ impl ReplaySolves {
         let speculative = usize::try_from(ctx.policy().limits.max_entities)
             .map_or(items.len(), |limit| items.len().min(limit));
         let leased = workers.min(speculative);
-        let permit = solves.map(|shared| shared.fit_workers(leased));
-        let fork_workers = permit.as_ref().map_or(leased, WorkerLease::count);
+        let (permit, fork_workers) = lease_workers(solves, leased);
         let shared_projections = solves.map(|site| &site.shared.projections);
         let read = |ctx: &DecodeContext<'_>, item: &I| {
             Projections::scoped(shared_projections, || read(ctx, item))

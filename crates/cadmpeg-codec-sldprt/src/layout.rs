@@ -5416,16 +5416,14 @@ pub(crate) mod extrusion_drafted_compact_tail {
 
 /// Byte offsets for the `sheet_metal_convert_parameters_head` record.
 ///
-/// Spec §Extrusion feature objects. Record length 121 B.
+/// Spec §Extrusion feature objects. Record length 103 B.
 ///
 /// ```text
-/// The head of the parameters of a Convert to Sheet Metal, from the end of the `moCompSheetmetalFeat_c` declaration to the class of its fixed face.
+/// The head of the parameters of a Convert to Sheet Metal, from the end of the `moCompSheetmetalFeat_c` declaration to its list of object references.
 /// ```
 pub(crate) mod sheet_metal_convert_parameters_head {
-    /// Offset of `thickness` (`f64`, little-endian). Spec §Extrusion feature objects.
-    pub(crate) const THICKNESS: usize = 111;
-    /// Offset of `fixed_face_class` (`bytes[2]`). Spec §Extrusion feature objects.
-    pub(crate) const FIXED_FACE_CLASS: usize = 119;
+    /// Offset of `bend_reference_count` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const BEND_REFERENCE_COUNT: usize = 101;
 }
 
 /// Byte offsets for the `context_form_a_tail` record.
@@ -6544,6 +6542,36 @@ pub(crate) mod held_point_old {
     pub(crate) const ZEROS: usize = 16;
     /// Offset of `point` (`f64[3]`, little-endian). Spec §Structural members.
     pub(crate) const POINT: usize = 24;
+}
+
+/// Byte offsets for the `modeled_thread_method_block` record.
+///
+/// Spec §Extrusion feature objects. Record length 74 B.
+pub(crate) mod modeled_thread_method_block {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 74;
+    /// Offset of `zero_lead` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_LEAD: usize = 0;
+    /// Offset of `lead_first` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const LEAD_FIRST: usize = 8;
+    /// Offset of `zero_12` (`bytes[4]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_12: usize = 12;
+    /// Offset of `lead_second` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const LEAD_SECOND: usize = 16;
+    /// Offset of `zero_20` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_20: usize = 20;
+    /// Offset of `method` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const METHOD: usize = 28;
+    /// Offset of `end_reference` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const END_REFERENCE: usize = 32;
+    /// Offset of `zero_36` (`bytes[4]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_36: usize = 36;
+    /// Offset of `tail_first` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const TAIL_FIRST: usize = 40;
+    /// Offset of `tail_second` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const TAIL_SECOND: usize = 44;
+    /// Offset of `zero_tail` (`bytes[26]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_TAIL: usize = 48;
 }
 
 /// Byte offsets for the `loft_group_member_tail` record.

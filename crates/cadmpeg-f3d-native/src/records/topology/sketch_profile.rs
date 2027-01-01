@@ -299,6 +299,17 @@ fn is_zero<T: Copy + Into<u64>>(value: &T) -> bool {
     (*value).into() == 0
 }
 
+impl DesignSketchProfileRegion {
+    fn runs_as(&self, other: &Self) -> bool {
+        self.members.len() == other.members.len()
+            && self
+                .members
+                .iter()
+                .zip(&other.members)
+                .all(|(member, other)| member.selects_as(other))
+    }
+}
+
 impl DesignSketchProfileRegionSelection {
     pub fn selected_regions(&self) -> Vec<DesignSelectedRegion<'_>> {
         self.regions
@@ -328,8 +339,13 @@ impl DesignSketchProfileRegionSelection {
             .into_iter()
             .filter(|selected| !selected.atomic.is_empty())
             .map(|selected| {
+                let (holes, outer): (Vec<_>, Vec<_>) =
+                    selected.own.into_iter().partition(|ring| ring.hole);
                 let mut exteriors = Vec::<&DesignSketchProfileRegion>::new();
-                for ring in selected.own.into_iter().filter(|ring| !ring.hole) {
+                for ring in outer {
+                    if holes.iter().any(|hole| hole.runs_as(ring)) {
+                        continue;
+                    }
                     if !exteriors
                         .iter()
                         .any(|listed| listed.members == ring.members)
@@ -434,6 +450,24 @@ pub struct DesignSketchProfileRegionMember {
     pub incidence_values: [DesignRegionIncidence; 2],
     /// Byte offset of the first incidence word.
     pub incidence_words_offset: u64,
+}
+
+impl DesignSketchProfileRegionMember {
+    fn selects_as(&self, other: &Self) -> bool {
+        (
+            self.kind,
+            self.curve_primary_id,
+            self.curve_secondary_id,
+            self.incidence_flag,
+            self.incidence_values,
+        ) == (
+            other.kind,
+            other.curve_primary_id,
+            other.curve_secondary_id,
+            other.incidence_flag,
+            other.incidence_values,
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

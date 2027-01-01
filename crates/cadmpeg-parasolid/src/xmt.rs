@@ -50,3 +50,8 @@ impl From<XmtTarget> for u32 {
         target.0
     }
 }
+
+/// The offset after `at`, past the `0xff` escape byte that can stand there.
+pub(crate) fn past_escape(stream: &[u8], at: usize) -> Option<usize> {
+    at.checked_add(usize::from(stream.get(at) == Some(&0xff)))
+}

@@ -11,7 +11,7 @@ use crate::native::arena;
 use cadmpeg_ir::eval::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::annotate;
 use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
@@ -42,7 +42,7 @@ use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, UnknownRecord};
 
-use crate::container::InventorContainer;
+use crate::container::{InventorContainer, ReferenceModel};
 use crate::database::{RevisionPayload, VersionTuple};
 use crate::dialect::classify_container;
 use crate::external_reference::UfrxState;
@@ -1366,6 +1366,7 @@ fn decode_container<'a>(
         }
     }
     let mut referenced_companion_models = Vec::new();
+    let mut assumed_companion_models = Vec::new();
     let (
         drawing_segment_count,
         drawing_sheet_count,
@@ -1375,12 +1376,13 @@ fn decode_container<'a>(
         document_kind,
         DocumentKind::Drawing | DocumentKind::Presentation
     ) {
-        referenced_companion_models = collect_companion_referenced_models(
-            &container.reference_models,
-            external_references,
-            &database_references,
-            &drawing_inventory.records,
-        );
+        (referenced_companion_models, assumed_companion_models) =
+            collect_companion_referenced_models(
+                &container.reference_models,
+                external_references,
+                &database_references,
+                &drawing_inventory.records,
+            );
         let drawing_segments = container
             .rse
             .segments
@@ -1521,6 +1523,21 @@ fn decode_container<'a>(
                 }
             }
             _ => {}
+        }
+        if !assumed_companion_models.is_empty() {
+            losses.push(InventorLossCode::ReferenceNameAssumed.note(format!(
+                "{} model file name(s) in the reference streams can start or end at another \
+                 place: {}.",
+                assumed_companion_models.len(),
+                assumed_companion_models.join(", ")
+            )));
+        }
+        if container.unread_reference_name {
+            losses.push(InventorLossCode::ReferenceNameUnread.note(
+                "The reference streams hold a model file extension with no readable name before \
+                 it, or with more text directly after it. Such an extension gives no external \
+                 model.",
+            ));
         }
     }
     if !ctx.container_only()
@@ -2010,6 +2027,13 @@ fn decode_container<'a>(
                 format!("Retained {count} property value(s) without neutral metadata mapping.")
             }),
         );
+        if !metadata.conflicts.is_empty() {
+            let properties: Vec<&str> = metadata.conflicts.iter().copied().collect();
+            losses.push(InventorLossCode::MetadataPropertyConflict.note(format!(
+                "The records disagree on {}; kept the first stated value.",
+                properties.join(", ")
+            )));
+        }
         match &container.protein {
             ProteinState::Package(_) => {
                 for rejection in &protein_rejections {
@@ -2055,13 +2079,21 @@ fn decode_container<'a>(
                         .unresolved_texture_messages()
                         .map(|message| InventorLossCode::MaterialTextureUnresolved.note(message)),
                 );
+                losses.extend(InventorLossCode::AppearanceAlphaRefused.counted(
+                    material_catalog.refused_alphas.len(),
+                    |count| {
+                        format!(
+                            "{count} Protein appearance(s) state a base colour alpha outside 0 to 1; the colour is kept opaque."
+                        )
+                    },
+                ));
                 if !material_catalog.invalid_transparencies.is_empty() {
                     losses.push(InventorLossCode::MaterialTransparencyInvalid.note(format!(
                         "{} Protein appearance(s) state a transparency outside [0, 1]; their base colors keep the opacity of the color member.",
                         material_catalog.invalid_transparencies.len()
                     )));
                 }
-                losses.extend(InventorLossCode::MaterialDistanceUnitUntyped.counted(material_catalog.untyped_distances, |count| format!("{count} Protein texture Distance property value(s) retain an untyped unit tag; their typed texture carriers were omitted.")));
+                losses.extend(InventorLossCode::MaterialDistanceUnitUntyped.counted(material_catalog.untyped_distances, |count| format!("{count} Protein texture Distance property value(s) retain an untyped unit tag; their textures omit those distances.")));
             }
             ProteinState::Absent | ProteinState::Empty { .. } | ProteinState::Malformed { .. } => {}
         }
@@ -2075,6 +2107,12 @@ fn decode_container<'a>(
             presentation_projection.additional_style_bindings,
             |count| {
                 format!("{count} PmGraphics face binding(s) retain additional style references without neutral channel assignments.")
+            },
+        ));
+        losses.extend(InventorLossCode::AppearanceAlphaRefused.counted(
+            presentation_projection.refused_alphas,
+            |count| {
+                format!("{count} rendering style color(s) state an alpha outside 0 to 1; the color is opaque.")
             },
         ));
         for (cause, count) in &presentation_projection.unresolved_face_overrides {
@@ -4059,11 +4097,6 @@ const FMTID_DOCUMENT_SUMMARY: [u8; 16] = [
     0x00, 0x80, 0xf5, 0x8c, 0x66, 0xda, 0xe6, 0x4a, 0x8f, 0xf0, 0x7b, 0x58, 0x40, 0x6f, 0xb0, 0x49,
 ];
 
-const CONFLICT_TITLE: u8 = 1;
-const CONFLICT_AUTHOR: u8 = 2;
-const CONFLICT_DESCRIPTION: u8 = 4;
-const CONFLICT_PART_NUMBER: u8 = 8;
-const CONFLICT_CATEGORY: u8 = 16;
 const SECTION_CODE_PAGE: u32 = 1;
 const SECTION_SET_NAME: u32 = 255;
 const SECTION_LOCALE: u32 = 0x8000_0000;
@@ -4080,7 +4113,8 @@ struct MetadataProjection {
     creating_application: Option<String>,
     last_updated_with: Option<String>,
     build_version: Option<String>,
-    conflicts: u8,
+    /// Properties whose records disagree. Each keeps its first stated value.
+    conflicts: BTreeSet<&'static str>,
     named: Vec<NamedProperty>,
     stated: HashSet<(String, std::mem::Discriminant<AttributeValue>, String)>,
     unmapped: usize,
@@ -4118,43 +4152,40 @@ impl MetadataProjection {
         if is_section_parameter(property.id) || is_control_identifier(fmtid, property.id) {
             return Ok(());
         }
-        let (slot, conflict) = match (fmtid, property.id) {
+        // A property without a slot of its own stays a named attribute too.
+        let (slot, key_name, named) = match (fmtid, property.id) {
             (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_TITLE) => {
-                (&mut self.title, CONFLICT_TITLE)
+                (&mut self.title, "title", false)
             }
             (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_AUTHOR) => {
-                (&mut self.author, CONFLICT_AUTHOR)
+                (&mut self.author, "author", false)
             }
             (&FMTID_DOCUMENT_SUMMARY | &DOCUMENT_SUMMARY_INFORMATION, PID_CATEGORY) => {
-                (&mut self.category, CONFLICT_CATEGORY)
+                (&mut self.category, "category", false)
             }
-            (&FMTID_DESIGN_TRACKING, 5) => (&mut self.part_number, CONFLICT_PART_NUMBER),
-            (&FMTID_DESIGN_TRACKING, 29) => (&mut self.description, CONFLICT_DESCRIPTION),
-            _ => {
-                let extra_slot = match (fmtid, property.id) {
-                    (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_REVISION_NUMBER) => {
-                        Some(&mut self.revision)
-                    }
-                    (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_APP_NAME) => {
-                        Some(&mut self.creating_application)
-                    }
-                    (&FMTID_DESIGN_TRACKING, 7) => Some(&mut self.project),
-                    (&FMTID_DESIGN_TRACKING, 67) => Some(&mut self.last_updated_with),
-                    (&FMTID_DESIGN_TRACKING_CONTROL, 22) => Some(&mut self.build_version),
-                    _ => None,
-                };
-                if let Some(target @ None) = extra_slot {
-                    *target = Some(text.to_owned());
-                }
-                return self.observe_named(key, name, text, property);
+            (&FMTID_DESIGN_TRACKING, 5) => (&mut self.part_number, "part_number", false),
+            (&FMTID_DESIGN_TRACKING, 29) => (&mut self.description, "description", false),
+            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_REVISION_NUMBER) => {
+                (&mut self.revision, "revision", true)
             }
+            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_APP_NAME) => {
+                (&mut self.creating_application, "creating_application", true)
+            }
+            (&FMTID_DESIGN_TRACKING, 7) => (&mut self.project, "project", true),
+            (&FMTID_DESIGN_TRACKING, 67) => {
+                (&mut self.last_updated_with, "last_updated_with", true)
+            }
+            (&FMTID_DESIGN_TRACKING_CONTROL, 22) => {
+                (&mut self.build_version, "build_version", true)
+            }
+            _ => return self.observe_named(key, name, text, property),
         };
-        let already_conflicted = (self.conflicts & conflict) != 0;
+        let already_conflicted = self.conflicts.contains(key_name);
         if observe_first(slot, already_conflicted, text, str::to_owned) {
-            self.conflicts |= conflict;
-            self.unmapped = self.unmapped.checked_add(1).ok_or_else(|| {
-                CodecError::malformed("Inventor unmapped property count overflows")
-            })?;
+            self.conflicts.insert(key_name);
+        }
+        if named {
+            return self.observe_named(key, name, text, property);
         }
         Ok(())
     }
@@ -4206,19 +4237,23 @@ impl MetadataProjection {
     }
 }
 
+/// The external models of a drawing or a presentation, each once, and those
+/// that only doubtful names of the reference streams give, with all readings.
 fn collect_companion_referenced_models(
-    reference_models: &[String],
+    reference_models: &[ReferenceModel],
     external_references: &[ExternalReferenceRecord],
     database_references: &[DatabaseReferenceRecord],
     drawing_records: &[crate::drawing::Record],
-) -> Vec<String> {
+) -> (Vec<String>, Vec<String>) {
     let mut seen = std::collections::BTreeSet::new();
     let mut models = Vec::new();
     let mut push = |candidate: &str| {
         let trimmed = candidate.trim();
-        if !trimmed.is_empty() && seen.insert(trimmed.to_ascii_lowercase()) {
+        let new = !trimmed.is_empty() && seen.insert(trimmed.to_ascii_lowercase());
+        if new {
             models.push(trimmed.to_owned());
         }
+        new
     };
     for reference in external_references {
         if !reference.path().is_empty() {
@@ -4239,10 +4274,29 @@ fn collect_companion_referenced_models(
             push(path);
         }
     }
-    for path in reference_models {
-        push(path);
+    let stated: std::collections::BTreeSet<_> = reference_models
+        .iter()
+        .filter(|model| model.doubt.is_none())
+        .map(|model| model.name.to_ascii_lowercase())
+        .collect();
+    let mut searched = std::collections::BTreeSet::new();
+    let mut assumed = Vec::new();
+    for ReferenceModel { name, doubt } in reference_models {
+        let key = name.to_ascii_lowercase();
+        if push(name) {
+            searched.insert(key.clone());
+        }
+        if let (Some(shorter), true) = (doubt, searched.contains(&key) && !stated.contains(&key)) {
+            let numbers: Vec<_> = shorter.iter().map(usize::to_string).collect();
+            assumed.push(if numbers.is_empty() {
+                format!("\"{name}\"")
+            } else {
+                let numbers = numbers.join(" or ");
+                format!("\"{name}\" (or without its first {numbers} characters)")
+            });
+        }
     }
-    models
+    (models, assumed)
 }
 
 fn path_basename(path: &str) -> &str {

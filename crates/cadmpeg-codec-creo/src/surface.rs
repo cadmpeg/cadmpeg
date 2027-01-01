@@ -18,6 +18,7 @@ pub(crate) mod row_prefix;
 mod ruled_arc_z;
 pub(crate) mod spline_rows;
 
+use cadmpeg_core::bytes::take_at;
 use std::ops::Range;
 
 use crate::uniqueness::all_equal;
@@ -5194,16 +5195,6 @@ fn inline_surface_body(
     }
     if kind == SurfaceKind::Extrusion(ExtrusionVariant::Linear) {
         if let Some(ruled) = ruled_arc_z::decode_ruled_arc_z_body(body, cache) {
-            for (rail, index) in [ruled.frame.first, ruled.frame.second].iter().zip([1, 2]) {
-                if rail.arc_z().is_some_and(|arc| arc.end_bound_assumed) {
-                    losses.push(crate::loss::CreoLossCode::RuledArcEndBoundAssumed.note(
-                        format!(
-                            "Surface {} rail {index} assumes t1 = t0 + pi from opposite endpoints and token 11",
-                            row.id
-                        ),
-                    ));
-                }
-            }
             return Ok(Some(InlineSurfaceBody {
                 rotation_frame: false,
                 terminal_close: ruled.terminal_close,
@@ -5626,9 +5617,7 @@ fn decode_inline_selector_cylinder_envelope(
     let mut corners = [[None; 3]; 2];
     for coordinate in corners.iter_mut().flatten() {
         if matches!(body.get(cursor), Some(0x92 | 0xda)) {
-            let next = cursor.checked_add(7_usize)?;
-            body.get(cursor..next)?;
-            cursor = next;
+            take_at(body, &mut cursor, 7)?;
             continue;
         }
         let (decoded, next) = decode_coordinate(cursor)?;

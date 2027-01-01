@@ -79,6 +79,53 @@ fn the_options_of_a_sweep_state_its_twist() {
     assert_eq!(twist_of(&[-1.5]), (None, true));
 }
 
+#[test]
+fn a_sweep_that_each_configuration_stores_states_its_assumption_once() {
+    use crate::loss::SldprtLossCode;
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords>
+        <Configuration Name="First" SourceIndex="0"/>
+        <Configuration Name="Second" SourceIndex="1"/>
+        <Feature Name="Curve1" Type="ProfileFeature" id="11"/>
+        <Feature Name="Sweep1" Type="Sweep" id="31"/>
+    </Keywords>"#,
+    ));
+    let mut resolved = resolved_feature_classes_with_ids(&[
+        ("moProfileFeature_c", "Curve1", 11),
+        ("moSweep_c", "Sweep1", 31),
+    ]);
+    let (_, record, _) = sweep_operand(&mut resolved, Some("moCompProfile_c"), Some(0.008));
+    resolved.splice(record..record, 3u32.to_le_bytes());
+    for slot in 0..2 {
+        let name = format!("Contents/Config-{slot}-ResolvedFeatures");
+        source.extend(make_block(0x42, &name, &resolved));
+    }
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let ir = decoded.ir();
+    assert_eq!(crate::test_support::native::configuration_read(ir).len(), 2);
+    let mut features = ir.design.features.iter();
+    let sweep = features
+        .find(|feature| feature.name.as_deref() == Some("Sweep1"))
+        .expect("sweep feature");
+    let assumed = SldprtLossCode::FeatureSweepPathHeaderAssumed.kind();
+    let named = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == assumed)
+        .map(|loss| loss.entity.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(named, [Some(sweep.id.as_str())]);
+}
+
 fn check_circular_section(sweep_class: &str) {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(

@@ -349,6 +349,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-measure",
  "cadmpeg-test-features",
  "cadmpeg-test-support",

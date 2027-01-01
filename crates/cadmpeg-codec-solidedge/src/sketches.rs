@@ -44,6 +44,7 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::slots::unit_axes;
+use crate::units::positive_mm;
 use crate::units::MM_PER_M;
 
 pub(crate) mod arc_record;
@@ -54,15 +55,15 @@ pub(crate) mod member_chain;
 mod pattern_profile;
 mod profile_sets;
 pub(crate) use profile_sets::parse as profile_set_members;
-mod relations;
-pub(crate) use relations::constraint_id;
+pub(crate) mod relations;
+pub(crate) use relations::{constraint_id, HoleDiameter};
 
 const PART_CLASS: &str = "CLSID_JMPart";
 const PROFILE_CLASS: &str = "CLSID_JProfile";
 /// The class of the profile of a pattern (§5.3).
 const PATTERN_PROFILE_CLASS: &str = "CLSID_JPatternProfile";
 const PROFILE_2D_CLASS: &str = "CLSID_JProfile2d";
-const LINE_CLASS: &str = "CLSID_JLine2d";
+pub(crate) const LINE_CLASS: &str = "CLSID_JLine2d";
 const CIRCLE_CLASS: &str = "CLSID_JCircle2d";
 const ARC_CLASS: &str = "CLSID_JArc2d";
 const ELLIPTICAL_ARC_CLASS: &str = "Elliptical Arc Object";
@@ -568,6 +569,43 @@ pub(crate) fn written_in_sketch(ir: &CadIr, sketch: &SketchId, pairs: &[(u32, u3
     written.into_values().copied().collect()
 }
 
+/// The resolved frame of `sketch`.
+pub(crate) fn placed_frame<'a>(ir: &'a CadIr, sketch: &SketchId) -> Option<&'a FrameValue> {
+    let row = ir.design.sketches.iter().find(|row| &row.id == sketch)?;
+    match &row.plane {
+        SketchPlane::Placed(plane) => plane.resolved.as_ref(),
+        SketchPlane::Block => None,
+    }
+}
+
+/// The entity of the curve object `member` in `sketch`, and its curve. A
+/// sketch of several profiles can state one curve for each profile, and then
+/// the entity of `profile` comes first.
+pub(crate) fn member_curve<'a>(
+    ir: &'a CadIr,
+    sketch: &SketchId,
+    profile: Option<u32>,
+    member: u32,
+) -> Option<(&'a SketchEntityId, &'a PlanarCurve)> {
+    let row = ir.design.sketches.iter().find(|row| &row.id == sketch)?;
+    let keys: Vec<SketchEntityId> = profile
+        .into_iter()
+        .chain(sketch_profile_ids(row))
+        .map(|profile| entity_id(profile, member, true))
+        .chain([entity_id(0, member, false)])
+        .collect();
+    ir.design
+        .sketch_entities
+        .iter()
+        .filter(|entity| &entity.sketch == sketch)
+        .filter_map(|entity| {
+            let rank = keys.iter().position(|key| key == &entity.id)?;
+            Some((rank, &entity.id, entity.definition.solved_curve()?))
+        })
+        .min_by_key(|&(rank, _, _)| rank)
+        .map(|(_, id, curve)| (id, curve))
+}
+
 fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
     let [x, y, z] = View::f64s_le_at(bytes, at)?;
     Some(Vector3::new(x, y, z))
@@ -610,7 +648,7 @@ fn line(bytes: &[u8]) -> Option<PlanarCurve> {
 fn circle(bytes: &[u8]) -> Option<PlanarCurve> {
     Some(PlanarCurve::Circle {
         center: point(bytes, circle_2d::CENTER_X)?,
-        radius: PositiveLength::new(View::f64_le_at(bytes, circle_2d::RADIUS)? * MM_PER_M)?,
+        radius: positive_mm(View::f64_le_at(bytes, circle_2d::RADIUS)?, "circle radius").ok()?,
     })
 }
 
@@ -648,7 +686,7 @@ fn arc(bytes: &[u8]) -> Option<PlanarCurve> {
     })?;
     Some(PlanarCurve::Arc {
         center: point(bytes, layout.center_x)?,
-        radius: PositiveLength::new(View::f64_le_at(bytes, layout.radius)? * MM_PER_M)?,
+        radius: positive_mm(View::f64_le_at(bytes, layout.radius)?, "arc radius").ok()?,
         start,
         end,
     })
@@ -1194,6 +1232,13 @@ pub(crate) fn loft_section_words(
     sections.into_iter().map(Ok).collect()
 }
 
+/// The loss of `count` profile members of `class` that do not read.
+pub(crate) fn relations_unread(class: &str, reason: &str, count: usize) -> LossNote {
+    SolidEdgeLossCode::SketchRelationsUnread.note(format!(
+        "{count} profile member(s) of class {class} are not read: {reason}"
+    ))
+}
+
 fn profile_unread(profile: u32, owner: u32, reason: &str) -> LossNote {
     SolidEdgeLossCode::SketchUnread.note(format!(
         "profile object {profile:#x} of feature object {owner:#x} does not read: {reason}; \
@@ -1616,7 +1661,11 @@ fn emit_sketch_group(
                 member: member_id,
                 pattern: profile.pattern_sources.is_some(),
                 curve,
-                construction: profile.construction.contains(&member_id).then_some(true),
+                construction: if profile.construction.contains(&member_id) {
+                    Some(true)
+                } else {
+                    curve_flags(cluster, types, member_id).map(|_| false)
+                },
                 centerline: profile.centerline.contains(&member_id).then_some(true),
             });
         }
@@ -1732,11 +1781,22 @@ fn insert_shared_sketch_features(ir: &mut CadIr, shared_owners: Vec<SharedSketch
     }
 }
 
+/// The members of the sketches that no relation states and that a step can
+/// state.
+pub(crate) struct StepMembers {
+    /// The diameter dimensions of hole positions, which the hole steps state.
+    pub(crate) hole_diameters: Vec<HoleDiameter>,
+    /// The topology proxies that a sketch lists, which the axis of a step can
+    /// name.
+    pub(crate) unused_proxies: Vec<u32>,
+}
+
 /// State the profile of each listed feature as a design sketch, grouping
 /// `CLSID_JProfile` members of the same `CLSID_JProfileSet` into one sketch
 /// when their stored frames agree (§5.1). A profile that does not read adds
 /// `sketch.unread`; unread constraints and dimensions add
-/// `sketch.relations-unread` notes keyed by class and reason.
+/// `sketch.relations-unread` notes keyed by class and reason. Gives the members
+/// that only a step can state.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
@@ -1744,7 +1804,7 @@ pub(crate) fn project(
     listed: &[Listed],
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<StepMembers, CodecError> {
     let feature_indices = crate::feature_list::feature_indices(&ir.design.features);
     let profile_sets = profile_sets::index(cluster, types);
     let mut claimed = BTreeMap::<u32, u32>::new();
@@ -2010,8 +2070,14 @@ pub(crate) fn project(
                 .filter(|(_, (id, _))| construction_ids.contains(id))
                 .map(|(member, _)| *member)
                 .collect();
+            let points = curves
+                .keys()
+                .copied()
+                .filter(|&id| cluster.object_of_class(types, id, POINT_2D_CLASS).is_some())
+                .collect();
             relations::SketchContext {
                 construction,
+                points,
                 profile: pending.primary_profile,
                 user_object: pending.user_object,
                 sketch: pending.sketch,
@@ -2057,9 +2123,23 @@ pub(crate) fn project(
     if projected.assumed_points > 0 {
         losses.push(
             SolidEdgeLossCode::SketchDimensionPointsAssumed.note(format!(
-                "{} sketch dimensions use the points of their point indices, but their keypoint \
-             selectors give the same value at other points",
+                "{} sketch dimensions have point indices and keypoint selectors that give the same \
+             value at different points; the choice between them is assumed",
                 projected.assumed_points
+            )),
+        );
+    }
+    if projected.assumed_kinds > 0 {
+        losses.push(SolidEdgeLossCode::SketchDimensionKindAssumed.note(format!(
+            "{} sketch dimensions of kind 9 without a trailing value are read as twice a distance",
+            projected.assumed_kinds
+        )));
+    }
+    if projected.assumed_references > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchDimensionReferenceAssumed.note(format!(
+                "{} sketch dimensions are read as the distance from an assumed reference line",
+                projected.assumed_references
             )),
         );
     }
@@ -2085,10 +2165,17 @@ pub(crate) fn project(
             )),
         );
     }
+    if projected.external_projections > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchExternalProjectionUnchecked.note(format!(
+                "{} sketch curve(s) are projections of an element of another document, whose \
+                 geometry is not read; the saved curves are not compared with their sources",
+                projected.external_projections
+            )),
+        );
+    }
     for ((class, reason), count) in projected.unread {
-        losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
-            "{count} profile member(s) of class {class} are not read: {reason}"
-        )));
+        losses.push(relations_unread(&class, reason, count));
     }
     for ((class, reason), count) in projected.disagrees {
         losses.push(SolidEdgeLossCode::SketchRelationDisagrees.note(format!(
@@ -2101,7 +2188,29 @@ pub(crate) fn project(
     ir.design.sketches.extend(sketches);
     ir.design.sketch_entities.extend(entities);
     ir.design.sketch_constraints.extend(projected.constraints);
-    Ok(())
+    Ok(StepMembers {
+        hole_diameters: projected.hole_diameters,
+        unused_proxies: projected.unused_proxies,
+    })
+}
+
+/// Counts the listed `proxies` that no relation of a sketch and no axis of a
+/// read step names. `axes` are the proxies that such an axis names (§5.5).
+pub(crate) fn note_unread_proxies(
+    proxies: &[u32],
+    axes: &BTreeSet<u32>,
+    losses: &mut Vec<LossNote>,
+) {
+    let unread = proxies
+        .iter()
+        .filter(|&proxy| !axes.contains(proxy))
+        .count();
+    if unread > 0 {
+        losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
+            "{unread} profile member(s) of class {PROXY_CLASS} are not read: {}",
+            relations::UNSUPPORTED_CLASS
+        )));
+    }
 }
 
 pub(crate) fn name_untyped_profiles(

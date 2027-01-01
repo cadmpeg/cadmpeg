@@ -37,8 +37,9 @@ impl<S: cadmpeg_core::printable::ImmutableText> serde::Serialize for ProductText
 
 impl<'de> serde::Deserialize<'de> for ProductText<String> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = <String as serde::Deserialize>::deserialize(deserializer)?;
-        Self::new(value).map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |value: String| {
+            Self::new(value)
+        })
     }
 }
 

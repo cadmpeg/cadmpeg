@@ -854,6 +854,351 @@ fn a_parabola_pcurve_under_an_unequal_scale_is_written_as_a_spline() {
         .any(|loss| loss.code == StepLossCode::PcurveCarrierUnwritable.kind()));
 }
 
+/// The unit cube with its z=0 face on a procedural sum surface, each side of
+/// that face stating a straight parameter curve. `first_range` replaces the
+/// interval of the first one. Returns the model and the index of that face.
+fn cube_face_on_a_sum_surface(first_range: Option<[f64; 2]>) -> (CadIr, usize) {
+    use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::SumSurfaceConstruction;
+    use cadmpeg_ir::geometry::ProceduralSurface;
+    use cadmpeg_ir::ids::{PcurveId, ProceduralSurfaceId};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::{DirectedParameterRange, IncreasingParameterInterval};
+    use cadmpeg_ir::topology::PcurveUse;
+
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let face_index = ir
+        .geometry
+        .faces
+        .iter()
+        .position(|face| {
+            let Some(loop_id) = face.loops.stated().next() else {
+                return false;
+            };
+            let Some(lp) = ir.geometry.loops.iter().find(|l| &l.id == loop_id) else {
+                return false;
+            };
+            lp.coedges().iter().all(|cid| {
+                let Some(c) = ir.geometry.coedges.iter().find(|c| &c.id == cid) else {
+                    return false;
+                };
+                let Some(e) = ir.geometry.edges.iter().find(|e| e.id == c.edge) else {
+                    return false;
+                };
+                e.vertices().all(|vid| {
+                    let Some(v) = ir.geometry.vertices.iter().find(|v| &v.id == vid) else {
+                        return false;
+                    };
+                    ir.geometry
+                        .points
+                        .iter()
+                        .find(|p| p.id == v.point)
+                        .is_some_and(|p| p.position().get().z == 0.0)
+                })
+            })
+        })
+        .expect("unit cube has a z=0 face");
+    let shared_surface = ir.geometry.faces[face_index].surface.clone();
+    let first_curve = CurveId::mint("test:model:curve#sum-u").unwrap();
+    let mut curve_u = Curve::new(
+        first_curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        )),
+    );
+    curve_u.parameter_range = Some(IncreasingParameterInterval::new([0.0, 10.0]).unwrap());
+    let second_curve = CurveId::mint("test:model:curve#sum-v").unwrap();
+    let mut curve_v = Curve::new(
+        second_curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+        )),
+    );
+    curve_v.parameter_range = Some(IncreasingParameterInterval::new([0.0, 10.0]).unwrap());
+    ir.geometry.curves.push(curve_u);
+    ir.geometry.curves.push(curve_v);
+    let construction = ProceduralSurfaceId::mint("test:model:construction#sum").unwrap();
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        ProceduralSurfaceDefinition::Sum(
+            SumSurfaceConstruction::try_new(
+                first_curve,
+                second_curve,
+                Vector3::new(0.0, 0.0, 0.0),
+                None,
+            )
+            .unwrap(),
+        ),
+        None,
+    ));
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .find(|s| s.id == shared_surface)
+        .unwrap()
+        .geometry = SurfaceGeometry::Procedural {
+        construction,
+        cache: None,
+    };
+    let point_of_vertex = |vid: &cadmpeg_ir::ids::VertexId| {
+        let v = ir.geometry.vertices.iter().find(|v| &v.id == vid).unwrap();
+        ir.geometry
+            .points
+            .iter()
+            .find(|p| p.id == v.point)
+            .unwrap()
+            .position()
+            .get()
+    };
+    let face0_loop = ir.geometry.faces[face_index]
+        .loops
+        .stated()
+        .next()
+        .unwrap()
+        .clone();
+    let face0_coedges: Vec<_> = ir
+        .geometry
+        .loops
+        .iter()
+        .find(|l| l.id == face0_loop)
+        .unwrap()
+        .coedges()
+        .to_vec();
+    for (idx, cid) in face0_coedges.iter().enumerate() {
+        let coedge = ir
+            .geometry
+            .coedges
+            .iter()
+            .find(|c| &c.id == cid)
+            .unwrap()
+            .clone();
+        let edge = ir
+            .geometry
+            .edges
+            .iter()
+            .find(|e| e.id == coedge.edge)
+            .unwrap();
+        let ends = edge.ends.as_ref().unwrap();
+        let p0 = point_of_vertex(&ends.start);
+        let p1 = point_of_vertex(&ends.end);
+        let dir = p1.vector_from(p0);
+        let len = dir.norm();
+        let pid = PcurveId::mint(format!("test:model:pcurve#side{idx}")).unwrap();
+        ir.geometry.pcurves.push(Pcurve {
+            id: pid.clone(),
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(
+                    Point2::new(p0.x, p0.y),
+                    Point2::new(dir.x / len, dir.y / len),
+                )
+                .unwrap(),
+            ),
+            metadata: PcurveMetadata::default(),
+        });
+        let range = if idx == 0 {
+            first_range.unwrap_or([0.0, len])
+        } else {
+            [0.0, len]
+        };
+        ir.geometry
+            .coedges
+            .iter_mut()
+            .find(|c| &c.id == cid)
+            .unwrap()
+            .pcurves = vec![PcurveUse {
+            parameter_range: Some(DirectedParameterRange::new(range).unwrap()),
+            ..PcurveUse::new(pid)
+        }];
+    }
+    (ir, face_index)
+}
+
+#[test]
+fn shared_procedural_surface_omits_only_the_failing_faces_pcurve_with_a_loss() {
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+    use cadmpeg_ir::ids::{CoedgeId, FaceId, LoopId, PcurveId};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
+    use cadmpeg_ir::topology::{FaceLoops, PcurveUse};
+
+    let (mut ir, face_index) = cube_face_on_a_sum_surface(Some([0.0, 1.0e-9]));
+    let bad_face_id = ir.geometry.faces[face_index].id.clone();
+    let face0_loop = ir.geometry.faces[face_index]
+        .loops
+        .stated()
+        .next()
+        .unwrap()
+        .clone();
+    let face0_coedge = ir
+        .geometry
+        .coedges
+        .iter()
+        .find(|c| c.owner_loop == face0_loop)
+        .unwrap()
+        .clone();
+    let bad_pcurve_id = face0_coedge.pcurves[0].pcurve.clone();
+    let point_of_vertex = |vid: &cadmpeg_ir::ids::VertexId| {
+        let v = ir.geometry.vertices.iter().find(|v| &v.id == vid).unwrap();
+        ir.geometry
+            .points
+            .iter()
+            .find(|p| p.id == v.point)
+            .unwrap()
+            .position()
+            .get()
+    };
+    let edge0 = ir
+        .geometry
+        .edges
+        .iter()
+        .find(|e| e.id == face0_coedge.edge)
+        .unwrap();
+    let ends0 = edge0.ends.as_ref().unwrap();
+    let len0 = point_of_vertex(&ends0.end).distance(point_of_vertex(&ends0.start));
+    let mut face1 = ir.geometry.faces[face_index].clone();
+    face1.id = FaceId::mint("test:model:face#good").unwrap();
+    let loop1_id = LoopId::mint("test:model:loop#good").unwrap();
+    let coedge1_id = CoedgeId::mint("test:model:coedge#good").unwrap();
+    let mut loop1 = ir
+        .geometry
+        .loops
+        .iter()
+        .find(|l| l.id == face0_loop)
+        .unwrap()
+        .clone();
+    loop1.id = loop1_id.clone();
+    loop1.face = face1.id.clone();
+    loop1
+        .replace_ring(vec![coedge1_id.clone()], Vec::new())
+        .unwrap();
+    let good_pcurve_id = PcurveId::mint("test:model:pcurve#good").unwrap();
+    let p0 = point_of_vertex(&ends0.start);
+    let p1 = point_of_vertex(&ends0.end);
+    let dir = p1.vector_from(p0);
+    ir.geometry.pcurves.push(Pcurve {
+        id: good_pcurve_id.clone(),
+        geometry: PcurveGeometry::Line(
+            LinePcurve::try_new(
+                Point2::new(p0.x, p0.y),
+                Point2::new(dir.x / len0, dir.y / len0),
+            )
+            .unwrap(),
+        ),
+        metadata: PcurveMetadata::default(),
+    });
+    let mut coedge1 = face0_coedge;
+    coedge1.id = coedge1_id;
+    coedge1.owner_loop = loop1_id.clone();
+    coedge1.pcurves = vec![PcurveUse {
+        parameter_range: Some(DirectedParameterRange::new([0.0, len0]).unwrap()),
+        ..PcurveUse::new(good_pcurve_id)
+    }];
+    face1.loops = FaceLoops::unspecified(vec![loop1_id]);
+    ir.geometry.faces.push(face1);
+    ir.geometry.loops.push(loop1);
+    ir.geometry.coedges.push(coedge1);
+
+    let (output, report) = written_step(&ir, StepSchema::Ap214);
+    assert!(
+        output.contains("B_SPLINE_SURFACE"),
+        "shared procedural surface must remain fitted when one face passes"
+    );
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code == StepLossCode::PcurveCarrierUnwritable.kind()
+                && loss.message.contains(bad_face_id.as_str())
+                && loss.message.contains(bad_pcurve_id.as_str())
+        }),
+        "bad face's pcurve omission must be reported naming face {} and pcurve {}: {:?}",
+        bad_face_id.as_str(),
+        bad_pcurve_id.as_str(),
+        report.losses
+    );
+    assert!(
+        !output.contains(bad_pcurve_id.as_str()),
+        "omitted pcurve id must not appear in STEP output"
+    );
+}
+
+#[test]
+fn a_trim_that_leaves_its_edge_between_its_ends_is_written_with_a_loss() {
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::FinitePoint2;
+
+    let (mut ir, face_index) = cube_face_on_a_sum_surface(None);
+    let face_id = ir.geometry.faces[face_index].id.clone();
+    let id = "test:model:pcurve#side1";
+    let coedge = ir
+        .geometry
+        .coedges
+        .iter()
+        .find(|c| c.pcurves.iter().any(|u| u.pcurve.as_str() == id))
+        .unwrap();
+    let length = coedge.pcurves[0].parameter_range.unwrap().endpoints()[1];
+    let pcurve = ir
+        .geometry
+        .pcurves
+        .iter_mut()
+        .find(|p| p.id.as_str() == id)
+        .unwrap();
+    let PcurveGeometry::Line(line) = &pcurve.geometry else {
+        panic!("the fixture states lines");
+    };
+    let origin = line.origin().get();
+    let direction = *line.direction().as_raw();
+    // The middle pole stands 2 mm towards the middle of the face.
+    let middle = Point2::new(
+        origin.u + direction.u * length * 0.5,
+        origin.v + direction.v * length * 0.5,
+    );
+    let inward = |at: f64| {
+        if at == 5.0 {
+            0.0
+        } else {
+            (5.0 - at).signum() * 2.0
+        }
+    };
+    let poles = [
+        origin,
+        Point2::new(middle.u + inward(middle.u), middle.v + inward(middle.v)),
+        Point2::new(
+            origin.u + direction.u * length,
+            origin.v + direction.v * length,
+        ),
+    ];
+    pcurve.geometry = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::new(
+            2,
+            vec![0.0, 0.0, 0.0, length, length, length],
+            PcurveNurbsPoles::Polynomial {
+                points: poles
+                    .into_iter()
+                    .map(|p| FinitePoint2::new(p).unwrap())
+                    .collect(),
+            },
+            false,
+        )
+        .unwrap(),
+    };
+
+    let (output, report) = written_step(&ir, StepSchema::Ap214);
+    assert!(output.contains("B_SPLINE_SURFACE"));
+    assert_eq!(output.matches("PCURVE(").count(), 4, "{:?}", report.losses);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code == StepLossCode::PcurveGlobalFidelityUnproved.kind()
+                && loss.message.contains(face_id.as_str())
+                && loss.message.contains(id)
+                && loss.message.contains("1.0000 mm")
+        }),
+        "{:?}",
+        report.losses
+    );
+}
+
 #[test]
 fn ap203e1_does_not_emit_invisibility_entities() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");

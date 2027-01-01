@@ -5,7 +5,6 @@
 
 use crate::design::sketches::{neutral_curve, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
-use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use crate::design::trimmed_regions::TrimmedRegions;
@@ -4168,13 +4167,14 @@ fn sketch_arrangement_faces_with_nodes(
     {
         return Ok(None);
     }
-    for (uses, departures) in outgoing.iter_mut().zip(departures.iter()) {
+    for (node, (uses, departures)) in outgoing.iter_mut().zip(departures.iter()).enumerate() {
         let mut order = (0..uses.len()).collect::<Vec<_>>();
         if !order_departures(&mut order, departures, tolerance) {
             return Ok(None);
         }
         let sorted = order.iter().map(|index| uses[*index]).collect::<Vec<_>>();
         *uses = sorted;
+        order_around_slivers(uses, node, &edges, entities, nodes, tolerance);
     }
     let mut parents = ctx.alloc_filled(nodes.len(), 0_usize, "f3d arrangement components")?;
     for (node, parent) in parents.iter_mut().enumerate() {
@@ -4688,6 +4688,71 @@ fn order_departures(order: &mut [usize], departures: &[Departure], tolerance: f6
         start = end;
     }
     certain
+}
+
+/// Order the neighbours among `uses`, the edges that leave `node` in
+/// counterclockwise order, that end at one other node and run within `tolerance`
+/// of each other. An end of such an edge can be as far off the node as the edges
+/// are apart, so the directions there do not show which edge lies on the left.
+/// The middles of the edges show it, and give one order at both nodes.
+fn order_around_slivers(
+    uses: &mut [(usize, bool, f64)],
+    node: usize,
+    edges: &[SketchArrangementEdge],
+    entities: &[crate::design::sketches::SketchEntity],
+    nodes: &[Point2],
+    tolerance: f64,
+) {
+    let count = uses.len();
+    if count <= 2 {
+        return;
+    }
+    let middle = |edge: &SketchArrangementEdge| {
+        let range = edge.boundary.parameter_range.endpoints();
+        Some(curve_part(&entities.get(edge.entity)?.geometry, range)?.middle())
+    };
+    // Whether the first edge lies on the left of the second one, seen from the
+    // node. `None` for edges that enclose no sliver.
+    let is_left = |first: &(usize, bool, f64), second: &(usize, bool, f64)| {
+        let [first, second] = [&edges[first.0], &edges[second.0]];
+        let far = |edge: &SketchArrangementEdge| edge.nodes[usize::from(edge.nodes[0] == node)];
+        if far(first) != far(second) {
+            return None;
+        }
+        let [first_middle, second_middle] = [middle(first)?, middle(second)?];
+        if point_distance(first_middle, second_middle) > tolerance {
+            return None;
+        }
+        let [from, to] = [nodes[node], nodes[far(first)]];
+        let along = (to.u - from.u, to.v - from.v);
+        let beside = (
+            first_middle.u - second_middle.u,
+            first_middle.v - second_middle.v,
+        );
+        Some(along.0 * beside.1 - along.1 * beside.0 > 0.0)
+    };
+    let start = uses
+        .last()
+        .into_iter()
+        .chain(uses.iter())
+        .zip(uses.iter())
+        .position(|(before, use_)| is_left(before, use_).is_none());
+    uses.rotate_left(start.unwrap_or(0));
+    for _ in 1..count {
+        let mut is_ordered = true;
+        for at in 1..count {
+            let Some(before) = at.checked_sub(1_usize) else {
+                continue;
+            };
+            if is_left(&uses[before], &uses[at]) == Some(true) {
+                uses.swap(before, at);
+                is_ordered = false;
+            }
+        }
+        if is_ordered {
+            return;
+        }
+    }
 }
 
 /// Whether `right`, which departs `turn` counterclockwise of `left`, comes back
@@ -5600,10 +5665,13 @@ pub(super) fn sketch_geometry_parameter_range(
             end: end_angle,
             ..
         }) => Some([start_angle.get(), end_angle.get()]),
-        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => Some([
-            curve.knots()[index_from_u32(curve.degree())],
-            curve.knots()[curve.pole_rows().count()],
-        ]),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => {
+            cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+                curve.degree(),
+                curve.knots(),
+                curve.pole_rows().count(),
+            )
+        }
         _ => None,
     }
 }
@@ -5780,6 +5848,30 @@ pub(super) fn boundary_use_carrier(
 ) -> Option<PlanarSegment> {
     let entity = boundary_use_entity(use_, entities, work)?;
     curve_part(&entity.geometry, use_.parameter_range.endpoints())
+}
+
+/// Chords along a boundary use on a spline or an ellipse, in ascending order of
+/// its parameter, each off the curve by at most `error`. `work` holds the index
+/// of `entities`.
+pub(super) fn boundary_use_chords(
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+    entities: &[crate::design::sketches::SketchEntity],
+    work: &ProfileGeometryWork,
+    error: f64,
+) -> Option<Vec<PlanarSegment>> {
+    let entity = boundary_use_entity(use_, entities, Some(work))?;
+    let [from, to] = use_.parameter_range.endpoints();
+    let (spans, range) = curve_spans(&entity.geometry, Some([from.min(to), from.max(to)]))?;
+    let chords = spans.chords(range, error, MAX_SUBDIVISIONS);
+    if chords.is_none() {
+        work.note(ProfileNotes::DENSIFICATION_SKIPPED);
+    }
+    Some(
+        chords?
+            .into_iter()
+            .map(|((start, end), _)| PlanarSegment::Line { start, end })
+            .collect(),
+    )
 }
 
 pub(super) fn curve_overlaps_boundary_use(
@@ -6486,6 +6578,22 @@ fn directed_pieces(mut pieces: Vec<CertifiedPiece>, reversed: bool) -> Vec<Certi
     pieces
 }
 
+/// The spans of a spline or an ellipse, and the part of them in `range` where
+/// one is given. `None` for that part stands for all spans.
+fn curve_spans(
+    geometry: &SketchGeometry,
+    range: Option<[f64; 2]>,
+) -> Option<(PlanarSpans, Option<[f64; 2]>)> {
+    match geometry.curve()? {
+        PlanarCurve::Nurbs(curve) => Some((PlanarSpans::of_period(curve)?, range)),
+        curve @ PlanarCurve::Ellipse { range: own, .. } => {
+            let own = own.map_or([0.0, std::f64::consts::TAU], |own| own.map(Angle::get));
+            Some((elliptical_arcs::spans(curve, range.unwrap_or(own))?, None))
+        }
+        _ => None,
+    }
+}
+
 /// The pieces of a curve in the direction of its parameter, in `range` where
 /// one is given. The chords of a spline or an ellipse are off it by at most
 /// the square root of the tolerance and the scale of the curve.
@@ -6502,14 +6610,7 @@ fn certified_curve_pieces(
     if let Some(segment) = segment {
         return Some(vec![CertifiedPiece::Exact(segment)]);
     }
-    let (spans, range) = match geometry.curve()? {
-        PlanarCurve::Nurbs(curve) => (PlanarSpans::of_period(curve)?, range),
-        curve @ PlanarCurve::Ellipse { range: own, .. } => {
-            let own = own.map_or([0.0, std::f64::consts::TAU], |own| own.map(Angle::get));
-            (elliptical_arcs::spans(curve, range.unwrap_or(own))?, None)
-        }
-        _ => return None,
-    };
+    let (spans, range) = curve_spans(geometry, range)?;
     let scale = magnitude(&spans.bounds());
     let error = (tolerance * scale)
         .sqrt()

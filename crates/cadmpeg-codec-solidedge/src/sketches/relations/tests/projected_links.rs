@@ -7,6 +7,8 @@ use crate::loss::SolidEdgeLossCode;
 use cadmpeg_ir::design::ops::sketch::{DerivationMode, EntityDefinition, EntityForm};
 use cadmpeg_ir::design::selection::Picks;
 
+mod external_sources;
+
 const OFFSET: &str = "CLSID_JOffsetCns2d";
 const LINK: &str = "LinkCns";
 const LINK_2D: &str = "CLSID_JLinkCns2d";
@@ -580,4 +582,99 @@ fn a_second_projection_of_one_curve_is_unread() {
     assert_checks(&result);
     assert_eq!(stated(&result, 200), Stated::Project);
     assert_eq!(losses(&result), [1, 0, 0]);
+}
+
+/// The proxy 400 with the tag `header` that holds the line `row(0)`.
+fn tagged_line(header: [u8; 5]) -> Member {
+    let body = make_g2d_proxy(header, &LINE_MARKER, &row(0), None);
+    (400, "CLSID_JMTopologyProxy", body)
+}
+
+/// The proxy 400 with the tag `header` that holds a quarter of the circle about
+/// (0, 0) with radius 10 mm.
+fn tagged_arc(header: [u8; 5]) -> Member {
+    let tail = Some((1, 0.0, FRAC_PI_2));
+    let body = make_g2d_proxy(header, &ARC_MARKER, &[0.0, 0.0, 0.01], tail);
+    (400, "CLSID_JMTopologyProxy", body)
+}
+
+#[test]
+fn a_link_reads_the_curve_of_a_proxy_with_an_older_variant() {
+    let older = |[kind, tag, last]: [u8; 3], variant| [0xC8, kind, variant, tag, last];
+    for (tag, variant) in [([0x04, 0x49, 0x00], 0x00), ([0x02, 0x42, 0xFF], 0x01)] {
+        for len in [26, 30] {
+            let states = |curve: Member, proxy: Member, kind| {
+                let record = link_record(len, 400, 200, kind);
+                sketch(vec![curve], vec![proxy], LINK, record)
+            };
+            let line_of =
+                |ends, variant| states(line(200, ends), tagged_line(older(tag, variant)), 1);
+            let arc_of =
+                |end, variant| states(arc(200, 0.01, 0.0, end), tagged_arc(older(tag, variant)), 4);
+            let check = |read: &dyn Fn(u8) -> DecodeResult,
+                         expected: Stated,
+                         relation_count: usize,
+                         ends_differ: usize| {
+                let (result, newer) = (read(variant), read(0x80));
+                let case = format!("{tag:02x?}, {len}");
+                assert_eq!(stated(&result, 200), expected, "{case}");
+                assert_eq!(relations(&result).len(), relation_count, "{case}");
+                assert_eq!(losses(&result), [0, 0, ends_differ], "{case}");
+                let assumed = SolidEdgeLossCode::SketchProxyTagAssumed;
+                assert_eq!(count(&result, assumed), 1, "{case}");
+                let (result, newer) = (&result.ir().design, &newer.ir().design);
+                assert_eq!(result.sketch_constraints, newer.sketch_constraints);
+                assert_eq!(result.sketch_entities, newer.sketch_entities);
+            };
+            let shorter = [0.005, 0.0, 0.015, 0.0];
+            check(&|variant| line_of(row(0), variant), Stated::Project, 0, 0);
+            check(&|variant| line_of(shorter, variant), Stated::Free, 1, 1);
+            check(&|variant| arc_of(FRAC_PI_2, variant), Stated::Project, 0, 0);
+            check(&|variant| arc_of(1.0, variant), Stated::Free, 2, 1);
+        }
+    }
+}
+
+#[test]
+fn an_older_variant_without_a_matching_curve_states_no_link() {
+    let header = [0xC8, 0x04, 0x00, 0x49, 0x00];
+    let unmarked = make_g2d_proxy(header, &[], &row(0), None);
+    let mut repeated = make_g2d_proxy(header, &LINE_MARKER, &row(0), None);
+    repeated.extend_from_slice(&LINE_MARKER);
+    let off = make_g2d_proxy(header, &LINE_MARKER, &row(1), None);
+    let unknown = make_g2d_proxy([0xC8, 0x02, 0x01, 0x42, 0x01], &LINE_MARKER, &row(0), None);
+    for (name, proxy, expected) in [
+        ("no marker", unmarked, [1, 0, 0]),
+        ("two markers", repeated, [1, 0, 0]),
+        ("unknown tag", unknown, [1, 0, 0]),
+        ("another line", off, [0, 1, 0]),
+    ] {
+        let result = sketch(
+            vec![line(200, row(0))],
+            vec![(400, "CLSID_JMTopologyProxy", proxy)],
+            LINK_2D,
+            link_record(26, 400, 200, 1),
+        );
+        assert_eq!(stated(&result, 200), Stated::Free, "{name}");
+        assert_eq!(losses(&result), expected, "{name}");
+        let assumed = SolidEdgeLossCode::SketchProxyTagAssumed;
+        assert_eq!(count(&result, assumed), 0, "{name}");
+    }
+}
+
+#[test]
+fn an_offset_reads_the_curve_of_a_proxy_with_an_older_variant() {
+    for form in OFFSET_FORMS {
+        let curves = vec![line(200, row(0)), line(201, row(1))];
+        let (_, class, body) = tagged_line([0xC8, 0x02, 0x01, 0x46, 0xFF]);
+        let proxies = vec![(400, class, body), line_proxy(401, row(1))];
+        let record = offset_record(form, &[(400, 200), (401, 201)], 0.0, 1);
+        let result = sketch(curves, proxies, OFFSET, record);
+        for member in [200, 201] {
+            assert_eq!(stated(&result, member), Stated::Project, "{form:?}");
+        }
+        assert_eq!(losses(&result), [0, 0, 0], "{form:?}");
+        let assumed = SolidEdgeLossCode::SketchProxyTagAssumed;
+        assert_eq!(count(&result, assumed), 1, "{form:?}");
+    }
 }

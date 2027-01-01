@@ -16,3 +16,9 @@ test-workspace = "test -q --workspace --lib --bins --tests --no-fail-fast"
 # whole terminal scope rather than the offending process. Cargo has no separate
 # knob for link parallelism, so the compile fan-out is capped instead.
 jobs = 6
+
+[env]
+# jemalloc takes the page size of the machine that builds it and refuses to
+# start under a larger one. aarch64 Linux kernels use pages of 4, 16 or 64 KiB;
+# 2^16 bytes serves all of them.
+AARCH64_UNKNOWN_LINUX_GNU_JEMALLOC_SYS_WITH_LG_PAGE = "16"

@@ -673,7 +673,7 @@ fn face_axis(surface: &InlineSurface) -> Option<AxisValue> {
 }
 
 fn full_turn(stored: &DesignCircularPatternConstruction) -> bool {
-    (stored.angle.abs().get() - std::f64::consts::TAU).abs() <= FULL_CIRCLE_SPAN_TOLERANCE
+    cadmpeg_ir::scalar::is_full_turn(stored.angle.abs().get(), FULL_CIRCLE_SPAN_TOLERANCE)
 }
 
 fn against_travel(stored: &DesignCircularPatternConstruction) -> bool {
@@ -1028,7 +1028,6 @@ struct StartRun {
     count: f64,
     distance: f64,
     step: f64,
-    fraction: f64,
     total: bool,
     flipped: bool,
     symmetric: bool,
@@ -1041,13 +1040,21 @@ struct StartPlacement {
 }
 
 impl StartRun {
-    fn placement(&self, path: &PickedPath, tolerance: f64) -> StartPlacement {
+    /// The length of the path behind the pattern start point.
+    fn behind(&self) -> Option<f64> {
         let steps = match (self.total, self.symmetric) {
             (false, _) => 1.0,
             (true, false) => self.count - 1.0,
-            (true, true) => return StartPlacement::default(),
+            (true, true) => return None,
         };
-        let length = (self.distance - steps * self.step) / self.fraction;
+        Some(self.distance - steps * self.step)
+    }
+
+    fn placement(&self, fraction: f64, path: &PickedPath, tolerance: f64) -> StartPlacement {
+        let Some(behind) = self.behind() else {
+            return StartPlacement::default();
+        };
+        let length = behind / fraction;
         if (length - path.length).abs() > tolerance {
             return StartPlacement::default();
         }
@@ -1057,7 +1064,7 @@ impl StartRun {
                 settled: !(self.total && self.flipped),
             };
         }
-        let last = self.fraction * length + (self.count - 1.0) * self.step;
+        let last = fraction * length + (self.count - 1.0) * self.step;
         StartPlacement {
             placed: false,
             settled: path.open
@@ -1151,12 +1158,31 @@ pub(super) fn path(
         .and_then(|stored| stored.start_fraction.as_ref())
         .map(|fraction| fraction.value);
     let alone = quantity == Some(1);
-    let displaced =
-        !alone && start_fraction.map_or(total.is_some(), |fraction| fraction != FiniteReal::ZERO);
+    let first_distance = stored
+        .and_then(|stored| stored.first_distance.as_ref())
+        .and_then(|distance| Length::new(distance.value.get() * MM_PER_CM));
+    let run = (|| {
+        Some(StartRun {
+            count: f64::from(i32::try_from(quantity?).ok()?),
+            distance: spacing?,
+            step: first_distance?.get(),
+            total: total?,
+            flipped: flipped?,
+            symmetric: symmetric?,
+        })
+    })();
+    let tolerance = source.read.tolerances.linear.get();
+    let displaced = !alone
+        && match start_fraction {
+            Some(fraction) => fraction != FiniteReal::ZERO,
+            None => {
+                let behind = run.as_ref().and_then(StartRun::behind);
+                total.is_some() && behind.is_none_or(|behind| behind.abs() > tolerance)
+            }
+        };
     let step = stored
         .filter(|_| start_fraction.is_some() && displaced)
-        .and_then(|stored| stored.first_distance.as_ref())
-        .and_then(|distance| Length::new(distance.value.get() * MM_PER_CM))
+        .and(first_distance)
         .filter(|step| *step != Length::ZERO);
     let path = source.members(Some(path), "the path");
     if stored.is_some_and(|stored| stored.reordered_owners) {
@@ -1173,17 +1199,9 @@ pub(super) fn path(
     }
     if displaced {
         let placement = (|| {
-            let run = StartRun {
-                count: f64::from(i32::try_from(quantity?).ok()?),
-                distance: spacing?,
-                step: step?.get(),
-                fraction: start_fraction?.get(),
-                total: total?,
-                flipped: flipped?,
-                symmetric: symmetric?,
-            };
+            step?;
             let path = picked_path(&path, source.read)?;
-            Some(run.placement(&path, source.read.tolerances.linear.get()))
+            Some(run?.placement(start_fraction?.get(), &path, tolerance))
         })()
         .unwrap_or_default();
         if !placement.placed {

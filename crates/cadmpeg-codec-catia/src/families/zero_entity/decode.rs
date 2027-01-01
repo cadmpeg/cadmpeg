@@ -878,12 +878,14 @@ pub(in crate::families) fn try_decode_zero_entity(
     };
 
     let mut surface_ids_by_position = HashMap::new();
+    let mut surface_index_by_position = HashMap::new();
     for (index, surface) in surfaces.into_iter().enumerate() {
         let id = admitted!(crate::resource::compose_index_id(&cadmpeg_ir::identity_namespace!("catia", "zero-entity", "surf"), index, SurfaceId::mint));
         admitted!(annotate(&mut annotations, &id, "zero_entity_a9_03", u64_from_index(surface.pos), "analytic_surface", Exactness::ByteExact));
         if let Err(error) = admission.charge() {
             return Some(Err(error));
         }
+        surface_index_by_position.insert(surface.pos, ir.geometry.surfaces.len());
         ir.geometry.surfaces.push(Surface::new(id.clone(), surface.geometry));
         surface_ids_by_position.insert(surface.pos, id);
     }
@@ -892,7 +894,10 @@ pub(in crate::families) fn try_decode_zero_entity(
     let mut transferred_parametric_surface_curves = 0usize;
     let mut support_curve_ids = HashMap::new();
     for run in &support_runs {
-        let Some(surface) = surface_ids_by_position.get(&run.carrier_pos) else {
+        let (Some(surface), Some(&surface_index)) = (
+            surface_ids_by_position.get(&run.carrier_pos),
+            surface_index_by_position.get(&run.carrier_pos),
+        ) else {
             continue;
         };
         let surface = surface.clone();
@@ -928,15 +933,7 @@ pub(in crate::families) fn try_decode_zero_entity(
                     let Some(pcurve) = support.pcurve.as_ref() else {
                         continue;
                     };
-                    let Some(surface_geometry) = ir
-                        .geometry
-                        .surfaces
-                        .iter()
-                        .find(|candidate| candidate.id == surface)
-                        .map(|candidate| &candidate.geometry)
-                    else {
-                        continue;
-                    };
+                    let surface_geometry = &ir.geometry.surfaces[surface_index].geometry;
                     let Some(pcurve) =
                         crate::families::zero_entity::records::zero_entity_neutral_pcurve(
                             surface_geometry,

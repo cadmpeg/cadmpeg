@@ -1,5 +1,9 @@
-use super::{Construction, ConstructionInput, ConstructionKind, ConstructionView, Kind};
-use crate::design::ids::ContainerId;
+use super::{
+    kinds, AnyConstruction, Construction, ConstructionInput, ConstructionKind, ConstructionView,
+    InputReference, Kind,
+};
+use crate::design::ids::{ContainerId, FeatureId};
+use crate::design::names::{NameKind, TopoName};
 use crate::design::selection::{
     Anchor, DefinitionRef, PickContext, PickTarget, Picked, PrincipalEntity, Selection,
 };
@@ -72,6 +76,46 @@ fn an_input_picks_a_principal_element_in_every_state_but_not_of_another_definiti
         input(Anchor::Input, vec![plane(None), plane(Some(container))]).principal(),
         None
     );
+}
+
+#[test]
+fn each_input_of_a_construction_has_a_link_name() {
+    let feature = FeatureId::mint("test:design:feature#block").unwrap();
+    let edge = PickTarget::Entity(TopoName::Generated {
+        kind: NameKind::Edge,
+        feature: feature.clone(),
+        role: None,
+        generator: None,
+        index: None,
+    });
+    let datum = PickTarget::Datum {
+        feature: feature.clone(),
+        part: None,
+    };
+    let pick =
+        |target| ConstructionInput::coincident(Selection::one(Anchor::Input, Picked::new(target)));
+    let nested = Construction::<kinds::Plane>::new(vec![pick(datum)], None);
+    let axis = Construction::<kinds::Axis>::new(
+        vec![
+            pick(edge),
+            ConstructionInput {
+                reference: Some(InputReference::Built(Box::new(AnyConstruction::Plane(
+                    nested,
+                )))),
+                ..ConstructionInput::new()
+            },
+            ConstructionInput::new(),
+        ],
+        None,
+    );
+    let names = axis.link_names();
+    assert_eq!(names.len(), 3);
+    assert!(names[..2]
+        .iter()
+        .all(|name| name.contains(feature.as_str())));
+    assert!(Construction::<kinds::Axis>::default()
+        .link_names()
+        .is_empty());
 }
 
 #[test]

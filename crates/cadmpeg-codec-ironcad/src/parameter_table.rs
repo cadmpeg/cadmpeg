@@ -3,10 +3,11 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::transform::Transform;
 
-use crate::placement::NAME_MARKER;
+use crate::placement::{marked_units, text_count};
 
 /// Marker of a table that stores its byte length and UTF-16 formulas.
 const SIZED: i32 = -4;
@@ -15,7 +16,6 @@ const OPEN: [i32; 2] = [-3, -2];
 
 const UNSET: u16 = 0x1000;
 const ARRAY: u16 = 0x8000;
-const LONG_NAME: u8 = 0xff;
 
 /// The shortest slot: four words, no formula, and three half-words.
 const SLOT_LEN: usize = 22;
@@ -154,7 +154,7 @@ fn slot(bytes: &[u8], mut at: usize, wide: bool) -> Option<(Slot, usize)> {
     let values = match flags {
         UNSET => None,
         0 if elements == count || (is_array && count <= elements) => {
-            let stored = cadmpeg_core::bytes::take_at(bytes, &mut at, count.checked_mul(width)?)?;
+            let stored = take_at(bytes, &mut at, count.checked_mul(width)?)?;
             Some(if width == 8 {
                 Values::Real(
                     stored
@@ -183,23 +183,12 @@ fn slot(bytes: &[u8], mut at: usize, wide: bool) -> Option<(Slot, usize)> {
 
 /// The offset after the text at `at`: a counted UTF-16 name behind the name
 /// marker when `wide`, a counted ASCII name otherwise.
-fn after_text(bytes: &[u8], mut at: usize, wide: bool) -> Option<usize> {
+fn after_text(bytes: &[u8], at: usize, wide: bool) -> Option<usize> {
     if wide {
-        let marker_end = at.checked_add(NAME_MARKER.len())?;
-        if bytes.get(at..marker_end)? != NAME_MARKER {
-            return None;
-        }
-        at = marker_end;
+        return marked_units(bytes, at).map(|(_, end)| end);
     }
-    let short = *bytes.get(at)?;
-    at = at.checked_add(1)?;
-    let mut units = usize::from(short);
-    if short == LONG_NAME {
-        units = usize::from(View::u16_le_at(bytes, at)?);
-        at = at.checked_add(2)?;
-    }
-    let unit_bytes = units.checked_mul(if wide { 2 } else { 1 })?;
-    let end = at.checked_add(unit_bytes)?;
+    let (units, at) = text_count(bytes, at)?;
+    let end = at.checked_add(units)?;
     (end <= bytes.len()).then_some(end)
 }
 

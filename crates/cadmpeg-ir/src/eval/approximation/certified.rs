@@ -13,6 +13,67 @@ use crate::scalar::{OrthonormalFrame3, UnitVector3};
 
 mod source_bounds;
 
+/// Why a certified polyline or span bound could not be completed.
+pub enum Refusal {
+    /// The span budget, evaluation, or subdivision resolution refused it.
+    Refused,
+    /// No bound could be produced for a span.
+    Unbounded,
+}
+
+/// Builds a degree-1 B-spline polyline over `range` starting from `breaks`:
+/// pops spans from a stack, checks `bound`, halves until within `tolerance` or
+/// `max_spans` is hit, and returns the resulting curve over `parameters`.
+///
+/// # Errors
+///
+/// Returns [`Refusal`] when evaluation, budget, or subdivision refuses or a
+/// span has no bound.
+pub fn certified_polyline<S, C>(
+    ctx: &mut C,
+    range: [f64; 2],
+    initial: Vec<([f64; 2], S)>,
+    max_spans: usize,
+    tolerance: f64,
+    mut eval: impl FnMut(&mut C, f64) -> Option<Point3>,
+    mut bound: impl FnMut(&mut C, [f64; 2], &S) -> Result<f64, Refusal>,
+) -> Result<NurbsCurve, Refusal>
+where
+    S: Copy,
+{
+    let mut spans = initial.len();
+    if spans > max_spans {
+        return Err(Refusal::Refused);
+    }
+    let mut pending = initial;
+    let start = eval(ctx, range[0]).ok_or(Refusal::Refused)?;
+    let mut points = vec![start];
+    let mut parameters = vec![range[0]];
+    while let Some(([a, b], state)) = pending.pop() {
+        let h = b - a;
+        let middle = f64::midpoint(a, b);
+        if h <= 0.0 || middle == a || middle == b {
+            return Err(Refusal::Refused);
+        }
+        let value = bound(ctx, [a, b], &state)?;
+        if value.is_finite() && value <= tolerance {
+            let end = eval(ctx, b).ok_or(Refusal::Refused)?;
+            points.push(end);
+            parameters.push(b);
+        } else {
+            if spans >= max_spans {
+                return Err(Refusal::Refused);
+            }
+            spans = spans.checked_add(1).ok_or(Refusal::Refused)?;
+            pending.push(([middle, b], state));
+            pending.push(([a, middle], state));
+        }
+    }
+    let knots = linear_knots(parameters);
+    NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false)
+        .map_err(|_| Refusal::Refused)
+}
+
 pub(super) fn fit(
     index: &ModelIndex<'_>,
     projection: &ProjectionCurvePayload,
@@ -96,84 +157,78 @@ pub(super) fn fit(
         };
         pending.push((range, bounds));
     }
-    let mut points = vec![evaluate(owner, range[0])?];
-    let mut parameters = vec![range[0]];
-    while let Some(([a, b], bounds)) = pending.pop() {
-        let [speed, acceleration] = bounds;
-        let h = b - a;
-        let middle = f64::midpoint(a, b);
-        if h <= 0.0 || middle == a || middle == b {
-            return None;
-        }
-        let point = evaluate(source, middle)?;
-        let reach = speed * h * 0.5;
-        let bound = match surface {
-            SolvedSurfaceGeometry::Plane(_) => acceleration,
-            SolvedSurfaceGeometry::Sphere(s) => {
-                let lower = point.distance(s.center().get()) - reach;
-                if lower <= 0.0 {
-                    f64::INFINITY
-                } else {
-                    s.radius().get().abs()
-                        * (acceleration / lower + 3.0 * speed * speed / (lower * lower))
-                }
-            }
-            SolvedSurfaceGeometry::Cylinder(s) => {
-                let axis = *s.frame().axis().as_raw();
-                let delta = point.vector_from(s.origin().get());
-                let lower = delta.cross(axis).norm() - reach;
-                if lower <= 0.0 {
-                    f64::INFINITY
-                } else {
-                    acceleration
-                        + s.radius().get().abs()
+    let Ok(curve) = certified_polyline(
+        &mut evaluate,
+        range,
+        pending,
+        MAX_PATCHES,
+        tolerance,
+        |evaluate, t| evaluate(owner, t),
+        |evaluate, [a, b], &bounds| {
+            let [speed, acceleration] = bounds;
+            let h = b - a;
+            let middle = f64::midpoint(a, b);
+            let point = evaluate(source, middle).ok_or(Refusal::Refused)?;
+            let reach = speed * h * 0.5;
+            let bound = match surface {
+                SolvedSurfaceGeometry::Plane(_) => acceleration,
+                SolvedSurfaceGeometry::Sphere(s) => {
+                    let lower = point.distance(s.center().get()) - reach;
+                    if lower <= 0.0 {
+                        f64::INFINITY
+                    } else {
+                        s.radius().get().abs()
                             * (acceleration / lower + 3.0 * speed * speed / (lower * lower))
+                    }
                 }
-            }
-            SolvedSurfaceGeometry::Cone(s) if s.ratio().get() == 1.0 => {
-                let axis = *s.frame().axis().as_raw();
-                let delta = point.vector_from(s.origin().get());
-                let height = delta.dot(axis);
-                let radial = (delta - axis.scale(height)).norm();
-                let lower = radial - reach;
-                let slope = s.half_angle().get().portable_tan();
-                let denominator = 1.0 + slope * slope;
-                let radius =
-                    (s.radius().get() + slope * height + slope * slope * radial) / denominator;
-                let meridian = s.radius().get() + slope * height;
-                if lower <= 0.0
-                    || radius <= reach * (1.0 + slope.abs())
-                    || meridian <= slope.abs() * reach
-                {
-                    f64::INFINITY
-                } else {
-                    let turn = speed * speed / lower;
-                    let direction = acceleration / lower + 3.0 * turn / lower;
-                    acceleration
-                        + (slope.abs() * (2.0 * acceleration + 3.0 * turn)
-                            + (meridian + slope.abs() * reach) * direction)
-                            / denominator
+                SolvedSurfaceGeometry::Cylinder(s) => {
+                    let axis = *s.frame().axis().as_raw();
+                    let delta = point.vector_from(s.origin().get());
+                    let lower = delta.cross(axis).norm() - reach;
+                    if lower <= 0.0 {
+                        f64::INFINITY
+                    } else {
+                        acceleration
+                            + s.radius().get().abs()
+                                * (acceleration / lower + 3.0 * speed * speed / (lower * lower))
+                    }
                 }
-            }
-            _ => return None,
-        };
-        if bound.is_finite() && bound * h * h / 8.0 <= tolerance {
-            points.push(evaluate(owner, b)?);
-            parameters.push(b);
-        } else {
-            if points.len() + pending.len() >= MAX_PATCHES {
-                return None;
-            }
-            pending.push(([middle, b], bounds));
-            pending.push(([a, middle], bounds));
-        }
-    }
-    budget.largest_grid = budget.largest_grid.max(points.len());
-    budget.poles = budget.poles.checked_sub(points.len())?;
-    let knots = linear_knots(parameters);
-    Some(SolvedCurveGeometry::Nurbs(
-        NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).ok()?,
-    ))
+                SolvedSurfaceGeometry::Cone(s) if s.ratio().get() == 1.0 => {
+                    let axis = *s.frame().axis().as_raw();
+                    let delta = point.vector_from(s.origin().get());
+                    let height = delta.dot(axis);
+                    let radial = (delta - axis.scale(height)).norm();
+                    let lower = radial - reach;
+                    let slope = s.half_angle().get().portable_tan();
+                    let denominator = 1.0 + slope * slope;
+                    let radius =
+                        (s.radius().get() + slope * height + slope * slope * radial) / denominator;
+                    let meridian = s.radius().get() + slope * height;
+                    if lower <= 0.0
+                        || radius <= reach * (1.0 + slope.abs())
+                        || meridian <= slope.abs() * reach
+                    {
+                        f64::INFINITY
+                    } else {
+                        let turn = speed * speed / lower;
+                        let direction = acceleration / lower + 3.0 * turn / lower;
+                        acceleration
+                            + (slope.abs() * (2.0 * acceleration + 3.0 * turn)
+                                + (meridian + slope.abs() * reach) * direction)
+                                / denominator
+                    }
+                }
+                _ => return Err(Refusal::Unbounded),
+            };
+            Ok(bound * h * h / 8.0)
+        },
+    ) else {
+        return None;
+    };
+    let points = curve.pole_count();
+    budget.largest_grid = budget.largest_grid.max(points);
+    budget.poles = budget.poles.checked_sub(points)?;
+    Some(SolvedCurveGeometry::Nurbs(curve))
 }
 
 pub(super) fn conic(
