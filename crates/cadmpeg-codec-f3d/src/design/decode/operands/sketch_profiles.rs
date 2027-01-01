@@ -1266,6 +1266,9 @@ pub(crate) struct SketchlessProfile {
     /// The number of selected faces, for a selection of faces that the design
     /// lost and uses from its cache. Such a selection has no groups.
     pub(crate) cached_faces: Option<usize>,
+    /// Whether an occurrence can turn the normal in the component of the
+    /// Extrude.
+    pub(crate) is_turned: bool,
 }
 
 pub(crate) fn sketchless_profiles(
@@ -1319,6 +1322,7 @@ pub(crate) fn sketchless_profiles(
             normal,
             groups,
             cached_faces: None,
+            is_turned: false,
         });
     }
     Ok(found)
@@ -1432,6 +1436,7 @@ pub(crate) fn unregistered_sketch_profiles(
             normal,
             groups: selection.groups.clone(),
             cached_faces: None,
+            is_turned: false,
         });
     }
     Ok(found)
@@ -1482,6 +1487,7 @@ pub(crate) fn absent_sketch_operands(
             normal,
             groups: region_groups(selection),
             cached_faces: None,
+            is_turned: false,
         });
     }
     Ok(found)
@@ -1530,6 +1536,7 @@ pub(crate) fn cached_face_profiles(
             normal,
             groups: Vec::new(),
             cached_faces: Some(members.len()),
+            is_turned: false,
         });
     }
     Ok(found)
