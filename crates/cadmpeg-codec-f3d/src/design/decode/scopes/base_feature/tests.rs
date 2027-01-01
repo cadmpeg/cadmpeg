@@ -4,21 +4,26 @@
 
 use super::paste_groups::{MoveGroup, MoveGroups, Placement};
 use super::{
-    timeline_body_owners, timeline_owned_base_feature, PasteNodes, BODY_TO_COMPONENT_TYPE_GUID,
-    NULL_GUID, PASTE_BODIES_TYPE_GUID,
+    placed_bodies, timeline_body_owners, timeline_owned_base_feature, PasteNodes,
+    BODY_TO_COMPONENT_TYPE_GUID, NULL_GUID, PASTE_BODIES_TYPE_GUID,
 };
 use crate::design::decode::body_consumers::REMOVE_BODY_TYPE_GUID;
 use crate::loss::F3dLossCode;
-use crate::test_support::{indexed_header, lp_utf16, push_marked_reference, typed_local_reference};
+use crate::test_support::{
+    indexed_header, lp_utf16, push_marked_reference, push_reference_u64, typed_local_reference,
+};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_f3d_native::records::feature::base_feature::{
     DesignBaseFeatureConstruction, DesignMovePlacements, DesignMovedBody, DesignPasteSource,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
-use cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID;
+use cadmpeg_f3d_native::records::presentation::{
+    BODY_PRESENTATION_TYPE_GUID, BROWSER_NODE_TYPE_GUID,
+};
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::{LossKind, LossNote};
+use cadmpeg_test_support::bytes::push_lp;
 use std::collections::HashMap;
 
 const OWNER: u32 = 50;
@@ -550,4 +555,102 @@ fn a_compact_count_field_can_set_the_flag_of_its_null_reference() {
         .unwrap();
     assert_eq!(read(&scope, 0, 0), Some((vec![61], None)));
     assert_eq!(read(&scope, 1, 0), None);
+}
+
+/// The construction of a scope with one body that is based on faces. The object
+/// has the type `owner_type`. The scope names the parameter body 71 and the
+/// browser node 75, which names the body 61 and the scope `creator`.
+fn based_on_faces(
+    owner_type: &str,
+    creator: u32,
+    nodes: u32,
+) -> Option<DesignBaseFeatureConstruction> {
+    const NODE: u32 = 75;
+    const RESULT: u32 = 77;
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"300", OWNER);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    push_reference_u64(&mut bytes, 81);
+    push_reference_u64(&mut bytes, u64::from(SCOPE));
+    bytes.extend_from_slice(&[0; 28]);
+    indexed_header(&mut bytes, *b"264", OWNER);
+    indexed_header(&mut bytes, *b"302", NODE);
+    bytes.extend_from_slice(&[0; 10]);
+    lp_utf16(&mut bytes, REMOVAL_KEY);
+    bytes.extend_from_slice(&[0, 1]);
+    push_reference_u64(&mut bytes, 61);
+    push_reference_u64(&mut bytes, u64::from(creator));
+    let start = bytes.len();
+    indexed_header(&mut bytes, *b"301", SCOPE);
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.push(1);
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    push_lp(&mut bytes, "TagBodyBasedOnFaces");
+    push_lp(&mut bytes, "IntrinsicMetaTypebool");
+    bytes.push(1);
+    bytes.extend_from_slice(&[0, 0, 0, 0, 0, 1]);
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    push_reference_u64(&mut bytes, 71);
+    bytes.push(0);
+    push_reference_u64(&mut bytes, u64::from(RESULT));
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&nodes.to_le_bytes());
+    push_reference_u64(&mut bytes, u64::from(NODE));
+    let reference_count = bytes.len();
+    bytes.resize(reference_count + 512, 0);
+    let mut scope = owned_scope(start, reference_count);
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = ReferenceRun::unlocated(vec![RESULT]);
+            draft.layout_fixture_references();
+            draft.paired_byte_offset = draft.kind_offset + 96;
+            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let row = |guid, record: u32| {
+        crate::design::test_support::segment_type(
+            "f3d:Design1/MetaStream.dat:design-type#0".into(),
+            0,
+            guid,
+            1,
+            vec![u64::from(record)],
+        )
+    };
+    let types = [row(owner_type, OWNER), row(BROWSER_NODE_TYPE_GUID, NODE)];
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
+    let owners = timeline_body_owners(&bytes, &records, types.iter());
+    let nodes = PasteNodes {
+        placed: placed_bodies(&bytes, &records, types.iter()),
+        ..PasteNodes::default()
+    };
+    crate::test_support::with_decode_context(|ctx| {
+        timeline_owned_base_feature(
+            ctx,
+            View::over_retained(&bytes),
+            &scope,
+            &owners[&SCOPE],
+            &nodes,
+            &mut Vec::new(),
+        )
+        .unwrap()
+    })
+}
+
+/// f3d.md: the scope names the parameter body and the browser node of the
+/// result body, and the node names the scope as its creator.
+#[test]
+fn a_body_to_component_scope_based_on_faces_states_the_body_of_its_node() {
+    let construction =
+        based_on_faces(BODY_TO_COMPONENT_TYPE_GUID, SCOPE, 1).expect("the body of the node");
+    assert_eq!(construction.timeline_owner(), Some(OWNER));
+    assert!(construction.body_entity_suffixes().eq([61]));
+    for (owner_type, creator, nodes) in [
+        (PASTE_BODIES_TYPE_GUID, SCOPE, 1),
+        (BODY_TO_COMPONENT_TYPE_GUID, OWNER, 1),
+        (BODY_TO_COMPONENT_TYPE_GUID, SCOPE, 2),
+    ] {
+        assert_eq!(based_on_faces(owner_type, creator, nodes), None);
+    }
 }

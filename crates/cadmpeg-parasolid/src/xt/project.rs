@@ -1409,7 +1409,12 @@ pub(crate) fn emit_topology(
                 Some(((oriented, reverse_edge), reading)) => {
                     param_range =
                         (reverse_edge || reading != EdgeRangeReading::Domain).then_some(oriented);
-                    if reading == EdgeRangeReading::Vertices {
+                    if param_range.is_some()
+                        && matches!(
+                            reading,
+                            EdgeRangeReading::Domain | EdgeRangeReading::Vertices
+                        )
+                    {
                         annotations.derived(&id, "carrier.param_range")?;
                     }
                     match reading {
@@ -2104,13 +2109,8 @@ pub(crate) fn emit_topology(
                 ));
             }
         }
-        let attached_pcurve_use_range = pcurve.as_ref().and_then(|pcurve_id| {
-            let Some(range) = pcurve_use_range else {
-                return stated_range
-                    .is_none()
-                    .then(|| extended_pcurve_domains.get(pcurve_id).copied())
-                    .flatten();
-            };
+        let mut attached_pcurve_use_range = pcurve.as_ref().and_then(|pcurve_id| {
+            let range = pcurve_use_range?;
             let geometry = pcurve_indices
                 .get(pcurve_id)
                 .and_then(|index| ir.geometry.pcurves.get(*index))
@@ -2122,6 +2122,14 @@ pub(crate) fn emit_topology(
         });
         if pcurve.is_some() && stated_range.is_some() && attached_pcurve_use_range.is_none() {
             dropped_pcurve_intervals += 1;
+        }
+        if stated_range.is_none() {
+            attached_pcurve_use_range = pcurve
+                .as_ref()
+                .and_then(|pcurve| extended_pcurve_domains.get(pcurve).copied());
+            if attached_pcurve_use_range.is_some() {
+                annotations.derived(&id, "pcurves.0.parameter_range")?;
+            }
         }
         if pcurve.is_none() {
             if let Some((_support, geometry, parameter_range, fit_tolerance)) =

@@ -5195,16 +5195,6 @@ fn inline_surface_body(
     }
     if kind == SurfaceKind::Extrusion(ExtrusionVariant::Linear) {
         if let Some(ruled) = ruled_arc_z::decode_ruled_arc_z_body(body, cache) {
-            for (rail, index) in [ruled.frame.first, ruled.frame.second].iter().zip([1, 2]) {
-                if rail.arc_z().is_some_and(|arc| arc.end_bound_assumed) {
-                    losses.push(crate::loss::CreoLossCode::RuledArcEndBoundAssumed.note(
-                        format!(
-                            "Surface {} rail {index} assumes t1 = t0 + pi from opposite endpoints and token 11",
-                            row.id
-                        ),
-                    ));
-                }
-            }
             return Ok(Some(InlineSurfaceBody {
                 rotation_frame: false,
                 terminal_close: ruled.terminal_close,

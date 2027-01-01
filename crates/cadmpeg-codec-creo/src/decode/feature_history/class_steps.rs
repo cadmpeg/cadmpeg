@@ -182,7 +182,7 @@ fn face_part(scan: &ContainerScan, feature: u32) -> Option<(u32, u32)> {
     (source.feature_id != feature).then_some((source.id, entry.entity_id))
 }
 
-fn references<'a>(scan: &'a ContainerScan<'_>, feature: u32) -> Vec<Entry<'a>> {
+pub(super) fn references<'a>(scan: &'a ContainerScan<'_>, feature: u32) -> Vec<Entry<'a>> {
     scan.framing
         .sections
         .iter()

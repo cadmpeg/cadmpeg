@@ -838,7 +838,7 @@ pub(super) fn compute_edge_unit(
     let curve_decoded = curve_unit.is_some_and(|cu| cu.curve_decoded);
     let curve_slot = curve_ref.filter(|_| curve_decoded);
     let curve_record = curve_slot.and_then(|c| Some((graph.kind(c)?, graph.record(c)?)));
-    let param_range = entity::edge_chart_range(r, curve_record);
+    let param_range = entity::edge_chart_range(r, curve_record).map(|range| range.ends);
 
     let edge_id = minter.edge(edge_slot);
     let record_index = entity::native_index(r)?;

@@ -7,6 +7,7 @@ use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::path_features::DesignPathFeatureConstruction;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
+mod early_lofts;
 mod stored_flags;
 
 #[test]
