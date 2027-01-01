@@ -69,7 +69,7 @@ fn before(named: &[i64]) -> AsmHistoricalTopology {
 }
 
 /// A Hole step that updates face 6 of body 1 alone.
-fn step(before: AsmHistoricalTopology) -> AsmHistory {
+fn step(before: &AsmHistoricalTopology) -> AsmHistory {
     let state = |id, previous, updated| {
         let (mut state, _, _) = linked_state(id, previous);
         state.parent = HISTORY.to_owned();
@@ -125,7 +125,7 @@ fn start(named: &[i64], resolved: &[i64]) -> Option<(u32, i64, StartFaceEvidence
                 edge_operands: &[],
                 edge_identities: &[],
                 entity_operands: &[],
-                histories: &[step(before(named))],
+                histories: &[step(&before(named))],
                 scope_histories: &ScopeHistories::default(),
             },
         )
