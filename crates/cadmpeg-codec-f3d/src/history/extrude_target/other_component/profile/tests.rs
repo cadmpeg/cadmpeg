@@ -259,7 +259,7 @@ fn a_profile_member_that_a_later_feature_changes_takes_the_face_before_it() {
     let mut planes = AsmHistoricalTopology::clone(&source.topology(&source.states()[0]).unwrap());
     planes
         .persistent_subentity_tags
-        .push(face_name_tag(101, "face0", &[0, 9]));
+        .push(face_name_tag(103, "face0", &[0, 9]));
     let histories = [
         history(
             "a",
