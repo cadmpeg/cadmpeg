@@ -344,14 +344,18 @@ fn an_identified_section_source_stands_at_its_place_only() {
 }
 
 #[test]
-fn two_complete_section_sources_bind_only_where_they_agree() {
-    for (second, bound) in [(19, true), (11, false)] {
+fn the_earlier_of_two_contradicting_section_sources_binds() {
+    for (second, contradicting) in [(19, false), (11, true)] {
         let mut input = input(false, false, false);
         section_records(&mut input, &[(41, 19, 0), (85, second, 0)]);
         assert!(!follows_version_word(&input));
+        let found = crate::resolved_features::selections::contradicting_sources_at(
+            &input.lane.native_payload,
+            input.section_prefix,
+        );
+        assert_eq!(found, contradicting);
         enrich(&mut input);
-        assert_eq!(profile(&input) == Some("section"), bound);
-        assert_ne!(profile(&input), Some("prior"));
+        assert_eq!(profile(&input), Some("section"));
     }
 }
 
