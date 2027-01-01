@@ -1299,7 +1299,8 @@ pub struct DesignParameterScope {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub history_inferred: bool,
     /// The one kind of the bodies with faces that the history transition of a
-    /// new-body `Loft` or `Sweep` without a stored form inserts.
+    /// new-body `Loft` or `Sweep` without a stored form or without an output
+    /// body inserts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inserted_body_kind: Option<cadmpeg_ir::topology::BodyKind>,
     /// The product definition that owns the feature.
@@ -4987,6 +4988,15 @@ impl DesignParameterScope {
                 .as_ref()
                 .is_some_and(|sweep| sweep.construction.is_some()),
             _ => false,
+        }
+    }
+
+    /// The record of the group of guide faces that a short six-lane `Sweep`
+    /// scope names.
+    pub fn sweep_guide_faces(&self) -> Option<u32> {
+        match &self.payload {
+            DesignScopePayload::Sweep(Some(sweep)) => sweep.construction.as_ref()?.guide_faces,
+            _ => None,
         }
     }
 

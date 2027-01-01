@@ -1363,16 +1363,6 @@ pub(crate) mod inline_mesh_topology {
     pub(crate) const CORNER_COUNT_COPY: usize = 40;
 }
 
-/// Byte offsets for the `mesh_face_groups_scope_prefix` record.
-///
-/// Spec §3.1. Record length 21 B.
-pub(crate) mod mesh_face_groups_scope_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 21;
-    /// Offset of `zero_run` (`bytes[10]`). Spec §3.1.
-    pub(crate) const ZERO_RUN: usize = 11;
-}
-
 /// Byte offsets for the `mesh_face_group_uuid` record.
 ///
 /// Spec §3.1. Record length 40 B.
@@ -4991,24 +4981,28 @@ pub(crate) mod revolve_axis_tracking_carrier {
 
 /// Byte offsets for the `early_distance_extrude_absent_prefix` record.
 ///
-/// Spec §3.1. Record length 34 B.
+/// Spec §3.1. Record length 57 B.
 ///
 /// ```text
-/// Offsets are relative to the early distance-only Extrude primary indexed header. The scope reference-count field is at offset 208.
+/// Offsets are relative to the early distance-only Extrude primary indexed header. The scope reference-count field is at offset 208 for one-sided travel with one body or body-group reference.
 /// ```
 pub(crate) mod early_distance_extrude_absent_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 57;
     /// Offset of `absent_prefix` (`u8`). Spec §3.1.
     pub(crate) const ABSENT_PREFIX: usize = 20;
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 21;
+    /// Offset of `profile_normal` (`f64[3]`, little-endian). Spec §3.1.
+    pub(crate) const PROFILE_NORMAL: usize = 33;
 }
 
 /// Byte offsets for the `early_distance_extrude_present_prefix` record.
 ///
-/// Spec §3.1. Record length 38 B.
+/// Spec §3.1. Record length 61 B.
 ///
 /// ```text
-/// Offsets are relative to the early distance-only Extrude primary indexed header. The scope reference-count field is at offset 212.
+/// Offsets are relative to the early distance-only Extrude primary indexed header. The scope reference-count field is at offset 212 for one-sided travel with one body or body-group reference.
 /// ```
 pub(crate) mod early_distance_extrude_present_prefix {
     /// Offset of `prefix_value` (`u32`, little-endian). Spec §3.1.

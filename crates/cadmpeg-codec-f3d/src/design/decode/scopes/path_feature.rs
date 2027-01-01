@@ -426,6 +426,88 @@ fn referenced_boolean_revolve_frame(length: u64, count: usize) -> bool {
     matches!((length, count), (373, 8) | (384, 9))
 }
 
+struct OneAnglePrologue {
+    operation: usize,
+    project_axis: usize,
+    solid: usize,
+    zero_flags: usize,
+    angle_reference: usize,
+}
+
+const MARKED_ONE_ANGLE: OneAnglePrologue = OneAnglePrologue {
+    operation: referenced_revolve::OPERATION,
+    project_axis: referenced_revolve::PROJECT_AXIS,
+    solid: referenced_revolve::SOLID,
+    zero_flags: referenced_revolve::ZERO_FLAGS,
+    angle_reference: referenced_revolve::ANGLE_REFERENCE_MARKER,
+};
+
+const UNMARKED_ONE_ANGLE: OneAnglePrologue = OneAnglePrologue {
+    operation: unmarked_revolve::OPERATION,
+    project_axis: unmarked_revolve::PROJECT_AXIS,
+    solid: unmarked_revolve::SOLID,
+    zero_flags: unmarked_revolve::ZERO_FLAGS,
+    angle_reference: unmarked_revolve::ANGLE_REFERENCE,
+};
+
+/// The prologue of a referenced-angle frame whose result-body node list
+/// directly follows its profile-group reference, without the zero word of the
+/// other frames.
+fn angle_prologue_before_adjacent_lists(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    start: usize,
+) -> Option<OneAnglePrologue> {
+    let at = |delta: usize| start.checked_add(delta);
+    let marked = bytes.get(at(referenced_revolve::MARKER)?) == Some(&1)
+        && View::u32_le_at(bytes, at(referenced_revolve::ZERO_VALUE)?) == Some(0)
+        && View::u32_le_at(bytes, at(referenced_revolve::EXTENT_KIND)?) == Some(2)
+        && matches!(
+            bytes.get(at(referenced_revolve::DIRECTION_KIND)?),
+            Some(&(0 | 1))
+        );
+    let unmarked = bytes.get(at(unmarked_revolve::ZERO_RUN)?..at(unmarked_revolve::OPERATION)?)?
+        == [0; 10]
+        && View::u32_le_at(bytes, at(unmarked_revolve::EXTENT_KIND)?)
+            == Some(unmarked_revolve::EXTENT_KIND_VALUE)
+        && bytes.get(at(unmarked_revolve::DIRECTION_KIND)?)
+            == Some(&unmarked_revolve::DIRECTION_KIND_VALUE);
+    let prologue = match (marked, unmarked) {
+        (true, false) => MARKED_ONE_ANGLE,
+        (false, true) => UNMARKED_ONE_ANGLE,
+        _ => return None,
+    };
+    let ordered = |at: usize| {
+        let target = marked_record_reference(bytes, at)?;
+        scope
+            .names_record(target)
+            .then(|| at.checked_add(MARKED_REFERENCE_LEN))?
+    };
+    let null_slot = |at: usize| (bytes.get(at) == Some(&0)).then(|| at.checked_add(1))?;
+    let axis_group = ordered(at(prologue.angle_reference)?)?;
+    let start_record = null_slot(ordered(axis_group)?)?;
+    let profile_count = null_slot(ordered(start_record)?)?;
+    if View::u32_le_at(bytes, profile_count)? != 1 {
+        return None;
+    }
+    let nodes_at = ordered(profile_count.checked_add(4)?)?;
+    let (nodes, zero_word) = located_references_at(bytes, nodes_at, false)?;
+    if View::u32_le_at(bytes, zero_word)? != 0 {
+        return None;
+    }
+    let (body_groups, guid) = located_references_at(bytes, zero_word.checked_add(4)?, false)?;
+    let guid_end = guid
+        .checked_add(4)?
+        .checked_add(usize::try_from(NULL_GUID_UNITS).ok()?.checked_mul(2)?)?;
+    let new_body =
+        extrude_operation_at(bytes, at(prologue.operation)?)? == DesignExtrudeOperation::NewBody;
+    (View::u32_le_at(bytes, guid)? == NULL_GUID_UNITS
+        && guid_end.checked_add(3)? == usize::try_from(scope.reference_count_offset()).ok()?
+        && nodes.is_empty() != new_body
+        && body_groups.len() == usize::from(!new_body))
+    .then_some(prologue)
+}
+
 fn referenced_angle_revolve_construction(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -436,7 +518,14 @@ fn referenced_angle_revolve_construction(
         return None;
     }
     let at = |delta: usize| start.checked_add(delta);
-    let (operation, project_axis, solid, zero_flags, angle_reference) = match (
+    let adjacent_lists = angle_prologue_before_adjacent_lists(bytes, scope, start);
+    let OneAnglePrologue {
+        operation,
+        project_axis,
+        solid,
+        zero_flags,
+        angle_reference,
+    } = match (
         one_body_revolve_length(bytes, scope)?,
         scope.reference_members().len(),
     ) {
@@ -466,13 +555,7 @@ fn referenced_angle_revolve_construction(
                     Some(&(0 | 1))
                 ) =>
         {
-            (
-                referenced_revolve::OPERATION,
-                referenced_revolve::PROJECT_AXIS,
-                referenced_revolve::SOLID,
-                referenced_revolve::ZERO_FLAGS,
-                referenced_revolve::ANGLE_REFERENCE_MARKER,
-            )
+            MARKED_ONE_ANGLE
         }
         (length @ (369 | 379), 8)
             if (length == 369 || tail_second_reference(bytes, scope).is_some())
@@ -484,15 +567,9 @@ fn referenced_angle_revolve_construction(
                 && bytes.get(at(unmarked_revolve::DIRECTION_KIND)?)
                     == Some(&unmarked_revolve::DIRECTION_KIND_VALUE) =>
         {
-            (
-                unmarked_revolve::OPERATION,
-                unmarked_revolve::PROJECT_AXIS,
-                unmarked_revolve::SOLID,
-                unmarked_revolve::ZERO_FLAGS,
-                unmarked_revolve::ANGLE_REFERENCE,
-            )
+            UNMARKED_ONE_ANGLE
         }
-        _ => return None,
+        _ => adjacent_lists?,
     };
     if !matches!(bytes.get(at(project_axis)?), Some(0 | 1))
         || bytes.get(at(zero_flags)?..at(angle_reference)?)? != [0; 3]
@@ -797,6 +874,7 @@ pub(super) fn marker_one_revolve_assumed_length(
         && !matches!(length, 345 | 355 | 367)
         && one_body_revolve_length(bytes, scope) != Some(351)
         && !referenced_boolean_revolve_frame(length, scope.reference_members().len())
+        && angle_prologue_before_adjacent_lists(bytes, scope, start).is_none()
     {
         Some(length)
     } else {
@@ -1397,6 +1475,7 @@ pub(super) fn exact_path_feature_construction(
                     profile_scaling: six
                         .then(|| sweep_profile_scaling(bytes, op_offset, form))
                         .flatten(),
+                    guide_faces: sweep_guide_faces(bytes, op_offset, form),
                     chain_selection: sweep_chain_selection(scope_body, op_offset, form),
                     solid_flag: six
                         .then(|| sweep_solid_flag_offset(scope_body, op_offset, form))
@@ -1548,6 +1627,17 @@ fn sweep_names_rail(bytes: &[u8], operation: usize, form: SweepForm) -> bool {
             !names(faces) && names(rail)
         }
     }
+}
+
+/// The record that the guide-face reference of the short six-lane controls names.
+fn sweep_guide_faces(bytes: &[u8], operation: usize, form: SweepForm) -> Option<u32> {
+    let typed = match form {
+        SweepForm::ShortSix => false,
+        SweepForm::TypedShortSix => true,
+        SweepForm::Two | SweepForm::Six => return None,
+    };
+    let [faces, ..] = short_sweep_fields(typed)?;
+    cadmpeg_f3d_native::bytes::local_reference_target(bytes, operation.checked_add(faces)?, typed)
 }
 
 fn sweep_profile_scaling(

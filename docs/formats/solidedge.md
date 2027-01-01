@@ -1673,7 +1673,7 @@ and its state flags at offset 15:
 | Offset | Field |
 | ---: | --- |
 | 8 | `u8` dimension kind |
-| 11 | `u8` linear orientation flags (bits `0x05`: `0x00` horizontal, `0x04` vertical, `0x01` aligned; bit `0x80`: concentric radial difference when byte 12 is `1`) |
+| 11 | `u8` linear orientation flags (bits `0x05`: `0x00` horizontal, `0x04` vertical, `0x01` aligned; bit `0x80`: concentric radial difference when byte 12 is `1`); in an angle with one operand, bit `0x04` selects the sketch axis |
 | 12 | `u8` radial-difference flag (`1` for concentric radial difference when bit `0x80` of byte 11 is set) |
 | 15 | `u8` state flags; bit `0x01` is set for a driving dimension |
 | 17 | `u8` legacy measure flags; bit `0x01` selects an axis distance |
@@ -1682,7 +1682,7 @@ and its state flags at offset 15:
 | ---: | --- |
 | 1 | linear distance |
 | 2 | radius |
-| 3 | angle between two lines |
+| 3 | angle between two lines, or between one line and a sketch axis |
 | 4 | diameter |
 | 5 | diameter, single-operand extended form |
 | 9 | distance from a reference line |
@@ -1768,6 +1768,9 @@ line, the value is the perpendicular distance from that line to the selected
 point of the other operand. The orientation flags do not give that distance. A
 nonzero reference must name one of the two operands.
 
+In an angle with one operand, the word is zero, or its meaning is not known. The
+rule for that angle follows below.
+
 In a dimension of kind `1` between two sketch curves at the count offsets `144`,
 `124` and `100`, this use of the word is an assumption (DR-5496). The decoder first
 reads the parallel lines and the two selected points. Only if neither gives the
@@ -1825,6 +1828,31 @@ between two circles, so the decoder states no relation, and the dimension stays
 unread (DR-4524). A record of kind `1` with bit `0x80` of byte 11 set and byte
 12 equal to `0`, or with byte 12 equal to `1` and bit `0x80` clear, has no known
 meaning and stays unread, also when an operand is a topology proxy.
+
+A dimension of kind `3` with two operands is the angle between two lines. With
+one operand, it is the angle between that sketch line and an axis of the sketch.
+Bit `0x04` of byte 11 selects the axis: set for the local y axis, clear for the
+local x axis. This applies at the count offsets `144`, `124`, `112`, `100`, `92`
+and `88` when the reference word is zero. The value is in radians. Let `h` be
+the direction of the line from its start to its end, measured counterclockwise
+from the axis. The value is `h`, `2π - h`, `π - h` or `π + h`. Two lines have
+the same four sectors. The bits `0x08`, `0x10` and `0x20` of byte 11 differ
+between these records, and their meaning is not known (DR-4524).
+
+The decoder states the axis as `Operand::Frame(XAxis / YAxis)` and first, then
+the line, without a sector. It compares the value with the axis of the bit only.
+A value that no sector of that axis gives is counted in
+`sketch.relation-disagrees`, also when the other axis gives it. A dimension with
+one operand stays unread in `sketch.relations-unread` in these cases:
+
+- The reference word is not zero. The value then agrees with neither axis, and
+  its meaning is not known.
+- The count is at offset `140`, `136`, `120` or `104`. The axis bit and the
+  reference word are not known in these forms.
+- The operand is not a line.
+
+An angle of zero or less, or of `2π` or more, stays unread for one operand and
+for two.
 
 An operand of a relation can name a `CLSID_JMTopologyProxy` in place of a
 sketch curve. The proxy then stands for a model edge, a reference plane seen
