@@ -1095,6 +1095,7 @@ fn occurrence_placements(
     let mut result = BTreeMap::new();
     let mut context_candidates = BTreeMap::<u64, Vec<u64>>::new();
     let mut assumed_frames = BTreeSet::new();
+    let mut crossed_items = BTreeSet::new();
     for (record_id, record) in exchange.entities("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION") {
         let Some(placement) = relations.placement(record) else {
             continue;
@@ -1107,6 +1108,9 @@ fn occurrence_placements(
                 result.insert(placement.usage, transform);
                 if !placement.same_frames {
                     assumed_frames.insert(placement.usage);
+                }
+                if placement.crossed_items {
+                    crossed_items.insert(placement.usage);
                 }
             }
             Ok(None) => {}
@@ -1286,12 +1290,21 @@ fn occurrence_placements(
             inferred.len()
         )));
     }
-    assumed_frames.retain(|usage| result.contains_key(usage) && !ambiguous.contains_key(usage));
+    for usages in [&mut assumed_frames, &mut crossed_items] {
+        usages.retain(|usage| result.contains_key(usage) && !ambiguous.contains_key(usage));
+    }
     if !assumed_frames.is_empty() {
         losses.push(StepLossCode::OccurrencePlacementInferred.note(format!(
             "{} NEXT_ASSEMBLY_USAGE_OCCURRENCE record(s) take their placement from a representation in another context than the product's own, which an untransformed SHAPE_REPRESENTATION_RELATIONSHIP joins to it; the two coordinate systems are assumed to agree: {}",
             assumed_frames.len(),
             join_product_references(assumed_frames.iter().copied())
+        )));
+    }
+    if !crossed_items.is_empty() {
+        losses.push(StepLossCode::OccurrencePlacementInferred.note(format!(
+            "{} NEXT_ASSEMBLY_USAGE_OCCURRENCE record(s) have a placement whose two transformation items are each listed by the representation at the other end of the relation; the item lists are taken as correct where both ends are the products' own representations, and the order of the items elsewhere: {}",
+            crossed_items.len(),
+            join_product_references(crossed_items.iter().copied())
         )));
     }
     OccurrencePlacements {
@@ -1397,6 +1410,9 @@ struct OccurrencePlacementDefinition {
     source: OccurrencePlacementSource,
     /// Each endpoint has the coordinate system of its product's representation.
     same_frames: bool,
+    /// Each transformation item is listed by the endpoint opposite to its
+    /// position.
+    crossed_items: bool,
 }
 
 /// The relations that place usages, read against the product definitions.
@@ -1448,17 +1464,19 @@ impl OccurrenceRelations<'_> {
         if child_to_parent == parent_to_child {
             return None;
         }
+        let own_ends = (first.representation, second.representation) == ends;
+        let mut crossed_items = false;
         let source = if transform.partial("ITEM_DEFINED_TRANSFORMATION").is_some() {
             let item_one = named_parameter(transform, "ITEM_DEFINED_TRANSFORMATION", 2)
                 .and_then(ValueExt::reference)?;
             let item_two = named_parameter(transform, "ITEM_DEFINED_TRANSFORMATION", 3)
                 .and_then(ValueExt::reference)?;
-            let (from_id, to_id) =
-                if child_to_parent == self.items_are_crossed(ends, item_one, item_two) {
-                    (item_two, item_one)
-                } else {
-                    (item_one, item_two)
-                };
+            crossed_items = self.items_are_crossed(ends, item_one, item_two);
+            let (from_id, to_id) = if child_to_parent == (crossed_items && own_ends) {
+                (item_two, item_one)
+            } else {
+                (item_one, item_two)
+            };
             OccurrencePlacementSource::ItemDefined { from_id, to_id }
         } else if transform
             .partial("CARTESIAN_TRANSFORMATION_OPERATOR_3D")
@@ -1475,6 +1493,7 @@ impl OccurrenceRelations<'_> {
             usage,
             source,
             same_frames: first.same_context && second.same_context,
+            crossed_items,
         })
     }
 

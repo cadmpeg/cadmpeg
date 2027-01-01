@@ -238,6 +238,11 @@ fn ps02_transform_items_belong_to_the_representations_that_list_them() {
     ] {
         let result = decode_patched(source, &[(positional, items)], "");
         assert_eq!(stated_child_x(&result), 25.0, "{relation}");
+        assert_eq!(
+            charges(&result, StepLossCode::OccurrencePlacementInferred),
+            relation.ends_with("crossed"),
+            "{relation}"
+        );
     }
 }
 
@@ -313,14 +318,6 @@ fn an_occurrence_relation_reaches_a_definition_through_plain_shape_relationships
 #42=SHAPE_REPRESENTATION('',(),#21);
 #43=SHAPE_REPRESENTATION_RELATIONSHIP('','',#42,#22);",
         ),
-        (
-            "child, parent to child with crossed items",
-            "#42,#40",
-            "#40=SHAPE_REPRESENTATION('',(#34),#21);
-#41=SHAPE_REPRESENTATION_RELATIONSHIP('','',#40,#23);
-#42=SHAPE_REPRESENTATION('',(#35),#21);
-#43=SHAPE_REPRESENTATION_RELATIONSHIP('','',#22,#42);",
-        ),
     ] {
         let result = decode_related(ends, records);
         assert_eq!(stated_child_x(&result), 25.0, "{case}");
@@ -329,6 +326,32 @@ fn an_occurrence_relation_reaches_a_definition_through_plain_shape_relationships
             "{case}"
         );
     }
+}
+
+/// A representation that stands for the child lists the pose #35 of the usage,
+/// and the parent lists the origin #34. The list is not the child's own, so the
+/// order of the items decides: `rep_1` is the parent and has `transform_item_1`.
+#[test]
+fn crossed_items_of_a_representation_that_stands_for_a_definition_keep_their_order() {
+    let result = decode_patched(
+        ASSEMBLY,
+        &[
+            (
+                "REPRESENTATION_RELATIONSHIP('','',#23,#22)",
+                "REPRESENTATION_RELATIONSHIP('','',#42,#40)",
+            ),
+            (
+                "ITEM_DEFINED_TRANSFORMATION('','',#34,#35)",
+                "ITEM_DEFINED_TRANSFORMATION('','',#35,#34)",
+            ),
+        ],
+        "#40=SHAPE_REPRESENTATION('',(#35),#21);
+#41=SHAPE_REPRESENTATION_RELATIONSHIP('','',#40,#23);
+#42=SHAPE_REPRESENTATION('',(#34),#21);
+#43=SHAPE_REPRESENTATION_RELATIONSHIP('','',#22,#42);",
+    );
+    assert_eq!(stated_child_x(&result), 25.0);
+    assert!(charges(&result, StepLossCode::OccurrencePlacementInferred));
 }
 
 /// A plain relationship between two contexts states no relation of their

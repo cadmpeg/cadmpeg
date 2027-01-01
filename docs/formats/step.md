@@ -3416,11 +3416,17 @@ is `transform_item_2` composed with the inverse of `transform_item_1`. If the
 relationship endpoints are parent-to-child, CADIR swaps the two items before
 computing that same child-to-parent transform. Some writers cross the items:
 `rep_1` lists `transform_item_2`, `rep_2` lists `transform_item_1`, and the
-endpoints do not also list the items in the order of WR2. The item lists then
-decide, and CADIR swaps the two items once more, so each item is read in the
-frame of the representation that lists it. Where the lists do not cross both
-items, the items follow the endpoint order. An endpoint pairing that is absent
-or ambiguous leaves the placement unresolved.
+endpoints do not also list the items in the order of WR2. Such a file
+contradicts WR2, and ISO 10303-43 does not say whether the lists or the order
+is wrong. CADIR decision: where each endpoint is the representation of its own
+product definition, the item lists decide, and CADIR swaps the two items once
+more, so each item is read in the frame of the representation that lists it.
+Where an endpoint only stands for a definition representation (see below), its
+list does not show which frame the product has, and the items follow the
+endpoint order. Both readings charge `product.occurrence-placement-inferred`.
+Where the lists do not cross both items, the items follow the endpoint order
+without a loss. An endpoint pairing that is absent or ambiguous leaves the
+placement unresolved.
 An occurrence placement belongs to its defining relationship and representation
 context. The endpoints of the `SHAPE_REPRESENTATION_RELATIONSHIP` that a
 `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` names are `rep_1`, the shape
