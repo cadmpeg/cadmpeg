@@ -579,6 +579,16 @@ pub(crate) fn prepare_opened<'a>(
             .admit_edit(edit)
             .map_err(|error| error.with_load(&document))?;
     }
+    let format = target.selection.format;
+    if format != Format::Cadir
+        && document
+            .ir()
+            .source
+            .as_ref()
+            .is_some_and(|source| source.format() != format.name().as_str())
+    {
+        loader::components::place(inputs, source.path, &source.options, &mut document)?;
+    }
     let mut write_strictness = policy.strictness.write();
     if let Some(simulation) = policy.simulation {
         add_simulation(&mut document, simulation, &source.options.policy)

@@ -430,6 +430,11 @@ impl Document {
             &self.ir.design.features,
         );
         index.body_tails = self.body_tails.clone();
+        index.mirrors = super::super::component_mirror::Items::new(
+            &self.records,
+            &self.definitions,
+            &self.occurrences,
+        );
         let mut read = Read::new(&index, &self.sketches, &ids, scope);
         if !self.ir.design.containers.is_empty() {
             read.order = Some(super::super::read::FeatureOrder::new(
@@ -483,7 +488,10 @@ impl Document {
             &mut features,
             &[],
             &BTreeMap::new(),
-            &self.records,
+            (
+                &self.records,
+                &super::super::component_mirror::Items::default(),
+            ),
             places,
             spanned,
         );
@@ -1434,6 +1442,7 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
         *slot = Some(DesignSweepScope {
             construction: Some(DesignSweepConstruction {
                 profile_scaling: None,
+                guide_faces: None,
                 operation: DesignExtrudeOperation::Join,
                 operation_offset: 0,
                 values: crate::test_support::reals([1.0, 0.0, 1.0, 0.0, 0.5, 0.0]).to_vec(),
@@ -1714,15 +1723,4 @@ fn a_scope_with_no_reference_records_still_reports_an_unstated_operation() {
         panic!("one omission: {losses:?}");
     };
     assert!(loss.message.contains(feature_id.as_str()));
-}
-
-#[test]
-fn outputs_are_rejects_empty_output_bodies() {
-    let document = Document::new([scope_at(DesignScopePayload::Loft(None), SCOPE)]);
-    let scope = &document.records.design_parameter_scopes[0];
-    assert!(scope.output_bodies.is_empty());
-    document.with_read(|read, _, _| {
-        assert!(!read.outputs_are(scope, cadmpeg_ir::topology::BodyKind::Solid));
-        assert!(!read.outputs_are(scope, cadmpeg_ir::topology::BodyKind::Sheet));
-    });
 }

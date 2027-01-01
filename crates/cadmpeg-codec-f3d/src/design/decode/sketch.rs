@@ -1071,7 +1071,9 @@ fn in_own_frame(
 }
 
 /// The one placement frame that the scope references. The scope references the
-/// record of its Sketch too, which can have the length of such a frame.
+/// record of its Sketch too, which can have the length of such a frame. Zero
+/// bytes after a byte `1` of another field read as a reference to record 0,
+/// which is no placement frame.
 pub(in crate::design) fn parse_scope_sketch_placement(
     bytes: &[u8],
     frame: &[u8],
@@ -1089,7 +1091,7 @@ pub(in crate::design) fn parse_scope_sketch_placement(
             continue;
         };
         let is_sketch = u64::from(record_index) == entity_id.suffix();
-        if !is_sketch && referenced_indices.insert(record_index) {
+        if record_index != 0 && !is_sketch && referenced_indices.insert(record_index) {
             candidates.extend(parse_sketch_placement_candidates(
                 bytes,
                 scope_record_index,

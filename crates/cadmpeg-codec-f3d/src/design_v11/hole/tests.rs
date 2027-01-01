@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod reference_edges;
+
 use super::*;
 use crate::design_v11::body::tests::{
     edge_at, entity, face_operand_draft, group, names, reference, scope, scope_at, state, Document,

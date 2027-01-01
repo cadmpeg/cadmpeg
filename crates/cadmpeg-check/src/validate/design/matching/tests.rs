@@ -384,3 +384,34 @@ fn empty_faces_bounded_or_meeting_matches_nothing() {
     assert!(matcher.matched(&bounded(&[], &[])).is_empty());
     assert!(matcher.matched(&meeting(&[])).is_empty());
 }
+
+#[test]
+fn a_side_that_matches_no_face_leaves_only_the_entries_of_the_name() {
+    let mut ir = named();
+    let (first, second, _) = adjacent_and_opposite(&ir);
+    let absent = face_name(ir.geometry.faces.len(), None);
+    let edge = bounded(&[face_name(first, None), absent.clone()], &[]);
+    let vertex = meeting(&[face_name(first, None), face_name(second, None), absent]);
+    assert_matches(&ir, &edge, false);
+    assert_matches(&ir, &vertex, false);
+
+    let mut entries = ir.design.names.entries().clone();
+    for (entity, name) in [
+        (EntityRef::Edge(ir.geometry.edges[0].id.clone()), &edge),
+        (
+            EntityRef::Vertex(ir.geometry.vertices[0].id.clone()),
+            &vertex,
+        ),
+    ] {
+        entries.insert(
+            entity,
+            NameEntry {
+                name: Some(name.clone()),
+                ..NameEntry::new()
+            },
+        );
+    }
+    ir.design.names = NameTable::from(entries);
+    assert_matches(&ir, &edge, true);
+    assert_matches(&ir, &vertex, true);
+}

@@ -2258,6 +2258,24 @@ let mut groups=matching_groups();
         };
         super::fallback_face::replace_contradicted_faces(operand, named, withdrawals);
     }
+    if recipe_face.is_none()
+        && operand.resolved_face_slots.is_empty()
+        && !withdrawals.withdrew(operand)
+        && operand.recipe_kind
+            == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
+        && matches!(
+            feature_family,
+            Some(
+                crate::design::DesignFeatureFamily::SurfaceOffset
+                    | crate::design::DesignFeatureFamily::Thicken
+            )
+        )
+    {
+        let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+        if let Some(face) = face_of_own_names(operand, topology, recipe_index, withdrawals) {
+            select_own_face(operand, face, withdrawals);
+        }
+    }
     if operand.resolved_face_slots.is_empty()
         && scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Draft
     {
@@ -2272,6 +2290,11 @@ let mut groups=matching_groups();
                 operand.resolved_face_slots = vec![face];
             }
         }
+        withdrawals.losses.extend(super::draft_neutral::bind(
+            operand,
+            transition,
+            operand_groups,
+        ));
     }
     if operand.resolved_face_slots.is_empty() {
         if let Some(candidates) = legacy_face_candidates {
