@@ -708,6 +708,15 @@ fn a_spun_profile_is_copied_only_where_an_edge_uses_the_curve() {
         .filter(|id| !model.edges.iter().any(|edge| edge.curve() == Some(id)))
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(unused, profiles);
+
+    let copies = model
+        .curves
+        .iter()
+        .map(|curve| curve.id.as_str())
+        .filter(|id| id.ends_with("-profile"))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(built_records::built(&decoded), copies);
 }
 
 #[test]
@@ -814,6 +823,7 @@ fn null_owner_free_vertex_chain_is_kept() {
     );
 }
 
+mod built_records;
 mod computed_ranges;
 mod fin_curve_direction;
 mod mesh_body;

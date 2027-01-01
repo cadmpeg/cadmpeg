@@ -463,20 +463,8 @@ pub enum XtAnnotationSite {
     Mesh,
     /// A surface-intersection curve.
     Intersection,
-    /// A surface-intersection parameter-space curve.
-    IntersectionPcurve,
     /// A parameter-space B-spline curve.
     BCurve2d,
-    /// A tolerant edge intersection.
-    TolerantEdgeIntersection,
-    /// A curve lifted from an edge parameterization.
-    ParametricSurfaceCurve,
-    /// Topology derived from a point-only model.
-    DerivedPointTopology,
-    /// The point synthesized for a closed edge.
-    ClosedEdgePoint,
-    /// The vertex synthesized for a closed edge.
-    ClosedEdgeVertex,
 }
 
 /// The host annotation label profile the shared projection writes through.
@@ -528,13 +516,7 @@ impl XtAnnotationProfile for ParasolidAnnotationProfile {
             XtAnnotationSite::SpunSurface => "SPUN_SURF",
             XtAnnotationSite::Mesh => "MESH",
             XtAnnotationSite::Intersection => "INTERSECTION",
-            XtAnnotationSite::IntersectionPcurve => "INTERSECTION_PCURVE",
             XtAnnotationSite::BCurve2d => "B_CURVE_2D",
-            XtAnnotationSite::TolerantEdgeIntersection => "TOLERANT_EDGE_INTERSECTION",
-            XtAnnotationSite::ParametricSurfaceCurve => "PARAMETRIC_SURFACE_CURVE",
-            XtAnnotationSite::DerivedPointTopology => "derived_point_topology",
-            XtAnnotationSite::ClosedEdgePoint => "CLOSED_EDGE_POINT",
-            XtAnnotationSite::ClosedEdgeVertex => "CLOSED_EDGE_VERTEX",
         }
     }
 }

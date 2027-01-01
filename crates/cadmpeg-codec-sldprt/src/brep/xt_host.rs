@@ -408,7 +408,7 @@ fn decode_site_suffix(
     let body_linear_precision = held_body_linear_precision(&decode);
     release_retained_streams(&mut decode);
     drop_carriers_nothing_uses(ctx, &mut decode, &mut extras)?;
-    derive_boundaries(ctx, solves, &mut decode, stream, &mut extras)?;
+    derive_boundaries(ctx, solves, &mut decode, &mut extras)?;
     cadmpeg_parasolid::xt::project::retain_live_annotations(
         &decode.ir,
         &decode.unknowns,
@@ -964,7 +964,6 @@ fn derive_boundaries(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
     decode: &mut cadmpeg_parasolid::xt::XtDecode,
-    stream: &StreamName,
     extras: &mut HostExtras,
 ) -> Result<(), CodecError> {
     let completion = cadmpeg_parasolid::xt::emitted::project::site::complete_boundaries(
@@ -972,7 +971,6 @@ fn derive_boundaries(
         solves,
         decode,
         &super::identity::SldprtProjectionPolicy,
-        stream,
         &mut cadmpeg_parasolid::xt::emitted::project::ContextEdgeAdmission(
             ctx,
             "admit SLDPRT B-rep entity",

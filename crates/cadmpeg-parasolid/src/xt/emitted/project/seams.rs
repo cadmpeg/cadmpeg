@@ -6,7 +6,7 @@ use super::{
     EdgeAdmission, EdgeId, EmittedProjectionHost, Exactness, FaceId, FaceLoops, FinitePoint3,
     HashMap, IdentityCandidate, IrCoedge, IrLoopBoundary, LoopId, Pcurve, PcurveGeometry, Point,
     PointId, ProjectedBrep, ProjectedSink, Sense, SolvedCurveGeometry, SolvedSurfaceGeometry,
-    StreamHandle, SurfaceGeometry, Vertex, VertexId, XtIdentityKind, XtProjectionSite, XtScopeRole,
+    SurfaceGeometry, Vertex, VertexId, XtIdentityKind, XtProjectionSite, XtScopeRole,
 };
 
 use cadmpeg_ir::geometry::periods::pole_travel;
@@ -27,13 +27,8 @@ pub enum SeamStep {
         /// The new position.
         position: FinitePoint3,
     },
-    /// Write one record's provenance note and derived exactness.
-    Note {
-        /// The record identity.
-        id: cadmpeg_ir::annotations::AnnotationKey,
-        /// The provenance label.
-        tag: &'static str,
-    },
+    /// Mark one record as built by the decoder.
+    Built(cadmpeg_ir::annotations::AnnotationKey),
     /// Charge one admitted B-rep entity.
     Admit,
     /// Push one curve record.
@@ -157,7 +152,6 @@ pub fn apply_seam_rewrites(
 /// Propagates the host's admission refusal.
 pub fn apply_seam_steps(
     sink: &mut ProjectedSink<'_>,
-    stream: &StreamHandle,
     host: &mut dyn EdgeAdmission,
     steps: Vec<SeamStep>,
 ) -> Result<SeamRewrites, CodecError> {
@@ -170,9 +164,8 @@ pub fn apply_seam_steps(
                     .map_err(CodecError::malformed)?;
                 rewrites.points.push((id, position));
             }
-            SeamStep::Note { id, tag } => {
-                sink.annotations.note(&id, stream, 0, Some(tag));
-                sink.annotations.exactness(&id, Exactness::Derived);
+            SeamStep::Built(id) => {
+                sink.annotations.exactness(id, Exactness::Derived);
             }
             SeamStep::Admit => host.admit_entity()?,
             SeamStep::Curve(record) => sink.brep.curves.push(record),
@@ -206,8 +199,6 @@ pub struct BandSeamInputs<'a> {
     pub scope_role: XtScopeRole,
     /// The identity key prefix of a seam, as `<prefix><face key>`.
     pub key_prefix: &'static str,
-    /// The provenance label the seam records share.
-    pub label: &'static str,
     /// The operation named when the face's loop list allocates.
     pub loop_operation: &'static str,
 }
@@ -496,10 +487,7 @@ pub fn synthesize_band_seams(
             cadmpeg_ir::annotations::AnnotationKey::from(&seam_a.id),
             cadmpeg_ir::annotations::AnnotationKey::from(&seam_b.id),
         ] {
-            seams.steps.push(SeamStep::Note {
-                id,
-                tag: inputs.label,
-            });
+            seams.steps.push(SeamStep::Built(id));
         }
         seams.steps.push(SeamStep::Admit);
         seams.steps.push(SeamStep::Curve(Curve::new(
@@ -697,8 +685,6 @@ pub struct SphereSeamInputs<'a> {
     /// The identity key prefix of a seam over one face, as
     /// `<prefix><face ordinal>`.
     pub face_key_prefix: &'static str,
-    /// The provenance label the seam records share.
-    pub label: &'static str,
 }
 
 /// The sphere seam records one synthesis stages, in application order.
@@ -862,10 +848,7 @@ pub fn synthesize_sphere_seams(
                 ..IdentityCandidate::default()
             },
         )?;
-        seams.steps.push(SeamStep::Note {
-            id: (&curve_id).into(),
-            tag: inputs.label,
-        });
+        seams.steps.push(SeamStep::Built((&curve_id).into()));
         seams.steps.push(SeamStep::Admit);
         let curve = Curve::new(
             curve_id.clone(),
@@ -1080,10 +1063,7 @@ pub fn synthesize_sphere_seams(
             cadmpeg_ir::annotations::AnnotationKey::from(&coedge_id),
             cadmpeg_ir::annotations::AnnotationKey::from(&pcurve_id),
         ] {
-            seams.steps.push(SeamStep::Note {
-                id,
-                tag: inputs.label,
-            });
+            seams.steps.push(SeamStep::Built(id));
         }
         seams.steps.push(SeamStep::Admit);
         seams.steps.push(SeamStep::Curve(Curve::new(

@@ -973,7 +973,6 @@ fn decode_one_body(
     let (carrier_losses, completion_messages) = decoded.complete_embedded_boundaries(
         ctx,
         profiles,
-        &name,
         "admit Shapr3D B-rep entity",
         &cadmpeg_ir::identity_namespace!("shapr3d", "brep", "torus-sheet"),
         |loss| Shapr3dLossCode::BodyPartial.note(format!("{label}: {loss}")),

@@ -125,14 +125,7 @@ impl XtAnnotationProfile for SldprtAnnotationProfile {
             XtAnnotationSite::SpunSurface => "00_44",
             XtAnnotationSite::Mesh => "mesh_unsupported",
             XtAnnotationSite::Intersection => "surface_intersection",
-            XtAnnotationSite::IntersectionPcurve => "surface_intersection_uv",
             XtAnnotationSite::BCurve2d => "pcurve",
-            XtAnnotationSite::TolerantEdgeIntersection => "tolerant_edge_intersection",
-            XtAnnotationSite::ParametricSurfaceCurve => "sp_curve",
-            XtAnnotationSite::DerivedPointTopology => "derived_point_topology",
-            XtAnnotationSite::ClosedEdgePoint | XtAnnotationSite::ClosedEdgeVertex => {
-                "derived_closed_circle_seam"
-            }
         }
     }
 }
@@ -166,13 +159,8 @@ impl EmittedProjectionHost for SldprtProjectionPolicy {
             | XtProjectionSite::SpunSurface
             | XtProjectionSite::BlendConstruction
             | XtProjectionSite::OffsetConstruction => XtKeySources::OwnerAttr,
-            XtProjectionSite::RetainedStream | XtProjectionSite::DerivedPointTopology => {
-                XtKeySources::Ordinal
-            }
+            XtProjectionSite::RetainedStream => XtKeySources::Ordinal,
             XtProjectionSite::Pcurve
-            | XtProjectionSite::IntersectionPcurve
-            | XtProjectionSite::ClosedEdgePoint
-            | XtProjectionSite::ClosedEdgeVertex
             | XtProjectionSite::ShellComponent
             | XtProjectionSite::Body
             | XtProjectionSite::Region
@@ -193,7 +181,6 @@ impl EmittedProjectionHost for SldprtProjectionPolicy {
             XtProjectionSite::Point => Some("00_1d"),
             XtProjectionSite::BlendConstruction
             | XtProjectionSite::OffsetConstruction
-            | XtProjectionSite::TolerantEdgeCurve
             | XtProjectionSite::SweptConstruction
             | XtProjectionSite::SpunConstruction
             | XtProjectionSite::Pcurve
@@ -203,7 +190,6 @@ impl EmittedProjectionHost for SldprtProjectionPolicy {
             | XtProjectionSite::SurfaceFrame
             | XtProjectionSite::UnresolvedBody
             | XtProjectionSite::UnresolvedRegion
-            | XtProjectionSite::DerivedPointTopology
             | XtProjectionSite::RetainedStream => None,
             _ => site
                 .annotation_site()

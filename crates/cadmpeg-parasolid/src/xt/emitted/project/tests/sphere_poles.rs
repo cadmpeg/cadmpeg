@@ -96,7 +96,6 @@ fn degenerate_points(brep: &ProjectedBrep) -> Vec<Point3> {
             scope_role: XtScopeRole::Stream(0),
             edge_key_prefix: "sphere-seam:",
             face_key_prefix: "sphere-seam-face:",
-            label: "derived_sphere_seam",
         },
     )
     .unwrap()
@@ -107,12 +106,17 @@ fn degenerate_points(brep: &ProjectedBrep) -> Vec<Point3> {
     steps
         .iter()
         .filter_map(|step| match step {
-            SeamStep::Curve(curve) => match &curve.geometry {
-                CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(point)) => {
-                    Some(point.point().get())
+            SeamStep::Curve(curve) => {
+                assert!(steps.iter().any(
+                    |step| matches!(step, SeamStep::Built(id) if id.as_str() == curve.id.as_str())
+                ));
+                match &curve.geometry {
+                    CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(point)) => {
+                        Some(point.point().get())
+                    }
+                    other => panic!("{other:?}"),
                 }
-                other => panic!("{other:?}"),
-            },
+            }
             _ => None,
         })
         .collect()

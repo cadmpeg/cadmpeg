@@ -5324,7 +5324,6 @@ pub fn complete_boundaries(
     solves: Option<&ReplaySolves>,
     decode: &mut crate::xt::XtDecode,
     policy: &dyn EmittedProjectionHost,
-    stream: &cadmpeg_ir::StreamName,
     admission: &mut dyn super::EdgeAdmission,
 ) -> Result<BoundaryCompletion, CodecError> {
     use std::mem::take;
@@ -5357,7 +5356,7 @@ pub fn complete_boundaries(
         })?;
         let blends = complete_blend_surface_caches(ctx, solves, &mut brep, &stored_spines)?;
         let fitted = complete_parametric_curve_caches(ctx, solves, &mut brep)?;
-        let seams = synthesize_seams(ctx, &mut brep, &mut annotations, policy, stream, admission)?;
+        let seams = synthesize_seams(ctx, &mut brep, &mut annotations, policy, admission)?;
         let derived = derive_boundary_geometry(
             ctx,
             &mut ProjectedSink {
@@ -5670,7 +5669,6 @@ fn synthesize_seams(
     brep: &mut ProjectedBrep,
     annotations: &mut AnnotationBuilder,
     policy: &dyn EmittedProjectionHost,
-    stream: &cadmpeg_ir::StreamName,
     admission: &mut dyn super::EdgeAdmission,
 ) -> Result<super::seams::JoinedLoops, CodecError> {
     use super::seams::{
@@ -5679,7 +5677,6 @@ fn synthesize_seams(
     };
     use super::BrepArenas;
 
-    let stream = cadmpeg_ir::annotations::StreamHandle::new(stream.clone());
     let bands = synthesize_band_seams(
         ctx,
         BrepArenas::of(brep),
@@ -5687,7 +5684,6 @@ fn synthesize_seams(
             policy,
             scope_role: XtScopeRole::Stream(0),
             key_prefix: "seam:",
-            label: "derived_periodic_seam",
             loop_operation: "bind Parasolid band seam loop",
         },
     )?
@@ -5698,7 +5694,6 @@ fn synthesize_seams(
             annotations,
             solves: None,
         },
-        &stream,
         admission,
         bands,
     )?;
@@ -5710,7 +5705,6 @@ fn synthesize_seams(
             scope_role: XtScopeRole::Stream(0),
             edge_key_prefix: "sphere-seam:",
             face_key_prefix: "sphere-seam-face:",
-            label: "derived_sphere_seam",
         },
     )?
     .steps;
@@ -5720,7 +5714,6 @@ fn synthesize_seams(
             annotations,
             solves: None,
         },
-        &stream,
         admission,
         spheres,
     )?;

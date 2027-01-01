@@ -1076,12 +1076,11 @@ fn store_intersection_support_uv_defers_publication_until_commit_fork() {
     let annotation = ParasolidAnnotationProfile;
     let profiles = XtProfiles::new(&identity, &annotation);
     let projection = ParasolidProjectionPolicy::new(profiles);
-    let container_stream = StreamHandle::new(cadmpeg_ir::stream_name!("test:container"));
     let layout = ParasolidFixedLayout;
     let host = XtHost {
         profiles,
         stream_base: 0,
-        container_stream: container_stream.clone(),
+        container_stream: StreamHandle::new(cadmpeg_ir::stream_name!("test:container")),
         codec_format: cadmpeg_ir::design::names::CodecId::new("test").unwrap(),
         part_codec: "test",
         profile: &layout,
@@ -1090,7 +1089,6 @@ fn store_intersection_support_uv_defers_publication_until_commit_fork() {
     let projection_host = XtProjectionHost {
         profiles,
         projection: &projection,
-        container_stream,
         chart_edge_tolerance: false,
         ring_partners: super::RingPartners::Optional,
         unpaired_fin_link: super::super::topology::UnpairedFinLink::Refused,
@@ -1299,12 +1297,11 @@ fn unresolved_intersection_unknown_id_uses_stream_ordinal() {
     let profiles = XtProfiles::new(&identity, &annotation);
     let projection = ParasolidProjectionPolicy::new(profiles);
     let container_scope = XtIdScope::new("test", "c").unwrap();
-    let container_stream = StreamHandle::new(cadmpeg_ir::stream_name!("test:container"));
     let layout = ParasolidFixedLayout;
     let host = XtHost {
         profiles,
         stream_base: 5,
-        container_stream: container_stream.clone(),
+        container_stream: StreamHandle::new(cadmpeg_ir::stream_name!("test:container")),
         codec_format: cadmpeg_ir::design::names::CodecId::new("test").unwrap(),
         part_codec: "test",
         profile: &layout,
@@ -1313,7 +1310,6 @@ fn unresolved_intersection_unknown_id_uses_stream_ordinal() {
     let projection_host = XtProjectionHost {
         profiles,
         projection: &projection,
-        container_stream,
         chart_edge_tolerance: false,
         ring_partners: super::RingPartners::Optional,
         unpaired_fin_link: super::super::topology::UnpairedFinLink::Refused,

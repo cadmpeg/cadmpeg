@@ -20,7 +20,6 @@ use crate::xt::graph::ParsedStreams;
 use crate::xt::identity::{XtAnnotationSite, XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
 use crate::xt::issue::XtLoss;
 use crate::xt::node_kind::NodeKind;
-use crate::xt::policy::EmittedProjectionHost;
 use crate::xt::project::{
     bound_trim_range, closed_edge_curve_point, curve_sense, decoded_tolerance, ends_along_curve,
     ring_bcurve_domain, synthesize_closed_edge_vertex, traverses_closed_curve_once, ClosedEdge,
@@ -414,7 +413,7 @@ fn attach_wire_vertex(
 pub(crate) fn attach_wire_topology(
     ir: &mut CadIr,
     annotations: &mut cadmpeg_ir::AnnotationBuilder,
-    (profiles, projection): (XtProfiles<'_>, &dyn EmittedProjectionHost),
+    profiles: XtProfiles<'_>,
     wires: &[(StreamHandle, StreamWire)],
 ) -> Result<Vec<XtLoss>, CodecError> {
     let mut losses = Vec::new();
@@ -496,10 +495,8 @@ pub(crate) fn attach_wire_topology(
                                 &ClosedEdge {
                                     scope: &scope,
                                     profiles,
-                                    projection,
-                                    edge: (edge.edge_xmt, edge.offset),
+                                    edge_xmt: edge.edge_xmt,
                                     position: *start,
-                                    source_stream: stream,
                                     tolerance,
                                 },
                             )?;
@@ -544,6 +541,7 @@ pub(crate) fn attach_wire_topology(
                             format_args!("wire-shell-{}", shell_fact.shell_xmt),
                         )?;
                         if !region_slots.contains_key(&region) {
+                            annotations.exactness(&region, cadmpeg_ir::Exactness::Derived);
                             region_slots.insert(region.clone(), ir.geometry.regions.len());
                             ir.geometry.regions.push(Region::new(
                                 region.clone(),

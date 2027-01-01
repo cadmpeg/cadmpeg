@@ -25,7 +25,6 @@ use crate::test_support::test_streams::pcurve_topology_partition_stream;
 use crate::test_support::test_streams::prt_with_ext11_intersection;
 use crate::test_support::test_streams::surface_curve_topology_partition_stream;
 use crate::test_support::test_streams::two_support_ext11_charted_intersection_curve_stream;
-use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_parasolid::test_support::fixed_record::{put_f64, put_ref};
 use cadmpeg_parasolid::test_support::fixed_streams::blend_surface_topology_partition_stream;
 use cadmpeg_parasolid::test_support::fixed_streams::bspline_partition_stream;
@@ -817,9 +816,13 @@ fn decode_replaces_ambiguous_ext11_uv_lanes_from_analytic_supports() {
     assert_valid_ir(result.ir());
 }
 
+/// `cadir-v11.md` §3.2: the stream stores no record of the completed pcurve,
+/// with or without the FIN that it bounds.
 #[test]
-fn completed_intersection_support_lane_retains_the_primary_fin_origin() {
-    assert_completed_intersection_support_lane(true);
+fn a_completed_support_lane_has_no_source_record() {
+    for present_fin in [true, false] {
+        assert_completed_intersection_support_lane(present_fin);
+    }
 }
 
 fn assert_completed_intersection_support_lane(present_fin: bool) {
@@ -900,7 +903,6 @@ fn assert_completed_intersection_support_lane(present_fin: bool) {
             ),
         );
         let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-        let source_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:test"));
         let raw = if present_fin {
             let mut primary =
                 cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream();
@@ -927,7 +929,6 @@ fn assert_completed_intersection_support_lane(present_fin: bool) {
                 scope: &XtIdScope::stream("nx", 0).expect("static NX scope"),
                 coedge_start: target_index + 1,
                 procedural_start: 0,
-                source_stream: source_stream.clone(),
                 validated_endpoint_witnesses: &std::collections::BTreeMap::new(),
                 profiles: crate::decode::xt_host::NX_PROFILES,
                 raises: &cadmpeg_parasolid::xt::carrier::support_uv::CompletionLedger::default(),
@@ -945,7 +946,6 @@ fn assert_completed_intersection_support_lane(present_fin: bool) {
             scope: XtIdScope::stream("nx", 0).expect("static NX scope"),
             profiles: crate::decode::xt_host::NX_PROFILES,
             graph: &graph,
-            source_stream,
             coedge_start: 0,
             procedural_start: 0,
         };
@@ -977,21 +977,13 @@ fn assert_completed_intersection_support_lane(present_fin: bool) {
             .pcurves
             .iter()
             .any(|pcurve| pcurve.pcurve == completed.id)));
-        let provenance = annotations.build().provenance;
-        let source = provenance.get(completed.id.as_str());
-        if present_fin {
-            let source = source.expect("completed pcurve has a primary FIN origin");
-            assert_eq!(source.stream(), "nx:test");
-            assert_eq!(
-                source.offset,
-                Some(cadmpeg_core::decode::u64_from_index(
-                    find(&raw, &[0, 17, 0, 42]).expect("primary FIN source offset")
-                ))
-            );
-            assert_eq!(source.tag.as_deref(), Some("INTERSECTION_PCURVE"));
-        } else {
-            assert!(source.is_none());
-        }
+        let annotations = annotations.build();
+        let id = completed.id.as_str();
+        assert!(!annotations.provenance.contains_key(id));
+        assert_eq!(
+            annotations.exactness()[id].entity(),
+            cadmpeg_ir::Exactness::Derived
+        );
     });
 }
 

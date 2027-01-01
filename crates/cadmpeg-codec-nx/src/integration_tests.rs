@@ -376,6 +376,17 @@ fn loopless_sphere_face_is_bounded_by_a_vertex_loop_at_each_pole() {
     heights.sort_by(f64::total_cmp);
     assert_eq!(heights, [-10.0, 10.0]);
     assert_valid(&result);
+
+    let annotations = &result.source_fidelity().annotations;
+    let poles = geometry.loops.iter().map(|record| record.id.as_str());
+    let poles = poles.chain(geometry.vertices.iter().map(|record| record.id.as_str()));
+    for pole in poles.chain(geometry.points.iter().map(|record| record.id.as_str())) {
+        assert!(!annotations.provenance.contains_key(pole), "{pole}");
+        let note = &annotations.exactness()[pole];
+        assert_eq!(note.entity(), cadmpeg_ir::Exactness::Derived, "{pole}");
+    }
+    let face = geometry.faces[0].id.as_str();
+    assert!(annotations.provenance.contains_key(face));
 }
 
 #[test]

@@ -7,12 +7,15 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_test_support::ids::mint;
 
-use super::{attach_wire_topology, whole_curve, StreamWire};
+use super::{
+    attach_wire_topology, whole_curve, StreamWire, WireBodyFact, WireShellFact, WireVertexFact,
+};
 use crate::test_support::with_decode_context;
 use crate::xt::identity::{ParasolidAnnotationProfile, ParasolidIdentityProfile, XtProfiles};
 use crate::xt::issue::XtLoss;
-use crate::xt::policy::ParasolidProjectionPolicy;
 
 #[test]
 fn a_stream_that_transfers_no_wire_reports_what_it_drops() {
@@ -22,7 +25,7 @@ fn a_stream_that_transfers_no_wire_reports_what_it_drops() {
     let losses = attach_wire_topology(
         &mut ir,
         &mut AnnotationBuilder::new(),
-        (profiles, &ParasolidProjectionPolicy::new(profiles)),
+        profiles,
         &[(
             StreamHandle::new(cadmpeg_ir::stream_name!("test:container")),
             StreamWire {
@@ -46,6 +49,67 @@ fn a_stream_that_transfers_no_wire_reports_what_it_drops() {
         }
     ));
     assert!(ir.geometry.bodies.is_empty());
+}
+
+/// The SHELL names no REGION, so the stream stores no record of the region.
+#[test]
+fn the_region_around_a_shell_that_names_none_has_no_source_record() {
+    let mut ir = CadIr::empty();
+    let mut annotations = AnnotationBuilder::new();
+    let identity = ParasolidIdentityProfile::new("test");
+    attach_wire_topology(
+        &mut ir,
+        &mut annotations,
+        XtProfiles::new(&identity, &ParasolidAnnotationProfile),
+        &[(
+            StreamHandle::new(cadmpeg_ir::stream_name!("test:container")),
+            StreamWire {
+                ordinal: 0,
+                bodies: vec![WireBodyFact {
+                    body: mint("test:s0:body#3"),
+                    offset: 10,
+                    shells: vec![WireShellFact {
+                        shell: mint("test:s0:shell#4"),
+                        shell_xmt: 4,
+                        region: None,
+                        offset: 20,
+                        edges: Vec::new(),
+                        vertices: vec![WireVertexFact {
+                            vertex: mint("test:s0:vertex#5"),
+                            point: mint("test:s0:point#6"),
+                            position: FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+                                .expect("a finite point"),
+                            tolerance: None,
+                            offset: 30,
+                        }],
+                    }],
+                }],
+                dropped_bodies: 0,
+                dropped_edges: 0,
+                dropped_vertices: 0,
+            },
+        )],
+    )
+    .expect("the wire attaches");
+    let annotations = annotations.build();
+    let region = ir.geometry.regions[0].id.as_str();
+    assert_eq!(
+        annotations.exactness()[region].entity(),
+        cadmpeg_ir::Exactness::Derived
+    );
+    assert!(!annotations.provenance.contains_key(region));
+    for (stored, offset) in [
+        (ir.geometry.bodies[0].id.as_str(), 10),
+        (ir.geometry.shells[0].id.as_str(), 20),
+        (ir.geometry.vertices[0].id.as_str(), 30),
+    ] {
+        assert_eq!(
+            annotations.provenance[stored].offset,
+            Some(offset),
+            "{stored}"
+        );
+        assert!(!annotations.exactness().contains_key(stored), "{stored}");
+    }
 }
 
 /// The first knot is where the curve starts (`parasolid.md` §5.3).

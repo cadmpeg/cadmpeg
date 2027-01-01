@@ -53,14 +53,6 @@ pub enum XtProjectionSite {
     IntersectionCurve,
     /// A surface-intersection construction.
     IntersectionConstruction,
-    /// A parameter-space curve of an intersection construction.
-    IntersectionPcurve,
-    /// The curve lifted from an edge parameterization.
-    EdgeParametricCurve,
-    /// The construction of an edge-parametric curve.
-    EdgeParametricConstruction,
-    /// A tolerant intersection curve.
-    TolerantEdgeCurve,
     /// A blend surface.
     BlendSurface,
     /// A blend surface construction.
@@ -81,10 +73,6 @@ pub enum XtProjectionSite {
     MeshSurface,
     /// A polyline curve.
     PolylineCurve,
-    /// The point synthesized for a closed edge.
-    ClosedEdgePoint,
-    /// The vertex synthesized for a closed edge.
-    ClosedEdgeVertex,
     /// The frame fields of a stored surface carrier.
     SurfaceFrame,
     /// A surface reference with no decoded carrier.
@@ -97,8 +85,6 @@ pub enum XtProjectionSite {
     UnresolvedRegion,
     /// A retained whole stream record.
     RetainedStream,
-    /// Topology derived from a point-only model.
-    DerivedPointTopology,
     /// A synthetic grouping record.
     SyntheticGrouping,
 }
@@ -124,24 +110,16 @@ impl XtProjectionSite {
             Self::SweptSurface => Some(XtAnnotationSite::SweptSurface),
             Self::SpunSurface => Some(XtAnnotationSite::SpunSurface),
             Self::IntersectionCurve => Some(XtAnnotationSite::Intersection),
-            Self::IntersectionPcurve => Some(XtAnnotationSite::IntersectionPcurve),
-            Self::EdgeParametricCurve | Self::EdgeParametricConstruction => {
-                Some(XtAnnotationSite::ParametricSurfaceCurve)
-            }
-            Self::ClosedEdgePoint => Some(XtAnnotationSite::ClosedEdgePoint),
-            Self::ClosedEdgeVertex => Some(XtAnnotationSite::ClosedEdgeVertex),
             Self::UnresolvedSurface => Some(XtAnnotationSite::UnresolvedSurfaceReference),
             Self::UnresolvedCurve => Some(XtAnnotationSite::UnresolvedCurveReference),
             Self::UnresolvedBody => Some(XtAnnotationSite::UnresolvedBodyReference),
             Self::UnresolvedRegion => Some(XtAnnotationSite::UnresolvedRegionReference),
             Self::MeshSurface => Some(XtAnnotationSite::Mesh),
             Self::PolylineCurve => Some(XtAnnotationSite::Polyline),
-            Self::DerivedPointTopology => Some(XtAnnotationSite::DerivedPointTopology),
             Self::ShellComponent
             | Self::Point
             | Self::Pcurve
             | Self::IntersectionConstruction
-            | Self::TolerantEdgeCurve
             | Self::BlendConstruction
             | Self::OffsetConstruction
             | Self::SweptConstruction
@@ -291,9 +269,6 @@ const fn default_exactness(site: XtProjectionSite) -> Option<XtExactness> {
         | XtProjectionSite::UnresolvedCurve
         | XtProjectionSite::UnresolvedBody
         | XtProjectionSite::UnresolvedRegion => Some(XtExactness::Unknown),
-        XtProjectionSite::ClosedEdgePoint
-        | XtProjectionSite::ClosedEdgeVertex
-        | XtProjectionSite::DerivedPointTopology => Some(XtExactness::Inferred),
         XtProjectionSite::RetainedStream => Some(XtExactness::Derived),
         _ => None,
     }
@@ -302,15 +277,8 @@ const fn default_exactness(site: XtProjectionSite) -> Option<XtExactness> {
 const fn default_fields(site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
     match site {
         XtProjectionSite::Region => &[("body", XtExactness::Derived)],
-        XtProjectionSite::IntersectionCurve
-        | XtProjectionSite::TolerantEdgeCurve
-        | XtProjectionSite::EdgeParametricCurve => &[("geometry", XtExactness::Derived)],
-        XtProjectionSite::IntersectionConstruction
-        | XtProjectionSite::EdgeParametricConstruction => &[("definition", XtExactness::Derived)],
-        XtProjectionSite::IntersectionPcurve => &[
-            ("geometry", XtExactness::Derived),
-            ("metadata.form.parameter_range", XtExactness::Derived),
-        ],
+        XtProjectionSite::IntersectionCurve => &[("geometry", XtExactness::Derived)],
+        XtProjectionSite::IntersectionConstruction => &[("definition", XtExactness::Derived)],
         XtProjectionSite::RetainedStream => &[("links", XtExactness::Derived)],
         _ => &[],
     }
@@ -327,9 +295,7 @@ impl EmittedProjectionHost for ParasolidProjectionPolicy<'_> {
         _candidate: &IdentityCandidate<'_>,
     ) -> XtKeySources {
         match site {
-            XtProjectionSite::RetainedStream | XtProjectionSite::DerivedPointTopology => {
-                XtKeySources::Ordinal
-            }
+            XtProjectionSite::RetainedStream => XtKeySources::Ordinal,
             _ => XtKeySources::RecordAttr,
         }
     }

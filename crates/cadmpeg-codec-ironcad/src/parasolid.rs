@@ -191,7 +191,6 @@ fn transmit(
     let (mut carrier_losses, completion_messages) = decoded.complete_embedded_boundaries(
         ctx,
         PROFILES,
-        name,
         "admit IronCAD B-rep entity",
         &cadmpeg_ir::identity_namespace!("ironcad", "brep", "torus-sheet"),
         |loss| match loss {
