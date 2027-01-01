@@ -223,6 +223,15 @@ impl LoadedDocument {
         self.edit = Some(edit);
     }
 
+    /// Replaces a document of meshes by its bodies, and adds the losses of the
+    /// change to the report of its decode.
+    pub(crate) fn replace_by_bodies(&mut self, ir: CadIr, losses: Vec<LossNote>) {
+        *self.ir_mut() = ir;
+        if let Content::Decoded { result, .. } = &mut self.content {
+            result.report_mut().losses.extend(losses);
+        }
+    }
+
     /// Adds the records that a simulation needs. The document then no longer
     /// holds only what its source states, so no writer replays the source.
     pub(crate) fn add_simulation(

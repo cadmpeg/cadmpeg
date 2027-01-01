@@ -589,10 +589,7 @@ pub(crate) fn prepare_opened<'a>(
                 loss.message
             );
         }
-        document.ir = faceted.ir;
-        if let LoadOrigin::Decoded { report, .. } = &mut document.origin {
-            report.losses.extend(faceted.losses);
-        }
+        document.replace_by_bodies(faceted.ir, faceted.losses);
     }
     let mut write_strictness = policy.strictness.write();
     if let Some(simulation) = policy.simulation {
@@ -645,7 +642,7 @@ fn faceted(
         document.input_bytes,
         source.options.demand,
     )?;
-    let faceted = cadmpeg_registry::faceted_for(&ctx, &document.ir, target)?;
+    let faceted = cadmpeg_registry::faceted_for(&ctx, document.ir(), target)?;
     ctx.finish_session()?;
     Ok(faceted)
 }
