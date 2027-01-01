@@ -2,7 +2,7 @@
 
 use super::{
     exact_circular_pattern, exact_rectangular_pattern, exact_text_relation, fixed_point_losses,
-    project_sketch_constraints, scalar_close, spatial_fixed_point_constraints,
+    project_sketch_constraints, spatial_fixed_point_constraints,
     translated_sketch_geometry_matches, RectangularPatternDistanceForm,
 };
 use crate::design::sketches::{
@@ -23,6 +23,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::scalar_close;
 
 mod carrier_symmetry;
 

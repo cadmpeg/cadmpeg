@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_parasolid::records::fields::NULL_REAL;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 
 use super::{
@@ -32,8 +33,8 @@ pub(crate) fn chart_partition(scale: f64) -> Vec<u8> {
     integer(&mut bytes, u32::try_from(points.len()).unwrap());
     real(&mut bytes, 1.0e-6);
     real(&mut bytes, 0.0);
-    real(&mut bytes, -3.14158e13);
-    real(&mut bytes, -3.14158e13);
+    real(&mut bytes, NULL_REAL);
+    real(&mut bytes, NULL_REAL);
     for value in points.into_iter().flatten() {
         real(&mut bytes, value);
     }
@@ -112,8 +113,8 @@ pub(crate) fn nurbs_isoline_intersection_partition(isoline_in_plane: bool) -> Ve
     integer(&mut bytes, 0);
     real(&mut bytes, 1.0e-6);
     real(&mut bytes, 0.0);
-    real(&mut bytes, -3.14158e13);
-    real(&mut bytes, -3.14158e13);
+    real(&mut bytes, NULL_REAL);
+    real(&mut bytes, NULL_REAL);
     for witness in witnesses {
         vector(&mut bytes, witness);
     }

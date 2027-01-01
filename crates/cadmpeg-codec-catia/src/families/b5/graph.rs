@@ -6,6 +6,7 @@
 type VertexComponentOutput = (HashMap<u32, usize>, Vec<usize>, bool);
 type LoopReferencesOutput = Option<(Vec<u32>, B5LoopMetadata, Vec<[i16; 3]>)>;
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{ControlFlow, Range};
 
@@ -26,6 +27,7 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle, PositiveLength, PositiveReal
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
+use cadmpeg_lower::joined_knots::knot_runs;
 
 /// Bodies that class-`5b` groups own.
 pub(in crate::families) mod body_groups;
@@ -4000,11 +4002,9 @@ fn parse_surface_curve_directrix(
             .then_some(())?;
         let mut position = 1;
         let pcurve = wire::tokens::object_ref(&record.payload, &mut position)?;
-        let tag_end = position.checked_add(2)?;
-        if record.payload.get(position..tag_end) != Some(&[0x81, 0x01]) {
+        if take_at(&record.payload, &mut position, 2)? != [0x81, 0x01] {
             return None;
         }
-        position = tag_end;
         let [start, end, zero] = read_f64_array::<3>(&record.payload, position)?;
         position = position.checked_add(24)?;
         let interval = IncreasingParameterInterval::new([start.get(), end.get()])?;
@@ -4774,12 +4774,15 @@ fn rational_arc_pcurve(inputs: RationalArcPcurveInputs<'_>) -> Option<B5Pcurve> 
         .iter()
         .map(|pole| PositiveReal::new(pole.weight.get()))
         .collect::<Option<Vec<_>>>()?;
-    let mut distinct_knots = Vec::new();
-    let mut multiplicities = Vec::new();
-    for run in knots.chunk_by(|left, right| left == right) {
-        distinct_knots.push(FiniteReal::new(*run.first()?)?);
-        multiplicities.push(u32::try_from(run.len()).ok()?);
-    }
+    let (distinct, runs) = knot_runs(&knots);
+    let distinct_knots = distinct
+        .into_iter()
+        .map(FiniteReal::new)
+        .collect::<Option<_>>()?;
+    let multiplicities = runs
+        .into_iter()
+        .map(|run| u32::try_from(run).ok())
+        .collect::<Option<_>>()?;
     Some(B5Pcurve {
         object_id: record.object_id,
         surface,

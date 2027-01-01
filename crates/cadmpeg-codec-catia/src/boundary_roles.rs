@@ -270,7 +270,7 @@ mod tests {
     use crate::test_support::test_geometry;
     use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::ids::LoopId;
-    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::FaceLoops;
 
     fn classify_surface(
@@ -383,6 +383,34 @@ mod tests {
             "bound of {} points",
             super::MAX_PLANAR_BOUNDARY_POINTS
         )));
+    }
+
+    #[test]
+    fn a_bounded_cylinder_face_is_not_reported_as_a_planar_face() {
+        let cylinder = test_geometry::cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        );
+        let patch =
+            |angle: f64, height: f64| Point3::new(10.0 * angle.cos(), 10.0 * angle.sin(), height);
+        let along = u32::try_from(super::MAX_PLANAR_BOUNDARY_POINTS).expect("fixture point count");
+        let outer = (0..along)
+            .map(|index| patch(f64::from(index) / f64::from(along), 0.0))
+            .chain([patch(1.0, 10.0), patch(0.0, 10.0)])
+            .collect();
+        let hole = vec![patch(0.4, 4.0), patch(0.6, 4.0), patch(0.5, 6.0)];
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        crate::families::standard::decode::classify_surface_boundaries(
+            &cylinder,
+            &rows(vec![outer, hole]),
+            &mut refusal,
+        );
+        let [note] = &refusal.take_notes()[..] else {
+            panic!("one bounded face");
+        };
+        assert!(!note.message.contains("planar"), "{}", note.message);
     }
 
     #[test]

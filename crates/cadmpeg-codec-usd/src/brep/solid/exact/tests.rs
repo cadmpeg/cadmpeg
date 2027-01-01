@@ -361,3 +361,25 @@ fn the_domain_edges_of_a_face_with_no_loop_have_exact_carriers() {
         }
     }
 }
+
+#[test]
+fn carriers_are_counted_refused_only_where_the_file_has_no_face_or_edge() {
+    let brep = cube(2.0);
+    let converted = nurbs_only(&brep).expect("convert");
+    let mut packed = Packed::default();
+    for _ in 0..2 {
+        packed
+            .push(&converted.brep, converted.trimmed)
+            .expect("pack");
+    }
+    let planes = &brep.analytic_surfaces;
+    let lines = &brep.analytic_curves;
+    packed.exact = Carriers {
+        faces: (0..).zip(planes.iter().chain(planes).cloned()).collect(),
+        edges: (0..).zip(lines.iter().chain(lines).cloned()).collect(),
+        unread: 0,
+    };
+    assert_eq!(decode(&packed).expect("decode").carriers, 0);
+    packed.exact.faces.insert(12, planes[0].clone());
+    assert_eq!(decode(&packed).expect("decode").carriers, 1);
+}

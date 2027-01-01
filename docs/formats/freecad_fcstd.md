@@ -4000,6 +4000,10 @@ A FreeCAD placement is a rotation and a translation, and FreeCAD reads a scaled,
 shape location as an invalid shape. The writer applies such a body placement to the geometry of the
 body. A body whose geometry has no form under its placement is left out.
 
+The export places each body once for each instance in the current state of the product. An occurrence
+that states no placement stands at the origin of its owner, and `fcstd/writer.placement-assumed` names
+it. `fcstd/writer.record-omitted` names a part of the current state that does not resolve.
+
 FreeCAD computes no parameter curves when it reads a text B-rep. A curved face whose edges have none
 has no area and no closed boundary there. The writer states a parameter curve for each use of an
 edge by a curved face: the stated parameter curve of the use or, on a plane, cylinder, cone, sphere,

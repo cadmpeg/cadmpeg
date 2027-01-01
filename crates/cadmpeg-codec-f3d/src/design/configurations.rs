@@ -4,6 +4,7 @@
 use cadmpeg_core::container::ContainerRole;
 
 use crate::container::ContainerScan;
+use crate::design::made::MadeBodies;
 use crate::design::parameters::Parameter;
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::loss::named_records::NamedRecords;
@@ -151,6 +152,7 @@ pub(crate) struct ConfigurationTargets<'a> {
     pub(crate) parameters: &'a [cadmpeg_f3d_native::records::parameters::DesignParameter],
     pub(crate) owners: &'a [cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
     pub(crate) scopes: &'a [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+    pub(crate) operations: crate::design::features::Operations<'a>,
     pub(crate) document: Option<&'a str>,
 }
 
@@ -213,16 +215,32 @@ impl<'a> ConfigurationTargets<'a> {
         }
     }
 
+    /// The scope of the feature that a column with the scope `record_index`
+    /// names.
     pub(crate) fn scope(
         &self,
         record_index: u32,
     ) -> Option<&'a cadmpeg_f3d_native::records::feature::scope::DesignParameterScope> {
-        unique(
+        let scope = unique(
             self.scopes
                 .iter()
                 .filter(|scope| scope.record_index == record_index && self.holds(&scope.id)),
             |scope| crate::record_ids::neutral_feature_id(scope),
-        )
+        )?;
+        let operation = cadmpeg_f3d_native::ids::native_stream(&scope.id)
+            .and_then(|stream| self.operations.get(&(stream, record_index)));
+        Some(operation.copied().unwrap_or(scope))
+    }
+
+    /// The record that a column names for the feature of `scope`.
+    pub(crate) fn column_record(
+        &self,
+        scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    ) -> u32 {
+        self.operations
+            .iter()
+            .find(|(_, operation)| operation.id == scope.id)
+            .map_or(scope.record_index, |((_, item), _)| *item)
     }
 }
 
@@ -555,11 +573,11 @@ fn read_row(
 }
 
 /// State on each scope the suppression that the active row supplies: the row
-/// supplies the state of a feature whose records do not decide it and which is
-/// not of `producers` (f3d.md §1.2). Returns these states by feature.
+/// supplies the state of a feature whose records do not decide it and which
+/// makes no body (f3d.md §1.2). Returns these states by feature.
 pub(crate) fn configure(
     native: &mut cadmpeg_f3d_native::native::F3dNative,
-    producers: &HashSet<cadmpeg_ir::design::ids::FeatureId>,
+    made: &MadeBodies,
 ) -> BTreeMap<cadmpeg_ir::design::ids::FeatureId, bool> {
     let mut configured = BTreeMap::new();
     let documents = native.design_configurations.iter().collect::<Vec<_>>();
@@ -592,7 +610,7 @@ pub(crate) fn configure(
             continue;
         };
         let feature = crate::record_ids::neutral_feature_id(scope);
-        if scope.stated_suppression().is_none() && !producers.contains(&feature) {
+        if scope.stated_suppression().is_none() && !made.of(&scope.id).makes_a_body() {
             scope.configured_suppression = Some(!computed);
             configured.insert(feature, !computed);
         }

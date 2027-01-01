@@ -795,8 +795,7 @@ impl UnconfirmedConsumption {
             records
                 .iter()
                 .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
+                .collect::<crate::loss::named_records::NamedRecords>()
         };
         match (&self.tools[..], &self.companion_selections[..]) {
             ([], []) => None,

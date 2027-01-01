@@ -94,6 +94,10 @@ pub(crate) fn rows(
                 parameters: &records.design_parameters,
                 owners: &records.design_parameter_owners,
                 scopes: &records.design_parameter_scopes,
+                operations: crate::design::features::operations(
+                    &records.design_parameter_scopes,
+                    records.order_records(),
+                ),
                 document: Some(&prefix),
             },
             parameters: &stated_parameters,
@@ -147,7 +151,7 @@ pub(crate) fn linked_features_unstated(
         F3dLossCode::ConfigurationOverrideUnstated.note(format!(
             "{} linked feature(s) take the suppression of a timeline item that a configuration cell toggles, and their rows state it only for the item: {}",
             unstated.len(),
-            unstated.join("; ")
+            unstated.iter().collect::<crate::loss::named_records::NamedRecords>()
         ))
     })
 }
@@ -208,37 +212,37 @@ pub(crate) fn project(
             F3dLossCode::ConfigurationReferencedDesignUnscoped,
             unscoped.len(),
             "configuration row(s) of documents with no design scope of their own are not stated in the design",
-            unscoped.join(" "),
+            unscoped.iter().collect::<crate::loss::named_records::NamedRecords>(),
         ),
         (
             F3dLossCode::ConfigurationScopeWithoutActiveRow,
             inactive.len(),
             "configuration row(s) of scopes whose active row does not resolve are not stated in the design",
-            inactive.join(" "),
+            inactive.iter().collect::<crate::loss::named_records::NamedRecords>(),
         ),
         (
             F3dLossCode::ConfigurationOverrideUnstated,
             omitted.unstated.len(),
             "configuration cell(s) set a parameter or feature the design does not state, so their rows omit them",
-            omitted.unstated.join("; "),
+            omitted.unstated.iter().collect::<crate::loss::named_records::NamedRecords>(),
         ),
         (
             F3dLossCode::ConfigurationOverrideValueUnprojected,
             omitted.uncached.len(),
             "configuration cell(s) cache a value the design does not state, so their overrides state only the expression",
-            omitted.uncached.join("; "),
+            omitted.uncached.iter().collect::<crate::loss::named_records::NamedRecords>(),
         ),
         (
             F3dLossCode::ConfigurationPropertyUnprojected,
             omitted.properties.len(),
             "configuration propert(ies) the design does not state, so their rows omit them",
-            omitted.properties.join("; "),
+            omitted.properties.iter().collect::<crate::loss::named_records::NamedRecords>(),
         ),
         (
             F3dLossCode::ConfigurationPartNumberNameAssumed,
             omitted.named.len(),
             "configuration row(s) have an empty part-number cell, which is read as the row name",
-            omitted.named.join("; "),
+            omitted.named.iter().collect::<crate::loss::named_records::NamedRecords>(),
         ),
     ] {
         if count != 0 {

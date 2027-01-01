@@ -146,3 +146,25 @@ fn an_unfold_states_the_k_factor_of_its_rule() {
         0.3,
     );
 }
+
+#[test]
+fn a_rule_k_factor_outside_the_sheet_states_no_allowance() {
+    let decoded = |k_factor| {
+        let rule = Rule {
+            k_factor,
+            ..Rule::new(1)
+        };
+        sheet(&f3d_with_edge_flange(&synthetic_geometry_smbh(), rule))
+    };
+    let refusals = |codes: &[String]| {
+        codes
+            .iter()
+            .filter(|code| code.ends_with(CONTROLS_NATIVE))
+            .count()
+    };
+    let (inside, _, inside_codes) = decoded(0.3);
+    let (outside, _, outside_codes) = decoded(1.5);
+    assert!(!rule(&inside)["allowance"].is_null());
+    assert!(rule(&outside)["allowance"].is_null());
+    assert_eq!(refusals(&outside_codes), refusals(&inside_codes) + 1);
+}

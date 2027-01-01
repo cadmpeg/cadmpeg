@@ -11,7 +11,7 @@ mod v19008;
 mod v26105;
 mod v30000;
 mod v30100;
-mod v35001;
+pub(super) mod v35001;
 
 /// Field list of an earlier schema: `index[i]` names the field of `source` at
 /// that position. Schema 30100 holds the field definitions; 30000 is a prefix
@@ -24,6 +24,31 @@ pub(super) const fn select_fields<const N: usize, const M: usize>(
     let mut i = 0_usize;
     while i < N {
         out[i] = source[index[i]];
+        match i.checked_add(1) {
+            Some(next) => i = next,
+            None => break,
+        }
+    }
+    out
+}
+
+/// `source` with `field` at position `at`, for a later schema that adds one.
+const fn with_field<const N: usize, const M: usize>(
+    source: &[BorrowedField<'static>; M],
+    at: usize,
+    field: BorrowedField<'static>,
+) -> [BorrowedField<'static>; N] {
+    let mut out = [field; N];
+    let mut i = 0_usize;
+    let mut next_source = 0_usize;
+    while i < N {
+        if i != at {
+            out[i] = source[next_source];
+            match next_source.checked_add(1) {
+                Some(next) => next_source = next,
+                None => break,
+            }
+        }
         match i.checked_add(1) {
             Some(next) => i = next,
             None => break,
@@ -1166,7 +1191,7 @@ const FIELDS_11004_72: [BorrowedField<'static>; 3] = [
 const FIELDS_11004_73: [BorrowedField<'static>; 3] = [
     BorrowedField::new("n_entries", DataType::Integer, 0, 0, true),
     BorrowedField::new("next_block", DataType::Pointer, 73, 0, true),
-    BorrowedField::new("entries", DataType::Unestablished(b't'), 0, 1, true),
+    BorrowedField::new("entries", DataType::Tag, 0, 1, true),
 ];
 
 const FIELDS_11004_74: [BorrowedField<'static>; 3] = [
@@ -1225,13 +1250,8 @@ const FIELDS_11004_84: [BorrowedField<'static>; 1] =
 const FIELDS_11004_85: [BorrowedField<'static>; 1] =
     [BorrowedField::new("values", DataType::Vector, 0, 1, true)];
 
-const FIELDS_11004_88: [BorrowedField<'static>; 1] = [BorrowedField::new(
-    "values",
-    DataType::Unestablished(b't'),
-    0,
-    1,
-    true,
-)];
+const FIELDS_11004_88: [BorrowedField<'static>; 1] =
+    [BorrowedField::new("values", DataType::Tag, 0, 1, true)];
 
 const FIELDS_11004_90: [BorrowedField<'static>; 7] = [
     BorrowedField::new("node_id", DataType::Integer, 0, 0, true),

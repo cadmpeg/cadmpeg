@@ -112,3 +112,19 @@ fn stored_limit_programs_round_trip_exact_raw_bits() {
     value["unexpected"] = true.into();
     assert!(json::from_value::<CatiaE5NurbsLimitRecord>(value).is_err());
 }
+
+#[test]
+fn a_chart_curve_with_a_negative_weight_has_no_limit_entry() {
+    let mut payload = curve();
+    payload[2] = 1;
+    let weights: Vec<u8> = [-1.0_f64, 1.0]
+        .into_iter()
+        .flat_map(f64::to_le_bytes)
+        .collect();
+    let limits_at = payload.len() - 37;
+    payload.splice(limits_at..limits_at, weights);
+    let bytes = frame(0xaa, 1, &payload);
+    assert!(with_service_context(|ctx| derive(ctx, &bytes))
+        .unwrap()
+        .is_empty());
+}

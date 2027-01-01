@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -101,8 +98,6 @@
           "name": "Datum Plane id 4"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -139,8 +134,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -192,7 +186,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -714,6 +707,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#4",
         "message": "Datum plane features state no placed plane: no unique owned plane row, active datum outline, or complete local system fixes their origin and normal, so their parent references stay unread: creo:model:feature#4",
         "severity": "warning"
       },
@@ -726,6 +720,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#3",
         "message": "Recognized non-sweep features retain incomplete required construction operands: creo:model:feature#3",
         "severity": "warning"
       },
@@ -738,6 +733,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#4",
         "message": "Typed features retain an explicitly unresolved model-space construction: creo:model:feature#4",
         "severity": "warning"
       },
@@ -750,6 +746,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#4",
         "message": "creo:model:feature#4: FeatDefsDtm has no unique read plane definition",
         "severity": "warning"
       },
@@ -762,6 +759,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#3",
         "message": "Blend creo:model:feature#3 has neither readable input references nor a complete boundary comparison that names replaced edges; its input edges are unread",
         "severity": "warning"
       }

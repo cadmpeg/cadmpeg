@@ -50,6 +50,7 @@ pub fn documents() -> Vec<StatedProduct> {
         hidden_by_an_arrangement(),
         a_nested_override(),
         nested_overrides_at_two_levels(),
+        a_swapped_sub_assembly(),
         a_nested_override_of_a_configuration(),
         two_instances_in_two_configurations(),
         equal_instances(),
@@ -321,6 +322,59 @@ fn nested_overrides_at_two_levels() -> StatedProduct {
             .hidden(),
         ],
     )
+}
+
+/// The document of [`nested_overrides_at_two_levels`], whose active
+/// configuration puts `alt` in place of `arm` at `arm-1`. `alt` holds one
+/// `short`. Both nested overrides state a part of `arm`, which is gone.
+fn a_swapped_sub_assembly() -> StatedProduct {
+    let base = nested_overrides_at_two_levels();
+    let mut ir = base.ir;
+    add_assembly(&mut ir, "alt");
+    place(
+        &mut ir,
+        "alt",
+        "alt.short",
+        "short",
+        translate(0.0, 0.0, 0.0),
+    );
+    let alt = OccurrenceOverride {
+        prototype: Some(definition("alt")),
+        ..OccurrenceOverride::default()
+    };
+    stated(
+        "a swapped sub-assembly",
+        opened(ir, vec![("arm-1", alt)]),
+        vec![
+            Instance::new(&["rig-1"], "rig", translate(0.0, 0.0, 500.0), &[]),
+            Instance::new(
+                &["rig-1", "arm-1"],
+                "alt",
+                quarter_turn_z(100.0, 0.0, 500.0),
+                &[],
+            ),
+            Instance::new(
+                &["rig-1", "arm-1", "alt.short"],
+                "short",
+                quarter_turn_z(100.0, 0.0, 500.0),
+                SHORT,
+            ),
+            Instance::new(&["rig-2"], "rig", translate(0.0, 0.0, 900.0), &[]),
+            Instance::new(
+                &["rig-2", "arm-1"],
+                "alt",
+                quarter_turn_z(100.0, 0.0, 900.0),
+                &[],
+            ),
+            Instance::new(
+                &["rig-2", "arm-1", "alt.short"],
+                "short",
+                quarter_turn_z(100.0, 0.0, 900.0),
+                SHORT,
+            ),
+        ],
+    )
+    .with(in_configuration("closed"), base.current)
 }
 
 /// The base list of `arm-1` moves `arm.tall` to x = 50 mm and hides it. The

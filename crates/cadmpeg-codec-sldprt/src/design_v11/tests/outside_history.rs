@@ -90,6 +90,21 @@ pub(super) struct End {
 pub(super) fn project_ending(
     ir: &mut CadIr,
     read: &crate::design_read::DesignRead,
+    histories: (
+        &[crate::records::FeatureHistory],
+        &[crate::records::FeatureHistory],
+    ),
+    lanes: &[crate::records::FeatureInputLane],
+    equations: super::super::EquationManagers,
+    end: End,
+) -> Vec<LossNote> {
+    project_allowing(ir, read, histories, lanes, equations, end, &[])
+}
+
+/// Reproject a part whose templates store the allowance forms `allowances`.
+pub(super) fn project_allowing(
+    ir: &mut CadIr,
+    read: &crate::design_read::DesignRead,
     (histories, parameter_histories): (
         &[crate::records::FeatureHistory],
         &[crate::records::FeatureHistory],
@@ -97,6 +112,7 @@ pub(super) fn project_ending(
     lanes: &[crate::records::FeatureInputLane],
     equations: super::super::EquationManagers,
     end: End,
+    allowances: &[(String, [u8; 5])],
 ) -> Vec<LossNote> {
     ir.design = cadmpeg_ir::document::Design::default();
     ir.model
@@ -126,7 +142,7 @@ pub(super) fn project_ending(
             witnessed: super::witnessed(),
             datums: &crate::resolved_features::datums::Datums::default(),
             configuration_datums: &[],
-            sheet_allowances: &[],
+            sheet_allowances: allowances,
             configuration_maps: &maps,
             bodies,
             saved_solids: end.saved_solids,
@@ -135,6 +151,7 @@ pub(super) fn project_ending(
                 wrapped: &[],
                 bodies: &[],
             },
+            held_wrapped: &[],
             body_modifiers: &[],
             local_body_owners: &[],
             length: None,

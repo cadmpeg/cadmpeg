@@ -8,7 +8,7 @@ use cadmpeg_core::CodecError;
 use crate::declaration::declaration_at;
 use crate::framed_string::text_at;
 use crate::layout::mfc_new_class_header as header;
-use crate::word::{CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
+use crate::word::{tag_at, LONG_TAG_LEN, TAG_LEN};
 use cadmpeg_core::mfc_string::text_range;
 
 /// The longest class name that is looked for before an object.
@@ -66,7 +66,6 @@ impl Tag<'_> {
 
 /// The class tag that ends at `end` and its start.
 pub(super) fn tag_before(payload: &[u8], end: usize) -> Option<(Tag<'_>, usize)> {
-    const LONG_TAG_LEN: usize = size_of::<u16>() + size_of::<u32>();
     const MIN_DECL_LEN: usize = header::LEN + 1;
     // resource-cap: MAX_DECL_LEN = N
     const MAX_DECL_LEN: usize = header::LEN + LONGEST_CLASS_NAME;
@@ -75,32 +74,21 @@ pub(super) fn tag_before(payload: &[u8], end: usize) -> Option<(Tag<'_>, usize)>
         (after == end && !matches!(tag, Tag::Object(_))).then_some((tag, start))
     };
     (MIN_DECL_LEN..=MAX_DECL_LEN)
-        .chain([LONG_TAG_LEN, size_of::<u16>()])
+        .chain([LONG_TAG_LEN, TAG_LEN])
         .find_map(|len| ends(end.checked_sub(len)?))
 }
 
 /// The tag at `at` and its end.
 pub(super) fn tag(payload: &[u8], at: usize) -> Option<(Tag<'_>, usize)> {
-    let word = View::u16_le_at(payload, at)?;
-    let short = at.checked_add(size_of::<u16>())?;
-    if word == u16::MAX {
+    if View::u16_le_at(payload, at)? == u16::MAX {
         let declaration = declaration_at(payload, at)?;
         return Some((Tag::Declaration(declaration.name), declaration.body()?));
     }
-    if word == LONG_TAG_WORD {
-        let long = View::u32_le_at(payload, short)?;
-        let end = short.checked_add(size_of::<u32>())?;
-        let number = long & !LONG_CLASS_TAG_BIT;
-        return Some(if long == number {
-            (Tag::Object(number), end)
-        } else {
-            (Tag::Class(number), end)
-        });
-    }
-    let number = u32::from(word & !CLASS_TAG_BIT);
-    Some(if word & CLASS_TAG_BIT == 0 {
-        (Tag::Object(number), short)
+    let tag = tag_at(payload, at)?;
+    let named = if tag.class {
+        Tag::Class(tag.index)
     } else {
-        (Tag::Class(number), short)
-    })
+        Tag::Object(tag.index)
+    };
+    Some((named, tag.end))
 }

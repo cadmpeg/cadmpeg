@@ -3,11 +3,12 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::tessellation::{strip_indices, StripSwap};
 use std::f64::consts::PI;
 
 use cadmpeg_core::decode::View;
 
-use super::shape::{strip_triangles, ShellError};
+use super::shape::ShellError;
 use super::walk::{Faces, Normals, Points};
 
 const TRIPLE_BYTES: usize = 12;
@@ -120,7 +121,7 @@ pub(super) fn decode_faces(
             }
             strip.push(index);
         }
-        strip_triangles(&strip, &mut triangles);
+        triangles.extend(strip_indices(strip.iter().copied(), StripSwap::Leading));
     }
     Ok(triangles)
 }

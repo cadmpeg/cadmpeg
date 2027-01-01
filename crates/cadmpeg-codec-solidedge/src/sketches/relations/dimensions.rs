@@ -9,16 +9,18 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DistanceAxis, Operand, PlanarCurve, RadialMeasure, SketchRelation,
+    AngleOperands, DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure, SketchRelation,
 };
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight, Tolerance};
 use cadmpeg_ir::scalar::{Angle, Length};
 
-use super::origin_proxy;
-use super::{constraint_id, point_number_selector, MemberOutcome, PointKind, RelationCtx};
+use super::projected;
+use super::{
+    constraint_id, point_number_selector, HoleDiameter, MemberOutcome, PointKind, RelationCtx,
+};
 use crate::counted_span;
-use crate::dimension::diameter as diameter_of;
+use crate::dimension::{diameter as diameter_of, parse_jdim_tail};
 use crate::layout::{
     sketch_dim_after_operands, sketch_dim_compact_operand, sketch_dim_header,
     sketch_dim_legacy_counts, sketch_dim_legacy_operand, sketch_dim_operand,
@@ -26,7 +28,10 @@ use crate::layout::{
 };
 use crate::proxy::PROXY_CLASS;
 use crate::psm::Object;
+use crate::sketches::HOLE_2D_CLASS;
 use crate::units::MM_PER_M;
+
+mod to_projected;
 
 const DIM_CLASS: &str = "CLSID_JDim";
 
@@ -43,6 +48,17 @@ enum Points {
     Unstored,
 }
 
+/// The records of a form in which the word before the value names a reference
+/// line.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReferenceLine {
+    Every,
+    /// Those with a projected curve as an operand, and those of kind `9`. In a
+    /// linear record between two sketch curves the use of the word is assumed.
+    ToProjected,
+    None,
+}
+
 struct Form {
     /// Header offset of the operand count.
     count: usize,
@@ -52,8 +68,7 @@ struct Form {
     /// Whether another form can read the record when the value of this one
     /// disagrees with the saved geometry.
     older: bool,
-    /// Whether the word before the value names a reference line.
-    reference_line: bool,
+    reference_line: ReferenceLine,
     /// Whether the offset of the driving state is an assumption.
     state_assumed: bool,
 }
@@ -64,7 +79,10 @@ const fn current(count: usize) -> Form {
         entry: sketch_dim_operand::LEN,
         points: Points::Selector(sketch_dim_operand::SELECTOR),
         older: false,
-        reference_line: false,
+        reference_line: match count {
+            144 | 124 | sketch_dim_legacy_counts::REDUCED => ReferenceLine::ToProjected,
+            _ => ReferenceLine::None,
+        },
         state_assumed: false,
     }
 }
@@ -75,7 +93,7 @@ const fn older(count: usize, entry: usize, points: Points) -> Form {
         entry,
         points,
         older: true,
-        reference_line: true,
+        reference_line: ReferenceLine::Every,
         state_assumed: false,
     }
 }
@@ -122,12 +140,16 @@ static FORMS: [Form; 11] = [
 
 const NO_SELECTOR: &str = "operand entry stores no keypoint selector";
 const NO_LAYOUT: &str = "unsupported record layout";
+const NO_POINT: &str = "unsupported keypoint selector";
+const NOT_AN_OPERAND: &str = "reference line is not an operand";
+const NOT_A_LINE: &str = "reference operand is not a line";
 
 const KIND_LINEAR: u8 = 1;
 const KIND_RADIUS: u8 = 2;
 const KIND_ANGLE: u8 = 3;
 const KIND_DIAMETER: u8 = 4;
 const KIND_DIAMETER_ALT: u8 = 5;
+const KIND_TO_REFERENCE: u8 = 9;
 
 const DIM_AXIS_MASK: u8 = 0x05;
 const DIM_AXIS_HORIZ: u8 = 0x00;
@@ -153,18 +175,54 @@ struct ParsedDim {
     value: f64,
     driving: bool,
     reference_line: Option<u32>,
+    /// The reference word of a record in which its meaning is an assumption.
+    assumed_reference: Option<u32>,
+    /// Whether one of the two operands is a topology proxy.
+    projected: bool,
+}
+
+/// A dimension that does not read, with the operands of the last operand list
+/// that parses.
+struct UnreadDim {
+    reason: &'static str,
+    operands: Vec<u32>,
+}
+
+impl From<&'static str> for UnreadDim {
+    fn from(reason: &'static str) -> Self {
+        Self {
+            reason,
+            operands: Vec::new(),
+        }
+    }
+}
+
+/// The operands that the dimension `bytes` names.
+pub(super) fn operand_ids(rctx: &RelationCtx<'_, '_>, class: &str, bytes: &[u8]) -> Vec<u32> {
+    if class != DIM_CLASS {
+        return Vec::new();
+    }
+    match parse_dim(rctx, bytes) {
+        Ok(readings) => readings
+            .iter()
+            .flat_map(|dim| dim.operands.iter().map(|operand| operand.entity))
+            .collect(),
+        Err(unread) => unread.operands,
+    }
 }
 
 enum Fit {
     Reads(ParsedDim),
-    MissingOperand(&'static str),
+    MissingOperand(UnreadDim),
     No,
 }
 
 /// The selector of the point that `index` names on the curve `entity`.
 fn indexed_selector(rctx: &RelationCtx<'_, '_>, entity: u32, index: u32) -> Option<u32> {
-    let (_, curve) = rctx.sketch.curves.get(&entity)?;
-    point_number_selector(curve, index)
+    if let Some((_, curve)) = rctx.sketch.curves.get(&entity) {
+        return point_number_selector(curve, index);
+    }
+    point_number_selector(&projected::resolve(rctx, entity)?.curve, index)
 }
 
 fn read_operands(
@@ -225,14 +283,27 @@ fn read_form(
                 .object_of_class(rctx.types, **id, PROXY_CLASS)
                 .is_some()
     };
-    let to_proxy = kind == KIND_LINEAR
+    let to_proxy = matches!(kind, KIND_LINEAR | KIND_ANGLE | KIND_TO_REFERENCE)
         && count == 2
         && curves == 1
         && ids.iter().filter(is_proxy).count() == 1;
     if curves != count && !to_proxy {
-        return Fit::MissingOperand(rctx.missing_operand_reason(&ids));
+        return Fit::MissingOperand(UnreadDim {
+            reason: rctx.missing_operand_reason(&ids),
+            operands: ids,
+        });
     }
     let flag = |at: usize| bytes.get(at).is_some_and(|flags| flags & 1 != 0);
+    let reference = end
+        .checked_add(sketch_dim_after_operands::REFERENCE_LINE)
+        .and_then(|at| View::u32_le_at(bytes, at))
+        .filter(|id| *id != 0);
+    let (reference_line, assumed_reference) = match form.reference_line {
+        ReferenceLine::Every => (reference, None),
+        ReferenceLine::ToProjected if to_proxy || kind == KIND_TO_REFERENCE => (reference, None),
+        ReferenceLine::ToProjected if kind == KIND_LINEAR => (None, reference),
+        ReferenceLine::ToProjected | ReferenceLine::None => (None, None),
+    };
     let orientation = if kind == KIND_LINEAR && matches!(form.points, Points::Index(_)) {
         let axis = if flag(sketch_dim_header::MEASURE) {
             orientation & DIM_AXIS_VERT
@@ -251,36 +322,40 @@ fn read_form(
         operands,
         value,
         driving: flag(sketch_dim_header::STATE),
-        reference_line: end
-            .checked_add(sketch_dim_after_operands::REFERENCE_LINE)
-            .filter(|_| form.reference_line)
-            .and_then(|at| View::u32_le_at(bytes, at))
-            .filter(|id| *id != 0),
+        reference_line,
+        assumed_reference,
+        projected: to_proxy,
     })
 }
 
 /// The readings of the record in the order of [`FORMS`]. The first current
-/// form that fits is the only reading.
-fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<Vec<ParsedDim>, &'static str> {
+/// form that fits is the only reading. With a projected curve as an operand, the
+/// keypoint selectors precede the point indices of the same record.
+fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<Vec<ParsedDim>, UnreadDim> {
     let (Some(&kind), Some(&orientation), Some(&radial_flag)) = (
         bytes.get(sketch_dim_header::KIND),
         bytes.get(sketch_dim_header::ORIENTATION),
         bytes.get(sketch_dim_header::RADIAL_FLAG),
     ) else {
-        return Err("unexpected record length");
+        return Err("unexpected record length".into());
     };
-    let mut reason = NO_LAYOUT;
+    let mut unread = UnreadDim::from(NO_LAYOUT);
     let mut readings = Vec::new();
     for form in &FORMS {
         match read_form(rctx, bytes, (kind, orientation, radial_flag), form) {
             Fit::Reads(dim) if !form.older => return Ok(vec![dim]),
             Fit::Reads(dim) => readings.push(dim),
-            Fit::MissingOperand(missing) => reason = missing,
+            Fit::MissingOperand(missing) => unread = missing,
             Fit::No => {}
         }
     }
     if readings.is_empty() {
-        return Err(reason);
+        return Err(unread);
+    }
+    if let [first, second, ..] = readings.as_mut_slice() {
+        if first.projected && first.form.count == second.form.count {
+            std::mem::swap(first, second);
+        }
     }
     Ok(readings)
 }
@@ -382,11 +457,14 @@ pub(super) fn project_member(
     }
     let readings = match parse_dim(rctx, object.bytes) {
         Ok(readings) => readings,
-        Err(reason) => return Ok(Some(MemberOutcome::Unread(reason))),
+        Err(unread) => return Ok(Some(MemberOutcome::Unread(unread.reason))),
     };
     let mut refusal = None;
     for dim in &readings {
         let outcome = project_reading(rctx, object, dim)?;
+        if matches!(&outcome, MemberOutcome::HoleDiameter(hole) if hole.agrees_with_hole()) {
+            return Ok(Some(outcome));
+        }
         if !matches!(outcome, MemberOutcome::Emitted) {
             refusal = refusal.or(Some(outcome));
             continue;
@@ -400,7 +478,13 @@ pub(super) fn project_member(
         if dim.form.state_assumed {
             count_assumed(&mut rctx.out.assumed_states)?;
         }
-        if points_are_assumed(rctx, dim, &readings) {
+        let points_assumed = match dim.kind {
+            KIND_LINEAR | KIND_TO_REFERENCE if dim.projected => {
+                to_projected::points_are_assumed(rctx, dim, &readings)
+            }
+            _ => points_are_assumed(rctx, dim, &readings),
+        };
+        if points_assumed {
             count_assumed(&mut rctx.out.assumed_points)?;
         }
         return Ok(Some(outcome));
@@ -415,9 +499,19 @@ fn project_reading(
 ) -> Result<MemberOutcome, CodecError> {
     let unstated_points = dim.form.points == Points::Unstored && dim.operands.len() == 2;
     match dim.kind {
-        KIND_LINEAR => {
-            let outcome = project_linear(rctx, object.id, dim)?;
-            if unstated_points && !matches!(outcome, MemberOutcome::Emitted) {
+        KIND_LINEAR | KIND_TO_REFERENCE => {
+            let outcome = if dim.kind == KIND_LINEAR {
+                project_linear(rctx, object.id, dim)?
+            } else {
+                project_to_reference(rctx, object, dim)?
+            };
+            if matches!(outcome, MemberOutcome::Emitted) {
+                return Ok(outcome);
+            }
+            if project_assumed_reference(rctx, object.id, dim)? {
+                return Ok(MemberOutcome::Emitted);
+            }
+            if unstated_points {
                 return Ok(MemberOutcome::Unread(NO_SELECTOR));
             }
             Ok(outcome)
@@ -447,6 +541,185 @@ impl Tolerance for SavedGeometry {
     fn angle(&self, _: f64) -> f64 {
         EPS_ANG_RAD
     }
+}
+
+/// The axis along which two points a step `(dx, dy)` apart, in stored order,
+/// have the distance `v_mm`, and whether the second point is the first of the
+/// relation.
+fn axis_between(
+    orientation: u8,
+    (dx, dy): (f64, f64),
+    v_mm: f64,
+) -> Result<(DistanceAxis<Planar>, bool), MemberOutcome> {
+    let fits = |measured: f64| (measured - v_mm).abs() <= EPS_DIM_MM;
+    let (m_dist, m_dx, m_dy) = (fits(dx.hypot(dy)), fits(dx.abs()), fits(dy.abs()));
+    match orientation & DIM_AXIS_MASK {
+        DIM_AXIS_HORIZ if m_dx => Ok((DistanceAxis::Horizontal, dx < 0.0)),
+        DIM_AXIS_HORIZ => Err(MemberOutcome::Disagrees(
+            "stored horizontal distance disagrees with saved geometry",
+        )),
+        DIM_AXIS_VERT if m_dy => Ok((DistanceAxis::Vertical, dy < 0.0)),
+        DIM_AXIS_VERT => Err(MemberOutcome::Disagrees(
+            "stored vertical distance disagrees with saved geometry",
+        )),
+        DIM_AXIS_ALIGNED if m_dist => Ok((DistanceAxis::Aligned, false)),
+        DIM_AXIS_ALIGNED => Err(MemberOutcome::Disagrees(
+            "stored aligned distance disagrees with saved geometry",
+        )),
+        _ => match (m_dist, m_dx, m_dy) {
+            (true, false, false) => Ok((DistanceAxis::Aligned, false)),
+            (false, true, false) => Ok((DistanceAxis::Horizontal, dx < 0.0)),
+            (false, false, true) => Ok((DistanceAxis::Vertical, dy < 0.0)),
+            (false, false, false) => Err(MemberOutcome::Disagrees(
+                "stored distance disagrees with saved geometry",
+            )),
+            _ => Err(MemberOutcome::Unread("ambiguous linear axis mode")),
+        },
+    }
+}
+
+/// A dimension of kind `9`: twice the distance from the operand that the
+/// reference word names, or between the operands without that word (§5.5).
+fn project_to_reference(
+    rctx: &mut RelationCtx<'_, '_>,
+    object: &Object<'_>,
+    dim: &ParsedDim,
+) -> Result<MemberOutcome, CodecError> {
+    let [first, second] = dim.operands.as_slice() else {
+        return Ok(MemberOutcome::Unread("unsupported dimension kind"));
+    };
+    if first.entity == second.entity {
+        return Ok(MemberOutcome::Unread("unsupported dimension kind"));
+    }
+    if dim
+        .reference_line
+        .is_some_and(|line| ![first.entity, second.entity].contains(&line))
+    {
+        return Ok(MemberOutcome::Unread(NOT_AN_OPERAND));
+    }
+    let full_mm = 2.0 * dim.value * MM_PER_M;
+    let Some(full) = Length::new(full_mm) else {
+        return Ok(MemberOutcome::Unread("invalid dimension value"));
+    };
+    let trailing = parse_jdim_tail(rctx.ctx, object.bytes)
+        .map(|(value, _)| value)
+        .filter(|value| *value != 0.0);
+    if trailing.is_some_and(|value| (value * MM_PER_M - full_mm).abs() > EPS_DIM_MM) {
+        return Ok(MemberOutcome::Unread(
+            "trailing value is not twice the dimension value",
+        ));
+    }
+    let outcome = project_linear(rctx, object.id, dim)?;
+    if !matches!(outcome, MemberOutcome::Emitted) {
+        return Ok(outcome);
+    }
+    if let Some(SketchRelation::Distance { doubled, value, .. }) = rctx
+        .out
+        .constraints
+        .last_mut()
+        .map(|constraint| &mut constraint.relation)
+    {
+        *doubled = Some(true);
+        *value = Dimension::Literal(full);
+    }
+    if trailing.is_none() {
+        count_assumed(&mut rctx.out.assumed_kinds)?;
+    }
+    Ok(outcome)
+}
+
+/// The operand of `dim` that is not `reference`, when `reference` is one of its
+/// two operands.
+fn other_operand(dim: &ParsedDim, reference: u32) -> Option<&OperandEntry> {
+    let [first, second] = dim.operands.as_slice() else {
+        return None;
+    };
+    if reference == first.entity {
+        Some(second)
+    } else if reference == second.entity {
+        Some(first)
+    } else {
+        None
+    }
+}
+
+/// The distance `length` from the sketch curve `reference` to the selected point
+/// of `other`. `None` when `reference` is no sketch curve or `other` selects no
+/// point.
+fn from_reference_line(
+    rctx: &mut RelationCtx<'_, '_>,
+    member: u32,
+    (reference, other): (u32, &OperandEntry),
+    length: Length,
+) -> Result<Option<MemberOutcome>, CodecError> {
+    let line = rctx.sketch.curves.get(&reference);
+    let Some((line_id, line)) = line.filter(|_| other.selector != 0) else {
+        return Ok(None);
+    };
+    if !matches!(line, PlanarCurve::Line { .. }) {
+        return Ok(Some(MemberOutcome::Unread(NOT_A_LINE)));
+    }
+    let Some(plan) = rctx
+        .keypoints
+        .plan(rctx.sketch, other.entity, other.selector)
+    else {
+        return Ok(Some(MemberOutcome::Unread(NO_POINT)));
+    };
+    let Some(distance) = rctx
+        .keypoints
+        .coords(&plan)
+        .zip(Shape::of_planar(line))
+        .and_then(|((u, v), line)| line.distance(Shape::point([u, v])))
+    else {
+        return Ok(Some(MemberOutcome::Unread("unsupported operand type")));
+    };
+    if (distance - length.get()).abs() > EPS_DIM_MM {
+        return Ok(Some(MemberOutcome::Disagrees(
+            "stored distance disagrees with reference line",
+        )));
+    }
+    let line_id = line_id.clone();
+    let point_id = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
+    rctx.emit(
+        constraint_id(rctx.source_profile, member),
+        "project Solid Edge sketch reference-line dimension",
+        SketchRelation::Distance {
+            a: Operand::Entity(line_id),
+            b: Operand::Entity(point_id),
+            along: Some(DistanceAxis::Aligned),
+            doubled: None,
+            value: Dimension::Literal(length),
+        },
+    )?;
+    Ok(Some(MemberOutcome::Emitted))
+}
+
+/// States a linear dimension between two sketch curves that no other rule
+/// reads, as the distance from the line that its reference word names. That the
+/// word names a reference line in such a record is an assumption (§5.5).
+fn project_assumed_reference(
+    rctx: &mut RelationCtx<'_, '_>,
+    member: u32,
+    dim: &ParsedDim,
+) -> Result<bool, CodecError> {
+    let Some(reference) = dim.assumed_reference else {
+        return Ok(false);
+    };
+    if dim.radial_flag != 0 || (dim.orientation & DIM_RADIAL_DIFF_BIT) != 0 {
+        return Ok(false);
+    }
+    let (Some(other), Some(length)) = (
+        other_operand(dim, reference).filter(|other| other.entity != reference),
+        Length::new(dim.value * MM_PER_M).filter(|length| length.get() >= 0.0),
+    ) else {
+        return Ok(false);
+    };
+    let outcome = from_reference_line(rctx, member, (reference, other), length)?;
+    let stated = matches!(outcome, Some(MemberOutcome::Emitted));
+    if stated {
+        count_assumed(&mut rctx.out.assumed_references)?;
+    }
+    Ok(stated)
 }
 
 fn project_linear(
@@ -517,143 +790,18 @@ fn project_linear(
     if dim.radial_flag != 0 || (dim.orientation & DIM_RADIAL_DIFF_BIT) != 0 {
         return Ok(MemberOutcome::Unread("radial difference between curves"));
     }
+    if dim.projected {
+        return to_projected::project_distance(rctx, member, dim, length);
+    }
     if let Some(reference) = dim.reference_line {
-        let other = if reference == op0.entity {
-            &dim.operands[1]
-        } else if reference == dim.operands[1].entity {
-            op0
-        } else {
-            return Ok(MemberOutcome::Unread("reference line is not an operand"));
+        let Some(other) = other_operand(dim, reference) else {
+            return Ok(MemberOutcome::Unread(NOT_AN_OPERAND));
         };
-        let line = rctx.sketch.curves.get(&reference);
-        if let Some((line_id, line)) = line.filter(|_| other.selector != 0) {
-            if !matches!(line, PlanarCurve::Line { .. }) {
-                return Ok(MemberOutcome::Unread("reference operand is not a line"));
-            }
-            let Some(plan) = rctx
-                .keypoints
-                .plan(rctx.sketch, other.entity, other.selector)
-            else {
-                return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
-            };
-            let Some(point) = rctx.keypoints.coords(&plan) else {
-                return Ok(MemberOutcome::Unread("unsupported operand type"));
-            };
-            let Some(distance) = Shape::of_planar(line)
-                .and_then(|line| line.distance(Shape::point([point.0, point.1])))
-            else {
-                return Ok(MemberOutcome::Unread("unsupported operand type"));
-            };
-            if (distance - v_mm).abs() > EPS_DIM_MM {
-                return Ok(MemberOutcome::Disagrees(
-                    "stored distance disagrees with reference line",
-                ));
-            }
-            let line_id = line_id.clone();
-            let point_id = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
-            rctx.emit(
-                constraint_id(rctx.source_profile, member),
-                "project Solid Edge sketch reference-line dimension",
-                SketchRelation::Distance {
-                    a: Operand::Entity(line_id),
-                    b: Operand::Entity(point_id),
-                    along: Some(DistanceAxis::Aligned),
-                    doubled: None,
-                    value: Dimension::Literal(length),
-                },
-            )?;
-            return Ok(MemberOutcome::Emitted);
+        if let Some(outcome) = from_reference_line(rctx, member, (reference, other), length)? {
+            return Ok(outcome);
         }
     }
     let op1 = &dim.operands[1];
-    let has_0 = rctx.sketch.curves.contains_key(&op0.entity);
-    let has_1 = rctx.sketch.curves.contains_key(&op1.entity);
-    if has_0 ^ has_1 {
-        let (curve_op, proxy_op, proxy_first) = if has_0 {
-            (op0, op1, false)
-        } else {
-            (op1, op0, true)
-        };
-        if let Some(line) = origin_proxy::resolve_ref_plane_line(
-            rctx.cluster,
-            rctx.types,
-            rctx.listed_index,
-            rctx.sketch.user_object,
-            &rctx.sketch.frame,
-            proxy_op.entity,
-        )
-        .or_else(|| {
-            origin_proxy::resolve_projected_line(
-                rctx.cluster,
-                rctx.types,
-                &rctx.sketch.frame,
-                proxy_op.entity,
-            )
-        }) {
-            if let Some((curve_id, PlanarCurve::Line { start, end })) =
-                rctx.sketch.curves.get(&curve_op.entity)
-            {
-                let (p0, p1) = (start.get(), end.get());
-                if line.line_parallel((p0.u, p0.v), (p1.u, p1.v))
-                    && [p0, p1].iter().all(|p| {
-                        (line.signed_distance((p.u, p.v)).abs() - v_mm).abs() <= EPS_DIM_MM
-                    })
-                {
-                    let curve_operand = Operand::Entity(curve_id.clone());
-                    let (a, b) = if proxy_first {
-                        (line.operand, curve_operand)
-                    } else {
-                        (curve_operand, line.operand)
-                    };
-                    rctx.emit(
-                        constraint_id(rctx.source_profile, member),
-                        "project Solid Edge sketch parallel-line dimension",
-                        SketchRelation::Distance {
-                            a,
-                            b,
-                            along: Some(DistanceAxis::Aligned),
-                            doubled: None,
-                            value: Dimension::Literal(length),
-                        },
-                    )?;
-                    return Ok(MemberOutcome::Emitted);
-                }
-            }
-            if let Some(plan) = rctx
-                .keypoints
-                .plan(rctx.sketch, curve_op.entity, curve_op.selector)
-            {
-                if rctx
-                    .keypoints
-                    .coords(&plan)
-                    .is_some_and(|pt| (line.signed_distance(pt).abs() - v_mm).abs() <= EPS_DIM_MM)
-                {
-                    let pt_id = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
-                    let pt_operand = Operand::Entity(pt_id);
-                    let (a, b) = if proxy_first {
-                        (line.operand, pt_operand)
-                    } else {
-                        (pt_operand, line.operand)
-                    };
-                    rctx.emit(
-                        constraint_id(rctx.source_profile, member),
-                        "project Solid Edge sketch keypoint distance dimension",
-                        SketchRelation::Distance {
-                            a,
-                            b,
-                            along: Some(DistanceAxis::Aligned),
-                            doubled: None,
-                            value: Dimension::Literal(length),
-                        },
-                    )?;
-                    return Ok(MemberOutcome::Emitted);
-                }
-            }
-        }
-        return Ok(MemberOutcome::Unread(
-            rctx.missing_operand_reason(&[op0.entity, op1.entity]),
-        ));
-    }
     let (Some((id0, c0)), Some((id1, c1))) = (
         rctx.sketch.curves.get(&op0.entity),
         rctx.sketch.curves.get(&op1.entity),
@@ -687,7 +835,7 @@ fn project_linear(
         rctx.keypoints.plan(rctx.sketch, op0.entity, op0.selector),
         rctx.keypoints.plan(rctx.sketch, op1.entity, op1.selector),
     ) else {
-        return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
+        return Ok(MemberOutcome::Unread(NO_POINT));
     };
     let (Some(q0), Some(q1)) = (rctx.keypoints.coords(&plan0), rctx.keypoints.coords(&plan1))
     else {
@@ -695,50 +843,9 @@ fn project_linear(
     };
     let dx = q1.0 - q0.0;
     let dy = q1.1 - q0.1;
-    let dist = dx.hypot(dy);
-    let m_dist = (dist - v_mm).abs() <= EPS_DIM_MM;
-    let m_dx = (dx.abs() - v_mm).abs() <= EPS_DIM_MM;
-    let m_dy = (dy.abs() - v_mm).abs() <= EPS_DIM_MM;
-    let (axis, swap) = match dim.orientation & DIM_AXIS_MASK {
-        DIM_AXIS_HORIZ => {
-            if !m_dx {
-                return Ok(MemberOutcome::Disagrees(
-                    "stored horizontal distance disagrees with saved geometry",
-                ));
-            }
-            (DistanceAxis::Horizontal, dx < 0.0)
-        }
-        DIM_AXIS_VERT => {
-            if !m_dy {
-                return Ok(MemberOutcome::Disagrees(
-                    "stored vertical distance disagrees with saved geometry",
-                ));
-            }
-            (DistanceAxis::Vertical, dy < 0.0)
-        }
-        DIM_AXIS_ALIGNED => {
-            if !m_dist {
-                return Ok(MemberOutcome::Disagrees(
-                    "stored aligned distance disagrees with saved geometry",
-                ));
-            }
-            (DistanceAxis::Aligned, false)
-        }
-        _ => {
-            if m_dist && !m_dx && !m_dy {
-                (DistanceAxis::Aligned, false)
-            } else if m_dx && !m_dy && !m_dist {
-                (DistanceAxis::Horizontal, dx < 0.0)
-            } else if m_dy && !m_dx && !m_dist {
-                (DistanceAxis::Vertical, dy < 0.0)
-            } else if m_dist || m_dx || m_dy {
-                return Ok(MemberOutcome::Unread("ambiguous linear axis mode"));
-            } else {
-                return Ok(MemberOutcome::Disagrees(
-                    "stored distance disagrees with saved geometry",
-                ));
-            }
-        }
+    let (axis, swap) = match axis_between(dim.orientation, (dx, dy), v_mm) {
+        Ok(axis) => axis,
+        Err(outcome) => return Ok(outcome),
     };
     let e0 = rctx.keypoints.realize(rctx.ctx, plan0, rctx.out)?;
     let e1 = rctx.keypoints.realize(rctx.ctx, plan1, rctx.out)?;
@@ -773,13 +880,20 @@ fn project_radial(
     let radius = match curve {
         PlanarCurve::Circle { radius, .. } | PlanarCurve::Arc { radius, .. } => radius.get(),
         PlanarCurve::Point(_) if diameter => {
-            return Ok(MemberOutcome::Unread("hole diameter operand"));
+            let hole = rctx
+                .cluster
+                .object_of_class(rctx.types, op.entity, HOLE_2D_CLASS);
+            return Ok(match hole {
+                Some(hole) => HoleDiameter::read(rctx, object, &hole, dim.value)
+                    .map_or_else(MemberOutcome::Unread, MemberOutcome::HoleDiameter),
+                None => MemberOutcome::Unread("hole diameter operand"),
+            });
         }
         _ => return Ok(MemberOutcome::Unread("unsupported operand type")),
     };
     let id = id.clone();
     let (measure, target_mm) = if diameter {
-        let tail = crate::dimension::parse_jdim_tail(rctx.ctx, object.bytes).map(|(tail, _)| tail);
+        let tail = parse_jdim_tail(rctx.ctx, object.bytes).map(|(tail, _)| tail);
         let circle = 2.0 * radius / MM_PER_M;
         let Some((stated, _)) = diameter_of(object.bytes, Some(dim.value), tail, Some(circle))
         else {
@@ -819,6 +933,21 @@ fn project_radial(
     Ok(MemberOutcome::Emitted)
 }
 
+/// The line `entity` of an angle, its operand, and whether it is of a proxy with
+/// the tag of an older save.
+fn angle_line(
+    rctx: &RelationCtx<'_, '_>,
+    entity: u32,
+) -> Result<(Straight, Operand<Planar>, bool), MemberOutcome> {
+    let Some((id, curve)) = rctx.sketch.curves.get(&entity) else {
+        return to_projected::whole_line(rctx, entity);
+    };
+    let Some(line) = saved_line(curve) else {
+        return Err(MemberOutcome::Unread("unsupported operand type"));
+    };
+    Ok((line, Operand::Entity(id.clone()), false))
+}
+
 fn project_angle(
     rctx: &mut RelationCtx<'_, '_>,
     member: u32,
@@ -831,15 +960,11 @@ fn project_angle(
     if op0.entity == op1.entity {
         return Ok(MemberOutcome::Unread("self-referencing angle"));
     }
-    let (Some((id0, c0)), Some((id1, c1))) = (
-        rctx.sketch.curves.get(&op0.entity),
-        rctx.sketch.curves.get(&op1.entity),
-    ) else {
-        return Ok(MemberOutcome::Unread("operand not in sketch"));
-    };
-    let (Some(l0), Some(l1)) = (saved_line(c0), saved_line(c1)) else {
-        return Ok(MemberOutcome::Unread("unsupported operand type"));
-    };
+    let ((l0, a, older_0), (l1, b, older_1)) =
+        match (angle_line(rctx, op0.entity), angle_line(rctx, op1.entity)) {
+            (Ok(first), Ok(second)) => (first, second),
+            (Err(outcome), _) | (_, Err(outcome)) => return Ok(outcome),
+        };
     if !l0.at_angle(l1, dim.value, &SavedGeometry).holds() {
         return Ok(MemberOutcome::Disagrees(
             "stored angle disagrees with line angle",
@@ -848,15 +973,15 @@ fn project_angle(
     let Some(angle) = Angle::new(dim.value) else {
         return Ok(MemberOutcome::Unread("invalid dimension value"));
     };
-    let (id0, id1) = (id0.clone(), id1.clone());
     rctx.emit(
         constraint_id(rctx.source_profile, member),
         "project Solid Edge sketch angular dimension",
         SketchRelation::Angle {
-            between: AngleOperands::Between([Operand::Entity(id0), Operand::Entity(id1)]),
+            between: AngleOperands::Between([a, b]),
             sector: None,
             value: Dimension::Literal(angle),
         },
     )?;
+    projected::count_tag(rctx, older_0 || older_1)?;
     Ok(MemberOutcome::Emitted)
 }

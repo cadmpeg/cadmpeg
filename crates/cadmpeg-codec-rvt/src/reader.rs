@@ -907,11 +907,16 @@ impl Cursor<'_, '_> {
                         "string byte length overflow".into(),
                     )));
                 };
+                let ctx = self.ctx;
                 let raw = match self.take(byte_len) {
                     Ok(v) => v,
                     Err(e) => return Ok(Err(e)),
                 };
-                Ok(Ok(FieldValue::Str(Arc::from(utf16le_lossy(raw)))))
+                let text = match ctx {
+                    Some(ctx) => ctx.utf16le_kept(raw),
+                    None => utf16le_lossy(raw),
+                };
+                Ok(Ok(FieldValue::Str(Arc::from(text))))
             }
             0x10 | 0x11 | 0x12 | 0x13 | 0x50 | 0x51 | 0x52 | 0x53 | 0x54 => {
                 let count = if modifier < 0x50 {

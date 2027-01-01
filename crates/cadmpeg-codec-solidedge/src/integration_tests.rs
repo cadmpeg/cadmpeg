@@ -20,6 +20,7 @@ mod body_owners;
 mod body_targets;
 mod family_assemblies;
 
+use cadmpeg_parasolid::records::fields::NULL_REAL;
 use cadmpeg_test_support::bytes::put_u32;
 use cadmpeg_test_support::detection::confidence;
 use std::io::Cursor;
@@ -39,8 +40,6 @@ const EPS_RING_VERTEX_MM: f64 = 1.0e-9;
 const MODELLER_DEFAULT_LINEAR_MM: f64 = 1.0e-5;
 /// The Parasolid modeller angular precision (`parasolid.md` §4).
 const MODELLER_ANGULAR_RADIANS: f64 = 1.0e-11;
-const NULL_REAL: f64 = -3.14158e13;
-
 #[test]
 fn every_document_class_with_its_entries_is_detected() {
     for class in [
@@ -90,6 +89,21 @@ fn full_decode_reports_pending_bodies() {
             .iter()
             .any(|loss| loss.code == code.note("").code));
     }
+}
+
+#[test]
+fn a_body_record_without_geometry_states_no_transferred_geometry() {
+    let mut partition = test_support::sphere_partition();
+    // The body record alone: cut in front of its first region record.
+    let region = partition
+        .windows(4)
+        .position(|window| window == [0, 13, 0, 3])
+        .expect("region record");
+    partition.truncate(region);
+    partition.extend([0, 1, 0, 1]);
+    let result = decode_partition(partition);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert!(!result.report().geometry_transferred());
 }
 
 #[test]

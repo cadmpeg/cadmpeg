@@ -170,10 +170,12 @@ impl<'a> Source<'a> {
     }
 
     pub(super) fn assume(&mut self, code: F3dLossCode, text: impl std::fmt::Display) {
-        self.assumed.push(
-            code.note(format!("feature {}: {text}.", self.feature))
-                .with_entity(self.feature.as_str()),
-        );
+        self.assumed.push(self.assumption(code, text));
+    }
+
+    pub(super) fn assumption(&self, code: F3dLossCode, text: impl std::fmt::Display) -> LossNote {
+        code.note(format!("feature {}: {text}.", self.feature))
+            .with_entity(self.feature.as_str())
     }
 
     pub(super) fn owner_vector(
@@ -585,7 +587,7 @@ impl<'a> Source<'a> {
                         Quantity::ANGLE | Quantity::REAL => 1.0,
                         _ => return Some(Dimension::Parameter(parameter.id.clone())),
                     };
-                    crate::design::constraints::scalar_close(number.get(), value * scale)
+                    cadmpeg_ir::scalar::scalar_close(number.get(), value * scale)
                 }
                 _ => true,
             };
@@ -751,12 +753,12 @@ fn matched<T>(parameter: Option<&DesignParameter>, literal: T, value: f64) -> Di
     };
     match &parameter.value {
         Some(ParameterValue::Number(number))
-            if crate::design::constraints::scalar_close(number.get(), value) =>
+            if cadmpeg_ir::scalar::scalar_close(number.get(), value) =>
         {
             Dimension::Parameter(parameter.id.clone())
         }
         Some(ParameterValue::Number(number))
-            if crate::design::constraints::scalar_close(number.get(), -value) =>
+            if cadmpeg_ir::scalar::scalar_close(number.get(), -value) =>
         {
             Dimension::Negated(parameter.id.clone())
         }
@@ -848,6 +850,7 @@ fn project_feature<'s>(
 
     let operation = operation(ctx, &mut source, &mut losses)?;
     let silent = losses.is_empty() && source.unread.is_empty() && source.unstated.is_empty();
+    stored::left_out(&mut source, &mut losses);
     if !scope.unclosed_construction_operand_groups.is_empty() {
         let records = scope
             .unclosed_construction_operand_groups
@@ -911,8 +914,7 @@ fn project_feature<'s>(
                 severed
                     .iter()
                     .map(u32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                    .collect::<crate::loss::named_records::NamedRecords>()
             )).with_entity(feature.id.as_str()));
         }
         if !selected.native.is_empty() {

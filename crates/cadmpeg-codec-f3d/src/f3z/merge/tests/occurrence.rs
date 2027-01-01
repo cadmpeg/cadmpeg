@@ -116,6 +116,7 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
             joints: Vec::new(),
             histories: std::collections::BTreeMap::new(),
             linear_tolerances: std::collections::HashMap::new(),
+            replaced: std::collections::BTreeMap::new(),
         }
         .merge(
             &mut ir,
@@ -151,7 +152,7 @@ fn a_loss_of_a_member_names_its_feature_by_the_id_of_the_merged_document() {
     crate::f3z::merge::rescope_losses(
         &mut losses,
         |_| None,
-        |_| None,
+        |_| Ok(None),
         |id| crate::f3z::merge::rescope_text(id, "member"),
     )
     .unwrap();
@@ -742,6 +743,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             joints: vec![root_joint],
             histories: std::collections::BTreeMap::new(),
             linear_tolerances: std::collections::HashMap::new(),
+            replaced: std::collections::BTreeMap::new(),
         };
         let merged = merger
             .merge(

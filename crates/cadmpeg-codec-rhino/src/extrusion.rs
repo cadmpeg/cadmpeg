@@ -699,14 +699,7 @@ fn cap_pcurve(
     }
     let mut knots = Vec::new();
     knots.extend_from_slice(curve.knots());
-    let weights = match curve.pole_rows() {
-        NurbsPoles3::Polynomial { .. } => None,
-        NurbsPoles3::Rational { points } => {
-            let mut weights = Vec::new();
-            weights.extend(points.iter().map(|pole| pole.weight.get()));
-            Some(weights)
-        }
-    };
+    let weights = curve.pole_rows().weights();
     Ok(CapPcurve {
         degree: curve.degree(),
         knots,
@@ -941,8 +934,7 @@ fn read_v5_mesh_cache(
 }
 
 fn require_unit(value: Vector3, offset: usize, name: &str) -> Result<(), GeometryError> {
-    let length = value.norm();
-    if (length - 1.0).abs() <= UNIT_TOLERANCE {
+    if value.is_unit_within(UNIT_TOLERANCE) {
         Ok(())
     } else {
         Err(error(offset, format!("{name} is not unit")))

@@ -28,13 +28,43 @@ pub(super) fn followers(
         Some(_) => scope
             .history_state_id()
             .is_some_and(|state| scope.previous_history_state_id() != Some(state)),
-        None => stateless && edits_bodies(&item.kind()),
+        None => stateless,
     };
     linked
         .into_iter()
         .filter(|scope| scope.kind() == item.kind() && follows(scope))
         .map(|scope| scope.record_index)
         .collect()
+}
+
+/// The linked scope that states the operation of `item` in place of the scope
+/// of `item`: the item stores no state, and this scope of its kind is the one
+/// linked scope that stores one.
+pub(super) fn operation(
+    item: &DesignParameterScope,
+    scopes_by_record: &HashMap<u32, &DesignParameterScope>,
+) -> Option<u32> {
+    let kind = item.kind();
+    if item.tail_flags.is_none()
+        || item.history_state_id().is_some()
+        || item.previous_history_state_id().is_some()
+        || places_linked_scopes_itself(&kind)
+    {
+        return None;
+    }
+    let linked = item
+        .linked_scopes
+        .iter()
+        .filter(|record| **record != item.record_index)
+        .map(|record| scopes_by_record.get(record).copied())
+        .collect::<Option<Vec<_>>>()?;
+    let mut stored = linked
+        .into_iter()
+        .filter(|scope| scope.history_state_id().is_some());
+    let scope = stored.next().filter(|_| stored.next().is_none())?;
+    let changes_state = scope.previous_history_state_id() != scope.history_state_id();
+    let has_result = scope.tail_flags.is_none_or(|flags| !flags.no_result);
+    (scope.kind() == kind && changes_state && has_result).then_some(scope.record_index)
 }
 
 fn places_linked_scopes_itself(kind: &DesignFeatureKind) -> bool {
@@ -46,25 +76,6 @@ fn places_linked_scopes_itself(kind: &DesignFeatureKind) -> bool {
             | DesignFeatureKind::CopyPasteBodies
             | DesignFeatureKind::CopyPaste
             | DesignFeatureKind::ComponentInsert
-    )
-}
-
-fn edits_bodies(kind: &DesignFeatureKind) -> bool {
-    !matches!(
-        kind,
-        DesignFeatureKind::Sketch
-            | DesignFeatureKind::Assemble
-            | DesignFeatureKind::AsBuilt
-            | DesignFeatureKind::MotionLink
-            | DesignFeatureKind::GeometricRelationship
-            | DesignFeatureKind::JointOrigin
-            | DesignFeatureKind::CoordinateSystem
-            | DesignFeatureKind::WorkPlane
-            | DesignFeatureKind::WorkAxis
-            | DesignFeatureKind::WorkPoint
-            | DesignFeatureKind::Canvas
-            | DesignFeatureKind::Decal
-            | DesignFeatureKind::Native(_)
     )
 }
 
@@ -111,7 +122,7 @@ pub(crate) fn release_parts<'a, 'h>(
         }
         for (_, key, _) in &*members {
             if order.leaders.remove(key).is_some() {
-                // discarded-value: a linked scope with an item has a position.
+                // discarded-value: a member of the run holds a position.
                 let _ = order.positions.remove(key);
             }
         }

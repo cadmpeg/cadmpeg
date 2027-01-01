@@ -11,6 +11,7 @@ use crate::layout::{
     paramesh_collection_owner_backlink_prefix as collection_owner,
     paramesh_mesh_body_join_prefix as mesh_body, paramesh_scene_state as scene_state,
 };
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 use cadmpeg_test_support::bytes::push_lp;
 
 const COLLECTION: u32 = 100;
@@ -61,7 +62,7 @@ const TYPES: [(&str, &str, u32, &str); 20] = [
     ),
     (
         "EA90DA22-556C-4C61-89BB-20C2681B7A9D",
-        "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
+        DATA_MODEL_BASE_TYPE_GUID,
         7,
         "ParaMesh",
     ),
@@ -96,7 +97,7 @@ const TYPES: [(&str, &str, u32, &str); 20] = [
         "Fusion",
     ),
     (
-        "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
+        DATA_MODEL_BASE_TYPE_GUID,
         "98542EB9-A4F2-4137-A808-DBB5B3CD6159",
         1,
         "DataModel",
@@ -157,7 +158,7 @@ const TYPES: [(&str, &str, u32, &str); 20] = [
     ),
     (
         "A8D4060F-FDFA-4149-B877-5D651339221E",
-        "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
+        DATA_MODEL_BASE_TYPE_GUID,
         9,
         "Fusion",
     ),

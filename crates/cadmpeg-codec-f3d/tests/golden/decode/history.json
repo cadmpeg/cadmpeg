@@ -264,7 +264,6 @@
       ],
       "occurrences": [],
       "drawings": [],
-      "saved_views": [],
       "tessellations": [],
       "appearances": [],
       "appearance_bindings": [],
@@ -282,11 +281,6 @@
       "point_clouds": []
     },
     "design": {
-      "cable_routes": [],
-      "configuration_rules": [],
-      "contact_sets": [],
-      "motion_studies": [],
-      "motion_traces": [],
       "scopes": [],
       "containers": [],
       "features": [],
@@ -304,8 +298,7 @@
       "arrangements": [],
       "publications": [],
       "evaluations": [],
-      "names": [],
-      "welds": []
+      "names": []
     },
     "process": {
       "setups": [],
@@ -437,6 +430,18 @@
         },
         "severity": "warning",
         "message": "Materials/appearances (.protein assets, ACT/design assignments) were not transferred."
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "f3d",
+            "code": "history.topology-unread",
+            "kind": "feature_history_retained"
+          }
+        },
+        "severity": "error",
+        "message": "1 ASM history stream(s) keep their bulletin boards and history records without historical topology because a state does not resolve: a change names a record that the history does not hold, or the records of the state do not give a topology. Records: FusionAssetName[Active]/Breps.BlobParts/Body1.smbh."
       }
     ],
     "notes": [

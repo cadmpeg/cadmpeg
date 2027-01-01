@@ -4,7 +4,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::boundary::{self, BoundarySection};
 use super::face_moves::{self, FaceMove, FACE_MOVE_CLASS};
+use super::lofts::{self, LoftPart};
 use super::reader::{Reader, Trace, WalkedFaceHop};
 use super::surface_cuts::{self, SurfaceCut, SURFACE_CUT_CLASS};
 
@@ -70,6 +72,10 @@ pub(crate) struct WalkedSurfaces {
     pub(crate) moves: Vec<FaceMove>,
     /// The cuts by a surface, in stream order.
     pub(crate) cuts: Vec<SurfaceCut>,
+    /// The sections of boundary features, in stream order.
+    pub(crate) sections: Vec<BoundarySection>,
+    /// The objects that can be parts of lofts, in stream order.
+    pub(crate) loft_parts: Vec<LoftPart>,
 }
 
 /// What the walk of `reader` read of the surface features.
@@ -79,6 +85,8 @@ pub(super) fn surfaces(reader: &Reader<'_>) -> WalkedSurfaces {
         boxes: boxes(reader),
         moves: face_moves::moves(reader),
         cuts: surface_cuts::cuts(reader),
+        sections: boundary::sections(reader),
+        loft_parts: lofts::parts(reader),
     }
 }
 
