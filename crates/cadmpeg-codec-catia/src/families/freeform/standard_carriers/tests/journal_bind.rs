@@ -950,3 +950,18 @@ fn stated_carriers_propagates_resource_limit_for_spanning_a5_surface() {
         Err(cadmpeg_core::CodecError::ResourceLimit(_))
     ));
 }
+
+#[test]
+fn a_wrapper_chain_longer_than_eight_links_reaches_its_carrier() {
+    let mut frames = vec![b2_frame(0x28, 5, &[0x01])];
+    frames.extend(std::iter::repeat_n(b2_frame(0x2e, 5, &[0x05]), 12));
+    let bytes = frames.concat();
+    let records = crate::wire::records::consolidated_records(&bytes);
+    let journal = AllocationJournal::with_sources(&bytes, &[], &records);
+
+    let (index, _, _) =
+        unwrap_surface_alias_record(&bytes, &[], &journal, 12, &records[12], 0, None)
+            .expect("the chain ends on its carrier");
+
+    assert_eq!(index, 0);
+}

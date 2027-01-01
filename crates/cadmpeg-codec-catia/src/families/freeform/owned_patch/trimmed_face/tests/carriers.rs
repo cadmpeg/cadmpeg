@@ -995,9 +995,27 @@ fn rolling_extended_and_prev_contiguous_checks_on_sheet_route() {
     );
 }
 
+/// A class-`2d` revolution about z with its compact limit `ordinals`, followed
+/// by the circle that it sweeps.
+fn frame_revolution_of_a_circle(bytes: &mut Vec<u8>, ordinals: [u8; 2]) {
+    use std::f64::consts::PI;
+    let mut revolution = vec![0x03];
+    revolution.extend(numbers(&[
+        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, PI, 0.0, PI,
+    ]));
+    revolution.extend(ordinals);
+    revolution.extend(numbers(&[1.0, 1.0, 1.0, 0.0]));
+    revolution.push(0x01);
+    revolution.extend(numbers(&[0.5 * PI]));
+    frame(bytes, 0x2d, &revolution);
+    let circle = numbers(&[
+        8.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, PI, 1.0, 0.0,
+    ]);
+    frame(bytes, 0x0f, &circle);
+}
+
 #[test]
 fn an_offset_whose_stated_result_is_a_revolution_takes_the_revolution() {
-    use std::f64::consts::PI;
     let mut bytes = Vec::new();
     let mut offset = vec![0x07, 0x03];
     offset.extend(numbers(&[0.5]));
@@ -1005,19 +1023,7 @@ fn an_offset_whose_stated_result_is_a_revolution_takes_the_revolution() {
     offset.extend(numbers(&[0.0, 12.0, -3.0, 3.0]));
     frame(&mut bytes, 0x30, &offset);
     frame(&mut bytes, 0x28, &cylinder_payload());
-    let mut revolution = vec![0x03];
-    revolution.extend(numbers(&[
-        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, PI, 0.0, PI,
-    ]));
-    revolution.extend([0x05, 0x05]);
-    revolution.extend(numbers(&[1.0, 1.0, 1.0, 0.0]));
-    revolution.push(0x01);
-    revolution.extend(numbers(&[0.5 * PI]));
-    frame(&mut bytes, 0x2d, &revolution);
-    let circle = numbers(&[
-        8.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, PI, 1.0, 0.0,
-    ]);
-    frame(&mut bytes, 0x0f, &circle);
+    frame_revolution_of_a_circle(&mut bytes, [0x05, 0x05]);
 
     let stated = carrier_point(&bytes, 0, [1.0, 1.0]).expect("the stated result");
     let revolution = carrier_point(&bytes, 2, [1.0, 1.0]).expect("the revolution");
@@ -1048,4 +1054,16 @@ fn an_offset_without_scalars_is_its_result() {
 
     let expected = Point3::new(2.0 * 1.0_f64.cos(), 2.0 * 1.0_f64.sin(), 1.0);
     assert!(point.distance(expected) < 1e-12, "{point:?}");
+}
+
+#[test]
+fn a_circle_swept_between_other_limit_ordinals_is_reported() {
+    let mut bytes = Vec::new();
+    frame_revolution_of_a_circle(&mut bytes, [0x09, 0x05]);
+    let unread = crate::loss::CatiaLossCode::GeometryProfileLimitOrdinalsUnread.kind();
+
+    with_carrier(&bytes, 0, &BTreeMap::new(), |carrier, refusal, _| {
+        assert!(carrier.is_none());
+        assert!(refusal.take_notes().iter().any(|note| note.code == unread));
+    });
 }
