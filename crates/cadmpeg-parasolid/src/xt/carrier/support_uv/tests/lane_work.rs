@@ -154,18 +154,19 @@ fn a_support_uv_lane_that_spends_its_work_leaves_a_later_lane_its_own() {
             let raises = CompletionLedger::default();
             let mut endpoint_witnesses = std::collections::BTreeMap::new();
             let (exhausted, work) = cadmpeg_core::decode::test_support::work_charged(|| {
-                complete_support_uv_with_budget_and_endpoint_witnesses(
-                    &mut ir,
-                    pending,
-                    (&support_budget, &geometry_budget),
-                    (&coupled_support_budget, &coupled_geometry_budget),
-                    SupportUvCompletionScope {
-                        raises: &raises,
-                        endpoint_witnesses: &mut endpoint_witnesses,
-                        lane_work,
-                        workers,
-                    },
-                )
+                geometry_budget.with_workers(workers, || {
+                    complete_support_uv_with_budget_and_endpoint_witnesses(
+                        &mut ir,
+                        pending,
+                        (&support_budget, &geometry_budget),
+                        (&coupled_support_budget, &coupled_geometry_budget),
+                        SupportUvCompletionScope {
+                            raises: &raises,
+                            endpoint_witnesses: &mut endpoint_witnesses,
+                            lane_work,
+                        },
+                    )
+                })
             });
             (ir, exhausted.unwrap(), work)
         };

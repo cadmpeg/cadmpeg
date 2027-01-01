@@ -15,8 +15,9 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{
-    ColorAddressing, MeshColors, ShadedTriangle, ShadedVertex, Tessellation, TessellationMesh,
-    TessellationTriangleGroup, TextureCoordinateAddressing, TextureCoordinates,
+    fan_indices, strip_indices, ColorAddressing, MeshColors, ShadedTriangle, ShadedVertex,
+    StripSwap, Tessellation, TessellationMesh, TessellationTriangleGroup,
+    TextureCoordinateAddressing, TextureCoordinates,
 };
 use cadmpeg_ir::topology::Color;
 
@@ -443,15 +444,15 @@ pub(super) fn plain(
                 }
             }
 
-            for t in 0..primitive.triangle_count() {
-                // Every second triangle of a strip is turned to keep one side.
-                let (next, after) = (add(t, 1)?, add(t, 2)?);
-                let picks = match primitive.shape {
-                    FacePrimitiveShape::Triangle => [0, 1, 2],
-                    FacePrimitiveShape::Fan => [0, next, after],
-                    FacePrimitiveShape::Strip if t % 2 == 0 => [t, next, after],
-                    FacePrimitiveShape::Strip => [next, t, after],
-                };
+            // One triangle is the fan of its three corners.
+            let strip = matches!(primitive.shape, FacePrimitiveShape::Strip);
+            let rim = 0..add(primitive.triangle_count(), 2)?;
+            let triangles = strip
+                .then(|| strip_indices(rim.clone(), StripSwap::Leading))
+                .into_iter()
+                .flatten()
+                .chain((!strip).then(|| fan_indices(rim)).into_iter().flatten());
+            for (t, picks) in triangles.enumerate() {
                 let pick = |values: &[u32], i: usize| {
                     values
                         .get(i)

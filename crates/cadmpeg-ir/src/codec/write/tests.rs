@@ -323,6 +323,8 @@ fn a_dialect_free_encoder_refuses_an_explicit_target() {
     assert!(refusal.available().is_empty());
 }
 
+pub(super) use crate::synthesized_backend;
+
 pub(super) struct CadirBackend<const PER_FILE: bool, F>(F);
 
 pub(super) fn cadir_backend<const PER_FILE: bool, F>(f: F) -> CadirBackend<PER_FILE, F>
@@ -576,32 +578,20 @@ macro_rules! uniform_dispositions {
 
 crate::document::arena_registry!(uniform_dispositions);
 
-struct CoverageEncoder(ArenaCoverage);
-
-impl EncoderBackend for CoverageEncoder {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        _: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
-        Ok(ExportBody::synthesized(
-            Vec::new(),
-            input.ir,
-            self.0,
-            NativeDispositions::written(),
-        ))
-    }
-}
+synthesized_backend!(
+    CoverageEncoder(ArenaCoverage);
+    format = "cadir",
+    name = "CADIR",
+    demand = DecodeDemand::at(DecodeDepth::Design),
+    edit = EditSupport::EvaluatedOnly,
+    per_file = false,
+    body = |self, input| Ok(ExportBody::synthesized(
+        Vec::new(),
+        input.ir,
+        self.0,
+        NativeDispositions::written(),
+    ))
+);
 
 fn coverage_losses(ir: &CadIr, coverage: ArenaCoverage) -> Vec<crate::report::loss::LossNote> {
     CoverageEncoder(coverage)
@@ -739,6 +729,92 @@ fn a_dropped_edit_is_an_error_named_by_its_record_kind() {
     );
 }
 
+/// A copy of the source file holds each value that a generated file would lose
+/// (§3.4, Records with unstated children).
+#[test]
+fn a_replay_charges_no_loss_for_what_its_source_states() {
+    use crate::design::evaluation::EvaluationStatus;
+    use crate::design::feature::Driver;
+    use crate::test_support::design as fixture;
+    use crate::topology::Unstated;
+
+    struct Reuse(fn() -> WritePath);
+
+    impl EncoderBackend for Reuse {
+        const FORMAT: FormatId = CatalogEncoder::FORMAT;
+        const NAME: &'static str = CatalogEncoder::NAME;
+        const DEMAND: DecodeDemand = CatalogEncoder::DEMAND;
+        const REUSES_SOURCE: bool = true;
+        const EDIT_SUPPORT: EditSupport = CatalogEncoder::EDIT_SUPPORT;
+        type Target = Catalog;
+        const TARGET: Catalog = CatalogEncoder::TARGET;
+
+        fn plan_resolved(
+            &self,
+            _: &DecodeContext<'_>,
+            _: crate::native::NativeToken,
+            input: EncodeInput<'_>,
+            _: ResolvedWrite<'_>,
+        ) -> Result<ExportBody, CodecError> {
+            let mut body = synthesized_body(input.ir);
+            body.write_path = (self.0)();
+            Ok(body)
+        }
+    }
+
+    let mut ir = fixture::document();
+    ir.model.product_definitions[0].active = Some(false);
+    ir.model.product_definitions[0].unstated = Some(Unstated::Members);
+    ir.design.features[1].unstated = Some(Unstated::Members);
+    ir.design.features[0].driven_by = Some(Driver::Feature(fixture::id("feature", "fillet")));
+    ir.design.scopes[0].current[0].status = EvaluationStatus::Stale;
+    ir.omitted_mut()
+        .insert(cadmpeg_core::decode::Product::StoredStates);
+
+    let codes = |report: &crate::report::export::ExportReport| {
+        report
+            .losses
+            .iter()
+            .map(|loss| code_name(&loss.code))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let generated = codes(
+        CatalogEncoder
+            .plan(EncodeInput::new(&ir, None))
+            .unwrap()
+            .report(),
+    );
+    let replayed = codes(
+        Reuse(|| WritePath::VerbatimReplay)
+            .plan(EncodeInput::new(&ir, None))
+            .unwrap()
+            .report(),
+    );
+    let lost = [
+        "export:evaluation.missing",
+        "export:evaluation.stale",
+        "export:product.omitted",
+        "export:value.unwritable",
+    ];
+    for code in lost {
+        assert!(
+            generated.contains(code),
+            "{code} missing from {generated:?}"
+        );
+        assert!(!replayed.contains(code), "{code} in {replayed:?}");
+    }
+
+    let patched = Reuse(|| WritePath::Patched {
+        consumption: PatchConsumption::Replayed,
+    })
+    .plan(EncodeInput::new(&ir, None))
+    .unwrap();
+    assert!(patched.report().losses.iter().any(|loss| {
+        code_name(&loss.code) == "export:value.unwritable"
+            && loss.message.contains(ir.design.features[1].id.as_str())
+    }));
+}
+
 #[test]
 fn a_writer_reports_the_members_its_target_does_not_hold() {
     use cadmpeg_core::text::NonBlankString;
@@ -841,32 +917,20 @@ fn written_reported_dropped_and_complete_coverage_charge_no_loss() {
     }
 }
 
-struct F3dCoverageEncoder(ArenaCoverage);
-
-impl EncoderBackend for F3dCoverageEncoder {
-    const FORMAT: FormatId = crate::format_id!("f3d");
-    const NAME: &'static str = "F3D";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        _: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
-        Ok(ExportBody::synthesized(
-            Vec::new(),
-            input.ir,
-            self.0,
-            NativeDispositions::written(),
-        ))
-    }
-}
+synthesized_backend!(
+    F3dCoverageEncoder(ArenaCoverage);
+    format = "f3d",
+    name = "F3D",
+    demand = DecodeDemand::at(DecodeDepth::Design),
+    edit = EditSupport::EvaluatedOnly,
+    per_file = false,
+    body = |self, input| Ok(ExportBody::synthesized(
+        Vec::new(),
+        input.ir,
+        self.0,
+        NativeDispositions::written(),
+    ))
+);
 
 fn finding(entity: Option<&str>, message: &str, severity: Severity) -> Finding {
     Finding {

@@ -1457,7 +1457,7 @@ use super::endspec::{
 };
 use super::favhandle::view_frames_end;
 use super::frame::{frame, frame_end};
-use super::refs::{handle_run, handle_run_end, pmark_close_refs_at, refblock};
+use super::refs::{face_handle_start, handle_run, handle_run_end, pmark_close_refs_at, refblock};
 use super::{contact, ctx, sketch};
 use crate::declaration::{declaration_at, schema_one_declarations, Declaration, LONGEST_NAME};
 use crate::layout::bend_block_trailer as bend_trailer;
@@ -4198,14 +4198,7 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
     } else if !face.is_null() {
         return Err(bad("thread face form"));
     }
-    let mut one_one = vec![1, 0, 0, 0, 1, 0, 0, 0];
-    one_one.extend_from_slice(&[0; 26]);
-    if !at_eq(r, r.p, 40, &one_one) && at_obj(r, r.p, 74) {
-        r.skip(74);
-    } else {
-        r.skip(40);
-        r.expect_bytes(&one_one, "thread 1 1 26 zero")?;
-    }
+    let method = thread::method_block(r, &end)?;
     let mut cylinder = None;
     while objat(r, r.p) {
         let at = r.p;
@@ -4229,6 +4222,7 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
             axis,
             start,
             end,
+            method,
             face: cylinder,
         });
     }
@@ -9349,6 +9343,7 @@ pub(crate) fn onepointref(r: &mut Reader<'_>) -> Res<V> {
 
 pub(crate) fn facecenterpt(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(None)?;
+    face_handle_start(r);
     refblock(r)?;
     let bx = f64s(r, 4)?;
     let k = find_in(r.p, 40, |p| objat(r, p));

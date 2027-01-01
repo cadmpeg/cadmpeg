@@ -1094,6 +1094,12 @@ impl NonZeroReal {
     }
 }
 
+/// Whether `radians`, of either sign, is one full turn to within `tolerance`.
+#[must_use]
+pub fn is_full_turn(radians: f64, tolerance: f64) -> bool {
+    (radians.abs() - std::f64::consts::TAU).abs() <= tolerance
+}
+
 /// The part of the larger size by which two equal values may differ.
 pub const EPS_SCALAR_CLOSE_E9: f64 = 1.0e-9;
 

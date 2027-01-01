@@ -634,6 +634,18 @@ pub(crate) const POINT_ROLE_AGREEMENT_MM: f64 = 1.0e-5;
 /// `writer::expr::turn_degrees` uses the tighter 1e-9 deg band so bound angles near `TAU` stay parameterized; literal and bound spans give the same result in sketch and body patterns.
 const FULL_TURN_ROUNDING: f64 = 1.0e-9;
 
+/// Adds the side that one curve gives to `key`. Curves of two sides give "both".
+pub(crate) fn note_side<K: Ord>(sides: &mut BTreeMap<K, &'static str>, key: K, side: &'static str) {
+    sides
+        .entry(key)
+        .and_modify(|held| {
+            if *held != side {
+                *held = "both";
+            }
+        })
+        .or_insert(side);
+}
+
 /// The angle, in radians, of one side of a revolve: more than nothing and at
 /// most a full turn.
 pub(crate) fn stated_turn(angle: f64) -> Option<f64> {
@@ -652,7 +664,7 @@ pub(crate) fn curve_side(geometry: Option<&PlanarCurve>, reversed: bool) -> Opti
 }
 
 pub(crate) fn is_full_turn(angle: f64) -> bool {
-    (angle.abs() - TAU).abs() <= FULL_TURN_ROUNDING
+    cadmpeg_ir::scalar::is_full_turn(angle, FULL_TURN_ROUNDING)
 }
 
 /// `angle`, in radians, with a full turn made exact.
@@ -1018,7 +1030,7 @@ impl Walk<'_, '_> {
                 &sketch_id,
                 geometry,
                 Vec::new(),
-                (flag("construction") || flag("infinite")).then_some(true),
+                Some(flag("construction") || flag("infinite") || flag("centerline")),
                 flag("centerline").then_some(true),
             ));
         }
@@ -1828,13 +1840,7 @@ pub(super) fn decode_profile(
                     valid = false;
                     break;
                 };
-                got.entry(name)
-                    .and_modify(|existing| {
-                        if *existing != side {
-                            *existing = "both";
-                        }
-                    })
-                    .or_insert(side);
+                note_side(&mut got, name, side);
             }
             if !valid || got != *want_sides {
                 continue;

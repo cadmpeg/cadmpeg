@@ -14,6 +14,7 @@ use crate::loss::IronCadLossCode;
 use crate::test_support::{corpus, scene_cfb};
 use crate::IronCadCodec;
 
+mod legacy_damage;
 mod spare_streams;
 mod step_twins;
 
@@ -463,21 +464,7 @@ fn a_brep_data_frame_that_does_not_read_is_one_unreadable_give_up() {
 
 fn box_with_broken_chain(stream: &str) -> Vec<u8> {
     let mut bytes = corpus(BOX);
-    let name = stream
-        .encode_utf16()
-        .chain([0])
-        .flat_map(u16::to_le_bytes)
-        .collect::<Vec<_>>();
-    let name_length = u16::try_from(name.len()).unwrap().to_le_bytes();
-    let entries = (0..bytes.len().saturating_sub(128))
-        .filter(|&at| {
-            bytes[at..at + name.len()] == name[..] && bytes[at + 64..at + 66] == name_length
-        })
-        .collect::<Vec<_>>();
-    let [entry] = entries.as_slice() else {
-        panic!("one `{stream}` directory entry: {entries:?}");
-    };
-    bytes[entry + 116..entry + 120].copy_from_slice(&0x00ff_fff0_u32.to_le_bytes());
+    cadmpeg_test_support::compound::break_stream_chain(&mut bytes, stream);
     bytes
 }
 
@@ -1674,9 +1661,6 @@ fn legacy_scene_decodes_smartpaint_item_seven_appearance() {
 /// Decodes a legacy scene whose part has one display facet polygon through
 /// `corners`.
 fn decode_legacy_facet(corners: &[[f32; 2]]) -> cadmpeg_ir::codec::DecodeResult {
-    let sat = minimal_sat_plane();
-    let mut sd = vec![0u8; 32];
-    let facet_start = u64::try_from(sd.len()).unwrap();
     let mut facet = Vec::new();
     facet.extend_from_slice(&(-3_i32).to_le_bytes());
     for word in [7_u32, 10, 0, 0, 1, 1, 1, 1, 1, 0, 0] {
@@ -1715,7 +1699,20 @@ fn decode_legacy_facet(corners: &[[f32; 2]]) -> cadmpeg_ir::codec::DecodeResult 
         }
     }
     facet.extend_from_slice(&0_u32.to_le_bytes());
-    sd.extend_from_slice(&facet);
+    IronCadCodec
+        .decode(
+            &mut Cursor::new(legacy_facet_scene(&facet)),
+            &DecodeOptions::default(),
+        )
+        .unwrap()
+}
+
+/// A version `0x11` scene whose one part has `facet` as its `kind = 10` record.
+fn legacy_facet_scene(facet: &[u8]) -> Vec<u8> {
+    let sat = minimal_sat_plane();
+    let mut sd = vec![0u8; 32];
+    let facet_start = u64::try_from(sd.len()).unwrap();
+    sd.extend_from_slice(facet);
 
     let brep_start = u64::try_from(sd.len()).unwrap();
     sd.extend_from_slice(&[0u8; 16]);
@@ -1762,15 +1759,12 @@ fn decode_legacy_facet(corners: &[[f32; 2]]) -> cadmpeg_ir::codec::DecodeResult 
     let mut dd = legacy_doc_data(0x11, 0.1, "Millimeters", "mm");
     dd.resize(dd.len().max(4096), 0);
 
-    let bytes = scene_cfb(&[
+    scene_cfb(&[
         (crate::container::DOCUMENT_DATA, &dd),
         (crate::container::PUBLIC_ACCESS, &pa),
         (crate::container::SHAPE_CONTENTS, &sc),
         (crate::container::SHAPE_DATA, &sd),
-    ]);
-    IronCadCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
+    ])
 }
 
 #[test]
@@ -1803,4 +1797,24 @@ fn legacy_scene_decodes_display_facet_mesh_item_ten() {
     assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .unwrap()
         .is_ok());
+}
+
+#[test]
+fn a_legacy_face_table_without_facets_costs_no_loss() {
+    let mut table = (-2_i32).to_le_bytes().to_vec();
+    for word in [7_u32, 10, 0, 0, 1, 0, 2, 9, 9, 8] {
+        table.extend_from_slice(&word.to_le_bytes());
+    }
+    let unread = |record: &[u8]| {
+        let result = IronCadCodec
+            .decode(
+                &mut Cursor::new(legacy_facet_scene(record)),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        assert!(result.ir().model.tessellations.is_empty());
+        count(&result, IronCadLossCode::FrameUnreadable)
+    };
+    assert_eq!(unread(&table), 0);
+    assert_eq!(unread(&table[..table.len() - 4]), 1);
 }

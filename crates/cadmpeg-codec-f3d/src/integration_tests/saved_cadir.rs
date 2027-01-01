@@ -53,7 +53,7 @@ fn parameter(ir: &CadIr, name: &str) -> ParameterId {
 }
 
 #[test]
-fn a_complete_pipe_is_written_without_an_unread_operand() {
+fn a_replayed_pipe_loses_no_operand_that_its_decode_did_not_read() {
     use crate::test_support::pipe::{Config, Fixture, Layout, SectionFrame};
     for (thickness, complete) in [(0.15, true), (-0.15, false)] {
         let source = Fixture::new(Config {
@@ -73,13 +73,14 @@ fn a_complete_pipe_is_written_without_an_unread_operand() {
         };
         assert_eq!(feature.unstated.is_none(), complete);
         let (written, report) = write(decoded.ir(), &decoded);
-        assert_eq!(
-            !report
-                .losses
-                .iter()
-                .any(|loss| loss.message.contains(feature.id.as_str())),
-            complete
-        );
+        assert!(matches!(
+            report.write_path(),
+            WritePath::VerbatimReplay { .. }
+        ));
+        assert!(!report
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains(feature.id.as_str())));
         let again = decode(&written);
         assert_eq!(again.ir().design.features, decoded.ir().design.features);
     }

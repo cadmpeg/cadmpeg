@@ -14,12 +14,12 @@ const STAMP: u32 = 77;
 const LENGTH: f64 = 6.0;
 const GAP: f64 = 1.0;
 
-fn stated(id: &str, value: f64) -> DesignParameter {
+fn stated(id: &str, value: f64, angle: i32) -> DesignParameter {
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "id": id,
         "scope": "sldprt:model:product-definition#root",
         "name": "D",
-        "kind": {"kind": "quantity", "value": {"length": 1, "mass": 0, "angle": 0, "time": 0}},
+        "kind": {"kind": "quantity", "value": {"length": 1 - angle, "mass": 0, "angle": angle, "time": 0}},
         "definition": {"kind": "expression", "value": {"kind": "neutral",
             "value": {"text": "1", "refs": [], "measures": []}}},
         "value": {"kind": "number", "value": value},
@@ -31,7 +31,7 @@ fn stated(id: &str, value: f64) -> DesignParameter {
 
 /// The cube of the shared example, whose first face is carried by a cylinder
 /// of `radius` about the x axis.
-fn cube_with_fold(radius: f64) -> cadmpeg_ir::CadIr {
+pub(super) fn cube_with_fold(radius: f64) -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let carrier = ir.geometry.faces[0].surface.clone();
     let surface = ir
@@ -54,6 +54,7 @@ fn cube_with_fold(radius: f64) -> cadmpeg_ir::CadIr {
 
 fn edge() -> Edge {
     let face = |local| MadeFace {
+        code: None,
         producer: FLANGE,
         stamp: STAMP,
         local,
@@ -78,15 +79,30 @@ fn typed_hem(
     edges: Edges,
     picks: Option<Vec<Picked>>,
 ) -> (FeatureOperation, Option<Unstated>, Vec<LossNote>, FeatureId) {
-    let keywords = br#"<Keywords Name="Bracket">
+    let own = [(LENGTH_NAME, LENGTH, 0), (GAP_NAME, GAP, 0)];
+    typed_with(own, radius, angle, cylinder, edges, picks)
+}
+
+/// The same with the own dimensions `own` of the hem: the name, the value and the angle dimension.
+fn typed_with(
+    own: [(&str, f64, i32); 2],
+    radius: f64,
+    angle: f64,
+    cylinder: f64,
+    edges: Edges,
+    picks: Option<Vec<Picked>>,
+) -> (FeatureOperation, Option<Unstated>, Vec<LossNote>, FeatureId) {
+    let dimensions = own
+        .map(|(name, value, _)| format!(r#"<Dimension Name="{name}">{value}</Dimension>"#))
+        .concat();
+    let keywords = format!(
+        r#"<Keywords Name="Bracket">
         <Feature Name="Edge" Type="Edge-Flange" id="33"/>
-        <Feature Name="Hem" Type="Hem" id="35">
-            <Dimension Name="D7">6</Dimension>
-            <Dimension Name="D8">1</Dimension>
-        </Feature>
+        <Feature Name="Hem" Type="Hem" id="35">{dimensions}</Feature>
         <Feature Name="Bend" Type="HemBend" id="36"/>
-    </Keywords>"#;
-    let ir = super::super::tests::part_with_history(keywords, &[]);
+    </Keywords>"#
+    );
+    let ir = super::super::tests::part_with_history(keywords.as_bytes(), &[]);
     let native = crate::test_support::native::load_under(
         ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
@@ -127,12 +143,11 @@ fn typed_hem(
         }),
         edges,
     }];
-    let bound = lengths(&hems, &timeline, &entries);
-    assert_eq!(bound.len(), 2);
-    let parameters = [
-        stated(bound[0].as_str(), LENGTH),
-        stated(bound[1].as_str(), GAP),
-    ];
+    let hem_id = timeline.features[hem].id.clone();
+    let parameters = own.map(|(name, value, angle)| {
+        let parameter = entries.owned(&hem_id, name).expect("a dimension");
+        stated(parameter.as_str(), value, angle)
+    });
     let solid = cube_with_fold(cylinder);
     let brep = TopologyRecords::new(&solid.geometry);
     let fold_face = solid.geometry.faces[0].id.clone();
@@ -178,6 +193,11 @@ fn typed_hem(
             parameters: &parameters,
             entries: &entries,
             identities: &identities,
+            sketches: Sketches {
+                base_flanges: &[],
+                entities: &[],
+                stated: &crate::design_read::DesignRead::default(),
+            },
         },
     );
     let feature = timeline.features.swap_remove(hem);
@@ -334,4 +354,75 @@ fn a_chain_that_names_one_edge_twice_leaves_the_edges_unread() {
     let (operation, _, notes, _) = typed_hem(0.0005, PI, 0.5, Edges::Walked(chain), Some(picks));
     assert_eq!(hem_of(&operation).edges.picks, Picks::Unread);
     assert_eq!(notes[0].code, SldprtLossCode::DesignSheetHemUnread.kind());
+}
+
+#[test]
+fn the_length_and_the_gap_of_a_hem_are_lengths() {
+    let keywords = br#"<Keywords Name="Bracket"><Feature Name="Hem" Type="Hem" id="35">
+        <Dimension Name="D7">6</Dimension><Dimension Name="D8">1</Dimension>
+    </Feature></Keywords>"#;
+    let ir = super::super::tests::part_with_history(keywords, &[]);
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let histories = &native.feature_histories;
+    let timeline = super::super::tree::timeline(histories).unwrap();
+    let entries = Entries::new(histories, histories, &timeline).unwrap();
+    let hems = [Hem {
+        feature: histories[0].features[0].id.clone(),
+        fold: None,
+        edges: Edges::Unread,
+    }];
+    assert_eq!(lengths(&hems, &timeline, &entries).len(), 2);
+}
+
+/// The cylinder of radius 10 of the cube touches one of its planes and ends at another.
+#[test]
+fn a_hem_of_a_radius_and_an_angle_with_a_free_end_is_rolled() {
+    let own = [(RADIUS_NAME, 10.0, 0), (ANGLE_NAME, 4.8, 1)];
+    let (operation, ..) = typed_with(own, 0.01, 4.8, 10.0, Edges::One(edge()), None);
+    assert!(matches!(
+        hem_of(&operation).form,
+        HemForm::Rolled {
+            radius: Some(Dimension::Parameter(_)),
+            angle: Some(Dimension::Parameter(_)),
+        }
+    ));
+}
+
+#[test]
+fn a_hem_without_a_free_end_or_of_other_values_than_its_bend_stays_native() {
+    for (own_radius, radius, angle, cylinder) in [
+        (5.0, 0.005, 4.8, 5.0),
+        (10.0, 0.01, 4.0, 10.0),
+        (5.0, 0.01, 4.8, 10.0),
+    ] {
+        let own = [(RADIUS_NAME, own_radius, 0), (ANGLE_NAME, 4.8, 1)];
+        let (operation, ..) = typed_with(own, radius, angle, cylinder, Edges::One(edge()), None);
+        assert!(matches!(operation, FeatureOperation::Native { .. }));
+    }
+}
+
+#[test]
+fn the_class_of_a_face_beside_the_edge_selects_it() {
+    let solid = cube_with_fold(1.0);
+    let list = |code: u32, at: usize| NativeIdentity {
+        target: solid.geometry.faces[at].id.clone(),
+        values: vec![code, FLANGE, STAMP, 0, 5],
+    };
+    let identities = [list(74, 1), list(78, 2)];
+    let face = |code| MadeFace {
+        code,
+        producer: FLANGE,
+        stamp: STAMP,
+        local: 5,
+    };
+    assert_eq!(face_of(&identities, face(None)), None);
+    assert_eq!(
+        face_of(&identities, face(Some(78))),
+        Some(&identities[1].target)
+    );
 }

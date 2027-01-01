@@ -635,7 +635,7 @@ pub(crate) fn diameter_relation_table(
 ) -> FeatureRelationTable {
     FeatureRelationTable {
         rows_end: None,
-        declared_count: 3,
+        declared_count: 1,
         entity_ref: None,
         rows: vec![FeatureRelation {
             relation_id: 1,

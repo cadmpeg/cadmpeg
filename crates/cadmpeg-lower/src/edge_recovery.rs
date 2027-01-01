@@ -11,7 +11,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::approximation::Approximator;
+use cadmpeg_ir::eval::approximation::{certified_polyline, Approximator, Refusal};
 use cadmpeg_ir::eval::composition_bounds::CompositionBound;
 use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::eval::{
@@ -773,80 +773,60 @@ fn certified_composition(
         breaks.sort_unstable_by(f64::total_cmp);
     }
     breaks.push(1.0);
-    let Some(mut spans) = breaks.len().checked_sub(1) else {
-        return Composition::Refused;
-    };
-    if spans > MAX_CERTIFIED_SPANS {
-        return Composition::Refused;
-    }
-    let mut pending: Vec<_> = breaks
+    let initial: Vec<_> = breaks
         .windows(2)
         .rev()
-        .map(|span| (span[0], span[1]))
+        .map(|span| ([span[0], span[1]], ()))
         .collect();
-    let Some(start) = candidate_point(candidate, 0.0, index, work) else {
-        return Composition::Refused;
-    };
-    let mut points = vec![start];
-    let mut knots = vec![0.0, 0.0];
-    while let Some((a, b)) = pending.pop() {
-        let Some(last) = candidate_point(candidate, b, index, work) else {
-            return Composition::Refused;
-        };
-        let deviation = match (&bound, segment) {
-            (Some(bound), _) => {
-                let Some(middle) = uv(f64::midpoint(a, b)) else {
-                    return Composition::Refused;
-                };
-                bound.chord_bound([parameter(a), parameter(b)], middle, work.work)
-            }
-            (None, Some((line, nurbs))) => {
-                let origin = line.origin().as_raw();
-                let direction = line.direction().as_raw();
-                let at = |fraction: f64| {
-                    let t = parameter(fraction);
-                    Point2::new(origin.u + t * direction.u, origin.v + t * direction.v)
-                };
-                let Some(first) = candidate_point(candidate, a, index, work) else {
-                    return Composition::Refused;
-                };
-                cadmpeg_ir::eval::nurbs_surface_parameter_segment_chord_bound(
-                    work.context,
-                    nurbs,
-                    [at(a), at(b)],
-                    [first, last],
-                    Some(work.work),
-                )
-                .ok()
-                .flatten()
-            }
-            (None, None) => None,
-        };
-        let deviation = match deviation {
-            Some(deviation) => deviation,
-            None if work.work.exhausted() => return Composition::Refused,
-            None => return Composition::Unbounded,
-        };
-        if deviation <= tolerance * (1.0 - 64.0 * f64::EPSILON) {
-            points.push(last);
-            knots.push(b);
-        } else {
-            if spans >= MAX_CERTIFIED_SPANS {
-                return Composition::Refused;
-            }
-            let Some(next_spans) = spans.checked_add(1) else {
-                return Composition::Refused;
+    let outcome = certified_polyline(
+        &mut (),
+        [0.0, 1.0],
+        initial,
+        MAX_CERTIFIED_SPANS,
+        tolerance * (1.0 - 64.0 * f64::EPSILON),
+        |(), fraction| candidate_point(candidate, fraction, index, work),
+        |(), [a, b], ()| {
+            let deviation = match (&bound, segment) {
+                (Some(bound), _) => {
+                    let middle = uv(f64::midpoint(a, b)).ok_or(Refusal::Refused)?;
+                    bound.chord_bound([parameter(a), parameter(b)], middle, work.work)
+                }
+                (None, Some((line, nurbs))) => {
+                    let origin = line.origin().as_raw();
+                    let direction = line.direction().as_raw();
+                    let at = |fraction: f64| {
+                        let t = parameter(fraction);
+                        Point2::new(origin.u + t * direction.u, origin.v + t * direction.v)
+                    };
+                    let (Some(first), Some(last)) = (
+                        candidate_point(candidate, a, index, work),
+                        candidate_point(candidate, b, index, work),
+                    ) else {
+                        return Err(Refusal::Refused);
+                    };
+                    cadmpeg_ir::eval::nurbs_surface_parameter_segment_chord_bound(
+                        work.context,
+                        nurbs,
+                        [at(a), at(b)],
+                        [first, last],
+                        Some(work.work),
+                    )
+                    .ok()
+                    .flatten()
+                }
+                (None, None) => None,
             };
-            spans = next_spans;
-            let middle = f64::midpoint(a, b);
-            pending.push((middle, b));
-            pending.push((a, middle));
-        }
-    }
-    knots.push(1.0);
-    match NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false) {
+            match deviation {
+                Some(deviation) => Ok(deviation),
+                None if work.work.exhausted() => Err(Refusal::Refused),
+                None => Err(Refusal::Unbounded),
+            }
+        },
+    );
+    match outcome {
         Ok(curve) => Composition::Solved(SolvedCurveGeometry::Nurbs(curve), [0.0, 1.0]),
-        Err(_) => Composition::Refused,
+        Err(Refusal::Unbounded) => Composition::Unbounded,
+        Err(Refusal::Refused) => Composition::Refused,
     }
 }
 

@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -107,11 +108,10 @@ fn complete_cap_envelope_body(body: &[u8]) -> Option<()> {
     }
     (body.get(cursor) == Some(&0xe3)).then_some(())?;
     cursor = cursor.checked_add(1)?;
-    let support = body.get(cursor..cursor.checked_add(7)?)?;
+    let support = take_at(body, &mut cursor, 7)?;
     CAP_SUPPORT_IMAGES
         .contains(&support.try_into().ok()?)
         .then_some(())?;
-    cursor = cursor.checked_add(support.len())?;
     for field in 0..4 {
         if field == 0 && body.get(cursor) == Some(&0x0d) {
             cursor = cursor.checked_add(1)?;

@@ -18,6 +18,8 @@ use crate::loss::Shapr3dLossCode;
 use crate::test_support::{sqlite_db_with_options, zip_archive, Field, TableData};
 use crate::Shapr3dCodec;
 
+mod legacy_values;
+
 const CTRL_SQL: &str = "CREATE TABLE SketchControllers(SketchID BLOB PRIMARY KEY, Name BLOB, IsHidden INT, OrderInList INT, PlaneCenterX DOUBLE, PlaneCenterY DOUBLE, PlaneCenterZ DOUBLE, PlaneNormX DOUBLE, PlaneNormY DOUBLE, PlaneNormZ DOUBLE, PlaneUDirX DOUBLE, PlaneUDirY DOUBLE, PlaneUDirZ DOUBLE)";
 const CURVES_SQL: &str =
     "CREATE TABLE SketchCurves(CurveID BLOB PRIMARY KEY, SketchID BLOB, Data BLOB, IsMissingReference INT)";

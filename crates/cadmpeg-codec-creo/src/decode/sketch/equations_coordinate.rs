@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
+use cadmpeg_core::collections::insert_agreeing;
 
 use crate::feature::definitions::VariableType;
 use crate::linear_system::{uniquely_solved_variables, LinearRow, RowReduction};
@@ -915,14 +916,9 @@ pub(super) fn section_equal_length_coordinate_values(
         let [value] = roots.as_slice() else {
             continue;
         };
-        candidates
-            .entry(missing)
-            .and_modify(|candidate| {
-                if candidate.is_some_and(|candidate| !approximately_equal(candidate, *value)) {
-                    *candidate = None;
-                }
-            })
-            .or_insert(Some(*value));
+        insert_agreeing(&mut candidates, missing, *value, |&held, &next| {
+            approximately_equal(held, next)
+        });
     }
     candidates
 }
@@ -968,6 +964,23 @@ pub(in crate::decode) fn solve_section_coordinate_equations(
     equations: &[SectionCoordinateEquation],
     stored_coordinates: &BTreeMap<SectionCoordinateVariable, f64>,
 ) -> Result<BTreeMap<u32, [Option<f64>; 2]>, CodecError> {
+    solve_section_coordinate_components(ctx, equations, stored_coordinates)
+        .map(|solution| solution.points)
+}
+
+/// The solution of a set of section coordinate equations.
+pub(super) struct SectionCoordinateSolution {
+    pub(super) points: BTreeMap<u32, [Option<f64>; 2]>,
+    /// The coordinates of each connected group whose equations contradict each
+    /// other. Only their stored values, if any, are in `points`.
+    pub(super) contradicted: Vec<BTreeSet<SectionCoordinateVariable>>,
+}
+
+pub(super) fn solve_section_coordinate_components(
+    ctx: &DecodeContext<'_>,
+    equations: &[SectionCoordinateEquation],
+    stored_coordinates: &BTreeMap<SectionCoordinateVariable, f64>,
+) -> Result<SectionCoordinateSolution, CodecError> {
     let (variables, indices) = admitted_coordinate_variables(
         equations
             .iter()
@@ -986,6 +999,7 @@ pub(in crate::decode) fn solve_section_coordinate_equations(
         }
     }
     let mut solved = BTreeMap::<SectionCoordinateVariable, f64>::new();
+    let mut contradicted = Vec::new();
     let uses = variable_equations
         .iter()
         .enumerate()
@@ -1019,6 +1033,7 @@ pub(in crate::decode) fn solve_section_coordinate_equations(
         }
         let Some(component_solution) = uniquely_solved_variables(&mut matrix, columns.len(), None)
         else {
+            contradicted.push(columns.iter().map(|&global| variables[global]).collect());
             for global in columns {
                 let variable = variables[global];
                 if let Some(value) = stored_coordinates.get(&variable) {
@@ -1039,7 +1054,10 @@ pub(in crate::decode) fn solve_section_coordinate_equations(
         };
         values[coordinate.index()] = Some(value);
     }
-    Ok(points)
+    Ok(SectionCoordinateSolution {
+        points,
+        contradicted,
+    })
 }
 
 #[cfg(test)]

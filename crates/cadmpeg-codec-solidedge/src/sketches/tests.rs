@@ -904,3 +904,23 @@ fn two_features_sharing_one_profile_both_resolve_stated_sketch() {
         "both features referencing one shared profile should decode as extrudes"
     );
 }
+
+#[test]
+fn a_curve_whose_role_word_marks_nothing_is_stated_as_not_construction() {
+    let mut group = profile_group(SET, &XY, 1, 200, &TRIANGLE);
+    let line = group.iter_mut().find(|object| object.id == 200).unwrap();
+    line.body.extend_from_slice(&0x8000_0010_u32.to_le_bytes());
+    let result = decode(sketch_document(EXTRUDE, 72, SET + 1, vec![group]));
+    let construction = |suffix: &str| {
+        result
+            .ir()
+            .design
+            .sketch_entities
+            .iter()
+            .find(|entity| entity.id.as_str().ends_with(suffix))
+            .unwrap()
+            .construction
+    };
+    assert_eq!(construction("#200"), Some(false));
+    assert_eq!(construction("#201"), None);
+}

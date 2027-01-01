@@ -268,7 +268,6 @@ fn scalar_jet(
 
 fn admit(
     ctx: &DecodeContext<'_>,
-    ordinal: usize,
     source: &ConsolidatedRecord,
     payload: &[u8],
     parsed: &Fields,
@@ -278,7 +277,10 @@ fn admit(
     let frame = ConsolidatedRawFrame::from_record(source, retained)?.into();
     let jet = scalar_jet(ctx, payload, parsed)?;
     Ok(CatiaRollingBallContinuation {
-        id: format!("catia:consolidated:rolling-ball-continuation#{ordinal}"),
+        id: super::consolidated_id(
+            "rolling-ball-continuation",
+            u64_from_index(source.byte_offset()),
+        ),
         source_index: u64_from_index(source.source_index()),
         source_offset: u64_from_index(source.source_range().start),
         frame,
@@ -313,7 +315,7 @@ pub(super) fn derive(
         ),
         |r| header_valid(r.width(), r.header_token()),
         fields,
-        |ctx, ordinal, r, p, f| admit(ctx, ordinal, r, p, &f),
+        |ctx, r, p, f| admit(ctx, r, p, &f),
     )
 }
 

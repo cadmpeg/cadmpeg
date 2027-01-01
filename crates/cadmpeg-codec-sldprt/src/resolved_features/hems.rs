@@ -4,13 +4,15 @@
 //! folds at (`docs/formats/sldprt.md` §2, sheet metal).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use cadmpeg_core::decode::View;
 
 use super::component_paths::is_profile_feature_object;
-use super::lane_objects::{declared, from_object};
+use super::hops::simple_class_code;
+use super::is_class_token;
+use super::lane_objects::{from_object, DECLARATION_PREFIX};
 use super::profiles::ExactProfiles;
 use super::selections::{
     compact_component_reference_list, component_vector_at, component_vector_markers,
@@ -20,12 +22,20 @@ use crate::carchive::reader::WalkedEntity;
 use crate::carchive::references::Named;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::sheet_classes::{BEND_CLASS, HEM_CLASS, HEM_EDGE_CLASS};
+use crate::sole::sole;
+use crate::word::CLASS_TAG_BIT;
 
+/// The code of `moThinClosingSurfIdRep_c`, the face that closes the end of a
+/// sheet of an open profile.
+pub(crate) const CLOSING_FACE: u32 = 47;
 const CHAIN_CLASS: &str = "moHemEdgeChain_c";
 /// The bend's scalar that holds its inner radius.
 const RADIUS_NAME: &str = "D1";
 /// The bend's scalar that holds its angle.
 const ANGLE_NAME: &str = "D4";
+/// The bytes of a class token and of the count of a chain.
+const TOKEN_BYTES: usize = 2;
+const COUNT_BYTES: usize = 2;
 /// The faces beside an edge.
 pub(crate) const FACES_BESIDE: usize = 2;
 /// The bytes of a producer identifier and of a time stamp in a type signature.
@@ -35,6 +45,8 @@ const STAMP_AT: usize = 8;
 /// A face by the feature that made it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MadeFace {
+    /// The code of its class in a stored list, where the class is known.
+    pub(crate) code: Option<u32>,
     /// The object identifier of the feature that made the face.
     pub(crate) producer: u32,
     /// The time stamp of that feature.
@@ -207,7 +219,7 @@ fn edges(lane: &FeatureInputLane, window: Range<usize>, exact: &ExactProfiles) -
     };
     let one = walked
         .is_none_or(|chain| chain.len() == 1)
-        .then(|| edge(lane, window))
+        .then(|| edge(lane, window, exact.known_tags(&lane.id)))
         .flatten();
     match (one, walked) {
         (Some(edge), _) => Edges::One(edge),
@@ -216,14 +228,58 @@ fn edges(lane: &FeatureInputLane, window: Range<usize>, exact: &ExactProfiles) -
     }
 }
 
-/// The edge that the one element of the edge chain in `window` names.
-fn edge(lane: &FeatureInputLane, window: Range<usize>) -> Option<Edge> {
-    let payload = &lane.native_payload;
-    let chain = declared(lane, window.clone(), CHAIN_CLASS)?;
-    let element = declared(lane, window.clone(), HEM_EDGE_CLASS)?;
-    if element < chain || View::u16_le_at(payload, chain)? != 1 {
-        return None;
+/// Where the body of an object of the class `class` starts, whose class stands at `at`: its
+/// declaration, which starts at one of `declared`, or a class token that `tags` resolves to it.
+fn class_body(
+    lane: &FeatureInputLane,
+    at: usize,
+    class: &str,
+    declared: &[usize],
+    tags: Option<&HashMap<u16, String>>,
+) -> Option<usize> {
+    if declared.contains(&at) {
+        return at.checked_add(DECLARATION_PREFIX)?.checked_add(class.len());
     }
+    let token = View::u16_le_at(&lane.native_payload, at).filter(|token| is_class_token(*token))?;
+    (tags?.get(&(token & !CLASS_TAG_BIT))? == class).then_some(())?;
+    at.checked_add(TOKEN_BYTES)
+}
+
+/// Where the body of the one element of the one edge chain in `window` starts.
+fn element(
+    lane: &FeatureInputLane,
+    window: Range<usize>,
+    tags: Option<&HashMap<u16, String>>,
+) -> Option<usize> {
+    let declarations = |class: &str| {
+        (lane
+            .classes
+            .iter()
+            .filter(|declared| declared.name == class))
+        .filter_map(|declared| usize::try_from(declared.offset).ok())
+        .collect::<Vec<_>>()
+    };
+    let (chains, elements) = (declarations(CHAIN_CLASS), declarations(HEM_EDGE_CLASS));
+    let (count, element) = sole(window.filter_map(|at| {
+        let count_at = class_body(lane, at, CHAIN_CLASS, &chains, tags)?;
+        let count = View::u16_le_at(&lane.native_payload, count_at)?;
+        let element = count_at.checked_add(COUNT_BYTES)?;
+        Some((
+            count,
+            class_body(lane, element, HEM_EDGE_CLASS, &elements, tags)?,
+        ))
+    }))?;
+    (count == 1).then_some(element)
+}
+
+/// The edge that the one element of the edge chain in `window` names.
+fn edge(
+    lane: &FeatureInputLane,
+    window: Range<usize>,
+    tags: Option<&HashMap<u16, String>>,
+) -> Option<Edge> {
+    let payload = &lane.native_payload;
+    let element = element(lane, window.clone(), tags)?;
     let marker = component_vector_markers(payload, element..window.end).next()?;
     let references = compact_component_reference_list(payload, marker, false)?;
     let (count, _) = component_vector_at(payload, marker)?;
@@ -240,7 +296,12 @@ fn edge(lane: &FeatureInputLane, window: Range<usize>) -> Option<Edge> {
     let face = |index: usize| {
         let hop = hops.get(index)?;
         let signature = hop.type_signature.as_ref();
+        let class = hop
+            .instance
+            .filter(|token| is_class_token(*token))
+            .and_then(|token| tags?.get(&(token & !CLASS_TAG_BIT)));
         Some(MadeFace {
+            code: class.and_then(|class| simple_class_code(class)),
             producer: View::u32_le_at(signature, PRODUCER_AT)?,
             stamp: View::u32_le_at(signature, STAMP_AT)?,
             local: hop.local_id?,

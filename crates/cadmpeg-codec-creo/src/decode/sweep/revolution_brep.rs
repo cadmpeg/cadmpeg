@@ -59,7 +59,14 @@ fn push_revolution_loss(
             JoinedLaneRecords(records)
         )
     };
-    losses.push(crate::loss::CreoLossCode::BrepTransferIncomplete.note(message));
+    losses.push(
+        crate::loss::CreoLossCode::BrepTransferIncomplete
+            .note(message)
+            .with_entity(crate::identity::text(
+                &crate::identity::MODEL_FEATURE,
+                feature_id,
+            )),
+    );
 }
 
 pub(in super::super) fn transfer_resolved_revolution_breps(
@@ -126,9 +133,14 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 Ok(profiles) => profiles,
                 Err(reason) => {
                     losses.push(
-                        crate::loss::CreoLossCode::BrepTransferIncomplete.note(format!(
-                            "Revolution feature {feature_id} {reason}; its B-rep was skipped."
-                        )),
+                        crate::loss::CreoLossCode::BrepTransferIncomplete
+                            .note(format!(
+                                "Revolution feature {feature_id} {reason}; its B-rep was skipped."
+                            ))
+                            .with_entity(crate::identity::text(
+                                &crate::identity::MODEL_FEATURE,
+                                feature_id,
+                            )),
                     );
                     continue;
                 }

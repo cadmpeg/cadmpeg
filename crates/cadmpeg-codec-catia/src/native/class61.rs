@@ -3,7 +3,7 @@
 
 use crate::families::b2::records::packed_roster;
 #[cfg(test)]
-use crate::native::test_only::require_ordered_records;
+use crate::native::test_only::require_ordered_records_named;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
@@ -92,10 +92,12 @@ impl TryFrom<Class61Wire> for CatiaConsolidatedClass61Record {
 }
 
 pub(super) fn records(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedClass61Record>, CodecError> {
     super::collect_consolidated_raw_records(
+        ctx,
         bytes,
         records,
         (
@@ -136,9 +138,9 @@ pub(super) fn records(
 pub(super) fn validate(
     records: &[CatiaConsolidatedClass61Record],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_ordered_records_named(
         records,
-        "consolidated:class61-record",
+        |_, record| super::consolidated_id("class61-record", record.frame.pos),
         |record| (&record.id, (record.source_index, record.source_offset)),
         |record| !valid_payload(record),
         |id| format!("class-0x61 record `{id}` has an invalid counted roster"),

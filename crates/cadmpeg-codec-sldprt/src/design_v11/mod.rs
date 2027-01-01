@@ -781,6 +781,11 @@ pub(crate) fn project(
             parameters: &parameters,
             entries: &entries,
             identities: persistent.faces,
+            sketches: hem::Sketches {
+                base_flanges: &base_flanges,
+                entities: &sketches.entities,
+                stated: read,
+            },
         },
     ));
     losses.extend(corner_relief::project(
@@ -1260,6 +1265,14 @@ pub(crate) fn project(
     }
     design.sheet_metal_rules.extend(sheet_metal_rules);
     design.parameters.extend(parameters);
+    losses.extend(
+        cadmpeg_ir::design::ops::sheet_metal::refuse_k_factors_outside_sheet(
+            &mut design.sheet_metal_rules,
+            &design.parameters,
+        )
+        .into_iter()
+        .map(|refused| SldprtLossCode::DesignSheetAllowanceUnread.note(refused)),
+    );
     design.configurations.extend(configurations.records);
     design.evaluations.extend(states.evaluations);
     design.evaluations.extend(between.evaluations);

@@ -151,6 +151,7 @@ fn the_one_chain_element_states_the_faces_beside_the_edge() {
         panic!("an edge")
     };
     let face = |local| MadeFace {
+        code: None,
         producer: FLANGE,
         stamp: STAMP,
         local,
@@ -255,4 +256,41 @@ fn a_chain_outside_the_object_of_the_hem_is_not_its_chain() {
     let mut exact = ExactProfiles::default();
     walk_of(&mut exact, "lane").hem_chains = vec![(END, vec![Some(walked_edge(3))])];
     assert_eq!(only_walked(None, &[lane(2)], &exact).edges, Edges::Unread);
+}
+
+/// `lane(count)` with its two chain classes as the class tokens `tokens`.
+fn token_lane(count: u16, tokens: [u16; 2]) -> FeatureInputLane {
+    let mut lane = lane(count);
+    lane.classes.clear();
+    let mut payload = lane.native_payload.to_vec();
+    put(&mut payload, CHAIN_AT, &tokens[0].to_le_bytes());
+    put(&mut payload, CHAIN_AT + 2, &count.to_le_bytes());
+    put(&mut payload, CHAIN_AT + 4, &tokens[1].to_le_bytes());
+    lane.native_payload = payload.into();
+    lane
+}
+
+#[test]
+fn a_chain_written_by_class_tokens_states_the_faces_beside_the_edge() {
+    let known = HashMap::from([
+        (0x30e, CHAIN_CLASS.to_owned()),
+        (0x310, HEM_EDGE_CLASS.to_owned()),
+    ]);
+    let mut exact = ExactProfiles::default();
+    walk_of(&mut exact, "lane").known_tags = known;
+    let edge_of = |lane: FeatureInputLane| only_walked(None, &[lane], &exact).edges;
+    let declared = only(None, &[lane(1)]).edges;
+    assert!(matches!(declared, Edges::One(_)));
+    assert_eq!(edge_of(token_lane(1, [0x830e, 0x8310])), declared);
+    for (count, tokens) in [
+        (2, [0x830e, 0x8310]),
+        (1, [0x8310, 0x830e]),
+        (1, [0x830e, 0x8311]),
+    ] {
+        assert_eq!(
+            edge_of(token_lane(count, tokens)),
+            Edges::Unread,
+            "{tokens:x?}"
+        );
+    }
 }

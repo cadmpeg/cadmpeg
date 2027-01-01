@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic Parasolid partitions and `PartsLiteData` body entries (`docs/formats/solidedge.md`, Transmit envelope and Geometry).
 
+use cadmpeg_parasolid::records::fields::NULL_REAL;
+
 pub(crate) fn sphere_partition() -> Vec<u8> {
     let description = b": TRANSMIT FILE (partition)";
     let schema = b"SCH_999_13006";
@@ -619,7 +621,7 @@ pub(crate) fn intersection_swept_support_partition() -> Vec<u8> {
         bytes.push(b'+');
         pointer(bytes, 11);
         vector(bytes, [0.0, 0.0, 1.0]);
-        real(bytes, -3.14158e13);
+        real(bytes, NULL_REAL);
         node(bytes, 30, 11);
         integer(bytes, 0);
         pointers(bytes, &[1, 2, 1, 1, 1]);
@@ -893,12 +895,12 @@ pub(crate) fn spun_partition(arc: bool, profile: u16) -> Vec<u8> {
     pointer(&mut bytes, profile);
     vector(&mut bytes, [0.001, 0.002, 0.003]);
     vector(&mut bytes, [0.0, 0.0, 1.0]);
-    vector(&mut bytes, [-3.14158e13; 3]);
-    vector(&mut bytes, [-3.14158e13; 3]);
-    real(&mut bytes, -3.14158e13);
-    real(&mut bytes, -3.14158e13);
+    vector(&mut bytes, [NULL_REAL; 3]);
+    vector(&mut bytes, [NULL_REAL; 3]);
+    real(&mut bytes, NULL_REAL);
+    real(&mut bytes, NULL_REAL);
     vector(&mut bytes, [1.0, 0.0, 0.0]);
-    real(&mut bytes, -3.14158e13);
+    real(&mut bytes, NULL_REAL);
     node(&mut bytes, if arc { 31 } else { 30 }, 9);
     integer(&mut bytes, 0);
     pointers(&mut bytes, &[1, 2, 1, 1, 1]);
