@@ -423,10 +423,14 @@ fn inserted(
         .map(|reference| occurrence(&reference.id))
         .collect::<Vec<_>>();
     occurrences.extend(
-        ComponentInserts::decide(&scopes, &timelines, references)
-            .unresolved_occurrences()
-            .unwrap()
-            .1,
+        ComponentInserts::decide(
+            &scopes,
+            crate::design::test_support::order_of(&timelines),
+            references,
+        )
+        .unresolved_occurrences()
+        .unwrap()
+        .1,
     );
     let losses = state(
         &mut occurrences,

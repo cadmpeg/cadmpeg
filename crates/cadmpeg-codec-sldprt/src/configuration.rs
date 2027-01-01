@@ -429,6 +429,7 @@ pub(crate) struct ConfigurationSketchSources<'a> {
     pub(crate) read: &'a mut DesignRead,
     pub(crate) histories: &'a [FeatureHistory],
     pub(crate) exact: &'a crate::resolved_features::profiles::ExactProfiles,
+    pub(crate) sweep_assumptions: &'a mut crate::resolved_features::sweeps::SweepAssumptions,
 }
 
 pub(crate) fn project_configuration_sketch_states_with_cache(
@@ -449,6 +450,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         read,
         histories,
         exact,
+        sweep_assumptions,
     } = sources;
     let lanes = input_lanes.lanes;
     let cache = input_lanes.context.cache;
@@ -646,7 +648,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
                 entities: &mut read.sketch_entities,
                 spatial_entities: &mut read.spatial_sketch_entities,
             },
-            &mut losses,
+            sweep_assumptions,
             &|lane| exact.known_tags(lane),
         );
         read.configuration_sweep_paths
