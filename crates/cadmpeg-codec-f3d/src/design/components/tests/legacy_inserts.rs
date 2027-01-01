@@ -36,7 +36,11 @@ fn legacy_frame_assumption_is_reported_without_feature_projection() {
     let scope = scope();
     let scopes = std::slice::from_ref(&scope);
     let timelines = synthetic_feature_timelines(scopes);
-    let inserts = ComponentInserts::decide(scopes, &timelines, &[]);
+    let inserts = ComponentInserts::decide(
+        scopes,
+        crate::design::test_support::order_of(&timelines),
+        &[],
+    );
     let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
     assert_eq!(occurrences.len(), 1);
     assert_eq!(

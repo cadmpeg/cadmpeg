@@ -379,6 +379,7 @@
       "transferred_incomplete_hole_termination_feature_count": 0,
       "transferred_incomplete_knit_surface_feature_count": 0,
       "transferred_incomplete_other_construction_feature_count": 0,
+      "transferred_incomplete_path_sweep_feature_count": 0,
       "transferred_incomplete_pattern_feature_count": 0,
       "transferred_incomplete_recognized_feature_count": 0,
       "transferred_incomplete_revolve_extent_feature_count": 0,

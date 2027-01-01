@@ -592,10 +592,16 @@ pub(crate) enum SweepTwist {
     Conflicting,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The values of a cosmetic thread (`moCThreadData_c`).
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ThreadValues {
     pub(crate) at: usize,
-    pub(crate) per_mm: f64,
+    /// The threads on one millimetre.
+    pub(crate) per_mm: Option<f64>,
+    /// The pitch in metres.
+    pub(crate) pitch: Option<f64>,
+    /// Its standard, its type and its size designation. An empty text states none.
+    pub(crate) names: [String; 3],
 }
 
 #[derive(Debug, Clone, PartialEq)]

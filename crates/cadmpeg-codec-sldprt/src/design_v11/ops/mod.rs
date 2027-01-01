@@ -330,7 +330,7 @@ impl Out {
         ));
         notes.extend(SldprtLossCode::DesignHelixFrameAssumed.notes_about(
             &self.helix_frames,
-            "the decoder read no curve that fits the helix. Its turn words and its circle give the \
+            "the decoder took the frame of the helix from no stored curve. Its turn words and its circle give the \
              axis, the radius and the hand. Assumed: the start angle turns from the x axis of the \
              sketch about its normal",
         ));

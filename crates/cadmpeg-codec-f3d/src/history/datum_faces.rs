@@ -19,7 +19,7 @@ use crate::design::decode::own_reference::precedes_closing_table;
 use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::AsmHistory;
-use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
@@ -47,14 +47,14 @@ type RecipeCandidates = (Vec<FaceId>, Vec<FaceId>);
 pub(crate) fn bind_datum_face_history(
     operands: &mut [DesignFaceOperand],
     scopes: &[DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
+    order_records: OrderRecords<'_>,
     recipes: &[ConstructionRecipe],
     histories: &[AsmHistory],
     scope_histories: &HistoryDraft,
     named_blobs: bool,
 ) -> Result<(), CodecError> {
     let kinds = [DesignFeatureKind::WorkPlane, DesignFeatureKind::WorkAxis];
-    let order = crate::design::features::ordinals(scopes, timelines);
+    let order = crate::design::features::ordinals(scopes, order_records);
     let features = FeatureStates::new(scopes, &order.positions, histories, scope_histories);
     let datum_scopes = scopes
         .iter()

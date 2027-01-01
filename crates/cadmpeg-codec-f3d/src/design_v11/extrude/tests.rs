@@ -585,6 +585,51 @@ fn two_targets_end_the_two_sides_in_the_order_of_their_references() {
 }
 
 #[test]
+fn a_two_sided_extrusion_without_a_first_target_runs_from_its_start_to_the_second() {
+    let code = F3dLossCode::FeatureExtrudeFirstTargetAbsentAssumed;
+    for (extent, absent, first_offset) in [
+        (DesignExtrudeExtent::TwoSidedToFaces, true, 0.0),
+        (DesignExtrudeExtent::TwoSidedToFaces, true, 3.0),
+        (DesignExtrudeExtent::TwoSidedToFaces, false, 0.0),
+        (DesignExtrudeExtent::TwoSidedToTargetsOptionZero, true, 3.0),
+        (DesignExtrudeExtent::TwoSidedToTargetsOptionTwo, true, 3.0),
+        (DesignExtrudeExtent::TwoSidedToTargetsOptionTwo, false, 0.0),
+    ] {
+        let form = Form {
+            operation: DesignExtrudeOperation::Cut,
+            start: DesignExtrudeStart::FromFace,
+            ..to(extent)
+        };
+        let mut stored = stored(form);
+        stored.extrude_first_target_absent = absent;
+        let groups = [
+            faces(1, 120, 121, DesignExtrudeFaceRole::Start),
+            end(2, 130, 131),
+        ];
+        let document = length(
+            with(extrusion(stored)).groups(groups),
+            "Side1Offset",
+            first_offset,
+        );
+        let stated = document.stated();
+        let Some(ExtrudeOrigin::Faces { faces, .. }) = &extrude(&stated).origin else {
+            panic!("expected start faces")
+        };
+        assert_eq!(names(faces), [121]);
+        assert_eq!(charged(&stated, code), absent);
+        assert_eq!(reversed(&stated), Some(absent));
+        assert_eq!(stated.lost("Side1Offset"), first_offset != 0.0);
+        let (start, end) = limits(&stated);
+        if absent {
+            assert_eq!(start, &Limit::AtOrigin);
+            assert_eq!(names(target(end).0), [131]);
+        } else {
+            assert_eq!((start, end), (&Limit::Unread, &Limit::Unread));
+        }
+    }
+}
+
+#[test]
 fn a_work_plane_target_and_start_are_planes() {
     let plane = work_plane(40);
     let form = Form {

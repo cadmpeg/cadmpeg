@@ -954,7 +954,7 @@ impl ExactProfiles {
         sole::sole_in(&self.walks.get(lane)?.thread_values, |held| {
             span.contains(&held.at)
         })
-        .copied()
+        .cloned()
     }
 
     /// The fixed face of the last object of the flat pattern `name`. A lane writes one object of it

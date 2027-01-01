@@ -21,7 +21,7 @@ use super::input::{
     PcurveInput, PcurveInputKind, PcurveUseInput, SurfaceInput, SurfaceInputKind, UvParam,
     VertexInput, WireEdgeInput, RADIUS_TOLERANCE,
 };
-use super::math::{affine3_from_col_major, dist3, identity_affine3};
+use super::math::{affine3_from_col_major, dist3, identity_affine3, index_sum};
 
 /// Normalizes one plain body at 0-based `body_idx` inside `ctx`.
 /// Returns `Ok(None)` when the slot holds a compressed body rather than a plain
@@ -109,6 +109,12 @@ pub(crate) fn plain_body_to_input(
                         }));
                     }
                 }
+            }
+            if b.unoriented_faces > 0 {
+                b.losses.push(BodyLoss::OrientationUnstated(format!(
+                    "{} faces of the body state no orientation in their shell; each is taken as the surface normal",
+                    b.unoriented_faces
+                )));
             }
             input.vertices = b.vertices;
             input.edges = b.edges;
@@ -204,6 +210,8 @@ struct PlainBuilder<'a> {
     curves: Vec<CurveInput>,
     pcurves: Vec<PcurveInput>,
     surfaces: Vec<SurfaceInput>,
+    /// Faces whose shell states no orientation for them.
+    unoriented_faces: usize,
 }
 
 impl<'a> PlainBuilder<'a> {
@@ -229,6 +237,7 @@ impl<'a> PlainBuilder<'a> {
             curves: Vec::new(),
             pcurves: Vec::new(),
             surfaces: Vec::new(),
+            unoriented_faces: 0,
         }
     }
 
@@ -267,10 +276,10 @@ impl<'a> PlainBuilder<'a> {
         let TopoItem::Face {
             base,
             surface,
+            trim_domain,
             tolerance,
             outer_loop_index,
             loops,
-            ..
         } = item
         else {
             self.losses.push(BodyLoss::FaceIncomplete(
@@ -279,9 +288,7 @@ impl<'a> PlainBuilder<'a> {
             return Ok(None);
         };
         if face_orient > 1 {
-            self.losses.push(BodyLoss::FaceIncomplete(format!(
-                "face states orientation {face_orient} in its shell; taken as the surface normal"
-            )));
+            self.unoriented_faces = index_sum(self.unoriented_faces, 1)?;
         }
         let surf_idx = surface.and_then(|r| self.intern_surface(r, 0));
         let mut out_loops = Vec::with_capacity(loops.len());
@@ -388,7 +395,9 @@ impl<'a> PlainBuilder<'a> {
             same_sense: face_orient != 0,
             tolerance: positive_opt(*tolerance),
             name: base_name(base),
+            trim: trim_domain.map(|d| [d.min, d.max]),
             outer_loop: mapped_outer,
+            lists_loops: !loops.is_empty(),
             loops: out_loops,
         }))
     }
