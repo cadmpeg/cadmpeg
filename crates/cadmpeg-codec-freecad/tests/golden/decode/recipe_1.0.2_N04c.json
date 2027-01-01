@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -113,8 +110,6 @@
           "native_ref": "fcstd:native:object#Sketch"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [
         [
           {
@@ -642,8 +637,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -1507,7 +1501,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -2232,7 +2225,17 @@
     "content_digest": "<elided: digest over tolerantly compared geometry>",
     "decode_digest": "b38d3fb36b144a7cdf0220e1fa8db0abdfc14592b73da8a88bf1be5e2b75fa50",
     "file_digests": {},
-    "retained_records": {},
+    "retained_records": {
+      "fcstd:file:archive-framing#0": {
+        "bytes": {
+          "data": "UEsDBBQAAAAIAHp5XF0R7DwGHQ0AAI2AAAAMAAAARG9jdW1lbnQueG1sUEsDBBQAAAAIAHp5XF0yZgsTmwAAAFIBAAAWAAAAU3RyaW5nSGFzaGVyLlRhYmxlLnR4dFBLAwQUAAAACAB6eVxdkdOcyQ4CAADqEgAADgAAAEJvZHkuU2hhcGUuYnJwUEsDBBQAAAAIAHp5XF0jF3wtrQAAAEwBAAASAAAAQm9keS5TaGFwZS5NYXAudHh0UEsDBBQAAAAIAHp5XF0AAAAAAgAAAAAAAAAYAAAAU2tldGNoLkludGVybmFsU2hhcGUuYnJwUEsDBBQAAAAIAHp5XF0cXxoRQgEAAJ8JAAAQAAAAU2tldGNoLlNoYXBlLmJycFBLAwQUAAAACAB6eVxdZXCpZHMAAAC1AAAAFAAAAFNrZXRjaC5TaGFwZS5NYXAudHh0UEsDBBQAAAAIAHp5XF3IYNv1zAEAAEYNAAATAAAAUGFkLkFkZFN1YlNoYXBlLmJycFBLAwQUAAAACAB6eVxdaeEnl9gAAACoAQAAFwAAAFBhZC5BZGRTdWJTaGFwZS5NYXAudHh0UEsDBBQAAAAIAHp5XF3ODHe/0wEAACQOAAANAAAAUGFkLlNoYXBlLmJycFBLAwQUAAAACAB6eVxdOopBH9cAAACoAQAAEQAAAFBhZC5TaGFwZS5NYXAudHh0UEsDBBQAAAAIAHp5XF0AAAAAAgAAAAAAAAAXAAAAUGFkLlN1cHByZXNzZWRTaGFwZS5icnBQSwECFAMUAAAACAB6eVxdEew8Bh0NAACNgAAADAAAAAAAAAAAAAAAtIEAAAAARG9jdW1lbnQueG1sUEsBAhQDFAAAAAgAenlcXTJmCxObAAAAUgEAABYAAAAAAAAAAAAAALSBRw0AAFN0cmluZ0hhc2hlci5UYWJsZS50eHRQSwECFAMUAAAACAB6eVxdkdOcyQ4CAADqEgAADgAAAAAAAAAAAAAAtIEWDgAAQm9keS5TaGFwZS5icnBQSwECFAMUAAAACAB6eVxdIxd8La0AAABMAQAAEgAAAAAAAAAAAAAAtIFQEAAAQm9keS5TaGFwZS5NYXAudHh0UEsBAhQDFAAAAAgAenlcXQAAAAACAAAAAAAAABgAAAAAAAAAAAAAALSBLREAAFNrZXRjaC5JbnRlcm5hbFNoYXBlLmJycFBLAQIUAxQAAAAIAHp5XF0cXxoRQgEAAJ8JAAAQAAAAAAAAAAAAAAC0gWURAABTa2V0Y2guU2hhcGUuYnJwUEsBAhQDFAAAAAgAenlcXWVwqWRzAAAAtQAAABQAAAAAAAAAAAAAALSB1RIAAFNrZXRjaC5TaGFwZS5NYXAudHh0UEsBAhQDFAAAAAgAenlcXchg2/XMAQAARg0AABMAAAAAAAAAAAAAALSBehMAAFBhZC5BZGRTdWJTaGFwZS5icnBQSwECFAMUAAAACAB6eVxdaeEnl9gAAACoAQAAFwAAAAAAAAAAAAAAtIF3FQAAUGFkLkFkZFN1YlNoYXBlLk1hcC50eHRQSwECFAMUAAAACAB6eVxdzgx3v9MBAAAkDgAADQAAAAAAAAAAAAAAtIGEFgAAUGFkLlNoYXBlLmJycFBLAQIUAxQAAAAIAHp5XF06ikEf1wAAAKgBAAARAAAAAAAAAAAAAAC0gYIYAABQYWQuU2hhcGUuTWFwLnR4dFBLAQIUAxQAAAAIAHp5XF0AAAAAAgAAAAAAAAAXAAAAAAAAAAAAAAC0gYgZAABQYWQuU3VwcHJlc3NlZFNoYXBlLmJycFBLBQYAAAAADAAMAAUDAAC/GQAAEABGcmVlQ0FEIERvY3VtZW50",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "archive-framing",
+        "untyped": []
+      }
+    },
     "unrepresented": []
   }
 }

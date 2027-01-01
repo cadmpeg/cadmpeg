@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "unordered",
@@ -65,8 +62,6 @@
           "native_ref": "fcstd:native:object#Box"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [
         {
@@ -218,8 +213,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -2806,7 +2800,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -3094,7 +3087,17 @@
     "content_digest": "<elided: digest over tolerantly compared geometry>",
     "decode_digest": "757b3d8a748b554b639c7cf2e54c25de520672fb4c2f4adafa913a52f560e62b",
     "file_digests": {},
-    "retained_records": {},
+    "retained_records": {
+      "fcstd:file:archive-framing#0": {
+        "bytes": {
+          "data": "UEsDBBQAAAAIAASQW13ueBfHMQwAANh/AAAMAAAARG9jdW1lbnQueG1sUEsDBBQAAAAIAASQW11fpXj/2wIAAOoiAAANAAAAQm94LlNoYXBlLmJycFBLAwQUAAAACAAEkFtdgd/OnhwBAADOAQAAFQAAAHRlY2hkcmF3LXRlbXBsYXRlLnN2Z1BLAwQUAAAACAAEkFtdkgZHhhQAAAA0AAAACgAAAEJveENvcm5lcnNQSwMEFAAAAAgABJBbXTLPqgDHAAAANgIAABoAAABMZW5ndGguU2F2ZWRHZW9tZXRyeS4wLmJycFBLAQIUAxQAAAAIAASQW13ueBfHMQwAANh/AAAMAAAAAAAAAAAAAAC0gQAAAABEb2N1bWVudC54bWxQSwECFAMUAAAACAAEkFtdX6V4/9sCAADqIgAADQAAAAAAAAAAAAAAtIFbDAAAQm94LlNoYXBlLmJycFBLAQIUAxQAAAAIAASQW12B386eHAEAAM4BAAAVAAAAAAAAAAAAAAC0gWEPAAB0ZWNoZHJhdy10ZW1wbGF0ZS5zdmdQSwECFAMUAAAACAAEkFtdkgZHhhQAAAA0AAAACgAAAAAAAAAAAAAAtIGwEAAAQm94Q29ybmVyc1BLAQIUAxQAAAAIAASQW10yz6oAxwAAADYCAAAaAAAAAAAAAAAAAAC0gewQAABMZW5ndGguU2F2ZWRHZW9tZXRyeS4wLmJycFBLBQYAAAAABQAFADgBAADrEQAAEABGcmVlQ0FEIERvY3VtZW50",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "archive-framing",
+        "untyped": []
+      }
+    },
     "unrepresented": []
   }
 }

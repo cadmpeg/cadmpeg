@@ -708,7 +708,7 @@ pub(in super::super) fn transfer_sketches(
                 losses.push(
                     crate::loss::CreoLossCode::SectionConstraintDropped.note(format!(
                         "Sketch {sketch_id} dropped dimension relation at offset {offset} because its row is absent"
-                    )),
+                    )).with_entity(sketch_id.as_str()),
                 );
                 continue;
             };
@@ -726,7 +726,7 @@ pub(in super::super) fn transfer_sketches(
                     crate::loss::CreoLossCode::SectionConstraintDropped.note(format!(
                         "Sketch {sketch_id} dropped dimension relation {} at offset {offset} because its operands were not emitted",
                         relation.relation_id
-                    )),
+                    )).with_entity(sketch_id.as_str()),
                 );
                 continue;
             }
@@ -878,7 +878,7 @@ pub(in super::super) fn transfer_sketches(
                     crate::loss::CreoLossCode::SectionConstraintDropped.note(format!(
                         "Sketch {sketch_id} dropped solver constraint {} at offset {offset} because its operands were not emitted",
                         constraint.id
-                    )),
+                    )).with_entity(sketch_id.as_str()),
                 );
                 continue;
             }

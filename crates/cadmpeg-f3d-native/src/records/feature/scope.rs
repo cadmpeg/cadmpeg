@@ -2121,25 +2121,25 @@ struct WorkPlaneFrameWire {
     entity: Option<u32>,
 }
 
-fn frame_from_wire<R, T, E: serde::de::Error>(
+fn frame_from_wire<R, T>(
     prefix: &str,
     (transform, transform_offset): (Option<SketchPlacementMatrix>, Option<u64>),
     (reference, reference_offset): (Option<u32>, Option<u64>),
     extras_absent: bool,
     make_ref: impl FnOnce(Located<u32>) -> R,
     build: impl FnOnce(SketchPlacementMatrix, u64, Option<R>) -> T,
-) -> Result<Option<T>, E> {
-    let reference = Located::from_wire(reference, reference_offset, &format!("{prefix}_reference"))
-        .map_err(E::custom)?
-        .map(make_ref);
+) -> Result<Option<T>, String> {
+    let reference =
+        Located::from_wire(reference, reference_offset, &format!("{prefix}_reference"))?
+            .map(make_ref);
     match (transform, transform_offset) {
         (None, None) if reference.is_none() && extras_absent => Ok(None),
         (Some(transform), Some(transform_offset)) => {
             Ok(Some(build(transform, transform_offset, reference)))
         }
-        _ => Err(E::custom(format!(
+        _ => Err(format!(
             "{prefix}_transform and {prefix}_transform_offset are required for {prefix} frame data"
-        ))),
+        )),
     }
 }
 
@@ -2149,27 +2149,30 @@ fn deserialize_work_plane_frame<'de, D>(
 where
     D: serde::Deserializer<'de>,
 {
-    let wire = WorkPlaneFrameWire::deserialize(deserializer)?;
-    let extras_absent =
-        wire.construction.is_none() && wire.input_selections.is_none() && wire.entity.is_none();
-    frame_from_wire(
-        "work_plane",
-        (wire.transform, wire.transform_offset),
-        (wire.reference, wire.reference_offset),
-        extras_absent,
-        |located| DesignWorkPlaneReference {
-            work_plane_reference: located.value,
-            work_plane_reference_offset: located.offset,
-        },
-        |work_plane_transform, work_plane_transform_offset, reference| DesignWorkPlaneTransform {
-            work_plane_transform,
-            work_plane_transform_offset,
-            reference,
-            work_plane_construction: wire.construction,
-            input_selections: wire.input_selections,
-            work_plane_entity: wire.entity,
-        },
-    )
+    cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: WorkPlaneFrameWire| {
+        let extras_absent =
+            wire.construction.is_none() && wire.input_selections.is_none() && wire.entity.is_none();
+        frame_from_wire(
+            "work_plane",
+            (wire.transform, wire.transform_offset),
+            (wire.reference, wire.reference_offset),
+            extras_absent,
+            |located| DesignWorkPlaneReference {
+                work_plane_reference: located.value,
+                work_plane_reference_offset: located.offset,
+            },
+            |work_plane_transform, work_plane_transform_offset, reference| {
+                DesignWorkPlaneTransform {
+                    work_plane_transform,
+                    work_plane_transform_offset,
+                    reference,
+                    work_plane_construction: wire.construction,
+                    input_selections: wire.input_selections,
+                    work_plane_entity: wire.entity,
+                }
+            },
+        )
+    })
 }
 
 impl<'de> Deserialize<'de> for DesignWorkPlaneTransform {
@@ -2210,26 +2213,27 @@ fn deserialize_joint_origin_frame<'de, D>(
 where
     D: serde::Deserializer<'de>,
 {
-    let wire = JointOriginFrameWire::deserialize(deserializer)?;
-    let extras_absent = wire.carrier.is_none();
-    frame_from_wire(
-        "joint_origin",
-        (wire.transform, wire.transform_offset),
-        (wire.reference, wire.reference_offset),
-        extras_absent,
-        |located| DesignJointOriginReference {
-            joint_origin_reference: located.value,
-            joint_origin_reference_offset: located.offset,
-        },
-        |joint_origin_transform, joint_origin_transform_offset, reference| {
-            DesignJointOriginTransform {
-                joint_origin_transform,
-                joint_origin_transform_offset,
-                reference,
-                carrier: wire.carrier,
-            }
-        },
-    )
+    cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: JointOriginFrameWire| {
+        let extras_absent = wire.carrier.is_none();
+        frame_from_wire(
+            "joint_origin",
+            (wire.transform, wire.transform_offset),
+            (wire.reference, wire.reference_offset),
+            extras_absent,
+            |located| DesignJointOriginReference {
+                joint_origin_reference: located.value,
+                joint_origin_reference_offset: located.offset,
+            },
+            |joint_origin_transform, joint_origin_transform_offset, reference| {
+                DesignJointOriginTransform {
+                    joint_origin_transform,
+                    joint_origin_transform_offset,
+                    reference,
+                    carrier: wire.carrier,
+                }
+            },
+        )
+    })
 }
 
 impl<'de> Deserialize<'de> for DesignJointOriginTransform {
@@ -2258,22 +2262,22 @@ fn deserialize_sketch_entity<'de, D>(
 where
     D: serde::Deserializer<'de>,
 {
-    let wire = SketchEntityWire::deserialize(deserializer)?;
-    match (wire.id, wire.suffix, wire.reference_offset) {
-        (None, None, None) => Ok(None),
-        (Some(entity_id), Some(entity_suffix), Some(entity_reference_offset)) => {
-            DesignSketchEntityBinding::try_from(DesignSketchEntityBindingWire {
-                id: entity_id,
-                suffix: entity_suffix,
-                reference_offset: entity_reference_offset,
-            })
-            .map(Some)
-            .map_err(serde::de::Error::custom)
+    cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: SketchEntityWire| {
+        match (wire.id, wire.suffix, wire.reference_offset) {
+            (None, None, None) => Ok(None),
+            (Some(entity_id), Some(entity_suffix), Some(entity_reference_offset)) => {
+                DesignSketchEntityBinding::try_from(DesignSketchEntityBindingWire {
+                    id: entity_id,
+                    suffix: entity_suffix,
+                    reference_offset: entity_reference_offset,
+                })
+                .map(Some)
+            }
+            _ => Err(
+                "entity_id, entity_suffix, and entity_reference_offset must occur together".into(),
+            ),
         }
-        _ => Err(serde::de::Error::custom(
-            "entity_id, entity_suffix, and entity_reference_offset must occur together",
-        )),
-    }
+    })
 }
 
 fn base_flange_scope_is_absent(base_flange: Option<&DesignBaseFlangeScope>) -> bool {

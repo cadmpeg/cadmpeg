@@ -20,7 +20,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::brep::procedural_carriers;
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::topology::owners::curves_of_edges;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -2346,14 +2348,7 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
     if surfaces.is_empty() && curves.is_empty() {
         return BTreeMap::new();
     }
-    let edge_curves = geometry
-        .edges
-        .iter()
-        .filter_map(|edge| {
-            let curve = edge.curve()?.as_str();
-            curves.contains(curve).then_some((edge.id.as_str(), curve))
-        })
-        .collect::<HashMap<_, _>>();
+    let edge_curves = curves_of_edges(&geometry.edges);
     let records = TopologyRecords::new(geometry);
     let owners = geometry.body_owners();
     let mut written = HashSet::new();
@@ -2369,14 +2364,11 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
                 .stated()
                 .filter_map(|id| records.loops(id.as_str()))
                 .flat_map(cadmpeg_ir::topology::Loop::coedges)
-                .filter_map(|coedge| {
-                    records
-                        .coedges(coedge.as_str())
-                        .map(|coedge| coedge.edge.as_str())
-                })
+                .filter_map(|coedge| records.coedges(coedge.as_str()).map(|coedge| &coedge.edge))
                 .find_map(|edge| {
                     edge_curves
                         .get(edge)
+                        .filter(|curve| curves.contains(curve.as_str()))
                         .map(|curve| format!("edge {edge} on curve {curve}"))
                 })
         };
@@ -2520,15 +2512,7 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
     let model = Carriers::new(geometry);
     let mut reductions = Vec::new();
     let mut scratch = Vec::new();
-    let mut surface_carriers = HashMap::<&str, Vec<&cadmpeg_ir::geometry::Surface>>::new();
-    for surface in &geometry.surfaces {
-        if let Some(construction) = surface.geometry.procedural_construction() {
-            surface_carriers
-                .entry(construction.as_str())
-                .or_default()
-                .push(surface);
-        }
-    }
+    let surface_carriers = procedural_carriers(&geometry.surfaces);
     for procedural in &geometry.procedural_surfaces {
         let carriers = surface_carriers
             .get(procedural.id.as_str())
@@ -2578,15 +2562,7 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
             });
         }
     }
-    let mut curve_carriers = HashMap::<&str, Vec<&cadmpeg_ir::geometry::Curve>>::new();
-    for curve in &geometry.curves {
-        if let Some(construction) = curve.geometry.procedural_construction() {
-            curve_carriers
-                .entry(construction.as_str())
-                .or_default()
-                .push(curve);
-        }
-    }
+    let curve_carriers = procedural_carriers(&geometry.curves);
     for procedural in &geometry.procedural_curves {
         let carriers = curve_carriers
             .get(procedural.id.as_str())
@@ -2633,31 +2609,10 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
     reductions
 }
 
-macro_rules! for_each_geometry_arena {
-    ($apply:ident) => {
-        $apply!(
-            bodies,
-            regions,
-            shells,
-            faces,
-            loops,
-            coedges,
-            edges,
-            vertices,
-            points,
-            surfaces,
-            curves,
-            pcurves,
-            procedural_surfaces,
-            procedural_curves
-        )
-    };
-}
-
 pub(super) fn geometry_records_by_arena(geometry: &Topology) -> Vec<String> {
     let mut arenas = Vec::new();
     macro_rules! list {
-        ($($field:ident),*) => {$(
+        ($($field:ident: $($spec:tt),+;)*) => {$(
             if !geometry.$field.is_empty() {
                 arenas.push(format!(
                     "{} {}: {}",
@@ -2672,14 +2627,14 @@ pub(super) fn geometry_records_by_arena(geometry: &Topology) -> Vec<String> {
             }
         )*};
     }
-    for_each_geometry_arena!(list);
+    cadmpeg_ir::with_geometry_arenas!([list] []);
     arenas
 }
 
 pub(super) fn geometry_records_outside(geometry: &Topology, kept: &Topology) -> Vec<String> {
     let mut arenas = Vec::new();
     macro_rules! list {
-        ($($field:ident),*) => {$(
+        ($($field:ident: $($spec:tt),+;)*) => {$(
             let mut by_id = std::collections::HashMap::new();
             for row in &kept.$field {
                 by_id.entry(row.id.as_str()).or_insert_with(Vec::new).push(row);
@@ -2700,7 +2655,7 @@ pub(super) fn geometry_records_outside(geometry: &Topology, kept: &Topology) -> 
             }
         )*};
     }
-    for_each_geometry_arena!(list);
+    cadmpeg_ir::with_geometry_arenas!([list] []);
     arenas
 }
 
@@ -2785,16 +2740,11 @@ fn retain_bodies(
         bodies.filter(|body| kept.contains(body.as_str())),
     )?;
     let mut removed = BTreeSet::new();
-    macro_rules! remove {
-        ($($field:ident),*) => {$(
-            for row in &geometry.$field {
-                if !used.contains(row.id.as_str()) {
-                    removed.insert(row.id.as_str().to_owned());
-                }
-            }
-        )*};
+    for id in geometry.identities() {
+        if !used.contains(id) {
+            removed.insert(id.to_owned());
+        }
     }
-    for_each_geometry_arena!(remove);
     if !removed.is_empty() {
         ir.geometry.cut_to(|id| !removed.contains(id));
     }

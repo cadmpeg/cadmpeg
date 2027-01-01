@@ -289,37 +289,72 @@ pub(crate) struct FeatureReferenceName {
     pub(crate) name_bytes: Vec<u8>,
     pub(crate) own_reference_id: u32,
     pub(crate) reference_type: u32,
-    /// Byte offset of the `f7 0x71` entry header.
+    /// The class in the `f7 <class>` before the entry. Only the first entry of
+    /// a list and an entry outside a list have one.
+    pub(crate) header_class: Option<u32>,
+    /// Byte offset of the `f7` before the entry, or of the entry without one.
     pub(crate) offset: usize,
 }
 
-pub(crate) fn reference_names(payload: &[u8]) -> Vec<FeatureReferenceName> {
-    (0..payload.len())
-        .filter_map(|offset| reference_name(payload, offset))
-        .collect()
+impl FeatureReferenceName {
+    /// Whether the name can choose an operation or give a feature row its model
+    /// identity. A display name is free text, so names of other entries only
+    /// label a step.
+    pub(crate) fn selects_operation(&self) -> bool {
+        const OPERATION_NAME_CLASS: u32 = 0x71;
+        self.header_class == Some(OPERATION_NAME_CLASS)
+    }
 }
 
-fn reference_name(payload: &[u8], offset: usize) -> Option<FeatureReferenceName> {
-    let row = payload.get(offset..)?;
-    let after_class = row.strip_prefix(&[psb::token::ENTITY_REF, 0x71])?;
-    let (own_reference_id, next) = psb::compact_int(after_class, 0)?;
-    let (reference_type, next) = psb::compact_int(after_class, next)?;
-    let (feature_id, name_start) = psb::compact_int(after_class, next)?;
+/// The feature names in the reference lists of `payload`, and in the entries
+/// that follow a class header outside a list.
+pub(crate) fn reference_names(payload: &[u8]) -> Vec<FeatureReferenceName> {
+    let mut names = Vec::new();
+    let mut cursor = 0_usize;
+    while cursor < payload.len() {
+        let end = if let Some((listed, end)) = lists::names_at(payload, cursor) {
+            names.extend(listed);
+            Some(end)
+        } else if let Some((name, end)) = reference_name(payload, cursor) {
+            names.push(name);
+            Some(end)
+        } else {
+            cursor.checked_add(1)
+        };
+        let Some(end) = end else {
+            break;
+        };
+        cursor = end;
+    }
+    names
+}
+
+/// The entry after the class header at `offset`, and the offset after it.
+fn reference_name(payload: &[u8], offset: usize) -> Option<(FeatureReferenceName, usize)> {
+    (payload.get(offset) == Some(&psb::token::ENTITY_REF)).then_some(())?;
+    let (class, next) = psb::compact_int(payload, offset.checked_add(1)?)?;
+    let (own_reference_id, next) = psb::compact_int(payload, next)?;
+    let (reference_type, next) = psb::compact_int(payload, next)?;
+    let (feature_id, name_start) = psb::compact_int(payload, next)?;
     (feature_id != 0).then_some(())?;
-    let name = after_class.get(name_start..)?;
-    let name = &name[..name.iter().take(256).position(|byte| *byte == 0)?];
+    let name = payload.get(name_start..)?;
+    let name = name.get(..name.iter().take(256).position(|byte| *byte == 0)?)?;
     (!name.is_empty() && !name.iter().any(u8::is_ascii_control)).then_some(())?;
-    let (first_close, next) = psb::compact_int(
-        after_class,
-        name_start.checked_add(name.len())?.checked_add(1)?,
-    )?;
-    let (second_close, _) = psb::compact_int(after_class, next)?;
-    ([first_close, second_close] == [own_reference_id; 2]).then(|| FeatureReferenceName {
-        feature_id,
-        name_bytes: name.to_vec(),
-        own_reference_id,
-        reference_type,
-        offset,
+    let (first_close, next) =
+        psb::compact_int(payload, name_start.checked_add(name.len())?.checked_add(1)?)?;
+    let (second_close, end) = psb::compact_int(payload, next)?;
+    ([first_close, second_close] == [own_reference_id; 2]).then(|| {
+        (
+            FeatureReferenceName {
+                feature_id,
+                name_bytes: name.to_vec(),
+                own_reference_id,
+                reference_type,
+                header_class: Some(class),
+                offset,
+            },
+            end,
+        )
     })
 }
 
@@ -337,7 +372,21 @@ fn recipe_bindings(payload: &[u8]) -> Vec<(u32, FeatureRecipeBinding)> {
         .collect()
 }
 
-fn recipe_binding(payload: &[u8], marker: usize) -> Option<(u32, FeatureRecipeBinding)> {
+/// The name record of a protrusion or cut.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FeatureNameRecord<'a> {
+    pub(crate) feature_id: u32,
+    pub(crate) root_schema_class: SchemaClass,
+    parent_feature_id: u32,
+    /// The recipe name without its NUL terminator.
+    pub(crate) recipe: &'a [u8],
+}
+
+pub(crate) fn name_records(payload: &[u8]) -> impl Iterator<Item = FeatureNameRecord<'_>> + '_ {
+    (0..payload.len()).filter_map(move |marker| name_record(payload, marker))
+}
+
+fn name_record(payload: &[u8], marker: usize) -> Option<FeatureNameRecord<'_>> {
     let (_, after_marker) = psb::entity_ref(payload, marker)?;
     let (feature_id, next) = psb::compact_int(payload, after_marker)?;
     let (schema_class, next) = psb::compact_int(payload, next)?;
@@ -346,17 +395,29 @@ fn recipe_binding(payload: &[u8], marker: usize) -> Option<(u32, FeatureRecipeBi
     let display = payload.get(display_start..)?;
     let length = display.iter().take(96).position(|byte| *byte == 0)?;
     (length > 0).then_some(())?;
-    let recipe_name = display[length..].strip_prefix(&[0x00, 0xf6, 0x00])?;
-    let (_, recipe) = FEATURE_RECIPES
-        .iter()
-        .find(|(name, _)| recipe_name.starts_with(name))?;
-    let binding = FeatureRecipeBinding {
-        recipe: *recipe,
+    let recipe = display.get(length..)?.strip_prefix(&[0x00, 0xf6, 0x00])?;
+    let recipe = recipe.get(..recipe.iter().take(65).position(|byte| *byte == 0)?)?;
+    (!recipe.is_empty() && recipe.iter().all(u8::is_ascii_graphic)).then_some(())?;
+    Some(FeatureNameRecord {
+        feature_id,
         root_schema_class: SchemaClass::from(schema_class),
         parent_feature_id,
+        recipe,
+    })
+}
+
+fn recipe_binding(payload: &[u8], marker: usize) -> Option<(u32, FeatureRecipeBinding)> {
+    let record = name_record(payload, marker)?;
+    let (_, recipe) = FEATURE_RECIPES
+        .iter()
+        .find(|(_, recipe)| recipe.name().as_bytes() == record.recipe)?;
+    let binding = FeatureRecipeBinding {
+        recipe: *recipe,
+        root_schema_class: record.root_schema_class,
+        parent_feature_id: record.parent_feature_id,
         offset: marker,
     };
-    Some((feature_id, binding))
+    Some((record.feature_id, binding))
 }
 
 fn agreeing_recipe_binding(bindings: &[FeatureRecipeBinding]) -> Option<FeatureRecipeBinding> {
@@ -636,4 +697,6 @@ pub(crate) fn project_states(states: &[FeatureOperationState]) -> Vec<FeatureOpe
 #[cfg(test)]
 mod tests {
     mod item_names;
+    mod name_records;
+    mod reference_lists;
 }

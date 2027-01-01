@@ -1,9 +1,55 @@
-//! The bytes that can end a thread feature (`moSweepThread_c`) after its last object.
+//! The method block of a thread feature (`moSweepThread_c`) and the bytes that can end it after its
+//! last object.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::f64s;
-use crate::carchive::reader::{Reader, Res, V};
+use cadmpeg_core::decode::View;
+
+use super::{at_eq, at_obj, f64s};
+use crate::carchive::reader::{Reader, Res, ThreadValues, WalkedThreadEnd, WalkedThreadMethod, V};
+use crate::framed_string::text_at;
+use crate::layout::modeled_thread_method_block as block;
+
+/// The bytes before u32 `1`, u32 `1` and 26 zero bytes in the older form of the method block.
+const OLDER_LEAD: usize = 40;
+
+/// Reads the 74 bytes before the closing objects of a thread that ends at `end`. Only the form of
+/// [`method_at`] states a method.
+pub(super) fn method_block(
+    r: &mut Reader<'_>,
+    end: &WalkedThreadEnd,
+) -> Res<Option<WalkedThreadMethod>> {
+    let mut older = vec![1, 0, 0, 0, 1, 0, 0, 0];
+    older.extend_from_slice(&[0; 26]);
+    if at_eq(r, r.p, OLDER_LEAD, &older) || !at_obj(r, r.p, block::LEN) {
+        r.skip(OLDER_LEAD);
+        r.expect_bytes(&older, "thread 1 1 26 zero")?;
+        return Ok(None);
+    }
+    let method = match end {
+        WalkedThreadEnd::Stated => method_at(r, r.p),
+        WalkedThreadEnd::Face(_) | WalkedThreadEnd::Edge(_) => None,
+    };
+    r.skip(block::LEN);
+    Ok(method)
+}
+
+/// The method in the block at `at`: a u32 `0` or `1` between zero bytes.
+fn method_at(r: &Reader<'_>, at: usize) -> Option<WalkedThreadMethod> {
+    let zeros = |from: usize, to: usize| {
+        at.checked_add(from)
+            .zip(to.checked_sub(from))
+            .is_some_and(|(from, len)| r.zeros(from, len))
+    };
+    if !zeros(block::ZERO_LEAD, block::METHOD) || !zeros(block::ZERO_TAIL, block::LEN) {
+        return None;
+    }
+    match r.pu32(at.checked_add(block::METHOD)?).ok()? {
+        0 => Some(WalkedThreadMethod::Cut),
+        1 => Some(WalkedThreadMethod::Add),
+        _ => None,
+    }
+}
 
 const END_POINT_LEAD: usize = 10;
 
@@ -31,6 +77,39 @@ pub(super) fn end_point(r: &mut Reader<'_>) -> Res<V> {
 }
 
 const THREAD_VALUES: usize = 33;
+/// The bytes that the four strings and the pitch are read from.
+const STRINGS_REACH: usize = 2048;
+/// The u32 after each of the first three strings.
+const STRING_CODE: usize = 4;
+
+/// The values of the cosmetic thread at the reader whose first string stands at `strings`. `None`
+/// where they state neither a pitch nor a standard.
+pub(super) fn values(r: &Reader<'_>, strings: usize) -> Option<ThreadValues> {
+    let per_mm = per_mm(r, strings);
+    let (names, pitch) = designation(r.slice(strings, STRINGS_REACH)).unwrap_or_default();
+    let values = ThreadValues {
+        at: r.p,
+        per_mm,
+        pitch,
+        names,
+    };
+    (per_mm.is_some() || pitch.is_some() || !values.names[0].is_empty()).then_some(values)
+}
+
+/// The standard, the type and the size designation that stand at the start of `bytes`, and the pitch
+/// after the fourth string.
+fn designation(bytes: &[u8]) -> Option<([String; 3], Option<f64>)> {
+    let mut at = 0;
+    let mut named = || {
+        let (name, end) = text_at(bytes, at)?;
+        at = end.checked_add(STRING_CODE)?;
+        Some(name)
+    };
+    let names = [named()?, named()?, named()?];
+    let (_, end) = text_at(bytes, at)?;
+    let pitch = View::f64_le_at(bytes, end).filter(|pitch| pitch.is_finite() && *pitch > 0.0);
+    Some((names, pitch))
+}
 
 /// The threads on one millimetre of the cosmetic thread whose first string stands at `strings`, after
 /// u32 `1`.
@@ -52,7 +131,7 @@ pub(super) fn per_mm(r: &Reader<'_>, strings: usize) -> Option<f64> {
 
 #[cfg(test)]
 mod value_tests {
-    use super::per_mm;
+    use super::{designation, per_mm};
     use crate::test_support::carchive::read_with;
 
     #[test]
@@ -72,5 +151,86 @@ mod value_tests {
         assert_eq!(read(1, f64::NAN, 14.0), None);
         assert_eq!(read(1, 0.5, 0.0), None);
         assert_eq!(read_with(&[0; 20], None, |reader| per_mm(reader, 20)), None);
+    }
+
+    #[test]
+    fn the_strings_of_a_thread_state_its_designation_and_its_pitch() {
+        let bytes = |names: [&str; 4], pitch: f64| {
+            let mut bytes = Vec::new();
+            for (index, name) in names.into_iter().enumerate() {
+                bytes.extend(crate::test_support::cstring(name));
+                if index < 3 {
+                    bytes.extend((-2_i32).to_le_bytes());
+                }
+            }
+            bytes.extend(pitch.to_le_bytes());
+            bytes
+        };
+        let names = ["DIN", "Machine thread", "M12x1.25"];
+        let [standard, kind, size] = names;
+        let read = |pitch| designation(&bytes([standard, kind, size, ""], pitch));
+        let names = names.map(str::to_owned);
+        assert_eq!(read(0.00125), Some((names.clone(), Some(0.00125))));
+        for pitch in [0.0, -1.0, f64::NAN] {
+            assert_eq!(read(pitch), Some((names.clone(), None)));
+        }
+        assert_eq!(designation(&bytes(["", "", "", ""], 0.0)[..20]), None);
+    }
+}
+
+#[cfg(test)]
+mod method_tests {
+    use super::{block, method_block};
+    use crate::carchive::reader::{WalkedThreadEnd, WalkedThreadMethod};
+    use crate::test_support::carchive::{declaration, read_with};
+    use cadmpeg_test_support::bytes::push_fields;
+
+    /// The method that the 74 bytes `fields` before an object state for a thread that ends at `end`.
+    fn method(fields: &str, end: &WalkedThreadEnd) -> Option<WalkedThreadMethod> {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, fields);
+        assert_eq!(bytes.len(), block::LEN, "{fields}");
+        bytes.extend(declaration("moCylinderRef_w"));
+        read_with(&bytes, None, |reader| {
+            let method = method_block(reader, end).expect("a method block");
+            assert_eq!(reader.p, block::LEN, "{fields}");
+            method
+        })
+    }
+
+    #[test]
+    fn a_block_of_zero_bytes_around_its_word_states_the_method() {
+        let stated = |fields| method(fields, &WalkedThreadEnd::Stated);
+        assert_eq!(stated("00*28 u32:0 00*42"), Some(WalkedThreadMethod::Cut));
+        assert_eq!(stated("00*28 u32:1 00*42"), Some(WalkedThreadMethod::Add));
+    }
+
+    #[test]
+    fn a_block_of_another_content_states_no_method() {
+        for fields in [
+            "00*28 u32:2 00*42",
+            "01 00*27 u32:1 00*42",
+            "00*27 01 u32:0 00*42",
+            "00*28 u32:1 01 00*41",
+            "00*28 u32:0 00*41 01",
+            "00*8 u32:1 u32:0 u32:1 00*54",
+            "00*40 u32:1 u32:1 00*26",
+            "00*28 u32:1 00*8 u32:1 u32:1 00*26",
+        ] {
+            assert_eq!(method(fields, &WalkedThreadEnd::Stated), None, "{fields}");
+        }
+    }
+
+    #[test]
+    fn a_block_after_an_end_face_or_an_end_edge_states_no_method() {
+        for end in [
+            WalkedThreadEnd::Face(None),
+            WalkedThreadEnd::Face(Some(vec![81, 7, 3])),
+            WalkedThreadEnd::Edge(None),
+        ] {
+            for fields in ["00*28 u32:0 00*42", "00*28 u32:1 00*42"] {
+                assert_eq!(method(fields, &end), None, "{end:?} {fields}");
+            }
+        }
     }
 }

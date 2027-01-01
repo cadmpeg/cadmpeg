@@ -9,6 +9,7 @@ mod body_move;
 mod chamfer_witness;
 pub(super) mod datum;
 pub(super) mod dimensions;
+mod draft_points;
 mod draft_witness;
 mod dressup;
 mod extrude;
@@ -80,6 +81,7 @@ pub(super) struct Out {
     sweep_options: Vec<FeatureId>,
     split_pieces: Vec<FeatureId>,
     split_line_lengths: Vec<FeatureId>,
+    split_pieces_unread: Vec<FeatureId>,
     /// The body moves whose stored rotation is not that of their angles.
     body_move_angles: Vec<FeatureId>,
     /// The body moves whose mates do not tell the connector on a moved body.
@@ -133,6 +135,7 @@ pub(super) struct Out {
     copied_seeds: Vec<FeatureId>,
     /// The fill patterns.
     fill_patterns: Vec<FeatureId>,
+    macros: Vec<FeatureId>,
     named_bodies: Vec<FeatureId>,
     partly_named_seeds: Vec<FeatureId>,
     contradicted_axes: Vec<FeatureId>,
@@ -327,9 +330,9 @@ impl Out {
         ));
         notes.extend(SldprtLossCode::DesignHelixFrameAssumed.notes_about(
             &self.helix_frames,
-            "the helix has no curve in the solid. Its turn words and its circle give the axis, the \
-             radius and the hand. Assumed: the start angle turns from the x axis of the sketch \
-             about its normal",
+            "the decoder took the frame of the helix from no stored curve. Its turn words and its circle give the \
+             axis, the radius and the hand. Assumed: the start angle turns from the x axis of the \
+             sketch about its normal",
         ));
         notes.extend(SldprtLossCode::DesignThickenWordsAssumed.notes_about(
             &self.thicken_words,
@@ -424,6 +427,11 @@ impl Out {
             "the split line has a dimension of its own, which is read as the length of the \
              projection and kept as the native option `sldprt:projection_length` (DI-5040)",
         ));
+        notes.extend(SldprtLossCode::FeatureSplitOperandsUnread.notes_about(
+            &self.split_pieces_unread,
+            "the decoder does not read a piece, a face of a piece or a surface that the body split \
+             names before its tools",
+        ));
         notes.extend(SldprtLossCode::DesignSplitPiecesAssumed.notes_about(
             &self.split_pieces,
             "no field that states whether a body split consumes a piece is known. Assumed: the \
@@ -475,9 +483,10 @@ impl Out {
         ));
         notes.extend(SldprtLossCode::DesignSweepLawAssumed.notes_about(
             &self.sweep_laws,
-            "the options of the sweep refer to no curve but the path, and no field that states the \
-             law of the section is known; the section is taken to follow the path without a twist, \
-             as in each sweep whose solid shows its law",
+            "the options of the sweep refer to no curve but the path and do not have the form that \
+             holds a twist, and no other field that states the law of the section is known; the \
+             section is taken to follow the path without a twist, as in each sweep whose solid \
+             shows its law",
         ));
         notes.extend(SldprtLossCode::FeatureSweepMergeAssumed.notes_about(
             &self.sweep_merges,
@@ -554,6 +563,10 @@ impl Out {
                 format_args!("the decoder does not resolve {operand}"),
             ));
         }
+        notes.extend(SldprtLossCode::DesignMacroOperandNative.notes_about(
+            &self.macros,
+            "the macro feature keeps its references, settings and dimensions as native options",
+        ));
         notes.extend(SldprtLossCode::DesignPatternLayoutNative.notes_about(
             &self.fill_patterns,
             "the fill pattern keeps its layout, and the seed that a pattern makes itself, as \

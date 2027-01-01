@@ -268,6 +268,46 @@ fn every_level_revolves_the_full_disc_and_alternate_keeps_the_hole() {
 }
 
 #[test]
+fn a_revolve_about_the_line_of_two_planes_is_written_about_its_stored_axis() {
+    let mut ir = read_back(&json!({
+        "format":"solidcraft/87", "name":"Ring", "units":"mm", "params":[],
+        "features":[
+            {"id":1,"name":"Sketch","type":"sketch","plane":{"type":"origin","name":"XY"},
+             "sketch":{"points":[{"id":"origin","pos":[0,0],"fixed":true},
+                                 {"id":"center","pos":[12,0],"fixed":true}],
+                       "curves":[{"id":"c1","type":"circle","c":1,"r":4}],
+                       "constraints":[]}},
+            {"id":2,"name":"Revolve","type":"revolve","sketch":1,
+             "profiles":{"type":"all"},"axis":{"type":"world","axis":"Y"},
+             "angle":"360 deg","operation":"new_body"}
+        ]
+    }));
+    let free = written(&ir);
+    let FeatureOperation::Revolve(revolve) = &mut ir.design.features[1].definition.operation else {
+        panic!("a revolution");
+    };
+    let axis = revolve.axis.as_mut().unwrap();
+    assert!(axis.inputs.is_empty());
+    axis.inputs = [PrincipalEntity::XyPlane, PrincipalEntity::YzPlane]
+        .map(|entity| {
+            ConstructionInput::coincident(design::picked(PickTarget::Principal {
+                entity,
+                container: None,
+            }))
+        })
+        .to_vec();
+
+    let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+    assert!(!imported);
+    let baked = crate::loss::SolidcraftLossCode::WriterRevolveAxisBaked.kind();
+    assert_eq!(losses.iter().filter(|loss| loss.code == baked).count(), 1);
+    let record = feature(&output, "Revolve");
+    assert_eq!(record["axis"]["type"], "line");
+    assert_eq!(record, feature(&free, "Revolve"));
+    expect_volume("ring-stored-axis", &output, 24.0 * PI * PI * 16.0);
+}
+
+#[test]
 fn a_native_sketch_pick_keeps_the_washer_hole() {
     let neutral = written(&concentric());
     assert_eq!(

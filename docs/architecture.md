@@ -136,7 +136,7 @@ Decoders return `DecodeReport`, which contains `DecodeTransfer` (tagged as `cont
 
 Encoders return `ExportReport`, which records the format ID, `target`, entity census, losses, notes, and `write_path`. The CLI reports the path the encoder took. The format lists below describe current capabilities, not a guarantee for every input or dialect:
 
-- `verbatim_replay`: unchanged retained source bytes (F3D, SLDPRT, IGES, SolidCraft).
+- `verbatim_replay`: unchanged retained source bytes (F3D, SLDPRT, IGES, SolidCraft, FreeCAD).
 - `patched`: retained source patched in place (F3D, SLDPRT, FreeCAD, SolidCraft).
 - `synthesized`: generated from neutral IR (F3D, SLDPRT, FreeCAD, IGES, CADIR, STEP, Rhino, SolidCraft, USD, XT).
 
@@ -178,6 +178,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-container` | Budgeted ZIP, CFB, and compression primitives, and the read outcome of each CFB stream. |
 | `cadmpeg-asm` | Shared ShapeManager (ASM) and Spatial ACIS header, SAB/SAT framing, B-rep, and patch primitives. |
 | `cadmpeg-parasolid` | Shared Parasolid schema tokens, dialect identity, XMT pointers, neutral-binary record and Deltas grammar, fixed-record layout, carrier and topology model, neutral IR projection, decode driver, and stream emitter. |
+| `cadmpeg-pdf` | Bounded PDF object, cross-reference, filter, and empty-password security handler reader, with the 3D annotations, views, and embedded files that the PRC and U3D codecs read. |
 | `cadmpeg-protein` | Schema-driven decoder for Autodesk Protein appearance/material packages. |
 | `cadmpeg-layout-tables` | Typed access to generated binary layout tables. |
 | `cadmpeg-test-features` | Dependency features that let a per-crate test build reuse a workspace build. It has no code and is not a workspace member. |
@@ -189,7 +190,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-codec-edrawings` | SolidWorks eDrawings `.eprt`/`.easm` ZIP/HSF inspection and faceted B-rep decode. |
 | `cadmpeg-codec-f3d` | Autodesk Fusion `.f3d`/`.f3z` decode, parallel member composition, patching, and synthesis. |
 | `cadmpeg-f3d-native` | Internal Autodesk Fusion `.f3d` native record, construction-history, identifier, byte-reading, and arena serialization types for `cadmpeg-codec-f3d`. |
-| `cadmpeg-codec-freecad` | FreeCAD `.FCStd` decode, retained-document patching, and schema-4 synthesis of bodies, product structure, and supported parametric histories. |
+| `cadmpeg-codec-freecad` | FreeCAD `.FCStd` decode, replay, retained-document patching, and schema-4 synthesis of bodies, product structure, and supported parametric histories. |
 | `cadmpeg-codec-iges` | IGES Fixed/Compressed ASCII and Binary decode, replay, and Fixed ASCII writing. |
 | `cadmpeg-codec-inventor` | Autodesk Inventor `.ipt`/`.iam` CFB/RSe, ASM/ACIS body, assembly, and design decode. |
 | `cadmpeg-codec-ironcad` | IronCAD `.ics` scene decode. |

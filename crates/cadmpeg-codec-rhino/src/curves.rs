@@ -3,7 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::decoded_curve::keeps_circle;
-use crate::decoded_curve::DecodedCurve;
+use crate::decoded_curve::{DecodedCurve, LeafSource};
 use crate::geometry_error::error;
 use crate::geometry_error::GeometryError;
 use crate::loss::Diagnostics;
@@ -410,12 +410,15 @@ pub(crate) fn scale_decoded_curve(
     }
 }
 
+/// Moves each piece onto its interval of the polycurve, and states which pieces
+/// moved.
 pub(crate) fn fit_polycurve_pieces(
     children: &mut [(FiniteReal, DecodedCurve)],
     end: FiniteReal,
     offset: usize,
-) -> Result<(), GeometryError> {
+) -> Result<Vec<bool>, GeometryError> {
     let starts = children.iter().map(|(start, _)| *start).collect::<Vec<_>>();
+    let mut moved = Vec::new();
     for (index, (_, child)) in children.iter_mut().enumerate() {
         let next_start = index
             .checked_add(1)
@@ -428,9 +431,9 @@ pub(crate) fn fit_polycurve_pieces(
             "polycurve segment domain is invalid",
         )?
         .finite_components();
-        fit_polycurve_piece(child, target, offset)?;
+        moved.push(fit_polycurve_piece(child, target, offset)?);
     }
-    Ok(())
+    Ok(moved)
 }
 
 pub(crate) fn points_coincident(first: Point3, second: Point3) -> bool {
@@ -501,13 +504,12 @@ pub(crate) fn piece_ends(
         DecodedCurve::Leaf { geometry, .. } => geometry,
     };
     let domain = match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            match cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) {
-                Some(domain) => domain.endpoints(),
-                None => return Ok(None),
-            }
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(_)) => [0.0, TAU],
+        CurveGeometry::Solved(
+            solved @ (SolvedCurveGeometry::Nurbs(_) | SolvedCurveGeometry::Circle(_)),
+        ) => match solved.closed_traversal_range() {
+            Some(domain) => domain.endpoints(),
+            None => return Ok(None),
+        },
         _ => return Ok(None),
     };
     let point = |parameter| -> Result<Option<Point3>, CodecError> {
@@ -524,7 +526,7 @@ fn fit_polycurve_piece(
     piece: &mut DecodedCurve,
     target: [FiniteReal; 2],
     offset: usize,
-) -> Result<(), GeometryError> {
+) -> Result<bool, GeometryError> {
     let replacement = match piece {
         DecodedCurve::Compound {
             children,
@@ -532,11 +534,11 @@ fn fit_polycurve_piece(
             ..
         } => {
             let Some(first) = children.first().map(|(start, _)| start.get()) else {
-                return Ok(());
+                return Ok(false);
             };
             let last = end_parameter.get();
             if [first, last] == target.map(FiniteReal::get) {
-                return Ok(());
+                return Ok(false);
             }
             let map = |parameter: f64| {
                 if parameter == first {
@@ -560,7 +562,7 @@ fn fit_polycurve_piece(
                     .ok_or_else(|| error(offset, "polycurve parameter remap overflowed"))?;
             }
             *end_parameter = target[1];
-            return Ok(());
+            return Ok(true);
         }
         DecodedCurve::Leaf {
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
@@ -573,27 +575,34 @@ fn fit_polycurve_piece(
                 nurbs.knots().get(nurbs.pole_count()).copied(),
             ];
             if domain == target.map(|value| Some(value.get())) {
-                return Ok(());
+                return Ok(false);
             }
             remap_nurbs_domain(nurbs.clone(), target, offset)?
         }
         DecodedCurve::Leaf { geometry, .. }
             if keeps_circle(geometry, target.map(FiniteReal::get)) =>
         {
-            return Ok(());
+            return Ok(false);
         }
         DecodedCurve::Leaf { .. } => {
             match crate::loss::admit_non_resource(exact_nurbs(piece, offset))? {
                 Ok(exact) => remap_nurbs_domain(exact.curve, target, offset)?,
-                Err(_) => return Ok(()),
+                Err(_) => return Ok(false),
             }
         }
     };
-    if let DecodedCurve::Leaf { geometry, arc, .. } = piece {
+    if let DecodedCurve::Leaf {
+        geometry, source, ..
+    } = piece
+    {
         *geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(replacement));
-        *arc = arc.and_then(|arc| arc.over(target.map(FiniteReal::get)));
+        if let LeafSource::Arc(arc) = source {
+            *source = arc
+                .over(target.map(FiniteReal::get))
+                .map_or(LeafSource::Joined, LeafSource::Arc);
+        }
     }
-    Ok(())
+    Ok(true)
 }
 
 fn read_polycurve_segments(
@@ -890,7 +899,7 @@ fn read_arc(
     };
     Ok(DecodedCurve::Leaf {
         geometry: CurveGeometry::Solved(geometry),
-        arc: Some(arc),
+        source: LeafSource::Arc(arc),
         warnings,
     })
 }
@@ -1053,7 +1062,7 @@ fn canonical_circle(circle: &Circle, angle: [f64; 2], domain: [f64; 2], delta: f
         && angle[0].abs() < CIRCLE_TOLERANCE
         && (domain[0]).abs() < CIRCLE_TOLERANCE
         && (domain[1] - TAU).abs() < CIRCLE_TOLERANCE
-        && (circle.xaxis.norm() - 1.0).abs() < CIRCLE_TOLERANCE
+        && circle.xaxis.is_unit_within(CIRCLE_TOLERANCE)
 }
 
 fn native_point(reader: &mut BoundedReader<'_>) -> Result<NativePoint3, FramingError> {

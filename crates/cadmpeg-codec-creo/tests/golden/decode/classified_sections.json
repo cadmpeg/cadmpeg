@@ -2,15 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -23,8 +18,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -76,7 +70,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -382,6 +375,7 @@
       "transferred_incomplete_hole_termination_feature_count": 0,
       "transferred_incomplete_knit_surface_feature_count": 0,
       "transferred_incomplete_other_construction_feature_count": 0,
+      "transferred_incomplete_path_sweep_feature_count": 0,
       "transferred_incomplete_pattern_feature_count": 0,
       "transferred_incomplete_recognized_feature_count": 0,
       "transferred_incomplete_revolve_extent_feature_count": 0,

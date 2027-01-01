@@ -2,15 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -23,8 +18,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -448,7 +442,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -723,19 +716,18 @@
           "kind": "entity"
         },
         "rhino:object:curve#record-000005-offset-1418": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
-        },
-        "rhino:object:curve#record-000005-offset-1418.root.component-0": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
+          "fields": {
+            "geometry.value.segments.0.transition": "derived",
+            "geometry.value.segments.1.transition": "derived"
+          },
+          "kind": "fields"
         },
         "rhino:object:curve#record-000005-offset-1418.root.component-1": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
+          "fields": {
+            "geometry.value.segments.0.transition": "derived",
+            "parameter_range": "derived"
+          },
+          "kind": "fields"
         },
         "rhino:object:curve#record-000005-offset-1418.root.component-1.component-0": {
           "entity": "derived",

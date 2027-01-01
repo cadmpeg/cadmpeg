@@ -22,6 +22,7 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::{point_chord_distance, PlanarSegment};
 
@@ -389,11 +390,11 @@ impl FlatAxis {
     fn of(frame: &PlaneFrame, axis: &Axis, tolerance: f64) -> Option<Self> {
         let along = [axis.direction.dot(frame.u), axis.direction.dot(frame.v)];
         (frame.height(axis.origin).abs() <= tolerance
-            && (along[0].hypot(along[1]) - 1.0).abs() <= PARALLEL_CAP)
-            .then(|| Self {
-                origin: frame.project(axis.origin),
-                along,
-            })
+            && Vector3::new(along[0], along[1], 0.0).is_unit_within(PARALLEL_CAP))
+        .then(|| Self {
+            origin: frame.project(axis.origin),
+            along,
+        })
     }
 
     /// The place of a point along the axis, and its signed distance from it.
@@ -621,50 +622,6 @@ fn readings(pieces: &[Piece<'_>], traces: &[Trace], tolerance: f64) -> Option<Ve
     whole.then_some(readings)
 }
 
-/// The regions in groups in which the known pieces decide each region by one
-/// other. The last member stands for the outside, which is not selected.
-struct Groups {
-    /// The member that decides this one, and whether the two differ.
-    links: Vec<(usize, bool)>,
-    outside: usize,
-}
-
-impl Groups {
-    fn new(regions: usize) -> Self {
-        Self {
-            links: (0..=regions).map(|member| (member, false)).collect(),
-            outside: regions,
-        }
-    }
-
-    fn outside(&self) -> usize {
-        self.outside
-    }
-
-    fn root(&self, mut member: usize) -> (usize, bool) {
-        let mut differs = false;
-        loop {
-            let (next, step) = self.links[member];
-            if next == member {
-                return (member, differs);
-            }
-            differs ^= step;
-            member = next;
-        }
-    }
-
-    /// `None` when the members are known to be the other way round.
-    fn join(&mut self, a: usize, b: usize, differ: bool) -> Option<()> {
-        let ((root_a, from_a), (root_b, from_b)) = (self.root(a), self.root(b));
-        let across = from_a ^ from_b ^ differ;
-        if root_a == root_b {
-            return (!across).then_some(());
-        }
-        self.links[root_a] = (root_b, across);
-        Some(())
-    }
-}
-
 /// A piece of the outline, and whether the material lies to its left.
 type Bound<'a, 'p> = (&'p Piece<'a>, bool);
 
@@ -805,32 +762,35 @@ fn selected(
     let Some(readings) = readings(pieces, traces, tolerance) else {
         return Ok(None);
     };
-    let mut groups = Groups::new(regions);
-    let outside = groups.outside();
+    // The item after the regions stands for the outside, which is not selected.
+    let outside = regions;
+    let mut pairs = Vec::new();
     for (piece, reading) in pieces.iter().zip(&readings) {
         let (differ, material) = match reading {
             Reading::In(material) => (true, *material),
             Reading::Out => (false, None),
             Reading::OnAxis | Reading::Open => continue,
         };
-        let joined = match *piece.regions.as_slice() {
-            [] => (!differ).then_some(()),
-            [(region, _)] => groups.join(region, outside, differ),
-            [(a, _), (b, _)] => groups.join(a, b, differ),
-            _ => None,
-        };
-        let sided = material.is_none_or(|material| {
-            piece
-                .regions
-                .iter()
-                .all(|(region, left)| groups.join(*region, outside, *left == material).is_some())
-        });
-        if joined.is_none() || !sided {
-            return Ok(None);
+        match *piece.regions.as_slice() {
+            [] if !differ => {}
+            [(region, _)] => pairs.push((region, outside, differ)),
+            [(a, _), (b, _)] => pairs.push((a, b, differ)),
+            _ => return Ok(None),
+        }
+        if let Some(material) = material {
+            let sided = piece.regions.iter();
+            pairs.extend(sided.map(|(region, left)| (*region, outside, *left == material)));
         }
     }
-    let roots = (0..=regions)
-        .map(|region| groups.root(region))
+    let unseeded = (0..=outside).map(|_| None).collect::<Vec<_>>();
+    let flips = disjoint_set::flips(&unseeded, pairs);
+    if !flips.conflicts.is_empty() {
+        return Ok(None);
+    }
+    let roots = flips
+        .groups
+        .into_iter()
+        .zip(flips.flipped)
         .collect::<Vec<_>>();
     let known = roots[outside];
     let mut open = roots

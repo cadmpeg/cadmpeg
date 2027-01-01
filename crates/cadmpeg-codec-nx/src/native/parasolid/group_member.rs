@@ -3,26 +3,37 @@
 
 use super::ParasolidGroupMember;
 use cadmpeg_parasolid::records::group::{GroupSelector, MembershipKind};
+use cadmpeg_parasolid::records::node_type;
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::topology::Graph;
 use serde::{Deserialize, Serialize};
 
 macro_rules! group_node_families {
-    ($(($variant:ident, $kind:literal, $name:literal, $selector:ident, $graph_kind:expr)),* $(,)?) => {
+    ($(($variant:ident, $kind:path, $selector:ident, $graph_kind:expr)),* $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub(in crate::native) enum GroupNodeFamily {
             $($variant,)*
         }
 
         impl GroupNodeFamily {
+            const ALL: &[Self] = &[$(Self::$variant,)*];
+
+            fn code(self) -> u16 {
+                match self {
+                    $(Self::$variant => $kind,)*
+                }
+            }
             fn graph_kind(self) -> Option<NodeKind> {
                 match self {
                     $(Self::$variant => $graph_kind,)*
                 }
             }
+            /// The node name of the code. Kind 56 keeps the name that the
+            /// current schemas give it.
             fn name(self) -> &'static str {
                 match self {
-                    $(Self::$variant => $name,)*
+                    Self::BlendSurface => "BLEND_SURF",
+                    _ => node_type::name(self.code()).unwrap_or_default(),
                 }
             }
             fn selector(self) -> GroupSelector {
@@ -31,10 +42,7 @@ macro_rules! group_node_families {
                 }
             }
             fn from_name(name: &str) -> Option<Self> {
-                Some(match name {
-                    $($name => Self::$variant,)*
-                    _ => return None,
-                })
+                Self::ALL.iter().copied().find(|family| family.name() == name)
             }
         }
 
@@ -51,33 +59,33 @@ macro_rules! group_node_families {
 }
 
 group_node_families! {
-    (Instance, 11, "INSTANCE", Instance, None),
-    (Face, 14, "FACE", Face, Some(NodeKind::Face)),
-    (Loop, 15, "LOOP", Loop, Some(NodeKind::Loop)),
-    (Edge, 16, "EDGE", Edge, Some(NodeKind::Edge)),
-    (Vertex, 18, "VERTEX", Vertex, Some(NodeKind::Vertex)),
-    (Region, 19, "REGION", Region, Some(NodeKind::Region)),
-    (Point, 29, "POINT", Point, Some(NodeKind::Point)),
-    (Line, 30, "LINE", Curve, Some(NodeKind::Line)),
-    (Circle, 31, "CIRCLE", Curve, Some(NodeKind::Circle)),
-    (Ellipse, 32, "ELLIPSE", Curve, Some(NodeKind::Ellipse)),
-    (Intersection, 38, "INTERSECTION", Curve, Some(NodeKind::Intersection)),
-    (Plane, 50, "PLANE", Surface, Some(NodeKind::Plane)),
-    (Cylinder, 51, "CYLINDER", Surface, Some(NodeKind::Cylinder)),
-    (Cone, 52, "CONE", Surface, Some(NodeKind::Cone)),
-    (Sphere, 53, "SPHERE", Surface, Some(NodeKind::Sphere)),
-    (Torus, 54, "TORUS", Surface, Some(NodeKind::Torus)),
-    (BlendSurface, 56, "BLEND_SURF", Surface, Some(NodeKind::BlendSurface)),
-    (BlendBound, 59, "BLEND_BOUND", Surface, None),
-    (OffsetSurface, 60, "OFFSET_SURF", Surface, Some(NodeKind::OffsetSurface)),
-    (SweptSurface, 67, "SWEPT_SURF", Surface, None),
-    (SpunSurface, 68, "SPUN_SURF", Surface, None),
-    (PeSurface, 120, "PE_SURF", Surface, None),
-    (BSurface, 124, "B_SURFACE", Surface, Some(NodeKind::BSurface)),
-    (PeCurve, 130, "PE_CURVE", Curve, None),
-    (TrimmedCurve, 133, "TRIMMED_CURVE", Curve, Some(NodeKind::TrimmedCurve)),
-    (BCurve, 134, "B_CURVE", Curve, Some(NodeKind::BCurve)),
-    (SpCurve, 137, "SP_CURVE", Curve, Some(NodeKind::SpCurve)),
+    (Instance, node_type::INSTANCE, Instance, None),
+    (Face, node_type::FACE, Face, Some(NodeKind::Face)),
+    (Loop, node_type::LOOP, Loop, Some(NodeKind::Loop)),
+    (Edge, node_type::EDGE, Edge, Some(NodeKind::Edge)),
+    (Vertex, node_type::VERTEX, Vertex, Some(NodeKind::Vertex)),
+    (Region, node_type::REGION, Region, Some(NodeKind::Region)),
+    (Point, node_type::POINT, Point, Some(NodeKind::Point)),
+    (Line, node_type::LINE, Curve, Some(NodeKind::Line)),
+    (Circle, node_type::CIRCLE, Curve, Some(NodeKind::Circle)),
+    (Ellipse, node_type::ELLIPSE, Curve, Some(NodeKind::Ellipse)),
+    (Intersection, node_type::INTERSECTION, Curve, Some(NodeKind::Intersection)),
+    (Plane, node_type::PLANE, Surface, Some(NodeKind::Plane)),
+    (Cylinder, node_type::CYLINDER, Surface, Some(NodeKind::Cylinder)),
+    (Cone, node_type::CONE, Surface, Some(NodeKind::Cone)),
+    (Sphere, node_type::SPHERE, Surface, Some(NodeKind::Sphere)),
+    (Torus, node_type::TORUS, Surface, Some(NodeKind::Torus)),
+    (BlendSurface, node_type::BLEND_SURF, Surface, Some(NodeKind::BlendSurface)),
+    (BlendBound, node_type::BLEND_BOUND, Surface, None),
+    (OffsetSurface, node_type::OFFSET_SURF, Surface, Some(NodeKind::OffsetSurface)),
+    (SweptSurface, node_type::SWEPT_SURF, Surface, None),
+    (SpunSurface, node_type::SPUN_SURF, Surface, None),
+    (PeSurface, node_type::PE_SURF, Surface, None),
+    (BSurface, node_type::B_SURFACE, Surface, Some(NodeKind::BSurface)),
+    (PeCurve, node_type::PE_CURVE, Curve, None),
+    (TrimmedCurve, node_type::TRIMMED_CURVE, Curve, Some(NodeKind::TrimmedCurve)),
+    (BCurve, node_type::B_CURVE, Curve, Some(NodeKind::BCurve)),
+    (SpCurve, node_type::SP_CURVE, Curve, Some(NodeKind::SpCurve)),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

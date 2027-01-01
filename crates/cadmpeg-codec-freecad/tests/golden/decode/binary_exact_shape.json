@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "unordered",
@@ -45,8 +42,6 @@
           "native_ref": "fcstd:native:object#BinaryCarrier"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -86,8 +81,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -928,7 +922,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -1147,7 +1140,17 @@
     "content_digest": "<elided: digest over tolerantly compared geometry>",
     "decode_digest": "86ecddcee6d677370343c2f5a9682e57ca58db5808775b0e8812bdbe844dbe1e",
     "file_digests": {},
-    "retained_records": {},
+    "retained_records": {
+      "fcstd:file:archive-framing#0": {
+        "bytes": {
+          "data": "UEsDBBQAAAAIAAAAIQBKuhzI2AUAAPAcAAAMAAAARG9jdW1lbnQueG1sUEsDBBQAAAAIAAAAIQCJS44iewIAAFMJAAAXAAAAQmluYXJ5Q2Fycmllci5TaGFwZS5iaW5QSwECFAMUAAAACAAAACEASrocyNgFAADwHAAADAAAAAAAAAAAAAAApIEAAAAARG9jdW1lbnQueG1sUEsBAhQDFAAAAAgAAAAhAIlLjiJ7AgAAUwkAABcAAAAAAAAAAAAAAKSBAgYAAEJpbmFyeUNhcnJpZXIuU2hhcGUuYmluUEsFBgAAAAACAAIAfwAAALIIAAAZAGNhZG1wZWcgQ0MwIEZDU3RkIGZpeHR1cmU=",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "archive-framing",
+        "untyped": []
+      }
+    },
     "unrepresented": []
   }
 }

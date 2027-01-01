@@ -24,12 +24,13 @@ use super::operands::{self, Form};
 use super::origin_proxy;
 use super::{
     constraint_id, constraint_id_indexed, point_number_selector, point_position, MemberOutcome,
-    PointKind, RelationCtx, SEL_CENTER, SEL_END, SEL_START, UNDECIDED,
+    PointKind, RelationCtx, SEL_CENTER, SEL_END, SEL_POINT, SEL_START, UNDECIDED,
 };
 use crate::layout::{fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, symmetric_2d};
 use crate::proxy::PROXY_CLASS;
 use crate::psm::Object;
 
+mod external;
 mod projection;
 
 pub(super) const HORIZ_CLASS: &str = "CLSID_JHoriz2d";
@@ -74,12 +75,12 @@ pub(super) fn project_member(
     let result = match class {
         HORIZ_CLASS => project_orientation(rctx, object, false)?,
         VERT_CLASS => project_orientation(rctx, object, true)?,
-        PERPENDICULAR_CLASS => project_pair(rctx, object, PairKind::Perpendicular)?,
-        TANGENT_CLASS => project_pair(rctx, object, PairKind::Tangent)?,
-        EQUAL_CLASS => project_pair(rctx, object, PairKind::Equal)?,
-        CONCENTRIC_CLASS => project_pair(rctx, object, PairKind::Concentric)?,
-        PARALLEL_CLASS => project_pair(rctx, object, PairKind::Parallel)?,
-        COLINEAR_CLASS => project_pair(rctx, object, PairKind::Collinear)?,
+        PERPENDICULAR_CLASS => project_pair(rctx, class, object, PairKind::Perpendicular)?,
+        TANGENT_CLASS => project_pair(rctx, class, object, PairKind::Tangent)?,
+        EQUAL_CLASS => project_pair(rctx, class, object, PairKind::Equal)?,
+        CONCENTRIC_CLASS => project_pair(rctx, class, object, PairKind::Concentric)?,
+        PARALLEL_CLASS => project_pair(rctx, class, object, PairKind::Parallel)?,
+        COLINEAR_CLASS => project_pair(rctx, class, object, PairKind::Collinear)?,
         FIX_CLASS => project_fix(rctx, object)?,
         SYMMETRIC_CLASS => project_symmetric(rctx, object)?,
         FILLET_CLASS => project_fillet(rctx, object)?,
@@ -142,22 +143,26 @@ fn further_agreement(kind: PairKind, a: &PlanarCurve, b: &PlanarCurve) -> Option
                 .meets(Shape::of_planar(line)?, &SavedGeometry)
                 .map(Residual::holds)
         }
-        PairKind::Tangent => {
-            let mut tangent = None;
-            for (first, second) in shared_ends(a, b) {
-                let from = end_direction(a, first)?;
-                let to = end_direction(b, second)?;
-                let sine = (from.0 * to.1 - from.1 * to.0).abs()
-                    / (from.0.hypot(from.1) * to.0.hypot(to.1));
-                if sine <= SavedGeometry.angle(0.0) {
-                    return Some(true);
-                }
-                tangent = sine.is_finite().then_some(false);
-            }
-            tangent
-        }
+        PairKind::Tangent => tangent_at_shared_end(a, b),
         _ => None,
     }
+}
+
+/// Whether two curves have parallel tangents at an end that they share. `None`
+/// where they share no end.
+pub(super) fn tangent_at_shared_end(a: &PlanarCurve, b: &PlanarCurve) -> Option<bool> {
+    let mut tangent = None;
+    for (first, second) in shared_ends(a, b) {
+        let from = end_direction(a, first)?;
+        let to = end_direction(b, second)?;
+        let sine =
+            (from.0 * to.1 - from.1 * to.0).abs() / (from.0.hypot(from.1) * to.0.hypot(to.1));
+        if sine <= SavedGeometry.angle(0.0) {
+            return Some(true);
+        }
+        tangent = sine.is_finite().then_some(false);
+    }
+    tangent
 }
 
 /// A tangent of a curve at one of its ends, of any length and sense.
@@ -240,15 +245,15 @@ fn project_orientation(
 
 fn project_pair(
     rctx: &mut RelationCtx<'_, '_>,
+    class: &str,
     object: &Object<'_>,
     kind: PairKind,
 ) -> Result<MemberOutcome, CodecError> {
-    let has_short = !matches!(kind, PairKind::Concentric | PairKind::Collinear);
     let operands::CurvePair {
         first,
         second,
         form,
-    } = match operands::curve_pair(rctx, object.bytes, has_short) {
+    } = match operands::curve_pair(rctx, class, object.bytes) {
         Ok(operands) => operands,
         Err(reason) => return Ok(MemberOutcome::Unread(reason)),
     };
@@ -259,7 +264,10 @@ fn project_pair(
         rctx.sketch.curves.contains_key(&first),
         rctx.sketch.curves.contains_key(&second),
     );
-    if has_first ^ has_second && matches!(kind, PairKind::Collinear | PairKind::Tangent) {
+    if form == Form::Full
+        && has_first ^ has_second
+        && matches!(kind, PairKind::Collinear | PairKind::Tangent)
+    {
         let (curve_member, proxy_member, proxy_first) = if has_first {
             (first, second, false)
         } else {
@@ -419,7 +427,9 @@ fn project_fix(
                     rctx.missing_operand_reason(&[entity]),
                 ));
             };
-            if fixed_point_selector(curve, number) != Some(selector) {
+            let point_itself =
+                rctx.sketch.points.contains(&entity) && (number, selector) == (0, SEL_POINT);
+            if !point_itself && fixed_point_selector(curve, number) != Some(selector) {
                 return Ok(MemberOutcome::Unread("unsupported fix selector"));
             }
             let assumed = !matches!(
@@ -1009,6 +1019,9 @@ fn project_offset(
     }
     if proxy_sources == count {
         return projection::project_proxy_offset(rctx, object, &raw_pairs);
+    }
+    if let Some(outcome) = external::project_offset(rctx, object, &raw_pairs)? {
+        return Ok(outcome);
     }
     if sketch_sources != count {
         return Ok(MemberOutcome::Unread(

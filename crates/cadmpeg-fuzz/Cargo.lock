@@ -149,6 +149,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "memchr",
  "serde",
  "serde_json",
@@ -226,6 +227,7 @@ dependencies = [
  "cadmpeg-asm",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-tessellate",
  "encoding_rs",
  "libm",
  "memchr",
@@ -279,6 +281,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-tessellate",
 ]
 
 [[package]]
@@ -322,6 +325,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-tessellate",
 ]
 
 [[package]]
@@ -363,6 +367,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-parasolid",
+ "cadmpeg-tessellate",
 ]
 
 [[package]]
@@ -441,6 +446,7 @@ version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-tessellate",
  "serde",
 ]
 
@@ -470,7 +476,9 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
- "memchr",
+ "cadmpeg-pdf",
+ "crc32fast",
+ "flate2",
 ]
 
 [[package]]
@@ -669,7 +677,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
- "memchr",
+ "cadmpeg-pdf",
 ]
 
 [[package]]
@@ -713,6 +721,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-parasolid",
+ "cadmpeg-tessellate",
  "encoding_rs",
  "memchr",
  "serde_json",
@@ -858,6 +867,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-parasolid",
+ "cadmpeg-pdf",
  "cadmpeg-protein",
  "crc32fast",
  "flate2",
@@ -933,6 +943,18 @@ dependencies = [
  "cadmpeg-lower",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-pdf"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "memchr",
+ "sha2",
+ "thiserror",
 ]
 
 [[package]]

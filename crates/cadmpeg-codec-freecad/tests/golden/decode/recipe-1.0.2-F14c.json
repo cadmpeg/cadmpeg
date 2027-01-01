@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -143,8 +140,6 @@
           }
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [
         [
           {
@@ -687,8 +682,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -1954,7 +1948,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -2620,7 +2613,17 @@
     "content_digest": "<elided: digest over tolerantly compared geometry>",
     "decode_digest": "40a68d097af87a4ca192fe8d0caa227e236547cc1a5e8b95ddba1037eb8dca70",
     "file_digests": {},
-    "retained_records": {},
+    "retained_records": {
+      "fcstd:file:archive-framing#0": {
+        "bytes": {
+          "data": "UEsDBBQAAAAIADN5XF1qUyEmiwkAAMFaAAAMAAAARG9jdW1lbnQueG1sUEsDBBQAAAAIADN5XF3gQBIpiAIAAJ4XAAAOAAAAQm9keS5TaGFwZS5icnBQSwMEFAAAAAgAM3lcXRX2P7mIAAAACQEAABIAAABCb2R5LlNoYXBlLk1hcC50eHRQSwMEFAAAAAgAM3lcXVdr+w3MAgAADSIAABsAAABBZGRpdGl2ZUJveC5BZGRTdWJTaGFwZS5icnBQSwMEFAAAAAgAM3lcXf5XLC3dAgAA6yIAABUAAABBZGRpdGl2ZUJveC5TaGFwZS5icnBQSwMEFAAAAAgAM3lcXQAAAAACAAAAAAAAAB8AAABBZGRpdGl2ZUJveC5TdXBwcmVzc2VkU2hhcGUuYnJwUEsBAhQDFAAAAAgAM3lcXWpTISaLCQAAwVoAAAwAAAAAAAAAAAAAALSBAAAAAERvY3VtZW50LnhtbFBLAQIUAxQAAAAIADN5XF3gQBIpiAIAAJ4XAAAOAAAAAAAAAAAAAAC0gbUJAABCb2R5LlNoYXBlLmJycFBLAQIUAxQAAAAIADN5XF0V9j+5iAAAAAkBAAASAAAAAAAAAAAAAAC0gWkMAABCb2R5LlNoYXBlLk1hcC50eHRQSwECFAMUAAAACAAzeVxdV2v7DcwCAAANIgAAGwAAAAAAAAAAAAAAtIEhDQAAQWRkaXRpdmVCb3guQWRkU3ViU2hhcGUuYnJwUEsBAhQDFAAAAAgAM3lcXf5XLC3dAgAA6yIAABUAAAAAAAAAAAAAALSBJhAAAEFkZGl0aXZlQm94LlNoYXBlLmJycFBLAQIUAxQAAAAIADN5XF0AAAAAAgAAAAAAAAAfAAAAAAAAAAAAAAC0gTYTAABBZGRpdGl2ZUJveC5TdXBwcmVzc2VkU2hhcGUuYnJwUEsFBgAAAAAGAAYAjwEAAHUTAAAQAEZyZWVDQUQgRG9jdW1lbnQ=",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "archive-framing",
+        "untyped": []
+      }
+    },
     "unrepresented": []
   }
 }

@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -133,8 +130,6 @@
           "native_ref": "fcstd:native:object#Sketch"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [
         {
@@ -1406,8 +1401,7 @@
           "native_ref": "fcstd:native:object#Dimensions",
           "row_heights": []
         }
-      ],
-      "welds": []
+      ]
     },
     "fragment": false,
     "geometry": {
@@ -2913,7 +2907,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -3638,7 +3631,17 @@
     "content_digest": "<elided: digest over tolerantly compared geometry>",
     "decode_digest": "73cd885cd4755b274fe1106db3022923352ea45a7a4d9964d48202790a47de61",
     "file_digests": {},
-    "retained_records": {},
+    "retained_records": {
+      "fcstd:file:archive-framing#0": {
+        "bytes": {
+          "data": "UEsDBBQAAAAIAMx4XF2F2nisUg0AAEF9AAAMAAAARG9jdW1lbnQueG1sUEsDBBQAAAAIAMx4XF1/UVAaHgMAAJ4bAAANAAAAUGFydFNoYXBlLmJycFBLAwQUAAAACADMeFxdDKY9yEIBAAB3BgAADgAAAFBhcnRTaGFwZTEuYnJwUEsDBBQAAAAIAMx4XF0rMr74gQIAAGQTAAAOAAAAUGFydFNoYXBlMi5icnBQSwMEFAAAAAgAzHhcXTMnHiSHAgAAQxQAAA4AAABQYXJ0U2hhcGUzLmJycFBLAQIUAxQAAAAIAMx4XF2F2nisUg0AAEF9AAAMAAAAAAAAAAAAAAC0gQAAAABEb2N1bWVudC54bWxQSwECFAMUAAAACADMeFxdf1FQGh4DAACeGwAADQAAAAAAAAAAAAAAtIF8DQAAUGFydFNoYXBlLmJycFBLAQIUAxQAAAAIAMx4XF0Mpj3IQgEAAHcGAAAOAAAAAAAAAAAAAAC0gcUQAABQYXJ0U2hhcGUxLmJycFBLAQIUAxQAAAAIAMx4XF0rMr74gQIAAGQTAAAOAAAAAAAAAAAAAAC0gTMSAABQYXJ0U2hhcGUyLmJycFBLAQIUAxQAAAAIAMx4XF0zJx4khwIAAEMUAAAOAAAAAAAAAAAAAAC0geAUAABQYXJ0U2hhcGUzLmJycFBLBQYAAAAABQAFACkBAACTFwAAEABGcmVlQ0FEIERvY3VtZW50",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "archive-framing",
+        "untyped": []
+      }
+    },
     "unrepresented": []
   }
 }

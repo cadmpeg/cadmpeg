@@ -31,6 +31,7 @@ use crate::families::standard::records::{
 };
 use crate::layout::fbb_face_row as fbb_row;
 use crate::mesh_boundary::boundary_cycles;
+use crate::surface_distance::within;
 use crate::trim_packet::handle_width;
 use crate::visualization_table::{VisualizationTable, VisualizationTables};
 use cadmpeg_ir::math::array::{cross, dot, sub};
@@ -315,11 +316,7 @@ fn face_carrier(
         ));
     }
     let carrier = face.geometry.solved()?;
-    if !corners().all(|point| {
-        carrier
-            .signed_distance(Point3::from(*point))
-            .is_some_and(|gap| gap.abs() <= tolerance)
-    }) {
+    if !corners().all(|point| within(carrier, Point3::from(*point), tolerance)) {
         return None;
     }
     let mut agreement = 0.0;

@@ -552,6 +552,8 @@ pub(crate) enum F3dLossCode {
     MaterialTextureAmbiguous => ("material.texture-ambiguous", Warning, MaterialNotTransferred),
     MaterialGuidAmbiguous => ("material.guid-ambiguous", Warning, MaterialNotTransferred),
     MaterialTransparencyInvalid => ("material.transparency-invalid", Warning, MaterialNotTransferred),
+    /// A stored colour alpha is outside 0 to 1; the colour is kept opaque.
+    MaterialAlphaRefused => ("material.alpha-refused", Warning, MaterialNotTransferred),
     FaceAppearanceAmbiguous => ("material.face-appearance-ambiguous", Warning, AppearanceReduced),
     FaceAppearanceUnresolved => ("material.face-appearance-unresolved", Warning, AppearanceReduced),
     FaceAppearanceUnread => ("material.face-appearance-unread", Warning, AppearanceReduced),
@@ -924,6 +926,9 @@ pub(crate) enum F3dLossCode {
     FeatureSplitToolFaceUnresolved => ("feature.split-tool-face-unresolved", Warning, FeatureHistoryRetained),
     FeatureSplitSketchNormalAssumed => ("feature.split-sketch-normal-assumed", Warning, FeatureHistoryRetained),
     FeatureSelectionSketchOrBodyAssumed => ("feature.selection-sketch-or-body-assumed", Warning, FeatureHistoryRetained),
+    /// A source-pair scope is read as no part of the derive operation of its
+    /// owner, although no stored record settles it.
+    FeatureDerivedBaseGroupAssumed => ("feature.derived-base-group-assumed", Warning, FeatureHistoryRetained),
     /// A derive record that a feature links is read in the form that the
     /// version of its type, or of its base type, is assumed to select. The
     /// document that it names is read as the source of its derive, and a body
@@ -1066,6 +1071,7 @@ pub(crate) enum F3dLossCode {
     WriterParameterToleranceOmitted => ("writer.parameter-tolerance-omitted", Warning, ParametricRecordOmitted),
     WriterSketchContentOmitted => ("writer.sketch-content-omitted", Warning, ParametricRecordOmitted),
     WriterSketchSupportSubstituted => ("writer.sketch-support-substituted", Warning, ParametricRecordOmitted),
+    WriterRevolveAxisSubstituted => ("writer.revolve-axis-substituted", Warning, ParametricRecordOmitted),
     WriterConfigurationOmitted => ("writer.configuration-omitted", Warning, ParametricRecordOmitted),
     WriterConfigurationReadBackUnread => ("writer.configuration-read-back-unread", Warning, DecodeDiagnostic),
     WriterTessellationOmitted => ("writer.tessellation-omitted", Warning, TessellationOmitted),
@@ -1655,6 +1661,7 @@ mod tests {
                 "material.texture-ambiguous",
                 "material.guid-ambiguous",
                 "material.transparency-invalid",
+                "material.alpha-refused",
                 "material.face-appearance-ambiguous",
                 "material.face-appearance-unresolved",
                 "material.face-appearance-unread",
@@ -1970,6 +1977,7 @@ mod tests {
                 "feature.split-tool-face-unresolved",
                 "feature.split-sketch-normal-assumed",
                 "feature.selection-sketch-or-body-assumed",
+                "feature.derived-base-group-assumed",
                 "feature.derived-source-assumed",
                 "feature.surface-extend-distance-nonpositive",
                 "feature.surface-boundary-flag-record-assumed",
@@ -2105,6 +2113,7 @@ mod tests {
                 "writer.parameter-tolerance-omitted",
                 "writer.sketch-content-omitted",
                 "writer.sketch-support-substituted",
+                "writer.revolve-axis-substituted",
                 "writer.configuration-omitted",
                 "writer.configuration-read-back-unread",
                 "writer.tessellation-omitted",

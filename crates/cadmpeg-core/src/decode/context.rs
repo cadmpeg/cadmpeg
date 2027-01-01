@@ -45,6 +45,7 @@ pub struct DecodeContext<'a> {
     demand: DecodeDemand,
     pub(super) budget: DecodeBudget,
     pub(super) derived_spaces: Cell<usize>,
+    pub(super) replaced_text: Cell<bool>,
     pub(super) companions: Option<&'a dyn super::companion::Companions>,
     pub(super) spool: Option<&'a dyn super::spool::Spool>,
     pub(super) source_image: Option<SourceImage>,
@@ -62,6 +63,7 @@ impl<'a> DecodeContext<'a> {
             demand: demand.into(),
             budget: DecodeBudget::new(*policy, 0),
             derived_spaces: Cell::new(0),
+            replaced_text: Cell::new(false),
             companions: None,
             spool: None,
             source_image: None,
@@ -147,6 +149,7 @@ impl<'a> DecodeContext<'a> {
             demand: demand.into(),
             budget: DecodeBudget::new(*policy, length),
             derived_spaces: Cell::new(0),
+            replaced_text: Cell::new(false),
             companions: None,
             spool: None,
             source_image: None,
@@ -535,14 +538,14 @@ impl<'a> DecodeContext<'a> {
         Ok(bytes.to_vec())
     }
 
-    /// Concatenates owned chunks into one retained buffer without an arena copy.
+    /// Concatenates chunks into one retained buffer without an arena copy.
     pub fn concat_retained(
         &self,
-        inputs: &[Vec<u8>],
+        inputs: &[impl AsRef<[u8]>],
         operation: &'static str,
     ) -> Result<Vec<u8>, CodecError> {
         self.concat_slices(
-            inputs.iter().map(Vec::as_slice),
+            inputs.iter().map(AsRef::as_ref),
             "cannot concatenate an empty buffer list",
             operation,
         )

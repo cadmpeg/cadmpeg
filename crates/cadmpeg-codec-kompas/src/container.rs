@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{
     CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry, MAGIC as CFB_MAGIC,
 };
@@ -14,6 +15,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 use crate::dialect::{KompasDialect, KompasDocKind};
@@ -395,15 +397,12 @@ pub(crate) fn open<'a>(
                 "OLE2 compound file does not carry KOMPAS-3D stream or metadata markers".into(),
             ));
         }
-        let mut losses = Vec::new();
-        for note in snapshot.deviation_notes(|_| false) {
-            losses.push(KompasLossCode::ContainerNoncanonical.note(note));
-        }
         return Ok(OpenedContainer {
             source: OpenedSource::Ole2 {
                 snapshot: Box::new(snapshot),
             },
-            losses,
+            // The deviations follow the reads: see `deviation_losses`.
+            losses: Vec::new(),
         });
     }
 
@@ -442,10 +441,21 @@ pub(crate) fn open<'a>(
     })
 }
 
+/// The compound deviations, less the broken chains of the streams that `ledger`
+/// gives up.
+pub(crate) fn deviation_losses<'s>(
+    snapshot: &'s CompoundSnapshot<'_>,
+    ledger: &'s StreamLedger<'_>,
+) -> impl Iterator<Item = LossNote> + 's {
+    snapshot
+        .deviation_notes(|id| ledger.failure(id).is_some())
+        .map(|note| KompasLossCode::ContainerNoncanonical.note(note))
+}
+
 /// Builds a [`ContainerSummary`] for `cadmpeg inspect`.
-pub(crate) fn summary(
-    ctx: &DecodeContext<'_>,
-    root: View<'_>,
+pub(crate) fn summary<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
 ) -> Result<ContainerSummary, CodecError> {
     let mut opened = open(ctx, root)?;
     match &opened.source {
@@ -494,7 +504,12 @@ pub(crate) fn summary(
             ))
         }
         OpenedSource::Ole2 { snapshot } => {
-            let meta = ole2::extract_ole2_metadata(ctx, snapshot, &mut opened.losses)?;
+            let mut ledger = StreamLedger::default();
+            let meta = ole2::extract_ole2_metadata(ctx, snapshot, &mut ledger, &mut opened.losses)?;
+            opened.losses.extend(deviation_losses(snapshot, &ledger));
+            opened
+                .losses
+                .extend(ledger.give_ups(ctx, false)?.iter().map(GivenUpPart::loss));
             let mut declared = Vec::new();
             if let Some(kind) = meta.doc_kind {
                 declared.push((

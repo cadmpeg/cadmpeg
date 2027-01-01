@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -198,8 +195,6 @@
           "native_ref": "fcstd:native:object#SketchDatumPoint"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [
         {
@@ -884,8 +879,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -2151,7 +2145,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -2994,7 +2987,17 @@
     "content_digest": "<elided: digest over tolerantly compared geometry>",
     "decode_digest": "610d6e1aa1d73e940f0702b779edba65ec31b0e364836ca6dfcd190b18298058",
     "file_digests": {},
-    "retained_records": {},
+    "retained_records": {
+      "fcstd:file:archive-framing#0": {
+        "bytes": {
+          "data": "UEsDBBQAAAAIAKR4XF3y/HsgrwsAAM9wAAAMAAAARG9jdW1lbnQueG1sUEsDBBQAAAAIAKR4XF0IcJRazwIAAJ8XAAANAAAAUGFydFNoYXBlLmJycFBLAwQUAAAACACkeFxdV2v7DXEDAAANIgAADgAAAFBhcnRTaGFwZTEuYnJwUEsDBBQAAAAIAKR4XF2SD06JiQMAAOsiAAAOAAAAUGFydFNoYXBlMi5icnBQSwMEFAAAAAgApHhcXQAAAAACAAAAAAAAAA4AAABQYXJ0U2hhcGUzLmJycFBLAwQUAAAACACkeFxd1kKwrqcAAADWAQAADgAAAFBhcnRTaGFwZTQuYnJwUEsBAhQDFAAAAAgApHhcXfL8eyCvCwAAz3AAAAwAAAAAAAAAAAAAALSBAAAAAERvY3VtZW50LnhtbFBLAQIUAxQAAAAIAKR4XF0IcJRazwIAAJ8XAAANAAAAAAAAAAAAAAC0gdkLAABQYXJ0U2hhcGUuYnJwUEsBAhQDFAAAAAgApHhcXVdr+w1xAwAADSIAAA4AAAAAAAAAAAAAALSB0w4AAFBhcnRTaGFwZTEuYnJwUEsBAhQDFAAAAAgApHhcXZIPTomJAwAA6yIAAA4AAAAAAAAAAAAAALSBcBIAAFBhcnRTaGFwZTIuYnJwUEsBAhQDFAAAAAgApHhcXQAAAAACAAAAAAAAAA4AAAAAAAAAAAAAALSBJRYAAFBhcnRTaGFwZTMuYnJwUEsBAhQDFAAAAAgApHhcXdZCsK6nAAAA1gEAAA4AAAAAAAAAAAAAALSBUxYAAFBhcnRTaGFwZTQuYnJwUEsFBgAAAAAGAAYAZQEAACYXAAAQAEZyZWVDQUQgRG9jdW1lbnQ=",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "archive-framing",
+        "untyped": []
+      }
+    },
     "unrepresented": []
   }
 }

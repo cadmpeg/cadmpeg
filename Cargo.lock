@@ -349,6 +349,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-lower",
  "cadmpeg-measure",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
@@ -778,13 +779,15 @@ dependencies = [
 name = "cadmpeg-codec-prc"
 version = "0.7.19"
 dependencies = [
+ "cadmpeg-check",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-pdf",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
+ "crc32fast",
  "flate2",
- "memchr",
 ]
 
 [[package]]
@@ -1037,10 +1040,10 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-pdf",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "flate2",
- "memchr",
 ]
 
 [[package]]
@@ -1300,6 +1303,20 @@ dependencies = [
  "cadmpeg-test-support",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-pdf"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "flate2",
+ "memchr",
+ "sha2",
+ "thiserror",
 ]
 
 [[package]]

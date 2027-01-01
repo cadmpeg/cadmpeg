@@ -21,92 +21,52 @@ use super::geometric::{
     HORIZ_CLASS, LINK_2D_CLASS, LINK_CLASS, OFFSET_CLASS, PARALLEL_CLASS, PERPENDICULAR_CLASS,
     SYMMETRIC_CLASS, TANGENT_CLASS, VERT_CLASS,
 };
-use super::origin_proxy::{self, ProjectedCurve2d, ProxyHeader, G2D_LINE_MARKER};
+use super::operands::{self, CurvePair, Form, Operands, PointOnCurve, PointPair};
+use super::origin_proxy::{self, Embedded, ProjectedCurve2d};
 use super::{
-    build_point_relation, constraint_id, points_fit, MemberOutcome, PointRelationKind, RelationCtx,
-    SketchContext, ALIGN_HZ_CLASS, ALIGN_VT_CLASS, EPS_POINT_FIT_MM, INTERSECT_CLASS,
-    POINT_ON_CLASS,
+    build_point_relation, constraint_id, lies_on_curve, points_fit, MemberOutcome,
+    PointRelationKind, RelationCtx, SketchContext, ALIGN_HZ_CLASS, ALIGN_VT_CLASS,
+    EPS_POINT_FIT_MM, INTERSECT_CLASS, POINT_ON_CLASS, UNDECIDED,
 };
 use crate::layout::{
     align_2d, fillet_cns_2d, fix_2d, intersect_2d, keypoint_2d, link_cns_2d, link_cns_2d_long,
-    offset_cns_2d_entry, orientation_2d, pair_relation_2d, point_on_2d, symmetric_2d,
+    numbered_align_2d, numbered_point_on_2d, numbered_point_on_2d_padded, numbered_points_2d,
+    numbered_points_2d_padded, offset_cns_2d_entry, orientation_2d, pair_relation_2d,
+    plain_orientation_2d, plain_orientation_2d_marked, plain_pair_2d, point_on_2d, symmetric_2d,
 };
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The tags of the proxies that hold a projected curve.
-const TAGS: [ProxyHeader; 10] = [
-    [0x02, 0x42, 0x02],
-    [0x02, 0x43, 0x02],
-    [0x02, 0x46, 0x02],
-    [0x02, 0x47, 0x02],
-    [0x02, 0x4E, 0x02],
-    [0x04, 0x41, 0x06],
-    [0x04, 0x48, 0x00],
-    [0x04, 0x49, 0x02],
-    [0x04, 0x49, 0x00],
-    [0x0B, 0x07, 0x00],
+/// The operands of a shared-point or alignment record of 26 or 30 bytes.
+const NUMBERED_POINTS: &[usize] = &[numbered_points_2d::FIRST, numbered_points_2d::SECOND];
+/// The operands of a point-on-curve record of 22 or 26 bytes.
+const NUMBERED_POINT_ON: &[usize] = &[
+    numbered_point_on_2d::POINT_OWNER,
+    numbered_point_on_2d::CURVE,
 ];
-
-/// The same tags as older saves store them, with another fifth byte.
-const OLDER_TAGS: [ProxyHeader; 7] = [
-    [0x02, 0x42, 0xFF],
-    [0x02, 0x46, 0xFF],
-    [0x04, 0x48, 0x01],
-    [0x04, 0x48, 0x02],
-    [0x04, 0x48, 0x03],
-    [0x04, 0x49, 0x01],
-    [0x0B, 0x07, 0xFF],
-];
-
-/// The kind and fourth byte in each tag of a reference plane.
-const PLANE_TAG: [u8; 2] = [0x04, 0x48];
-
-/// Where the bytes start that the markers of all embedded curve classes share.
-const MARKER_FAMILY: usize = 6;
-
-/// The curve that a proxy holds in sketch coordinates.
-struct Embedded {
-    curve: ProjectedCurve2d,
-    older_tag: bool,
-    /// Whether the tag is that of a reference plane.
-    plane: bool,
-}
+const PAIR: &[usize] = &[pair_relation_2d::FIRST, pair_relation_2d::SECOND];
 
 /// A projected curve and the operand that states it.
-struct Projected {
-    curve: PlanarCurve,
-    operand: Operand<Planar>,
-    older_tag: bool,
+pub(super) struct Projected {
+    pub(super) curve: PlanarCurve,
+    pub(super) operand: Operand<Planar>,
+    pub(super) older_tag: bool,
     /// Whether the proxy is of a reference plane, also when the plane does not
     /// resolve. The ends of its line then have no meaning.
-    plane: bool,
+    pub(super) plane: bool,
 }
 
-/// Whether `bytes` holds one marker of an embedded curve, of any class.
-fn has_one_marker(bytes: &[u8]) -> bool {
-    let mut markers = bytes.windows(G2D_LINE_MARKER.len()).filter(|window| {
-        window.first() == G2D_LINE_MARKER.first()
-            && window.get(MARKER_FAMILY..) == G2D_LINE_MARKER.get(MARKER_FAMILY..)
-    });
-    markers.next().is_some() && markers.next().is_none()
-}
-
-fn embedded(rctx: &RelationCtx<'_, '_>, proxy: u32) -> Option<Embedded> {
-    let bytes = rctx
+pub(super) fn embedded(rctx: &RelationCtx<'_, '_>, proxy: u32) -> Option<Embedded> {
+    let object = rctx
         .cluster
-        .object_of_class(rctx.types, proxy, PROXY_CLASS)?
-        .bytes;
-    let tag = origin_proxy::proxy_header(bytes, origin_proxy::header_offset(bytes)?)?;
-    let older_tag = OLDER_TAGS.contains(&tag);
-    if !(older_tag || TAGS.contains(&tag)) || !has_one_marker(bytes) {
-        return None;
-    }
-    Some(Embedded {
-        curve: origin_proxy::embedded_curve_2d(bytes)?,
-        older_tag,
-        plane: tag.starts_with(&PLANE_TAG),
-    })
+        .object_of_class(rctx.types, proxy, PROXY_CLASS)?;
+    origin_proxy::embedded(object.bytes)
+}
+
+/// The projected curve of the topology proxy `proxy`.
+pub(super) fn embedded_curve(rctx: &RelationCtx<'_, '_>, proxy: u32) -> Option<PlanarCurve> {
+    let curve = embedded(rctx, proxy)?.curve;
+    Some(origin_proxy::curve_operand(&rctx.sketch.frame, curve)?.curve)
 }
 
 /// The reference plane of `proxy` seen edge-on, where `curve` lies on it.
@@ -137,7 +97,7 @@ fn plane_operand(
 
 /// The curve of the topology proxy `proxy` and the operand that states it: the
 /// reference plane it names, or a native selection with the curve as witness.
-fn resolve(rctx: &RelationCtx<'_, '_>, proxy: u32) -> Option<Projected> {
+pub(super) fn resolve(rctx: &RelationCtx<'_, '_>, proxy: u32) -> Option<Projected> {
     let Embedded {
         curve,
         older_tag,
@@ -174,25 +134,23 @@ pub(super) fn project_member(
     class: &str,
     object: &Object<'_>,
 ) -> Result<Option<MemberOutcome>, CodecError> {
-    if operand_offsets(class).is_none_or(|(len, _)| object.bytes.len() != len) {
+    let bytes = object.bytes;
+    if record_forms(class).is_none_or(|forms| forms.iter().all(|(len, _)| *len != bytes.len())) {
         return Ok(None);
     }
-    let align = [
-        (align_2d::FIRST, align_2d::FIRST_SELECTOR),
-        (align_2d::SECOND, align_2d::SECOND_SELECTOR),
-    ];
     match class {
-        KEYPOINT_CLASS => project_points(
-            rctx,
-            object,
-            [
-                (keypoint_2d::FIRST, keypoint_2d::FIRST_SELECTOR),
-                (keypoint_2d::SECOND, keypoint_2d::SECOND_SELECTOR),
-            ],
-            PointRelationKind::Coincident,
-        ),
-        ALIGN_HZ_CLASS => project_points(rctx, object, align, PointRelationKind::Horizontal),
-        ALIGN_VT_CLASS => project_points(rctx, object, align, PointRelationKind::Vertical),
+        KEYPOINT_CLASS => {
+            let pair = operands::keypoint(rctx, bytes);
+            project_points(rctx, object.id, pair, PointRelationKind::Coincident)
+        }
+        ALIGN_HZ_CLASS => {
+            let pair = operands::align(rctx, bytes);
+            project_points(rctx, object.id, pair, PointRelationKind::Horizontal)
+        }
+        ALIGN_VT_CLASS => {
+            let pair = operands::align(rctx, bytes);
+            project_points(rctx, object.id, pair, PointRelationKind::Vertical)
+        }
         POINT_ON_CLASS => project_point_on(rctx, object),
         INTERSECT_CLASS => project_intersect(rctx, object),
         PARALLEL_CLASS | PERPENDICULAR_CLASS | TANGENT_CLASS | COLINEAR_CLASS
@@ -219,7 +177,7 @@ fn emit(
 }
 
 /// Counts a relation that uses a proxy with the tag of an older save.
-fn count_tag(rctx: &mut RelationCtx<'_, '_>, older_tag: bool) -> Result<(), CodecError> {
+pub(super) fn count_tag(rctx: &mut RelationCtx<'_, '_>, older_tag: bool) -> Result<(), CodecError> {
     if older_tag {
         rctx.out.assumed_proxy_tags = rctx
             .out
@@ -232,7 +190,7 @@ fn count_tag(rctx: &mut RelationCtx<'_, '_>, older_tag: bool) -> Result<(), Code
 
 /// Counts a relation that uses a projected curve in a place where that use is
 /// an assumption (§5.5).
-fn count_operand(rctx: &mut RelationCtx<'_, '_>) -> Result<(), CodecError> {
+pub(super) fn count_operand(rctx: &mut RelationCtx<'_, '_>) -> Result<(), CodecError> {
     rctx.out.assumed_projected_operands = rctx
         .out
         .assumed_projected_operands
@@ -254,21 +212,19 @@ fn ordered<T>(proxy_first: bool, proxy: T, curve: T) -> (T, T) {
     }
 }
 
-/// A point of a sketch curve and a point of a projected curve, each given by
-/// the offsets of its curve and of its selector.
+/// A point of a sketch curve and a point of a projected curve.
 fn project_points(
     rctx: &mut RelationCtx<'_, '_>,
-    object: &Object<'_>,
-    operands: [(usize, usize); 2],
+    member: u32,
+    pair: Operands<PointPair>,
     kind: PointRelationKind,
 ) -> Result<Option<MemberOutcome>, CodecError> {
-    let [Some(first), Some(second)] = operands.map(|(curve, selector)| {
-        Some((
-            View::u32_le_at(object.bytes, curve)?,
-            View::u32_le_at(object.bytes, selector)?,
-        ))
-    }) else {
-        return Ok(None);
+    let PointPair {
+        points: [first, second],
+        form,
+    } = match pair {
+        Ok(pair) => pair,
+        Err(reason) => return Ok(Some(MemberOutcome::Unread(reason))),
     };
     let sketch = rctx.sketch;
     let (curve, proxy, proxy_first) = match (
@@ -303,7 +259,10 @@ fn project_points(
     }
     let point = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
     let (a, b) = ordered(proxy_first, target.operand, Operand::Entity(point));
-    emit(rctx, object.id, older_tag, build_point_relation(kind, a, b))
+    if form == Form::Short && !matches!(projected, ProjectedCurve2d::Line { .. }) {
+        count_operand(rctx)?;
+    }
+    emit(rctx, member, older_tag, build_point_relation(kind, a, b))
 }
 
 /// A point of a sketch curve that lies on a projected curve or its extension.
@@ -311,15 +270,17 @@ fn project_point_on(
     rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
 ) -> Result<Option<MemberOutcome>, CodecError> {
-    let (Some(owner), Some(proxy), Some(selector)) = (
-        View::u32_le_at(object.bytes, point_on_2d::POINT_OWNER),
-        View::u32_le_at(object.bytes, point_on_2d::CURVE),
-        View::u32_le_at(object.bytes, point_on_2d::POINT_SELECTOR),
-    ) else {
-        return Ok(None);
+    let PointOnCurve {
+        owner,
+        selector,
+        curve: proxy,
+        form,
+    } = match operands::point_on(rctx, object.bytes) {
+        Ok(operands) => operands,
+        Err(reason) => return Ok(Some(MemberOutcome::Unread(reason))),
     };
     let Some(plan) = rctx.keypoints.plan(rctx.sketch, owner, selector) else {
-        return project_owner_on(rctx, object.id, (owner, selector), proxy);
+        return project_owner_on(rctx, object.id, (owner, selector), proxy, form);
     };
     let Some(target) = resolve(rctx, proxy) else {
         return Ok(None);
@@ -356,6 +317,7 @@ fn project_owner_on(
     member: u32,
     (proxy, selector): (u32, u32),
     curve: u32,
+    form: Form,
 ) -> Result<Option<MemberOutcome>, CodecError> {
     let Some((id, saved)) = rctx.sketch.curves.get(&curve) else {
         return Ok(None);
@@ -371,12 +333,14 @@ fn project_owner_on(
     let Some(target) = origin_proxy::point_operand(&rctx.sketch.frame, projected, selector) else {
         return Ok(None);
     };
-    let Some(residual) = Shape::of_planar(saved)
-        .and_then(|curve| Shape::point([target.u, target.v]).meets(curve, &SavedGeometry))
-    else {
-        return Ok(None);
+    let residual = Shape::of_planar(saved)
+        .and_then(|curve| Shape::point([target.u, target.v]).meets(curve, &SavedGeometry));
+    let on_curve = match (residual, form) {
+        (Some(residual), _) => fits(residual, EPS_POINT_FIT_MM),
+        (None, Form::Short) => lies_on_curve(Some((target.u, target.v)), saved),
+        (None, Form::Full) => return Ok(None),
     };
-    if !fits(residual, EPS_POINT_FIT_MM) {
+    if !on_curve {
         return Ok(Some(MemberOutcome::Disagrees(
             "the saved point is not on the curve",
         )));
@@ -448,11 +412,13 @@ fn project_pair(
     class: &str,
     object: &Object<'_>,
 ) -> Result<Option<MemberOutcome>, CodecError> {
-    let (Some(first), Some(second)) = (
-        View::u32_le_at(object.bytes, pair_relation_2d::FIRST),
-        View::u32_le_at(object.bytes, pair_relation_2d::SECOND),
-    ) else {
-        return Ok(None);
+    let CurvePair {
+        first,
+        second,
+        form,
+    } = match operands::curve_pair(rctx, class, object.bytes) {
+        Ok(operands) => operands,
+        Err(reason) => return Ok(Some(MemberOutcome::Unread(reason))),
     };
     let curves = &rctx.sketch.curves;
     let ((id, saved), proxy, proxy_first) = match (curves.get(&first), curves.get(&second)) {
@@ -463,6 +429,28 @@ fn project_pair(
     let Some(target) = resolve(rctx, proxy) else {
         return Ok(None);
     };
+    if form == Form::Short && class == TANGENT_CLASS && !target.plane {
+        let decided = Shape::of_planar(saved)
+            .zip(Shape::of_planar(&target.curve))
+            .is_some_and(|(a, b)| a.tangent(b, &SavedGeometry).is_some());
+        if !decided {
+            return match geometric::tangent_at_shared_end(saved, &target.curve) {
+                Some(true) => {
+                    let (a, b) = ordered(proxy_first, target.operand, Operand::Entity(id.clone()));
+                    let relation = SketchRelation::Tangent {
+                        a,
+                        b,
+                        contact: None,
+                    };
+                    emit(rctx, object.id, target.older_tag, relation)
+                }
+                Some(false) => Ok(Some(MemberOutcome::Disagrees(
+                    "the saved curves do not have the relation",
+                ))),
+                None => Ok(Some(MemberOutcome::Unread(UNDECIDED))),
+            };
+        }
+    }
     let (Some(saved), Some(projected)) = (Shape::of_planar(saved), Shape::of_planar(&target.curve))
     else {
         return Ok(Some(MemberOutcome::Unread("unsupported operand type")));
@@ -655,53 +643,81 @@ pub(super) fn listed_proxies(
         .collect()
 }
 
-/// The record length of the relations of `class` and the offsets of their
-/// operands.
-fn operand_offsets(class: &str) -> Option<(usize, &'static [usize])> {
-    let layout: (usize, &'static [usize]) = match class {
-        KEYPOINT_CLASS => (keypoint_2d::LEN, &[keypoint_2d::FIRST, keypoint_2d::SECOND]),
-        POINT_ON_CLASS => (
-            point_on_2d::LEN,
-            &[point_on_2d::POINT_OWNER, point_on_2d::CURVE],
-        ),
-        ALIGN_HZ_CLASS | ALIGN_VT_CLASS => (align_2d::LEN, &[align_2d::FIRST, align_2d::SECOND]),
-        INTERSECT_CLASS => (
+/// A record length and the offsets of the operands in a record of that length.
+type RecordForm = (usize, &'static [usize]);
+
+/// The current and the shorter record forms of the relations of `class`.
+fn record_forms(class: &str) -> Option<&'static [RecordForm]> {
+    let forms: &'static [RecordForm] = match class {
+        KEYPOINT_CLASS => &[
+            (keypoint_2d::LEN, &[keypoint_2d::FIRST, keypoint_2d::SECOND]),
+            (numbered_points_2d::LEN, NUMBERED_POINTS),
+            (numbered_points_2d_padded::LEN, NUMBERED_POINTS),
+        ],
+        POINT_ON_CLASS => &[
+            (
+                point_on_2d::LEN,
+                &[point_on_2d::POINT_OWNER, point_on_2d::CURVE],
+            ),
+            (numbered_point_on_2d::LEN, NUMBERED_POINT_ON),
+            (numbered_point_on_2d_padded::LEN, NUMBERED_POINT_ON),
+        ],
+        ALIGN_HZ_CLASS | ALIGN_VT_CLASS => &[
+            (align_2d::LEN, &[align_2d::FIRST, align_2d::SECOND]),
+            (
+                numbered_align_2d::LEN,
+                &[numbered_align_2d::FIRST, numbered_align_2d::SECOND],
+            ),
+            (numbered_points_2d::LEN, NUMBERED_POINTS),
+            (numbered_points_2d_padded::LEN, NUMBERED_POINTS),
+        ],
+        INTERSECT_CLASS => &[(
             intersect_2d::LEN,
             &[
                 intersect_2d::TARGET,
                 intersect_2d::FIRST_CURVE,
                 intersect_2d::SECOND_CURVE,
             ],
-        ),
-        HORIZ_CLASS | VERT_CLASS => (
-            orientation_2d::LEN,
-            &[orientation_2d::ENTITY, orientation_2d::REF_ENTITY],
-        ),
-        PERPENDICULAR_CLASS | TANGENT_CLASS | EQUAL_CLASS | CONCENTRIC_CLASS | PARALLEL_CLASS
-        | COLINEAR_CLASS => (
-            pair_relation_2d::LEN,
-            &[pair_relation_2d::FIRST, pair_relation_2d::SECOND],
-        ),
-        FIX_CLASS => (fix_2d::LEN, &[fix_2d::ENTITY]),
-        SYMMETRIC_CLASS => (
+        )],
+        HORIZ_CLASS | VERT_CLASS => &[
+            (
+                orientation_2d::LEN,
+                &[orientation_2d::ENTITY, orientation_2d::REF_ENTITY],
+            ),
+            (plain_orientation_2d::LEN, &[plain_orientation_2d::ENTITY]),
+            (
+                plain_orientation_2d_marked::LEN,
+                &[plain_orientation_2d_marked::ENTITY],
+            ),
+        ],
+        PERPENDICULAR_CLASS | TANGENT_CLASS | EQUAL_CLASS | PARALLEL_CLASS => &[
+            (pair_relation_2d::LEN, PAIR),
+            (
+                plain_pair_2d::LEN,
+                &[plain_pair_2d::FIRST, plain_pair_2d::SECOND],
+            ),
+        ],
+        CONCENTRIC_CLASS | COLINEAR_CLASS => &[(pair_relation_2d::LEN, PAIR)],
+        FIX_CLASS => &[(fix_2d::LEN, &[fix_2d::ENTITY])],
+        SYMMETRIC_CLASS => &[(
             symmetric_2d::LEN,
             &[
                 symmetric_2d::AXIS,
                 symmetric_2d::FIRST,
                 symmetric_2d::SECOND,
             ],
-        ),
-        FILLET_CLASS => (
+        )],
+        FILLET_CLASS => &[(
             fillet_cns_2d::LEN,
             &[
                 fillet_cns_2d::FIRST,
                 fillet_cns_2d::ARC,
                 fillet_cns_2d::SECOND,
             ],
-        ),
+        )],
         _ => return None,
     };
-    Some(layout)
+    Some(forms)
 }
 
 /// The objects that a relation or a dimension of `class` names as operands.
@@ -718,14 +734,13 @@ pub(super) fn operand_ids(rctx: &RelationCtx<'_, '_>, class: &str, bytes: &[u8])
             _ => Vec::new(),
         };
     }
-    let Some((len, offsets)) = operand_offsets(class) else {
+    let Some(forms) = record_forms(class) else {
         return dimensions::operand_ids(rctx, class, bytes);
     };
-    if bytes.len() != len {
-        return Vec::new();
-    }
-    offsets
+    forms
         .iter()
+        .filter(|(len, _)| *len == bytes.len())
+        .flat_map(|(_, offsets)| *offsets)
         .filter_map(|&at| View::u32_le_at(bytes, at))
         .collect()
 }

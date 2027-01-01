@@ -13,30 +13,30 @@ use super::{
 };
 use crate::test_support::{decode, messages};
 
-const LINE: &str = "CLSID_JLine2d";
+pub(super) const LINE: &str = "CLSID_JLine2d";
 const CIRCLE: &str = "CLSID_JCircle2d";
-const ARC: &str = "CLSID_JArc2d";
-const PROXY: &str = "CLSID_JMTopologyProxy";
-const PARALLEL: &str = "CLSID_JParallel2d";
-const PERPENDICULAR: &str = "CLSID_JPerpendicular2d";
-const TANGENT: &str = "CLSID_JTangent2d";
-const COLLINEAR: &str = "CLSID_JColinear2d";
-const CONCENTRIC: &str = "CLSID_JConcentric2d";
-const EQUAL: &str = "CLSID_JEqual2d";
-const EDGE_TAG: [u8; 5] = [0xC8, 0x02, 0x93, 0x42, 0x02];
+pub(super) const ARC: &str = "CLSID_JArc2d";
+pub(super) const PROXY: &str = "CLSID_JMTopologyProxy";
+pub(super) const PARALLEL: &str = "CLSID_JParallel2d";
+pub(super) const PERPENDICULAR: &str = "CLSID_JPerpendicular2d";
+pub(super) const TANGENT: &str = "CLSID_JTangent2d";
+pub(super) const COLLINEAR: &str = "CLSID_JColinear2d";
+pub(super) const CONCENTRIC: &str = "CLSID_JConcentric2d";
+pub(super) const EQUAL: &str = "CLSID_JEqual2d";
+pub(super) const EDGE_TAG: [u8; 5] = [0xC8, 0x02, 0x93, 0x42, 0x02];
 
-const RELATION: u32 = 300;
-const PROXY_ID: u32 = 400;
+pub(super) const RELATION: u32 = 300;
+pub(super) const PROXY_ID: u32 = 400;
 
 /// What the one relation of a sketch gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reading {
+pub(super) enum Reading {
     Stated,
     Disagrees,
     Unread,
 }
 
-fn reading(result: &DecodeResult) -> Reading {
+pub(super) fn reading(result: &DecodeResult) -> Reading {
     assert_checks(result);
     let counts = [
         result.ir().design.sketch_constraints.len(),
@@ -53,7 +53,7 @@ fn reading(result: &DecodeResult) -> Reading {
 
 /// A sketch with `curves`, the relation `(class, body)` and the proxy that it
 /// names. The member list does not name the proxy.
-fn related(
+pub(super) fn related(
     curves: Vec<(u32, &'static str, Vec<u8>)>,
     (class, body): (&'static str, Vec<u8>),
     proxy: Vec<u8>,
@@ -66,11 +66,11 @@ fn related(
     decode(build_doc(&members, objects))
 }
 
-fn relation(result: &DecodeResult) -> &SketchRelation<Planar> {
+pub(super) fn relation(result: &DecodeResult) -> &SketchRelation<Planar> {
     &result.ir().design.sketch_constraints[0].relation
 }
 
-fn witness(operand: &Operand<Planar>) -> &Witness {
+pub(super) fn witness(operand: &Operand<Planar>) -> &Witness {
     let Operand::Model(selection) = operand else {
         panic!("expected a model operand, got {operand:?}");
     };
@@ -84,7 +84,7 @@ fn witness(operand: &Operand<Planar>) -> &Witness {
     pick.witness.as_ref().unwrap()
 }
 
-fn line_proxy(values: [f64; 4]) -> Vec<u8> {
+pub(super) fn line_proxy(values: [f64; 4]) -> Vec<u8> {
     make_g2d_proxy(EDGE_TAG, &G2D_LINE_MARKER, &values, None)
 }
 
@@ -92,11 +92,11 @@ fn circle_proxy(values: [f64; 3]) -> Vec<u8> {
     make_g2d_proxy(EDGE_TAG, &G2D_CIRCLE_MARKER, &values, None)
 }
 
-fn assumed_uses(result: &DecodeResult) -> usize {
+pub(super) fn assumed_uses(result: &DecodeResult) -> usize {
     messages(result, "sketch.projected-operand-assumed").len()
 }
 
-fn point_on_body(owner: u32, curve: u32, selector: u32) -> Vec<u8> {
+pub(super) fn point_on_body(owner: u32, curve: u32, selector: u32) -> Vec<u8> {
     let mut body = vec![0_u8; 34 - 8];
     put_u32(&mut body, 8, owner);
     put_u32(&mut body, 12, curve);
@@ -104,7 +104,7 @@ fn point_on_body(owner: u32, curve: u32, selector: u32) -> Vec<u8> {
     body
 }
 
-fn keypoint_body([first, second]: [(u32, u32); 2]) -> Vec<u8> {
+pub(super) fn keypoint_body([first, second]: [(u32, u32); 2]) -> Vec<u8> {
     let mut body = vec![0_u8; 46 - 8];
     put_u32(&mut body, 8, first.0);
     put_u32(&mut body, 12, second.0);
@@ -459,11 +459,11 @@ fn a_listed_proxy_is_no_unread_relation_when_a_relation_uses_it() {
 }
 
 /// The fifth tag byte of a reference plane proxy in newer saves.
-const PLANE_BYTE: u8 = 0x00;
+pub(super) const PLANE_BYTE: u8 = 0x00;
 
 /// A proxy of the reference plane 410 with the fifth tag byte `last` that holds
 /// `line` in the sketch.
-fn plane_proxy(last: u8, line: [f64; 4]) -> Vec<u8> {
+pub(super) fn plane_proxy(last: u8, line: [f64; 4]) -> Vec<u8> {
     let mut proxy = vec![0_u8; 673];
     proxy[8..12].copy_from_slice(&0x8000_0025_u32.to_le_bytes());
     proxy[20..25].copy_from_slice(&[0xC8, 0x04, 0x93, 0x48, last]);

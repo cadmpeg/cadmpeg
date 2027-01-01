@@ -244,12 +244,19 @@ struct OptionalHistoricalBindingWire {
 pub(super) fn deserialize_historical_binding<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<HistoricalBinding>, D::Error> {
-    let wire = OptionalHistoricalBindingWire::deserialize(deserializer)?;
-    match (wire.entity_kind, wire.entity_ref) {
-        (None, None) if wire.state_ids.is_empty() => Ok(None),
-        (Some(kind), Some(entity_ref)) => Ok(Some(HistoricalBinding { kind, entity_ref, state_ids: wire.state_ids })),
-        _ => Err(serde::de::Error::custom("historical_entity_kind and historical_entity_ref are required together for historical_state_ids")),
-    }
+    cadmpeg_core::absent_key::deserialize_validated(
+        deserializer,
+        |wire: OptionalHistoricalBindingWire| match (wire.entity_kind, wire.entity_ref) {
+            (None, None) if wire.state_ids.is_empty() => Some(None),
+            (Some(kind), Some(entity_ref)) => Some(Some(HistoricalBinding {
+                kind,
+                entity_ref,
+                state_ids: wire.state_ids,
+            })),
+            _ => None,
+        },
+        "historical_entity_kind and historical_entity_ref are required together for historical_state_ids",
+    )
 }
 
 cadmpeg_core::named_optional_field!(

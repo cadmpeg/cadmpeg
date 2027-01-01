@@ -194,6 +194,29 @@ fn decodes_embedded_parasolid_item_with_name_visibility_group_and_material() {
 }
 
 #[test]
+fn a_material_with_a_bad_alpha_keeps_its_colour() {
+    let manifest = r#"{
+        "asset": { "version": 2.5 },
+        "materials": [ {
+            "id": 1,
+            "name": "Steel",
+            "pbrMetallicRoughness": { "baseColorFactor": [0.5, 0.6, 0.7, 1.2] }
+        } ]
+    }"#;
+    let doc = minimal_document(manifest, None, None);
+    let decoded = decode_bytes(&doc, DecodeDepth::Geometry);
+    assert_eq!(
+        decoded.ir().model.appearances[0].base_color,
+        cadmpeg_ir::topology::Color::new(0.5, 0.6, 0.7, 1.0)
+    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| PlasticityLossCode::MaterialColorRefused.matches(l)));
+}
+
+#[test]
 fn reports_noncanonical_unknown_chunks_and_invalid_hierarchy() {
     let manifest = r#"{
         "asset": { "version": 9.9 },
@@ -294,4 +317,15 @@ fn classifies_legacy_and_v2_1_manifests() {
             .as_str(),
         "plasticity:unknown"
     );
+}
+
+#[test]
+fn a_thumbnail_whose_header_does_not_read_is_reported() {
+    let doc = minimal_document("{}", None, Some(b"\x89PNG\r\n\x1a\n\0\0"));
+    let decoded = decode_bytes(&doc, DecodeDepth::Design);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "metadata.preview-unreadable"));
 }

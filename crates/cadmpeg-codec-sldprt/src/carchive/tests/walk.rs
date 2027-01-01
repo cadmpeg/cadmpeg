@@ -166,6 +166,25 @@ fn a_jump_over_bytes_without_an_object_leaves_the_map_certain() {
     assert_eq!((reader.jumped, reader.counter), (false, START_COUNTER));
 }
 
+#[test]
+fn a_jump_counts_an_object_whose_body_opens_with_a_long_class_tag() {
+    const HIGH: u32 = 0x9000;
+    let mut bytes = tagged_word().to_vec();
+    bytes.extend_from_slice(&[0xff, 0x7f]);
+    bytes.extend_from_slice(&(0x8000_0000 | HIGH).to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let known = HashMap::from([
+        (u32::from(TAGGED_INDEX), "mxTagged_c".into()),
+        (HIGH, "mxHigh_c".into()),
+    ]);
+    let mut reader = Reader::new(&ctx, &bytes, 0, known, START_COUNTER, None);
+    reader.jump(bytes.len()).expect("the jump moves");
+    assert_eq!(reader.counter - START_COUNTER, 2);
+}
+
 /// The last bytes of the f64 read as a tag before the small word `bf 00`.
 #[test]
 fn a_jump_takes_the_bytes_of_a_stored_value_as_no_class_tag() {

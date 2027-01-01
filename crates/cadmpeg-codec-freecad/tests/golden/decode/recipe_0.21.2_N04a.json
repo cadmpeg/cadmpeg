@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -109,8 +106,6 @@
           "native_ref": "fcstd:native:object#Sketch"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [
         {
@@ -522,8 +517,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -1411,7 +1405,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -2136,7 +2129,17 @@
     "content_digest": "<elided: digest over tolerantly compared geometry>",
     "decode_digest": "ea81d20f6f99fa32d1a4d076a16165afd044452cd58b487196bc2b79213137a3",
     "file_digests": {},
-    "retained_records": {},
+    "retained_records": {
+      "fcstd:file:archive-framing#0": {
+        "bytes": {
+          "data": "UEsDBBQAAAAIAMh4XF10NVEy2gsAAD9nAAAMAAAARG9jdW1lbnQueG1sUEsDBBQAAAAIAMh4XF3uBMvQRgIAAGESAAANAAAAUGFydFNoYXBlLmJycFBLAwQUAAAACADIeFxdywVsClUBAABHCQAADgAAAFBhcnRTaGFwZTEuYnJwUEsDBBQAAAAIAMh4XF1fVR8X9QEAAOsMAAAOAAAAUGFydFNoYXBlMi5icnBQSwMEFAAAAAgAyHhcXdyHmA36AQAAyQ0AAA4AAABQYXJ0U2hhcGUzLmJycFBLAQIUAxQAAAAIAMh4XF10NVEy2gsAAD9nAAAMAAAAAAAAAAAAAAC0gQAAAABEb2N1bWVudC54bWxQSwECFAMUAAAACADIeFxd7gTL0EYCAABhEgAADQAAAAAAAAAAAAAAtIEEDAAAUGFydFNoYXBlLmJycFBLAQIUAxQAAAAIAMh4XF3LBWwKVQEAAEcJAAAOAAAAAAAAAAAAAAC0gXUOAABQYXJ0U2hhcGUxLmJycFBLAQIUAxQAAAAIAMh4XF1fVR8X9QEAAOsMAAAOAAAAAAAAAAAAAAC0gfYPAABQYXJ0U2hhcGUyLmJycFBLAQIUAxQAAAAIAMh4XF3ch5gN+gEAAMkNAAAOAAAAAAAAAAAAAAC0gRcSAABQYXJ0U2hhcGUzLmJycFBLBQYAAAAABQAFACkBAAA9FAAAEABGcmVlQ0FEIERvY3VtZW50",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "archive-framing",
+        "untyped": []
+      }
+    },
     "unrepresented": []
   }
 }

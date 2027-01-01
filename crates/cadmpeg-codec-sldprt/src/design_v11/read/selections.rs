@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use super::Read;
-use crate::carchive::reader::WalkedSelection;
+use crate::carchive::lofts;
+use crate::carchive::reader::{WalkedEntity, WalkedSelection};
 use crate::carchive::PatternSeeds;
 use crate::container::{configuration_index, is_configuration, ContainerScan};
 use crate::declaration::schema_one_declarations;
@@ -19,6 +20,7 @@ use crate::records::{
 use crate::resolved_features::component_paths::{
     compact_edge_path_value, compact_edge_selection_set_value, component_path_terminal_feature,
 };
+use crate::resolved_features::holes::catalog;
 use crate::resolved_features::hops::selection_hops_with;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::projections::{
@@ -26,12 +28,15 @@ use crate::resolved_features::projections::{
 };
 use crate::resolved_features::scalars::FeatureObjects;
 use crate::resolved_features::selections::{component_vector_at, component_vector_markers};
+use crate::resolved_features::setbacks::{self, DraftPoints, MeasuredLength};
 use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::terminations::{compact_surface_selection_value, WalkedFace};
 use crate::sole;
-use crate::word::{is_class_token, CLASS_TAG_BIT};
+use crate::stored::NATIVE_TO_IR;
+use crate::word::{class_tag_at, class_tag_before};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_ir::design::ops::dressup::StandardSize;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::super::names::Persistent;
@@ -327,7 +332,20 @@ impl Read<'_> {
 
     pub(in crate::design_v11) fn thread_pitch(&self, record: &records::Feature) -> Option<f64> {
         let values = self.held(record, ExactProfiles::thread_values)?;
-        (values.per_mm.to_bits() != 1.0_f64.to_bits()).then(|| values.per_mm.recip())
+        let on_axis = || {
+            let per_mm = values.per_mm?;
+            (per_mm.to_bits() != 1.0_f64.to_bits()).then(|| per_mm.recip())
+        };
+        let stored = values.pitch.map(|pitch| pitch * NATIVE_TO_IR);
+        stored.or_else(on_axis)
+    }
+
+    /// The standard that the thread's own record states.
+    pub(in crate::design_v11) fn thread_standard(
+        &self,
+        record: &records::Feature,
+    ) -> Option<StandardSize> {
+        catalog::standard_size(self.held(record, ExactProfiles::thread_values)?.names)
     }
 
     pub(in crate::design_v11) fn turn_end(&self, record: &records::Feature) -> Option<u32> {
@@ -438,6 +456,16 @@ impl Read<'_> {
         self.listed(record, ExactProfiles::member_parts)
     }
 
+    /// What the object of the macro feature `record` holds, where it has one part.
+    pub(in crate::design_v11) fn macro_part(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedMacro> {
+        self.exact_in_span(record, |exact, lane, _| {
+            exact.macro_part(lane, record.source_value()?)
+        })
+    }
+
     pub(in crate::design_v11) fn combine_word(&self, record: &records::Feature) -> Option<u32> {
         self.held(record, ExactProfiles::combine_word)
     }
@@ -506,7 +534,44 @@ impl Read<'_> {
     ) -> Option<(&records::Feature, Vec<&str>)> {
         let (lane, _) = self.object_span(record)?;
         let sketch = self.record_of_source(contour.sketch)?;
+        let sketch = self.repeated(sketch).unwrap_or(sketch);
         Some((sketch, self.chain_curves(lane, &contour.curves, sketch)?))
+    }
+
+    /// The boxes of the pieces that the body split `record` names, which stand
+    /// between the list of the bodies that it cuts and its last list. `None`
+    /// where the walk read fewer pieces than the list counts.
+    pub(in crate::design_v11) fn split_pieces(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&[crate::carchive::surface_words::PieceBox]> {
+        self.held(record, |exact, lane, span| {
+            let [_, targets, bodies] = exact.reference_lists(lane, span) else {
+                return None;
+            };
+            let boxes = exact.piece_boxes(lane, &(targets.at..bodies.at));
+            let count = boxes.first()?.count?;
+            (usize::from(count) == boxes.len()).then_some(boxes)
+        })
+    }
+
+    /// What each guide of the loft `record` names, where its counts cover all its references.
+    pub(in crate::design_v11) fn loft_guides(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<Option<&WalkedEntity>>> {
+        self.held(record, |exact, lane, span| {
+            lofts::guides(exact.loft_parts(lane, span))
+        })
+    }
+
+    /// Whether each reference of the boundary feature `record` is part of a section or of a
+    /// connector.
+    pub(in crate::design_v11) fn covers_boundary(&self, record: &records::Feature) -> bool {
+        let covers = |exact: &ExactProfiles, lane: &str, span: &Range<usize>| {
+            lofts::covers_boundary(exact.loft_parts(lane, span)).then_some(())
+        };
+        self.held(record, covers).is_some()
     }
 
     /// The boxes of the pieces that the object of `record` holds after its
@@ -664,28 +729,64 @@ impl Read<'_> {
         &self,
         record: &records::Feature,
         name: &str,
-    ) -> Vec<([f64; 3], [f64; 3])> {
-        let Some(feature) = record.source_value() else {
-            return Vec::new();
-        };
+    ) -> Vec<&MeasuredLength> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let before = self.source_before(record);
+        self.lanes
+            .iter()
+            .filter_map(|lane| {
+                let lengths = exact.measured_lengths(&lane.id);
+                let objects = self.parameter_objects(record, name, lane);
+                setbacks::of_objects(lengths, name, &objects).or_else(|| {
+                    let (before, feature) = before?;
+                    setbacks::of_feature(lengths, name, before, feature)
+                })
+            })
+            .collect()
+    }
+
+    pub(in crate::design_v11) fn draft_points(
+        &self,
+        record: &records::Feature,
+        name: &str,
+    ) -> Vec<&DraftPoints> {
+        let exact = self.objects.witnessed.exact_profiles;
+        self.lanes
+            .iter()
+            .filter_map(|lane| {
+                let objects = self.parameter_objects(record, name, lane);
+                setbacks::of_objects(exact.draft_points(&lane.id), name, &objects)
+            })
+            .collect()
+    }
+
+    /// The numbers of the parameter objects that the input stream `lane` holds for `record` under
+    /// `name`.
+    fn parameter_objects(
+        &self,
+        record: &records::Feature,
+        name: &str,
+        lane: &FeatureInputLane,
+    ) -> Vec<u32> {
+        let owned = self.named_scalars().get(&(record.id.as_str(), name));
+        owned
+            .into_iter()
+            .flatten()
+            .filter(|scalar| scalar.lane.id == lane.id)
+            .filter_map(|scalar| scalar.object)
+            .collect()
+    }
+
+    /// The source identifier of `record` and the one that comes before it.
+    fn source_before(&self, record: &records::Feature) -> Option<(u32, u32)> {
+        let feature = record.source_value()?;
         let sources = self
             .histories
             .iter()
             .flat_map(|history| &history.features)
             .filter_map(records::Feature::source_value);
-        let before = sources
-            .filter(|source| *source < feature)
-            .max()
-            .unwrap_or(0);
-        let exact = self.objects.witnessed.exact_profiles;
-        self.lanes
-            .iter()
-            .filter_map(|lane| {
-                let lengths = exact.measured_lengths(&lane.id);
-                crate::resolved_features::setbacks::of_feature(lengths, name, before, feature)
-            })
-            .map(|length| (length.start, length.end))
-            .collect()
+        let before = sources.filter(|source| *source < feature).max();
+        Some((before.unwrap_or(0), feature))
     }
 
     pub(in crate::design_v11) fn stored_length(
@@ -693,10 +794,10 @@ impl Read<'_> {
         record: &records::Feature,
         name: &str,
     ) -> Option<f64> {
-        let entries = self.named_lengths().get(&(record.id.as_str(), name))?;
+        let entries = self.named_scalars().get(&(record.id.as_str(), name))?;
         let readings: Vec<_> = entries
             .iter()
-            .map(|&(lane, bits)| (lane, Some(bits)))
+            .filter_map(|scalar| Some((scalar.lane, Some(scalar.length?))))
             .collect();
         StreamVotes::new(self.hops.active)
             .decided(&readings)
@@ -1145,16 +1246,14 @@ fn post_stop_plane_face_markers(
             .filter(|&from| from >= start)
             .and_then(|from| payload.get(from..h))
             == Some(INLINE_FACE_REF);
-        let tag_before = h
-            .checked_sub(2)
-            .filter(|&at| at >= start)
-            .and_then(|at| cadmpeg_core::decode::View::u16_le_at(payload, at))
-            .filter(|&tag| is_class_token(tag));
+        let tag_before = class_tag_before(payload, h)
+            .filter(|&(_, at)| at >= start)
+            .map(|(index, _)| index);
         if !inline_face_ref && tag_before.is_none() {
             continue;
         }
         if let (Some(classes), Some(tag)) = (classes, tag_before) {
-            if let Some(known_name) = classes.get(&(tag & !CLASS_TAG_BIT)) {
+            if let Some(known_name) = u16::try_from(tag).ok().and_then(|tag| classes.get(&tag)) {
                 if known_name != "moFaceRef_c" {
                     continue;
                 }
@@ -1172,9 +1271,8 @@ fn post_stop_plane_face_markers(
                 )
         }) || classes.is_some_and(|classes| {
             (lookback_start..tag_end).any(|pos| {
-                cadmpeg_core::decode::View::u16_le_at(payload, pos)
-                    .filter(|&tag| is_class_token(tag))
-                    .and_then(|tag| classes.get(&(tag & !CLASS_TAG_BIT)))
+                class_tag_at(payload, pos)
+                    .and_then(|(index, _)| classes.get(&u16::try_from(index).ok()?))
                     .is_some_and(|name| {
                         matches!(name.as_str(), "moCompRefPlane_c" | "moFaceRefPlnData_c")
                     })

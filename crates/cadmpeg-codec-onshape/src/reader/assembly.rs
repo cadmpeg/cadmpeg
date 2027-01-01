@@ -9,6 +9,7 @@ use crate::archive::Bundle;
 use crate::archive::ROWS;
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
+use crate::reader::MM_PER_METRE;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
@@ -345,7 +346,7 @@ pub(super) fn read<'a>(
     }
     model.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
         ctx.depth(),
-        !model.ir.geometry.bodies.is_empty(),
+        model.ir.has_transferred_geometry(),
     );
     if root_id.is_none()
         && manifest
@@ -827,7 +828,6 @@ fn representation_name(
     ))
 }
 fn transform(value: &Value) -> Mapping<Transform> {
-    const MM_PER_METRE: f64 = 1000.0;
     let values = value
         .as_array()
         .filter(|v| v.len() == 16)
@@ -1103,6 +1103,15 @@ impl<'a> Structure<'a, '_> {
             );
         }
         let trusted_world = if local.is_some() { world } else { None };
+        for row in [Some(instance), occurrence].into_iter().flatten() {
+            if let Err(reason) = super::boolean_field(row, "suppressed") {
+                self.report.push_coded(
+                    native,
+                    OnshapeLossCode::AssemblyRecordUnsupported,
+                    format!("{reason}; suppression remains unstated"),
+                );
+            }
+        }
         let own_suppression = instance.get("suppressed").and_then(Value::as_bool);
         let occurrence_suppression = occurrence
             .and_then(|row| row.get("suppressed"))

@@ -977,34 +977,83 @@ fn verify_pcurve_on_surface(
         SolvedSurfaceGeometry::Nurbs(_) => PCURVE_3D_TOL * 5.0,
         _ => PCURVE_3D_TOL,
     };
-    for i in 0..=checks {
-        let Some(frac_n) = cadmpeg_core::convert::f64_from_i64(i64::try_from(i).unwrap_or(0))
-        else {
-            return false;
-        };
-        let frac = frac_n / denom;
+    let uniform = (0..=checks).map(|i| {
+        let frac = cadmpeg_core::convert::f64_from_i64(i64::try_from(i).ok()?)? / denom;
+        Some((Some(i), frac))
+    });
+    // A spline turns at its knots, so a span between two uniform samples can hold the largest departure.
+    let breaks = geom
+        .breaks_between(s0.min(s1), s0.max(s1))
+        .map(|knot| Some((None, (knot - s0) / (s1 - s0))));
+    let distance = |i: Option<usize>, frac: f64| -> Option<f64> {
         let s = s0 + (s1 - s0) * frac;
         let t = t0 + (t1 - t0) * frac;
-        let Some(uv) = eval_pcurve_2d(geom, s) else {
-            return false;
-        };
-        let Some(surf_p) = eval_surface_3d(surface, uv[0], uv[1]) else {
-            return false;
-        };
-        let target_p = if i == 0 {
+        let uv = eval_pcurve_2d(geom, s)?;
+        let surf_p = eval_surface_3d(surface, uv[0], uv[1])?;
+        let target_p = if i == Some(0) {
             p_start.or_else(|| eval_curve_meta_3d(meta, t))
-        } else if i == checks {
+        } else if i == Some(checks) {
             p_end.or_else(|| eval_curve_meta_3d(meta, t))
         } else {
             eval_curve_meta_3d(meta, t)
         };
-        let Some(target) = target_p else {
+        let diff = sub(surf_p, target_p?);
+        Some(dot(diff, diff).sqrt())
+    };
+    for sample in uniform.chain(breaks) {
+        let Some((i, frac)) = sample else {
             return false;
         };
-        let diff = sub(surf_p, target);
-        if dot(diff, diff).sqrt() > tol {
-            return false;
+        match distance(i, frac) {
+            Some(distance) if distance > tol => return false,
+            // A knot that cannot be measured leaves the other samples standing.
+            None if i.is_some() => return false,
+            _ => {}
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pcurve_spike_at_a_knot_between_the_samples_is_refused(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let surface =
+            SolvedSurfaceGeometry::Plane(cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+            )?);
+        let line = CurveMeta::Line {
+            origin: [0.0, 0.0, 0.0],
+            unit_dir: [1.0, 0.0, 0.0],
+        };
+        let spike = |height| -> Result<PcurveGeometry, Box<dyn std::error::Error>> {
+            let [left, right] = [4.0 / 9.0, 5.0 / 9.0];
+            Ok(PcurveGeometry::Nurbs {
+                nurbs: PcurveNurbs::from_lanes(
+                    1,
+                    vec![0.0, 0.0, left, 0.5, right, 1.0, 1.0],
+                    vec![
+                        Point2::new(0.0, 0.0),
+                        Point2::new(left, 0.0),
+                        Point2::new(0.5, height),
+                        Point2::new(right, 0.0),
+                        Point2::new(1.0, 0.0),
+                    ],
+                    None,
+                    false,
+                )?,
+            })
+        };
+        let accepted = |geom: &PcurveGeometry| {
+            verify_pcurve_on_surface(&surface, geom, [0.0, 1.0], &line, [0.0, 1.0], None, None)
+        };
+        assert!(accepted(&spike(0.0)?));
+        assert!(!accepted(&spike(0.5)?));
+        Ok(())
+    }
 }

@@ -376,3 +376,32 @@ fn reports_noncanonical_directory_unknown_and_conflicting_metadata() {
         .iter()
         .any(|l| CgrLossCode::ContainerNoncanonical.matches(l)));
 }
+
+fn preview_losses(preview: &[u8]) -> usize {
+    let cgr = build_v5_container(
+        &[
+            StreamSpec::single("SceneGraph", b"sg"),
+            StreamSpec::single("CATPreview", preview),
+        ],
+        b"",
+        0xff,
+        true,
+        &[],
+    );
+    CgrCodec
+        .decode(&mut Cursor::new(cgr.as_slice()), &DecodeOptions::default())
+        .expect("decode")
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "metadata.preview-unreadable")
+        .count()
+}
+
+#[test]
+fn a_damaged_preview_is_reported_and_an_empty_one_is_not() {
+    let whole = minimal_jpeg_stream(64, 48, 3);
+    assert_eq!(preview_losses(&whole[..whole.len() - 1]), 1);
+    assert_eq!(preview_losses(&[0, 0, 0, 0]), 0);
+    assert_eq!(preview_losses(&whole), 0);
+}

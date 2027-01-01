@@ -29,6 +29,8 @@ Standard archive members:
 
 Plain-text files using the `.scdoc` extension for Unix manual-page markup are not ZIP archives and fall outside this format.
 
+`scdoc/container.noncanonical` carries strict floor Warning (CADIR §3.2): a recovered container deviation is malformed input.
+
 ## 2. Document XML structure
 
 `SpaceClaim/document.xml` uses `<Document version="1.XXX" xmlns="urn:core">` containing a `<Design xmlns="urn:nom">` subtree. Observed definition elements include:

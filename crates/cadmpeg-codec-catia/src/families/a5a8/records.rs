@@ -20,7 +20,7 @@ use cadmpeg_ir::geometry::blends::{RollingBallJetDerivative, RollingBallJetSite}
 use cadmpeg_ir::geometry::nurbs::NurbsError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, FiniteVector3, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 
@@ -811,7 +811,7 @@ fn guide_curve_site(
     let length = (direction[0].powi(2) + direction[1].powi(2) + direction[2].powi(2)).sqrt();
     if !length.is_finite()
         || length == 0.0
-        || (unit && (length - 1.0).abs() >= EPS_GUIDE_DIRECTION_UNIT)
+        || (unit && !Vector3::from(direction).is_unit_within(EPS_GUIDE_DIRECTION_UNIT))
     {
         return None;
     }
