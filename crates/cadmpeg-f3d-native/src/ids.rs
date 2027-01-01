@@ -141,6 +141,12 @@ pub fn is_member_identity(id: &str) -> bool {
     member_key(id).is_some() || member_definition_key(id).is_some()
 }
 
+/// Whether `id` is the design row in which an archive member states itself. The
+/// `File` definition of the member holds that identity.
+pub fn is_member_own_design(id: &str) -> bool {
+    id.ends_with("@xref:design#0")
+}
+
 pub fn same_native_occurrence(left: &str, right: &str) -> bool {
     member_key(left) == member_key(right)
 }

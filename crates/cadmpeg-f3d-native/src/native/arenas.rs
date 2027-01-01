@@ -46,7 +46,8 @@ enum Retention {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Trait {
-    /// Compaction leaves out only the records of the root document.
+    /// Compaction leaves out only the records of the root document and the
+    /// design row in which a member states itself.
     RootOnly,
     /// The projection of a standalone document reads the arena.
     UntilStandalone,
@@ -429,7 +430,7 @@ arenas! {
     transform_hints: table, source_only, RootOnly;
     vertex_ownerships: table, source_only, RootOnly;
     wire_topologies: table, source_only, RootOnly;
-    xref_designs: table, source_only, UntilStandalone;
+    xref_designs: table, source_only, RootOnly, UntilStandalone;
     xref_references: table, linked(|r| &r.id);
 }
 

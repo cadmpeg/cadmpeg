@@ -5672,7 +5672,8 @@ fn compact_source_backed_native_with_streams(
         records.retain(|record| {
             let id = record.id();
             let is_root = cadmpeg_f3d_native::ids::is_root_identity(id);
-            let can_omit = if standalone_only {
+            let can_omit = if standalone_only && !cadmpeg_f3d_native::ids::is_member_own_design(id)
+            {
                 is_root && root_retained
             } else {
                 is_retained(id)

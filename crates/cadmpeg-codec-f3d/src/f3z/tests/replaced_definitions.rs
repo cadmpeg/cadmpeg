@@ -3,15 +3,19 @@
 
 use super::recovery::damage_local_frame;
 use crate::test_support::assembly_fixture::{
-    f3d_without_brep, f3z_archive, properties_payload, redirections_json, XREF_ROLE,
+    f3d_with_redirections_json, f3d_without_brep, f3z_archive, properties_payload,
+    redirections_json, XREF_ROLE,
 };
+use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::{f3d_with_smbh, manifest_archive};
 use crate::F3dLossCode;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId, TessellationId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::{DecodeOptions, Exactness};
 use cadmpeg_test_support::EditableDecodeResult;
@@ -273,4 +277,78 @@ fn a_document_that_an_occurrence_still_places_keeps_its_definition() {
         ]
     );
     assert_valid(&decoded);
+}
+
+fn version_urn(version: u32) -> String {
+    format!("urn:adsk.wipprod:fs.file:vf.Key0?version={version}")
+}
+
+/// A document that places `part.f3d` and states `version` of it.
+fn placing_part(own_name: &str, version: u32) -> Vec<u8> {
+    let redirections = redirections_json(own_name, &[("part.f3d", CHILD_ROLE)])
+        .replace(&version_urn(1), &version_urn(version));
+    f3d_with_redirections_json("assembly-design", redirections.as_bytes())
+}
+
+// F3D §1.4: a design entry states the version of the document that it names.
+// The `File` definition of a member holds the version that the member states.
+#[test]
+fn a_placing_document_keeps_the_version_that_it_states_for_a_member() {
+    let root = f3d_without_brep("assembly-design", "root.f3d", &[("middle.f3d", XREF_ROLE)]);
+    let part = redirections_json("part.f3d", &[])
+        .replace("RootKey", "Key0")
+        .replace(&version_urn(1), &version_urn(2));
+    let part = f3d_with_redirections_json("part-design", part.as_bytes());
+    let nested = |version| {
+        let middle = placing_part("middle.f3d", version);
+        f3z_archive(
+            "root.f3d",
+            &[
+                ("root.f3d", root.as_slice()),
+                ("middle.f3d", middle.as_slice()),
+                ("part.f3d", part.as_slice()),
+            ],
+        )
+    };
+    let direct = |version| {
+        let root = placing_part("root.f3d", version);
+        f3z_archive(
+            "root.f3d",
+            &[("root.f3d", root.as_slice()), ("part.f3d", part.as_slice())],
+        )
+    };
+    for (name, archive, scope, stated) in [
+        ("nested, another version", nested(7), "middle.f3d@", 7),
+        ("nested, the same version", nested(2), "middle.f3d@", 2),
+        ("root, another version", direct(7), "", 7),
+    ] {
+        let decoded = decode(&archive);
+        let definitions = &decoded.ir().model.product_definitions;
+        assert!(
+            definitions
+                .iter()
+                .all(|held| !matches!(held.storage, Storage::External(_))),
+            "{name}"
+        );
+        let definition = format!("f3d:{scope}xref:product-definition#part.f3d");
+        let Some(Storage::File { document, .. }) = definitions
+            .iter()
+            .find(|held| held.id.as_str() == definition)
+            .map(|held| &held.storage)
+        else {
+            panic!("{name}: no file definition {definition}");
+        };
+        let own = document.version.as_ref().map(NonBlankString::as_str);
+        assert_eq!(own, Some(version_urn(2).as_str()), "{name}");
+        let designs = f3d_native(decoded.ir()).xref_designs;
+        let rows = designs
+            .iter()
+            .filter(|design| design.target_file_name.as_str() == "part.f3d")
+            .map(|design| (design.id.as_str(), design.version_urn.as_str()))
+            .collect::<Vec<_>>();
+        let row = format!("f3d:{scope}xref:design#1");
+        let stated = version_urn(stated);
+        assert_eq!(rows, [(row.as_str(), stated.as_str())], "{name}");
+        assert_valid(&decoded);
+    }
 }
