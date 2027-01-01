@@ -364,9 +364,12 @@ fn a_set_without_a_member_that_has_an_edge_stays_open() {
     assert_eq!(completed_by_members(&[set], &[58]).0, [GroupEdges::Unread]);
 }
 
+/// The candidates of each member, and the edges of the set.
+type Case<'a> = (&'a [(u32, &'a [i64])], Option<&'a [i64]>);
+
 #[test]
 fn candidates_that_other_members_state_leave_at_most_one_edge_to_a_member() {
-    let cases: [(&[(u32, &[i64])], Option<&[i64]>); 5] = [
+    let cases: [Case<'_>; 5] = [
         // The other members state each candidate.
         (&[(50, &[17]), (54, &[18]), (58, &TIED)], Some(&TIED)),
         // Two members name one edge, and one candidate is left.
