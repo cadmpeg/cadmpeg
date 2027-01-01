@@ -2160,6 +2160,9 @@ impl<'a> OperandSlots<'a> {
                 .resolve(key, ExpectedKind::Face)
                 .or_else(|| self.resolve(key, ExpectedKind::Body)),
             ExpectedKind::FaceOrBodyFaces => {
+                if let Some(found) = self.resolve(key, ExpectedKind::Face) {
+                    return Some(found);
+                }
                 if let Some(Some(BodyRecipeSlots {
                     body: Some(_),
                     body_faces,
@@ -2169,7 +2172,7 @@ impl<'a> OperandSlots<'a> {
                     return (!body_faces.is_empty() && !self.disputed_bodies.contains(&key))
                         .then(|| (EntityKind::Face, body_faces.to_vec(), false));
                 }
-                self.resolve(key, ExpectedKind::Face)
+                None
             }
             ExpectedKind::Any => {
                 if let Some(Some((slots, inferred))) = self.faces.get(&key) {

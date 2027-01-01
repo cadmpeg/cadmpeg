@@ -120,11 +120,12 @@ pub(crate) fn bind_combine_tools(
                             Some((chained_body(&histories[history], operand, &recipes)?, None))
                         })
                     });
-                if let Some((body, assumed)) = linked {
+                let body = linked.map(|(body, assumed)| {
                     charged.extend(assumed.map(|loss| (position, loss)));
-                    separated.push((position, Some(body)));
-                    elsewhere.push(position);
-                }
+                    body
+                });
+                separated.push((position, body));
+                elsewhere.push(position);
             }
             continue;
         };

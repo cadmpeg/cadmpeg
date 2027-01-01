@@ -570,16 +570,23 @@ fn a_split_tool_of_another_component_selects_the_body_whose_last_link_its_recipe
 }
 
 #[test]
-fn a_split_tool_without_one_linked_body_elsewhere_keeps_its_reading() {
+fn a_split_tool_without_one_linked_body_elsewhere_selects_no_body_of_the_target() {
+    let two: Links<'_> = &[(5, "1092", 7), (6, "1092", 7)];
+    let other: Links<'_> = &[(5, "1092", 8)];
+    for links in [two, other] {
+        let [tool, target] = split(CONTEXTS[1], CONTEXTS[0], links);
+        assert_eq!(tool.component_body, None);
+        assert_eq!(tool.resolved_body_slot, None);
+        assert!(tool.resolved_body_face_slots.is_empty());
+        assert_eq!(target.resolved_body_slot, Some(1));
+    }
+}
+
+#[test]
+fn a_split_tool_that_is_not_shown_to_be_elsewhere_keeps_its_reading() {
     let one: Links<'_> = &[(5, "1092", 7)];
     let unknown = "33333333-3333-3333-3333-333333333333";
     for (tool, target, links) in [
-        (
-            CONTEXTS[1],
-            CONTEXTS[0],
-            &[(5, "1092", 7), (6, "1092", 7)][..],
-        ),
-        (CONTEXTS[1], CONTEXTS[0], &[(5, "1092", 8)][..]),
         (CONTEXTS[1], CONTEXTS[1], one),
         (CONTEXTS[1], unknown, one),
         (unknown, CONTEXTS[0], one),
