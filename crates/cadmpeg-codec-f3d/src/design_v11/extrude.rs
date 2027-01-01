@@ -181,6 +181,12 @@ pub(super) fn extrude(
         losses,
     );
     assumptions(prologue, stored.extrude_side_controls, source, losses);
+    if faces.second_alone.is_some() {
+        losses.push(F3dLossCode::FeatureExtrudeFirstTargetAbsentAssumed.note(format!(
+            "Extrude {} ends its first side at a target and names no target group for it; the first side is assumed to have no travel, and the Extrude runs from its start to the target of the second side (DR-360).",
+            source.feature
+        )).with_entity(source.feature.as_str()));
+    }
     walls_behind_opaque_word(prologue, stored.extrude_walls.as_ref(), source, losses);
     if let Some(controls) = stored.extrude_side_controls {
         side_controls(controls, prologue, source, &mut native_options, losses);
@@ -906,10 +912,15 @@ fn to_group(
     let limited = other_component::FaceLimit::Side(side);
     other_component::state(group, limited, &mut target, native_options, source);
     let offset = offset.and_then(|offset| {
-        let turn = facing(group, source).map(|(outward, normal)| (outward.dot(normal) * sense.sign).signum());
-        match turn.and_then(|turn| offset.length(turn)) {
-            Some(distance) => {
-                if !sense.settled {
+        let turn = facing(group, source)
+            .map(|(outward, normal)| ((outward.dot(normal) * sense.sign).signum(), sense.settled))
+            .or_else(|| {
+                let turn = target_side::turn_from_profile_face(group, offset.value, source)?;
+                Some((turn, true))
+            });
+        match turn.and_then(|(turn, settled)| Some((offset.length(turn)?, settled))) {
+            Some((distance, settled)) => {
+                if !settled {
                     losses.push(F3dLossCode::FeatureExtrudeTargetOffsetAssumed.note(format!(
                         "feature {}: the offset of a target face of the extent is read along the outward normal of the face, and the places of the start and the targets do not settle the direction that its sign is relative to (DR-461).",
                         source.feature
@@ -1333,10 +1344,11 @@ fn unused(
         )
     );
     let targets = [
-        both || matches!(
-            extent,
-            Some(Form::TwoSidedTargetToDistanceOptionZero | Form::OneSidedToFace)
-        ),
+        both && faces.second_alone.is_none()
+            || matches!(
+                extent,
+                Some(Form::TwoSidedTargetToDistanceOptionZero | Form::OneSidedToFace)
+            ),
         both || matches!(
             extent,
             Some(

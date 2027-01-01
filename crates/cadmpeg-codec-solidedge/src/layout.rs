@@ -982,6 +982,44 @@ pub(crate) mod ref_axis {
     pub(crate) const LENGTH: usize = 69;
 }
 
+/// Byte offsets for the `ref_axis_source` record.
+///
+/// Spec §6.4. Record length 48 B.
+///
+/// ```text
+/// Offsets are from the start of the block. The start varies with the length of the axis object.
+/// ```
+pub(crate) mod ref_axis_source {
+    /// Record length in bytes. Spec §6.4.
+    pub(crate) const LEN: usize = 48;
+    /// Stated value of `class_id` (`bytes[16]`). Spec §6.4.
+    pub(crate) const CLASS_ID_VALUE: [u8; 16] = [
+        0xd0, 0x81, 0x00, 0xd6, 0x01, 0x12, 0xce, 0x11, 0x8e, 0x3b, 0x08, 0x00, 0x36, 0x01, 0xec,
+        0x31,
+    ];
+    /// Offset of `opening` (`u32`, little-endian). Spec §6.4.
+    pub(crate) const OPENING: usize = 16;
+    /// Stated value of `opening` (`u32`). Spec §6.4.
+    pub(crate) const OPENING_VALUE: u32 = 0x0000_0010;
+    /// Offset of `mark` (`u32`, little-endian). Spec §6.4.
+    pub(crate) const MARK: usize = 20;
+    /// Stated value of `mark` (`u32`). Spec §6.4.
+    pub(crate) const MARK_VALUE: u32 = 0x8000_0000;
+    /// Offset of `source` (`u32`, little-endian). Spec §6.4.
+    pub(crate) const SOURCE: usize = 24;
+    /// Offset of `end_id` (`bytes[16]`). Spec §6.4.
+    pub(crate) const END_ID: usize = 28;
+    /// Stated value of `end_id` (`bytes[16]`). Spec §6.4.
+    pub(crate) const END_ID_VALUE: [u8; 16] = [
+        0xc0, 0xfd, 0x6a, 0xa1, 0xc5, 0xae, 0xcd, 0x11, 0x8b, 0xa4, 0x08, 0x00, 0x36, 0x24, 0xfc,
+        0x01,
+    ];
+    /// Offset of `closing` (`u32`, little-endian). Spec §6.4.
+    pub(crate) const CLOSING: usize = 44;
+    /// Stated value of `closing` (`u32`). Spec §6.4.
+    pub(crate) const CLOSING_VALUE: u32 = 0x0000_0010;
+}
+
 /// Byte offsets for the `pattern_group` record.
 ///
 /// Spec §8.1. Record length 341 B.

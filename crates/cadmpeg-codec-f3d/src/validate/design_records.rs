@@ -364,7 +364,7 @@ pub(super) fn validate_feature_timelines(
     let mut scope_positions = HashMap::<&str, u64>::new();
     match crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
         &native.design_parameter_scopes,
-        &native.design_feature_timelines,
+        native.order_records(),
     ) {
         Ok(authored) => {
             for scope in &native.design_parameter_scopes {
@@ -400,11 +400,9 @@ pub(super) fn validate_feature_timelines(
         &native.asm_histories,
         &native.design_feature_timelines,
     );
-    let leaders = crate::design::features::ordinals(
-        &native.design_parameter_scopes,
-        &native.design_feature_timelines,
-    )
-    .leaders;
+    let leaders =
+        crate::design::features::ordinals(&native.design_parameter_scopes, native.order_records())
+            .leaders;
     let item_of = |scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope| {
         leaders
             .get(&(design_stream(&scope.id), scope.record_index))
