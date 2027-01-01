@@ -1261,7 +1261,8 @@ dimension objects. Each keypoint selector names a point of a curve in its
 stored coordinates: `0x1` selects the stored start, `0x2` selects the stored
 end, `0x4` selects the centre (or the point itself for `CLSID_JHole2d`),
 `0x20` selects the midpoint of a line, arc or bounded elliptical arc, and
-`0x40` selects a `CLSID_JPoint2d` itself. For a
+`0x40` selects a `CLSID_JPoint2d` itself. The selector `0x100` on an arc or a
+circle is read as an extreme point by the assumption below. For a
 clockwise arc or elliptical arc (direction `0`, §5.2), `0x1` maps to the
 canonical counterclockwise end and `0x2` maps to the canonical start.
 
@@ -1273,6 +1274,19 @@ A `CLSID_JKeyPoint2d` object has 46 bytes:
 | 12 | `u32` identifier of the second curve |
 | 34 | `u32` keypoint selector on the first curve |
 | 42 | `u32` keypoint selector on the second curve |
+
+The selector `0x100` on an arc or a circle names an extreme point (quadrant) of
+the curve. This is an assumption (DR-4524). In a `CLSID_JKeyPoint2d` object of
+46 bytes, the extreme point is in the x direction: it is at the x of the centre
+plus or minus the radius, and it has the y of the centre. The object does not
+store which of the two points it names. The decoder uses the one that is at the
+other point of the relation in the saved geometry. CADIR has no keypoint kind for
+an extreme point, so the decoder states two constraints: the other point is on
+the curve, and the other point is horizontally aligned with the centre. It
+charges `sketch.extreme-point-assumed`. The relation stays unread when neither or
+both extreme points are at the other point, when the extreme point is not on the
+arc, and when the other point is not a point of a curve of the same sketch. The
+selector `0x100` on a spline has no known meaning and stays unread.
 
 A `CLSID_JPointOn2d` object has 34 bytes:
 
@@ -1728,11 +1742,11 @@ A record of an older save stores `n` at one of these offsets:
 | `112` | 38 | keypoint selector at entry offset 26, or point index at entry offset 18 |
 | `100` | 38 | keypoint selector at entry offset 26 |
 | `92` | 30 | keypoint selector at entry offset 26 |
-| `88` | 22 | none |
+| `88` | 22 | point index at entry offset 18 |
 
 The entries start at `b + 4`. Each entry starts with the `u32` curve identifier.
 An entry of 30 bytes stores the keypoint selector at entry offset 26. An entry
-of 22 bytes stores no selector. The value starts 16 bytes after the last
+of 22 bytes stores a point index and no keypoint selector. The value starts 16 bytes after the last
 operand, at `b + 20 + e * n`. The kind and the orientation flags have the same
 offsets in all forms.
 
@@ -1747,6 +1761,17 @@ selectors at entry offset 26 and the orientation flags at offset 11. The order
 of these two readings is an assumption (DR-5496). If both readings give the
 stored value at different points, the decoder uses the point indices and charges
 `sketch.dimension-points-assumed`.
+
+A two-operand record with the count at `88` stores a point index at entry offset 18.
+The index has the meaning that it has in the form with the count at `112`. Bit
+`0x01` at offset 17 has no known meaning in this form: the orientation flags at
+offset 11 select the axis as they do with a keypoint selector. The indices `0`
+and `1` occur, on lines and hole positions. The meaning of index `2` in this form
+is an assumption (DR-5496): the decoder states a distance to that point only when
+the saved geometry gives the value, and charges
+`sketch.dimension-points-assumed`. If it does not give the value, the dimension
+stays unread. An index that names no point of its curve leaves the dimension
+unread, unless the value is a distance of whole lines.
 
 At the count offsets `144`, `124`, `112`, `100`, `92` and `88`, the `u32` eight
 bytes after the last operand names a reference line, or is zero. With a reference
@@ -1782,10 +1807,13 @@ record it can also state the extent of the line along x or y, which the
 orientation flags select. The decoder states the extent only if the value
 agrees with it and does not agree with the length.
 
-A two-operand record with 22-byte entries states a dimension only if the value
+A two-operand linear record with 22-byte entries states a dimension only if the value
 is the distance between two parallel lines, or if both entries name one line
-and the value is its length or its extent. All other two-operand records of
-this form stay unread, because the entries store no selector.
+and the value is its length or its extent, or if the value is the distance of the
+points that the indices select. The decoder tests the whole parallel lines before
+the reference line and the points. If the selected points do not give the value,
+the decoder counts the dimension in `sketch.relation-disagrees`. An angle of kind
+`3` in this form stays unread.
 
 That bit `0x01` at offset 15 is the driving state in the forms with the count at
 `92` and `88` is an assumption (DR-5496). The decoder charges
@@ -1829,6 +1857,19 @@ one operand stays unread in `sketch.relations-unread` in these cases:
 
 An angle of zero or less, or of `2π` or more, stays unread for one operand and
 for two.
+
+In a linear dimension, the keypoint selector `0x100` on an arc or a circle is
+also read as an extreme point (DR-4524). For a vertical distance it is an extreme
+point in the x direction, which has the y of the centre. For a horizontal distance
+it is an extreme point in the y direction, which has the x of the centre. In these
+two cases, the distance to the centre is the same constraint. When the saved
+geometry gives the value, the decoder states the distance to the centre and
+charges `sketch.extreme-point-assumed`. A distance from a line must also run along
+the x or the y axis: the line is parallel to the other axis. If the reference word
+names that line, its direction gives the axis; if not, the axis must be that of
+the orientation flags. An aligned distance, and a value that is not the distance to
+the centre, stay unread. The second group contains each distance along the axis in
+which the extreme point and the centre differ by the radius.
 
 An operand of a relation can name a `CLSID_JMTopologyProxy` in place of a
 sketch curve. The proxy then stands for a model edge, a reference plane seen
@@ -1934,15 +1975,16 @@ of these rules that gives the stored value:
 
 The keypoint selector of the proxy entry names a point of the embedded curve as
 it does for `CLSID_JKeyPoint2d`. A point index of a record with the count at
-`112` names a point of the embedded curve by the same table as a point of a
-sketch curve. For a record with a proxy operand, the decoder tries the keypoint
+`112` or `88` names a point of the embedded curve by the same table as a point of a
+sketch curve. For a record with a proxy operand that stores both, the decoder tries the keypoint
 selectors before the point indices. This order is an assumption (DR-5496), with
 `sketch.dimension-points-assumed` when both give the value at different points.
 
 The ends of the embedded line of a reference plane are the extents of its
 display and have no lasting meaning. The decoder states no distance to such an
 end: a dimension whose value only that end gives stays unread. A selector
-`0x100` on an arc has no known meaning, so its dimension stays unread. A
+`0x100` on an arc or a circle, of the sketch or embedded, has the meaning that it
+has between two sketch curves. A
 dimension with a readable proxy whose value no rule gives is counted in
 `sketch.relation-disagrees`.
 

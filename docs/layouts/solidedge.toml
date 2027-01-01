@@ -2418,7 +2418,7 @@ kind = "byte"
 size = 22
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs"
 section = "5.5"
-anchor = "An entry of 22 bytes stores no selector."
+anchor = "A two-operand record with the count at `88` stores a point index at entry offset 18."
 
 [[record.field]]
 name = "entity"
@@ -2429,8 +2429,15 @@ anchor = "Each entry starts with the `u32` curve identifier."
 
 [[record.gap]]
 offset = 4
-size = 18
-note = "Uninterpreted operand bytes."
+size = 14
+note = "Uninterpreted bytes before the point index."
+
+[[record.field]]
+name = "point_index"
+offset = 18
+type = "u32"
+source = "spec"
+anchor = "A two-operand record with the count at `88` stores a point index at entry offset 18."
 
 [[record]]
 name = "sketch_dim_after_operands"

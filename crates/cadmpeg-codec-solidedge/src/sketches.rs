@@ -2129,6 +2129,22 @@ pub(crate) fn project(
             )),
         );
     }
+    if projected.assumed_indices > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchDimensionPointsAssumed.note(format!(
+                "{} sketch dimensions name a point by an index whose meaning is assumed in records \
+                 with 22-byte operands",
+                projected.assumed_indices
+            )),
+        );
+    }
+    if projected.assumed_extremes > 0 {
+        losses.push(SolidEdgeLossCode::SketchExtremePointAssumed.note(format!(
+            "{} sketch relations read keypoint selector 0x100 as an extreme point of an arc or a \
+             circle and state its centre",
+            projected.assumed_extremes
+        )));
+    }
     if projected.assumed_kinds > 0 {
         losses.push(SolidEdgeLossCode::SketchDimensionKindAssumed.note(format!(
             "{} sketch dimensions of kind 9 without a trailing value are read as twice a distance",

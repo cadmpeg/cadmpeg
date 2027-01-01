@@ -1020,10 +1020,11 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `entity` | `u32` | little | spec | Each entry starts with the `u32` curve identifier. |
+| 18 | 4 | `point_index` | `u32` | little | spec | A two-operand record with the count at `88` stores a point index at entry offset 18. |
 
 Unstated regions:
 
-- `4..22` (18 B): Uninterpreted operand bytes.
+- `4..18` (14 B): Uninterpreted bytes before the point index.
 
 ## `sketch_dim_after_operands`
 

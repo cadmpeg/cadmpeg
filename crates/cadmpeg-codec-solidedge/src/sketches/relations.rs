@@ -33,6 +33,7 @@ use crate::slots::unit_axis;
 
 pub(crate) mod axis;
 mod dimensions;
+mod extreme_points;
 mod geometric;
 mod hole_diameters;
 mod operands;
@@ -475,6 +476,12 @@ pub(super) struct ProjectedRelations {
     /// The dimensions between two sketch curves that use an assumed reference
     /// line (§5.5).
     pub(super) assumed_references: usize,
+    /// The dimensions that use a point by a point index whose meaning in their
+    /// record form is an assumption (§5.5).
+    pub(super) assumed_indices: usize,
+    /// The relations and dimensions that read a selector as an extreme point of
+    /// an arc or a circle (§5.5).
+    pub(super) assumed_extremes: usize,
     /// Sketch curves without a derivation that lie on a projected curve with
     /// other ends.
     pub(super) projections_with_other_ends: BTreeSet<SketchEntityId>,
@@ -544,6 +551,9 @@ fn project_keypoint(
     let [(first, _), (second, _)] = pair.points;
     if first == second {
         return Ok(MemberOutcome::Unread("self-referencing keypoint"));
+    }
+    if let Some(outcome) = extreme_points::project_shared(rctx, object, &pair)? {
+        return Ok(outcome);
     }
     project_points(
         rctx,
