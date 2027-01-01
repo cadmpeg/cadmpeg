@@ -17,6 +17,7 @@ pub(crate) mod revolution;
 pub(crate) mod row_prefix;
 mod ruled_arc_z;
 pub(crate) mod spline_rows;
+pub(crate) mod tab_cyl_rows;
 
 use cadmpeg_core::bytes::take_at;
 use std::ops::Range;
@@ -351,35 +352,13 @@ impl SurfacePrototypeRecord {
         }
         let transform = crate::vecmath::local_system_transform(local_system)?;
         let body = self.field("dum_array")?.body.as_slice();
-        let mut view = cadmpeg_core::decode::View::over_retained(body);
         let (count, after_count) = psb::array_count_at(body, 0)?;
         if count != 3 {
             return None;
         }
-        view.seek(after_count)?;
-        let mut local_controls = [[0.0_f64; 3]; 4];
-        for slot in &mut local_controls[0] {
-            let head = view.u8()?;
-            *slot = scalar::frame_scalar(head, &mut view)?;
-        }
-        if view.u8()? != 0xf1 || view.u8()? != psb::token::ENTITY_REF {
-            return None;
-        }
-        let (first_id, after_id) = compact_int(body, view.read_len())?;
-        if first_id != control_point_ids[0] {
-            return None;
-        }
-        view.seek(after_id)?;
-        for control in &mut local_controls[1..] {
-            if view.u8()? != 0xe2 {
-                return None;
-            }
-            for slot in control {
-                let head = view.u8()?;
-                *slot = scalar::frame_scalar(head, &mut view)?;
-            }
-        }
-        if view.read_len() != body.len() {
+        let (local_controls, end) =
+            tab_cyl_rows::control_points(body, after_count, control_point_ids[0])?;
+        if end != body.len() {
             return None;
         }
         let mut world_controls = [[0.0_f64; 3]; 4];
