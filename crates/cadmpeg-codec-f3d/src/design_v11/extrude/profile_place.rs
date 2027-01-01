@@ -301,7 +301,8 @@ pub(in crate::design_v11) fn state_revolve(
 }
 
 /// State the component of the Sketch curves that split a body or faces. Returns
-/// the record of their operand group where its two places are read.
+/// the record of their operand group where it stores two places, and charges the
+/// places that the owners do not confirm and that do not stand.
 pub(in crate::design_v11) fn state_split(
     split: &mut Split,
     source: &mut Source<'_>,
@@ -333,7 +334,16 @@ pub(in crate::design_v11) fn state_split(
     let record = group.record_index;
     let mut stored = source.scope.operand_places.iter();
     let places = stored.find(|places| places.group_record_index == record)?;
-    let reach = source.read.profile_reach(places, source.component, picks)?;
+    let Some(reach) = source.read.profile_reach(places, source.component, picks) else {
+        let stored = std::slice::from_ref(places);
+        if !source
+            .read
+            .profiles_stand(stored, source.component, picks, agree)
+        {
+            source.unread.push(OPERAND_HOLDER);
+        }
+        return Some(record);
+    };
     let context = place(
         &reach,
         (OPERAND_HOLDER, Placed::Tool),

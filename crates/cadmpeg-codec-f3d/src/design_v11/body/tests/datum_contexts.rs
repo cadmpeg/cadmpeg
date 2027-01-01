@@ -4,7 +4,7 @@
 use super::mirror_plane_placement::{owner, placed_at, whole, with_part, PART_UUID, ROOT_UUID};
 use super::split_sketch_tool::with_sketch_lines;
 use super::*;
-use crate::design_v11::extrude::tests::profile_place::{place, raised};
+use crate::design_v11::extrude::tests::profile_place::{component, place, raised};
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
 use cadmpeg_ir::design::selection::PickContext;
@@ -132,7 +132,7 @@ fn a_split_of_an_archive_member_that_states_its_component_places_its_plane() {
 
 /// A `Split` in the part with two lines of a root Sketch as its tool. The part
 /// was raised by `picked` centimetres at the pick and is by `z` millimetres now.
-fn line_split(picked: f64, z: f64) -> Stated {
+fn line_split(picked: f64, z: f64) -> Document {
     let mut split = split_scope(true);
     split.product_owner = Some(owner(PART_UUID));
     let document = Document::new([split]).groups([
@@ -142,7 +142,7 @@ fn line_split(picked: f64, z: f64) -> Stated {
     let document = with_part(with_sketch_lines(document), true, &["1"]);
     let mut document = located(document, "1", picked);
     document.occurrences[0].transform = raised(z);
-    document.stated()
+    document
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn a_split_names_the_component_of_its_sketch_lines() {
         (0.0, 0.0, false, None),
         (0.0, 30.0, true, Some(0.0)),
     ] {
-        let stated = line_split(picked, z);
+        let stated = line_split(picked, z).stated();
         let FeatureOperation::Split(split) = &stated.operation else {
             panic!("expected a split")
         };
@@ -180,5 +180,39 @@ fn a_split_names_the_component_of_its_sketch_lines() {
         assert_eq!(height, kept, "{picked} {z}");
         assert_eq!(stated.lost(KEPT), kept.is_some(), "{picked} {z}");
         assert!(!stated.lost(HOLDER), "{picked} {z}: {:?}", stated.losses);
+    }
+}
+
+/// The second locator names the root component, and the Sketch belongs to a
+/// component that stands away from it.
+#[test]
+fn a_split_whose_sketch_has_another_owner_than_its_locator_is_charged() {
+    use cadmpeg_ir::design::ids::SketchId;
+
+    for (z, charged) in [(0.0, false), (5.0, true)] {
+        let mut document = line_split(1.0, 10.0);
+        let mut held = document.occurrences[0].clone();
+        held.id = occurrence("2");
+        held.prototype = component("other");
+        held.transform = raised(z);
+        document.definitions[0].occurrences.push(held.id.clone());
+        document.occurrences.push(held);
+        document.sketch_components.insert(
+            SketchId::mint("synthetic:test:sketch#tool").unwrap(),
+            component("other"),
+        );
+        let stated = document.stated();
+        let FeatureOperation::Split(split) = &stated.operation else {
+            panic!("expected a split")
+        };
+        let SplitMode::ByTools {
+            tools: SplitTool::Geometry { tools, .. },
+            ..
+        } = &split.mode
+        else {
+            panic!("expected curves")
+        };
+        assert!(picks(tools).iter().all(|pick| pick.context.is_none()));
+        assert_eq!(stated.lost(HOLDER), charged, "{z}: {:?}", stated.losses);
     }
 }
