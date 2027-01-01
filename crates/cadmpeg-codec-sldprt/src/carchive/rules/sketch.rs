@@ -6069,6 +6069,22 @@ fn line_at(r: &Reader<'_>, run: usize) -> Option<([f64; 3], usize)> {
     crate::axis_tail::unit_direction_values(line).zip(at.checked_add(LINE_RANGE_AND_FRAME))
 }
 
+/// Where a linear pattern reads the tail of its direction, when that direction is the normal of the
+/// plane whose line has its handle block at `run`. The pattern reads the segment itself: a zero f64,
+/// then the length, the start and the unit direction, and a zero byte.
+pub(crate) fn pattern_plane_line(r: &Reader<'_>, run: usize) -> Option<usize> {
+    let owner = r.open.iter().rev().nth(1)?;
+    if &*owner.0 != "moLPattern_c" {
+        return None;
+    }
+    let (_, end) = line_at(r, run)?;
+    let range = run.checked_add(PLANE_LINE_HANDLE)?;
+    let length = range.checked_add(8)?;
+    (r.zeros(range, 8) && !r.zeros(length, 8) && r.zeros(end, 1))
+        .then(|| range.checked_add(4))
+        .flatten()
+}
+
 /// The bytes of a line's range (two f64), point and direction.
 const LINE_RANGE_AND_FRAME: usize = 64;
 

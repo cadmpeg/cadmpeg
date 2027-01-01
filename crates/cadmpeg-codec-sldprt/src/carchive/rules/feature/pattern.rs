@@ -1040,6 +1040,37 @@ mod tests {
         }
     }
 
+    /// `docs/formats/sldprt.md`, feature patterns: the line of a direction that a plane gives.
+    #[test]
+    fn a_linear_pattern_reads_the_line_of_a_plane_that_gives_its_direction() {
+        let mut bytes = [0xc7, 0xcf, 0xff, 0xff].repeat(3);
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(16_000_u32.to_le_bytes());
+        bytes.extend([0; 12]);
+        bytes.extend([0xff; 4]);
+        for value in [0.0_f64, 2.0, 0.0, 0.25, 0.5, 0.0, 1.0, 0.0] {
+            bytes.extend(value.to_le_bytes());
+        }
+        let end = bytes.len() + 1;
+        bytes.resize(end + 15, 0);
+        bytes.extend([1, 0, 0, 0, 1, 0, 0, 0]);
+        bytes.resize(bytes.len() + 24, 0);
+        let ctx = service_decode_context();
+        for (owner, read) in [("moLPattern_c", true), ("moExtrusion_c", false)] {
+            let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 2, None);
+            reader.open.push((owner.into(), 0));
+            reader.open.push(("moLineRef_w".into(), 0));
+            let tail = crate::carchive::rules::sketch::pattern_plane_line(&reader, 0);
+            assert_eq!(tail.is_some(), read, "{owner}");
+            let Some(tail) = tail else { continue };
+            reader.p = tail;
+            let values = axistail(&mut reader).expect("the line of the plane");
+            let line = [2.0, 0.0, 0.25, 0.5, 0.0, 1.0, 0.0];
+            assert_eq!(values.as_list(), Some(line.map(V::from).as_slice()));
+            assert_eq!(reader.p, end);
+        }
+    }
+
     #[test]
     fn the_body_list_is_the_seeds_only_where_no_feature_is_a_seed() {
         let list = |entries| Ptr::Obj {
