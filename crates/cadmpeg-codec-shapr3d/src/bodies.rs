@@ -863,26 +863,6 @@ fn decode_one_body(
             return Ok(());
         }
     };
-    let Some(stripped) = Shapr3dLossCode::BodyUnreadable.optional(
-        cadmpeg_parasolid::records::primary::strip_user_fields(payload),
-        format_args!("{label}: Parasolid user-field framing failed"),
-        losses,
-    )?
-    else {
-        return Ok(());
-    };
-    let stripped = stripped.map(|stripped| {
-        if stripped.any_nonzero {
-            losses.push(Shapr3dLossCode::BodyPartial.note(format!(
-                "{label}: {}",
-                cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(
-                    stripped.user_field_words
-                )
-            )));
-        }
-        stripped.bytes
-    });
-    let payload = stripped.as_deref().unwrap_or(payload);
     let Some(records) = Shapr3dLossCode::BodyUnreadable.optional(
         PrimaryRecords::read(payload),
         format_args!("{label}: Parasolid node sequence failed to frame"),
@@ -898,6 +878,12 @@ fn decode_one_body(
         return Ok(());
     };
     let unread = records.unread_losses();
+    if let Some(words) = unread.nonzero_user_fields {
+        losses.push(Shapr3dLossCode::BodyPartial.note(format!(
+            "{label}: {}",
+            cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(words)
+        )));
+    }
     let reported_stop = unread.stop_offset.is_some();
     if reported_stop {
         losses
@@ -1061,10 +1047,7 @@ fn decode_one_body(
         )));
     }
 
-    ir.geometry.append(decoded.ir.geometry);
-    ir.model.attributes.append(&mut decoded.ir.model.attributes);
-    unknowns.extend(decoded.unknowns);
-    source_fidelity.annotations.append(decoded.annotations)?;
+    decoded.append_to(ir, unknowns, source_fidelity)?;
     Ok(())
 }
 

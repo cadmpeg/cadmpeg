@@ -49,7 +49,7 @@ Body B-rep payloads are Parasolid neutral-binary transmit streams (`PS\x00\x00..
    - Wireframe-only partitions (such as a standalone closed periodic `B_CURVE` edge with two null-loop opposite-sense partner `FIN`s) transfer as wire bodies through the shared Parasolid reader.
 3. **Legacy shape table (`Shapes`).**
    - Schemas are `(ShapeID, ShapeData, Hidden, ShapeName)`, `(RowID, ShapeID, ShapeData, Hidden, ShapeName)`, and earliest `(ShapeID, ShapeData, ShapeGroupID)`.
-   - `Hidden` maps directly to body visibility. Earlier `Shapes` transmit streams declare a nonzero `user_fields` trailer word count (16 words, 64 bytes per node); zero trailers are stripped before framing, while nonzero trailers report `shapr3d:body.partial`.
+   - `Hidden` maps directly to body visibility. Earlier `Shapes` transmit streams declare a nonzero `user_fields` trailer word count (16 words, 64 bytes per node); the words follow each node and are skipped, and a nonzero word reports `shapr3d:body.partial`.
 4. **Imported body fallback (`HistoryImportedBodies`, `HistoryImportedPrototypes`).**
    - Used only when the three tables above are all absent or empty.
    - Older layout: `HistoryImportedBodies(ImportedBodyID, BodyData)`.

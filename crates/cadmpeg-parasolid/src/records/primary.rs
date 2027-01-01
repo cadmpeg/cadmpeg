@@ -163,126 +163,6 @@ impl PrimaryReadLosses {
     }
 }
 
-/// A neutral-binary primary stream rewritten without its per-node user-field
-/// trailer words.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StrippedUserFields {
-    /// Rewritten stream bytes with header `user_fields` set to `0`.
-    pub bytes: Vec<u8>,
-    /// Number of 4-byte user-field words removed after each node.
-    pub user_field_words: u32,
-    /// Whether any removed user-field byte was nonzero.
-    pub any_nonzero: bool,
-}
-
-/// Remove fixed per-node user-field trailer words from a neutral-binary primary
-/// stream so downstream readers that require zero user fields can decode it.
-///
-/// Returns `Ok(None)` when the stream already declares zero user fields, lacks
-/// an established primary header, or stops before any complete node frames.
-/// Complete nodes before an early stop are kept in the returned stream.
-pub fn strip_user_fields(stream: &[u8]) -> Result<Option<StrippedUserFields>, CodecError> {
-    use crate::stream::{read, DescriptionKind, TransmitForm};
-    let Some(parsed) = read(stream, TransmitForm::Transmit) else {
-        return Ok(None);
-    };
-    let Some(user_fields) = parsed.user_fields.filter(|&uf| uf != 0) else {
-        return Ok(None);
-    };
-    if !matches!(
-        crate::stream::description_kind(parsed.description),
-        DescriptionKind::Partition | DescriptionKind::Plain | DescriptionKind::Unresolved
-    ) {
-        return Ok(None);
-    }
-    let Some(schema) = parsed.schema else {
-        return Ok(None);
-    };
-    let Some(trailer_len) = usize::try_from(user_fields)
-        .ok()
-        .and_then(|words| words.checked_mul(4))
-        .filter(|&len| len <= stream.len())
-    else {
-        return Ok(None);
-    };
-    let (header, body_offset) = match schema_header(
-        schema.value(),
-        parsed.embedded,
-        parsed.maximum,
-        parsed.body_offset(),
-        user_fields,
-    ) {
-        HeaderRead::Framed(header, offset) | HeaderRead::Assumed(header, offset) => {
-            (header, offset)
-        }
-        HeaderRead::UnestablishedBase { .. } | HeaderRead::NotPrimary => return Ok(None),
-    };
-    let Some(uf_offset) = body_offset.checked_sub(4) else {
-        return Ok(None);
-    };
-    let mut view = View::over_retained(stream);
-    let Some(()) = view.seek(body_offset) else {
-        return Ok(None);
-    };
-    let mut schemas = BTreeMap::<u16, Rc<SchemaPlan>>::new();
-    let mut out = Vec::with_capacity(stream.len());
-    let Some(prefix) = stream.get(..uf_offset) else {
-        return Ok(None);
-    };
-    out.extend_from_slice(prefix);
-    out.extend_from_slice(&0_u32.to_be_bytes());
-    let mut any_nonzero = false;
-
-    let mut saw_record = false;
-
-    loop {
-        let start = view.position();
-        match step(&mut view, header, &mut schemas)? {
-            Step::Record(record) => {
-                let Some(node_bytes) = stream.get(record.range) else {
-                    return Ok(saw_record.then_some(StrippedUserFields {
-                        bytes: out,
-                        user_field_words: user_fields,
-                        any_nonzero,
-                    }));
-                };
-                out.extend_from_slice(node_bytes);
-                saw_record = true;
-                let Some(trailer) = view.take(trailer_len) else {
-                    return Ok(Some(StrippedUserFields {
-                        bytes: out,
-                        user_field_words: user_fields,
-                        any_nonzero,
-                    }));
-                };
-                any_nonzero |= trailer.iter().any(|&byte| byte != 0);
-            }
-            Step::Terminator => {
-                let Some(rest) = stream.get(start..) else {
-                    return Ok(saw_record.then_some(StrippedUserFields {
-                        bytes: out,
-                        user_field_words: user_fields,
-                        any_nonzero,
-                    }));
-                };
-                out.extend_from_slice(rest);
-                return Ok(Some(StrippedUserFields {
-                    bytes: out,
-                    user_field_words: user_fields,
-                    any_nonzero,
-                }));
-            }
-            Step::Stop(_) => {
-                return Ok(saw_record.then_some(StrippedUserFields {
-                    bytes: out,
-                    user_field_words: user_fields,
-                    any_nonzero,
-                }));
-            }
-        }
-    }
-}
-
 pub(super) fn header(stream: &[u8], sequence: Sequence) -> HeaderRead {
     use crate::stream::DescriptionKind;
     let Some(parsed) = crate::stream::read(stream, crate::stream::TransmitForm::Transmit) else {
@@ -304,23 +184,10 @@ pub(super) fn header(stream: &[u8], sequence: Sequence) -> HeaderRead {
     let Some(schema) = parsed.schema else {
         return HeaderRead::NotPrimary;
     };
-    schema_header(
-        schema.value(),
-        parsed.embedded,
-        parsed.maximum,
-        parsed.body_offset(),
-        user_fields,
-    )
-}
-
-fn schema_header(
-    token: &str,
-    embedded: bool,
-    maximum: Option<u16>,
-    offset: usize,
-    user_fields: u32,
-) -> HeaderRead {
-    match SchemaBase::parse(token) {
+    let embedded = parsed.embedded;
+    let maximum = parsed.maximum;
+    let offset = parsed.body_offset();
+    match SchemaBase::parse(schema.value()) {
         None => HeaderRead::NotPrimary,
         Some(SchemaBase::Unestablished { base }) => {
             match AssumedFieldLists::for_schema(base).filter(|_| !embedded) {

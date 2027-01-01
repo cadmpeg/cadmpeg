@@ -495,18 +495,7 @@ pub(crate) fn decode_xt_stream(
         }
     }
 
-    let body_ids: Vec<BodyId> = decoded
-        .ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|b| b.id.clone())
-        .collect();
-
-    ir.geometry.append(decoded.ir.geometry);
-    ir.model.attributes.append(&mut decoded.ir.model.attributes);
-    source_fidelity.annotations.append(decoded.annotations)?;
-    unknowns.extend(decoded.unknowns);
+    let body_ids = decoded.append_to(ir, unknowns, source_fidelity)?;
 
     Ok(DecodedXtBody { body_ids })
 }

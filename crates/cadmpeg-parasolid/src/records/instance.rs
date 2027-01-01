@@ -220,7 +220,7 @@ fn skip_field_values(kind: DataType, count: usize, view: &mut View<'_>) -> Optio
             Some(())
         }
         DataType::Hvec => {
-            view.take(count.checked_mul(88)?)?;
+            view.take(count.checked_mul(HVEC_BYTES)?)?;
             Some(())
         }
         DataType::Logical => {

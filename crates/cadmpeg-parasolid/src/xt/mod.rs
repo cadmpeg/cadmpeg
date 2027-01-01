@@ -173,6 +173,33 @@ pub struct XtDecode {
 }
 
 impl XtDecode {
+    /// Moves the bodies of a hosted decode into the document of its host, with
+    /// their attributes, their unknown records and their annotations, and
+    /// returns the ids of the bodies.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of [`cadmpeg_ir::Annotations::append`].
+    pub fn append_to(
+        mut self,
+        ir: &mut CadIr,
+        unknowns: &mut Vec<UnknownRecord>,
+        fidelity: &mut cadmpeg_ir::SourceFidelity,
+    ) -> Result<Vec<cadmpeg_ir::ids::BodyId>, cadmpeg_core::CodecError> {
+        let bodies = self
+            .ir
+            .geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.clone())
+            .collect();
+        ir.geometry.append(self.ir.geometry);
+        ir.model.attributes.append(&mut self.ir.model.attributes);
+        unknowns.extend(self.unknowns);
+        fidelity.annotations.append(self.annotations)?;
+        Ok(bodies)
+    }
+
     /// Give up the pending stream parts into `given_up`, and return the loss
     /// of each part. A part that leaves a face partial names only the faces
     /// [`Self::ir`] states.

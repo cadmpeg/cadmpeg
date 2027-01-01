@@ -360,27 +360,23 @@ fn decode_one_item(
             return Ok(None);
         }
     };
-    let stripped = cadmpeg_parasolid::records::primary::strip_user_fields(payload)?;
-    if let Some(ref s) = stripped {
-        if s.any_nonzero {
-            losses.push(PlasticityLossCode::BodyPartial.note(format!(
-                "item {item_idx}: {}",
-                cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(
-                    s.user_field_words
-                )
-            )));
-        }
-    }
-    let payload = stripped.as_ref().map_or(payload, |s| s.bytes.as_slice());
     let mut reported_stop = false;
     match PrimaryRecords::read(payload) {
-        Ok(Some(records)) if records.is_terminated() => {}
-        Ok(Some(records)) if !records.records().is_empty() => {
-            reported_stop = true;
-            losses.push(PlasticityLossCode::BodyPartial.note(format!(
-                "item {item_idx}: {}",
-                records.unread_losses().stop_clause()
-            )));
+        Ok(Some(records)) if records.is_terminated() || !records.records().is_empty() => {
+            let unread = records.unread_losses();
+            if let Some(words) = unread.nonzero_user_fields {
+                losses.push(PlasticityLossCode::BodyPartial.note(format!(
+                    "item {item_idx}: {}",
+                    cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(words)
+                )));
+            }
+            if !records.is_terminated() {
+                reported_stop = true;
+                losses.push(
+                    PlasticityLossCode::BodyPartial
+                        .note(format!("item {item_idx}: {}", unread.stop_clause())),
+                );
+            }
         }
         Ok(Some(_) | None) => {
             losses.push(PlasticityLossCode::BodyUnreadable.note(format!(
@@ -503,16 +499,5 @@ fn decode_one_item(
         );
     }
 
-    let body_ids = decoded
-        .ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|b| b.id.clone())
-        .collect();
-    ir.geometry.append(decoded.ir.geometry);
-    ir.model.attributes.append(&mut decoded.ir.model.attributes);
-    unknowns.extend(decoded.unknowns);
-    source_fidelity.annotations.append(decoded.annotations)?;
-    Ok(Some(body_ids))
+    Ok(Some(decoded.append_to(ir, unknowns, source_fidelity)?))
 }
