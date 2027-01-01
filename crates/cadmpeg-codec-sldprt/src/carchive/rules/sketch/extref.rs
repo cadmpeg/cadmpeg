@@ -693,6 +693,8 @@ fn sketchextref_silhouette(
         && (1..=16).contains(&reader.pu32(at)?)
         && (1..=8).contains(&reader.pu32(at_off(at, 20, "silh vertex")?)?)
     {
+        let end = reader.pu32(at_off(at, 20, "silh vertex")?)?;
+        reader.note_silhouette(at, Some(end));
         reader.skip(4);
         let first = vec![V::from(reader.f64()?), V::from(reader.f64()?)];
         reader.skip(4);
@@ -757,6 +759,7 @@ fn sketchextref_silhouette(
         ])));
     }
     if eclass == Some("moCompSilhEdge_c") && (1..=16).contains(&reader.pu32(at)?) {
+        reader.note_silhouette(at, None);
         reader.skip(4);
         let first = vec![V::from(reader.f64()?), V::from(reader.f64()?)];
         // The low bytes of the block's first field, and of the context component's tag, can be

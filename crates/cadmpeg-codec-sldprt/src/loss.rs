@@ -658,6 +658,8 @@ pub(crate) enum SldprtLossCode {
     DesignSketchRelationSinglePoint => ("design.sketch-relation-single-point", Warning, DecodeDiagnostic),
     /// A relation-table row of row flag `1`, which the design leaves out.
     DesignSketchRelationNotApplied => ("design.sketch-relation-not-applied", Warning, DecodeDiagnostic),
+    /// A sketch refers to a silhouette of a face that has more than one.
+    DesignSketchSilhouetteUnplaced => ("design.sketch-silhouette-unplaced", Warning, DecodeDiagnostic),
     /// A relation to an entity outside its sketch that the design does not name.
     DesignSketchReferenceUnnamed => ("design.sketch-reference-unnamed", Warning, DecodeDiagnostic),
     /// A point or a tangent that a relation holds on an ellipse, past the ends of the arc.
@@ -1252,6 +1254,7 @@ mod tests {
                 "design.sketch-locus-ambiguous",
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-not-applied",
+                "design.sketch-silhouette-unplaced",
                 "design.sketch-reference-unnamed",
                 "design.sketch-relation-past-arc-assumed",
                 "design.sketch-dimension-unstated",

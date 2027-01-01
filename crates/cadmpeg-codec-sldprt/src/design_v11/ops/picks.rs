@@ -112,7 +112,11 @@ impl<'a> Reader<'a> {
                 let (record, feature) = self.preceding(*source)?;
                 return matches!(
                     classify(record),
-                    Some(FeatureClass::ReferencePlane | FeatureClass::ReferenceAxis)
+                    Some(
+                        FeatureClass::ReferencePlane
+                            | FeatureClass::ReferenceAxis
+                            | FeatureClass::ReferencePoint
+                    )
                 )
                 .then(|| {
                     Picked::new(PickTarget::Datum {
@@ -162,6 +166,40 @@ impl<'a> Reader<'a> {
             WalkedEntity::Body(list) => return self.made_by(NameKind::Body, list.as_ref()?),
             WalkedEntity::BodyBy(hop) => return self.made_with(NameKind::Body, hop),
             WalkedEntity::SketchCurve { .. } => return None,
+            WalkedEntity::Silhouette { class, face } => {
+                let face = self.entity(face)?;
+                let PickTarget::Entity(name) = face.target else {
+                    return None;
+                };
+                let kind = if class == SILHOUETTE_VERTEX_CLASS {
+                    NameKind::Vertex
+                } else {
+                    NameKind::Curve
+                };
+                let class = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), class);
+                let mut picked = Picked::new(PickTarget::Entity(TopoName::Generated {
+                    kind,
+                    feature: name.feature()?.clone(),
+                    role: class.map(GenerationRole::Other),
+                    generator: Some(Generator::Entity(Box::new(name))),
+                    index: None,
+                }));
+                picked.native = face.native;
+                return Some(picked);
+            }
+            WalkedEntity::FacetVertex { feature, words } => {
+                let (_, feature) = self.preceding(*feature)?;
+                let class = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), FACET_VERTEX_CLASS);
+                let mut picked = Picked::new(PickTarget::Entity(TopoName::Generated {
+                    kind: NameKind::Vertex,
+                    feature: feature.clone(),
+                    role: class.map(GenerationRole::Other),
+                    generator: None,
+                    index: None,
+                }));
+                picked.native = Some(native(words));
+                return Some(picked);
+            }
             WalkedEntity::BodyIds(ids) => return self.numbered(NameKind::Body, ids),
             WalkedEntity::Edge(lists) => (self.edge_name(lists)?, lists),
             WalkedEntity::Identity(hop) => {
@@ -870,6 +908,8 @@ pub(super) fn through<K: ConstructionKind>(
 
 /// The class of a reference to the axis that a feature turns about.
 pub(super) const TEMPORARY_AXIS_CLASS: &str = "moTempAxisRef_w";
+const SILHOUETTE_VERTEX_CLASS: &str = "moCompSilhVertex_c";
+const FACET_VERTEX_CLASS: &str = "moCompMeshFeatureFacetVertex_c";
 
 const EPS_SKETCH_POINT: f64 = 1.0e-5;
 
