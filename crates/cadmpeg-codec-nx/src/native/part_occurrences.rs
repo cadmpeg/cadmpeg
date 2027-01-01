@@ -16,16 +16,22 @@ pub(crate) struct PartOccurrences {
 }
 
 impl PartOccurrences {
-    /// `None` for a part without exactly one such section.
+    /// `None` for a part without such a section. Of two or more such sections,
+    /// none reads.
     pub(crate) fn read(container: &Container<'_>) -> Result<Option<Self>, CodecError> {
         let sections = container.om_sections()?;
-        let Some((entry, section)) =
-            crate::om::unique_candidate(sections.iter().filter(|(entry, section)| {
-                entry.content() == EntryContent::PartPayload && declares_occurrences(&section.types)
-            }))
-        else {
+        let mut candidates = sections.iter().filter(|(entry, section)| {
+            entry.content() == EntryContent::PartPayload && declares_occurrences(&section.types)
+        });
+        let Some((entry, section)) = candidates.next() else {
             return Ok(None);
         };
+        if candidates.next().is_some() {
+            return Ok(Some(Self {
+                stated: occurrences(None, &section.types),
+                segment: None,
+            }));
+        }
         let Some((start, payload)) = entry.payload_in(&container.data) else {
             return Ok(None);
         };

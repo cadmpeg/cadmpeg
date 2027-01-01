@@ -23,7 +23,7 @@ pub(crate) enum Description {
     /// A text with letters behind ASCII, whose encoding the record does not
     /// state. It is read as Windows-1252.
     Windows1252(String),
-    /// A length or a letter without a reading.
+    /// A record, a length, or a letter without a reading.
     Unread,
 }
 
@@ -36,11 +36,21 @@ pub(crate) struct PartHeader {
 }
 
 impl PartHeader {
-    /// Reads the record from its word count. `None` for a record of another
-    /// length.
+    /// Reads the record from its word count. A record of another length has no
+    /// reading. `None` for a record without words.
     pub(super) fn read(bytes: &[u8]) -> Option<Self> {
         let word = |offset| View::u16_le_at(bytes, offset);
-        (word(record::WORD_COUNT)? == record::WORD_COUNT_VALUE).then_some(())?;
+        match word(record::WORD_COUNT)? {
+            0 => return None,
+            record::WORD_COUNT_VALUE => {}
+            _ => {
+                return Some(Self {
+                    marks: 0,
+                    status: 0,
+                    description: Description::Unread,
+                })
+            }
+        }
         bytes.get(..record::LEN)?;
         let length = usize::from(word(record::DESCRIPTION_LENGTH)?);
         let room = bytes.get(record::DESCRIPTION..)?.get(..DESCRIPTION_ROOM)?;

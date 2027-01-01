@@ -792,7 +792,7 @@ impl<'a> Container<'a> {
     }
 
     /// What the counted record behind the HEADER directory states. `None` for a
-    /// file without that record, or with one of another length.
+    /// file without that record.
     pub(crate) fn part_header(&self) -> Option<PartHeader> {
         let ContainerLayout::Modern {
             header_checksum: Some(_),

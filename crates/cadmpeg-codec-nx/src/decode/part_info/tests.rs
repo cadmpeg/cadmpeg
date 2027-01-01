@@ -57,6 +57,10 @@ fn a_part_has_its_description_and_its_status() {
         let result = plain(&words, text);
         assert_eq!(charges(&result, code), 1);
     }
+    // A record with fewer words.
+    let result = plain(&[(record::WORD_COUNT, 200)], b"Bracket");
+    assert_eq!(root(&result).description, None);
+    assert_eq!(charges(&result, NxLossCode::DescriptionUnread), 1);
 }
 
 const OCCURRENCES_SEGMENT: u32 = 6;

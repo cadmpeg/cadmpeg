@@ -90,3 +90,27 @@ fn a_material_that_does_not_read_is_charged() {
     assert!(result.ir().model.physical_materials.is_empty());
     assert_eq!(charges(&result, NxLossCode::MaterialNotTransferred), 1);
 }
+
+#[test]
+fn two_sections_with_materials_are_charged_and_give_none() {
+    let section = section(&objects(&[Body::First]));
+    let result = decode_prt(ug_part_prt(segmented_payload(&[
+        (1, 1, section.clone()),
+        (2, 1, section),
+    ])));
+    assert!(result.ir().model.physical_materials.is_empty());
+    assert_eq!(charges(&result, NxLossCode::MaterialNotTransferred), 1);
+}
+
+#[test]
+fn a_part_without_a_body_image_has_its_materials() {
+    let payload = segmented_payload(&[(1, 1, section(&objects(&[Body::First])))]);
+    let result = decode_prt(ug_part_prt(payload));
+    assert_valid_ir(result.ir());
+    let [material] = result.ir().model.physical_materials.as_slice() else {
+        panic!("one material");
+    };
+    assert_eq!(material.name.as_deref(), Some("Alloy"));
+    assert!(result.ir().model.mass_properties.is_empty());
+    assert_eq!(charges(&result, NxLossCode::MaterialBodyUnresolved), 1);
+}

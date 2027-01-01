@@ -323,6 +323,7 @@ pub(super) fn attach(
     let mut prototypes = BTreeMap::<String, ProductDefinition>::new();
     let (mut joined_filenames, mut named) = (Vec::new(), Vec::new());
     let mut missing_documents = 0_usize;
+    let mut without_state = 0_usize;
     for (placement, child) in placements.iter().zip(&children) {
         let Some(child) = *child else { continue };
         let id = occurrence_id(&scope, &format!("placement-{}", placement.source_offset))?;
@@ -383,9 +384,15 @@ pub(super) fn attach(
         let mut occurrence = Occurrence::new(id.clone(), definition, transform);
         occurrence.name = name;
         occurrence.native_ref = native_record_id(placement.id.clone());
-        if let Some(component) = component_at(&states, placement.source_offset) {
-            occurrence.suppressed = Some(component.suppressed);
-            occurrence.overrides = suppressed_below(ctx, component)?;
+        if let Some(states) = &states {
+            if let Some(component) = component_at(states, placement.source_offset) {
+                occurrence.suppressed = Some(component.suppressed);
+                occurrence.overrides = suppressed_below(ctx, component)?;
+            } else {
+                without_state = without_state.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("NX components without a state exceed the count range")
+                })?;
+            }
         }
         ir.model.occurrences.push(occurrence);
         root.occurrences.push(id);
@@ -429,6 +436,11 @@ pub(super) fn attach(
             "{definition}: the NX component takes the file name of the external reference whose stem is its part name, without regard to case; the source directory remains unresolved."
         )).with_entity(definition.as_str())
     }));
+    if without_state != 0 {
+        losses.push(NxLossCode::AssemblySuppressionUnread.note(format!(
+            "{without_state} of {resolved} emitted NX component occurrence(s) have no occurrence record with one state; whether they are suppressed is not stated."
+        )));
+    }
     if missing_documents != 0 {
         losses.push(NxLossCode::AssemblyExternalDocumentUnresolved.note(format!(
             "{missing_documents} NX component occurrence(s) keep their part names with no uniquely named external document."
@@ -453,13 +465,14 @@ fn component_at(components: &[Component], offset: u64) -> Option<&Component> {
     component.instance.contains(&offset).then_some(component)
 }
 
-/// The states of the components of the part.
+/// The states of the components of the part. `None` for a part without a
+/// section of occurrences.
 fn component_states(
     scan: &Scan<'_>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<Component>, CodecError> {
+) -> Result<Option<Vec<Component>>, CodecError> {
     let Some(found) = PartOccurrences::read(&scan.container)? else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let stated = found.stated;
     if !stated.complete || stated.unread != 0 {
@@ -479,7 +492,7 @@ fn component_states(
             stated.unread_overrides
         )));
     }
-    Ok(stated.components)
+    Ok(Some(stated.components))
 }
 
 /// The instances below a component that the assembly suppresses. The files

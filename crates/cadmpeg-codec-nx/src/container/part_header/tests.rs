@@ -58,11 +58,16 @@ fn the_length_bounds_the_description() {
 }
 
 #[test]
-fn a_record_of_another_length_is_not_read() {
+fn a_record_of_another_length_has_no_reading() {
     let bytes = header(&[], b"");
     assert!(PartHeader::read(&bytes[..record::LEN - 1]).is_none());
     assert!(PartHeader::read(&[]).is_none());
     let mut other = bytes;
     other[0] ^= 1;
-    assert!(PartHeader::read(&other).is_none());
+    let read = PartHeader::read(&other).unwrap();
+    assert_eq!(
+        (read.marks, read.status, read.description),
+        (0, 0, Description::Unread)
+    );
+    assert!(PartHeader::read(&[0; record::LEN]).is_none());
 }

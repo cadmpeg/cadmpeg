@@ -35,19 +35,25 @@ pub(super) struct PartMaterials {
     streams: MaterialStreams,
 }
 
-/// Reads the materials of the one section that declares them.
+/// Reads the materials of the one section that declares them. Of two or more
+/// such sections, none reads.
 pub(super) fn part_materials(
     container: &Container<'_>,
     streams: &[Stream],
 ) -> Result<Option<PartMaterials>, CodecError> {
     let sections = container.om_sections()?;
-    let Some((entry, section)) =
-        crate::om::unique_candidate(sections.iter().filter(|(entry, section)| {
-            entry.content() == EntryContent::PartPayload && declares_materials(&section.types)
-        }))
-    else {
+    let mut candidates = sections.iter().filter(|(entry, section)| {
+        entry.content() == EntryContent::PartPayload && declares_materials(&section.types)
+    });
+    let Some((entry, section)) = candidates.next() else {
         return Ok(None);
     };
+    if candidates.next().is_some() {
+        return Ok(Some(PartMaterials {
+            stated: Materials::default(),
+            streams: MaterialStreams::default(),
+        }));
+    }
     let Some((start, payload)) = entry.payload_in(&container.data) else {
         return Ok(None);
     };

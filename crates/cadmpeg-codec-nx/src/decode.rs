@@ -427,6 +427,9 @@ fn build_metadata_ir(
         )?;
         history = attached;
         given_up.extend(refused);
+        if let Some(found) = materials::part_materials(&scan.container, &scan.streams)? {
+            materials::attach_materials(ctx, &mut ir, &mut annotations, &found, &mut losses)?;
+        }
     }
     Ok(MetadataIr {
         ir,

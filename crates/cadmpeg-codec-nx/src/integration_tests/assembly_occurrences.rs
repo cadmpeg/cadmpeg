@@ -889,3 +889,57 @@ fn an_assembly_states_which_components_it_suppresses() {
     assert_eq!(component_occurrences(&result)[0].suppressed, None);
     assert!(has_loss(&result, NxLossCode::AssemblySuppressionUnread));
 }
+
+#[test]
+fn a_component_with_two_states_has_none_and_a_loss() {
+    use crate::test_support::test_occurrences::{
+        objects, occurrence, section, Occurrence, To, INSTANCE, ROOT, SECOND_BELOW,
+    };
+    use crate::test_support::test_sections::segmented_payload;
+
+    let mut objects = objects(&placement_with_translation(FRAME_UUID, [1.0, 2.0, 3.0]));
+    // A second occurrence of the same instance, which is suppressed.
+    objects[SECOND_BELOW] = Occurrence {
+        state: [1, 1],
+        ..occurrence(
+            SECOND_BELOW,
+            To::Null,
+            To::Object(ROOT),
+            To::Object(INSTANCE),
+        )
+    }
+    .bytes();
+    let result = decode(prt_with_named_payloads(&[
+        (
+            "/Root/UG_PART/UG_PART",
+            segmented_payload(&[(6, 6, section(&objects))]),
+        ),
+        (
+            "/Root/FastLoad/Structure",
+            fastload_structure_with_one_use(FRAME_UUID, PROTOTYPE),
+        ),
+    ]));
+    assert_eq!(component_occurrences(&result)[0].suppressed, None);
+    assert!(has_loss(&result, NxLossCode::AssemblySuppressionUnread));
+}
+
+#[test]
+fn two_sections_of_occurrences_give_no_state_and_a_loss() {
+    use crate::test_support::test_occurrences::{objects, section};
+    use crate::test_support::test_sections::segmented_payload;
+
+    let placed = objects(&placement_with_translation(FRAME_UUID, [1.0, 2.0, 3.0]));
+    let result = decode(prt_with_named_payloads(&[
+        (
+            "/Root/UG_PART/UG_PART",
+            segmented_payload(&[(6, 6, section(&placed)), (7, 6, section(&objects(b"")))]),
+        ),
+        (
+            "/Root/FastLoad/Structure",
+            fastload_structure_with_one_use(FRAME_UUID, PROTOTYPE),
+        ),
+    ]));
+    assert_eq!(component_occurrences(&result)[0].suppressed, None);
+    assert!(has_loss(&result, NxLossCode::AssemblySuppressionUnread));
+    assert!(has_loss(&result, NxLossCode::FamilyLinkUnread));
+}

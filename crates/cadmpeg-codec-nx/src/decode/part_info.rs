@@ -104,7 +104,7 @@ fn description(header: &PartHeader, losses: &mut Vec<LossNote>) -> Option<String
         Description::Unread => {
             losses.push(
                 NxLossCode::DescriptionUnread
-                    .note("The description of the part does not read and is not transferred."),
+                    .note("The header record of the part or its description does not read; the description is not transferred."),
             );
             None
         }
