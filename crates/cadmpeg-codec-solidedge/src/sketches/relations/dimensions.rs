@@ -438,17 +438,15 @@ fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<Vec<ParsedDim>,
     Ok(readings)
 }
 
-/// Whether the two selected points of `dim` give its value.
+/// Whether the two points that `dim` states give its value.
 fn points_agree(rctx: &RelationCtx<'_, '_>, dim: &ParsedDim) -> bool {
     let [first, second] = dim.operands.as_slice() else {
         return false;
     };
     let v_mm = dim.value * MM_PER_M;
     let fits = |measured: f64| (measured - v_mm).abs() <= EPS_DIM_MM;
-    let point = |op: &OperandEntry| {
-        let plan = rctx.keypoints.plan(rctx.sketch, op.entity, op.selector)?;
-        rctx.keypoints.coords(&plan)
-    };
+    let point = |op: &OperandEntry| rctx.keypoints.coords(&plan_stated(rctx, op)?);
+    let extreme = |op: &OperandEntry| extreme_points::selects(rctx, op.entity, op.selector);
     if let Some(reference) = dim.reference_line {
         let other = if reference == first.entity {
             second
@@ -459,10 +457,19 @@ fn points_agree(rctx: &RelationCtx<'_, '_>, dim: &ParsedDim) -> bool {
             .sketch
             .curves
             .get(&reference)
+            .filter(|(_, line)| {
+                !extreme(other)
+                    || saved_line(line)
+                        .and_then(extreme_points::normal_axis)
+                        .is_some()
+            })
             .and_then(|(_, line)| Shape::of_planar(line))
             .zip(point(other))
             .and_then(|(line, (u, v))| line.distance(Shape::point([u, v])))
             .is_some_and(fits);
+    }
+    if (extreme(first) || extreme(second)) && dim.flag_axis().is_none() {
+        return false;
     }
     let (Some(a), Some(b)) = (point(first), point(second)) else {
         return false;
@@ -513,7 +520,10 @@ fn points_are_assumed(rctx: &RelationCtx<'_, '_>, dim: &ParsedDim, readings: &[P
                 .operands
                 .iter()
                 .zip(&other.operands)
-                .any(|(index, named)| index.selector != named.selector && !whole(index.entity));
+                .any(|(index, named)| {
+                    let named = extreme_points::stated_selector(rctx, named.entity, named.selector);
+                    index.selector != named && !whole(index.entity)
+                });
             differs && points_agree(rctx, other)
         })
 }

@@ -14,7 +14,7 @@ use super::projected_dimensions::{
     CURRENT, CURVE, DIM, DIMENSION, FIRST, HORIZONTAL, LINEAR, SLOPED, VERTICAL,
 };
 use super::sketch_dimensions::charges;
-use super::{arc_body, assert_checks, build_doc, circle_body, line_body, FRAC_PI_2};
+use super::{arc_body, assert_checks, build_doc, circle_body, line_body, put_u32, FRAC_PI_2};
 use crate::loss::SolidEdgeLossCode;
 use crate::test_support::{decode, spline_body};
 
@@ -110,6 +110,44 @@ fn an_axis_distance_to_an_extreme_point_states_the_center() {
                 assert!(!extreme_assumed(&result));
             }
         }
+    }
+}
+
+/// The point indices `1` and `0` of the arc select its start (20, 6) mm and its
+/// centre (20, 10) mm.
+#[test]
+fn an_extreme_point_that_gives_the_value_charges_another_point_index() {
+    const END: u32 = 0x2;
+    let (start, center) = ([20.0, 6.0], [20.0, 10.0]);
+    let level = [0.0, 0.0, 0.01, 0.0];
+    // The end of this line is as far from the start of the arc as from the centre.
+    let between = [0.0, 0.0, 0.01, 0.008];
+    let (low, high) = ([10.0, 0.0], [10.0, 8.0]);
+    let diagonal = 0.01_f64.hypot(0.002);
+    for (line, orientation, value, arc_index, points, assumed) in [
+        (level, HORIZONTAL, 0.01, 1, [low, start], true),
+        (level, HORIZONTAL, 0.01, 0, [low, center], false),
+        (level, VERTICAL, 0.006, 1, [low, start], false),
+        (between, VERTICAL, 0.002, 1, [start, high], true),
+        (between, ALIGNED, diagonal, 1, [high, start], false),
+    ] {
+        let operands = [(CURVE, END), (ROUND, EXTREME)];
+        let mut body = dimension((112, 38), (LINEAR, orientation), operands, value, 0);
+        body[17 - 8] = u8::from(orientation != ALIGNED);
+        put_u32(&mut body, 116 + 18, 1);
+        put_u32(&mut body, 116 + 38 + 18, arc_index);
+        let result = sketch(line, right_arc(), (DIM, body));
+        let (_, length, [a, b]) = distance(&result);
+        assert!((length - value * 1000.0).abs() < 1e-9);
+        assert_point(&result, a, points[0]);
+        assert_point(&result, b, points[1]);
+        assert_eq!(
+            charges(&result, SolidEdgeLossCode::SketchDimensionPointsAssumed),
+            assumed,
+            "{orientation} {value} {arc_index}"
+        );
+        assert!(!extreme_assumed(&result));
+        assert_checks(&result);
     }
 }
 

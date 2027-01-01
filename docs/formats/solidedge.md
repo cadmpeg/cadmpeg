@@ -1760,7 +1760,9 @@ point indices do not give the stored value, the decoder reads the keypoint
 selectors at entry offset 26 and the orientation flags at offset 11. The order
 of these two readings is an assumption (DR-5496). If both readings give the
 stored value at different points, the decoder uses the point indices and charges
-`sketch.dimension-points-assumed`.
+`sketch.dimension-points-assumed`. In this comparison, a selector that names an
+extreme point stands for the centre of its curve, because the decoder states the
+distance to the centre.
 
 A two-operand record with the count at `88` stores a point index at entry offset 18.
 The index has the meaning that it has in the form with the count at `112`. Bit
