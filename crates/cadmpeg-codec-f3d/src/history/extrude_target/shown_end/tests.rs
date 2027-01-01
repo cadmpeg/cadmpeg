@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use std::collections::HashMap;
+
+use super::super::tests::fixture;
+use super::super::{Target, Targets};
+use super::{read, state, Inputs};
+use crate::design::decode::operands::limit_places::{LimitPlace, LimitPlaces};
+use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
+use crate::design::geometry::ProfileGeometryWork;
+use crate::design::profile_select::cap_regions::end_face::tests::{in_step, raised, square, whole};
+use crate::design::profile_select::ExtrudeProfileResolution;
+use crate::design::scope_histories::ScopeHistories;
+use crate::design::scope_members::Operands;
+use crate::test_support::extrusion::{extrusion, prologue, shifted_mut, travel};
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::{
+    DesignExtrudeShownEnd, DesignOccurrencePlace,
+};
+use cadmpeg_f3d_native::records::feature::extrude::{
+    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudeStart,
+};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignExtrudeScope, DesignParameterScope, DesignScopePayloadMut,
+};
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
+
+struct Case {
+    extent: DesignExtrudeExtent,
+    start: DesignExtrudeStart,
+    extend: u32,
+    solid: bool,
+    offset: Option<f64>,
+    group: DesignConstructionOperandGroup,
+    operand: DesignFaceOperand,
+    targets: Targets,
+    places: HashMap<String, LimitPlaces>,
+}
+
+/// A New Body up to the height 3 whose target has no face.
+fn lost() -> Case {
+    let (_, _, _, group, mut operand) = fixture();
+    operand.recipe_references.clear();
+    operand.candidate_faces.clear();
+    operand.preceding_candidate_faces.clear();
+    operand.unreferenced_candidate_faces.clear();
+    Case {
+        extent: DesignExtrudeExtent::OneSidedToFace,
+        start: DesignExtrudeStart::ProfilePlane,
+        extend: 1,
+        solid: true,
+        offset: Some(0.0),
+        group,
+        operand,
+        targets: Targets::new(),
+        places: HashMap::new(),
+    }
+}
+
+fn place(context: &str) -> LimitPlace {
+    LimitPlace {
+        context: context.to_owned().try_into().unwrap(),
+        place: DesignOccurrencePlace {
+            keys: vec![context.to_owned().try_into().unwrap()],
+            placement: SketchPlacementMatrix::IDENTITY,
+        },
+    }
+}
+
+impl Case {
+    fn scope(&self) -> DesignParameterScope {
+        let (_, _, mut scope, _, _) = fixture();
+        in_step(&mut scope);
+        let mut prologue = prologue(self.extent, self.start);
+        let common = shifted_mut(&mut prologue).unwrap();
+        common.direction_face_extend_values = [1, self.extend];
+        common.solid_operation = self.solid;
+        let DesignScopePayloadMut::Extrude(payload) = scope.payload_mut() else {
+            panic!("an Extrude scope");
+        };
+        *payload = Some(DesignExtrudeScope {
+            extrude_prologue: Some(prologue),
+            ..DesignExtrudeScope::default()
+        });
+        scope
+    }
+
+    fn travel(&self) -> ExtrudeTravel {
+        let end = TravelEnd::Faces {
+            group: self.group.id.clone(),
+            offset: self.offset,
+        };
+        travel(DesignExtrudeOperation::NewBody, TravelSides::One(end))
+    }
+
+    fn read(&self) -> Option<DesignExtrudeShownEnd> {
+        let (sketch, entities) = square();
+        let mut scopes = [self.scope()];
+        let found = {
+            let extrusion = extrusion(&scopes[0], whole(&sketch), self.travel());
+            crate::test_support::with_decode_context(|ctx| {
+                read(
+                    std::slice::from_ref(&extrusion),
+                    &Inputs {
+                        sketches: std::slice::from_ref(&sketch),
+                        groups: std::slice::from_ref(&self.group),
+                        operands: &Operands::of(std::slice::from_ref(&self.operand)),
+                        targets: &self.targets,
+                        places: &self.places,
+                        resolution: ExtrudeProfileResolution {
+                            entities: &entities,
+                            spatial_sketches: &[],
+                            spatial_entities: &[],
+                            histories: &[raised(3.0)],
+                            scope_histories: &ScopeHistories::default(),
+                            linear_tolerance: 1.0e-6,
+                            angular_tolerance: 1.0e-6,
+                            profile_work: &ProfileGeometryWork::new(),
+                            ctx,
+                        },
+                    },
+                )
+            })
+            .unwrap()
+        };
+        state(&mut scopes, found);
+        scopes[0].extrude_shown_end()
+    }
+}
+
+#[test]
+fn the_end_face_shows_the_end_at_a_target_without_a_face() {
+    let case = lost();
+    let end = case.read().unwrap();
+    assert_eq!(end.group_record_index, case.group.record_index);
+    assert_eq!(end.record_index, case.operand.record_index());
+    assert!((end.height.get() - 3.0).abs() < 1.0e-9);
+}
+
+#[test]
+fn an_end_of_another_form_or_with_a_face_is_not_read_from_the_end_face() {
+    type Change = fn(&mut Case);
+    let changes: [(&str, Change); 9] = [
+        ("two sides", |case| {
+            case.extent = DesignExtrudeExtent::TwoSidedToFaces;
+        }),
+        ("an offset start", |case| {
+            case.start = DesignExtrudeStart::OffsetProfilePlane;
+        }),
+        ("the faces that adjoin the target", |case| case.extend = 2),
+        ("a surface", |case| case.solid = false),
+        ("an offset from the target", |case| case.offset = Some(2.0)),
+        ("an unread offset", |case| case.offset = None),
+        ("a resolved face", |case| {
+            case.operand.resolved_face_slots = vec![3465];
+        }),
+        ("several bound faces", |case| {
+            case.operand.recipe_face_bindings = Some(vec![3465, 3484]);
+        }),
+        ("a target in another occurrence", |case| {
+            let places = LimitPlaces {
+                own: place("11111111-1111-1111-1111-111111111111"),
+                target: place("22222222-2222-2222-2222-222222222222"),
+                confirmed: None,
+            };
+            case.places.insert(case.group.id.clone(), places);
+        }),
+    ];
+    for (name, change) in changes {
+        let mut case = lost();
+        change(&mut case);
+        assert_eq!(case.read(), None, "{name}");
+    }
+
+    let face = cadmpeg_f3d_native::ids::brep_face_id(3465);
+    let mut candidate = lost();
+    candidate.operand.preceding_candidate_faces = vec![face];
+    assert_eq!(candidate.read(), None);
+
+    let mut selected = lost();
+    let target = Target {
+        group: selected.group.id.clone(),
+        face: Some((1, 3465)),
+    };
+    selected
+        .targets
+        .insert("f3d:test:scope#1424".into(), target);
+    assert_eq!(selected.read(), None);
+}

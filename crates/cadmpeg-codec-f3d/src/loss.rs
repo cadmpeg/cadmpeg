@@ -727,6 +727,9 @@ pub(crate) enum F3dLossCode {
     /// An Extrude whose stored profile normal is opposite to its Sketch runs to
     /// the side of its stored caps, against its signed distance (DR-4697).
     FeatureExtrudeDirectionByCapsAssumed => ("feature.extrude-direction-by-caps-assumed", Warning, FeatureHistoryRetained),
+    /// The target face of an Extrude is lost, and the end face that the Extrude
+    /// makes shows its plane.
+    FeatureExtrudeEndFromStoredFaceAssumed => ("feature.extrude-end-from-stored-face-assumed", Warning, FeatureHistoryRetained),
     /// An Extrude whose stored profile normal is opposite to its Sketch is read
     /// along the Sketch: its caps decide no side, or the Sketch is not known to
     /// belong to its component (DR-4697).
@@ -1811,6 +1814,7 @@ mod tests {
                 "feature.extrude-start-point-assumed",
                 "feature.extrude-start-offset-direction-assumed",
                 "feature.extrude-direction-by-caps-assumed",
+                "feature.extrude-end-from-stored-face-assumed",
                 "feature.extrude-opposed-normal-assumed",
                 "feature.extrude-target-offset-assumed",
                 "feature.extrude-target-direction-assumed",

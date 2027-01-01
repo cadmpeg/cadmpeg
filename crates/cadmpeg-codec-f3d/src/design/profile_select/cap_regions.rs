@@ -30,6 +30,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(super) mod compact;
+pub(crate) mod end_face;
 pub(super) mod joined;
 pub(super) mod material;
 pub(super) mod new_body;
