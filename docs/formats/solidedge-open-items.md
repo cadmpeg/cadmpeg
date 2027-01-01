@@ -843,6 +843,9 @@ embedded 2D line, circle, or arc marker under headers `0x02 vv 42 02`,
 further headers of section 5.5 resolve to derived sketch
 entities (`Project` at zero offset or `Offset` at one uniform non-zero distance, on
 either side) when geometrically confirmed; mixed or conflicting records stay unread.
+Records whose source entries are all `CLSID_JExtRefObject` objects, with source
+kind `1` and the distance zero, resolve to `Project` without this confirmation,
+with `sketch.external-projection-unchecked` (section 5.5).
 Section 5.5 states the three record lengths, and the `LinkCns` and
 `CLSID_JLinkCns2d` records, which link one projected curve to one sketch curve.
 A sketch curve with other ends than its projected curve states the shared line
@@ -908,6 +911,30 @@ a spline and of an elliptical arc, and make a line horizontal by each available
 command. Compare the point numbers and the value at offset 14. Extend the
 neutral IR if a selected model-edge keypoint must be stated apart from the
 witness of its pick.
+
+### DR-6416. Stored geometry of an external sketch source
+
+**Question.** Which geometry does a `CLSID_JExtRefObject` store when it is the
+source of a projected sketch curve, in which coordinates, and where does it state
+the document and the occurrence of the source?
+
+**Known.** A `CLSID_JOffsetCns2d` record with source kind `1` and the distance
+zero names the object as the source of a line, a circle or an arc of the sketch
+(§5.5). The `u32` at offset 16 of the object names a `CLSID_JReverseSite`
+object. The older form of the link names a `CLSID_JInterPartNode` object with
+the `u32` at offset 20. The object holds no embedded 2D line, circle or arc
+marker of §5.5. An object of this class that limits a key-point extent holds one
+point record and three texts for the source document and two occurrences (§6.2).
+The decoder states the sketch curve as a projection and charges
+`sketch.external-projection-unchecked`. It does not read the geometry or the
+texts of the object.
+
+**Need.** In an assembly, edit one part in place and include a straight edge of
+another part in a sketch. Save variants with a circular edge, an arc edge and an
+edge trimmed after the inclusion, and with the other part moved by a known
+distance. Compare the bytes after the link fields with the edge in the
+coordinates of the sketch, of each part and of the assembly, and compare the
+texts at the end of the object with the document and occurrence names.
 
 ### DR-5922. Fifth byte of a topology proxy tag in older saves
 

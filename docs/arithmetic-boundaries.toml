@@ -1959,6 +1959,7 @@ modules = [
     "src/sketches/relations/dimensions.rs",
     "src/sketches/relations/dimensions/to_projected.rs",
     "src/sketches/relations/geometric.rs",
+    "src/sketches/relations/geometric/external.rs",
     "src/sketches/relations/hole_diameters.rs",
     "src/sketches/relations/operands.rs",
     "src/sketches/relations/origin_proxy.rs",

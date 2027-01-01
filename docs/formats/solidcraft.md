@@ -367,6 +367,13 @@ lower point to the upper one, and a negative one as the difference from `p` to
 `q`. Two curves that index one point share it, and two points at one
 place are not joined: only a `coincident` constraint keeps them together.
 
+Writer decision: a CADIR angle that states no sector can be the angle of any of
+the four sectors of its two lines. The writer takes the sector that the saved
+lines have. It states that sector of two lines with the order of `a` and `b` and
+with `flip`, and that sector of a line and a sketch axis with the value of
+`line_angle`. An angle that agrees with no sector of the saved lines to 0.001
+radians is left out, and `solidcraft/writer.sketch-relation-omitted` names it.
+
 A constraint between operands that are all fixed moves nothing. SolidCraft
 accepts it where the stored geometry meets it, and reports the sketch as failed
 where the geometry misses it by a small distance, such as 0.0001 mm. Writer

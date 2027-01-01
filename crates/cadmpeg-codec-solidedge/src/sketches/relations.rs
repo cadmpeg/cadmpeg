@@ -395,22 +395,7 @@ pub(super) fn project(
     listed_index: &ListedIndex<'_>,
     sketches: &[SketchContext],
 ) -> Result<ProjectedRelations, CodecError> {
-    let mut out = ProjectedRelations {
-        entities: Vec::new(),
-        constraints: Vec::new(),
-        derived: BTreeMap::new(),
-        unread: BTreeMap::new(),
-        disagrees: BTreeMap::new(),
-        assumed_fixed_points: 0,
-        assumed_states: 0,
-        assumed_points: 0,
-        assumed_kinds: 0,
-        assumed_references: 0,
-        projections_with_other_ends: BTreeSet::new(),
-        assumed_proxy_tags: 0,
-        assumed_projected_operands: 0,
-        hole_diameters: Vec::new(),
-    };
+    let mut out = ProjectedRelations::default();
     for sketch in sketches {
         for &member_id in &sketch.extra_unread {
             let class = cluster
@@ -477,6 +462,7 @@ pub(super) fn project(
     Ok(out)
 }
 
+#[derive(Default)]
 pub(super) struct ProjectedRelations {
     /// Fix relations whose point number is read by an assumption (§5.5).
     pub(super) assumed_fixed_points: usize,
@@ -494,6 +480,9 @@ pub(super) struct ProjectedRelations {
     pub(super) assumed_proxy_tags: usize,
     /// The relations that use a projected curve by assumption (§5.5).
     pub(super) assumed_projected_operands: usize,
+    /// The sketch curves that are projections of an element of another
+    /// document (§5.5).
+    pub(super) external_projections: usize,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
     pub(super) derived: BTreeMap<SketchEntityId, Derivation>,

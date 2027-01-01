@@ -1582,7 +1582,7 @@ with its projected curve. When every pair matches its destination curve within t
 at zero offset, the derivation mode is `Project`. When every pair has the same
 non-zero distance along its projected source normal, on either side, the
 derivation mode is `Offset` with the signed distance of each pair. Mixed source
-kinds, conflicting derivations on one curve and non-matching geometry stay
+classes, conflicting derivations on one curve and non-matching geometry stay
 unread or disagree.
 
 With source kind `1` and a zero distance, the sketch curve lies on the line or
@@ -1597,6 +1597,30 @@ sketch curve on another line or circle is counted in
 `sketch.relation-disagrees`, and so is a sketch curve with other ends on its
 projected curve when the record states a distance other than zero. With another
 source kind, a proxy pair at distance zero with other ends stays unread.
+
+A sketch in the context of an assembly can include an edge of another part. The
+source identifier of the pair then names a `CLSID_JExtRefObject` (§6.2), and the
+result is a line, a circle or an arc of the sketch. The record has source kind
+`1` and the distance zero, and holds one or more pairs. This states that each
+result curve is the projection of its source. The external object holds none of
+the embedded 2D markers above. The meaning of its stored geometry is not known
+(DR-6416).
+
+The decoder states each result curve as a derived curve with the mode `Project`
+and keeps the saved curve. The source is a native pick for the element of the
+other document. The text name of the pick is the class name
+`CLSID_JExtRefObject`, one space and the decimal object identifier. The pick has
+no witness. The saved curve is not compared with its source, and the decoder
+charges `sketch.external-projection-unchecked` with the count of these curves.
+The decoder does not read the document or the occurrence of the source.
+
+A record with an external source stays unread when its source kind is not `1`,
+when its distance is not zero, when another source of the record is a sketch
+curve, a proxy or an absent object, or when a result is absent from the sketch
+or is not a line, a circle or an arc. A record of source kind `1` whose source
+objects are all absent stays unread also. The first record that states a
+derivation of a curve applies, and a later record for the same curve stays
+unread.
 
 A `LinkCns` or `CLSID_JLinkCns2d` object has 26 or 30 bytes and links one
 projected curve to one sketch curve at distance zero:
