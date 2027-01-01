@@ -688,6 +688,15 @@ impl<'a, T: Clone> ByDocument<'a, T> {
 }
 
 impl Records {
+    pub(super) fn order_records(
+        &self,
+    ) -> cadmpeg_f3d_native::records::feature::derived_base::OrderRecords<'_> {
+        cadmpeg_f3d_native::records::feature::derived_base::OrderRecords {
+            timelines: &self.design_feature_timelines,
+            bodies: &self.design_body_bindings,
+        }
+    }
+
     pub(super) fn previous_state(
         &self,
         scope: &DesignParameterScope,

@@ -1240,8 +1240,10 @@ vectors.
 
 **Known.** A `created_features` row binds its `feat_id`, `ft_type`, and `icon_name`. A group event can contain distinct child recipes with distinct owners. Class 916 removes material and class 917 adds material; neither class selects extrusion versus revolution. An incompatible creation recipe does not define current form, Boolean effect, or regeneration ancestry. Current parent tables and prototype references remain independent of creation history. Display names, previous-feature identifiers, and pattern membership do not select the current recipe.
 
-A class-917 row can store a feature form other than the linear and
-rotational forms. An owned section can contain a complete section-location
+Feature form `4` with the recipe name `featvarswp` is a sweep along a path
+(`creo_prt.md` §6). No field is known that states the role of the curves in the
+reference list of the sweep, a constant or variable section, the body form, or
+the orientation of the section along the path. An owned section can contain a complete section-location
 frame while another section of the same feature has no such frame. The frame
 places that section; it does not select a sweep family or an end condition.
 An operation-state record can also retain a material display name without a
@@ -1259,7 +1261,9 @@ features with surviving faces. A stored suppression flag for other features
 remains unread. Save the same feature active, suppressed, resumed,
 and deleted. Compare its operation-state records with current `AllFeatur`
 rows and definition ownership to distinguish retained history from an active
-feature. These saves must establish the current family and operands without
+feature. Save the path sweep with another path, with a section dimension that a
+`trajpar` relation drives, and as a surface with capped ends. Compare the
+reference lists, the feature rows, and the section definitions. These saves must establish the current family and operands without
 selecting a section or a history state by order.
 
 ### SP-39. Complete outer-entry ownership for simple-drilled dimensions

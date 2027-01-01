@@ -319,7 +319,7 @@ pub(crate) fn project(
     let history = ctx.depth() < DecodeDepth::Design || ctx.wants(Product::ModelingHistory);
     let timelines = &records.design_feature_timelines;
     let scope_records = records.design_parameter_scopes.as_slice();
-    let mut ordinals = features::ordinals(scope_records, timelines);
+    let mut ordinals = features::ordinals(scope_records, records.order_records());
     for histories in walk
         .map(|walk| walk.scope_histories)
         .into_iter()
@@ -719,6 +719,7 @@ pub(crate) fn project(
         visibilities: &records.body_visibilities,
         definitions: &ir.model.product_definitions,
         occurrences: &ir.model.occurrences,
+        places: &component_places,
         current: scopes
             .iter()
             .filter(|(_, (_, projected))| !projected.containers.is_empty())
@@ -732,7 +733,7 @@ pub(crate) fn project(
             && cadmpeg_f3d_native::ids::native_stream(binding.id())
                 .is_some_and(|stream| cadmpeg_f3d_native::ids::document_prefix(stream).is_empty())
     });
-    let operations = features::operations(scope_records, timelines);
+    let operations = features::operations(scope_records, records.order_records());
     let mut root = None;
     let mut member_scopes = Vec::new();
     let mut unwalked = Vec::new();
@@ -1349,10 +1350,7 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
                 "scope {}: the stored states do not establish production of bodies {}.",
                 scope.definition,
-                missing
-                    .iter()
-                    .map(BodyId::as_str)
-                    .collect::<crate::loss::named_records::NamedRecords>()
+                states::join(missing.iter().map(BodyId::as_str))
             )));
         }
     }
@@ -1395,10 +1393,8 @@ fn unlinked_derive_tails(
 
 impl<'a> StateTailsIndex<'a> {
     pub(crate) fn new(records: &'a Records) -> Self {
-        let derived = derived_base_result_scopes(
-            &records.design_parameter_scopes,
-            &records.design_feature_timelines,
-        );
+        let derived =
+            derived_base_result_scopes(&records.design_parameter_scopes, records.order_records());
         let mut entries = Vec::with_capacity(records.design_parameter_scopes.len());
         let mut threads_by_hole: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>> =
             HashMap::default();
@@ -1447,7 +1443,7 @@ impl<'a> StateTailsIndex<'a> {
             timelines: &records.design_feature_timelines,
             operations: features::operations(
                 &records.design_parameter_scopes,
-                &records.design_feature_timelines,
+                records.order_records(),
             ),
         }
     }
@@ -1609,7 +1605,7 @@ fn unread_scope(
     if !later.is_empty() {
         losses.push(F3dLossCode::HistoryStateUnread.note(format!(
             "scope {definition}: the states after features {} are not stated: they lie in a timeline after the first of the scope.",
-            later.into_iter().collect::<crate::loss::named_records::NamedRecords>()
+            states::join(later)
         )));
     }
 }

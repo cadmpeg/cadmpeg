@@ -3,19 +3,20 @@
 //!
 //! A fold through a half turn to an inner radius of half the gap is a
 //! `FlatOrOpen` hem: `D7` is its length from the outer apex of the fold and
-//! `D8` its gap. Its edge is a native pick within the feature that made the
-//! faces beside the edge, and its side is read from the final B-rep. A hem
-//! whose own dimensions are a radius `D1` and an angle `D4` alone is a
-//! `Rolled` hem where the inner cylinder of its bend ends at a plane through
-//! its axis; a tear-drop hem goes on from there in a tangent face. The place
-//! of the fold against the edge is read on the end of a base flange of an open
-//! profile. A feature that lacks its edge, its side or its place states that it
-//! holds operands the document does not state. A hem of another fold stays
-//! native.
+//! `D8` its gap. The edge of a chain of one element is a native pick within
+//! the feature that made the faces beside the edge, and the edges of another
+//! chain are the picks that the archive walk names. The side is read from the
+//! final B-rep. A hem whose own dimensions are a radius `D1` and an angle `D4`
+//! alone is a `Rolled` hem where the inner cylinder of its bend ends at a plane
+//! through its axis; a tear-drop hem goes on from there in a tangent face. The
+//! place of the fold against one edge is read on the end of a base flange of an
+//! open profile. A feature that lacks its edges, its side or its place states
+//! that it holds operands the document does not state. A hem of another fold
+//! stays native.
 
 mod place;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::f64::consts::PI;
 
 use cadmpeg_core::text::NonBlankString;
@@ -39,16 +40,18 @@ use cadmpeg_ir::report::loss::LossNote;
 
 pub(super) use self::place::Sketches;
 use super::edge_flange::{angle_of, length_of};
+use super::names::Names;
 use super::parameters::Entries;
 use super::sheet_metal::{native_position, note, one_rule, position, typed};
 use super::sketch::selection;
 use super::tree::Timeline;
 use crate::brep::attrib::NativeIdentity;
+use crate::carchive::reader::WalkedEntity;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
-use crate::resolved_features::hems::{Edge, Fold, Hem, MadeFace};
+use crate::resolved_features::hems::{Edge, Edges, Fold, Hem, MadeFace, FACES_BESIDE};
 use crate::resolved_features::template_dimensions::same_length;
-use crate::sole::sole;
+use crate::sole::{sole, unanimous};
 use crate::stored::NATIVE_TO_IR;
 
 /// The hem's parameter that states its length.
@@ -68,6 +71,9 @@ const HALF_TURN_TOLERANCE: f64 = 1.0e-9;
 /// What the projection reads besides the timeline.
 pub(super) struct Inputs<'a> {
     pub(super) hems: &'a [Hem],
+    /// The picks of the edges of each hem whose walked chain names all of them.
+    pub(super) edges: &'a BTreeMap<FeatureId, Vec<Picked>>,
+    pub(super) names: &'a Names<'a>,
     pub(super) histories: &'a [FeatureHistory],
     pub(super) parameters: &'a [DesignParameter],
     pub(super) entries: &'a Entries<'a>,
@@ -105,28 +111,31 @@ pub(super) fn project(
         let id = features[at].id.clone();
         match form(&id, hem, brep, inputs) {
             Ok((fold, form)) => {
-                let edge = hem
-                    .edge
-                    .as_ref()
-                    .and_then(|edge| edge_pick(&features[..at], edge, inputs.histories));
-                let side = hem
-                    .edge
-                    .as_ref()
-                    .and_then(|edge| side(brep, inputs.identities, fold, edge));
-                let place = hem
-                    .edge
-                    .as_ref()
-                    .and_then(|edge| place::place(features, brep, inputs, fold, edge));
-                let missing = match (&edge, &side, &place) {
+                let edges = match &hem.edges {
+                    Edges::Unread => None,
+                    Edges::One(edge) => edge_pick(&features[..at], edge, inputs.histories),
+                    Edges::Walked(_) => inputs
+                        .edges
+                        .get(&id)
+                        .and_then(|picks| selection(picks.clone()).ok()),
+                };
+                let side = hem_side(brep, inputs, fold, &hem.edges);
+                let place = match &hem.edges {
+                    Edges::One(edge) => place::place(features, brep, inputs, fold, edge),
+                    Edges::Unread | Edges::Walked(_) => None,
+                };
+                let several = matches!(&hem.edges, Edges::Walked(chain) if chain.len() > 1);
+                let missing = match (&edges, &side, &place) {
                     (Some(_), Some(_), Some(_)) => None,
                     (Some(_), Some(_), None) => Some("place against the edge"),
                     (Some(_), None, Some(_)) => Some("side"),
                     (Some(_), None, None) => Some("side and place against the edge"),
+                    (None, _, _) if several => Some("one or more edges and place against them"),
                     (None, _, _) => Some("edge and place against it"),
                 };
                 unstated.extend(missing.map(|missing| (id, missing)));
                 let kind = SheetMetalKind::Hem(HemOperation {
-                    edges: edge.unwrap_or(OrderedSelection {
+                    edges: edges.unwrap_or(OrderedSelection {
                         at: Anchor::Input,
                         picks: Picks::Unread,
                         native: None,
@@ -249,25 +258,56 @@ fn edge_pick(
     selection(vec![picked]).ok()
 }
 
-/// The side of the hem: the face beside the picked edge that shares an edge
-/// with the inner cylinder of the hem's bend is the one the hem folds over,
-/// and the face that shares one with the outer cylinder is the other.
+/// The side of the hem, which is the same at each of its `edges`.
+fn hem_side(
+    brep: &TopologyRecords<'_>,
+    inputs: &Inputs<'_>,
+    fold: &Fold,
+    edges: &Edges,
+) -> Option<HemSide> {
+    let side = |beside: &[&FaceId]| side(brep, inputs.identities, fold, beside);
+    match edges {
+        Edges::Unread => None,
+        Edges::One(edge) => {
+            let faces = edge.faces.iter();
+            let beside = faces.filter_map(|face| face_of(inputs.identities, *face));
+            side(&beside.collect::<Vec<_>>())
+        }
+        Edges::Walked(chain) => {
+            let sides = chain
+                .iter()
+                .map(|edge| side(&faces_beside(inputs.names, edge.as_ref()?)));
+            unanimous(sides).flatten()
+        }
+    }
+}
+
+/// The faces of the final B-rep beside the walked edge `edge`.
+fn faces_beside<'n>(names: &Names<'n>, edge: &WalkedEntity) -> Vec<&'n FaceId> {
+    let WalkedEntity::Edge(lists) = edge else {
+        return Vec::new();
+    };
+    let lists = lists.iter().take(FACES_BESIDE);
+    lists
+        .filter_map(|list| sole(names.faces_of(list).collect::<HashSet<_>>()))
+        .collect()
+}
+
+/// The side of the hem at an edge with the faces `beside` it: the face that
+/// shares an edge with the inner cylinder of the hem's bend is the one the hem
+/// folds over, and the face that shares one with the outer cylinder is the
+/// other.
 fn side(
     brep: &TopologyRecords<'_>,
     identities: &[NativeIdentity<FaceId>],
     fold: &Fold,
-    edge: &Edge,
+    beside: &[&FaceId],
 ) -> Option<HemSide> {
-    let beside = edge
-        .faces
-        .iter()
-        .filter_map(|face| face_of(identities, *face))
-        .collect::<Vec<_>>();
     let mut inner = false;
     let mut outer = false;
     let inner_radius = fold.radius * NATIVE_TO_IR;
     for (face, radius) in cylinders(brep, identities, fold.source) {
-        if adjacent(brep, face, &beside) {
+        if adjacent(brep, face, beside) {
             if is_inner(radius, fold) {
                 inner = true;
             } else if radius > inner_radius {

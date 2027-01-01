@@ -682,6 +682,58 @@ fn a_part_without_a_neutral_region_records_no_assumed_source() {
     assert!(!bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
 }
 
+/// The transition shows the picked part with the foot of its left side on a
+/// line that is too short for a neutral region. The stored rings close with
+/// the whole left side and without the curve that the Sketch lost.
+#[test]
+fn stored_rings_state_a_part_that_the_transition_shows_without_a_neutral_region() {
+    const SHORT: u64 = 124;
+    let segments = [
+        (SHORT, (0.0, 5.0e-6), (0.0, 0.0)),
+        CAPPED_PART[0],
+        CAPPED_PART[1],
+        CAPPED_PART[2],
+        CAPPED_PART[3],
+        CAPPED_PART[4],
+    ];
+    let mut members = LEFT_PART.to_vec();
+    members.push((301, [1, 1]));
+    let bound = bind_with_work(
+        &ProfileGeometryWork::new(),
+        Form::Counted,
+        &segments,
+        &[&segments[1..5]],
+        &[(0, false, &members)],
+        (Some(&[]), After::InsertedCap),
+    );
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = bound.regions()
+    else {
+        panic!("not one trimmed region: {:?}", bound.losses);
+    };
+    assert!(hole_boundaries.is_empty());
+    let sketch_id = neutral_sketch_id(&placement());
+    let mut curves = outer_boundary
+        .iter()
+        .map(|use_| use_.entity.clone())
+        .collect::<Vec<_>>();
+    curves.sort();
+    let mut expected =
+        LEFT_PART.map(|(id, _)| neutral_sketch_curve_id(&sketch_id, id, secondary(id)));
+    expected.sort();
+    assert_eq!(curves, expected);
+    for (code, held) in [
+        (F3dLossCode::FeatureProfileRegionIdentitiesStale, true),
+        (F3dLossCode::FeatureProfileTransitionRegionAssumed, false),
+        (F3dLossCode::FeatureProfileAfterStateCapAssumed, false),
+        (F3dLossCode::FeatureProfileRegionUnresolved, false),
+    ] {
+        assert_eq!(bound.holds(code), held, "{:?}", bound.losses);
+    }
+}
+
 #[test]
 fn a_part_that_closes_against_a_flag_is_not_left_out_of_the_profile() {
     const SECOND: u64 = 124;

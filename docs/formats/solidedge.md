@@ -1582,7 +1582,7 @@ with its projected curve. When every pair matches its destination curve within t
 at zero offset, the derivation mode is `Project`. When every pair has the same
 non-zero distance along its projected source normal, on either side, the
 derivation mode is `Offset` with the signed distance of each pair. Mixed source
-kinds, conflicting derivations on one curve and non-matching geometry stay
+classes, conflicting derivations on one curve and non-matching geometry stay
 unread or disagree.
 
 With source kind `1` and a zero distance, the sketch curve lies on the line or
@@ -1597,6 +1597,30 @@ sketch curve on another line or circle is counted in
 `sketch.relation-disagrees`, and so is a sketch curve with other ends on its
 projected curve when the record states a distance other than zero. With another
 source kind, a proxy pair at distance zero with other ends stays unread.
+
+A sketch in the context of an assembly can include an edge of another part. The
+source identifier of the pair then names a `CLSID_JExtRefObject` (§6.2), and the
+result is a line, a circle or an arc of the sketch. The record has source kind
+`1` and the distance zero, and holds one or more pairs. This states that each
+result curve is the projection of its source. The external object holds none of
+the embedded 2D markers above. The meaning of its stored geometry is not known
+(DR-6416).
+
+The decoder states each result curve as a derived curve with the mode `Project`
+and keeps the saved curve. The source is a native pick for the element of the
+other document. The text name of the pick is the class name
+`CLSID_JExtRefObject`, one space and the decimal object identifier. The pick has
+no witness. The saved curve is not compared with its source, and the decoder
+charges `sketch.external-projection-unchecked` with the count of these curves.
+The decoder does not read the document or the occurrence of the source.
+
+A record with an external source stays unread when its source kind is not `1`,
+when its distance is not zero, when another source of the record is a sketch
+curve, a proxy or an absent object, or when a result is absent from the sketch
+or is not a line, a circle or an arc. A record of source kind `1` whose source
+objects are all absent stays unread also. The first record that states a
+derivation of a curve applies, and a later record for the same curve stays
+unread.
 
 A `LinkCns` or `CLSID_JLinkCns2d` object has 26 or 30 bytes and links one
 projected curve to one sketch curve at distance zero:
@@ -1635,7 +1659,7 @@ and its state flags at offset 15:
 | Offset | Field |
 | ---: | --- |
 | 8 | `u8` dimension kind |
-| 11 | `u8` linear orientation flags (bits `0x05`: `0x00` horizontal, `0x04` vertical, `0x01` aligned; bit `0x80`: radial difference) |
+| 11 | `u8` linear orientation flags (bits `0x05`: `0x00` horizontal, `0x04` vertical, `0x01` aligned; bit `0x80`: radial difference); in an angle with one operand, bit `0x04` selects the sketch axis |
 | 12 | `u8` radial-difference flag (`1` for concentric radial difference) |
 | 15 | `u8` state flags; bit `0x01` is set for a driving dimension |
 | 17 | `u8` legacy measure flags; bit `0x01` selects an axis distance |
@@ -1644,7 +1668,7 @@ and its state flags at offset 15:
 | ---: | --- |
 | 1 | linear distance |
 | 2 | radius |
-| 3 | angle between two lines |
+| 3 | angle between two lines, or between one line and a sketch axis |
 | 4 | diameter |
 | 5 | diameter, single-operand extended form |
 | 9 | distance from a reference line |
@@ -1730,6 +1754,9 @@ line, the value is the perpendicular distance from that line to the selected
 point of the other operand. The orientation flags do not give that distance. A
 nonzero reference must name one of the two operands.
 
+In an angle with one operand, the word is zero, or its meaning is not known. The
+rule for that angle follows below.
+
 In a dimension of kind `1` between two sketch curves at the count offsets `144`,
 `124` and `100`, this use of the word is an assumption (DR-5496). The decoder first
 reads the parallel lines and the two selected points. Only if neither gives the
@@ -1777,6 +1804,31 @@ that fits supplies the reason for the refusal.
 For linear dimensions of kind `1` between two keypoints, when byte 12 is `0`
 and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal
 (`0x00`), vertical (`0x04`) or aligned (`0x01`) distance.
+
+A dimension of kind `3` with two operands is the angle between two lines. With
+one operand, it is the angle between that sketch line and an axis of the sketch.
+Bit `0x04` of byte 11 selects the axis: set for the local y axis, clear for the
+local x axis. This applies at the count offsets `144`, `124`, `112`, `100`, `92`
+and `88` when the reference word is zero. The value is in radians. Let `h` be
+the direction of the line from its start to its end, measured counterclockwise
+from the axis. The value is `h`, `2π - h`, `π - h` or `π + h`. Two lines have
+the same four sectors. The bits `0x08`, `0x10` and `0x20` of byte 11 differ
+between these records, and their meaning is not known (DR-4524).
+
+The decoder states the axis as `Operand::Frame(XAxis / YAxis)` and first, then
+the line, without a sector. It compares the value with the axis of the bit only.
+A value that no sector of that axis gives is counted in
+`sketch.relation-disagrees`, also when the other axis gives it. A dimension with
+one operand stays unread in `sketch.relations-unread` in these cases:
+
+- The reference word is not zero. The value then agrees with neither axis, and
+  its meaning is not known.
+- The count is at offset `140`, `136`, `120` or `104`. The axis bit and the
+  reference word are not known in these forms.
+- The operand is not a line.
+
+An angle of zero or less, or of `2π` or more, stays unread for one operand and
+for two.
 
 An operand of a relation can name a `CLSID_JMTopologyProxy` in place of a
 sketch curve. The proxy then stands for a model edge, a reference plane seen
@@ -1907,7 +1959,7 @@ markers start with `02` and end with the thirteen bytes
 
 A member list can name the proxy itself. The proxy is an operand and not a
 relation. It is counted as an unread member only when no relation or dimension
-of the sketch names it.
+of the sketch and no axis of a read revolve or helix (§6.4, §6.5) names it.
 
 Each unread profile member is counted by class and reason in
 `sketch.relations-unread`. Because all profiles of a `CLSID_JProfileSet` with
@@ -2304,6 +2356,48 @@ axis in model space, and the three `f64` at offset 37 are the unit axis
 direction. When present, the `f64` at offset 69 is the finite axis length in
 metres. The sweep angle is a `Double Value Object` or a `CLSID_JDim`.
 
+The full form of the axis object holds one source block of 48 bytes, which
+names the object that the axis follows. The start of the block varies with the
+length of the object: `244` in an object of about 560 bytes, and `253` in one of
+660 to 680 bytes. Find it by its class identifier and the other fixed fields. The
+class identifier occurs again later in the object, at `464` or `557`. The `u32`
+values `0` and `1` follow it there. That block is no source block, and its use is
+not known.
+
+| Offset in the block | Field |
+| ---: | --- |
+| 0 | class identifier `D0 81 00 D6 01 12 CE 11 8E 3B 08 00 36 01 EC 31` |
+| 16 | `u32` `16` |
+| 20 | `u32` `0x80000000` |
+| 24 | `u32` identifier of the source object |
+| 28 | identifier `C0 FD 6A A1 C5 AE CD 11 8B A4 08 00 36 24 FC 01` |
+| 44 | `u32` `16` |
+
+The short form of 183, 187 or 203 bytes has no source block and names no
+source. The source is one of these objects:
+
+- A `CLSID_JLine2d` of the sketch of the step. The axis follows that line.
+- A `CLSID_JMTopologyProxy` that holds one line in the coordinates of the sketch
+  (§5.5). The axis follows the axis of the sketch or the reference plane that
+  the relation rules of §5.5 give. An axis on a reference plane is the line
+  where that plane and the plane of the sketch meet. For a model edge, and for a
+  plane that does not resolve, the axis follows a native pick that carries the
+  line as a 3D witness.
+
+The stored direction can be opposite to the source line. The turn uses the
+stored direction. The decoder then states the input as reversed.
+
+The decoder states the source only when both ends of its line are within
+`1e-4` mm of the stored axis and the sine of the angle between them is not more
+than `1e-6`. The same limits apply to an axis of the sketch that a proxy gives,
+and a reference plane must be within `1e-4` mm of both ends. These cases keep
+only the stored point and direction and charge `feature.axis-source-unread`: a
+line, a sketch axis or a reference plane that is not on the axis, a line that is
+not in the sketch of the step, a source of another class, a source object that is
+absent, a proxy without exactly one line, an incomplete source block, and more
+than one source block. The use of a proxy with the tag of an older save charges
+`sketch.proxy-tag-assumed`.
+
 A revolved feature of extent kind `13` turns by the stored angle, which can be
 a full turn. A feature of extent kind `17` stores the same side, axis and angle
 slots, and its angle is `2π`. If the angle of kind `17` is smaller, the decoder
@@ -2346,6 +2440,12 @@ list header `0x80000010`, count `5`, and `0x80000000`.
 | 676 | thin-wall remove-inside object |
 | 696 | thin-wall thickness object |
 | 716 | thin-wall side object |
+
+The axis can name its source, as the axis of a revolved feature does (§6.4).
+The z axis of the helix frame follows that source, under the same conditions and
+with the same loss. A helix that runs from the end of its axis has a z axis
+opposite to the stored direction, and the input is reversed where that z axis is
+opposite to the source line.
 
 Taper side `4` and an absent side apply the angle inward. Side `5`
 applies the angle outward. A positive inward angle decreases the radius

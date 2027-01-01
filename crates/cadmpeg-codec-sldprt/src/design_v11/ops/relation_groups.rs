@@ -405,7 +405,7 @@ impl Reader<'_> {
 
     /// The point that `place` states, or the pick of the one outside the sketch.
     fn center(
-        &self,
+        &mut self,
         place: &RowPlace,
         read: &RowRelations,
         at: &Anchor,
