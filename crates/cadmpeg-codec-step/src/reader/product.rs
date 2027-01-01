@@ -70,6 +70,8 @@ pub(super) struct ProductData {
     pub(super) product_definition_ids_by_source: BTreeMap<u64, Vec<ProductDefinitionId>>,
     pub(super) product_definition_ids_by_shape: BTreeMap<u64, ProductDefinitionId>,
     pub(super) prototypes_by_definition: BTreeMap<u64, ProductDefinitionId>,
+    /// The placement of each usage that an occurrence of the document has.
+    pub(super) placements_by_usage: BTreeMap<u64, Transform>,
     /// The loss of each definition whose shape representation holds no body.
     pub(super) without_body: BTreeMap<u64, LossNote>,
 }
@@ -524,6 +526,7 @@ pub(super) fn decode(
     };
     let mut walk = Descent::new(depth_limit);
     let mut processed_usages = HashSet::new();
+    let mut placements_by_usage = BTreeMap::new();
     'roots: for (root, _) in &roots {
         if output_truncated_at.is_some() {
             break;
@@ -589,7 +592,9 @@ pub(super) fn decode(
             }
             processed_usages.insert(usage_id);
             let transform = placements.get(&usage_id).copied();
-            if transform.is_none() {
+            if let Some(transform) = transform {
+                placements_by_usage.insert(usage_id, transform);
+            } else {
                 losses.push(StepLossCode::NauoPlacementUnresolved.note(format!(
                     "NAUO #{usage_id} has no resolved occurrence transform"
                 )));
@@ -735,6 +740,7 @@ pub(super) fn decode(
             product_definition_ids_by_source,
             product_definition_ids_by_shape,
             prototypes_by_definition: definition_prototypes,
+            placements_by_usage,
             without_body,
         },
         claims: typed.into(),

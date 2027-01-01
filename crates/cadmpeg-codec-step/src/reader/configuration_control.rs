@@ -11,6 +11,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::transform::Transform;
 
 use crate::configuration_control::{
     canonicalize_record, config_control_identity, sha256_hex, validate_configuration_control,
@@ -135,84 +136,6 @@ fn parse_kv_map(text: &str) -> BTreeMap<String, String> {
         }
     }
     map
-}
-
-fn parse_point3(record: &RawRecord) -> Option<[f64; 3]> {
-    let coords = record
-        .partial("CARTESIAN_POINT")?
-        .parameters
-        .get(1)?
-        .list()?;
-    if coords.len() != 3 {
-        return None;
-    }
-    Some([
-        coords[0].number()?,
-        coords[1].number()?,
-        coords[2].number()?,
-    ])
-}
-
-const MIN_DIRECTION_NORM: f64 = 1.0e-12;
-
-fn parse_direction3(record: &RawRecord) -> Option<[f64; 3]> {
-    let ratios = record.partial("DIRECTION")?.parameters.get(1)?.list()?;
-    if ratios.len() != 3 {
-        return None;
-    }
-    let mut v = [
-        ratios[0].number()?,
-        ratios[1].number()?,
-        ratios[2].number()?,
-    ];
-    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if len > MIN_DIRECTION_NORM {
-        v[0] /= len;
-        v[1] /= len;
-        v[2] /= len;
-    }
-    Some(v)
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn placement_matrix(exchange: &Exchange, placement_id: u64, unit_scale: f64) -> [f64; 16] {
-    let identity = [
-        1.0, 0.0, 0.0, 0.0, //
-        0.0, 1.0, 0.0, 0.0, //
-        0.0, 0.0, 1.0, 0.0, //
-        0.0, 0.0, 0.0, 1.0,
-    ];
-    let Some(record) = exchange.records().get(placement_id) else {
-        return identity;
-    };
-    let origin = partial_ref(record, "AXIS2_PLACEMENT_3D", 1)
-        .and_then(|id| exchange.records().get(id))
-        .and_then(parse_point3)
-        .map_or([0.0; 3], |p| {
-            [p[0] * unit_scale, p[1] * unit_scale, p[2] * unit_scale]
-        });
-    let z = partial_ref(record, "AXIS2_PLACEMENT_3D", 2)
-        .and_then(|id| exchange.records().get(id))
-        .and_then(parse_direction3)
-        .unwrap_or([0.0, 0.0, 1.0]);
-    let x = partial_ref(record, "AXIS2_PLACEMENT_3D", 3)
-        .and_then(|id| exchange.records().get(id))
-        .and_then(parse_direction3)
-        .unwrap_or([1.0, 0.0, 0.0]);
-    let y = cross(z, x);
-    [
-        x[0], y[0], z[0], origin[0], //
-        x[1], y[1], z[1], origin[1], //
-        x[2], y[2], z[2], origin[2], //
-        0.0, 0.0, 0.0, 1.0,
-    ]
 }
 
 fn declared_schema_supports_e4(exchange: &Exchange) -> bool {
@@ -724,48 +647,8 @@ fn collect_occurrences(
     exchange: &Exchange,
     record: &mut StepConfigurationControlRecord,
     view_key_by_ref: &BTreeMap<u64, (String, String, String, String)>,
-    unit_scale: f64,
+    placements_by_usage: &BTreeMap<u64, Transform>,
 ) {
-    // Map NAUO placement transforms via PRODUCT_DEFINITION_SHAPE -> CONTEXT_DEPENDENT_SHAPE_REPRESENTATION.
-    let mut placement_by_nauo: BTreeMap<u64, [f64; 16]> = BTreeMap::new();
-    let mut pds_to_nauo: BTreeMap<u64, u64> = BTreeMap::new();
-    for (id, raw) in exchange.entities("PRODUCT_DEFINITION_SHAPE") {
-        if let Some(def_ref) = partial_ref(raw, "PRODUCT_DEFINITION_SHAPE", 2) {
-            if exchange
-                .records()
-                .get(def_ref)
-                .is_some_and(|r| has_partial(r, "NEXT_ASSEMBLY_USAGE_OCCURRENCE"))
-            {
-                pds_to_nauo.insert(id, def_ref);
-            }
-        }
-    }
-    for (_, raw) in exchange.entities("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION") {
-        let Some(rr_ref) = partial_ref(raw, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 0) else {
-            continue;
-        };
-        let Some(pds_ref) = partial_ref(raw, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 1) else {
-            continue;
-        };
-        let Some(&nauo_id) = pds_to_nauo.get(&pds_ref) else {
-            continue;
-        };
-        let Some(rr) = exchange.records().get(rr_ref) else {
-            continue;
-        };
-        let Some(idt_ref) = partial_ref(rr, "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION", 0)
-            .or_else(|| partial_ref(rr, "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION", 4))
-        else {
-            continue;
-        };
-        let Some(idt) = exchange.records().get(idt_ref) else {
-            continue;
-        };
-        if let Some(target_pl) = partial_ref(idt, "ITEM_DEFINED_TRANSFORMATION", 3) {
-            placement_by_nauo.insert(nauo_id, placement_matrix(exchange, target_pl, unit_scale));
-        }
-    }
-
     let mut nauo_ids: Vec<u64> = exchange
         .entities("NEXT_ASSEMBLY_USAGE_OCCURRENCE")
         .map(|(id, _)| id)
@@ -791,12 +674,13 @@ fn collect_occurrences(
             .unwrap_or_default();
         let ref_des = partial_str(exchange, raw, "NEXT_ASSEMBLY_USAGE_OCCURRENCE", 5);
         let physical_item_id = parse_kv_map(&desc).remove("physical_item");
-        let transform = placement_by_nauo.get(&id).copied().unwrap_or([
-            1.0, 0.0, 0.0, 0.0, //
-            0.0, 1.0, 0.0, 0.0, //
-            0.0, 0.0, 1.0, 0.0, //
-            0.0, 0.0, 0.0, 1.0,
-        ]);
+        let transform = placements_by_usage.get(&id).map(|placement| {
+            let mut rows = [0.0; 16];
+            for (slot, value) in rows.iter_mut().zip(placement.rows().into_iter().flatten()) {
+                *slot = value;
+            }
+            rows
+        });
         record.occurrences.push(StepManagedOccurrence {
             occurrence_id: occ_id,
             parent_view_key,
@@ -1646,6 +1530,7 @@ pub(super) fn decode(
     input: &[u8],
     exchange: &Exchange,
     unit_scale: f64,
+    placements_by_usage: &BTreeMap<u64, Transform>,
 ) -> ConfigurationControlDecodeOutput {
     let mut record = StepConfigurationControlRecord {
         id: config_control_identity("document"),
@@ -1695,7 +1580,7 @@ pub(super) fn decode(
         &view_key_by_ref,
         &mut found_explicit_config,
     );
-    collect_occurrences(exchange, &mut record, &view_key_by_ref, unit_scale);
+    collect_occurrences(exchange, &mut record, &view_key_by_ref, placements_by_usage);
     collect_documents_and_inspections(
         exchange,
         &mut record,

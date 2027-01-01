@@ -4836,6 +4836,13 @@ and risk consequences into the `step` native `configuration_control` arena.
   `configuration.missing-target` on overlapping intervals, removed effectivity
   references, or unknown revision targets without silently choosing the latest
   revision.
+- The placement of a managed occurrence is the placement that the product
+  structure resolves for the same `NEXT_ASSEMBLY_USAGE_OCCURRENCE`. A usage
+  without a resolved placement states none. The writer relates the shape
+  representation of the component view, as `rep_1`, to the one of the assembly
+  view, as `rep_2`. It writes no placement for an occurrence without one, and
+  none for a placement that is not a proper rigid motion, which it charges
+  `occurrence.placement-not-rigid`.
 - Occurrence-scoped edits update only the target occurrence transform without
   moving siblings or reassigning revision-bound documents, inspections, or
   approvals.

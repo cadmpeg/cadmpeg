@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeNamespace;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::transform::Transform;
 
 use crate::configuration_control::{
     validate_configuration_control, StepApprovalTargetKind, StepClassificationScope,
@@ -87,6 +88,17 @@ pub(crate) fn plan_losses(
             );
             losses.push(StepLossCode::ConfigurationSchemaUnavailable.note(msg.clone()));
             refusal_reasons.push(msg);
+        }
+
+        for occurrence in &record.occurrences {
+            if occurrence.transform.is_some_and(|rows| !is_rigid(&rows)) {
+                let msg = format!(
+                    "managed occurrence '{}' has a placement that is not rigid, which its AXIS2_PLACEMENT_3D cannot state",
+                    occurrence.occurrence_id
+                );
+                losses.push(StepLossCode::OccurrencePlacementNotRigid.note(msg.clone()));
+                refusal_reasons.push(msg);
+            }
         }
 
         for diag in validate_configuration_control(record) {
@@ -202,6 +214,79 @@ fn push_axis2_from_matrix(emitter: &mut impl StepEmit, name: &str, m: &[f64; 16]
     })
 }
 
+const IDENTITY: [f64; 16] = [
+    1.0, 0.0, 0.0, 0.0, //
+    0.0, 1.0, 0.0, 0.0, //
+    0.0, 0.0, 1.0, 0.0, //
+    0.0, 0.0, 0.0, 1.0,
+];
+
+/// Whether an `AXIS2_PLACEMENT_3D` states the placement.
+fn is_rigid(m: &[f64; 16]) -> bool {
+    Transform::affine([
+        [m[0], m[1], m[2], m[3]],
+        [m[4], m[5], m[6], m[7]],
+        [m[8], m[9], m[10], m[11]],
+    ])
+    .is_some_and(|transform| transform.is_proper_rigid())
+}
+
+fn push_refs_bare(out: &mut String, refs: &[Ref]) {
+    for (index, reference) in refs.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        push_ref(out, *reference);
+    }
+}
+
+fn push_definition_shape(emitter: &mut impl StepEmit, definition: Ref) -> Ref {
+    emitter.emit_entity("PRODUCT_DEFINITION_SHAPE", |out| {
+        out.push_str("'','',");
+        push_ref(out, definition);
+    })
+}
+
+/// The shape representation of a product view that places occurrences or is
+/// placed: its own origin, then the target of each occurrence that it owns.
+struct ViewShape {
+    definition: Ref,
+    items: Vec<Ref>,
+}
+
+impl ViewShape {
+    fn of<'s, 'r>(
+        shapes: &'s mut BTreeMap<&'r str, Self>,
+        view_key: &'r str,
+        definition: Ref,
+        emitter: &mut impl StepEmit,
+    ) -> &'s mut Self {
+        shapes.entry(view_key).or_insert_with(|| Self {
+            definition,
+            items: vec![push_axis2_from_matrix(emitter, "origin", &IDENTITY)],
+        })
+    }
+
+    fn emit(self, emitter: &mut impl StepEmit, length: Ref, angle: Ref) -> Ref {
+        let context = emitter.emit_with("GEOMETRIC_REPRESENTATION_CONTEXT", |out| {
+            out.push_str("( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((");
+            push_refs_bare(out, &[length, angle]);
+            out.push_str(")) REPRESENTATION_CONTEXT('','3D') )");
+        });
+        let representation = emitter.emit_entity("SHAPE_REPRESENTATION", |out| {
+            out.push_str("'',");
+            push_refs(out, &self.items);
+            out.push(',');
+            push_ref(out, context);
+        });
+        let shape = push_definition_shape(emitter, self.definition);
+        emitter.emit_entity("SHAPE_DEFINITION_REPRESENTATION", |out| {
+            push_refs_bare(out, &[shape, representation]);
+        });
+        representation
+    }
+}
+
 /// Emits configuration-control records as fresh deterministic Part 21 entities.
 pub(crate) fn emit_records(
     emitter: &mut impl StepEmit,
@@ -228,6 +313,9 @@ pub(crate) fn emit_records(
     });
     let mm_unit = emitter.emit_with("LENGTH_UNIT", |out| {
         out.push_str("( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) )");
+    });
+    let rad_unit = emitter.emit_with("PLANE_ANGLE_UNIT", |out| {
+        out.push_str("( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) )");
     });
 
     for record in records {
@@ -380,16 +468,8 @@ pub(crate) fn emit_records(
         }
 
         let mut occ_refs: BTreeMap<String, Ref> = BTreeMap::new();
-        let origin_pl = push_axis2_from_matrix(
-            emitter,
-            "origin",
-            &[
-                1.0, 0.0, 0.0, 0.0, //
-                0.0, 1.0, 0.0, 0.0, //
-                0.0, 0.0, 1.0, 0.0, //
-                0.0, 0.0, 0.0, 1.0,
-            ],
-        );
+        let mut shapes: BTreeMap<&str, ViewShape> = BTreeMap::new();
+        let mut placed = Vec::new();
         for occ in &record.occurrences {
             let (Some(&parent_ref), Some(&child_ref)) = (
                 view_refs.get(&occ.parent_view_key),
@@ -419,33 +499,45 @@ pub(crate) fn emit_records(
             });
             occ_refs.insert(occ.occurrence_id.clone(), nauo_ref);
 
-            let target_pl = push_axis2_from_matrix(emitter, &occ.occurrence_id, &occ.transform);
+            if let Some(placement) = occ.transform.filter(is_rigid) {
+                let target = push_axis2_from_matrix(emitter, &occ.occurrence_id, &placement);
+                ViewShape::of(&mut shapes, &occ.parent_view_key, parent_ref, emitter)
+                    .items
+                    .push(target);
+                let origin =
+                    ViewShape::of(&mut shapes, &occ.related_view_key, child_ref, emitter).items[0];
+                placed.push((occ, nauo_ref, origin, target));
+            }
+        }
+        let representations: BTreeMap<&str, Ref> = shapes
+            .into_iter()
+            .map(|(view, shape)| (view, shape.emit(emitter, mm_unit, rad_unit)))
+            .collect();
+        for (occ, nauo_ref, origin, target) in placed {
             let idt = emitter.emit_entity("ITEM_DEFINED_TRANSFORMATION", |out| {
                 out.push_str(&string(&occ.occurrence_id));
                 out.push_str(",'',");
-                push_ref(out, origin_pl);
-                out.push(',');
-                push_ref(out, target_pl);
+                push_refs_bare(out, &[origin, target]);
             });
-            let pds = emitter.emit_entity("PRODUCT_DEFINITION_SHAPE", |out| {
-                out.push_str(&string(&occ.occurrence_id));
-                out.push_str(",'',");
-                push_ref(out, nauo_ref);
-            });
-            let rr =
-                emitter.emit_entity("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION", |out| {
+            let pds = push_definition_shape(emitter, nauo_ref);
+            let relation =
+                emitter.emit_with("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION", |out| {
+                    out.push_str("( REPRESENTATION_RELATIONSHIP(");
                     out.push_str(&string(&occ.occurrence_id));
                     out.push_str(",'',");
-                    push_ref(out, parent_ref);
-                    out.push(',');
-                    push_ref(out, child_ref);
-                    out.push(',');
+                    push_refs_bare(
+                        out,
+                        &[
+                            representations[occ.related_view_key.as_str()],
+                            representations[occ.parent_view_key.as_str()],
+                        ],
+                    );
+                    out.push_str(") REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(");
                     push_ref(out, idt);
+                    out.push_str(") SHAPE_REPRESENTATION_RELATIONSHIP() )");
                 });
             emitter.emit_entity("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", |out| {
-                push_ref(out, rr);
-                out.push(',');
-                push_ref(out, pds);
+                push_refs_bare(out, &[relation, pds]);
             });
         }
 

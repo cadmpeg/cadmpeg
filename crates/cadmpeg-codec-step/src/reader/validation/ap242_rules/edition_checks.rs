@@ -1291,7 +1291,12 @@ pub(super) fn check_configuration_control_and_effectivity(
     out: &mut FindingEmitter<'_>,
 ) {
     let rule = "configuration_control_and_effectivity";
-    let decoded = crate::reader::configuration_control::decode(input, exchange, 1.0);
+    let decoded = crate::reader::configuration_control::decode(
+        input,
+        exchange,
+        1.0,
+        &std::collections::BTreeMap::new(),
+    );
     if decoded.records.is_empty() {
         out.emit(
             rule,
