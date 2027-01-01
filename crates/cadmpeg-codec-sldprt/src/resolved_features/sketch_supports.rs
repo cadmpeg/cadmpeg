@@ -6,9 +6,9 @@
 use std::collections::HashMap;
 
 use crate::carchive::reader::SketchPlanePointer;
-use crate::classification::{FeatureClass, PrincipalPlane};
+use crate::classification::PrincipalPlane;
 use crate::design_read::nodes::Node;
-use crate::records::classify;
+use crate::records::is_sketch;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::sole::unanimous;
 
@@ -50,7 +50,7 @@ pub(crate) fn sketch_supports(
         for sketch in histories
             .iter()
             .flat_map(|history| &history.features)
-            .filter(|feature| classify(feature) == Some(FeatureClass::Sketch))
+            .filter(|feature| is_sketch(feature))
         {
             let Some(interval) = profile_interval(objects, sketch) else {
                 continue;

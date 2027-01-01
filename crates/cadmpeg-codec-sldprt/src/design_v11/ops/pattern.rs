@@ -43,6 +43,7 @@ use crate::classification::FeatureClass;
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
 use crate::records::classify;
+use crate::records::is_sketch;
 use crate::records::source_list;
 use crate::resolved_features::datums::PlaneFrame;
 use crate::resolved_features::hops;
@@ -754,7 +755,7 @@ impl Reader<'_> {
             return None;
         };
         let (record, feature) = self.preceding(sketch)?;
-        if classify(record) != Some(FeatureClass::Sketch) {
+        if !is_sketch(record) {
             return None;
         }
         self.table_point(sketch, slot, table.reference_point)
