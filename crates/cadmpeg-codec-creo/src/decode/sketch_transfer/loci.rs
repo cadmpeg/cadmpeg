@@ -1066,7 +1066,7 @@ mod tests {
     use crate::test_support::blank_definition;
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::design::ids::SketchId;
-    use cadmpeg_ir::design::stated_relation::{CurvePoint, SketchLocus};
+    use cadmpeg_ir::design::stated_relation::SketchLocus;
     use std::collections::BTreeMap;
 
     #[test]

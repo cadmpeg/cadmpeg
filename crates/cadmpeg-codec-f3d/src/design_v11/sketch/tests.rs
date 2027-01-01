@@ -40,7 +40,7 @@ use super::super::states::{Tail, Tails};
 use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
 use crate::design::sketches::{
-    CircularStep, NativeOperandField, OffsetParameter, Sketch, SketchAxis, SketchCircularPattern,
+    CircularStep, NativeOperandField, OffsetParameter, Sketch, SketchCircularPattern,
     SketchCircularPatternInstance, SketchConstraint, SketchConstraintDefinition, SketchEntity,
     SketchGeometry, SketchNativeOperand, SketchOffsetPair, SketchPatternDirection,
     SketchPatternDistance, SketchRectangularPattern, Sketches, SpatialSketch,
