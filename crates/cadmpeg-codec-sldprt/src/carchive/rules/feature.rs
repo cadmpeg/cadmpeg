@@ -5280,7 +5280,7 @@ fn pmark_range(r: &mut Reader<'_>, big_x: u32, f: u32, b: u32) -> Res<V> {
     } else if !appearance {
         // An even number of zero bytes, a u32 hop count and the first hop's object.
         let hops_at = |lead: usize| {
-            if lead % 2 != 0 || lead < RANGE_HOPS_LEAD {
+            if !lead.is_multiple_of(2) || lead < RANGE_HOPS_LEAD {
                 return None;
             }
             let count_at = r.p.checked_add(lead)?;
