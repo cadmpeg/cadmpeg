@@ -4515,6 +4515,10 @@ pub(in super::super) fn transfer_native_brep(
             diagnostics.reject_face(FaceAdmissionRejection::TwoEdgeParameterProof, face_id);
             continue;
         }
+        if regions::lone_loop_crosses_itself(ctx, loops, &boundary)? {
+            diagnostics.reject_face(FaceAdmissionRejection::LoopOrdering, face_id);
+            continue;
+        }
         let mut regions =
             regions::planar_regions(ctx, loops, &boundary, regions::PolygonGroupMode::NestedOnly)?;
         if regions.is_none() {

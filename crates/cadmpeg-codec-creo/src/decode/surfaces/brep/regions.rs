@@ -445,6 +445,83 @@ fn chord_arc_outer_region(polygon: &[[f64; 2]], conservative: &[[f64; 2]]) -> Op
     Some(OuterRegion { edges, bounds })
 }
 
+/// The corners of a loop on a plane, with the stored chart samples of its
+/// edges. `None` where an end has no parameters on the surface.
+fn traced_planar_loop(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    lp: &crate::topology::Loop,
+    boundary: &FaceBoundary<'_>,
+) -> Result<Option<Vec<[f64; 2]>>, cadmpeg_core::CodecError> {
+    let surface = boundary.surface;
+    let project = |point: [f64; 3]| -> Option<[f64; 2]> {
+        let value =
+            cadmpeg_ir::eval::analytic_surface_parameters(surface, Point3::from(point))?.get();
+        Some([value.u, value.v])
+    };
+    let mut polygon: Vec<[f64; 2]> = Vec::new();
+    for edge in lp.half_edges() {
+        let Some(ends) = boundary.ends(*edge) else {
+            return Ok(None);
+        };
+        let [Some(start), Some(end)] = ends.map(project) else {
+            return Ok(None);
+        };
+        let samples = boundary
+            .chart_paths
+            .of(edge.curve_id)
+            .iter()
+            .filter_map(|record| {
+                let slot = record
+                    .faces
+                    .iter()
+                    .position(|face| *face == boundary.face_id)?;
+                Some(
+                    record
+                        .samples
+                        .iter()
+                        .map(|sample| sample[slot])
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .find(|samples| {
+                let (Some(first), Some(last)) = (samples.first(), samples.last()) else {
+                    return false;
+                };
+                samples.len() >= 2
+                    && ((parameter_points_agree(*first, start)
+                        && parameter_points_agree(*last, end))
+                        || (parameter_points_agree(*first, end)
+                            && parameter_points_agree(*last, start)))
+            });
+        if let Some(mut samples) = samples {
+            if parameter_points_agree(samples[0], end) {
+                samples.reverse();
+            }
+            polygon.push(start);
+            if let [_, middle @ .., _] = samples.as_slice() {
+                polygon.extend_from_slice(middle);
+            }
+        } else {
+            boundary.push_edge(ctx, *edge, ends, &mut polygon, start)?;
+        }
+    }
+    Ok(Some(polygon))
+}
+
+/// Whether the only loop of a planar face passes through itself.
+pub(super) fn lone_loop_crosses_itself(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    loops: &[&crate::topology::Loop],
+    boundary: &FaceBoundary<'_>,
+) -> Result<bool, cadmpeg_core::CodecError> {
+    let ([lp], SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))) =
+        (loops, boundary.surface)
+    else {
+        return Ok(false);
+    };
+    Ok(traced_planar_loop(ctx, lp, boundary)?.is_some_and(|polygon| crosses_itself(&polygon)))
+}
+
 /// The regions of a planar face as `mode` admits them, from the corners of its loops
 /// and the samples of their edges.
 pub(super) fn planar_regions<'a>(
@@ -461,60 +538,11 @@ pub(super) fn planar_regions<'a>(
     {
         return Ok(None);
     }
-    let project = |point: [f64; 3]| -> Option<[f64; 2]> {
-        let value =
-            cadmpeg_ir::eval::analytic_surface_parameters(surface, Point3::from(point))?.get();
-        Some([value.u, value.v])
-    };
     let mut polygons = Vec::with_capacity(loops.len());
     for lp in loops {
-        let mut polygon: Vec<[f64; 2]> = Vec::new();
-        for edge in lp.half_edges() {
-            let Some(ends) = boundary.ends(*edge) else {
-                return Ok(None);
-            };
-            let [Some(start), Some(end)] = ends.map(project) else {
-                return Ok(None);
-            };
-            let samples = boundary
-                .chart_paths
-                .of(edge.curve_id)
-                .iter()
-                .filter_map(|record| {
-                    let slot = record
-                        .faces
-                        .iter()
-                        .position(|face| *face == boundary.face_id)?;
-                    Some(
-                        record
-                            .samples
-                            .iter()
-                            .map(|sample| sample[slot])
-                            .collect::<Vec<_>>(),
-                    )
-                })
-                .find(|samples| {
-                    let (Some(first), Some(last)) = (samples.first(), samples.last()) else {
-                        return false;
-                    };
-                    samples.len() >= 2
-                        && ((parameter_points_agree(*first, start)
-                            && parameter_points_agree(*last, end))
-                            || (parameter_points_agree(*first, end)
-                                && parameter_points_agree(*last, start)))
-                });
-            if let Some(mut samples) = samples {
-                if parameter_points_agree(samples[0], end) {
-                    samples.reverse();
-                }
-                polygon.push(start);
-                if let [_, middle @ .., _] = samples.as_slice() {
-                    polygon.extend_from_slice(middle);
-                }
-            } else {
-                boundary.push_edge(ctx, *edge, ends, &mut polygon, start)?;
-            }
-        }
+        let Some(polygon) = traced_planar_loop(ctx, lp, boundary)? else {
+            return Ok(None);
+        };
         if !simple_polygon(&polygon) {
             return Ok(None);
         }

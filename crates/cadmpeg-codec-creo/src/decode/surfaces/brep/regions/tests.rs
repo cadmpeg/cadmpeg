@@ -14,8 +14,8 @@ use crate::topology::HalfEdgeId;
 
 use super::super::NativeCurveEvidence;
 use super::{
-    arcs_cross, crosses_itself, group_polygons, outer_region, partition, segment_arc_crosses,
-    simple_polygon, CircularArc, PolygonExtent, PolygonGroupMode, EPS_REGION,
+    arcs_cross, crosses_itself, group_polygons, lone_loop_crosses_itself, outer_region, partition,
+    segment_arc_crosses, simple_polygon, CircularArc, PolygonExtent, PolygonGroupMode, EPS_REGION,
 };
 
 #[test]
@@ -265,6 +265,68 @@ fn bounded_arc_must_bulge_outside_and_follow_its_source_interval() {
             outer_region(&lp, &plane, &points, &world, evidence).is_some(),
             valid
         );
+    }
+}
+
+#[test]
+fn a_face_with_one_loop_that_crosses_itself_is_told_apart() {
+    for (corners, crosses) in [
+        ([[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 3.0]], false),
+        ([[0.0, 0.0], [4.0, 4.0], [4.0, 0.0], [0.0, 3.0]], true),
+    ] {
+        let mut vertices = BTreeMap::new();
+        let mut bindings = Vec::new();
+        let mut half_edges = Vec::new();
+        for (index, corner) in (1_u32..).zip(corners) {
+            let edge = HalfEdgeId {
+                curve_id: index,
+                side: crate::topology::Side::Zero,
+            };
+            half_edges.push(edge);
+            vertices.insert(index, [corner[0], corner[1], 0.0]);
+            bindings.push(crate::topology::HalfEdgeVertexIncidence {
+                half_edge: edge,
+                start_vertex_id: NonZeroU32::new(index).expect("vertex"),
+                end_vertex_id: NonZeroU32::new(index % 4 + 1),
+            });
+        }
+        let lp = crate::test_support::closed_loop(NonZeroU32::new(1), half_edges);
+        let map = bindings
+            .iter()
+            .map(|binding| (binding.half_edge, binding))
+            .collect();
+        let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+        ));
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::default();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
+            .expect("context");
+        let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+        let found = lone_loop_crosses_itself(
+            &ctx,
+            &[&lp],
+            &super::super::FaceBoundary {
+                face_id: 1,
+                surface: &surface,
+                incidence: &map,
+                vertices: &vertices,
+                native_pcurves: &NativePcurveCandidates::new(),
+                chart_paths: &crate::curve::ChartPaths::default(),
+                curves: NativeCurveEvidence {
+                    model_curves: &[],
+                    curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
+                        std::iter::empty::<&str>(),
+                        "creo:visibgeom:curve#",
+                    ),
+                    source_carriers: &carriers,
+                },
+            },
+        )
+        .expect("trace");
+        assert_eq!(found, crosses);
     }
 }
 
