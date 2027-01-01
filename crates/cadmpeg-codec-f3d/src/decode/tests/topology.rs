@@ -140,7 +140,7 @@ fn decode_builds_valid_topology_and_geometry() {
 /// `topology` without the fit tolerances of its spline surfaces. The full
 /// decode states a tolerance on the construction of a surface.
 fn without_fit(mut topology: AsmHistoricalTopology) -> AsmHistoricalTopology {
-    for sample in &mut *topology.face_samples {
+    for sample in &mut topology.face_samples {
         if let HistoricalFaceSurface::Nurbs(surface) = &mut sample.surface {
             let mut shape = NurbsSurface::clone(surface);
             shape.set_cache_fit_tolerance(None);
