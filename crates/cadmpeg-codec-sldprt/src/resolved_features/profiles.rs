@@ -971,6 +971,16 @@ impl ExactProfiles {
         (!edges.is_empty()).then_some(edges)
     }
 
+    /// The hem edge chains that start in `span` of the lane `lane`, in stream order.
+    pub(crate) fn hem_chains(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[(usize, crate::carchive::references::Named)] {
+        let chains = self.slice(lane, |walk| &walk.hem_chains);
+        in_span(chains, span, |(start, _), at| *start < at)
+    }
+
     pub(crate) fn thread(
         &self,
         lane: &str,

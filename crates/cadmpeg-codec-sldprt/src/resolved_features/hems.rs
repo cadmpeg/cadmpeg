@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sheet-metal Hem (`moHem_c`) as its object stream states it: the bend
-//! that folds it, the radius and the angle of that fold, and the edge it
+//! that folds it, the radius and the angle of that fold, and the edges it
 //! folds at (`docs/formats/sldprt.md` §2, sheet metal).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -13,12 +13,15 @@ use super::component_paths::is_profile_feature_object;
 use super::hops::simple_class_code;
 use super::is_class_token;
 use super::lane_objects::{from_object, DECLARATION_PREFIX};
+use super::profiles::ExactProfiles;
 use super::selections::{
     compact_component_reference_list, component_vector_at, component_vector_markers,
 };
 use super::terminations::compact_surface_selection_value;
+use crate::carchive::reader::WalkedEntity;
+use crate::carchive::references::Named;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
-use crate::sheet_classes::{BEND_CLASS, HEM_CLASS};
+use crate::sheet_classes::{BEND_CLASS, HEM_CLASS, HEM_EDGE_CLASS};
 use crate::sole::sole;
 use crate::word::CLASS_TAG_BIT;
 
@@ -26,7 +29,6 @@ use crate::word::CLASS_TAG_BIT;
 /// sheet of an open profile.
 pub(crate) const CLOSING_FACE: u32 = 47;
 const CHAIN_CLASS: &str = "moHemEdgeChain_c";
-const ELEMENT_CLASS: &str = "moHemEdgeChainElement_c";
 /// The bend's scalar that holds its inner radius.
 const RADIUS_NAME: &str = "D1";
 /// The bend's scalar that holds its angle.
@@ -35,7 +37,7 @@ const ANGLE_NAME: &str = "D4";
 const TOKEN_BYTES: usize = 2;
 const COUNT_BYTES: usize = 2;
 /// The faces beside an edge.
-const FACES_BESIDE: usize = 2;
+pub(crate) const FACES_BESIDE: usize = 2;
 /// The bytes of a producer identifier and of a time stamp in a type signature.
 const PRODUCER_AT: usize = 4;
 const STAMP_AT: usize = 8;
@@ -53,13 +55,34 @@ pub(crate) struct MadeFace {
     pub(crate) local: u32,
 }
 
-/// The one edge that a hem folds at.
+/// The one edge that a hem folds at, by its compact reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Edge {
     /// The two faces beside the edge.
     pub(crate) faces: [MadeFace; FACES_BESIDE],
     /// The text of the whole stored reference.
     pub(crate) path: String,
+}
+
+/// The edges that a hem folds at.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) enum Edges {
+    #[default]
+    Unread,
+    /// The edge of a chain of one element.
+    One(Edge),
+    /// What each element of the chain names, in stream order.
+    Walked(Named),
+}
+
+impl Edges {
+    /// The edges that the walk read, where it read each of them.
+    pub(crate) fn walked(&self) -> Option<Vec<&WalkedEntity>> {
+        match self {
+            Self::Unread | Self::One(_) => None,
+            Self::Walked(edges) => edges.iter().map(Option::as_ref).collect(),
+        }
+    }
 }
 
 /// The bend that folds a hem.
@@ -81,15 +104,15 @@ pub(crate) struct Hem {
     /// The history record of the hem.
     pub(crate) feature: String,
     pub(crate) fold: Option<Fold>,
-    pub(crate) edge: Option<Edge>,
+    pub(crate) edges: Edges,
 }
 
 /// The hems of `histories`, with what the lanes of `lanes` that hold the
-/// object state alike. `tags` gives the classes of the class tokens of a lane.
-pub(crate) fn read<'map>(
+/// object state alike.
+pub(crate) fn read(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
-    tags: &impl Fn(&str) -> Option<&'map HashMap<u16, String>>,
+    exact: &ExactProfiles,
 ) -> Vec<Hem> {
     let mut hems = Vec::new();
     for history in histories {
@@ -99,7 +122,7 @@ pub(crate) fn read<'map>(
             .iter()
             .filter(|feature| feature.input_class.as_deref() == Some(HEM_CLASS))
         {
-            let mut stated: Option<(Option<Fold>, Option<Edge>)> = None;
+            let mut stated: Option<(Option<Fold>, Edges)> = None;
             for lane in lanes {
                 let Some((start, after)) = feature
                     .source_value()
@@ -126,24 +149,24 @@ pub(crate) fn read<'map>(
                     .and_then(|next| after.get(next))
                     .map_or(lane.native_payload.len(), |&(offset, _)| offset);
                 let fold = bend.and_then(|(source, bend)| fold(lane, source, bend));
-                let edge = edge(lane, start..end, tags(&lane.id));
+                let edges = edges(lane, start..end, exact);
                 match &mut stated {
-                    None => stated = Some((fold, edge)),
+                    None => stated = Some((fold, edges)),
                     Some(first) => {
                         if first.0 != fold {
                             first.0 = None;
                         }
-                        if first.1 != edge {
-                            first.1 = None;
+                        if first.1 != edges {
+                            first.1 = Edges::Unread;
                         }
                     }
                 }
             }
-            let (fold, edge) = stated.unwrap_or_default();
+            let (fold, edges) = stated.unwrap_or_default();
             hems.push(Hem {
                 feature: feature.id.clone(),
                 fold,
-                edge,
+                edges,
             });
         }
     }
@@ -187,6 +210,24 @@ fn first_scalar(lane: &FeatureInputLane, bend: &Feature, name: &str) -> Option<f
     Some(first.value?.get())
 }
 
+/// The edges of the one edge chain in `window`.
+fn edges(lane: &FeatureInputLane, window: Range<usize>, exact: &ExactProfiles) -> Edges {
+    let walked = match exact.hem_chains(&lane.id, &window) {
+        [] => None,
+        [(_, chain)] if !chain.is_empty() => Some(chain),
+        _ => return Edges::Unread,
+    };
+    let one = walked
+        .is_none_or(|chain| chain.len() == 1)
+        .then(|| edge(lane, window, exact.known_tags(&lane.id)))
+        .flatten();
+    match (one, walked) {
+        (Some(edge), _) => Edges::One(edge),
+        (None, Some(chain)) => Edges::Walked(chain.clone()),
+        (None, None) => Edges::Unread,
+    }
+}
+
 /// Where the body of an object of the class `class` starts, whose class stands at `at`: its
 /// declaration, which starts at one of `declared`, or a class token that `tags` resolves to it.
 fn class_body(
@@ -218,14 +259,14 @@ fn element(
         .filter_map(|declared| usize::try_from(declared.offset).ok())
         .collect::<Vec<_>>()
     };
-    let (chains, elements) = (declarations(CHAIN_CLASS), declarations(ELEMENT_CLASS));
+    let (chains, elements) = (declarations(CHAIN_CLASS), declarations(HEM_EDGE_CLASS));
     let (count, element) = sole(window.filter_map(|at| {
         let count_at = class_body(lane, at, CHAIN_CLASS, &chains, tags)?;
         let count = View::u16_le_at(&lane.native_payload, count_at)?;
         let element = count_at.checked_add(COUNT_BYTES)?;
         Some((
             count,
-            class_body(lane, element, ELEMENT_CLASS, &elements, tags)?,
+            class_body(lane, element, HEM_EDGE_CLASS, &elements, tags)?,
         ))
     }))?;
     (count == 1).then_some(element)
