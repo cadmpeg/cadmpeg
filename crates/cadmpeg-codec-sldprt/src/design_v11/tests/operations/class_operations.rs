@@ -827,6 +827,8 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
     let face = |side| Some(WalkedEntity::Face(list(side)));
     let edge = |side| Some(WalkedEntity::Edge(vec![list(side), list(side + 1)]));
     let read = |lists: Vec<Vec<Option<WalkedEntity>>>| {
+        let mut members = lists.iter().flatten().flatten();
+        let names_loop = members.any(|member| matches!(member, WalkedEntity::Loop(_)));
         let mut exact = ExactProfiles::default();
         let lists = lists
             .into_iter()
@@ -835,7 +837,10 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
         walk_of(&mut exact, &lane.id).fillet_lists = lists;
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
-        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let code = SldprtLossCode::DesignLoopEdgesAssumed.kind();
+        let assumed = typed.operations.iter().any(|note| note.code == code);
+        assert_eq!(assumed, names_loop);
         let feature = timeline_feature(&timeline, "Fillet1");
         let Operation::Fillet(fillet) = &feature.definition.operation else {
             panic!("expected fillet")

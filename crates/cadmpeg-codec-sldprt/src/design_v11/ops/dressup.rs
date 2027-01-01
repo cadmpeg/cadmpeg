@@ -256,6 +256,10 @@ fn listed_edges<O: MemberOrder>(
             terms.push(RuleTerm::new(rule, Members::new(picks).ok()?));
         }
     }
+    if !loops.is_empty() {
+        let feature = reader.feature.id.clone();
+        reader.out.loop_edges.push(feature);
+    }
     for seeds in loops {
         let seeds = Members::new(seeds.to_vec()).ok()?;
         terms.push(RuleTerm::new(SelectionRule::LoopEdges, seeds));
