@@ -205,3 +205,54 @@ pub(super) fn joined(representation: u64, related: &BTreeMap<u64, BTreeSet<u64>>
     }
     joined
 }
+
+/// The representation of a definition that another representation stands for.
+#[derive(Clone, Copy)]
+pub(super) struct StandsFor {
+    pub(super) representation: u64,
+    /// Both representations have the same context instance, so their items
+    /// share one coordinate space (ISO 10303-43 §4.2).
+    pub(super) same_context: bool,
+}
+
+/// What each representation that `owned` does not hold stands for, where
+/// untransformed shape relationships give it one path to one member of `owned`.
+pub(super) fn stands_for<T>(
+    exchange: &Exchange,
+    owned: &BTreeMap<u64, T>,
+) -> BTreeMap<u64, StandsFor> {
+    let related = related(exchange);
+    let context = |id: u64| {
+        exchange
+            .records()
+            .get(id)
+            .and_then(super::geometry::representation_context)
+    };
+    let mut visited = BTreeSet::new();
+    let mut result = BTreeMap::new();
+    for &start in related.keys() {
+        if visited.contains(&start) {
+            continue;
+        }
+        let group = joined(start, &related);
+        visited.extend(group.iter().copied());
+        let link_ends: usize = group.iter().map(|member| related[member].len()).sum();
+        let is_tree = link_ends.checked_add(2) == group.len().checked_mul(2);
+        let mut owners = group.iter().filter(|member| owned.contains_key(member));
+        let (true, Some(&representation), None) = (is_tree, owners.next(), owners.next()) else {
+            continue;
+        };
+        let own_context = context(representation);
+        for &member in group.iter().filter(|&&member| member != representation) {
+            let same_context = own_context.is_some() && context(member) == own_context;
+            result.insert(
+                member,
+                StandsFor {
+                    representation,
+                    same_context,
+                },
+            );
+        }
+    }
+    result
+}

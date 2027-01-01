@@ -3407,29 +3407,62 @@ ISO 10303-43 representation relationship with an
 `transform_item_2` to `rep_2`. ISO/TS 10303-1345 defines the occurrence
 convention as child in `rep_1` and parent in `rep_2`: `transform_item_1` is in
 the child frame and `transform_item_2` is in the parent frame.
+ISO 10303-43 rule WR2 of `representation_relationship_with_transformation`
+requires `rep_1` to use `transform_item_1` and `rep_2` to use
+`transform_item_2`, and rule WR1 requires the two contexts to differ. An item
+has its coordinates in the context of the representation that lists it.
 CADIR decision: for a child-to-parent occurrence relationship, the placement
 is `transform_item_2` composed with the inverse of `transform_item_1`. If the
 relationship endpoints are parent-to-child, CADIR swaps the two items before
-computing that same child-to-parent transform. Neither endpoint order nor
-item order is ignored; an endpoint pairing that is absent or ambiguous leaves
-the placement unresolved.
-occurrence placement belongs to its defining relationship and representation
-context. A `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` uses the two direct
-endpoints of its `SHAPE_REPRESENTATION_RELATIONSHIP`: `rep_1` is the shape
-representation associated with the related product definition (the component),
-and `rep_2` is the shape representation associated with the relating product
-definition (the assembly). A generic representation-relationship path does not
-transfer a product-definition association from one endpoint to another. The
-separate chain-based representation-usage and relatives constructs may derive
-links through a representation graph, but those derived links do not substitute
-for a direct CDSR endpoint. An empty inherited subtype partial has no endpoints
-and creates no edge. In a complex instance, endpoint attributes come from the
-inherited `REPRESENTATION_RELATIONSHIP` partial when the subtype partial has no
+computing that same child-to-parent transform. Some writers cross the items:
+`rep_1` lists `transform_item_2`, `rep_2` lists `transform_item_1`, and the
+endpoints do not also list the items in the order of WR2. The item lists then
+decide, and CADIR swaps the two items once more, so each item is read in the
+frame of the representation that lists it. Where the lists do not cross both
+items, the items follow the endpoint order. An endpoint pairing that is absent
+or ambiguous leaves the placement unresolved.
+An occurrence placement belongs to its defining relationship and representation
+context. The endpoints of the `SHAPE_REPRESENTATION_RELATIONSHIP` that a
+`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` names are `rep_1`, the shape
+representation of the related product definition (the component), and `rep_2`,
+the shape representation of the relating product definition (the assembly). An
+empty inherited subtype partial has no endpoints and creates no edge. In a
+complex instance, endpoint attributes come from the inherited
+`REPRESENTATION_RELATIONSHIP` partial when the subtype partial has no
 parameters. For an occurrence relationship, the transform maps the child
-representation to the parent representation. If the relationship lists those
-direct endpoints in reverse order, the item direction is inverted. If neither
-order, or both orders, identifies the child and parent representations, the
-occurrence placement is unresolved.
+representation to the parent representation.
+
+An endpoint can be a representation that no `SHAPE_DEFINITION_REPRESENTATION`
+names, and that an untransformed `SHAPE_REPRESENTATION_RELATIONSHIP` joins to
+the representation of the product definition. ISO 10303-43 §4.2 relates the
+elements of different representations that have the same context, and the
+[CAx-IF Recommended Practices for Alternative Shapes
+1.0](https://www.mbx-if.org/home/wp-content/uploads/2025/10/rec_prac_alt_shapes_v1.pdf)
+§5.1 states that shape representations in one geometric context are positioned
+in the same way. §5.2 relates separate contexts by a
+`REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` with a unit transformation.
+CADIR decision: such an endpoint stands for the one definition representation
+that it reaches, and the usage that the
+`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` names still has to have that
+definition as its component or its assembly. The endpoint's group is every
+representation that untransformed `SHAPE_REPRESENTATION_RELATIONSHIP` records
+join to it, in either direction:
+
+- **One context:** where the endpoint and the definition representation name
+  the same context instance, the placement is stated.
+- **Two contexts:** the relation of the two frames is not stated. CADIR takes
+  them as equal and charges `product.occurrence-placement-inferred`.
+- **Cycle:** a group with more than one path between two of its members leaves
+  the endpoint unresolved. Several records between the same two representations
+  are one link.
+- **Several definitions:** a group with more than one representation that a
+  `SHAPE_DEFINITION_REPRESENTATION` names leaves the endpoint unresolved. This
+  covers a path through another product, and a child and a parent in one group.
+- **Transformation:** a relationship with a transformation is not part of a
+  path. A plain `REPRESENTATION_RELATIONSHIP` is not either.
+
+If neither order, or both orders, identifies the child and parent
+representations, the occurrence placement is unresolved.
 
 An `ADVANCED_BREP_SHAPE_REPRESENTATION` contains at least one
 `MANIFOLD_SOLID_BREP` or `MAPPED_ITEM`. Manifold solid B-reps, mapped items,

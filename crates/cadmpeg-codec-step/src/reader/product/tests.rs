@@ -205,63 +205,207 @@ pub(crate) fn decode_builds_product_occurrences_with_relative_placement() {
     assert_eq!(child.transform.unwrap().rows()[0][3], 25.0);
 }
 
+fn charges(result: &cadmpeg_ir::codec::DecodeResult, code: StepLossCode) -> bool {
+    let kind = code.kind();
+    result.report().losses.iter().any(|loss| loss.code == kind)
+}
+
+/// The x translation of the occurrence "Placed child", whose placement resolves.
+#[track_caller]
+fn stated_child_x(result: &cadmpeg_ir::codec::DecodeResult) -> f64 {
+    assert!(!charges(result, StepLossCode::NauoPlacementUnresolved));
+    occurrence_named(result.ir(), "Placed child")
+        .transform
+        .expect("a placement")
+        .rows()[0][3]
+}
+
+const PS02_CHILD_TO_PARENT: &str = include_str!("tests/data/ps02_child_to_parent_transform.p21");
+const PS02_PARENT_TO_CHILD: &str = include_str!("tests/data/ps02_parent_to_child_transform.p21");
+
+/// ISO 10303-43 `representation_relationship_with_transformation` WR2: `rep_1`
+/// uses `transform_item_1` and `rep_2` uses `transform_item_2`. In these files
+/// the child lists #34 at 0 and the root lists #35 at 25, so the child is at 25.
 #[test]
-fn ps02_item_defined_transform_items_follow_relationship_endpoint_contexts() {
-    let decode_fixture = |bytes: &[u8]| decode_source(bytes);
+fn ps02_transform_items_belong_to_the_representations_that_list_them() {
+    let positional = "ITEM_DEFINED_TRANSFORMATION('','',#34,#35)";
+    let reversed = "ITEM_DEFINED_TRANSFORMATION('','',#35,#34)";
+    for (relation, source, items) in [
+        ("child to parent", PS02_CHILD_TO_PARENT, positional),
+        ("child to parent, crossed", PS02_CHILD_TO_PARENT, reversed),
+        ("parent to child", PS02_PARENT_TO_CHILD, reversed),
+        ("parent to child, crossed", PS02_PARENT_TO_CHILD, positional),
+    ] {
+        let result = decode_patched(source, &[(positional, items)], "");
+        assert_eq!(stated_child_x(&result), 25.0, "{relation}");
+    }
+}
 
-    let child_to_parent = decode_fixture(include_bytes!(
-        "tests/data/ps02_child_to_parent_transform.p21"
-    ));
-    let child = child_to_parent
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .find(|occurrence| occurrence.id.as_str().contains("#12"))
-        .expect("child-to-parent occurrence");
-    assert_eq!(child.transform.unwrap().rows()[0][3], 25.0);
-    assert!(!child_to_parent
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.code == StepLossCode::NauoPlacementUnresolved.kind() }));
+/// Without item lists the items follow the endpoint order, and an item pair
+/// that one representation lists alone does not reverse it.
+#[test]
+fn ps02_transform_items_follow_the_endpoint_order_without_crossed_lists() {
+    let root = "SHAPE_REPRESENTATION('root shape',(#35),#21)";
+    let child = "SHAPE_REPRESENTATION('child shape',(#34),#21)";
+    for (root_items, child_items) in [("()", "()"), ("(#34,#35)", "()"), ("()", "(#34)")] {
+        for (source, expected) in [(PS02_CHILD_TO_PARENT, 25.0), (PS02_PARENT_TO_CHILD, -25.0)] {
+            let result = decode_patched(
+                source,
+                &[
+                    (
+                        root,
+                        &format!("SHAPE_REPRESENTATION('root shape',{root_items},#21)"),
+                    ),
+                    (
+                        child,
+                        &format!("SHAPE_REPRESENTATION('child shape',{child_items},#21)"),
+                    ),
+                ],
+                "",
+            );
+            assert_eq!(
+                stated_child_x(&result),
+                expected,
+                "root {root_items}, child {child_items}"
+            );
+        }
+    }
+}
 
-    let parent_to_child = decode_fixture(include_bytes!(
-        "tests/data/ps02_parent_to_child_transform.p21"
-    ));
-    let child = parent_to_child
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .find(|occurrence| occurrence.id.as_str().contains("#12"))
-        .expect("parent-to-child occurrence");
-    assert_eq!(child.transform.unwrap().rows()[0][3], -25.0);
-    assert!(!parent_to_child
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.code == StepLossCode::NauoPlacementUnresolved.kind() }));
+const ASSEMBLY: &str = include_str!("../../../tests/fixtures/ap242_assembly.p21");
+
+/// `ASSEMBLY` with the placement relation between `ends`, and `records` added.
+fn decode_related(ends: &str, records: &str) -> cadmpeg_ir::codec::DecodeResult {
+    decode_patched(
+        ASSEMBLY,
+        &[(
+            "REPRESENTATION_RELATIONSHIP('','',#23,#22)",
+            &format!("REPRESENTATION_RELATIONSHIP('','',{ends})"),
+        )],
+        records,
+    )
+}
+
+/// ISO 10303-43: elements of representations with one context are related. The
+/// child's own representation is #23 and the root's is #22, both in #21.
+#[test]
+fn an_occurrence_relation_reaches_a_definition_through_plain_shape_relationships() {
+    for (case, ends, records) in [
+        (
+            "child",
+            "#40,#22",
+            "#40=SHAPE_REPRESENTATION('',(),#21);
+#41=SHAPE_REPRESENTATION_RELATIONSHIP('','',#23,#40);",
+        ),
+        (
+            "parent, two links",
+            "#23,#40",
+            "#40=SHAPE_REPRESENTATION('',(),#21);
+#41=SHAPE_REPRESENTATION_RELATIONSHIP('','',#42,#40);
+#42=SHAPE_REPRESENTATION('',(),#21);
+#43=SHAPE_REPRESENTATION_RELATIONSHIP('','',#42,#22);",
+        ),
+        (
+            "both",
+            "#40,#42",
+            "#40=SHAPE_REPRESENTATION('',(),#21);
+#41=SHAPE_REPRESENTATION_RELATIONSHIP('','',#23,#40);
+#42=SHAPE_REPRESENTATION('',(),#21);
+#43=SHAPE_REPRESENTATION_RELATIONSHIP('','',#42,#22);",
+        ),
+        (
+            "child, parent to child with crossed items",
+            "#42,#40",
+            "#40=SHAPE_REPRESENTATION('',(#34),#21);
+#41=SHAPE_REPRESENTATION_RELATIONSHIP('','',#40,#23);
+#42=SHAPE_REPRESENTATION('',(#35),#21);
+#43=SHAPE_REPRESENTATION_RELATIONSHIP('','',#22,#42);",
+        ),
+    ] {
+        let result = decode_related(ends, records);
+        assert_eq!(stated_child_x(&result), 25.0, "{case}");
+        assert!(
+            !charges(&result, StepLossCode::OccurrencePlacementInferred),
+            "{case}"
+        );
+    }
+}
+
+/// A plain relationship between two contexts states no relation of their
+/// frames, so the placement holds under the assumption that they agree.
+#[test]
+fn an_occurrence_relation_through_another_context_is_assumed() {
+    let result = decode_related(
+        "#40,#22",
+        "#39=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#20)) REPRESENTATION_CONTEXT('other','3D'));
+#40=SHAPE_REPRESENTATION('',(),#39);
+#41=SHAPE_REPRESENTATION_RELATIONSHIP('','',#23,#40);",
+    );
+    assert_eq!(stated_child_x(&result), 25.0);
+    assert!(charges(&result, StepLossCode::OccurrencePlacementInferred));
 }
 
 #[test]
-fn occurrence_transform_requires_direct_definition_representation_endpoints() {
-    let result = decode_patched(
-        include_str!("../../../tests/fixtures/ap242_assembly.p21"),
-        &[(
-            "#37=(REPRESENTATION_RELATIONSHIP('','',#23,#22) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());",
-            "#37=(REPRESENTATION_RELATIONSHIP('','',#40,#22) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());",
-        )],
-        "#40=SHAPE_REPRESENTATION('placed child',(),#21);\n#41=SHAPE_REPRESENTATION_RELATIONSHIP('','',#23,#40);",
-    );
-
-    let child = occurrence_named(result.ir(), "Placed child");
-    assert_eq!(child.transform, None);
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::NauoPlacementUnresolved.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Error
-            && loss.message.contains("NAUO #12")
-    }));
+fn an_occurrence_relation_without_one_path_to_a_definition_is_unresolved() {
+    for (case, ends, records) in [
+        (
+            "no link",
+            "#40,#22",
+            "#40=SHAPE_REPRESENTATION('',(),#21);",
+        ),
+        (
+            "a generic relationship",
+            "#40,#22",
+            "#40=SHAPE_REPRESENTATION('',(),#21);
+#41=REPRESENTATION_RELATIONSHIP('','',#23,#40);",
+        ),
+        (
+            "a transformation on the path",
+            "#40,#22",
+            "#40=SHAPE_REPRESENTATION('',(),#21);
+#41=(REPRESENTATION_RELATIONSHIP('','',#23,#40) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());",
+        ),
+        (
+            "a cycle",
+            "#40,#22",
+            "#40=SHAPE_REPRESENTATION('',(),#21);
+#41=SHAPE_REPRESENTATION_RELATIONSHIP('','',#23,#40);
+#42=SHAPE_REPRESENTATION('',(),#21);
+#43=SHAPE_REPRESENTATION_RELATIONSHIP('','',#40,#42);
+#44=SHAPE_REPRESENTATION_RELATIONSHIP('','',#42,#23);",
+        ),
+        (
+            "another product on the path",
+            "#40,#22",
+            "#40=SHAPE_REPRESENTATION('',(),#21);
+#41=SHAPE_REPRESENTATION_RELATIONSHIP('','',#56,#40);
+#43=SHAPE_REPRESENTATION_RELATIONSHIP('','',#23,#56);
+#51=PRODUCT('OTHER','Other','',(#2));
+#52=PRODUCT_DEFINITION_FORMATION('','',#51);
+#53=PRODUCT_DEFINITION('other','',#52,#5);
+#54=PRODUCT_DEFINITION_SHAPE('','',#53);
+#55=SHAPE_DEFINITION_REPRESENTATION(#54,#56);
+#56=SHAPE_REPRESENTATION('other',(),#21);",
+        ),
+        (
+            "child and parent in one group",
+            "#40,#22",
+            "#40=SHAPE_REPRESENTATION('',(),#21);
+#41=SHAPE_REPRESENTATION_RELATIONSHIP('','',#23,#40);
+#43=SHAPE_REPRESENTATION_RELATIONSHIP('','',#40,#22);",
+        ),
+    ] {
+        let result = decode_related(ends, records);
+        assert_eq!(
+            occurrence_named(result.ir(), "Placed child").transform,
+            None,
+            "{case}"
+        );
+        assert!(
+            charges(&result, StepLossCode::NauoPlacementUnresolved),
+            "{case}"
+        );
+    }
 }
 
 #[test]

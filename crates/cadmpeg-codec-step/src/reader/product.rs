@@ -25,6 +25,7 @@ use crate::parse::{Exchange, RawRecord, Value};
 use super::decode_text;
 use super::geometry::GeometryData;
 use super::header::application_context;
+use super::representation::StandsFor;
 use super::topology::TopologyData;
 use super::StageOutcome;
 
@@ -1077,23 +1078,29 @@ fn occurrence_placements(
             definitions.insert(definition);
         }
     }
+    let mut relations = OccurrenceRelations {
+        exchange,
+        pds,
+        usages,
+        definition_representations,
+        stands_for: super::representation::stands_for(exchange, &definitions_by_representation),
+        items: BTreeMap::new(),
+    };
     let mut result = BTreeMap::new();
     let mut context_candidates = BTreeMap::<u64, Vec<u64>>::new();
+    let mut assumed_frames = BTreeSet::new();
     for (record_id, record) in exchange.entities("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION") {
-        match occurrence_placement(
-            record,
-            exchange,
-            geometry,
-            pds,
-            usages,
-            definition_representations,
-        ) {
-            Ok(Some((usage, transform))) => {
-                if usages.contains_key(&usage) {
-                    let grouped = context_candidates.entry(usage).or_default();
+        let Some(placement) = relations.placement(record) else {
+            continue;
+        };
+        match occurrence_transform(placement.source, geometry) {
+            Ok(Some(transform)) => {
+                let grouped = context_candidates.entry(placement.usage).or_default();
 
-                    grouped.push(record_id);
-                    result.insert(usage, transform);
+                grouped.push(record_id);
+                result.insert(placement.usage, transform);
+                if !placement.same_frames {
+                    assumed_frames.insert(placement.usage);
                 }
             }
             Ok(None) => {}
@@ -1273,6 +1280,14 @@ fn occurrence_placements(
             inferred.len()
         )));
     }
+    assumed_frames.retain(|usage| result.contains_key(usage) && !ambiguous.contains_key(usage));
+    if !assumed_frames.is_empty() {
+        losses.push(StepLossCode::OccurrencePlacementInferred.note(format!(
+            "{} NEXT_ASSEMBLY_USAGE_OCCURRENCE record(s) take their placement from a representation in another context than the product's own, which an untransformed SHAPE_REPRESENTATION_RELATIONSHIP joins to it; the two coordinate systems are assumed to agree: {}",
+            assumed_frames.len(),
+            join_product_references(assumed_frames.iter().copied())
+        )));
+    }
     OccurrencePlacements {
         placements: result,
         ambiguous,
@@ -1340,27 +1355,19 @@ pub(super) fn mapped_item_definition(
     Some((representation, origin, target))
 }
 
+#[derive(Clone, Copy)]
 enum OccurrencePlacementSource {
     ItemDefined { from_id: u64, to_id: u64 },
     FunctionalOperator { operator_id: u64, invert: bool },
 }
 
-fn occurrence_placement(
-    record: &RawRecord,
-    exchange: &Exchange,
+fn occurrence_transform(
+    source: OccurrencePlacementSource,
     geometry: &GeometryData,
-    pds: &BTreeMap<u64, u64>,
-    usages: &BTreeMap<u64, Usage>,
-    definition_representations: &BTreeMap<u64, BTreeSet<u64>>,
-) -> Result<Option<(u64, Transform)>, TransformError> {
-    let Some((usage, source)) =
-        occurrence_placement_definition(record, exchange, pds, usages, definition_representations)
-    else {
-        return Ok(None);
-    };
-    let transform = match source {
+) -> Result<Option<Transform>, TransformError> {
+    match source {
         OccurrencePlacementSource::ItemDefined { from_id, to_id } => {
-            mapped_item_transform(from_id, to_id, geometry)?
+            mapped_item_transform(from_id, to_id, geometry)
         }
         OccurrencePlacementSource::FunctionalOperator {
             operator_id,
@@ -1371,77 +1378,124 @@ fn occurrence_placement(
                 return Ok(None);
             };
             if invert {
-                Some(operator.try_inverse_affine()?)
+                operator.try_inverse_affine().map(Some)
             } else {
-                Some(operator)
+                Ok(Some(operator))
             }
         }
-    };
-    Ok(transform.map(|transform| (usage, transform)))
+    }
 }
 
-fn occurrence_placement_definition(
-    record: &RawRecord,
-    exchange: &Exchange,
-    pds: &BTreeMap<u64, u64>,
-    usages: &BTreeMap<u64, Usage>,
-    definition_representations: &BTreeMap<u64, BTreeSet<u64>>,
-) -> Option<(u64, OccurrencePlacementSource)> {
-    let relation = exchange.records().get(
-        named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 0)
-            .and_then(ValueExt::reference)?,
-    )?;
-    let usage = *pds.get(
-        &named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 1)
-            .and_then(ValueExt::reference)?,
-    )?;
-    let usage_data = usages.get(&usage)?;
-    let child_representations = definition_representations.get(&usage_data.child_definition)?;
-    let parent_representations = definition_representations.get(&usage_data.parent_definition)?;
-    let relation_representations = super::representation::relationship_endpoints(relation)?;
-    let transform_id = relation
-        .partial("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")?
-        .parameters
-        .first()?
-        .reference()?;
-    let transform = exchange.records().get(transform_id)?;
-    let child_to_parent = child_representations.contains(&relation_representations.0)
-        && parent_representations.contains(&relation_representations.1);
-    let parent_to_child = parent_representations.contains(&relation_representations.0)
-        && child_representations.contains(&relation_representations.1);
-    if transform.partial("ITEM_DEFINED_TRANSFORMATION").is_some() {
-        let item_one = named_parameter(transform, "ITEM_DEFINED_TRANSFORMATION", 2)
-            .and_then(ValueExt::reference)?;
-        let item_two = named_parameter(transform, "ITEM_DEFINED_TRANSFORMATION", 3)
-            .and_then(ValueExt::reference)?;
-        let (from_id, to_id) = match (child_to_parent, parent_to_child) {
-            (true, false) => (item_one, item_two),
-            (false, true) => (item_two, item_one),
-            _ => return None,
+struct OccurrencePlacementDefinition {
+    usage: u64,
+    source: OccurrencePlacementSource,
+    /// Each endpoint has the coordinate system of its product's representation.
+    same_frames: bool,
+}
+
+/// The relations that place usages, read against the product definitions.
+struct OccurrenceRelations<'a> {
+    exchange: &'a Exchange,
+    pds: &'a BTreeMap<u64, u64>,
+    usages: &'a BTreeMap<u64, Usage>,
+    definition_representations: &'a BTreeMap<u64, BTreeSet<u64>>,
+    stands_for: BTreeMap<u64, StandsFor>,
+    items: BTreeMap<u64, BTreeSet<u64>>,
+}
+
+impl OccurrenceRelations<'_> {
+    fn placement(&mut self, record: &RawRecord) -> Option<OccurrencePlacementDefinition> {
+        let records = self.exchange.records();
+        let relation = records.get(
+            named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 0)
+                .and_then(ValueExt::reference)?,
+        )?;
+        let usage = *self.pds.get(
+            &named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 1)
+                .and_then(ValueExt::reference)?,
+        )?;
+        let usage_data = self.usages.get(&usage)?;
+        let child = self
+            .definition_representations
+            .get(&usage_data.child_definition)?;
+        let parent = self
+            .definition_representations
+            .get(&usage_data.parent_definition)?;
+        let ends = super::representation::relationship_endpoints(relation)?;
+        let transform_id = relation
+            .partial("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")?
+            .parameters
+            .first()?
+            .reference()?;
+        let transform = records.get(transform_id)?;
+        let own = |end: u64| {
+            self.stands_for.get(&end).copied().unwrap_or(StandsFor {
+                representation: end,
+                same_context: true,
+            })
         };
-        return Some((
-            usage,
-            OccurrencePlacementSource::ItemDefined { from_id, to_id },
-        ));
-    }
-    if transform
-        .partial("CARTESIAN_TRANSFORMATION_OPERATOR_3D")
-        .is_some()
-    {
-        let invert = match (child_to_parent, parent_to_child) {
-            (true, false) => false,
-            (false, true) => true,
-            _ => return None,
-        };
-        return Some((
-            usage,
+        let (first, second) = (own(ends.0), own(ends.1));
+        let child_to_parent =
+            child.contains(&first.representation) && parent.contains(&second.representation);
+        let parent_to_child =
+            parent.contains(&first.representation) && child.contains(&second.representation);
+        if child_to_parent == parent_to_child {
+            return None;
+        }
+        let source = if transform.partial("ITEM_DEFINED_TRANSFORMATION").is_some() {
+            let item_one = named_parameter(transform, "ITEM_DEFINED_TRANSFORMATION", 2)
+                .and_then(ValueExt::reference)?;
+            let item_two = named_parameter(transform, "ITEM_DEFINED_TRANSFORMATION", 3)
+                .and_then(ValueExt::reference)?;
+            let (from_id, to_id) =
+                if child_to_parent == self.items_are_crossed(ends, item_one, item_two) {
+                    (item_two, item_one)
+                } else {
+                    (item_one, item_two)
+                };
+            OccurrencePlacementSource::ItemDefined { from_id, to_id }
+        } else if transform
+            .partial("CARTESIAN_TRANSFORMATION_OPERATOR_3D")
+            .is_some()
+        {
             OccurrencePlacementSource::FunctionalOperator {
                 operator_id: transform_id,
-                invert,
-            },
-        ));
+                invert: parent_to_child,
+            }
+        } else {
+            return None;
+        };
+        Some(OccurrencePlacementDefinition {
+            usage,
+            source,
+            same_frames: first.same_context && second.same_context,
+        })
     }
-    None
+
+    /// Whether each transformation item is listed by the endpoint opposite to
+    /// its position, and not by its own. ISO 10303-43
+    /// `representation_relationship_with_transformation` WR2 puts
+    /// `transform_item_1` in `rep_1` and `transform_item_2` in `rep_2`.
+    fn items_are_crossed(&mut self, ends: (u64, u64), item_one: u64, item_two: u64) -> bool {
+        self.lists(ends.0, item_two)
+            && self.lists(ends.1, item_one)
+            && !(self.lists(ends.0, item_one) && self.lists(ends.1, item_two))
+    }
+
+    fn lists(&mut self, representation: u64, item: u64) -> bool {
+        self.items
+            .entry(representation)
+            .or_insert_with(|| {
+                self.exchange
+                    .records()
+                    .get(representation)
+                    .and_then(super::representation::items)
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            })
+            .contains(&item)
+    }
 }
 
 fn transformation_item(id: u64, geometry: &GeometryData) -> Option<Transform> {
