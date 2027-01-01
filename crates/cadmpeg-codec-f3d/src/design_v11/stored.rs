@@ -229,11 +229,6 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
         .and_then(|results| source.read.bound_bodies(source.scope, results))
         .map(bodies)
         .or_else(|| outputs(source))?;
-    let snapshot = source
-        .scope
-        .derived_base_source
-        .as_ref()
-        .is_some_and(|stored| stored.snapshot.is_some());
     let link = source
         .read
         .derived_context(source.scope)
@@ -255,14 +250,11 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
                     .unread
                     .push("the sources of the other scopes of the derive record");
             }
-            if !snapshot {
-                source.unread.push(super::derived_context::UNREAD_FRAME);
-            }
+            source.unread.push(super::derived_context::UNREAD_FRAME);
             source
                 .unread
                 .push(super::derived_context::UNREAD_ASSOCIATIVITY);
         }
-        _ if snapshot => source.unread.push("the source of the derived bodies"),
         _ => source.unread.push(UNREAD_DERIVE),
     }
     Some(operation)
