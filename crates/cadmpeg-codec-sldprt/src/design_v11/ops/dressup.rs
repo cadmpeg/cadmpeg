@@ -61,7 +61,7 @@ pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
                 let mut edges = stored.edges.iter();
                 edges.any(|edge| reader.bounded(edge).is_none())
             });
-            let walked = (unnamed || rounds_faces(&reader)).then(|| walked_edges(&mut reader));
+            let walked = (unnamed || rounds_more(&reader)).then(|| walked_edges(&mut reader));
             let scanned = stored.as_ref().map(|_| unnamed);
             let sized = takes_sized(scanned, 1).then(|| sized_edges(&reader));
             let sized = sized.flatten();
@@ -192,13 +192,23 @@ fn walked_edges(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
     let [edges, faces, others @ .., _] = &lists[..end] else {
         return None;
     };
+    let (loops, others) = match others {
+        [loops, rest @ ..] if names_loops(loops) => (*loops, rest),
+        _ => (&[][..], others),
+    };
     // Three lists and the last one can also be those of a face fillet, which name no edge.
     let of_edges = edges.iter().flatten().any(WalkedEntity::is_edge);
-    let enough = others.len() >= 2 || (of_edges && !others.is_empty());
+    let enough = !loops.is_empty() || others.len() >= 2 || (of_edges && !others.is_empty());
     if !enough || others.iter().any(|list| !list.is_empty()) {
         return None;
     }
-    listed_edges(reader, edges, faces)
+    listed_edges(reader, edges, faces, loops)
+}
+
+/// Whether `members` is a list of loops.
+fn names_loops(members: &[Option<WalkedEntity>]) -> bool {
+    let a_loop = |member: &Option<WalkedEntity>| matches!(member, Some(WalkedEntity::Loop(_)));
+    !members.is_empty() && members.iter().all(a_loop)
 }
 
 /// The picks without repeats: a list can name one entity twice.
@@ -216,7 +226,13 @@ fn listed_edges<O: MemberOrder>(
     reader: &mut Reader<'_>,
     edges: &[Option<WalkedEntity>],
     faces: &[Option<WalkedEntity>],
+    loops: &[Option<WalkedEntity>],
 ) -> Option<Selection<O>> {
+    let loops = loops.iter().map(|member| match member {
+        Some(WalkedEntity::Loop(hops)) => reader.loop_seeds(hops),
+        _ => None,
+    });
+    let loops = loops.collect::<Option<Vec<_>>>()?;
     let edges = edges.iter().map(|member| match member {
         Some(edge) if edge.is_edge() => reader.entity(edge),
         _ => None,
@@ -227,7 +243,7 @@ fn listed_edges<O: MemberOrder>(
     });
     let edges = distinct(edges.collect::<Option<Vec<_>>>()?);
     let faces = distinct(faces.collect::<Option<Vec<_>>>()?);
-    if faces.is_empty() {
+    if faces.is_empty() && loops.is_empty() {
         let edges = picks::named(edges.into_iter().map(Some))?;
         return Some(reader.selection(edges));
     }
@@ -239,6 +255,10 @@ fn listed_edges<O: MemberOrder>(
         if !picks.is_empty() {
             terms.push(RuleTerm::new(rule, Members::new(picks).ok()?));
         }
+    }
+    for seeds in loops {
+        let seeds = Members::new(seeds.to_vec()).ok()?;
+        terms.push(RuleTerm::new(SelectionRule::LoopEdges, seeds));
     }
     Some(reader.selection(Picks::Rule {
         terms,
@@ -370,9 +390,12 @@ fn face_distances<'a>(reader: &mut Reader<'a>) -> Option<(FilletSize, Vec<&'a st
     Some((FilletSize::Offsets { first, second }, names))
 }
 
-fn rounds_faces(reader: &Reader<'_>) -> bool {
-    fillet_lists(reader)
-        .is_some_and(|lists| matches!(&lists[..], [_, faces, _, _, ..] if !faces.is_empty()))
+/// Whether a fillet takes the edges of faces or of loops.
+fn rounds_more(reader: &Reader<'_>) -> bool {
+    fillet_lists(reader).is_some_and(|lists| {
+        matches!(&lists[..], [_, faces, loops, _, ..]
+            if !faces.is_empty() || names_loops(loops))
+    })
 }
 
 fn round(reader: &mut Reader<'_>, stored: &Stored<'_>) -> SetSelection {
@@ -837,8 +860,14 @@ fn chamfered_edges<'a>(
     });
     if !named {
         let lists = fillet_lists(reader);
-        if let Some([edges, faces, []]) = lists.as_deref() {
-            if let Some(picks) = listed_edges(reader, edges, faces) {
+        let lists = lists.as_deref().and_then(|lists| match lists {
+            [edges, faces, loops] if loops.is_empty() || names_loops(loops) => {
+                Some((edges, faces, loops))
+            }
+            _ => None,
+        });
+        if let Some((edges, faces, loops)) = lists {
+            if let Some(picks) = listed_edges(reader, edges, faces, loops) {
                 let read = reader.context.read;
                 let beside = edges.iter().map(|edge| {
                     let hops = match edge.as_ref()? {
@@ -862,7 +891,7 @@ fn chamfered_edges<'a>(
                     })
                 });
                 let beside = beside.collect::<Option<Vec<_>>>();
-                let beside = beside.filter(|_| faces.is_empty());
+                let beside = beside.filter(|_| faces.is_empty() && loops.is_empty());
                 return (picks, Some(beside.unwrap_or_default()));
             }
         }

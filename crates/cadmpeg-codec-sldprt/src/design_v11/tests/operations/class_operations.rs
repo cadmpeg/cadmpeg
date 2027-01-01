@@ -4,9 +4,9 @@ use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::NameKind;
+use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::options::{BodyForm, BooleanOp};
-use cadmpeg_ir::design::selection::{Picks, SelectionRule};
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, SelectionRule};
 
 use super::super::dressup::unread;
 use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
@@ -939,6 +939,48 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
         };
         assert_eq!(count, picked);
     }
+    // The third list holds loops: the face of each, and the faces around it.
+    let side = |index: u32| WalkedFaceHop {
+        own: index.to_le_bytes().to_vec(),
+        ..hop("moExtensionSurfIdRep_c")
+    };
+    let around = |sides: &[u32]| {
+        let hops = sides.iter().map(|index| side(*index)).collect();
+        Some(WalkedEntity::Loop(hops))
+    };
+    let of_loops = |sides: &[u32]| {
+        let loops = vec![around(sides)];
+        let lists = vec![vec![edge(1)], vec![], loops, vec![], vec![None]];
+        let FilletSet::Edges { edges, .. } = read(lists) else {
+            panic!("a fillet of edges")
+        };
+        let Picks::Rule { terms, .. } = edges.picks else {
+            panic!("the terms of a fillet with a loop")
+        };
+        let rules = terms.iter().map(|term| &term.rule).collect::<Vec<_>>();
+        assert_eq!(rules, [&SelectionRule::Explicit, &SelectionRule::LoopEdges]);
+        let index = |name: &TopoName| match name {
+            TopoName::Generated { index, .. } => index.unwrap(),
+            _ => panic!("a face of the boss"),
+        };
+        match terms[1].seeds.as_slice() {
+            [Picked {
+                target: PickTarget::Entity(face),
+                ..
+            }, Picked {
+                target: PickTarget::Entity(TopoName::Bounded { faces, ends, .. }),
+                ..
+            }] => (
+                index(face),
+                faces.iter().map(index).collect::<Vec<_>>(),
+                ends.iter().map(index).collect::<Vec<_>>(),
+            ),
+            _ => panic!("a face and an edge"),
+        }
+    };
+    assert_eq!(of_loops(&[9, 3, 4, 5, 6]), (9, vec![3, 9], vec![4, 6]));
+    assert_eq!(of_loops(&[9, 3, 4]), (9, vec![3, 9], vec![4]));
+    assert_eq!(of_loops(&[9, 3]), (9, vec![3, 9], vec![]));
 }
 
 #[test]
