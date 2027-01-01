@@ -5897,9 +5897,26 @@ constant-radius rule applies to the set of these elements.
 distance elements with bit-identical positive values state one constant
 distance. The decoder reads that distance as the setback on both faces.
 This is an assumption about the unread dimension scheme, charged as
-`feature.chamfer-distance-assumed` (DE-40). Another dimension kind, an
-unread value, or unequal stored distances leaves the constant size unread
-and charges `feature.blend-size-unresolved`.
+`feature.chamfer-distance-assumed` (DE-40).
+Two distance elements with different values state two setbacks. A distance
+element followed by one `dim_type` `21` element below 180 states a setback and
+the angle between the same face and the chamfer face. Slot order is value
+order. No field that names the face of the first value is read (DE-40). The
+decoder compares both assignments with the placed planes: for each input edge,
+the two planes beside it and the chamfer plane give two setbacks and an angle.
+The removed boundaries of the feature's `contours` array or the edge's
+topology row name the two faces; if they differ, the faces are unread.
+When exactly one assignment agrees at every input edge, its faces are the
+reference faces. This is an assumption, charged as
+`feature.chamfer-reference-inferred`. When a plane is unread, both
+assignments agree at an edge, or one face would carry the first value at one
+edge and the second at another, the two values transfer in slot order without a
+reference face, charged as `feature.chamfer-reference-unread`. The same holds
+when the chamfer plane crosses or contains one of the input edges: a chamfer
+that closes a pocket also replaces edges that it does not cut. When every
+input edge is measured and none agrees with either assignment, the size stays
+unread. Any other set of elements leaves the size unread. Both cases charge
+`feature.blend-size-unresolved`.
 A round reads only its owned `dim_type` `3` elements and ignores its elements
 of another kind. An unread value or unequal radii leaves its constant radius
 unread and charges `feature.blend-size-unresolved`.

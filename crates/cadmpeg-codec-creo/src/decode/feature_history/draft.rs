@@ -42,15 +42,15 @@ use crate::decode::analytic::planes::{
 };
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{
-    Chamfer, CoordinateFrame, Edges, Effect, Extrude, Faces, Hole, HoleExtent, HoleForm,
-    HolePlacement, Operation, PlaneFrame, Profile, Revolve, Round, SweepTravel, Thicken,
+    Chamfer, ChamferSize, CoordinateFrame, Edges, Effect, Extrude, Faces, Hole, HoleExtent,
+    HoleForm, HolePlacement, Operation, PlaneFrame, Profile, Revolve, Round, SweepTravel, Thicken,
 };
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_recipe_effect, feature_section_sweep_semantics_conflict,
     FeatureSchemaClasses,
 };
 use crate::decode::source_carriers::PriorBody;
-use crate::feature::dimensions::{chamfer_size, RoundDimensionRadius};
+use crate::feature::dimensions::{chamfer_size, ChamferDimensionSize};
 use crate::feature::schema::SchemaClass;
 use crate::vecmath::{local_system_lanes, normalize};
 use cadmpeg_core::decode::exactly_one;
@@ -61,7 +61,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
-use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength};
+use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength, PositiveReal};
 use std::collections::BTreeMap;
 
 pub(super) fn thicken_operation(
@@ -594,18 +594,27 @@ pub(in super::super) fn schema_operation(
         }));
     }
     if schema_class == Some(SchemaClass::Chamfer) {
-        let distance = match chamfer_size(&scan.features.dimensions, feature_id) {
-            RoundDimensionRadius::Constant(distance) => Some(distance.get()),
-            RoundDimensionRadius::Ambiguous => None,
-            RoundDimensionRadius::NotPresent => {
+        let length = |value: PositiveReal| PositiveLength::new(value.get());
+        let size = match chamfer_size(&scan.features.dimensions, feature_id) {
+            ChamferDimensionSize::Constant(distance) => length(distance).map(ChamferSize::Distance),
+            ChamferDimensionSize::Distances(first, second) => length(first)
+                .zip(length(second))
+                .map(|(first, second)| ChamferSize::Distances(first, second)),
+            ChamferDimensionSize::DistanceAngle(distance, angle) => length(distance)
+                .zip(InteriorAngle::new(angle.get().to_radians()))
+                .map(|(distance, angle)| ChamferSize::DistanceAngle(distance, angle)),
+            ChamferDimensionSize::Ambiguous => None,
+            ChamferDimensionSize::NotPresent => {
                 chamfer_constant_distance(scan, ir, source_carriers, feature_id)?
+                    .and_then(PositiveLength::new)
+                    .map(ChamferSize::Distance)
             }
-        }
-        .and_then(PositiveLength::new);
+        };
         return Ok(Operation::Chamfer(Chamfer {
             edges: feature_edge_selection(scan, ir, feature_id, schema_class)?
                 .unwrap_or(Edges::Unread),
-            distance,
+            size,
+            reference: Faces::Unread,
         }));
     }
     if schema_class == Some(SchemaClass::Draft) {

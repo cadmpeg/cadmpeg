@@ -515,13 +515,13 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                     ),
                     (
                         key::TRANSFERRED_UNRESOLVED_CHAMFER_SPEC_FEATURE_COUNT,
-                        chamfer.distance.is_none(),
+                        chamfer.size.is_none(),
                     ),
                 ],
             );
             tally.mark_incomplete(
                 key::TRANSFERRED_INCOMPLETE_CHAMFER_FEATURE_COUNT,
-                edge_dressup_incomplete(&chamfer.edges, chamfer.distance),
+                chamfer.is_incomplete(),
             );
         }
         Operation::Draft { neutral } => tally.operation(

@@ -624,8 +624,11 @@ that gate.
   constant sizes in millimetres. Quarter and half literals, half low-byte
   replacements, and packed dimension owners are read. Conflicting stored sizes
   stay unread with `creo/feature.blend-size-unresolved`. Equal chamfer setbacks
-  retain the dimension-scheme assumption. Unequal sets and distance-angle
-  schemes remain unresolved.
+  retain the dimension-scheme assumption. Two distances, and a distance with an
+  angle, transfer as literal two-value sizes. The placed planes beside each
+  input edge select the reference face with
+  `creo/feature.chamfer-reference-inferred`; otherwise the face stays unread
+  with `creo/feature.chamfer-reference-unread` (DE-40).
 - A generated round-table entry with no surface row of its own and no
   transferred carrier emits `creo/geometry.round-carrier-owner-unresolved`.
 - A round with a complete placed set of generated cylinder carriers transfers
