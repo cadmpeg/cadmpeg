@@ -2618,7 +2618,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 ).with_entity(feature_id.as_str()));
             }
         }
-        if !has_unstated && !picks_text && profile_places.is_none() {
+        if !unstated(profile) && !picks_text && profile_places.is_none() {
             let (kept, assumptions) = resolution.profile_work.reading(|| {
                 profile_without_left_regions(profile, scope, planar_source, travel, &resolution)
             });
