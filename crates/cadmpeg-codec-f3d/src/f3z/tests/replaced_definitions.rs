@@ -290,13 +290,15 @@ fn placing_part(own_name: &str, version: u32) -> Vec<u8> {
     f3d_with_redirections_json("assembly-design", redirections.as_bytes())
 }
 
-// F3D §1.4: a design entry states the version of the document that it names.
-// The `File` definition of a member holds the version that the member states.
+// F3D §1.4: each document has a table of design entries. Entry 0 states the
+// document itself, and each other entry states a document that it places.
 #[test]
-fn a_placing_document_keeps_the_version_that_it_states_for_a_member() {
+fn each_document_keeps_what_its_table_states_for_a_member() {
     let root = f3d_without_brep("assembly-design", "root.f3d", &[("middle.f3d", XREF_ROLE)]);
     let part = redirections_json("part.f3d", &[])
         .replace("RootKey", "Key0")
+        .replace(r#""file-version":1"#, r#""file-version":3"#)
+        .replace(r#""displayName":"root""#, r#""displayName":"own name""#)
         .replace(&version_urn(1), &version_urn(2));
     let part = f3d_with_redirections_json("part-design", part.as_bytes());
     let nested = |version| {
@@ -344,11 +346,28 @@ fn a_placing_document_keeps_the_version_that_it_states_for_a_member() {
         let rows = designs
             .iter()
             .filter(|design| design.target_file_name.as_str() == "part.f3d")
-            .map(|design| (design.id.as_str(), design.version_urn.as_str()))
-            .collect::<Vec<_>>();
-        let row = format!("f3d:{scope}xref:design#1");
-        let stated = version_urn(stated);
-        assert_eq!(rows, [(row.as_str(), stated.as_str())], "{name}");
+            .map(|design| {
+                let version = design.version_urn.clone();
+                let display_name = design.display_name.as_str();
+                (
+                    design.id.clone(),
+                    version,
+                    design.file_version,
+                    display_name,
+                )
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let placing = format!("f3d:{scope}xref:design#1");
+        let own = "f3d:part.f3d@xref:design#0".to_owned();
+        assert_eq!(
+            rows,
+            [
+                (placing, version_urn(stated), 1, "component0"),
+                (own, version_urn(2), 3, "own name"),
+            ]
+            .into(),
+            "{name}"
+        );
         assert_valid(&decoded);
     }
 }

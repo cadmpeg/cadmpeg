@@ -46,8 +46,7 @@ enum Retention {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Trait {
-    /// Compaction leaves out only the records of the root document and the
-    /// design row in which a member states itself.
+    /// Compaction leaves out only the records of the root document.
     RootOnly,
     /// The projection of a standalone document reads the arena.
     UntilStandalone,
