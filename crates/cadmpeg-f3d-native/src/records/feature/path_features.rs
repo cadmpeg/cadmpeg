@@ -442,6 +442,13 @@ pub struct DesignSweepConstruction {
         deserialize_with = "deserialize_profile_scaling"
     )]
     pub profile_scaling: Option<DesignSweepProfileScaling>,
+    /// Record of the group of guide faces that a short six-lane scope names.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_guide_faces"
+    )]
+    pub guide_faces: Option<u32>,
     /// Chain-selection flag after the result-operation u32.
     #[serde(
         default,
@@ -506,6 +513,8 @@ cadmpeg_core::named_optional_field!(
     DesignSweepProfileScaling,
     "profile_scaling"
 );
+
+cadmpeg_core::named_optional_field!(deserialize_guide_faces, u32, "guide_faces");
 
 impl DesignSweepOrientationKind {
     pub const fn from_stored(value: u32) -> Option<Self> {

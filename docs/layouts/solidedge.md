@@ -1034,7 +1034,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 8 | 4 | `reference_line` | `u32` | little | spec | Read at the count offsets 144, 124, 112, 92 and 88. |
+| 8 | 4 | `reference_line` | `u32` | little | spec | Read at the count offsets 144, 124, 112, 100, 92 and 88. An angle with one operand reads only when the word is zero. |
 | 16 | 8 | `value` | `f64` | little | spec | The value starts 16 bytes after the |
 
 Unstated regions:
@@ -1232,6 +1232,24 @@ Unstated regions:
 
 - `0..12` (12 B): §6.4 states no field before the axis marker.
 - `61..69` (8 B): §6.4 states no field between the direction and the length.
+
+## `ref_axis_source`
+
+Spec §6.4 · layout: byte offsets · size: 48 B
+
+Offsets are from the start of the block. The start varies with the length of the axis object.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/axis_source.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `class_id` | `bytes[16]` | little | spec | \| 0 \| class identifier `D0 81 00 D6 01 12 CE 11 8E 3B 08 00 36 01 EC 31` \| · value `[208, 129, 0, 214, 1, 18, 206, 17, 142, 59, 8, 0, 54, 1, 236, 49]` |
+| 16 | 4 | `opening` | `u32` | little | spec | \| 16 \| `u32` `16` \| · value `16` |
+| 20 | 4 | `mark` | `u32` | little | spec | \| 20 \| `u32` `0x80000000` \| · value `2147483648` |
+| 24 | 4 | `source` | `u32` | little | spec | \| 24 \| `u32` identifier of the source object \| |
+| 28 | 16 | `end_id` | `bytes[16]` | little | spec | \| 28 \| identifier `C0 FD 6A A1 C5 AE CD 11 8B A4 08 00 36 24 FC 01` \| · value `[192, 253, 106, 161, 197, 174, 205, 17, 139, 164, 8, 0, 54, 36, 252, 1]` |
+| 44 | 4 | `closing` | `u32` | little | spec | \| 44 \| `u32` `16` \| · value `16` |
 
 ## `pattern_group`
 

@@ -73,6 +73,65 @@ fn each_lost_curve_needs_a_later_curve_of_its_own() {
     }
 }
 
+/// Two later lines stand for one lost side, and one later line for two.
+#[test]
+fn a_chain_of_later_curves_closes_the_gap_of_lost_curves() {
+    let corner = (25.0, 5.0);
+    let below: Segment = (SECOND, (20.0, 0.0), corner);
+    let above: Segment = (CUT, (20.0, 10.0), corner);
+    let diagonal: Segment = (SECOND, (20.0, 0.0), (0.0, 10.0));
+    for form in [Form::Nested, Form::CurveSelection] {
+        let bound = bind_ring(form, &without(&[RIGHT], &[below, above]), &OUTLINE);
+        let expected = [
+            (BOTTOM, false),
+            (SECOND, false),
+            (CUT, true),
+            (TOP, false),
+            (LEFT, false),
+        ];
+        assert_eq!(bound.outline(), bound.curves(&expected));
+        bound.assert_assumed("later curves {118, 121}", "{106}");
+
+        let bound = bind_ring(form, &without(&[RIGHT, TOP], &[diagonal]), &OUTLINE);
+        let expected = [(BOTTOM, false), (SECOND, false), (LEFT, false)];
+        assert_eq!(bound.outline(), bound.curves(&expected));
+        bound.assert_assumed("later curves {118}", "{106, 109}");
+    }
+}
+
+/// The ring also names a line that lies within one of the later lines.
+#[test]
+fn a_held_curve_along_a_chain_of_later_curves_bounds_nothing() {
+    let rest: Segment = (DIVIDER, (20.0, 2.0), (20.0, 3.0));
+    let below: Segment = (SECOND, (20.0, 0.0), (20.0, 7.0));
+    let above: Segment = (CUT, (20.0, 7.0), (20.0, 10.0));
+    let ring = [&OUTLINE[..], &[(DIVIDER, false, [1, 1])]].concat();
+    for form in [Form::Nested, Form::CurveSelection] {
+        let bound = bind_ring(form, &without(&[RIGHT], &[rest, below, above]), &ring);
+        let expected = [
+            (BOTTOM, false),
+            (SECOND, false),
+            (CUT, false),
+            (TOP, false),
+            (LEFT, false),
+        ];
+        assert_eq!(bound.outline(), bound.curves(&expected));
+        bound.assert_assumed("later curves {118, 121}", "{106}");
+    }
+}
+
+#[test]
+fn a_chain_that_does_not_end_on_the_ring_closes_no_gap() {
+    let corner = (25.0, 5.0);
+    let below: Segment = (SECOND, (20.0, 0.0), corner);
+    for end in [(25.0, 12.0), (22.0, 10.0)] {
+        let segments = without(&[RIGHT], &[below, (CUT, corner, end)]);
+        for form in [Form::Nested, Form::CurveSelection] {
+            bind_ring(form, &segments, &OUTLINE).assert_native();
+        }
+    }
+}
+
 /// The left part takes the first of two pieces of its lost lower side. A line
 /// that runs the other way has its first piece under the right part.
 #[test]

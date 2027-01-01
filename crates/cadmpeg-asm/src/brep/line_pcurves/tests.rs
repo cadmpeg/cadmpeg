@@ -242,6 +242,23 @@ fn a_line_pcurve_reaches_the_vertices_past_its_knots() {
 }
 
 #[test]
+fn only_a_line_pcurve_that_runs_past_its_knots_has_a_derived_geometry() {
+    let derived = |stated, vertices| {
+        let brep = decoded_line_uses([0.0, 1.0], false, &[tolerant(stated, vertices)]);
+        let pcurve = id(FORMAT, LINE_PCURVE);
+        brep.annotation_records
+            .iter()
+            .find(|record| record.id.as_str() == pcurve.as_str())
+            .and_then(|record| record.source.as_ref())
+            .expect("the pcurve record has a provenance")
+            .derived_fields
+            .clone()
+    };
+    assert_eq!(derived([2.0, 3.0], [2.0, 3.0]), ["geometry"]);
+    assert_eq!(derived([0.0, 1.0], [0.0, 1.0]), [""; 0]);
+}
+
+#[test]
 fn a_line_pcurve_stays_when_its_held_interval_meets_the_vertices() {
     let fixture = LineUseFixture {
         stated: Some([2.0, 3.0]),

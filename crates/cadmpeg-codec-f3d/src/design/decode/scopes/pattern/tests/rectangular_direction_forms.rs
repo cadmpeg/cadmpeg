@@ -14,13 +14,15 @@ fn forms(plain: &[u8]) -> Vec<(usize, Vec<u8>)> {
         edit(&mut bytes);
         bytes
     };
-    let linked = |bytes: &mut Vec<u8>| {
+    let linked_at = |bytes: &mut Vec<u8>, at: usize| {
         let mut links = Vec::new();
         push_marked_reference(&mut links, 60);
         push_marked_reference(&mut links, 70);
-        bytes.splice(108..110, links);
+        bytes.splice(at..at + 2, links);
     };
+    let linked = |bytes: &mut Vec<u8>| linked_at(bytes, 108);
     let spacing = edited(plain, &|bytes| bytes.insert(93, 0));
+    let linked_flagged = edited(&spacing, &|bytes| linked_at(bytes, 133));
     let compact_extent = edited(plain, &|bytes| {
         bytes.drain(93..117);
     });
@@ -37,6 +39,7 @@ fn forms(plain: &[u8]) -> Vec<(usize, Vec<u8>)> {
     vec![
         (220, plain.to_vec()),
         (221, spacing),
+        (241, linked_flagged),
         (196, compact_extent),
         (195, compact),
         (216, linked_spacing),
@@ -74,7 +77,7 @@ fn each_direction_form_states_the_direction_of_each_entity_kind() {
                 let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
                 let losses =
                     super::super::linked_direction_losses(&bytes, &records, SCOPE, &[direction]);
-                let linked = matches!(length, 215 | 216 | 495);
+                let linked = matches!(length, 215 | 216 | 241 | 495);
                 assert_eq!(losses.len(), usize::from(linked), "{length}-byte form");
                 for loss in losses {
                     assert_eq!(

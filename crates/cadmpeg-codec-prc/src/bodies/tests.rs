@@ -17,7 +17,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{BodyId, VertexId};
+use cadmpeg_ir::ids::{BodyId, SurfaceId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, LoopBoundary, Sense};
 use cadmpeg_ir::CadIr;
@@ -1266,6 +1266,77 @@ fn a_blend02_of_one_radius_states_the_side_of_each_support() {
         let (topo, _) = lower_one_face(tables);
         assert_eq!(face_blend(&topo), expected);
     }
+}
+
+#[test]
+fn a_placed_blend02_places_its_center_curve_and_supports_together() {
+    let mut tables = PlainGeomTables::default();
+    tables.curves = vec![polyline_spline([
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [3.0, 0.0, 0.0],
+    ])];
+    let cylinder = || Surface::Cylinder {
+        content: Default::default(),
+        transform: None,
+        uv: UvParameterization::default(),
+        radius: 5.0,
+    };
+    let blend = |transform| Surface::Blend02 {
+        content: Default::default(),
+        transform,
+        uv: UvParameterization::default(),
+        bound_surface_0: Some(1),
+        bound_curve_0: None,
+        bound_surface_1: Some(2),
+        bound_curve_1: None,
+        center_curve: Some(1),
+        center_curve_sense: true,
+        bound_surface_0_sense: true,
+        bound_surface_1_sense: true,
+        radius_0: 2.0,
+        radius_1: 2.0,
+        cliff_surface_0: None,
+        cliff_surface_1: None,
+        param_type: 0,
+    };
+    let shift = Transform3d {
+        behavior: 0x01,
+        translation: Some([0.0, 0.0, 7.0]),
+        ..Transform3d::default()
+    };
+    let definition = |topo: &Topology, id: &SurfaceId| {
+        let surface = topo.surfaces.iter().find(|s| s.id == *id).unwrap();
+        let SurfaceGeometry::Procedural { construction, .. } = &surface.geometry else {
+            panic!("procedural surface");
+        };
+        let procedural = topo
+            .procedural_surfaces
+            .iter()
+            .find(|p| p.id == *construction);
+        procedural.unwrap().definition().clone()
+    };
+    let lower = |transform| {
+        let mut tables = tables.clone();
+        tables.surfaces = vec![cylinder(), cylinder(), blend(transform)];
+        lower_one_face(tables).0
+    };
+    let (unplaced, placed) = (lower(None), lower(Some(shift)));
+
+    // The placement maps the whole blend, so the blend under it is the
+    // unplaced one: its center curve and supports are not moved on their own.
+    let ProceduralSurfaceDefinition::Replica { source, transform } =
+        definition(&placed, &placed.faces[0].surface)
+    else {
+        panic!("a placed surface");
+    };
+    assert_eq!(transform.affine_rows()[2][3], 70.0);
+    assert_eq!(
+        definition(&placed, &source),
+        definition(&unplaced, &unplaced.faces[0].surface)
+    );
+    assert_eq!(placed.surfaces[..2], unplaced.surfaces[..2]);
+    assert_eq!(placed.curves, unplaced.curves);
 }
 
 #[test]

@@ -80,13 +80,13 @@ struct DatumStates {
 
 fn datum_states(
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
-    timelines: &[cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
+    order_records: cadmpeg_f3d_native::records::feature::derived_base::OrderRecords<'_>,
     histories: &[AsmHistory],
     scope_histories: &HistoryDraft,
 ) -> FastMap<usize, DatumStates> {
     use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
-    let order = crate::design::features::ordinals(scopes, timelines);
+    let order = crate::design::features::ordinals(scopes, order_records);
     let features = FeatureStates::new(scopes, &order.positions, histories, scope_histories);
     let datums = scopes.iter().enumerate().filter(|(_, scope)| {
         matches!(
@@ -117,11 +117,11 @@ fn datum_states(
 
 pub(super) fn prepare_vertex_recipe_history(
     scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
-    timelines: &[cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
+    order_records: cadmpeg_f3d_native::records::feature::derived_base::OrderRecords<'_>,
     histories: &[AsmHistory],
     scope_histories: &HistoryDraft,
 ) -> (VertexRecipePlan, Vec<(usize, usize, VertexRecipeJob)>) {
-    let datum_states = datum_states(scopes, timelines, histories, scope_histories);
+    let datum_states = datum_states(scopes, order_records, histories, scope_histories);
     let mut point_targets = Vec::new();
     let mut plane_entries = Vec::new();
     let mut jobs = Vec::new();
@@ -344,11 +344,12 @@ pub(super) fn finish_vertex_recipe_history(
 #[cfg(test)]
 pub(crate) fn bind_vertex_recipe_history(
     scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
-    timelines: &[cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
+    order_records: cadmpeg_f3d_native::records::feature::derived_base::OrderRecords<'_>,
     histories: &[AsmHistory],
     scope_histories: &HistoryDraft,
 ) -> Result<Vec<LossNote>, CodecError> {
-    let (plan, jobs) = prepare_vertex_recipe_history(scopes, timelines, histories, scope_histories);
+    let (plan, jobs) =
+        prepare_vertex_recipe_history(scopes, order_records, histories, scope_histories);
     let batches = super::binding_histories::visit_histories_with_topology(
         histories,
         jobs,

@@ -39,7 +39,10 @@ use cadmpeg_f3d_native::records::feature::hole::{
 use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointInputCarrier;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+
+mod reference_distances;
 
 fn parameter(role: &str, quantity: Quantity, source: &Source<'_>) -> Option<ParameterId> {
     source
@@ -140,7 +143,7 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         standard,
         targets: Some(targets(source)),
         native_options,
-        ..Hole::new(positions(stored.point.as_ref(), source), shape)
+        ..Hole::new(positions(stored.point.as_ref(), direction, source), shape)
     };
     super::thread::of_hole(&mut hole, source);
     let stated = match (stored_tap, &hole.thread) {
@@ -219,7 +222,11 @@ fn tapped_bore(hole: &Hole, source: &mut Source<'_>) {
     }
 }
 
-fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> HolePositions {
+fn positions(
+    point: Option<&DesignHoleConstruction>,
+    axis: Option<UnitVector3>,
+    source: &mut Source<'_>,
+) -> HolePositions {
     let sketch = point
         .filter(|point| point.placed_by_sketch_points())
         .and_then(|point| {
@@ -227,12 +234,16 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
                 .locations
                 .iter()
                 .map(|location| {
-                    let DesignWorkPointInputCarrier::SketchPoint { selection } =
-                        location.vertex_input.as_ref()?.carrier()?
-                    else {
-                        return None;
-                    };
-                    let target = source.read.sketch_entity(&selection.point_native_id)?;
+                    let carrier = location.vertex_input.as_ref()?.carrier();
+                    let target = match (carrier, location.vertex_record) {
+                        (Some(DesignWorkPointInputCarrier::SketchPoint { selection }), _) => {
+                            source.read.sketch_entity(&selection.point_native_id)
+                        }
+                        (None, Some(record)) => {
+                            source.read.sketch_point_record_target(source.scope, record)
+                        }
+                        _ => None,
+                    }?;
                     Some(read::named(target, location.record_index))
                 })
                 .collect::<Option<Vec<Picked>>>()
@@ -276,6 +287,16 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
     match placed.as_mut_slice() {
         [entry] => {
             let places = edge_places(point, source);
+            if let Some(measured) = axis
+                .zip(entry.resolved)
+                .and_then(|(axis, stored)| reference_distances::position(axis, stored, source))
+            {
+                source.assume(
+                    F3dLossCode::HolePositionFromDistancesAssumed,
+                    "its position is read from the distances to its two reference edges, because its carrier point has other distances",
+                );
+                entry.resolved = Some(measured);
+            }
             entry.inputs = references;
             entry.inputs.extend(places);
         }
@@ -386,14 +407,20 @@ fn edge_place(
     }
 }
 
-fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
-    let edges = source
+/// The groups of the edges that the reference distances start at, in the order
+/// of the distances.
+fn reference_edges<'a>(source: &Source<'a>) -> Vec<&'a DesignConstructionOperandGroup> {
+    source
         .read
         .groups(source.scope)
         .iter()
         .copied()
         .filter(|group| group.role() == DesignOperandRole::ROLE_0X21)
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
+    let edges = reference_edges(source);
     let distances = match (
         edges.len(),
         parameter("RefDim1", Quantity::LENGTH, source),

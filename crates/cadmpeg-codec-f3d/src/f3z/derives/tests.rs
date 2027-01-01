@@ -290,12 +290,12 @@ fn apply_removes_derived_source_when_another_operand_remains() {
     let ctx = service_decode_context();
     for (initial, expected) in [
         (
-            ["the source of the derived bodies", "the bodies of the other components"],
-            "feature f3d:model:feature#0: the design operation does not state the bodies of the other components.",
+            ["the source of the derived bodies", "the body 8 of another scope"],
+            "feature f3d:model:feature#0: the design operation does not state the body 8 of another scope.",
         ),
         (
-            ["the source and the frame of the derived bodies", "the bodies of the other components"],
-            "feature f3d:model:feature#0: the design operation does not state the frame of the derived bodies, the bodies of the other components.",
+            ["the source and the frame of the derived bodies", "the body 8 of another scope"],
+            "feature f3d:model:feature#0: the design operation does not state the frame of the derived bodies, the body 8 of another scope.",
         ),
     ] {
         let mut ir = derived_document(&ctx, None);

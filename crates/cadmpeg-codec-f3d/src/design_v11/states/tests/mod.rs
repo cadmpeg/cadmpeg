@@ -187,6 +187,13 @@ fn operation(name: &str) -> FeatureOperation {
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         },
+        _ if name.starts_with("nothing") => FeatureOperation::Stored {
+            bodies: Some(Vec::new()),
+            tessellations: Vec::new(),
+            origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        },
         _ if name.starts_with("facets") => family(OperationFamily::Mesh),
         _ if name.starts_with("mesh") => native("Base Mesh Feature"),
         _ if name.starts_with("form") => family(OperationFamily::Form),

@@ -983,8 +983,43 @@ struct PasteGuidPair {
     copy: String,
 }
 
+/// The body that a browser node names, and the scope that created the node.
+pub(super) struct PlacedBody {
+    pub(super) body: u64,
+    pub(super) scope: u64,
+}
+
+/// The browser nodes of a stream that name the scope that created them, by
+/// record index.
+pub(super) fn placed_bodies<'a>(
+    bytes: &[u8],
+    records: &crate::metastream::IndexedRecordOffsets,
+    types: impl Iterator<Item = &'a cadmpeg_f3d_native::records::entity_header::SegmentType>,
+) -> HashMap<u64, PlacedBody> {
+    use crate::layout::combine_body_node_prefix as node_prefix;
+    crate::metastream::sole_types(types.map(|row| &**row))
+        .into_iter()
+        .filter(|(_, row)| {
+            row.is_type(cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID)
+        })
+        .filter_map(|(entity, _)| {
+            let start = *records.offsets(u32::try_from(entity).ok()?).first()?;
+            let node = crate::design::decode::presentation::parse_browser_node_from_guid(
+                bytes,
+                start.checked_add(node_prefix::GUID_CODE_UNIT_COUNT)?,
+            )?;
+            let placed = PlacedBody {
+                body: node.entity_suffix,
+                scope: node.creating_scope?,
+            };
+            Some((entity, placed))
+        })
+        .collect()
+}
+
 #[derive(Default)]
 pub(super) struct PasteNodes {
+    pub(super) placed: HashMap<u64, PlacedBody>,
     pub(super) sources: HashMap<String, Option<u64>>,
     pub(super) copies: HashMap<u64, String>,
     pub(super) groups: HashMap<u64, DesignPasteSource>,
@@ -1096,6 +1131,7 @@ pub(super) fn exact_timeline_owned_base_feature(
         end,
         typed,
     }) = owned_body_runs::decode(ctx, stream, scope, owner)?
+        .or_else(|| owned_body_runs::from_faces(stream, scope, owner, nodes))
     else {
         return Ok(None);
     };
