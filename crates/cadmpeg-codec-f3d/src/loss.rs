@@ -666,6 +666,8 @@ pub(crate) enum F3dLossCode {
     SketchSurfaceUnprojected => ("sketch.surface-unprojected", Warning, FeatureHistoryRetained),
     SketchTextUnprojected => ("sketch.text-unprojected", Warning, FeatureHistoryRetained),
     SketchTextStyleUnprojected => ("sketch.text-style-unprojected", Warning, FeatureHistoryRetained),
+    /// The side that a mirrored text is aligned to is read from the mirror.
+    SketchTextAlignmentAssumed => ("sketch.text-alignment-assumed", Warning, FeatureHistoryRetained),
     SketchRelationUnprojected => ("sketch.relation-unprojected", Warning, FeatureHistoryRetained),
     SketchPatternStateUnprojected => ("sketch.pattern-state-unprojected", Warning, FeatureHistoryRetained),
     SketchGeometryFlagUnprojected => ("sketch.geometry-flag-unprojected", Warning, FeatureHistoryRetained),
@@ -1758,6 +1760,7 @@ mod tests {
                 "sketch.surface-unprojected",
                 "sketch.text-unprojected",
                 "sketch.text-style-unprojected",
+                "sketch.text-alignment-assumed",
                 "sketch.relation-unprojected",
                 "sketch.pattern-state-unprojected",
                 "sketch.geometry-flag-unprojected",

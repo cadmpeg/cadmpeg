@@ -149,3 +149,24 @@ fn whole_curves_around_an_ellipse_need_no_arrangement() {
     assert_eq!(whole.outer, vec![BoundaryUse::whole(id("ellipse"))]);
     assert_eq!(region([0.0, PI]), None);
 }
+
+#[test]
+fn a_mirrored_text_leaves_the_regions_of_the_curves_beside_it() {
+    for label in ["synthetic-text-4", "synthetic-text-5"] {
+        let text = crate::test_support::sketch_text::text_fixture_records()
+            .iter()
+            .find(|case| case.label == label)
+            .unwrap()
+            .decode();
+        let mut entities = square(0.0);
+        entities.push(SketchEntity::new(
+            id("text"),
+            sketch(),
+            SketchGeometry::Text(Box::new(text)),
+        ));
+        let region = TrimmedRegions::within(1.0e-6)
+            .region(&entities, &sketch(), &left_half(), NO_HOLES)
+            .expect("the left half");
+        assert_eq!(region.outer.len(), 4, "{label}");
+    }
+}

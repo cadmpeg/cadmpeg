@@ -9,20 +9,26 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::sketch::{
     EntityForm, Planar, PlanarCurve, SketchEntity, SketchText, TextAlign, TextContent, TextLayout,
+    TextMirror,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteReal, Length};
 
 use super::{PlanarRecords, Points, Scope, Sketches};
+use crate::design::decode::sketch::sketch_text_flips;
 use crate::design::sketches::{
     SketchConstraint, SketchConstraintDefinition as Kind, SketchEntity as Stored,
 };
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::sketch_geometry::{SketchText as Record, SketchTextLayout};
+use cadmpeg_f3d_native::records::sketch_geometry::{
+    SketchText as Record, SketchTextLayout, TextPlacement,
+};
 
 pub(super) struct Layouts<'a> {
     records: HashMap<&'a SketchEntityId, Option<&'a SketchConstraint>>,
@@ -92,6 +98,9 @@ impl<'a> Layouts<'a> {
                         .curve(path)
                         .is_some_and(|curve| !matches!(curve, PlanarCurve::Point(_))) =>
                 {
+                    if text.mirror.is_some() {
+                        return native("is mirrored along a path", losses);
+                    }
                     Some(TextLayout::Path {
                         curve: path.clone(),
                         reversed: None,
@@ -104,6 +113,22 @@ impl<'a> Layouts<'a> {
             None => return native("has no anchor, frame or path", losses),
         };
         if let Some(placement) = stored.placement() {
+            let at = if placement.turned_over {
+                let Some(at) = layout.as_ref().and_then(|layout| match layout {
+                    TextLayout::Frame(frame) => {
+                        turned_over_start(frame, &placement, points, scope.linear)
+                    }
+                    TextLayout::Path { .. } => None,
+                }) else {
+                    return native(
+                        "is turned over and has no frame of lines at its anchor",
+                        losses,
+                    );
+                };
+                at
+            } else {
+                placement.anchor
+            };
             let Some(anchor) = SketchEntity::text_anchor_id(id) else {
                 return native("has no valid anchor identity", losses);
             };
@@ -114,8 +139,20 @@ impl<'a> Layouts<'a> {
                 anchor,
                 id.clone(),
                 entity.sketch.clone(),
-                placement.anchor,
+                at,
             ));
+            if placement.turned_over
+                && matches!(text.vertical, Some(TextAlign::Start | TextAlign::End))
+            {
+                losses.push(F3dLossCode::SketchTextAlignmentAssumed.note(format!(
+                    "sketch text {id} is turned over; its vertical alignment is stated on the assumption that the top and the bottom of its frame turn over with it"
+                )));
+            }
+            if stored.alignment().is_none() && text.mirror.is_some() {
+                losses.push(F3dLossCode::SketchTextAlignmentAssumed.note(format!(
+                    "sketch text {id} has a horizontal flip and stores no alignment; it is aligned on the assumption that the flip mirrors it about its anchor"
+                )));
+            }
         }
         if let Some(Some(constraint)) = relation {
             self.consumed.insert(&constraint.id);
@@ -157,6 +194,41 @@ impl<'a> Layouts<'a> {
     }
 }
 
+/// The corner of `frame` at which a text with the rotation of `placement` and
+/// no turn starts, in a frame that starts at the anchor of `placement` and
+/// runs along the turned-over axes.
+fn turned_over_start(
+    frame: &[SketchEntityId],
+    placement: &TextPlacement<FinitePoint2>,
+    points: &Points<'_>,
+    linear: f64,
+) -> Option<FinitePoint2> {
+    let (sin, cos) = placement.rotation.get().portable_sin_cos();
+    let anchor = placement.anchor.get();
+    let mut left = f64::INFINITY;
+    let mut top = f64::NEG_INFINITY;
+    let mut bottom = f64::INFINITY;
+    for line in frame {
+        let PlanarCurve::Line { start, end } = points.curve(line)? else {
+            return None;
+        };
+        for point in [start.get(), end.get()] {
+            let (u, v) = (point.u - anchor.u, point.v - anchor.v);
+            left = left.min(u * cos + v * sin);
+            let up = v * cos - u * sin;
+            top = top.max(up);
+            bottom = bottom.min(up);
+        }
+    }
+    if left.abs() > linear || top.abs() > linear || bottom >= -linear {
+        return None;
+    }
+    FinitePoint2::new(Point2::new(
+        anchor.u - bottom * sin,
+        anchor.v + bottom * cos,
+    ))
+}
+
 fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
     let height = match stored.layout {
         SketchTextLayout::TextexTag {
@@ -188,8 +260,21 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
         }
         _ => Dimension::Literal(Length::new(stored.height.get()).ok_or("has invalid height")?),
     };
+    let flips = sketch_text_flips(stored).ok_or("has a flip of unknown meaning")?;
+    let turned_over = stored
+        .placement()
+        .is_some_and(|placement| placement.turned_over);
+    if (turned_over || flips.horizontal || flips.vertical) && stored.text.contains(['\n', '\r']) {
+        return Err("is mirrored and has several lines".to_owned());
+    }
+    let mirror = match (flips.horizontal, flips.vertical != turned_over) {
+        (false, false) => None,
+        (true, false) => Some(TextMirror::Horizontal),
+        (false, true) => Some(TextMirror::Vertical),
+        (true, true) => Some(TextMirror::Both),
+    };
     let (horizontal, vertical) = match stored.alignment() {
-        None => (None, None),
+        None => (flips.horizontal.then_some(TextAlign::End), None),
         Some(alignment) => {
             let horizontal = match alignment.horizontal {
                 1 => TextAlign::Start,
@@ -198,6 +283,8 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
                 unknown => return Err(format!("has unknown horizontal alignment {unknown}")),
             };
             let vertical = match alignment.vertical {
+                1 if turned_over => TextAlign::Start,
+                2 if turned_over => TextAlign::End,
                 1 => TextAlign::End,
                 2 => TextAlign::Start,
                 3 => TextAlign::Center,
@@ -217,6 +304,7 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
             .and_then(|w| FiniteReal::new(w.get()))
             .map(Dimension::Literal),
         angle: stored.placement().map(|p| Dimension::Literal(p.rotation)),
+        mirror,
         horizontal,
         vertical,
         ..TextContent::new(NonBlankString::new(stored.text.clone()).ok_or("has blank content")?)
