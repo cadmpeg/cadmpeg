@@ -2837,6 +2837,151 @@ discriminants = { header = "any other input" }
 witness = "code:crates/cadmpeg-codec-brep/src/detect.rs"
 
 # --------------------------------------------------------------------------
+# Triangle mesh files
+# --------------------------------------------------------------------------
+# Each reader names the row that its leading bytes select; a file that is not
+# of the format is refused before a row is named.
+
+[format.stl]
+complete = false
+
+[[dialect]]
+id = "stl:binary"
+title = "STL, binary"
+discriminants = { layout = "80-byte header, u32 count, 50-byte facets" }
+witness = "code:crates/cadmpeg-codec-stl/src/read.rs"
+
+[[dialect]]
+id = "stl:ascii"
+title = "STL, ASCII"
+discriminants = { leading = "solid" }
+witness = "code:crates/cadmpeg-codec-stl/src/read.rs"
+
+[[dialect]]
+id = "stl:unknown"
+unknown_kind = "refused-residual"
+title = "STL file with an undeclared encoding"
+discriminants = { encoding = "none of the declared ones" }
+witness = "code:crates/cadmpeg-codec-stl/src/read.rs"
+
+[format.obj]
+complete = false
+aliases = ["wavefront"]
+
+[[dialect]]
+id = "obj:polygons"
+title = "Wavefront OBJ, polygonal"
+discriminants = { statements = "v and f" }
+witness = "code:crates/cadmpeg-codec-obj/src/read.rs"
+
+[[dialect]]
+id = "obj:unknown"
+unknown_kind = "refused-residual"
+title = "OBJ file with an undeclared encoding"
+discriminants = { encoding = "none of the declared ones" }
+witness = "code:crates/cadmpeg-codec-obj/src/read.rs"
+
+[format.3mf]
+complete = false
+
+[[dialect]]
+id = "3mf:core"
+title = "3MF core"
+discriminants = { member = "3D/*.model" }
+witness = "code:crates/cadmpeg-codec-3mf/src/read.rs"
+
+[[dialect]]
+id = "3mf:unknown"
+unknown_kind = "refused-residual"
+title = "3MF file with an undeclared encoding"
+discriminants = { encoding = "none of the declared ones" }
+witness = "code:crates/cadmpeg-codec-3mf/src/read.rs"
+
+[format.ply]
+complete = false
+
+[[dialect]]
+id = "ply:ascii"
+title = "PLY, ASCII"
+discriminants = { format = "ascii 1.0" }
+witness = "code:crates/cadmpeg-codec-ply/src/read.rs"
+
+[[dialect]]
+id = "ply:binary-little-endian"
+title = "PLY, little-endian binary"
+discriminants = { format = "binary_little_endian 1.0" }
+witness = "code:crates/cadmpeg-codec-ply/src/read.rs"
+
+[[dialect]]
+id = "ply:binary-big-endian"
+title = "PLY, big-endian binary"
+discriminants = { format = "binary_big_endian 1.0" }
+witness = "code:crates/cadmpeg-codec-ply/src/read.rs"
+
+[[dialect]]
+id = "ply:unknown"
+unknown_kind = "refused-residual"
+title = "PLY file with an undeclared encoding"
+discriminants = { encoding = "none of the declared ones" }
+witness = "code:crates/cadmpeg-codec-ply/src/read.rs"
+
+[format.off]
+complete = false
+
+[[dialect]]
+id = "off:ascii"
+title = "OFF, ASCII"
+discriminants = { leading = "OFF" }
+witness = "code:crates/cadmpeg-codec-off/src/read.rs"
+
+[[dialect]]
+id = "off:unknown"
+unknown_kind = "refused-residual"
+title = "OFF file with an undeclared encoding"
+discriminants = { encoding = "none of the declared ones" }
+witness = "code:crates/cadmpeg-codec-off/src/read.rs"
+
+[format.gltf]
+complete = false
+aliases = ["glb"]
+
+[[dialect]]
+id = "gltf:json-2.0"
+title = "glTF 2.0 JSON"
+discriminants = { asset_version = "2.0" }
+witness = "code:crates/cadmpeg-codec-gltf/src/read.rs"
+
+[[dialect]]
+id = "gltf:glb-2.0"
+title = "glTF 2.0 binary"
+discriminants = { magic = "glTF" }
+witness = "code:crates/cadmpeg-codec-gltf/src/read.rs"
+
+[[dialect]]
+id = "gltf:unknown"
+unknown_kind = "refused-residual"
+title = "glTF file with an undeclared encoding"
+discriminants = { encoding = "none of the declared ones" }
+witness = "code:crates/cadmpeg-codec-gltf/src/read.rs"
+
+[format.dae]
+complete = false
+aliases = ["collada"]
+
+[[dialect]]
+id = "dae:collada-1"
+title = "COLLADA 1"
+discriminants = { root = "COLLADA" }
+witness = "code:crates/cadmpeg-codec-dae/src/read.rs"
+
+[[dialect]]
+id = "dae:unknown"
+unknown_kind = "refused-residual"
+title = "COLLADA file with an undeclared encoding"
+discriminants = { encoding = "none of the declared ones" }
+witness = "code:crates/cadmpeg-codec-dae/src/read.rs"
+
+# --------------------------------------------------------------------------
 # Autodesk DWF and DWFx (.dwf, .dwfx)
 # --------------------------------------------------------------------------
 # Autodesk Design Web Format uses three container generations:

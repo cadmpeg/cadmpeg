@@ -8,7 +8,7 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{BesideOperation, Feature, FeatureOperation, FuzzyTolerance};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
-use cadmpeg_ir::design::options::{Boolean, LoopNesting, Targets};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, LoopNesting, Targets};
 use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::regions::Arrangement;
@@ -447,6 +447,23 @@ fn lower_each<'a>(
                 );
                 let sketch = sketch::lower(ir, source, members, &parameters, owner, losses)
                     .map_err(context)?;
+                let cuts = matches!(
+                    &extrude.output.boolean,
+                    Some(Boolean::Apply {
+                        op: BooleanOp::Cut,
+                        ..
+                    })
+                );
+                if sketch.loops.total > 1 && extrude.loops == Some(LoopNesting::EveryLevel) {
+                    return Err(refuse(
+                        "every-level nesting fills the inner loops of a profile",
+                    ));
+                }
+                if sketch.loops.outer > 1 && !cuts {
+                    return Err(refuse(
+                        "a profile of separate areas gives several solids in one body",
+                    ));
+                }
                 steps.push(Step {
                     body: index,
                     sketch,

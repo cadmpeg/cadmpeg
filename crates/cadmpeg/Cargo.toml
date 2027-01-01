@@ -24,6 +24,7 @@ default = [
   "cadmpeg-registry/default",
   # generated: default formats
   "3dxml",
+  "3mf",
   "alibre",
   "brep",
   "brlcad",
@@ -34,6 +35,7 @@ default = [
   "ckd",
   "cocreate",
   "creo",
+  "dae",
   "dgn",
   "dwf",
   "dwg",
@@ -42,6 +44,7 @@ default = [
   "f3d",
   "fbx",
   "fcstd",
+  "gltf",
   "idf",
   "idx",
   "ifc",
@@ -53,10 +56,13 @@ default = [
   "mjcf",
   "nwd",
   "nx",
+  "obj",
+  "off",
   "onshape",
   "openscad",
   "plasticity",
   "pln",
+  "ply",
   "prc",
   "pvz",
   "qif",
@@ -71,6 +77,7 @@ default = [
   "solidcraft",
   "solidedge",
   "step",
+  "stl",
   "svg",
   "topsolid",
   "u3d",
@@ -89,6 +96,7 @@ default = [
 # encoding. Direct codec dependencies are needed only by CLI tests.
 # generated: format features
 3dxml = ["cadmpeg-registry/3dxml"]
+3mf = ["cadmpeg-registry/3mf"]
 alibre = ["cadmpeg-registry/alibre"]
 brep = ["cadmpeg-registry/brep", "fcstd"]
 brlcad = ["cadmpeg-registry/brlcad"]
@@ -99,6 +107,7 @@ cgr = ["cadmpeg-registry/cgr"]
 ckd = ["cadmpeg-registry/ckd"]
 cocreate = ["cadmpeg-registry/cocreate"]
 creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
+dae = ["cadmpeg-registry/dae"]
 dgn = ["cadmpeg-registry/dgn"]
 dwf = ["cadmpeg-registry/dwf"]
 dwg = ["cadmpeg-registry/dwg"]
@@ -107,6 +116,7 @@ edrawings = ["cadmpeg-registry/edrawings"]
 f3d = ["cadmpeg-registry/f3d", "dep:cadmpeg-codec-f3d"]
 fbx = ["cadmpeg-registry/fbx"]
 fcstd = ["cadmpeg-registry/fcstd", "dep:cadmpeg-codec-freecad"]
+gltf = ["cadmpeg-registry/gltf"]
 idf = ["cadmpeg-registry/idf"]
 idx = ["cadmpeg-registry/idx"]
 ifc = ["cadmpeg-registry/ifc"]
@@ -118,10 +128,13 @@ kompas = ["cadmpeg-registry/kompas"]
 mjcf = ["cadmpeg-registry/mjcf"]
 nwd = ["cadmpeg-registry/nwd"]
 nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
+obj = ["cadmpeg-registry/obj"]
+off = ["cadmpeg-registry/off"]
 onshape = ["cadmpeg-registry/onshape", "step"]
 openscad = ["cadmpeg-registry/openscad"]
 plasticity = ["cadmpeg-registry/plasticity"]
 pln = ["cadmpeg-registry/pln"]
+ply = ["cadmpeg-registry/ply"]
 prc = ["cadmpeg-registry/prc"]
 pvz = ["cadmpeg-registry/pvz"]
 qif = ["cadmpeg-registry/qif"]
@@ -136,6 +149,7 @@ slvs = ["cadmpeg-registry/slvs"]
 solidcraft = ["cadmpeg-registry/solidcraft"]
 solidedge = ["cadmpeg-registry/solidedge"]
 step = ["cadmpeg-registry/step", "dep:cadmpeg-codec-step"]
+stl = ["cadmpeg-registry/stl"]
 svg = ["cadmpeg-registry/svg"]
 topsolid = ["cadmpeg-registry/topsolid"]
 u3d = ["cadmpeg-registry/u3d"]

@@ -17,6 +17,7 @@ categories = ["encoding", "parser-implementations", "graphics"]
 cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-ir.workspace = true
+cadmpeg-mesh.workspace = true
 
 [dev-dependencies]
 cadmpeg-check.workspace = true

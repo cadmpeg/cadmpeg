@@ -12,6 +12,7 @@ mod catalog;
 mod descriptors;
 mod disposition;
 mod encoders;
+mod facets;
 mod format;
 mod identify;
 mod registry;
@@ -25,6 +26,7 @@ mod views;
 #[cfg(test)]
 mod integration_tests;
 
+pub use cadmpeg_mesh::Faceted;
 pub use catalog::{
     AmbiguousDetection, DetectionOutcome, InputCatalog, InputDescriptor, ResolveSourceError,
     ResolvedSource, Selection,
@@ -34,6 +36,7 @@ pub use disposition::{
     Disposition, LadderLevel, ReadDisposition, UnknownDisposition, WriteDisposition,
 };
 pub use encoders::build_encoder;
+pub use facets::faceted_for;
 pub use format::Format;
 pub use identify::{
     read_and_resolve_seekable_source, resolve_and_inspect_with, InspectError, Inspected,

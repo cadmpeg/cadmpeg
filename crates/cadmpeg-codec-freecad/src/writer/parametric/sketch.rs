@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-mod boundary;
+pub(super) mod boundary;
 mod constraints;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +19,7 @@ use cadmpeg_ir::design::selection::{Anchor, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 use cadmpeg_ir::transform::Transform;
 
 use self::constraints::{Constraint, Selector};
@@ -41,6 +41,14 @@ enum Curve {
         radius: f64,
         construction: bool,
     },
+    /// An arc that runs counterclockwise.
+    Arc {
+        center: FinitePoint2,
+        radius: f64,
+        start: f64,
+        end: f64,
+        construction: bool,
+    },
     Point {
         point: FinitePoint2,
         construction: bool,
@@ -53,9 +61,19 @@ pub(super) struct SketchPlan {
     offset: Transform,
     geometry: Vec<Curve>,
     constraints: Vec<Constraint>,
+    pub(super) loops: boundary::Loops,
 }
 
 const INFINITE_LINE_REACH_MM: f64 = 50.0;
+
+/// The end of an arc from `start` to `end` as an angle after `start`.
+fn counterclockwise_end(start: f64, end: f64) -> f64 {
+    if end > start {
+        end
+    } else {
+        start + (end - start).rem_euclid(std::f64::consts::TAU)
+    }
+}
 
 fn segment_of(through: FinitePoint2, direction: UnitVector2) -> Option<[FinitePoint2; 2]> {
     let (at, [du, dv]) = (through.get(), direction.get());
@@ -149,7 +167,7 @@ fn sketch_frame(
         return Err(refuse("sketch solver state is unresolved or inconsistent"));
     }
     match plane.inputs.as_slice() {
-        [] if frame.z_axis == UnitVector3::Z_AXIS => (),
+        [] => (),
         [input] if xy_support(input, owner) => (),
         [ConstructionInput {
             role: None,
@@ -268,6 +286,18 @@ pub(super) fn lower(
                 radius: radius.get(),
                 construction,
             },
+            PlanarCurve::Arc {
+                center,
+                radius,
+                start,
+                end,
+            } if start != end => Curve::Arc {
+                center: *center,
+                radius: radius.get(),
+                start: start.get(),
+                end: counterclockwise_end(start.get(), end.get()),
+                construction,
+            },
             PlanarCurve::Point(point) if construction => Curve::Point {
                 point: *point,
                 construction,
@@ -290,12 +320,12 @@ pub(super) fn lower(
         );
         geometry.push(item);
     }
-    boundary::check(&geometry, ir.tolerances.linear.get())?;
+    let loops = boundary::loops(&geometry, ir.tolerances.linear.get())?;
     if !sketch.loops.is_empty() {
         dropped(
             losses,
             sketch.id.as_str(),
-            "sketch loop inventory replaced by a single profile",
+            "sketch loop inventory replaced by the profile of all curves",
         );
     }
     let mut joins = Vec::new();
@@ -313,7 +343,28 @@ pub(super) fn lower(
             let (position, expected) = match (target.curve(&geometry), &role.role) {
                 (Some(Curve::Line { start, .. }), DefiningRole::Start) => (1, start.get()),
                 (Some(Curve::Line { end, .. }), DefiningRole::End) => (2, end.get()),
-                (Some(Curve::Circle { center, .. }), DefiningRole::Center) => (3, center.get()),
+                (
+                    Some(Curve::Arc {
+                        center,
+                        radius,
+                        start,
+                        ..
+                    }),
+                    DefiningRole::Start,
+                ) => (1, boundary::on_circle(center.get(), *radius, *start)),
+                (
+                    Some(Curve::Arc {
+                        center,
+                        radius,
+                        end,
+                        ..
+                    }),
+                    DefiningRole::End,
+                ) => (2, boundary::on_circle(center.get(), *radius, *end)),
+                (
+                    Some(Curve::Circle { center, .. } | Curve::Arc { center, .. }),
+                    DefiningRole::Center,
+                ) => (3, center.get()),
                 _ => return Err(refuse(format!("invalid point role on {}", point.id))),
             };
             if (point_at.u - expected.u).hypot(point_at.v - expected.v) > linear {
@@ -358,6 +409,7 @@ pub(super) fn lower(
         offset,
         geometry,
         constraints: lowered_constraints,
+        loops,
     })
 }
 
@@ -443,6 +495,35 @@ impl SketchPlan {
                                     ("NormalZ", "1".into()),
                                     ("AngleXU", "0".into()),
                                     ("Radius", radius.to_string()),
+                                ],
+                                vec![],
+                            ),
+                            *construction,
+                        )
+                    }
+                    Curve::Arc {
+                        center,
+                        radius,
+                        start,
+                        end,
+                        construction,
+                    } => {
+                        let center = center.get();
+                        (
+                            "Part::GeomArcOfCircle",
+                            value(
+                                "ArcOfCircle",
+                                &[
+                                    ("CenterX", center.u.to_string()),
+                                    ("CenterY", center.v.to_string()),
+                                    ("CenterZ", "0".into()),
+                                    ("NormalX", "0".into()),
+                                    ("NormalY", "0".into()),
+                                    ("NormalZ", "1".into()),
+                                    ("AngleXU", "0".into()),
+                                    ("Radius", radius.to_string()),
+                                    ("StartAngle", start.to_string()),
+                                    ("EndAngle", end.to_string()),
                                 ],
                                 vec![],
                             ),

@@ -55,7 +55,7 @@ use super::shape::{append_shell_with_attrs, MeshData};
 use super::structure::{Component, NodeMatrix, Structure, RIGID_MATRIX_TOL};
 use super::tree::{ClaimedSide, SegmentTree};
 use crate::loss::EdrawingsLossCode;
-use crate::mesh_brep::{
+use cadmpeg_mesh::brep::{
     add_mesh_body, MeshBrepError, MeshBrepOptions, MeshInput, MAX_POSITIONS, MAX_TRIANGLES,
 };
 
@@ -1123,6 +1123,7 @@ pub(super) fn emit(
         ctx.retain_bytes(mesh_bytes, RETAIN_MESH)?;
         let face_start = ir.geometry.faces.len();
         let input = MeshInput {
+            namespace: ["edrawings", "model"],
             scope,
             name: Some(&name),
             color: prepared.body_app.base_color,

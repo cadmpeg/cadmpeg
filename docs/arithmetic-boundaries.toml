@@ -131,6 +131,11 @@ modules = [
     "src/xml.rs",
 ]
 
+[cadmpeg-codec-3mf]
+modules = [
+    "src/read.rs",
+]
+
 [cadmpeg-codec-alibre]
 modules = [
     "src/assembly.rs",
@@ -512,6 +517,11 @@ modules = [
     "src/topology.rs",
 ]
 
+[cadmpeg-codec-dae]
+modules = [
+    "src/read.rs",
+]
+
 [cadmpeg-codec-dgn]
 modules = [
     "src/v7.rs",
@@ -592,17 +602,6 @@ modules = [
     "src/hsf/tree.rs",
     "src/hsf/walk.rs",
     "src/hsf/walk/records.rs",
-    "src/mesh_brep.rs",
-    "src/mesh_brep/adjacency.rs",
-    "src/mesh_brep/emit.rs",
-    "src/mesh_brep/loops.rs",
-    "src/mesh_brep/mesh.rs",
-    "src/mesh_brep/nesting.rs",
-    "src/mesh_brep/regions.rs",
-    "src/mesh_brep/repair.rs",
-    "src/mesh_brep/runs.rs",
-    "src/mesh_brep/simplify.rs",
-    "src/mesh_brep/weld.rs",
     "src/package.rs",
     "src/stream.rs",
 ]
@@ -1030,6 +1029,11 @@ modules = [
     "src/writer/raw_member.rs",
 ]
 
+[cadmpeg-codec-gltf]
+modules = [
+    "src/read.rs",
+]
+
 [cadmpeg-codec-idf]
 modules = [
     "src/decode.rs",
@@ -1378,6 +1382,16 @@ modules = [
     "src/scan_notes.rs",
 ]
 
+[cadmpeg-codec-obj]
+modules = [
+    "src/read.rs",
+]
+
+[cadmpeg-codec-off]
+modules = [
+    "src/read.rs",
+]
+
 [cadmpeg-codec-onshape]
 modules = [
     "src/archive.rs",
@@ -1424,6 +1438,11 @@ modules = [
     "src/container.rs",
     "src/metadata.rs",
     "src/quicklz.rs",
+]
+
+[cadmpeg-codec-ply]
+modules = [
+    "src/read.rs",
 ]
 
 [cadmpeg-codec-prc]
@@ -2032,6 +2051,11 @@ modules = [
     "src/target.rs",
 ]
 
+[cadmpeg-codec-stl]
+modules = [
+    "src/read.rs",
+]
+
 [cadmpeg-codec-svg]
 modules = [
     "src/decode.rs",
@@ -2366,6 +2390,21 @@ modules = [
     "src/mass.rs",
     "src/model_file.rs",
     "src/parts.rs",
+]
+
+[cadmpeg-mesh]
+modules = [
+    "src/brep.rs",
+    "src/brep/adjacency.rs",
+    "src/brep/emit.rs",
+    "src/brep/loops.rs",
+    "src/brep/mesh.rs",
+    "src/brep/nesting.rs",
+    "src/brep/regions.rs",
+    "src/brep/repair.rs",
+    "src/brep/runs.rs",
+    "src/brep/simplify.rs",
+    "src/brep/weld.rs",
 ]
 
 [cadmpeg-parasolid]

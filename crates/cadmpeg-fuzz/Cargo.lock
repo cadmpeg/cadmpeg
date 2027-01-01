@@ -249,6 +249,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-mesh",
 ]
 
 [[package]]
@@ -930,6 +931,15 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-measure",
+ "cadmpeg-tessellate",
+]
+
+[[package]]
+name = "cadmpeg-mesh"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
  "cadmpeg-tessellate",
 ]
 

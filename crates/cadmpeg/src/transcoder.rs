@@ -579,6 +579,18 @@ pub(crate) fn prepare_opened<'a>(
             .admit_edit(edit)
             .map_err(|error| error.with_load(&document))?;
     }
+    if let Some(faceted) = faceted(&document, target.selection.format, source)
+        .map_err(|error| ApplicationError::from(error).with_load(&document))?
+    {
+        for loss in &faceted.losses {
+            eprintln!(
+                "warning: {}: {}",
+                cadmpeg_ir::report::strictness::code_name(&loss.code),
+                loss.message
+            );
+        }
+        document.replace_by_bodies(faceted.ir, faceted.losses);
+    }
     let mut write_strictness = policy.strictness.write();
     if let Some(simulation) = policy.simulation {
         add_simulation(&mut document, simulation, &source.options.policy)
@@ -615,6 +627,24 @@ pub(crate) fn prepare_opened<'a>(
         write_strictness,
         missing_states: policy.missing_states,
     })
+}
+
+/// The faceted form of a document of meshes for a target of exact faces.
+fn faceted(
+    document: &LoadedDocument,
+    target: Format,
+    source: &SourceRequest<'_>,
+) -> Result<Option<cadmpeg_registry::Faceted>, cadmpeg_core::CodecError> {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let ctx = cadmpeg_core::decode::DecodeContext::for_loaded_input_with_demand(
+        &arena,
+        &source.options.policy,
+        document.input_bytes,
+        source.options.demand,
+    )?;
+    let faceted = cadmpeg_registry::faceted_for(&ctx, document.ir(), target)?;
+    ctx.finish_session()?;
+    Ok(faceted)
 }
 
 fn add_simulation(

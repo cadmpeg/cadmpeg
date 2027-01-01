@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "stl"
+name = "STL"
+scopes = ["stl"]
+codec = "StlCodec"
+extensions = ["stl"]
+
+[write]
+extensions = ["stl"]
+binary = true

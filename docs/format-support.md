@@ -115,6 +115,13 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | TopSolid (`.TopPrt`, `.TopAsm`, and `.top`)                   | L0    |
 | MuJoCo MJCF `.xml` and `.mjcf`                                | L0    |
 | URDF `.urdf`                                                  | L0    |
+| STL `.stl`                                                    | L0    |
+| Wavefront OBJ `.obj`                                          | L0    |
+| 3MF `.3mf`                                                    | L0    |
+| Stanford PLY `.ply`                                           | L0    |
+| OFF `.off`                                                    | L0    |
+| glTF 2.0 `.gltf` and `.glb`                                   | L0    |
+| COLLADA `.dae`                                                | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1982,6 +1989,129 @@ Content detection, the name of a model, and the counts of its elements establish
 - **Write:** Writes a [link model](simulation.md#link-models) of an assembly as one file and one STL file for each mesh. Each part that moves is a link with its joint, mass, and geometry. A coupling is a `mimic`. Closed loops, motors, springs, and friction are left out and reported.
 
 See [`formats/urdf.md`](formats/urdf.md) and [`formats/urdf-open-items.md`](formats/urdf-open-items.md).
+
+## STL `.stl`
+
+**Model:** Triangle facets, binary or ASCII, without a unit.
+
+<!-- generated: dialects stl -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write   |
+| ------------- | -------- | ------- |
+| `stl:binary`  | detected | emitted |
+| `stl:ascii`   | detected | emitted |
+| `stl:unknown` | refused  | none    |
+
+<!-- /generated: dialects stl -->
+
+Read as tessellations of one root definition, and written from the tessellated faces of every shown body at its placement.
+
+## Wavefront OBJ `.obj`
+
+**Model:** Polygon faces in named objects, without a unit.
+
+<!-- generated: dialects obj -->
+
+**Ladder: L0.**
+
+| Dialect        | Read     | Write   |
+| -------------- | -------- | ------- |
+| `obj:polygons` | detected | emitted |
+| `obj:unknown`  | refused  | none    |
+
+<!-- /generated: dialects obj -->
+
+Read as tessellations of one root definition, and written from the tessellated faces of every shown body at its placement.
+
+## 3MF `.3mf`
+
+**Model:** ZIP package with mesh objects, components and build items.
+
+<!-- generated: dialects 3mf -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write   |
+| ------------- | -------- | ------- |
+| `3mf:core`    | detected | emitted |
+| `3mf:unknown` | refused  | none    |
+
+<!-- /generated: dialects 3mf -->
+
+Read as tessellations of one root definition, and written from the tessellated faces of every shown body at its placement.
+
+## Stanford PLY `.ply`
+
+**Model:** Vertex and face elements, ASCII or binary.
+
+<!-- generated: dialects ply -->
+
+**Ladder: L0.**
+
+| Dialect                    | Read     | Write   |
+| -------------------------- | -------- | ------- |
+| `ply:ascii`                | detected | none    |
+| `ply:binary-little-endian` | detected | emitted |
+| `ply:binary-big-endian`    | detected | none    |
+| `ply:unknown`              | refused  | none    |
+
+<!-- /generated: dialects ply -->
+
+Read as tessellations of one root definition, and written from the tessellated faces of every shown body at its placement.
+
+## OFF `.off`
+
+**Model:** Vertex and face lists.
+
+<!-- generated: dialects off -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write   |
+| ------------- | -------- | ------- |
+| `off:ascii`   | detected | emitted |
+| `off:unknown` | refused  | none    |
+
+<!-- /generated: dialects off -->
+
+Read as tessellations of one root definition, and written from the tessellated faces of every shown body at its placement.
+
+## glTF 2.0 `.gltf` and `.glb`
+
+**Model:** Scene of triangle primitives, Y up and in metres.
+
+<!-- generated: dialects gltf -->
+
+**Ladder: L0.**
+
+| Dialect         | Read     | Write |
+| --------------- | -------- | ----- |
+| `gltf:json-2.0` | detected | none  |
+| `gltf:glb-2.0`  | detected | none  |
+| `gltf:unknown`  | refused  | none  |
+
+<!-- /generated: dialects gltf -->
+
+Read as tessellations of one root definition.
+
+## COLLADA `.dae`
+
+**Model:** XML scene of polygon geometry with a stated unit and up axis.
+
+<!-- generated: dialects dae -->
+
+**Ladder: L0.**
+
+| Dialect         | Read     | Write |
+| --------------- | -------- | ----- |
+| `dae:collada-1` | detected | none  |
+| `dae:unknown`   | refused  | none  |
+
+<!-- /generated: dialects dae -->
+
+Read as tessellations of one root definition.
 
 ## Maintaining these profiles
 

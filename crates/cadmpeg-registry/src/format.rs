@@ -54,6 +54,21 @@ pub enum Format {
     /// URDF robot model (`.urdf`) with its meshes beside it.
     #[cfg(feature = "urdf")]
     Urdf,
+    /// STL triangle mesh.
+    #[cfg(feature = "stl")]
+    Stl,
+    /// Wavefront OBJ triangle mesh.
+    #[cfg(feature = "obj")]
+    Obj,
+    /// 3MF package.
+    #[cfg(feature = "3mf")]
+    ThreeMf,
+    /// Stanford PLY triangle mesh.
+    #[cfg(feature = "ply")]
+    Ply,
+    /// OFF triangle mesh.
+    #[cfg(feature = "off")]
+    Off,
 }
 
 impl Format {
@@ -93,6 +108,16 @@ impl Format {
             Self::Mjcf,
             #[cfg(feature = "urdf")]
             Self::Urdf,
+            #[cfg(feature = "stl")]
+            Self::Stl,
+            #[cfg(feature = "obj")]
+            Self::Obj,
+            #[cfg(feature = "3mf")]
+            Self::ThreeMf,
+            #[cfg(feature = "ply")]
+            Self::Ply,
+            #[cfg(feature = "off")]
+            Self::Off,
         ]
         .into_iter()
     }

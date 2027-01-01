@@ -15,6 +15,7 @@ members = [
   "crates/cadmpeg-lower",
   "crates/cadmpeg-mechanism",
   "crates/cadmpeg-measure",
+  "crates/cadmpeg-mesh",
   "crates/cadmpeg-parasolid",
   "crates/cadmpeg-pdf",
   "crates/cadmpeg-registry",
@@ -79,6 +80,13 @@ members = [
   "crates/cadmpeg-codec-xt",
   "crates/cadmpeg-codec-3dxml",
   "crates/cadmpeg-codec-jt",
+  "crates/cadmpeg-codec-stl",
+  "crates/cadmpeg-codec-obj",
+  "crates/cadmpeg-codec-3mf",
+  "crates/cadmpeg-codec-ply",
+  "crates/cadmpeg-codec-off",
+  "crates/cadmpeg-codec-gltf",
+  "crates/cadmpeg-codec-dae",
   "crates/cadmpeg-codec-idx",
 
   "crates/cadmpeg-codec-u3d",
@@ -193,6 +201,14 @@ cadmpeg-codec-svg = { path = "crates/cadmpeg-codec-svg", version = "=0.7.19" }
 cadmpeg-codec-cocreate = { path = "crates/cadmpeg-codec-cocreate", version = "=0.7.19" }
 
 cadmpeg-codec-brlcad = { path = "crates/cadmpeg-codec-brlcad", version = "=0.7.19" }
+cadmpeg-mesh = { path = "crates/cadmpeg-mesh", version = "=0.7.19" }
+cadmpeg-codec-stl = { path = "crates/cadmpeg-codec-stl", version = "=0.7.19" }
+cadmpeg-codec-obj = { path = "crates/cadmpeg-codec-obj", version = "=0.7.19" }
+cadmpeg-codec-3mf = { path = "crates/cadmpeg-codec-3mf", version = "=0.7.19" }
+cadmpeg-codec-ply = { path = "crates/cadmpeg-codec-ply", version = "=0.7.19" }
+cadmpeg-codec-off = { path = "crates/cadmpeg-codec-off", version = "=0.7.19" }
+cadmpeg-codec-gltf = { path = "crates/cadmpeg-codec-gltf", version = "=0.7.19" }
+cadmpeg-codec-dae = { path = "crates/cadmpeg-codec-dae", version = "=0.7.19" }
 
 # 1.0.229 is the floor, not a preference: serde_derive gained the
 # collected_deny_unknown_fields epilogue there, which is what makes

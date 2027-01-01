@@ -289,6 +289,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-3mf"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-mesh",
+ "cadmpeg-test-features",
+ "zip",
+]
+
+[[package]]
 name = "cadmpeg-codec-alibre"
 version = "0.7.19"
 dependencies = [
@@ -420,6 +432,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-dae"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-mesh",
+ "cadmpeg-test-features",
+]
+
+[[package]]
 name = "cadmpeg-codec-dgn"
 version = "0.7.19"
 dependencies = [
@@ -482,6 +504,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-mesh",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde_json",
@@ -550,6 +573,18 @@ dependencies = [
  "serde_json",
  "sha2",
  "zip",
+]
+
+[[package]]
+name = "cadmpeg-codec-gltf"
+version = "0.7.19"
+dependencies = [
+ "base64",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-mesh",
+ "cadmpeg-test-features",
+ "serde_json",
 ]
 
 [[package]]
@@ -720,6 +755,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-obj"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-mesh",
+ "cadmpeg-test-features",
+]
+
+[[package]]
+name = "cadmpeg-codec-off"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-mesh",
+ "cadmpeg-test-features",
+]
+
+[[package]]
 name = "cadmpeg-codec-onshape"
 version = "0.7.19"
 dependencies = [
@@ -773,6 +828,16 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
+]
+
+[[package]]
+name = "cadmpeg-codec-ply"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-mesh",
+ "cadmpeg-test-features",
 ]
 
 [[package]]
@@ -1006,6 +1071,16 @@ dependencies = [
  "thiserror",
  "zip",
  "zmij",
+]
+
+[[package]]
+name = "cadmpeg-codec-stl"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-mesh",
+ "cadmpeg-test-features",
 ]
 
 [[package]]
@@ -1291,6 +1366,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-mesh"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-tessellate",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+]
+
+[[package]]
 name = "cadmpeg-parasolid"
 version = "0.7.19"
 dependencies = [
@@ -1342,6 +1429,7 @@ dependencies = [
  "cadmpeg-asm",
  "cadmpeg-check",
  "cadmpeg-codec-3dxml",
+ "cadmpeg-codec-3mf",
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-brep",
  "cadmpeg-codec-brlcad",
@@ -1352,6 +1440,7 @@ dependencies = [
  "cadmpeg-codec-ckd",
  "cadmpeg-codec-cocreate",
  "cadmpeg-codec-creo",
+ "cadmpeg-codec-dae",
  "cadmpeg-codec-dgn",
  "cadmpeg-codec-dwf",
  "cadmpeg-codec-dwg",
@@ -1360,6 +1449,7 @@ dependencies = [
  "cadmpeg-codec-f3d",
  "cadmpeg-codec-fbx",
  "cadmpeg-codec-freecad",
+ "cadmpeg-codec-gltf",
  "cadmpeg-codec-idf",
  "cadmpeg-codec-idx",
  "cadmpeg-codec-ifc",
@@ -1371,10 +1461,13 @@ dependencies = [
  "cadmpeg-codec-mjcf",
  "cadmpeg-codec-nwd",
  "cadmpeg-codec-nx",
+ "cadmpeg-codec-obj",
+ "cadmpeg-codec-off",
  "cadmpeg-codec-onshape",
  "cadmpeg-codec-openscad",
  "cadmpeg-codec-plasticity",
  "cadmpeg-codec-pln",
+ "cadmpeg-codec-ply",
  "cadmpeg-codec-prc",
  "cadmpeg-codec-pvz",
  "cadmpeg-codec-qif",
@@ -1389,6 +1482,7 @@ dependencies = [
  "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
+ "cadmpeg-codec-stl",
  "cadmpeg-codec-svg",
  "cadmpeg-codec-topsolid",
  "cadmpeg-codec-u3d",
@@ -1403,6 +1497,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-measure",
+ "cadmpeg-mesh",
  "cadmpeg-parasolid",
  "cadmpeg-tessellate",
  "cadmpeg-test-features",

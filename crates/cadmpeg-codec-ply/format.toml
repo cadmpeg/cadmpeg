@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "ply"
+name = "Stanford PLY"
+scopes = ["ply"]
+codec = "PlyCodec"
+extensions = ["ply"]
+
+[write]
+extensions = ["ply"]
+binary = true

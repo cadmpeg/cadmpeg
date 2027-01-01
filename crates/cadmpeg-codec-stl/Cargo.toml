@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "cadmpeg-codec-stl"
+description = "Read and write STL mesh files."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+
+[dependencies]
+cadmpeg-core.workspace = true
+cadmpeg-ir.workspace = true
+cadmpeg-mesh.workspace = true
+
+[dev-dependencies]
+cadmpeg-core = { workspace = true, features = ["test-support"] }
+cadmpeg-ir = { workspace = true, features = ["test-support"] }
+cadmpeg-test-features.workspace = true
+
+[lints]
+workspace = true

@@ -545,6 +545,9 @@ mod tests {
         if cfg!(feature = "ifc") {
             expected.push("ifc");
         }
+        if cfg!(feature = "3mf") {
+            expected.push("3mf");
+        }
         if cfg!(feature = "dwf") {
             expected.push("dwf");
         }

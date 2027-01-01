@@ -775,6 +775,12 @@ impl DecodeResult {
         self.unchanged.as_ref()
     }
 
+    /// Borrow the report for an addition of the caller, which leaves the
+    /// document as the decode returned it.
+    pub fn report_mut(&mut self) -> &mut DecodeReport {
+        &mut self.report
+    }
+
     /// Borrow the transfer report.
     pub fn report(&self) -> &DecodeReport {
         &self.report

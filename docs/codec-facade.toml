@@ -407,3 +407,45 @@ id = "topsolid"
 names = ["TopSolidCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls TopSolidCodec directly"
+
+[[crate]]
+id = "stl"
+names = ["StlCodec"]
+fuzz = "absent"
+fuzz_reason = "the damaged-file tests call StlCodec directly"
+
+[[crate]]
+id = "obj"
+names = ["ObjCodec"]
+fuzz = "absent"
+fuzz_reason = "the damaged-file tests call ObjCodec directly"
+
+[[crate]]
+id = "3mf"
+names = ["ThreeMfCodec"]
+fuzz = "absent"
+fuzz_reason = "the damaged-file tests call ThreeMfCodec directly"
+
+[[crate]]
+id = "ply"
+names = ["PlyCodec"]
+fuzz = "absent"
+fuzz_reason = "the damaged-file tests call PlyCodec directly"
+
+[[crate]]
+id = "off"
+names = ["OffCodec"]
+fuzz = "absent"
+fuzz_reason = "the damaged-file tests call OffCodec directly"
+
+[[crate]]
+id = "gltf"
+names = ["GltfCodec"]
+fuzz = "absent"
+fuzz_reason = "the damaged-file tests call GltfCodec directly"
+
+[[crate]]
+id = "dae"
+names = ["ColladaCodec"]
+fuzz = "absent"
+fuzz_reason = "the damaged-file tests call ColladaCodec directly"

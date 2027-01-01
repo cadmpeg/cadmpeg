@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "off"
+name = "OFF"
+scopes = ["off"]
+codec = "OffCodec"
+extensions = ["off"]
+
+[write]
+extensions = ["off"]
+binary = false
