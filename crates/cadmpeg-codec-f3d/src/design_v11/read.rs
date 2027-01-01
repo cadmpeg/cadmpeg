@@ -209,6 +209,7 @@ pub(super) struct Index<'a> {
     curves: crate::design::sketch_curves::SketchCurveIndex<'a>,
     curves_by_record: FastMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
     points: HashMap<(&'a str, u64, u64), Option<&'a SketchPoint>>,
+    points_by_record: HashMap<(&'a str, u32), Option<&'a SketchPoint>>,
     origins: HashMap<&'a str, HashMap<u64, OriginEntity>>,
     component_origins: HashMap<&'a str, HashMap<String, HashMap<u64, OriginEntity>>>,
     root_component_uuids: HashMap<&'a str, String>,
@@ -748,6 +749,9 @@ impl<'a> Index<'a> {
                     ),
                     point,
                 ))
+            })),
+            points_by_record: unique_index(records.sketch_points.iter().filter_map(|point| {
+                Some(((native_stream(&point.id)?, point.record_index), point))
             })),
             origins,
             component_origins,
@@ -2229,6 +2233,19 @@ impl<'a> Read<'a> {
 
     pub(super) fn sketch_entity(&self, id: &str) -> Option<PickTarget> {
         self.sketch_entities.get(id)?.clone()
+    }
+
+    /// The sketch point at `record` of the Design stream that holds `scope`.
+    pub(super) fn sketch_point_record_target(
+        &self,
+        scope: &DesignParameterScope,
+        record: u32,
+    ) -> Option<PickTarget> {
+        let point = (*self
+            .index
+            .points_by_record
+            .get(&(native_stream(&scope.id)?, record))?)?;
+        self.sketch_entity(&point.id)
     }
 
     pub(super) fn sketch_curve_target(
