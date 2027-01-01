@@ -210,7 +210,7 @@ The body entry is a record of type `ABA79BE7-D8D2-4C17-B59B-C2035E111F77`, type 
 
 Its token string lists the `k` side tokens `3` to `k + 2`. A body entry for side tokens `3`, `4`, `5`, and `6` stores the string `3456` and the offsets `0, 1, 2, 3, 4`.
 
-**Item-tail companion.** The record of type `5FBE538E-139B-46D4-BCAF-CC796D1E1F78`, type version `0`, is a status record with the layout that operand records use. An item stores property presence `1` with no properties and no references, so the record is 33 bytes:
+**Item-tail companion.** The record of type `5FBE538E-139B-46D4-BCAF-CC796D1E1F78`, type version `0`, is a status record with the layout that operand records use. An item that computed without a message stores property presence `1` with no properties and no references, so the record is 33 bytes:
 
 | Offset | Type | Field |
 |---|---|---|
@@ -219,7 +219,9 @@ Its token string lists the `k` side tokens `3` to `k + 2`. A body entry for side
 | 20 | u8 | property presence `1` |
 | 21 | u32 | property count `0` |
 | 25 | u32 | reference count `0` |
-| 29 | u32 | item word |
+| 29 | u32 | status word |
+
+The references of the companion name the messages of the feature. Status word `0` states no message. Status word `2` states a warning: the feature can have changed the bodies, for example from cached geometry or from the picks that are left. Status word `3` states an error: the computation failed, and the state after the feature has the bodies of the state before it. The evaluation of the state after such a feature has the status `Failed`.
 
 **Record-timestamp table and parameter companion.** The record-timestamp table of a `Sketch` or `Extrude` scope uses the prefix `01 01` and lists first the record of type `5D15E992-1E93-4D79-A553-10D2624148AE` that references the component aggregate. The parameter companion is also a record of type `6CCF41D5-40BE-48ED-A834-18F3EAED6C57`: its 58-byte prefix is the record-timestamp prefix with the bytes `00 00` in place of `01 01` and an entry count of `0`, followed by the owner entry.
 

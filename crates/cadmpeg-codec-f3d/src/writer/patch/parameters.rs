@@ -2,7 +2,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
 use cadmpeg_core::bytes::{splice, Splice};
@@ -11,7 +11,7 @@ use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::codec::DecodeResult;
-use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::evaluation::{Evaluation, EvaluationStatus};
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
@@ -255,7 +255,14 @@ impl Parameters {
         )
     }
 
-    pub(super) fn stale_losses(&self, target: &CadIr, losses: &mut Vec<LossNote>) {
+    /// Charge the stored results that the parameter edits leave behind, and the
+    /// statuses of `target` that the source of `baseline` does not store.
+    pub(super) fn stale_losses(
+        &self,
+        baseline: &CadIr,
+        target: &CadIr,
+        losses: &mut Vec<LossNote>,
+    ) {
         losses.extend(ListedExportLoss::EvaluationStale.note(
             "F3D",
             "writes these parameter edits without regenerating stored geometry or history states, which may still reflect the previous values",
@@ -264,9 +271,22 @@ impl Parameters {
         let status = |status: EvaluationStatus| {
             (status != EvaluationStatus::Current).then_some(status.as_str())
         };
-        let evaluations = target.design.evaluations.iter().filter_map(|evaluation| {
-            status(evaluation.status).map(|status| format!("{} ({status})", evaluation.id))
-        });
+        let failed = |evaluation: &&Evaluation| evaluation.status == EvaluationStatus::Failed;
+        let stored = baseline
+            .design
+            .evaluations
+            .iter()
+            .filter(failed)
+            .map(|evaluation| &evaluation.id)
+            .collect::<HashSet<_>>();
+        let evaluations = target
+            .design
+            .evaluations
+            .iter()
+            .filter(|evaluation| !(failed(evaluation) && stored.contains(&evaluation.id)))
+            .filter_map(|evaluation| {
+                status(evaluation.status).map(|status| format!("{} ({status})", evaluation.id))
+            });
         let current = target.design.scopes.iter().flat_map(|scope| {
             scope.current.iter().filter_map(|state| {
                 status(state.status).map(|status| {
