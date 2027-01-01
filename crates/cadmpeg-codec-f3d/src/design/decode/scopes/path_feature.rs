@@ -1409,6 +1409,7 @@ pub(super) fn exact_path_feature_construction(
                     profile_scaling: six
                         .then(|| sweep_profile_scaling(bytes, op_offset, form))
                         .flatten(),
+                    guide_faces: sweep_guide_faces(bytes, op_offset, form),
                     chain_selection: sweep_chain_selection(scope_body, op_offset, form),
                     solid_flag: six
                         .then(|| sweep_solid_flag_offset(scope_body, op_offset, form))
@@ -1560,6 +1561,17 @@ fn sweep_names_rail(bytes: &[u8], operation: usize, form: SweepForm) -> bool {
             !names(faces) && names(rail)
         }
     }
+}
+
+/// The record that the guide-face reference of the short six-lane controls names.
+fn sweep_guide_faces(bytes: &[u8], operation: usize, form: SweepForm) -> Option<u32> {
+    let typed = match form {
+        SweepForm::ShortSix => false,
+        SweepForm::TypedShortSix => true,
+        SweepForm::Two | SweepForm::Six => return None,
+    };
+    let [faces, ..] = short_sweep_fields(typed)?;
+    cadmpeg_f3d_native::bytes::local_reference_target(bytes, operation.checked_add(faces)?, typed)
 }
 
 fn sweep_profile_scaling(

@@ -4980,6 +4980,15 @@ impl DesignParameterScope {
         }
     }
 
+    /// The record of the group of guide faces that a short six-lane `Sweep`
+    /// scope names.
+    pub fn sweep_guide_faces(&self) -> Option<u32> {
+        match &self.payload {
+            DesignScopePayload::Sweep(Some(sweep)) => sweep.construction.as_ref()?.guide_faces,
+            _ => None,
+        }
+    }
+
     pub fn sweep_profile(&self) -> Option<&DesignSketchProfileOperand> {
         match &self.payload {
             DesignScopePayload::Sweep(value) => value
