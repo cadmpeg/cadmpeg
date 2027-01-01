@@ -348,10 +348,16 @@ fn the_note_of_an_assumed_reference_name_holds_the_stored_name() {
     assert!(assumed[0].contains(&stored), "{assumed:?}");
 }
 
-/// The u32 value 50 after the text is `2` and a NUL unit.
+/// The u32 value 50 after the text is `2` and a NUL unit, and the value 58 is `:`.
 #[test]
 fn a_reference_name_with_a_value_directly_after_it_is_unread() {
-    for (text, expected) in [("part.ipt2", 1), ("Gehäuse.ipt2", 1), ("part.ipt:12", 0)] {
+    let texts = [
+        ("part.ipt2", 1),
+        ("Gehäuse.ipt2", 1),
+        ("part.ipt:", 1),
+        ("part.ipt:12", 0),
+    ];
+    for (text, expected) in texts {
         let (models, assumed, unread) = reference_names(utf16le_bytes(&[text]));
         assert_eq!((models.len(), assumed.len()), (0, 0), "{text}");
         assert_eq!(unread, expected, "{text}");

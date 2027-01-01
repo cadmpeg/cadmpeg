@@ -111,7 +111,8 @@ fn counting(name: &str, others: &[&str]) -> ReferenceModel {
 
 #[test]
 fn a_reference_name_is_in_doubt_only_if_its_bytes_allow_another_start_or_end() {
-    let [n35, n48, n49] = [35, 48, 49].map(name_of_length);
+    let [n35, n48, n49, n58] = [35, 48, 49, 58].map(name_of_length);
+    let colon = 58_u16.to_le_bytes().to_vec();
     let value = 50_u32.to_le_bytes().to_vec();
     let cases: Vec<(Vec<u8>, Vec<Option<ReferenceModel>>)> = vec![
         // No path can hold the units beside the name.
@@ -169,6 +170,14 @@ fn a_reference_name_is_in_doubt_only_if_its_bytes_allow_another_start_or_end() {
         ([counted("筐体.ipt"), value.clone()].concat(), vec![None]),
         ([counted("part.ipt:1"), value.clone()].concat(), vec![]),
         ([counted("筐体.ipt:1"), value].concat(), vec![]),
+        // `:` is 58. Before a digit it starts the number of an occurrence label.
+        ([counted("part.ipt"), colon.clone()].concat(), vec![None]),
+        ([counted("筐体.ipt"), colon.clone()].concat(), vec![None]),
+        (
+            [counted("part.ipt"), counted(&n58)].concat(),
+            vec![None, Some(counting(&format!("part.ipt:{n58}"), &[&n58]))],
+        ),
+        ([counted("part.ipt:1"), colon].concat(), vec![]),
         (
             [counted("part.ipt"), counted(&n49)].concat(),
             vec![None, Some(counting(&format!("part.ipt1{n49}"), &[&n49]))],

@@ -424,7 +424,9 @@ fn names_in<'a, T>(
                 };
                 if is_model_extension(extension) && (start > 0 || cut_before) {
                     is_name = next.is_empty() && start > 0;
-                    unread |= !is_name && !next.starts_with(':');
+                    let number = next.strip_prefix(':').unwrap_or_default();
+                    let label = number.starts_with(|ch: char| ch.is_ascii_digit());
+                    unread |= !is_name && !label;
                 }
             }
             let model = is_name.then(|| {
