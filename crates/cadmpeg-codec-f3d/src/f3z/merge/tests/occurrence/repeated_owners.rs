@@ -143,6 +143,7 @@ fn check_repeated_owners(placements: usize) {
         joints: Vec::new(),
         histories: std::collections::BTreeMap::new(),
         linear_tolerances: std::collections::HashMap::new(),
+        replaced: std::collections::BTreeMap::new(),
     }
     .merge(&mut ir, &mut report, &mut fidelity, &table)
     .unwrap();

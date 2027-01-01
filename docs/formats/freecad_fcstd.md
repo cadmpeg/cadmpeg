@@ -3823,6 +3823,10 @@ The `SourceFidelity.codec_digests` of a `Full` FCStd decode (CADIR §3.1, Rule B
 | --- | --- |
 | `fcstd_uncarried_local_sha256` | Every neutral record, the source metadata, and every native record outside the `entries`, `extensions`, `objects`, and `properties` arenas, without `scope`. |
 
+The digest shows no edit of a record in those four arenas, so a document that agrees with it can still have been edited. Only an unedited document (CADIR §3.1, Rule B) is written as its source file.
+
+A design decode that keeps the native records also retains the framing of the archive as `fcstd:file:archive-framing#0`: the ZIP records, the bytes between them, and each member that no other record holds as the archive stores it, in file order. The stream of that record is `archive-framing`. An `entries` record holds a member that the decoder reads, and the retained record of a given-up part holds the stored bytes of a given-up member. The writer puts the source file together from the framing and these records along the `physical_ledger` spans. It writes that file only where the spans divide it without a gap or an overlap, each member is used once, the framing is used up, and the SHA-256 of the file is `decode_digest`. It patches otherwise.
+
 ## 14. Given-up parts and strict floors
 
 The decoder gives up a part (CADIR §3.3) in these cases:
@@ -3993,6 +3997,10 @@ out.
 A FreeCAD placement is a rotation and a translation, and FreeCAD reads a scaled, mirrored, or sheared
 shape location as an invalid shape. The writer applies such a body placement to the geometry of the
 body. A body whose geometry has no form under its placement is left out.
+
+The export places each body once for each instance in the current state of the product. An occurrence
+that states no placement stands at the origin of its owner, and `fcstd/writer.placement-assumed` names
+it. `fcstd/writer.record-omitted` names a part of the current state that does not resolve.
 
 FreeCAD computes no parameter curves when it reads a text B-rep. A curved face whose edges have none
 has no area and no closed boundary there. The writer states a parameter curve for each use of an

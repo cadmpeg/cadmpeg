@@ -3,7 +3,7 @@
 
 use crate::pointer;
 use crate::xmt::NonNullXmt;
-use crate::xt::framing::{read_sequence_at, read_xmt, skip_sequence_at};
+use crate::xt::framing::{identity_starts, read_sequence_at, read_xmt, skip_sequence_at};
 use crate::xt::layout::{ChartLayout, NurbsLayout};
 use crate::xt::node_kind::NodeKind;
 use crate::xt::record::FixedLayout;
@@ -140,9 +140,7 @@ fn member_of_feature_frame(stream: &[u8], pos: usize) -> bool {
         NonNullXmt::try_from(references[1]).ok()?;
         stream.get(pos..at).map(|_| ())
     };
-    let identity_at = pos + 2;
-    frame(identity_at).is_some()
-        || (stream.get(identity_at) == Some(&0xff) && frame(identity_at + 1).is_some())
+    identity_starts(stream, pos, false).any(|at| frame(at).is_some())
 }
 
 fn payload_shift(stream: &[u8], pos: usize, kind: NodeKind, header_shift: usize) -> Option<usize> {

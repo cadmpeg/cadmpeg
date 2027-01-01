@@ -9,7 +9,7 @@ use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::products::{decisive_path, InstanceState, Occurrence};
 
 /// Why an instance is out of the current product.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Absence {
     /// The rollback excludes the feature that creates the occurrence.
     RolledBack,

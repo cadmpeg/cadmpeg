@@ -190,7 +190,7 @@ fn parses_all_value_types_in_little_and_big_endian() {
         assert_eq!(summary.author.as_deref(), Some("Designer"));
         assert_eq!(
             summary.user_properties,
-            vec![("Prop\u{00e9}".to_owned(), "val".to_owned())]
+            std::collections::BTreeMap::from([("Prop\u{00e9}".to_owned(), "val".to_owned())])
         );
     }
 }

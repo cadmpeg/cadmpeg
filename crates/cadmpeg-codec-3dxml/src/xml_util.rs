@@ -108,7 +108,6 @@ pub(crate) fn parse_rgba_color_node(node: Node<'_, '_>) -> ColorParse {
         || !(0.0..=1.0).contains(&r)
         || !(0.0..=1.0).contains(&g)
         || !(0.0..=1.0).contains(&b)
-        || !(0.0..=1.0).contains(&a)
     {
         return ColorParse::Invalid;
     }
@@ -189,5 +188,28 @@ pub(crate) fn trimmed_text(node: Node<'_, '_>) -> Option<String> {
         None
     } else {
         Some(text.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod alpha_tests {
+    use super::{parse_rgba_color_node, ColorParse};
+
+    #[test]
+    fn a_wrong_alpha_keeps_red_green_and_blue() {
+        let document =
+            roxmltree::Document::parse(r#"<c red="0.1" green="0.2" blue="0.3" alpha="1.2"/>"#)
+                .unwrap();
+        let ColorParse::Color(color) = parse_rgba_color_node(document.root_element()) else {
+            panic!("a colour");
+        };
+        assert_eq!(
+            crate::tessellation::rgba_to_ir_color(color).map(|(color, refused)| (
+                color.b(),
+                color.a(),
+                refused
+            )),
+            Some((0.3, 1.0, true))
+        );
     }
 }

@@ -4,6 +4,8 @@
 
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{bounded_len, index_from_u32};
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::layout::property_sets_header as header;
 use crate::wire::tokens::ByteOrder;
@@ -100,7 +102,9 @@ pub(crate) struct SummaryInformation {
     pub(crate) build_level: Option<String>,
     pub(crate) saved_unix_seconds: Option<u32>,
     pub(crate) author: Option<String>,
-    pub(crate) user_properties: Vec<(String, String)>,
+    pub(crate) user_properties: BTreeMap<String, String>,
+    /// Properties whose records disagree. Each keeps its first stated value.
+    pub(crate) disagreeing: BTreeSet<String>,
 }
 
 impl SummaryInformation {
@@ -112,6 +116,78 @@ impl SummaryInformation {
             && self.saved_unix_seconds.is_none()
             && self.author.is_none()
             && self.user_properties.is_empty()
+    }
+
+    /// Add what a later record states to what earlier records stated.
+    pub(crate) fn merge(&mut self, later: Self) {
+        let disagreeing = &mut self.disagreeing;
+        keep_first(
+            &mut self.last_save_version,
+            later.last_save_version,
+            "last_save_version",
+            disagreeing,
+        );
+        keep_first(
+            &mut self.first_streamed,
+            later.first_streamed,
+            "first_streamed_version",
+            disagreeing,
+        );
+        keep_first(
+            &mut self.minimal_version_to_read,
+            later.minimal_version_to_read,
+            "minimal_version_to_read",
+            disagreeing,
+        );
+        keep_first(
+            &mut self.build_level,
+            later.build_level,
+            "build_level",
+            disagreeing,
+        );
+        keep_first(
+            &mut self.saved_unix_seconds,
+            later.saved_unix_seconds,
+            "last_saved_unix_seconds",
+            disagreeing,
+        );
+        keep_first(&mut self.author, later.author, "author", disagreeing);
+        for (key, value) in later.user_properties {
+            self.state_user_property(key, value);
+        }
+        self.disagreeing.extend(later.disagreeing);
+    }
+
+    fn state_user_property(&mut self, key: String, value: String) {
+        match self.user_properties.entry(key) {
+            Entry::Vacant(entry) => {
+                entry.insert(value);
+            }
+            Entry::Occupied(entry) if *entry.get() != value => {
+                self.disagreeing
+                    .insert(format!("user_property_{}", entry.key()));
+            }
+            Entry::Occupied(_) => {}
+        }
+    }
+}
+
+/// The first stated value stays. A later one that differs names the property.
+fn keep_first<T: PartialEq>(
+    held: &mut Option<T>,
+    stated: Option<T>,
+    property: &str,
+    disagreeing: &mut BTreeSet<String>,
+) {
+    let Some(stated) = stated else {
+        return;
+    };
+    match held {
+        None => *held = Some(stated),
+        Some(held) if *held != stated => {
+            disagreeing.insert(property.to_owned());
+        }
+        Some(_) => {}
     }
 }
 
@@ -277,27 +353,29 @@ pub(crate) fn parse_summary(data: &[u8]) -> Option<SummaryInformation> {
             SUMMARY_SET => {
                 has_summary_set = true;
                 for entry in set.properties {
+                    let mut stated = SummaryInformation::default();
                     match (entry.key, entry.value) {
                         ("LastSaveVersion", PropertyValue::Text(bytes)) => {
-                            summary.last_save_version = parse_save_version(bytes);
+                            stated.last_save_version = parse_save_version(bytes);
                         }
                         ("FirstStreamed", PropertyValue::Text(bytes)) => {
-                            summary.first_streamed = parse_save_version(bytes);
+                            stated.first_streamed = parse_save_version(bytes);
                         }
                         ("MinimalVersionToRead", PropertyValue::Text(bytes)) => {
-                            summary.minimal_version_to_read = non_blank_utf8(bytes);
+                            stated.minimal_version_to_read = non_blank_utf8(bytes);
                         }
                         ("CATBuildLevel", PropertyValue::Text(bytes)) => {
-                            summary.build_level = non_blank_utf8(bytes);
+                            stated.build_level = non_blank_utf8(bytes);
                         }
                         ("OMBDocument_0001", PropertyValue::U32(seconds)) if seconds > 0 => {
-                            summary.saved_unix_seconds = Some(seconds);
+                            stated.saved_unix_seconds = Some(seconds);
                         }
                         ("Author", PropertyValue::Text(bytes)) => {
-                            summary.author = non_blank_utf8(bytes);
+                            stated.author = non_blank_utf8(bytes);
                         }
                         _ => {}
                     }
+                    summary.merge(stated);
                 }
             }
             USER_PROPERTIES_SET => {
@@ -306,7 +384,7 @@ pub(crate) fn parse_summary(data: &[u8]) -> Option<SummaryInformation> {
                         if let (Some(key), Some(value)) =
                             (non_blank_str(entry.key), non_blank_utf8(bytes))
                         {
-                            summary.user_properties.push((key, value));
+                            summary.state_user_property(key, value);
                         }
                     }
                 }

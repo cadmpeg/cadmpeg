@@ -44,6 +44,8 @@ pub(crate) struct Persistence<'a> {
 
 pub(crate) struct UnreadableEntry<'a> {
     pub(crate) name: String,
+    /// The bytes of the member as the archive stores them.
+    pub(crate) stored: &'a [u8],
     part: Part<'a>,
     error: CodecError,
 }
@@ -221,7 +223,12 @@ pub(crate) fn scan<'a>(
             part = part.contained_in(Identity::new(containing).map_err(CodecError::malformed)?);
         }
         unreadable_names.insert(name.clone());
-        unreadable.push(UnreadableEntry { name, part, error });
+        unreadable.push(UnreadableEntry {
+            name,
+            stored: stored.window(),
+            part,
+            error,
+        });
         Ok(())
     };
     open_members(ctx, &archive, &mut accept)?;

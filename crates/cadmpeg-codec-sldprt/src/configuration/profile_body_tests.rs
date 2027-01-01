@@ -107,6 +107,7 @@ fn projected(
             read: &mut read,
             histories: &native.feature_histories,
             exact,
+            sweep_assumptions: &mut crate::resolved_features::sweeps::SweepAssumptions::default(),
         },
         crate::resolved_features::lane_cache::CachedLanes {
             lanes: &native.feature_input_lanes,

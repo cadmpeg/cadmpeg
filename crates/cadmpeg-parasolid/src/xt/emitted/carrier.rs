@@ -218,6 +218,21 @@ pub(crate) fn polyline_chart(nodes: &[(f64, Point3)]) -> Option<NurbsCurve> {
     NurbsCurve::from_lanes(1, knots, poles, None, false).ok()
 }
 
+/// The cache fit tolerance of each procedural record that states one.
+pub(super) fn cache_fit_tolerances<'a, K: 'a, M: FromIterator<(&'a K, f64)>>(
+    records: impl IntoIterator<
+        Item = (
+            &'a K,
+            Option<cadmpeg_ir::geometry::legacy_cache::FitTolerance>,
+        ),
+    >,
+) -> M {
+    records
+        .into_iter()
+        .filter_map(|(id, tolerance)| Some((id, tolerance?.get())))
+        .collect()
+}
+
 /// Runs each chart that `model` still holds as stored through the vertices of
 /// the edges on it, by [`through_vertices`] within the fit tolerance of its
 /// construction. The parameters of the chart, and with them its edges and
@@ -247,14 +262,12 @@ pub(crate) fn run_charts_through_vertices(model: &mut Topology) {
             }
         }
     }
-    let tolerances: BTreeMap<_, _> = model
-        .procedural_curves
-        .iter()
-        .filter_map(|procedural| {
-            let tolerance = procedural.cache_fit_tolerance()?.get();
-            Some((&procedural.id, tolerance))
-        })
-        .collect();
+    let tolerances: BTreeMap<_, _> = cache_fit_tolerances(
+        model
+            .procedural_curves
+            .iter()
+            .map(|procedural| (&procedural.id, procedural.cache_fit_tolerance())),
+    );
     for curve in &mut model.curves {
         let CurveGeometry::Procedural {
             construction,

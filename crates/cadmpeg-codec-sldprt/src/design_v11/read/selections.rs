@@ -20,6 +20,7 @@ use crate::records::{
 use crate::resolved_features::component_paths::{
     compact_edge_path_value, compact_edge_selection_set_value, component_path_terminal_feature,
 };
+use crate::resolved_features::holes::catalog;
 use crate::resolved_features::hops::selection_hops_with;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::projections::{
@@ -32,8 +33,10 @@ use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::terminations::{compact_surface_selection_value, WalkedFace};
 use crate::sole;
+use crate::stored::NATIVE_TO_IR;
 use crate::word::{class_tag_at, class_tag_before};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_ir::design::ops::dressup::StandardSize;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::super::names::Persistent;
@@ -333,7 +336,20 @@ impl Read<'_> {
 
     pub(in crate::design_v11) fn thread_pitch(&self, record: &records::Feature) -> Option<f64> {
         let values = self.held(record, ExactProfiles::thread_values)?;
-        (values.per_mm.to_bits() != 1.0_f64.to_bits()).then(|| values.per_mm.recip())
+        let on_axis = || {
+            let per_mm = values.per_mm?;
+            (per_mm.to_bits() != 1.0_f64.to_bits()).then(|| per_mm.recip())
+        };
+        let stored = values.pitch.map(|pitch| pitch * NATIVE_TO_IR);
+        stored.or_else(on_axis)
+    }
+
+    /// The standard that the thread's own record states.
+    pub(in crate::design_v11) fn thread_standard(
+        &self,
+        record: &records::Feature,
+    ) -> Option<StandardSize> {
+        catalog::standard_size(self.held(record, ExactProfiles::thread_values)?.names)
     }
 
     pub(in crate::design_v11) fn turn_end(&self, record: &records::Feature) -> Option<u32> {
