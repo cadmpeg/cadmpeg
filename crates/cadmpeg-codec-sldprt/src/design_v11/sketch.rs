@@ -85,7 +85,7 @@ use super::ops::{
 use super::parameters::Entries;
 use super::profile_check;
 
-mod curves;
+pub(super) mod curves;
 mod helpers;
 pub(super) mod points;
 pub(super) mod records;

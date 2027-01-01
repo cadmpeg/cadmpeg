@@ -6542,12 +6542,28 @@ pub(crate) mod held_point_old {
 pub(crate) mod modeled_thread_method_block {
     /// Record length in bytes. Spec §Extrusion feature objects.
     pub(crate) const LEN: usize = 74;
-    /// Offset of `zero_lead` (`bytes[28]`). Spec §Extrusion feature objects.
+    /// Offset of `zero_lead` (`bytes[8]`). Spec §Extrusion feature objects.
     pub(crate) const ZERO_LEAD: usize = 0;
+    /// Offset of `lead_first` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const LEAD_FIRST: usize = 8;
+    /// Offset of `zero_12` (`bytes[4]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_12: usize = 12;
+    /// Offset of `lead_second` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const LEAD_SECOND: usize = 16;
+    /// Offset of `zero_20` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_20: usize = 20;
     /// Offset of `method` (`u32`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const METHOD: usize = 28;
-    /// Offset of `zero_tail` (`bytes[42]`). Spec §Extrusion feature objects.
-    pub(crate) const ZERO_TAIL: usize = 32;
+    /// Offset of `end_reference` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const END_REFERENCE: usize = 32;
+    /// Offset of `zero_36` (`bytes[4]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_36: usize = 36;
+    /// Offset of `tail_first` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const TAIL_FIRST: usize = 40;
+    /// Offset of `tail_second` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const TAIL_SECOND: usize = 44;
+    /// Offset of `zero_tail` (`bytes[26]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_TAIL: usize = 48;
 }
 
 /// Byte offsets for the `loft_group_member_tail` record.

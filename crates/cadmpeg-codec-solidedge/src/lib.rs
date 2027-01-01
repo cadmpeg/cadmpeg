@@ -11,6 +11,7 @@
 //! <!-- /generated: capability solidedge -->
 
 mod assembly;
+mod axis_source;
 mod body_records;
 mod body_targets;
 mod brep;

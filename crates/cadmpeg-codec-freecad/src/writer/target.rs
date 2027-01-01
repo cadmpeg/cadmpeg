@@ -278,10 +278,12 @@ fn states_model(ir: &CadIr) -> bool {
     super::parametric::has_history(ir) || !ir.geometry.bodies.is_empty()
 }
 
-/// Constructs a schema 4 document from the design history. Where a feature has
-/// no `FreeCAD` form, the document holds the geometry stored behind it and the
-/// features that follow, or, where no stored state allows that, the bodies and
-/// the product structure.
+/// Constructs a schema 4 document from the design history. The parametric plan
+/// writes a history that it holds completely. The design writer writes one with
+/// a revolution, hole, pattern, fillet or chamfer beside the evaluated bodies.
+/// Where another feature has no `FreeCAD` form, the document holds the geometry
+/// stored behind it and the features that follow, or, where no stored state
+/// allows that, the bodies and the product structure.
 fn construct(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     let ir = input.ir();
     if !super::parametric::has_history(ir) {
@@ -291,6 +293,9 @@ fn construct(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<ExportBo
         Err(CodecError::NotImplemented(reason)) => reason,
         planned => return planned,
     };
+    if super::design::exceeds_parametric(ir) {
+        return super::synthesis::plan_with_design(ctx, input, &reason);
+    }
     if let Some((at, reason)) = super::parametric::refusal(ctx, ir) {
         if let Some(body) = super::parametric::plan_over_stored(ctx, ir, at, &reason)? {
             return Ok(body);
