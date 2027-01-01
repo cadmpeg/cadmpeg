@@ -260,7 +260,9 @@ fn offset_recipe_parent_record(source: &Source<'_>) -> Option<u32> {
     source
         .read
         .sole_type(&stream, path)
-        .is_some_and(cadmpeg_f3d_native::records::feature::path_features::pipe::is_recipe)
+        .is_some_and(
+            cadmpeg_f3d_native::records::feature::path_features::pipe::is_recipe_of_any_version,
+        )
         .then_some(path)
 }
 

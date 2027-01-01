@@ -19,6 +19,7 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{ConfigurationRef, Member, Position};
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
+use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, IdentityNamespace, OccurrenceId, ProductDefinitionId};
@@ -170,6 +171,33 @@ pub(super) fn project(
             &unread_extents,
         ),
     );
+    for feature in &ir.design.features {
+        let FeatureOperation::Sweep(sweep) = &feature.definition.operation else {
+            continue;
+        };
+        let (code, text) = match &sweep.path.picks {
+            Picks::Named(picks)
+                if picks
+                    .as_slice()
+                    .iter()
+                    .any(|pick| matches!(pick.target, PickTarget::Sketch(_))) =>
+            {
+                (
+                    crate::loss::CreoLossCode::FeatureSweepPathInferred,
+                    "The path of the sweep is assumed to be the sketch whose curves its reference list names, because the order of the curves is unread",
+                )
+            }
+            Picks::Named(_) => (
+                crate::loss::CreoLossCode::FeatureSweepPathInferred,
+                "The path of the sweep is assumed to be the sketch curves that its reference list names",
+            ),
+            Picks::Unread | Picks::Rule { .. } => (
+                crate::loss::CreoLossCode::FeatureSweepPathUnresolved,
+                "The path of the sweep is unread; its reference list names no one path of sketch curves",
+            ),
+        };
+        losses.extend(code.notes_about(text, &[feature.id.to_string()]));
+    }
     for record in &timeline {
         if let Operation::Hole(hole) = &record.operation {
             if matches!(
@@ -219,6 +247,21 @@ pub(super) fn project(
         crate::loss::CreoLossCode::FeatureWallOperandsUnresolved,
         "The material side, and each unresolved profile and thickness operand, of flat walls is unread",
         |operation| matches!(operation, Operation::Wall { .. }),
+    );
+    name_records(
+        crate::loss::CreoLossCode::FeatureSweepSectionConstantAssumed,
+        "The section of the sweep is assumed to stay constant along its path",
+        |operation| matches!(operation, Operation::Sweep(_)),
+    );
+    name_records(
+        crate::loss::CreoLossCode::FeatureSweepFormAssumed,
+        "Only the feature form states the sweep along a path; no name record states its recipe",
+        |operation| matches!(operation, Operation::Sweep(sweep) if sweep.form_only),
+    );
+    name_records(
+        crate::loss::CreoLossCode::FeatureSweepSolidInferred,
+        "The sweep is assumed to make a solid because it has a cap face at both ends",
+        |operation| matches!(operation, Operation::Sweep(sweep) if sweep.solid.is_some()),
     );
     name_records(
         crate::loss::CreoLossCode::FeatureHoleDirectionAssumed,
@@ -273,6 +316,7 @@ pub(super) fn mark_inferred(
         .filter(|record| match &record.operation {
             Operation::Extrude(extrude) => extrude.effect.is_inferred(),
             Operation::Revolve(revolve) => revolve.effect.is_inferred(),
+            Operation::Sweep(sweep) => sweep.effect.is_inferred(),
             _ => false,
         })
         .map(|record| &record.id)

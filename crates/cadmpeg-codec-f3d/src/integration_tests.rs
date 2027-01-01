@@ -11,6 +11,7 @@ mod body_display;
 mod body_map_selectors;
 mod body_presentation_owners;
 mod body_reference_tails;
+mod cached_profile_faces;
 mod cam;
 mod cc0_controller;
 mod component_insert_moved;

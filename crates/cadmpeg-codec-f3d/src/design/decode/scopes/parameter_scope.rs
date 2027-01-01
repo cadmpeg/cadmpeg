@@ -59,9 +59,8 @@ use super::fixed_parameters::exact_fixed_fillet_parameters;
 use super::full_round::full_round_list;
 use super::hole::exact_hole_construction;
 use super::path_feature::{
-    exact_path_feature_construction, loft_lists_loss, loft_version_losses,
+    exact_path_feature_construction, loft_lists_loss, loft_settings_loss, loft_version_losses,
     marker_one_revolve_assumed_length, referenced_revolve_reference_loss,
-    three_flag_loft_settings_loss,
 };
 use super::pattern::exact_circular_pattern_construction_with_owners;
 use super::pattern::exact_rectangular_pattern_construction;
@@ -396,6 +395,19 @@ fn read_streams(
             .unwrap_or_default();
         let paste_metadata = metadata.as_ref().filter(|_| needs_browser_metadata);
         let paste_nodes = super::base_feature::PasteNodes {
+            placed: if body_owners
+                .values()
+                .flatten()
+                .all(TimelineBodyOwner::pastes)
+            {
+                HashMap::new()
+            } else {
+                super::base_feature::placed_bodies(
+                    bytes,
+                    &records,
+                    crate::design::decode::meta::bulk_stream_types(types, &entry.name),
+                )
+            },
             sources: paste_metadata
                 .and_then(|metadata| {
                     super::super::meta::scan_design_primary_frames(scan, &entry.name, metadata)
@@ -1361,7 +1373,7 @@ fn decode_header_chunk(
                 value,
             ) = &construction
             {
-                losses.extend(three_flag_loft_settings_loss(bytes, &scope, value));
+                losses.extend(loft_settings_loss(bytes, &scope, value));
                 losses.extend(loft_lists_loss(&scope, value));
                 let type_version = class_types
                     .get(&scope.class_tag.code())
@@ -2456,6 +2468,20 @@ fn scope_reference_table_ends_at(
             .any(|offset| start.checked_add(offset) == Some(count_at))
 }
 
+/// The bytes from the GUID count of a scope to its reference count: the
+/// count, 36 code units and three zero bytes.
+const GUID_TO_REFERENCE_COUNT: usize = 4 + 2 * 36 + 3;
+
+/// Whether `count_at` is the zero reference count of a `Fillet` scope without a
+/// set: it stands three zero bytes after the GUID of the scope.
+fn empty_fillet_table_at(bytes: &[u8], count_at: usize) -> bool {
+    let guid_end = count_at
+        .checked_sub(GUID_TO_REFERENCE_COUNT)
+        .and_then(|at| crate::design::decode::text::fixed_guid_end(bytes, at));
+    View::u32_le_at(bytes, count_at) == Some(0)
+        && guid_end.is_some_and(|end| zeros_in(bytes, end..count_at))
+}
+
 /// The associated-reference count and closing-reference presence of an
 /// `Assemble` scope tail longer than the 88-byte fixed form: each associated
 /// reference adds eleven bytes, and a closing reference to the scope adds ten
@@ -2895,6 +2921,14 @@ fn parse_registered_parameter_scope(
             {
                 continue;
             }
+            // The GUID of a `Fillet` without a set stands as far from the end
+            // of the scope as the name in a 104-byte tail.
+            if at
+                .checked_add(GUID_TO_REFERENCE_COUNT)
+                .is_some_and(|count_at| empty_fillet_table_at(bytes, count_at))
+            {
+                continue;
+            }
             let kind = selected
                 .as_ref()
                 .map_or(kind.as_str(), scope::DesignFeatureKind::as_str);
@@ -3050,7 +3084,12 @@ fn parse_registered_parameter_scope(
                 && history_state_id.is_none()
                 && count_at.checked_add(4) == Some(reference_table_end)
                 && super::position::empty_reference_table_at(bytes, count_at, operation_base);
+            let empty_fillet_table = kind == scope::DesignFeatureKind::Fillet
+                && history_state_id.is_none()
+                && count_at.checked_add(4) == Some(reference_table_end)
+                && empty_fillet_table_at(bytes, count_at);
             if !empty_position_table
+                && !empty_fillet_table
                 && !scope_reference_table_ends_at(
                     kind.as_str(),
                     start,

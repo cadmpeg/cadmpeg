@@ -120,6 +120,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::ops::shared::JointKind;
 use cadmpeg_ir::design::ops::surface::MeshKind;
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::CadIr;
@@ -1563,6 +1564,9 @@ pub(super) enum Role {
     Delete,
     /// A geometry item that was never computed ([`Tail::uncomputed`]).
     Uncomputed,
+    /// A geometry item that adds no body and stores one identity as its state
+    /// and as the state before it, which no one history is found for.
+    Unchanged,
 }
 
 impl Role {
@@ -1579,7 +1583,7 @@ impl Role {
         self == Role::Assembly
             || matches!(
                 self,
-                Role::Move | Role::Removal | Role::Outside | Role::Uncomputed
+                Role::Move | Role::Removal | Role::Outside | Role::Uncomputed | Role::Unchanged
             ) && *kind == Kind::NoState
             || matches!(kind, Kind::Owned { .. })
     }
@@ -1651,6 +1655,20 @@ fn role(operation: &FeatureOperation) -> Role {
         },
         _ => Role::Geometry,
     }
+}
+
+/// Whether `operation` places the copies of a `DerivedInstance` scope.
+fn copies_components(operation: &FeatureOperation) -> bool {
+    let settings = match operation {
+        FeatureOperation::MirrorComponents(mirror) => &mirror.source_settings,
+        FeatureOperation::Place(place) => &place.source_settings,
+        FeatureOperation::PlaceSet(set) => &set.source_settings,
+        _ => return false,
+    };
+    settings
+        .get("f3d:item_kind")
+        .and_then(NativeOption::literal_text)
+        == Some("DerivedInstance")
 }
 
 pub(super) fn configuration<'a>(
@@ -2966,10 +2984,31 @@ fn holding(
         emitted
             .iter()
             .filter(|planned| entries[planned.entry].moves == Moves::Holds)
+            .filter(|planned| entries[planned.entry].role != Role::Unchanged)
             .filter(|planned| !proof.is_unchanged_at(planned.entry))
             .map(|planned| entries[planned.entry].feature.as_str()),
         "features ",
         " store no history state: the state after each is taken to be the state that each history holds at it, as such an item changes no history.",
+    )
+}
+
+fn holding_one_identity(
+    definition: &ProductDefinitionId,
+    entries: &[Entry<'_>],
+    emitted: &[Planned],
+    proof: &unchanged::Proof<'_, '_>,
+) -> Option<LossNote> {
+    scope_features_loss(
+        definition,
+        F3dLossCode::HistoryStateHeld,
+        emitted
+            .iter()
+            .filter(|planned| entries[planned.entry].moves == Moves::Holds)
+            .filter(|planned| entries[planned.entry].role == Role::Unchanged)
+            .filter(|planned| !proof.is_unchanged_at(planned.entry))
+            .map(|planned| entries[planned.entry].feature.as_str()),
+        "features ",
+        " add no body and store one identity as the state after them and the state before them, and no one history is found for it: the state after each is taken to be the state that each history holds at it, as such an item changes no history.",
     )
 }
 
@@ -3114,7 +3153,7 @@ impl PoseGap {
                     matches!(entry.moves, Moves::Yes | Moves::Holds)
                         && !entry.stateless
                         && !entry.creates
-                        && entry.role != Role::Uncomputed
+                        && !matches!(entry.role, Role::Uncomputed | Role::Unchanged)
                 })
                 .map(item)
                 .collect(),
@@ -3252,7 +3291,7 @@ fn tails_assumed(
         }
         losses.push(F3dLossCode::HistoryStateTailAssumed.note(format!(
             "scope {definition}: no timeline position joins the states {} of {}, which it stores after state {state} of feature {feature}. They are the states of scopes that the timeline does not list, or of items whose scope tail is not read; the current state is taken to hold their change.",
-            later.iter().collect::<crate::loss::named_records::NamedRecords>(),
+            join(later.iter().map(String::as_str)),
             history.blob.stream
         )));
     }
@@ -3491,9 +3530,7 @@ fn stop_note(
     (!features.is_empty()).then(|| {
         code.note(format!(
             "scope {definition}: the states after features {} are {outcome}: {}.",
-            features
-                .iter()
-                .collect::<crate::loss::named_records::NamedRecords>(),
+            join(features),
             stop.reason
         ))
     })
@@ -3773,8 +3810,10 @@ fn inherited_bodies(definition: &ProductDefinitionId, inherited: &BTreeSet<&str>
     out
 }
 
-fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> crate::loss::named_records::NamedRecords {
-    items.into_iter().collect()
+/// Every id of `items`. A feature with a held, inferred or omitted state is
+/// named by the loss of its scope alone, so the loss names each of them.
+pub(super) fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
+    items.into_iter().collect::<Vec<_>>().join(", ")
 }
 
 enum BlobSource<'s> {
@@ -4663,17 +4702,18 @@ impl<'r> Reader<'r, '_> {
         let pose_gap = PoseGap::new(&scope.definition, &entries, &planned[..emitted]);
         self.losses.extend(pose_gap.loss(|_| false));
         *self.pose_gap = Some(pose_gap);
-        self.losses.extend(holding(
-            &scope.definition,
+        let proof = unchanged::Proof::new(
             &entries,
-            &planned[..emitted],
-            &unchanged::Proof::new(
-                &entries,
-                &histories,
-                &inferred,
-                (self.tails, &self.evidence),
-            ),
-        ));
+            &histories,
+            &inferred,
+            (self.tails, &self.evidence),
+        );
+        let emitted_items = &planned[..emitted];
+        let losses = [
+            holding(&scope.definition, &entries, emitted_items, &proof),
+            holding_one_identity(&scope.definition, &entries, emitted_items, &proof),
+        ];
+        self.losses.extend(losses.into_iter().flatten());
         self.losses.extend(removals_unread(
             &scope.definition,
             &entries,
@@ -4745,6 +4785,22 @@ impl<'r> Reader<'r, '_> {
             })
     }
 
+    /// Whether `feature` is stored geometry that holds no body and no mesh.
+    fn adds_nothing(&self, feature: &FeatureId, configuration: Option<&ConfigurationId>) -> bool {
+        self.ir
+            .feature_definition_in(feature, configuration)
+            .is_ok_and(|definition| {
+                matches!(
+                    &definition.operation,
+                    FeatureOperation::Stored {
+                        bodies: Some(bodies),
+                        tessellations,
+                        ..
+                    } if bodies.is_empty() && tessellations.is_empty()
+                )
+            })
+    }
+
     fn entry(
         &self,
         member: &'r Member,
@@ -4761,6 +4817,18 @@ impl<'r> Reader<'r, '_> {
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
         let context = role == Role::Context;
+        // A component-mirror item stores its states in the scopes of the
+        // components that it creates.
+        let copies = || {
+            self.ir
+                .feature_definition_in(feature, configuration)
+                .is_ok_and(|definition| copies_components(&definition.operation))
+        };
+        let role = if tail.is_none() && copies() {
+            Role::Geometry
+        } else {
+            role
+        };
         let role = match role.settled(tail.map(|tail| tail.state.is_some())) {
             Role::Geometry
                 if !histories.is_empty()
@@ -4768,6 +4836,15 @@ impl<'r> Reader<'r, '_> {
                     && !self.is_form(feature, configuration) =>
             {
                 Role::Uncomputed
+            }
+            Role::Geometry
+                if !histories.is_empty()
+                    && tail.is_some_and(|tail| {
+                        tail.state.is_some() && tail.state == tail.previous
+                    })
+                    && self.adds_nothing(feature, configuration) =>
+            {
+                Role::Unchanged
             }
             role => role,
         };
@@ -4788,7 +4865,14 @@ impl<'r> Reader<'r, '_> {
                     "its scope tail flags state {state} as holding no current result"
                 ))
             }
-            Some((tail, Some(state))) => bind(histories, &tail, state),
+            Some((tail, Some(state))) => {
+                let kind = bind(histories, &tail, state);
+                if role == Role::Unchanged && kind.unplaced() {
+                    Kind::NoState
+                } else {
+                    kind
+                }
+            }
         };
         let owned = self.owned.get(stream, *record).filter(|_| !stateless);
         let kind = match owned {
