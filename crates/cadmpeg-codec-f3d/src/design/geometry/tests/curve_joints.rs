@@ -60,6 +60,22 @@ fn face_count(entities: &[SketchEntity], work: &ProfileGeometryWork) -> Option<u
     .map(|faces| faces.len())
 }
 
+/// The number of faces when the crossings of the curves are nodes too.
+fn crossed_face_count(entities: &[SketchEntity]) -> Option<usize> {
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::curve_arrangement_faces(
+            &sketch_with_loops(sketch_id(), &[]),
+            entities,
+            TOLERANCE,
+            &local_profile_work(),
+            ctx,
+            true,
+        )
+    })
+    .unwrap()
+    .map(|faces| faces.len())
+}
+
 #[test]
 fn two_arcs_of_one_circle_up_to_rounding_meet_only_at_their_ends() {
     for (center, radius) in [((0.0, 0.0), 10.0 + 1.0e-12), ((1.0e-13, 0.0), 10.0)] {
@@ -110,11 +126,7 @@ fn a_line_that_cuts_a_sliver_off_an_arc_divides_the_area_beside_it() {
                 arc("round", at(0.0, -1.0), 1.0, [FRAC_PI_2 + turn, PI + turn]),
                 line("post", at(-1.0, -1.0), at(-1.0, -2.0)),
             ];
-            assert_eq!(
-                face_count(&entities, &local_profile_work()),
-                Some(3),
-                "{height} {turn}"
-            );
+            assert_eq!(crossed_face_count(&entities), Some(3), "{height} {turn}");
         }
     }
 }
