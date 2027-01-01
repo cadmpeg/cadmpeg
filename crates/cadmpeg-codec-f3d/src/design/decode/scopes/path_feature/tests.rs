@@ -63,6 +63,7 @@ fn two_lane_sweep_scope_from_corpus_admits_exact_along_and_against_distances() {
         DesignPathFeatureConstruction::Sweep(
             cadmpeg_f3d_native::records::feature::path_features::DesignSweepConstruction {
                 profile_scaling: None,
+                guide_faces: None,
                 operation: DesignExtrudeOperation::Join,
                 operation_offset: 1_148_765,
                 values: vec![

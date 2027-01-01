@@ -2566,14 +2566,16 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             scope_histories: &scope_histories,
         },
     )?;
+    let inserted_kinds = crate::history::feature_outputs::inserted_body_kinds(
+        &design.design_parameter_scopes,
+        &design.asm_histories,
+        &scope_histories,
+        &bound_outputs.made,
+    );
     design.outputs = ScopeOutputs {
         made: bound_outputs.made,
         inferred,
-        inserted_kinds: crate::history::feature_outputs::inserted_body_kinds(
-            &design.design_parameter_scopes,
-            &design.asm_histories,
-            &scope_histories,
-        ),
+        inserted_kinds,
     };
     if matches!(geometry.path, DesignPath::Geometry) {
         crate::history::discard_projection_caches(&mut design.asm_histories);

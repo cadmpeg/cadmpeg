@@ -498,6 +498,8 @@ pub(crate) enum F3dLossCode {
     FeatureFilletFullRoundFieldsOpen => ("feature.fillet-full-round-fields-open", Warning, FeatureHistoryRetained),
     /// A construction group that the prefix of a full-round Fillet does not list is read as a superseded pick.
     FeatureFilletFullRoundGroupUnlistedAssumed => ("feature.fillet-full-round-group-unlisted-assumed", Warning, FeatureHistoryRetained),
+    /// A construction group that the set list of a Fillet does not name is read as a superseded pick.
+    FeatureFilletGroupUnlistedAssumed => ("feature.fillet-group-unlisted-assumed", Warning, FeatureHistoryRetained),
     /// The center face of a full-round Fillet is the deleted face that holds the stored center point.
     FeatureFilletFullRoundCenterPointAssumed => ("feature.fillet-full-round-center-point-assumed", Warning, FeatureHistoryRetained),
     FeatureFilletMidpointOrderAssumed => ("feature.fillet-midpoint-order-assumed", Warning, FeatureHistoryRetained),
@@ -1618,6 +1620,7 @@ mod tests {
                 "feature.fillet-run-flag-unread",
                 "feature.fillet-full-round-fields-open",
                 "feature.fillet-full-round-group-unlisted-assumed",
+                "feature.fillet-group-unlisted-assumed",
                 "feature.fillet-full-round-center-point-assumed",
                 "feature.fillet-midpoint-order-assumed",
                 "feature.fillet-offset-side-assumed",
