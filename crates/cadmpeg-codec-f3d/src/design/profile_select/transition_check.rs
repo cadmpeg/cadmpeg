@@ -79,6 +79,12 @@ struct Stored {
     hole_lost: Vec<FastSet<SketchEntityId>>,
     sides: FastMap<SketchEntityId, [bool; 2]>,
     hole_sides: FastMap<SketchEntityId, [bool; 2]>,
+    /// The traversal flags that the exterior rings of all stored regions give to
+    /// their curves.
+    exterior_sides: FastMap<SketchEntityId, [bool; 2]>,
+    /// The curves of hole rings that no exterior ring names with the area on the
+    /// inside of the hole, each with its traversal flag.
+    bare_holes: FastMap<SketchEntityId, bool>,
     closed: Vec<SketchProfileRegion>,
     assumed: Vec<SketchProfileRegion>,
     complete: bool,
@@ -176,6 +182,10 @@ impl Stored {
         let whole = entries.iter().all(|(_, curves, _)| !curves.is_empty());
         for (name, curves, reversed) in entries {
             self.absent |= curves.is_empty();
+            if let (true, [curve], Some(reversed)) = (outer, curves.as_slice(), reversed) {
+                let sides = self.exterior_sides.entry(curve.clone()).or_default();
+                sides[usize::from(reversed)] = true;
+            }
             if let ([curve], true) = (curves.as_slice(), region.is_some()) {
                 if let (true, Some(reversed)) = (outer || whole, reversed) {
                     let sides = if outer {
@@ -268,6 +278,21 @@ impl Stored {
                 self.hole_lost.push(around.cloned().collect());
             }
         }
+        let exterior_sides = &self.exterior_sides;
+        let is_bare = |curve: &SketchEntityId, reversed: bool| {
+            exterior_sides
+                .get(curve)
+                .is_none_or(|sides| !sides[usize::from(!reversed)])
+        };
+        let bare = self.hole_sides.iter().filter_map(|(curve, sides)| {
+            let reversed = match sides {
+                [true, false] => false,
+                [false, true] => true,
+                _ => return None,
+            };
+            is_bare(curve, reversed).then(|| (curve.clone(), reversed))
+        });
+        self.bare_holes = bare.collect();
     }
 }
 
@@ -289,6 +314,7 @@ pub(super) fn of_extrude(
     // the side by itself.
     if let (Some(stored), ShownBy::Material) = (&mut stored, shown_by) {
         stored.sides.clear();
+        stored.bare_holes.clear();
     }
     resolution.profile_work.note_skips_of(&work);
     match stored {
@@ -658,6 +684,7 @@ fn compare(
     if !(held || left_by_edits(&regions, &stored, sketch, resolution))
         || !(named || rejoins_rings(&regions, &stored, sketch, resolution))
         || lies_on_other_sides(&regions, &stored, sketch, resolution)?
+        || fills_stored_hole(&regions, &stored, sketch, resolution)?
     {
         return Ok(Checked::Refused);
     }
@@ -1395,6 +1422,42 @@ fn lies_on_other_sides(
         }
     }
     Ok(other)
+}
+
+/// Whether one of `regions` lies inside a stored hole ring that bounds it whole,
+/// and no stored exterior ring picks the area inside the hole.
+fn fills_stored_hole(
+    regions: &[SketchProfileRegion],
+    stored: &Stored,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    for region in regions {
+        let is_bounded = region_curves(region, sketch).is_some_and(|curves| {
+            !curves.is_empty()
+                && curves
+                    .iter()
+                    .all(|curve| stored.bare_holes.contains_key(*curve))
+                && !stored.exteriors.iter().any(|ring| {
+                    let mut ring = ring.iter().peekable();
+                    ring.peek().is_some()
+                        && ring.all(|curve| lies_on(curve, curves.iter().copied(), resolution))
+                })
+        });
+        if !is_bounded {
+            continue;
+        }
+        let sides = polygons(region, sketch, resolution)?
+            .and_then(|polygons| area_sides(region, &polygons, sketch, resolution));
+        if sides.is_some_and(|sides| {
+            sides
+                .iter()
+                .all(|(curve, reversed)| stored.bare_holes.get(curve) == Some(&!*reversed))
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Each boundary curve of `region`, and whether the traversal that has the

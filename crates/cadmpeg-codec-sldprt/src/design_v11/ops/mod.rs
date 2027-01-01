@@ -64,6 +64,9 @@ pub(super) struct Foreign {
 
 #[derive(Default)]
 pub(super) struct Out {
+    /// The sketches that refer to a silhouette edge or vertex whose place the reference does not
+    /// hold.
+    silhouettes: Vec<FeatureId>,
     /// The deforms and the freeforms.
     deformations: Vec<FeatureId>,
     /// The sketches of the circular patterns whose center handle names no point at the center.
@@ -537,8 +540,14 @@ impl Out {
         notes.extend(SldprtLossCode::DesignInContextCopyUnread.notes_about(
             &self.foreign.picked,
             "an operand is an entity of another document of the assembly that the part is edited \
-             in; of the geometry that the part backs up with the reference, only the plane of a \
-             flat face that an extrude ends at is read; the rest stays in the native stream",
+             in; the geometry that the part backs up with the reference is not read and stays in \
+             the native stream",
+        ));
+        notes.extend(SldprtLossCode::DesignSketchSilhouetteUnplaced.notes_about(
+            &self.silhouettes,
+            "the sketch refers to a silhouette of a face and keeps no copy of its geometry; the \
+             pick names the face, and its native name alone keeps the surface parameters that \
+             tell which silhouette of the face the reference means",
         ));
         notes.extend(SldprtLossCode::DesignInContextConfigurationAssumed.notes_about(
             &self.foreign.configured,

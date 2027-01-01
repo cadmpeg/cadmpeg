@@ -481,6 +481,9 @@ pub(crate) enum F3dLossCode {
     HoleTerminationUnresolved => ("feature.hole-termination-unresolved", Warning, FeatureHistoryRetained),
     HoleStartFaceAssumed => ("feature.hole-start-face-assumed", Warning, FeatureHistoryRetained),
     HoleEdgeFractionAssumed => ("feature.hole-edge-fraction-assumed", Warning, FeatureHistoryRetained),
+    /// The carrier point of a Hole does not have the distances to its two
+    /// reference edges, and the distances give the position.
+    HolePositionFromDistancesAssumed => ("feature.hole-position-from-distances-assumed", Warning, FeatureHistoryRetained),
     /// Direction control `1` of a Hole of type version 3 or 4 is read as in the
     /// later versions, as travel along the carrier normal.
     HoleDirectionControlAssumed => ("feature.hole-direction-control-assumed", Warning, FeatureHistoryRetained),
@@ -498,6 +501,8 @@ pub(crate) enum F3dLossCode {
     FeatureFilletFullRoundFieldsOpen => ("feature.fillet-full-round-fields-open", Warning, FeatureHistoryRetained),
     /// A construction group that the prefix of a full-round Fillet does not list is read as a superseded pick.
     FeatureFilletFullRoundGroupUnlistedAssumed => ("feature.fillet-full-round-group-unlisted-assumed", Warning, FeatureHistoryRetained),
+    /// A construction group that the set list of a Fillet does not name is read as a superseded pick.
+    FeatureFilletGroupUnlistedAssumed => ("feature.fillet-group-unlisted-assumed", Warning, FeatureHistoryRetained),
     /// The center face of a full-round Fillet is the deleted face that holds the stored center point.
     FeatureFilletFullRoundCenterPointAssumed => ("feature.fillet-full-round-center-point-assumed", Warning, FeatureHistoryRetained),
     FeatureFilletMidpointOrderAssumed => ("feature.fillet-midpoint-order-assumed", Warning, FeatureHistoryRetained),
@@ -732,6 +737,8 @@ pub(crate) enum F3dLossCode {
     /// The taper and the wall of each side of an Extrude whose two targets lie on
     /// one side of its start run to the target of that side (DR-4564).
     FeatureExtrudeSameSideShapeAssumed => ("feature.extrude-same-side-shape-assumed", Warning, FeatureHistoryRetained),
+    /// The one taper of an early two-sided Extrude tapers its first side alone (DR-6414).
+    FeatureExtrudeSecondSideTaperAssumed => ("feature.extrude-second-side-taper-assumed", Warning, FeatureHistoryRetained),
     FeatureExtrudeZeroSideTaperIgnored => ("feature.extrude-zero-side-taper-ignored", Warning, FeatureHistoryRetained),
     FeatureExtrudeToolTaperAssumed => ("feature.extrude-tool-taper-assumed", Warning, FeatureHistoryRetained),
     /// A member of an Extrude profile group beside a Sketch-profile operand is
@@ -1604,6 +1611,7 @@ mod tests {
                 "feature.hole-termination-unresolved",
                 "feature.hole-start-face-assumed",
                 "feature.hole-edge-fraction-assumed",
+                "feature.hole-position-from-distances-assumed",
                 "feature.hole-direction-control-assumed",
                 "feature.hole-tapped-diameter-stored",
                 "feature.hole-thread-minor-diameter-assumed",
@@ -1616,6 +1624,7 @@ mod tests {
                 "feature.fillet-run-flag-unread",
                 "feature.fillet-full-round-fields-open",
                 "feature.fillet-full-round-group-unlisted-assumed",
+                "feature.fillet-group-unlisted-assumed",
                 "feature.fillet-full-round-center-point-assumed",
                 "feature.fillet-midpoint-order-assumed",
                 "feature.fillet-offset-side-assumed",
@@ -1806,6 +1815,7 @@ mod tests {
                 "feature.extrude-target-offset-assumed",
                 "feature.extrude-target-direction-assumed",
                 "feature.extrude-same-side-shape-assumed",
+                "feature.extrude-second-side-taper-assumed",
                 "feature.extrude-zero-side-taper-ignored",
                 "feature.extrude-tool-taper-assumed",
                 "feature.extrude-profile-member-assumed",

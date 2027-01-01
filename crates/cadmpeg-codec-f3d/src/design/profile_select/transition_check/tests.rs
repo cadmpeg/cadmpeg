@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{compare, shows_part_of, Checked, Stored};
+use super::{compare, shows_part_of, Checked, Stored, StoredRegion};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ExtrudeProfileResolution, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
@@ -70,6 +70,8 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
         hole_lost: Vec::new(),
         sides: FastMap::default(),
         hole_sides: FastMap::default(),
+        exterior_sides: FastMap::default(),
+        bare_holes: FastMap::default(),
         closed: closed.iter().copied().map(disc).collect(),
         assumed: Vec::new(),
         complete,
@@ -465,6 +467,46 @@ fn a_hole_that_is_picked_too_is_a_region_of_the_profile() {
             panic!("the stored rings: {shown:?}");
         };
         assert_eq!(profile, both);
+    }
+}
+
+#[test]
+fn a_region_that_fills_a_stored_hole_needs_a_ring_that_picks_it() {
+    const WITH_AREA_OUTSIDE: Option<bool> = Some(true);
+    const WITH_AREA_INSIDE: Option<bool> = Some(false);
+    let entry = |index: usize, reversed| (index, vec![circle(index)], reversed);
+    let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![disc(0)]).unwrap();
+    for (further, picked) in [
+        (Vec::new(), false),
+        (
+            vec![entry(3, Some(false)), entry(0, WITH_AREA_OUTSIDE)],
+            false,
+        ),
+        (
+            vec![entry(3, Some(false)), entry(0, WITH_AREA_INSIDE)],
+            true,
+        ),
+        (vec![entry(0, WITH_AREA_INSIDE)], true),
+    ] {
+        let case = format!("{further:?}");
+        let mut rings = Stored {
+            closed: vec![region(3, &[4])],
+            absent: true,
+            ..Stored::default()
+        };
+        let mut own = StoredRegion {
+            exteriors: Vec::new(),
+            holes: Vec::new(),
+        };
+        rings.take_loop(Some(&mut own), true, [entry(3, Some(false))]);
+        rings.take_loop(Some(&mut own), false, [entry(0, WITH_AREA_OUTSIDE)]);
+        if !further.is_empty() {
+            rings.take_loop(None, true, further);
+        }
+        rings.take_holes(&[own]);
+        let checked = check(&shown, rings);
+        assert_eq!(matches!(checked, Checked::Assumed(_)), picked, "{case}");
+        assert_eq!(matches!(checked, Checked::Refused), !picked, "{case}");
     }
 }
 

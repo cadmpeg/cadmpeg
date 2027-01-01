@@ -114,7 +114,7 @@ use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstru
 use cadmpeg_f3d_native::records::feature::scope_layout::{
     common_scope_tail_length, fixed_tail_previous_history_offset,
     typed_scope_previous_history_offset, OptionalTailReference, OrdinaryRigidGroupTail,
-    RigidGroupLayout, TYPED_CLOSING_REFERENCE_EXTRA,
+    RigidGroupLayout, PASTE_OWNED_TAIL_LENGTH, TYPED_CLOSING_REFERENCE_EXTRA,
 };
 use cadmpeg_f3d_native::records::feature::{
     assembly, coil, direct_face, scope, scope::DesignParameterScope,
@@ -395,6 +395,19 @@ fn read_streams(
             .unwrap_or_default();
         let paste_metadata = metadata.as_ref().filter(|_| needs_browser_metadata);
         let paste_nodes = super::base_feature::PasteNodes {
+            placed: if body_owners
+                .values()
+                .flatten()
+                .all(TimelineBodyOwner::pastes)
+            {
+                HashMap::new()
+            } else {
+                super::base_feature::placed_bodies(
+                    bytes,
+                    &records,
+                    crate::design::decode::meta::bulk_stream_types(types, &entry.name),
+                )
+            },
             sources: paste_metadata
                 .and_then(|metadata| {
                     super::super::meta::scan_design_primary_frames(scan, &entry.name, metadata)
@@ -1020,6 +1033,7 @@ fn decode_header_chunk(
                         work_plane_construction: None,
                         input_selections: None,
                         work_plane_entity: None,
+                        work_plane_component_transform: None,
                     });
                 }
             }
@@ -2454,6 +2468,20 @@ fn scope_reference_table_ends_at(
             .any(|offset| start.checked_add(offset) == Some(count_at))
 }
 
+/// The bytes from the GUID count of a scope to its reference count: the
+/// count, 36 code units and three zero bytes.
+const GUID_TO_REFERENCE_COUNT: usize = 4 + 2 * 36 + 3;
+
+/// Whether `count_at` is the zero reference count of a `Fillet` scope without a
+/// set: it stands three zero bytes after the GUID of the scope.
+fn empty_fillet_table_at(bytes: &[u8], count_at: usize) -> bool {
+    let guid_end = count_at
+        .checked_sub(GUID_TO_REFERENCE_COUNT)
+        .and_then(|at| crate::design::decode::text::fixed_guid_end(bytes, at));
+    View::u32_le_at(bytes, count_at) == Some(0)
+        && guid_end.is_some_and(|end| zeros_in(bytes, end..count_at))
+}
+
 /// The associated-reference count and closing-reference presence of an
 /// `Assemble` scope tail longer than the 88-byte fixed form: each associated
 /// reference adds eleven bytes, and a closing reference to the scope adds ten
@@ -2700,6 +2728,22 @@ fn unslotted_scope_tail(tail: &[u8], label: usize) -> Option<TailStateAt> {
     Some(at)
 }
 
+/// The timeline state offsets of the tail of a `Base Feature` scope that a paste
+/// object owns. A reference to the object stands in the null reference slot that
+/// ends the 76-byte tail.
+fn paste_owned_scope_tail(tail: &[u8]) -> Option<TailStateAt> {
+    const CLOSING: usize = crate::layout::unslotted_item_tail::LEN - 2;
+    if tail.len() != PASTE_OWNED_TAIL_LENGTH {
+        return None;
+    }
+    let mut end = CLOSING;
+    plain_reference(tail, &mut end)?;
+    if tail.get(end..)? != [0] {
+        return None;
+    }
+    unslotted_scope_tail(&[tail.get(..CLOSING)?, &[0; 2]].concat(), 0)
+}
+
 /// The timeline state offsets of a typed-reference tail in the 196-byte form,
 /// or the Assemble form with one more typed reference. A typed reference can
 /// stand in the null reference slot that ends either form.
@@ -2893,6 +2937,14 @@ fn parse_registered_parameter_scope(
             {
                 continue;
             }
+            // The GUID of a `Fillet` without a set stands as far from the end
+            // of the scope as the name in a 104-byte tail.
+            if at
+                .checked_add(GUID_TO_REFERENCE_COUNT)
+                .is_some_and(|count_at| empty_fillet_table_at(bytes, count_at))
+            {
+                continue;
+            }
             let kind = selected
                 .as_ref()
                 .map_or(kind.as_str(), scope::DesignFeatureKind::as_str);
@@ -2922,7 +2974,9 @@ fn parse_registered_parameter_scope(
             let fixed_tail = fixed_tail
                 || (kind == "Hole"
                     && reciprocal_hole_tail(bytes.get(kind_end..paired_at)?, record_index)
-                        .is_some());
+                        .is_some())
+                || (selected == Some(scope::DesignFeatureKind::BaseFeature)
+                    && paste_owned_scope_tail(bytes.get(kind_end..paired_at)?).is_some());
             if fixed_tail
                 && fixed_candidate
                     .replace((at, kind_end, tail_length, ScopeTailForm::Fixed, 0))
@@ -3048,7 +3102,12 @@ fn parse_registered_parameter_scope(
                 && history_state_id.is_none()
                 && count_at.checked_add(4) == Some(reference_table_end)
                 && super::position::empty_reference_table_at(bytes, count_at, operation_base);
+            let empty_fillet_table = kind == scope::DesignFeatureKind::Fillet
+                && history_state_id.is_none()
+                && count_at.checked_add(4) == Some(reference_table_end)
+                && empty_fillet_table_at(bytes, count_at);
             if !empty_position_table
+                && !empty_fillet_table
                 && !scope_reference_table_ends_at(
                     kind.as_str(),
                     start,
@@ -3183,6 +3242,7 @@ fn parse_registered_parameter_scope(
             }
             ScopeTailForm::Fixed => plain_scope_tail(bytes, kind_end, paired_at, None)
                 .map(|plain| plain.state)
+                .or_else(|| paste_owned_scope_tail(tail))
                 .or_else(|| {
                     end_anchored_scope_tail(
                         bytes,

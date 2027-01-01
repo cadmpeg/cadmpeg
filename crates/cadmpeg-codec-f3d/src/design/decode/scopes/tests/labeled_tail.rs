@@ -113,6 +113,53 @@ fn a_renamed_feature_with_a_direction_reads_its_tail_with_a_slot_reference() {
     }
 }
 
+/// A scope of `kind` with the 76-byte tail and the bytes `closing` in place of
+/// its null closing slot, and the end of its kind.
+fn closed_frame(kind: &'static str, closing: &[u8], flags: (u8, u8)) -> (Vec<u8>, usize) {
+    const SLOT: usize = crate::layout::unslotted_item_tail::PREVIOUS_HISTORY_STATE_ID;
+    const PAIRED_HEADER: usize = 11;
+    let (mut bytes, kind_end) = plain_labeled_frame(&PlainTail {
+        kind,
+        label: "",
+        long_form: false,
+        flags,
+        ..PlainTail::default()
+    });
+    bytes.remove(kind_end + SLOT);
+    let end = bytes.len() - PAIRED_HEADER;
+    bytes.splice(end - 2..end - 1, closing.iter().copied());
+    (bytes, kind_end)
+}
+
+#[test]
+fn a_base_feature_tail_can_end_with_a_reference_to_its_paste_object() {
+    use cadmpeg_core::decode::u64_from_index;
+
+    let owner = crate::test_support::local_reference(11);
+    for no_result in [false, true] {
+        let (bytes, kind_end) = closed_frame("Base Feature", &owner, (u8::from(no_result), 0));
+        let scope = parse_plain(&bytes).expect("a Base Feature scope");
+        assert_eq!(scope.kind().as_str(), "Base Feature");
+        assert_eq!(scope.history_state_id(), Some(7));
+        assert_eq!(scope.previous_history_state_id(), Some(9));
+        assert_eq!(
+            scope.previous_history_state_id_offset(),
+            Some(u64_from_index(kind_end + 30))
+        );
+        let flags = scope.tail_flags.expect("flags");
+        assert_eq!(flags.no_result, no_result);
+        let wire = cadmpeg_f3d_native::native::parameter_scope_to_json_value(&scope).unwrap();
+        let read = cadmpeg_f3d_native::native::parameter_scope_from_json_value(wire).unwrap();
+        assert_eq!(read, scope);
+    }
+    let mut short = owner.clone();
+    short[0] = 0;
+    for (kind, closing) in [("Draft", &owner), ("Base Feature", &short)] {
+        let (bytes, _) = closed_frame(kind, closing, (0, 0));
+        assert!(parse_plain(&bytes).is_none(), "{kind} {closing:?}");
+    }
+}
+
 #[test]
 fn scope_wire_refuses_stored_state_bytes_that_disagree_with_the_set_bytes() {
     let (bytes, _) = plain_labeled_frame(&PlainTail {
