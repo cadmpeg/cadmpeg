@@ -88,7 +88,7 @@ fn guide_contour(r: &Reader<'_>, curve: &Ptr, from: usize) -> Option<GuideContou
 }
 
 /// `moBlend_c`, `moBlendCut_c`: a loft or a loft cut: a feature, a body head,
-/// the profile ids, a closing id, the option words (a loft cut's units), a
+/// the profile ids, a closing id, two u32, the option words (a loft cut's units), a
 /// mark record, the profile curves, the wire contact pairs and a block that
 /// ends at the next named object. The block is open item EV-10.
 pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
@@ -104,9 +104,7 @@ pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
     let (profiles, closing) = if isclass(r, r.p, PMARK)? {
         (V::None, 0)
     } else {
-        let profiles = loft_ids(r)?;
-        let closing = r.u32()?;
-        r.expect_zeros(8, "loft zeros after the profile ids")?;
+        let (profiles, closing) = loft_selector(r)?;
         if r.eq(r.p, &[1, 0, 0, 0])
             && match r.p.checked_add(4) {
                 Some(at) => isclass(r, at, PMARK)?,
@@ -122,7 +120,7 @@ pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
         } else {
             r.expect_bytes(&LOFT_OPTIONS, "loft options")?;
         }
-        (profiles, closing)
+        (V::from(profiles), closing)
     };
     let mark = r.ptr(Some(PMARK))?;
     r.u32()?;
@@ -163,19 +161,32 @@ pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
     Ok(n)
 }
 
-/// The bytes after a loft's closing id and zero bytes: u32 `1` and the
+/// The bytes after a loft's closing id and its two u32: u32 `1` and the
 /// option words.
 const LOFT_OPTIONS: [u8; 30] = [
     1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
 ];
 const LOFT_PROFILES: u32 = 1024;
 
-fn loft_ids(r: &mut Reader<'_>) -> Res<V> {
+/// The selector after a loft's body head: the profile ids, the closing id and two u32, which are
+/// both `0`, or both nonzero where ids are listed. Gives the ids and the closing id.
+fn loft_selector(r: &mut Reader<'_>) -> Res<(Vec<V>, u32)> {
+    let profiles = loft_ids(r)?;
+    let closing = r.u32()?;
+    let at = r.p;
+    let words = [r.u32()?, r.u32()?];
+    if words != [0, 0] && (words.contains(&0) || profiles.is_empty()) {
+        return Err(bad(format!("loft words after the profile ids at +{at}")));
+    }
+    Ok((profiles, closing))
+}
+
+fn loft_ids(r: &mut Reader<'_>) -> Res<Vec<V>> {
     let n = r.u32()?;
     if n > LOFT_PROFILES {
         return Err(bad(format!("loft profile count {n}")));
     }
-    u32s(r, n).map(V::from)
+    u32s(r, n)
 }
 
 /// The zero bytes before u32 `1` in a body head that lists bodies after that word.
@@ -213,9 +224,41 @@ pub(super) fn head_bodies(r: &mut Reader<'_>) -> Res<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::guide_contour;
-    use crate::carchive::reader::{GuideContour, Ptr, SketchChain, V};
+    use super::{guide_contour, loft_selector};
+    use crate::carchive::reader::{GuideContour, Ptr, SketchChain, Stop, V};
     use crate::test_support::carchive::read_with;
+    use cadmpeg_test_support::bytes::push_fields;
+
+    fn selector(fields: &str) -> Result<(Vec<V>, u32, usize), Stop> {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, fields);
+        push_fields(&mut bytes, "u32:1");
+        read_with(&bytes, None, |reader| {
+            loft_selector(reader).map(|(ids, closing)| (ids, closing, reader.p))
+        })
+    }
+
+    #[test]
+    fn two_words_follow_the_closing_id_of_a_loft() {
+        for words in ["u32:0 u32:0", "u32:9 u32:300"] {
+            let (ids, closing, end) =
+                selector(&format!("u32:2 u32:12 u32:11 u32:5 {words}")).expect(words);
+            assert_eq!(ids, [V::from(12_u32), V::from(11_u32)]);
+            assert_eq!((closing, end), (5, 24));
+        }
+        assert_eq!(selector("u32:0 u32:0 u32:0 u32:0").expect("no ids").2, 16);
+    }
+
+    #[test]
+    fn one_word_after_the_closing_id_of_a_loft_is_refused() {
+        for fields in [
+            "u32:1 u32:12 u32:5 u32:9 u32:0",
+            "u32:1 u32:12 u32:5 u32:0 u32:300",
+            "u32:0 u32:5 u32:9 u32:300",
+        ] {
+            assert!(matches!(selector(fields), Err(Stop::Bad(_))), "{fields}");
+        }
+    }
 
     #[test]
     fn the_merge_word_of_a_loft_stands_before_five_bytes_of_one() {

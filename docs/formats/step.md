@@ -2520,8 +2520,11 @@ the writer omits it with `pcurve.on-revolved-sphere`, and the face boundary
 stays exact through the 3D edge curves.
 
 An `ADVANCED_FACE` in an advanced BREP retains the nonempty `FACE.bounds`
-cardinality. A whole spherical face can have a `VERTEX_LOOP` at a pole. A
-whole ring-torus face can have one seam loop: two closed edges meet at one
+cardinality. A whole spherical face can have a `VERTEX_LOOP` at a pole.
+A ring whose edges all collapse to one vertex on a whole sphere or spindle-torus
+sheet states the same point boundary as a `VERTEX_LOOP`, including where the
+coedges have pcurves. On a whole ring torus, such a ring adds no boundary to
+the seams. A whole ring-torus face can have one seam loop: two closed edges meet at one
 vertex, and the loop uses each edge once in each direction. Each seam curve
 has two pcurves on the face surface, one at each end of the corresponding
 periodic parameter interval. A `SEAM_EDGE` selects the pcurve of its use.

@@ -20,6 +20,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteBinary32;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{Tessellation, TessellationChannel};
+use cadmpeg_ir::Exactness;
 use sha1::{Digest, Sha1};
 
 use crate::chunks::{
@@ -140,10 +141,21 @@ pub(crate) struct DecodedMesh {
     pub(crate) tessellation: Tessellation,
     pub(crate) warnings: Diagnostics,
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    pub(crate) scaled: bool,
     pub(crate) ngon_count: usize,
     pub(crate) quad_count: usize,
     pub(crate) proxy_fingerprint: Option<MeshProxyFingerprint>,
+}
+
+impl DecodedMesh {
+    /// The exactness of the tessellation. The decoder splits each stored quad
+    /// into two triangles.
+    pub(crate) fn exactness(&self) -> Exactness {
+        if self.quad_count == 0 {
+            Exactness::ByteExact
+        } else {
+            Exactness::Derived
+        }
+    }
 }
 
 pub(crate) struct MeshDecodeOptions<'a> {
@@ -555,7 +567,6 @@ pub(crate) fn decode(
         .with_source_object(association),
         warnings: decoded.warnings,
         losses: decoded.losses,
-        scaled: scale != MillimeterScale::IDENTITY,
         ngon_count,
         quad_count,
         proxy_fingerprint,

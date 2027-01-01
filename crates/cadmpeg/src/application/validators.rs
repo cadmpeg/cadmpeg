@@ -57,6 +57,7 @@ mod tests {
     #[cfg(feature = "nx")]
     mod deltas_source;
 
+    use crate::application::document::Content;
     use cadmpeg_core::decode::DecodePolicy;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::CadIr;
@@ -64,7 +65,7 @@ mod tests {
 
     #[test]
     fn validation_resource_refusal_names_the_check_stage() {
-        let document = super::LoadedDocument::neutral(CadIr::empty(), 5);
+        let document = super::LoadedDocument::new(Content::Neutral(CadIr::empty()), 5);
         let mut policy = DecodePolicy::service();
         policy.limits.max_input_bytes = 4;
         let error = super::validate_loaded(
@@ -94,7 +95,7 @@ mod tests {
         let validate = |ir: CadIr, native| {
             super::check_loaded(
                 &inputs,
-                &super::LoadedDocument::neutral(ir, 0),
+                &super::LoadedDocument::new(Content::Neutral(ir), 0),
                 &DecodePolicy::service(),
                 super::WorkProfile::Service,
                 super::GeometryFindings::Declared,

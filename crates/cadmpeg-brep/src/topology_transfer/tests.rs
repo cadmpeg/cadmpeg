@@ -200,15 +200,7 @@ fn edge_representation_selection_follows_family_rules() {
 
 #[test]
 fn periodic_ranges_wrap_the_start_and_preserve_the_sweep() {
-    let geometry = SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .unwrap(),
-    );
+    let geometry = cadmpeg_test_support::model::xy_circle(1.0);
     let [start, end] = normalize_occt_curve_range(
         &geometry,
         Some(admitted_range([-1.0e-15, std::f64::consts::FRAC_PI_2])),

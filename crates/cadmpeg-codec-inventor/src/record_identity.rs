@@ -274,16 +274,15 @@ impl<T: RecordPayload + Serialize> Serialize for Located<T> {
 
 impl<'de, T: RecordPayload + Deserialize<'de>> Deserialize<'de> for Located<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = LocatedWire::<T>::deserialize(deserializer)?;
-        let segment_token = IdentityKey::try_new(wire.segment_token)
-            .map_err(|error| serde::de::Error::custom(format!("segment_token: {error}")))?;
-        let value = Self::new(wire.value, wire.type_id, segment_token, wire.record_ordinal);
-        if wire.id != value.id() {
-            return Err(serde::de::Error::custom(
-                "id disagrees with segment_token or record_ordinal",
-            ));
-        }
-        Ok(value)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: LocatedWire<T>| {
+            let segment_token = IdentityKey::try_new(wire.segment_token)
+                .map_err(|error| format!("segment_token: {error}"))?;
+            let value = Self::new(wire.value, wire.type_id, segment_token, wire.record_ordinal);
+            if wire.id != value.id() {
+                return Err("id disagrees with segment_token or record_ordinal".to_string());
+            }
+            Ok(value)
+        })
     }
 }
 

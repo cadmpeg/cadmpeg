@@ -374,6 +374,14 @@ mod body_form {
         source: &PmDcFeature,
         properties: &[PmDcFeatureProperty],
     ) -> Result<Operands, NativeReason> {
+        read_angle(source, properties, 1.25)
+    }
+
+    fn read_angle(
+        source: &PmDcFeature,
+        properties: &[PmDcFeatureProperty],
+        angle: f64,
+    ) -> Result<Operands, NativeReason> {
         let dimension = Located::new(
             DimensionPayload {
                 parameter: reference(71),
@@ -393,9 +401,40 @@ mod body_form {
                     .iter()
                     .find(|p| p.identity.record_ordinal == ordinal)
             },
-            |_| Angle::new(1.25),
+            |_| Angle::new(angle),
             |ordinal| (ordinal == 80).then_some(&dimension),
         )
+    }
+
+    #[test]
+    fn a_stored_turn_of_minus_two_pi_is_a_full_turn() {
+        let mut slots = SLOTS.to_vec();
+        slots.retain(|&(slot, _)| slot != 6);
+        slots.extend([(16, 14), (17, 15)]);
+        let source = test_feature_at(16, 101, 20, &slots);
+        let mut records = properties(1);
+        records[3] = typed(
+            5,
+            EXTENT_TYPE,
+            PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::Extent,
+                type_value: crate::feature::extent_type_value(16),
+                value: 1,
+            },
+        );
+        records[5] = typed(
+            9,
+            CONTROL_TYPE,
+            PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::Auxiliary,
+                type_value: 3,
+                value: 0,
+            },
+        );
+        records.push(flag(14, BOOLEAN_TYPE, false));
+        records.push(flag(15, OBJECT_COLLECTION_TYPE, false));
+        let operands = read_angle(&source, &records, -std::f64::consts::TAU).expect("a full turn");
+        assert!((operands.angle.get() - std::f64::consts::TAU).abs() < f64::EPSILON);
     }
 
     #[test]

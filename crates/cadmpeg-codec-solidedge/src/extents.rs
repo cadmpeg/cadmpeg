@@ -42,7 +42,9 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::counterclockwise_sweep;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{
+    is_full_turn, Angle, FiniteReal, Length, NonNegativeLength, PositiveLength,
+};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
 
 use crate::feature_list::{feature_id, project_part_functions, Kind, Listed};
@@ -58,7 +60,7 @@ use crate::slots::{
     has_slot_header, is, named, profile_side, scalar_value, single_side, unit_axis, vec3_at,
     ScalarSlot, MARK_REF, SIDE_AGAINST, SIDE_ALONG, SLOT_HEADER_LEN,
 };
-use crate::units::MM_PER_M;
+use crate::units::{positive_mm, MM_PER_M};
 
 pub(crate) const PART_CLASS: &str = "CLSID_JMPart";
 const AXIS_CLASS: &str = "CLSID_JMRefAxis";
@@ -302,14 +304,12 @@ pub(crate) fn profile_selection(sketch: &SketchId) -> Result<OrderedSelection, S
     )
 }
 
-/// A positive length stored in metres, in millimetres.
+/// [`positive_mm`] as a literal dimension.
 pub(crate) fn positive_length(
     metres: f64,
     what: &str,
 ) -> Result<Dimension<PositiveLength>, String> {
-    PositiveLength::new(metres * MM_PER_M)
-        .map(Dimension::Literal)
-        .ok_or_else(|| format!("the {what} {metres} is not a positive length"))
+    positive_mm(metres, what).map(Dimension::Literal)
 }
 
 /// [`positive_length`] as a signed length.
@@ -1020,7 +1020,7 @@ fn revolve(
         );
         (Span::symmetric(total, SymmetricMeasure::Total), None)
     } else {
-        let full_turn = is(angle, std::f64::consts::TAU);
+        let full_turn = is_full_turn(angle, EPS_FULL_TURN);
         let (towards, assumed) = towards_normal(&axis, profile, full_turn)?;
         let sign = if against { -towards } else { towards };
         let turn = Dimension::Literal(
@@ -1042,7 +1042,7 @@ fn revolve(
         span: Some(span),
         ..Revolve::new(selection, output(run.cut))
     }));
-    if is(kind, KIND_FULL_TURN) && !is(angle, std::f64::consts::TAU) {
+    if is(kind, KIND_FULL_TURN) && !is_full_turn(angle, EPS_FULL_TURN) {
         losses.push(SolidEdgeLossCode::FeatureRevolveAngleAssumed.note(format!(
             "feature object {:#x}: extent kind 17 is a full turn, but the stored sweep angle is smaller; the stored angle is assumed to be the extent",
             object.id

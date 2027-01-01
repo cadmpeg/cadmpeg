@@ -168,9 +168,10 @@ fn config_names_record_occurrence_configurations_without_renaming_components() {
     assert_eq!(
         loss_messages(&result, CreoLossCode::AssemblyConfigurationNameAssumed),
         [
-            "The ConfigName attribute of these component occurrences is read as the family-table \
-             configuration name of the prototype: creo:model:occurrence#member-42, \
-             creo:model:occurrence#member-2576"
+            "The ConfigName attribute of the component occurrence is read as the family-table \
+             configuration name of the prototype: creo:model:occurrence#member-42",
+            "The ConfigName attribute of the component occurrence is read as the family-table \
+             configuration name of the prototype: creo:model:occurrence#member-2576",
         ]
     );
     let validation =

@@ -545,10 +545,12 @@ pub(in crate::design_v11) struct NamedHoles {
 /// 0 and point type 0. The record is a position while it stays; leaving it
 /// out is the assumption of open item EV-253.
 pub(in crate::design_v11) fn selector_zero_position_note(feature: &FeatureId) -> LossNote {
-    SldprtLossCode::DesignHolePointTypeAssumed.note(format!(
+    SldprtLossCode::DesignHolePointTypeAssumed
+        .note(format!(
         "{feature}: the point records of selector 0 and point type 0 in the position sketch are \
          read as no positions of the hole (EV-253)"
     ))
+        .with_entity(feature.as_str())
 }
 
 pub(in crate::design_v11) fn name_hole_positions(

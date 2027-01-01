@@ -33,6 +33,7 @@ use cadmpeg_asm::brep::incremental::OrderKey;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, DecodeTrace};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_ir::brep::ProceduralOwners;
 #[cfg(test)]
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::document::CadIr;
@@ -2183,11 +2184,11 @@ impl RetentionAdmissionState {
     /// Returns the unique owning `CurveId` whose `geometry.procedural_construction()` names
     /// `pc_id` (`None` if zero or >= 2 curves state it), matching `geometry_admission.rs:193-201`.
     fn unique_owner_for_construction(&self, pc_id: &ProceduralCurveId) -> Option<CurveId> {
-        let set = self.construction_to_curves.get(pc_id)?;
-        if set.len() != 1 {
-            return None;
-        }
-        set.iter().next().cloned()
+        let curves = self.construction_to_curves.get(pc_id)?;
+        let claims = curves.iter().map(|curve| (pc_id.as_str(), curve));
+        ProceduralOwners::from_claims(claims)
+            .get(pc_id.as_str())
+            .cloned()
     }
 
     /// Exact post-`project_edges`, post-subset `curve_use_hull` matching

@@ -388,7 +388,7 @@ fn synthesize(
     let unplaced: BTreeMap<_, _> = placed.kept.into_iter().collect();
     let admission = EvaluationAdmission::Write(ctx);
     let (mut shaped, _) = with_redrawn_pcurves(admission, placed.document)?;
-    Reached::of(admission, &shaped)?.state(&mut shaped);
+    losses.extend(Reached::of(admission, &shaped)?.state(&mut shaped));
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut held = BTreeSet::new();
     let mut bodies = BTreeMap::new();
@@ -577,6 +577,30 @@ fn synthesize(
             definition.id.as_str(),
             "product fields other than label, body membership and occurrence membership",
         );
+        if !definition.instance_bodies.is_empty() {
+            let paths = definition
+                .instance_bodies
+                .iter()
+                .map(|entry| {
+                    let steps = entry.occurrence.occurrence_ids().map_or_else(
+                        || "<unresolved>".to_owned(),
+                        |ids| {
+                            ids.iter()
+                                .map(|id| id.as_str())
+                                .collect::<Vec<_>>()
+                                .join("/")
+                        },
+                    );
+                    format!("{steps} ({} bodies)", entry.bodies.len())
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            dropped(
+                &mut losses,
+                definition.id.as_str(),
+                &format!("per-instance body overrides (instance_bodies): {paths}"),
+            );
+        }
         if let Some(home) = home {
             let written = if definition.name().is_none() {
                 "name, prototype"

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The bend-lines and bounding-box sketch features of a flat pattern.
 
-use std::collections::HashSet;
-
 use crate::records::{Feature, FeatureHistory};
 
 const PROFILE_CLASSES: [&str; 2] = ["moProfileFeature_c", "mo3DProfileFeature_c"];
@@ -17,7 +15,7 @@ fn is_flat_record(record: &Feature) -> bool {
         )
 }
 
-fn is_profile_record(record: &Feature) -> bool {
+pub(crate) fn is_profile_record(record: &Feature) -> bool {
     match record.input_class.as_deref() {
         Some(class) => PROFILE_CLASSES.contains(&class),
         None => record.kind == "Sketch",
@@ -55,17 +53,9 @@ pub(crate) fn pairs(
     found
 }
 
-pub(crate) fn sketch_ids(histories: &[FeatureHistory]) -> HashSet<&str> {
-    histories
-        .iter()
-        .flat_map(|history| pairs(history, |_| true))
-        .map(|(sketch, _)| sketch.id.as_str())
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{pairs, sketch_ids};
+    use super::pairs;
     use crate::records::{Feature, FeatureSource};
     use crate::test_support::history::bare_feature;
     use crate::test_support::history::history;
@@ -100,8 +90,5 @@ mod tests {
             [("feature#3", "feature#4"), ("feature#2", "feature#4")]
         );
         assert!(pairs(&history, |_| false).is_empty());
-        let all = sketch_ids(std::slice::from_ref(&history));
-        assert!(all.contains("feature#2") && all.contains("feature#3"));
-        assert!(!all.contains("feature#1"));
     }
 }

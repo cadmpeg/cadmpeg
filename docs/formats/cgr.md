@@ -40,6 +40,8 @@ Every extent satisfies `phys_off + phys_len <= file_size`, `phys_len > 0`, `log_
 
 Extent trailing words are `0x00000000` in the zero directory form or `1..=k` in descriptor-local order in the ordinal directory form. Unrecognized trailing words are retained as `extent_words` metadata and reported as non-canonical.
 
+`cgr/container.noncanonical` carries strict floor Warning (CADIR §3.2): a recovered container deviation is malformed input.
+
 ## 2. Logical streams and scene graph
 
 ### 2.1 Outer stream roles
@@ -67,5 +69,5 @@ Inside `.3dxml` ZIP packages ([`3dxml.md`](3dxml.md)), binary geometry represent
 ## 3. Metadata, previews, and storage properties
 
 - **`CATPropertySets`:** Opens with a 3-byte byte-order marker (`01 01 00` LE or `00 00 01` BE) and `set_count: u32`. Set layouts and typed values (`2`, `3`, `4`, `7`, `12`, `13`, `14`) match [`catia.md` §3.3](catia.md#33-finjpl-segments). `CATSummaryInformation` extracts `LastSaveVersion`, `FirstStreamed`, `MinimalVersionToRead`, `CATBuildLevel`, `Author`, and `OMBDocument_0001`. `CATUserProperties` extracts type-`14` key/value pairs. Identical repeated summaries collapse to one; conflicting summaries are dropped with `cgr/metadata.unreadable`. ASCII control characters are stripped with `cgr/metadata.header-controls-omitted`.
-- **`CATPreview`:** Strips a leading `00 00 00 00` prefix when present and validates a complete JPEG stream (`FF D8` through `FF D9`) to extract pixel width, height, and component count from its start-of-frame marker.
+- **`CATPreview`:** Strips a leading `00 00 00 00` prefix when present and validates a complete JPEG stream (`FF D8` through `FF D9`) to extract pixel width, height, and component count from its start-of-frame marker. Bytes behind the prefix that are no complete JPEG stream are reported by `cgr/metadata.preview-unreadable`.
 - **`FINJPL  ` segments and `CATStorageProperty`:** Scans the outer body `[body_start, directory_offset)` for `FINJPL  ` markers, big-endian type words (`Storage`, `ProjectFlags`, `Other`), and optional primary names ([`catia.md` §3.3](catia.md#33-finjpl-segments)). Unique save-time document names ending in `.CATPart`, `.CATProduct`, `.CATShape`, or `.cgr` populate `document_name`; non-null external targets are counted as external document references.

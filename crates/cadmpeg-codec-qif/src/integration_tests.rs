@@ -429,3 +429,21 @@ fn decode_is_deterministic_and_roundtrips_through_cadir_json() {
     assert_valid_neutral(&reparsed);
     assert_eq!(&reparsed, first.ir());
 }
+
+#[test]
+fn a_colour_that_does_not_read_is_reported() {
+    let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<QIFDocument xmlns="http://qifstandards.org/xsd/qif3" versionQIF="3.0.0">
+  <Product>
+    <PartSet n="1">
+      <Part id="1"><Name>Tinted</Name><Color>255 0</Color></Part>
+    </PartSet>
+  </Product>
+</QIFDocument>"#;
+    let decoded = decode_bytes(xml);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| QifLossCode::AppearanceUnreadable.matches(loss)));
+}

@@ -2,15 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -23,8 +18,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -75,7 +69,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -140,7 +133,7 @@
             },
             "flag": 3,
             "header_token": 5,
-            "id": "catia:consolidated:domain-relation#0",
+            "id": "catia:consolidated:domain-relation#0000000032",
             "payload": "8209050a871500000000000000003378e9de643b3240c5923d5fb68e463f00000000000000003378e9de643b32408200000000000000003378e9de643b324000000000000000003378e9de643b3240c5923d5fb68e463f",
             "source_index": 0,
             "source_offset": 0,
@@ -186,7 +179,7 @@
             },
             "flag": 3,
             "header_token": 5,
-            "id": "catia:consolidated:domain-relation#1",
+            "id": "catia:consolidated:domain-relation#0000000124",
             "payload": "82050a51010a840d057472a60ac254402bc70a4452675540c62c94573103513e057472a60ac254402bc70a4452675540000000000000f03f00000000000000007f81232f94c954409816eff04e565540fca9f1d24d62503f",
             "source_index": 0,
             "source_offset": 92,
@@ -239,7 +232,7 @@
             },
             "flag": 3,
             "header_token": 17,
-            "id": "catia:consolidated:domain-relation#2",
+            "id": "catia:consolidated:domain-relation#0000000217",
             "payload": "8251080e010a8615c3b7c86f38dd3440b5ef3fb7e4ab5140f11d5a13c434e53eec1af601f11f48c0eb1af601f11f484082c3b7c86f38dd3440b5ef3fb7e4ab5140eb1af601f11f4840ec1af601f11f48c0c3b7c86f38dd3440f11d5a13c434e53e",
             "source_index": 0,
             "source_offset": 185,
@@ -282,7 +275,7 @@
             },
             "flag": 3,
             "header_token": 29,
-            "id": "catia:consolidated:domain-relation#3",
+            "id": "catia:consolidated:domain-relation#0000000319",
             "payload": "8208801e08781e0b870d000000000000f03f00000000008052400000000000000000000000000000f03f0000000000805240000000000000f03f0000000000000000",
             "source_index": 0,
             "source_offset": 287,

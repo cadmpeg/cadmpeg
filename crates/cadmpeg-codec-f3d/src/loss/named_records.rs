@@ -38,11 +38,11 @@ impl NamedRecords {
     }
 }
 
-impl<'a> FromIterator<&'a str> for NamedRecords {
-    fn from_iter<I: IntoIterator<Item = &'a str>>(ids: I) -> Self {
+impl<S: AsRef<str>> FromIterator<S> for NamedRecords {
+    fn from_iter<I: IntoIterator<Item = S>>(ids: I) -> Self {
         let mut records = Self::default();
         for id in ids {
-            records.push(id);
+            records.push(id.as_ref());
         }
         records
     }

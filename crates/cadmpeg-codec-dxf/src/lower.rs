@@ -33,6 +33,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{
     Angle, FinitePoint3, FiniteVector, NonzeroVector, ParameterInterval, PositiveLength,
 };
+use cadmpeg_ir::tessellation::fan_indices;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
 use cadmpeg_ir::{CadIr, ExternalDocument};
@@ -68,7 +69,6 @@ const MIN_LENGTH_MM: f64 = 1.0e-12;
 /// Summary produced by lowering a [`DxfDocument`] into [`CadIr`].
 #[derive(Debug, Default)]
 pub(crate) struct LowerStats {
-    pub(crate) transferred: bool,
     pub(crate) unit_label: Option<&'static str>,
 }
 
@@ -109,8 +109,7 @@ struct Lowerer<'a> {
     minsert_capped: bool,
 }
 
-/// Lowers `doc` into `ir`, returning whether any geometry, tessellation,
-/// product structure, layer, or annotation data was transferred.
+/// Lowers `doc` into `ir`, returning the length unit that the file states.
 pub(crate) fn lower_document(
     ctx: &DecodeContext<'_>,
     doc: &DxfDocument,
@@ -413,20 +412,9 @@ pub(crate) fn lower_document(
             )));
     }
 
-    let transferred = !lowerer.ir.geometry.bodies.is_empty()
-        || !lowerer.ir.geometry.curves.is_empty()
-        || !lowerer.ir.model.tessellations.is_empty()
-        || !lowerer.ir.model.pmi.is_empty()
-        || !lowerer.ir.model.occurrences.is_empty()
-        || !lowerer.ir.model.saved_views.is_empty()
-        || !doc.layers.is_empty();
-
     lowerer.ir.finalize();
 
-    Ok(LowerStats {
-        transferred,
-        unit_label,
-    })
+    Ok(LowerStats { unit_label })
 }
 
 impl Lowerer<'_> {
@@ -1416,7 +1404,8 @@ impl Lowerer<'_> {
                     return Ok(None);
                 };
                 let span = t1 - t0;
-                let closed = span <= 0.0 || (span - TAU).abs() <= FULL_TURN_TOL_RAD;
+                let closed =
+                    span <= 0.0 || cadmpeg_ir::scalar::is_full_turn(span, FULL_TURN_TOL_RAD);
                 let end = if closed { t0 + TAU } else { t1 };
                 self.emit_circle_edge(circle, t0, end, closed)
             }
@@ -1472,7 +1461,8 @@ impl Lowerer<'_> {
                 let s_rad = start_angle_deg.to_radians();
                 let e_rad = end_angle_deg.to_radians();
                 let span = (e_rad - s_rad).rem_euclid(TAU);
-                let closed = span == 0.0 || (span - TAU).abs() <= FULL_TURN_TOL_RAD;
+                let closed =
+                    span == 0.0 || cadmpeg_ir::scalar::is_full_turn(span, FULL_TURN_TOL_RAD);
                 let (t0, t1) = if closed {
                     (shift, shift + TAU)
                 } else if *ccw {
@@ -2412,8 +2402,7 @@ impl Lowerer<'_> {
                 ) else {
                     continue;
                 };
-                tris.push([a, b, c]);
-                tris.push([a, c, d]);
+                tris.extend(fan_indices([a, b, c, d]));
             }
         }
         self.push_tessellation(def_id, common, "POLYGON_MESH", pts, tris, Vec::new())
@@ -2553,7 +2542,7 @@ impl Lowerer<'_> {
         } else {
             (
                 pts,
-                vec![[0, 1, 2], [0, 2, 3]],
+                fan_indices(0..4).collect(),
                 &[(0, 1, 1), (1, 2, 2), (2, 3, 4), (3, 0, 8)],
             )
         };
@@ -2596,7 +2585,7 @@ impl Lowerer<'_> {
         } else {
             (
                 vec![pts[0], pts[1], pts[3], pts[2]],
-                vec![[0, 1, 2], [0, 2, 3]],
+                fan_indices(0..4).collect(),
                 vec![[0, 1], [1, 2], [2, 3], [3, 0]],
             )
         };

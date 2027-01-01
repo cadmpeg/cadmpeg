@@ -3,6 +3,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_ir::tessellation::UsedVertices;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -442,11 +445,9 @@ fn parse_display_tables(
             return None;
         }
         read_edge_table_rows(bytes, &mut position, handle_width, &mut rows)?;
-        let delimiter_end = position.checked_add(FAMILY_ONE_DELIMITER.len())?;
-        if bytes.get(position..delimiter_end) != Some(&FAMILY_ONE_DELIMITER[..]) {
+        if take_at(bytes, &mut position, FAMILY_ONE_DELIMITER.len())? != FAMILY_ONE_DELIMITER {
             return None;
         }
-        position = delimiter_end;
     }
     vertex_table(bytes, position)?;
     Some((rows, position, handle_width))
@@ -995,12 +996,12 @@ fn shared_body(faces: &[EmittedFace]) -> Option<BodyId> {
     shared
 }
 
-fn feature_edges(edges: &[EdgeRow], index_of: &BTreeMap<u32, u32>) -> Vec<[u32; 2]> {
+fn feature_edges(edges: &[EdgeRow], vertex_of: &UsedVertices) -> Vec<[u32; 2]> {
     let mut feature = BTreeSet::new();
     for row in edges {
         for pair in row.windows(2) {
-            let (Some(&start), Some(&end)) = (index_of.get(&pair[0]), index_of.get(&pair[1]))
-            else {
+            let [start, end] = [pair[0], pair[1]].map(|row| vertex_of.get(index_from_u32(row)));
+            let (Some(start), Some(end)) = (start, end) else {
                 continue;
             };
             if start == end {

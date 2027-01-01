@@ -609,7 +609,7 @@ fn unknown_texture_distance_unit_omits_typed_texture_and_counts_loss() {
 
     assert_eq!(catalog.untyped_distances, 2);
     assert_eq!(catalog.untyped_distance_textures, [guid]);
-    assert!(catalog.appearances[0].textures.is_empty());
+    assert_eq!(catalog.appearances[0].textures.len(), 1);
 }
 
 #[test]
@@ -1344,7 +1344,7 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
             ),
             (
                 cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
-                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+                cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID,
                 cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
                 cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
                 &[900, 901],

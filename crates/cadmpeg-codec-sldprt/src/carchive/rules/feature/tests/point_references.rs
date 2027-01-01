@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use std::io::Write;
 
-use crate::carchive::reader::{PointPlace, WalkedEntity, WalkedPoint};
-use crate::carchive::rules::feature::{alongcurvepoint, edgecentrepoint, BLOB_MARK};
+use crate::carchive::reader::{PointPlace, Stop, WalkedEntity, WalkedPoint};
+use crate::carchive::rules::feature::{alongcurvepoint, edgecentrepoint, facecenterpt, BLOB_MARK};
 use crate::test_support::carchive::{declaration, read_with_classes};
 use cadmpeg_test_support::bytes::push_fields;
 
@@ -90,4 +90,26 @@ fn a_point_at_the_center_of_an_edge_keeps_the_edge() {
         };
         assert_eq!(reader.point_references, [point]);
     });
+}
+
+/// The face reference takes four zero bytes as its padding, also where they open the handle block.
+#[test]
+fn a_point_at_the_center_of_a_face_reads_the_block_from_its_first_zero_byte() {
+    let left = |zeros: usize| {
+        let mut bytes = vec![0; 4 + 2 + zeros];
+        push_fields(
+            &mut bytes,
+            "u32:9 00*4 ff*4 00*4 i32:-12345 i32:-12345 00*4 u32:9000 00*8 \
+             f64:-1 f64:1 f64:1 f64:-1 00*4 u32:3 00*6 01 80 11*8",
+        );
+        let classes = HashMap::from([(1, "moRefAxis_c".into())]);
+        read_with_classes(&bytes, classes, 2, Some(9000), |reader| {
+            // The four bytes that a reference read before its own null pointer.
+            reader.p = 4;
+            facecenterpt(reader).map(|_| bytes.len() - reader.p)
+        })
+    };
+    assert_eq!(left(10), Ok(10));
+    assert_eq!(left(6), Ok(10));
+    assert!(matches!(left(4), Err(Stop::Bad(_))));
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Attribute records read from a terminated node sequence.
 
+use super::readers::settle;
 use super::{
     AttributeAction, AttributeField, Entity51Record, EntityReferences, FieldNamesRecord,
     NameReferences,
@@ -93,21 +94,29 @@ pub(super) fn declarations<'a>(
     bytes: &'a [u8],
     primary: &PrimaryRecords<'_>,
 ) -> Coalesced<Declaration<'a>> {
-    let mut identifiers = BTreeMap::<u32, Option<(usize, PrintableString<&'a str>)>>::new();
-    for node in primary.nodes().filter(|node| node.kind() == ATT_DEF_ID) {
-        let identifier = node
-            .variable_range("string", DataType::Char)
-            .and_then(|range| bytes.get(range))
-            .and_then(|name| PrintableString::from_bytes(name).ok())
-            .map(|name| (node.range().start, name));
-        cadmpeg_core::decode::insert_unique_with(&mut identifiers, node.index(), || identifier);
-    }
+    let keys = primary
+        .nodes()
+        .filter(|node| node.kind() == ATT_DEF_ID)
+        .map(|node| {
+            let name = node
+                .variable_range("string", DataType::Char)
+                .and_then(|range| bytes.get(range))
+                .and_then(|name| PrintableString::from_bytes(name).ok());
+            (node.index(), node.range().start, name)
+        })
+        .collect();
+    let identifiers: BTreeMap<u32, (usize, PrintableString<&'a str>)> =
+        settle(keys, |key| key.0, |first, next| first.2 == next.2)
+            .records
+            .into_iter()
+            .filter_map(|(index, offset, name)| Some((index, (offset, name?))))
+            .collect();
     coalesce(
         primary,
         ATTRIB_DEF,
         |node| {
             let identifier_xmt = node.pointer("identifier")?;
-            let (identifier_offset, name) = identifiers.get(&identifier_xmt)?.as_ref()?;
+            let (identifier_offset, name) = identifiers.get(&identifier_xmt)?;
             Some(Declaration {
                 offset: node.range().start,
                 xmt: NonNullXmt::try_from(node.index()).ok()?,

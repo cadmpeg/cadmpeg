@@ -67,8 +67,7 @@ impl<'a> Points<'a> {
                 at.entities
                     .iter()
                     .map(|entity| entity.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                    .collect::<crate::loss::named_records::NamedRecords>()
             ))
         }));
         Ok(Self {

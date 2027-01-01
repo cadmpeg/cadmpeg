@@ -2,7 +2,7 @@
 //! The image of an edge that is no line in the parameters of its surface: a
 //! cubic spline that stays within a distance of the edge.
 
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -20,6 +20,11 @@ use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::writer::reached::{poles, MAX_GAP_MM};
 
+/// The parts of a span at whose ends the finished image is measured.
+const PARTS: u32 = 8;
+/// The distance from the curve, as a multiple of the limit, that the finished
+/// image can have between the places that the trace measured.
+const SLACK: f64 = 2.0;
 /// The spans that a trace starts from.
 const SPANS: u32 = 8;
 const DEPTH: u32 = 16;
@@ -139,8 +144,34 @@ impl OnForm<'_, '_, '_> {
         Ok(Some((self.node(t, uv)?, off)))
     }
 
+    /// Whether the cubic between two places of the finished image stays within
+    /// `limit` of the curve, apart from the distance of the curve to the surface,
+    /// and does not turn around a pole that the curve goes through.
+    fn follows(&self, span: &TraceSpan, limit: f64) -> Result<bool, ResourceLimit> {
+        let [start, .., end] = span.poles;
+        let beside_axis = [start, end]
+            .iter()
+            .any(|uv| self.form.radius_at(uv.v).abs() <= MAX_GAP_MM);
+        if beside_axis && (end.u - start.u).abs() > FRAC_PI_2 {
+            return Ok(false);
+        }
+        let (mut widest, mut off): (f64, f64) = (0.0, 0.0);
+        for part in 1..PARTS {
+            let fraction = f64::from(part) / f64::from(PARTS);
+            let Some(point) = self.point(span.parameter(fraction))? else {
+                return Ok(false);
+            };
+            let uv = span.point(fraction);
+            widest = widest.max(place(&self.form, uv).distance(point));
+            let (u, v) = parameters(&self.form, point, Some(uv));
+            let nearest = Point2::new(u.unwrap_or(uv.u), v);
+            off = off.max(place(&self.form, nearest).distance(point));
+        }
+        Ok(off <= MAX_GAP_MM && widest <= SLACK.mul_add(limit, off))
+    }
+
     /// The first places of a trace. An end at a pole takes the angle of its
-    /// neighbour. `None` where the edge passes a pole between its ends or leaves the
+    /// neighbour. `None` where one of them is at a pole between the ends or off the
     /// surface.
     fn first_nodes(&self, [start, end]: [f64; 2]) -> Result<Option<FirstNodes>, ResourceLimit> {
         let mut beside_pole: f64 = 0.0;
@@ -195,7 +226,8 @@ impl OnForm<'_, '_, '_> {
 
 /// The image of `curve` over `range` on `form`, within `gap` of the curve where
 /// the curve is that near to the surface. An end within `reach` of a pole is at
-/// the pole. `None` for a curve off the surface.
+/// the pole. `None` for a curve off the surface, and for one that goes through a
+/// pole between its ends.
 pub(super) fn traced(
     admission: EvaluationAdmission<'_, '_>,
     form: RevolvedForm,
@@ -225,6 +257,12 @@ pub(super) fn traced(
     )?;
     if trace.nodes.len() >= MAX_NODES || trace.off > MAX_GAP_MM {
         return Ok(None);
+    }
+    // The trace keeps a span that it cannot divide, whatever its gap.
+    for ends in trace.nodes.windows(2) {
+        if !edge.follows(&TraceSpan::between(&ends[0], &ends[1]), limits.gap)? {
+            return Ok(None);
+        }
     }
     Ok(spline(&trace.nodes).map(|nurbs| PcurveGeometry::Nurbs { nurbs }))
 }

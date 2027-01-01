@@ -67,3 +67,14 @@ fn allocation_wire_requires_two_complete_sides_and_rejects_unknown_fields() {
         assert!(json::from_value::<super::CatiaZeroEntityAllocationEdge>(changed).is_err());
     }
 }
+
+#[test]
+fn an_allocation_keeps_an_edge_that_one_vertex_owns_at_both_uses() {
+    let native = crate::native::CatiaNative::decode(
+        &crate::test_support::test_zero_entity::zero_entity_one_vertex_allocation_stream(),
+    );
+    assert_eq!(native.zero_entity_allocation_edges.len(), 3);
+    let mut namespace = cadmpeg_ir::NativeNamespace::default();
+    native.store(&mut namespace).expect("native source graph");
+    crate::native::CatiaNative::load(&namespace).expect("a closed edge is valid");
+}

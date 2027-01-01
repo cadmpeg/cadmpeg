@@ -4000,16 +4000,32 @@ A FreeCAD placement is a rotation and a translation, and FreeCAD reads a scaled,
 shape location as an invalid shape. The writer applies such a body placement to the geometry of the
 body. A body whose geometry has no form under its placement is left out.
 
+The export places each body once for each instance in the current state of the product. An occurrence
+that states no placement stands at the origin of its owner, and `fcstd/writer.placement-assumed` names
+it. `fcstd/writer.record-omitted` names a part of the current state that does not resolve.
+
 FreeCAD computes no parameter curves when it reads a text B-rep. A curved face whose edges have none
 has no area and no closed boundary there. The writer states a parameter curve for each use of an
 edge by a curved face: the stated parameter curve of the use or, on a plane, cylinder, cone, sphere,
-or torus, the line in the parameters that maps onto the edge. The `v` parameter of a cone is the
+or torus, the line in the parameters that maps onto the edge. Where no such line stays within the
+edge tolerance, the writer traces a cubic parameter curve. Its distance from the edge is at most the
+linear tolerance of the document, apart from the distance of the edge from its surface. An edge that
+goes through a pole between its ends, or that is more than `0.01` mm from its surface, gets no such
+curve. The `v` parameter of a cone is the
 distance along its generator in the text form and the distance along its axis in CADIR. A boundary
 that goes through a pole gets an edge without length there: a degenerated edge record with one
 parameter curve and two equal vertices. A face whose boundary goes around the surface gets a seam
 edge between vertices on one meridian, with the two parameter curves of its two uses in one record.
 `fcstd/writer.record-omitted` names each face whose boundary does not close in the parameters of its
 surface; the face is written with its edges and without parameter curves.
+
+OCCT takes a wire for open where a vertex or an edge is farther from its curves and surfaces than its
+tolerance. The writer measures the gap between each vertex and the ends of its edges, between each
+vertex or edge and the surfaces of its faces, and between an edge that ends beside a pole and that
+pole. A gap above half the linear tolerance and up to `0.01` mm widens a smaller tolerance to 1.5
+times the gap plus the linear tolerance. The tolerance of a vertex is no less than that of its edges.
+`fcstd/writer.tolerance-widened` names each tolerance of the source that the writer replaces, and
+counts the vertices and edges without one. A wider gap keeps its tolerance.
 
 The export arena vocabulary reports omitted features, PMI, materials, drawings, and other
 unrepresented arenas. Native records from other formats are reported through native

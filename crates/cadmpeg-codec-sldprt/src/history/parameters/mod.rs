@@ -4,12 +4,12 @@
 use crate::classification::{FeatureClass, NativeClassKind, TreeNodeRole};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::equation::{self, Mark, Name, Naming, ParameterNames};
-use crate::history::literals::EPS_STORED_DISPLAY;
 use crate::records::classify;
 use crate::records::{Feature, FeatureHistory};
 use crate::sheet_classes::{BODY_CLASS, EDGE_FLANGE_CLASS, TEMPLATE_CLASS};
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
+use cadmpeg_core::bytes::{SpliceError, TextRewrite};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -34,26 +34,23 @@ use crate::history::project::{
 pub(crate) fn rewrite_parameter_expression(
     expression: &str,
     aliases: &HashMap<String, String>,
-) -> Option<String> {
-    let mut rewritten = String::new();
-    let mut tail = 0;
-    for name in equation::names(expression)? {
+) -> Result<Option<String>, SpliceError> {
+    let mut rewrite = TextRewrite::new(expression);
+    let Some(names) = equation::names(expression) else {
+        return Ok(None);
+    };
+    for name in names {
         let Some(replacement) = aliases.get(&*name.text) else {
             continue;
         };
-        rewritten.push_str(&expression[tail..name.at.start]);
+        let out = rewrite.replace(name.at)?;
         if name.quoted || !unquoted_expression_identifier(replacement) {
-            rewritten.push_str(&equation::quoted(replacement));
+            out.push_str(&equation::quoted(replacement));
         } else {
-            rewritten.push_str(replacement);
+            out.push_str(replacement);
         }
-        tail = name.at.end;
     }
-    if tail == 0 {
-        return None;
-    }
-    rewritten.push_str(&expression[tail..]);
-    Some(rewritten)
+    Ok(rewrite.finish())
 }
 
 fn unquoted_expression_identifier(value: &str) -> bool {
@@ -716,17 +713,16 @@ fn parameter_value_states(
 }
 
 pub(crate) fn equivalent_parameter_values(left: &ParameterValue, right: &ParameterValue) -> bool {
-    let close = |left: f64, right: f64| {
-        (left - right).abs() <= EPS_STORED_DISPLAY * (1.0 + left.abs().max(right.abs()))
-    };
     match (left, right) {
         (ParameterValue::Length(left), ParameterValue::Length(right)) => {
-            close(left.get(), right.get())
+            cadmpeg_ir::scalar::scalar_close(left.get(), right.get())
         }
         (ParameterValue::Angle(left), ParameterValue::Angle(right)) => {
-            close(left.get(), right.get())
+            cadmpeg_ir::scalar::scalar_close(left.get(), right.get())
         }
-        (ParameterValue::Real(left), ParameterValue::Real(right)) => close(left.get(), right.get()),
+        (ParameterValue::Real(left), ParameterValue::Real(right)) => {
+            cadmpeg_ir::scalar::scalar_close(left.get(), right.get())
+        }
         (ParameterValue::Integer(left), ParameterValue::Integer(right)) => left == right,
         (ParameterValue::Boolean(left), ParameterValue::Boolean(right)) => left == right,
         (ParameterValue::Integer(integer), ParameterValue::Real(real))

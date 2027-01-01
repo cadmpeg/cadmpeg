@@ -7,6 +7,8 @@
 
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::f64s;
+use crate::layout::listed_component_placement as straight;
+use crate::layout::listed_component_placement_turned as turned;
 use cadmpeg_core::decode::View;
 
 fn value_count(flag: u8) -> Option<usize> {
@@ -39,11 +41,29 @@ pub(crate) fn frame_end(r: &Reader<'_>, at: usize) -> Option<usize> {
 }
 
 fn stored_frame_end(bytes: &[u8], at: usize) -> Option<usize> {
-    let count = value_count(*bytes.get(at)?)?;
-    let scale = at
-        .checked_add(1)?
-        .checked_add(8_usize.checked_mul(count)?)?;
-    (View::f64_le_at(bytes, scale)? == 1.0).then_some(scale.checked_add(8)?)
+    let fields = fields_at(bytes, at)?;
+    (View::f64_le_at(bytes, fields.scale)? == 1.0).then_some(fields.end)
+}
+
+/// Where the translation and the scale of a frame stand, and where the frame ends.
+pub(crate) struct FrameFields {
+    pub(crate) translation: usize,
+    pub(crate) scale: usize,
+    pub(crate) end: usize,
+}
+
+/// The places of the frame whose flag byte is at `at`.
+pub(crate) fn fields_at(bytes: &[u8], at: usize) -> Option<FrameFields> {
+    let (translation, scale, len) = match *bytes.get(at)? {
+        straight::TURNED_VALUE => (straight::TRANSLATION, straight::SCALE, straight::LEN),
+        turned::TURNED_VALUE => (turned::TRANSLATION, turned::SCALE, turned::LEN),
+        _ => return None,
+    };
+    Some(FrameFields {
+        translation: at.checked_add(translation)?,
+        scale: at.checked_add(scale)?,
+        end: at.checked_add(len)?,
+    })
 }
 
 /// The numbers of a stored frame.
@@ -56,14 +76,16 @@ pub(crate) struct StoredFrame {
 /// The frame at `at` in `bytes`, when its numbers are finite.
 pub(crate) fn stored_frame(bytes: &[u8], at: usize) -> Option<StoredFrame> {
     let end = stored_frame_end(bytes, at)?;
-    let translation = end.checked_sub(32)?;
-    let rot_at = at.checked_add(1)?;
+    let fields = fields_at(bytes, at)?;
     Some(StoredFrame {
         rotation: match bytes[at] {
-            0 => None,
-            _ => Some(View::finite_f64s_le_at::<9>(bytes, rot_at)?),
+            straight::TURNED_VALUE => None,
+            _ => Some(View::finite_f64s_le_at::<9>(
+                bytes,
+                at.checked_add(turned::ROTATION)?,
+            )?),
         },
-        translation: View::finite_f64s_le_at::<3>(bytes, translation)?,
+        translation: View::finite_f64s_le_at::<3>(bytes, fields.translation)?,
         end,
     })
 }

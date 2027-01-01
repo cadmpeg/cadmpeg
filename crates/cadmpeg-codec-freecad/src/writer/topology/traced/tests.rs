@@ -120,6 +120,43 @@ fn a_curve_beside_the_surface_or_through_its_pole_has_no_image() {
 }
 
 #[test]
+fn a_pole_between_the_first_places_of_a_trace_is_found() {
+    let meridian = circle(ORIGIN, X, Vector3::new(0.0, 1.0, 0.0), RADIUS);
+    for range in [
+        // The pole is at the middle of the first span.
+        [FRAC_PI_2 - 0.3, 15.0_f64.mul_add(0.3, FRAC_PI_2)],
+        [0.1, 2.9],
+        [1.0, 1.9],
+        [FRAC_PI_2 - 1e-3, 2.5],
+        [0.3, FRAC_PI_2 + 1e-3],
+    ] {
+        assert_eq!(
+            traced(Standard, sphere(), &meridian, range, [GAP, GAP]),
+            Ok(None),
+            "{range:?}"
+        );
+    }
+}
+
+#[test]
+fn a_curve_close_beside_a_pole_keeps_an_image_that_follows_it() {
+    // The circle is the cut of a plane that leaves the pole out by 0.1 mm.
+    let radius = (RADIUS * RADIUS - 0.01).sqrt();
+    let center = Point3::new(0.1, 0.0, 0.0);
+    let beside = circle(center, X, Vector3::new(0.0, 1.0, 0.0), radius);
+    let image = traced(Standard, sphere(), &beside, [0.1, 2.9], [GAP, GAP])
+        .expect("no limit")
+        .expect("an image");
+    for part in 0..=997 {
+        let t = 2.8_f64.mul_add(f64::from(part) / 997.0, 0.1);
+        let uv = pcurve_uv(Standard, &image, t).expect("a point").get();
+        let on_curve = curve_point(Standard, &beside, t).expect("a point").get();
+        let gap = place(&sphere(), uv).distance(on_curve);
+        assert!(gap <= 2.0 * GAP, "{t}: {gap}");
+    }
+}
+
+#[test]
 fn a_curve_beside_a_cone_is_traced_at_its_nearest_points() {
     const BESIDE: f64 = 1e-3;
     let cone = ConeSurface::try_new(ORIGIN, Z, X, RADIUS, 1.0, PI / 4.0).expect("a cone");

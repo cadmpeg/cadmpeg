@@ -263,8 +263,7 @@ pub(crate) fn rows(ir: &cadmpeg_ir::CadIr) -> Vec<crate::design::configurations:
     use crate::design::configurations::StatedTargets;
     let native = crate::test_support::native_fixture::f3d_native(ir);
     let scopes = &native.design_parameter_scopes;
-    let timelines = &native.design_feature_timelines;
-    let ordinals = crate::design::features::ordinals(scopes, timelines);
+    let ordinals = crate::design::features::ordinals(scopes, native.order_records());
     let parameters = crate::design::parameters::read(
         &crate::design::parameters::Inputs {
             parameters: &native.design_parameters,
@@ -294,6 +293,7 @@ pub(crate) fn rows(ir: &cadmpeg_ir::CadIr) -> Vec<crate::design::configurations:
                 parameters: &native.design_parameters,
                 owners: &native.design_parameter_owners,
                 scopes,
+                operations: crate::design::features::Operations::new(),
                 document: None,
             },
             parameters: &by_id,
@@ -441,7 +441,7 @@ impl Natives {
                 scopes: &native.design_parameter_scopes,
                 ordinals: crate::design::features::ordinals(
                     &native.design_parameter_scopes,
-                    &native.design_feature_timelines,
+                    native.order_records(),
                 ),
                 annotation_frames: &native.design_dimension_annotation_frames,
                 presentation_frames: &native.design_dimension_presentation_frames,
@@ -453,6 +453,7 @@ impl Natives {
             &super::smbh_geometry_fixture::synthetic_geometry_smbh(),
             &[],
         );
+        let made = super::producers::made_bodies(&native);
         super::zip_fixture::with_scan(&archive, |scan| {
             crate::decode::attach_design(
                 scan,
@@ -461,7 +462,7 @@ impl Natives {
                     sketches: &crate::design::sketches::Sketches::default(),
                     parameters: &parameters,
                     scope_histories: &ScopeHistories::default(),
-                    inactive_outputs: &std::collections::BTreeSet::new(),
+                    made: &made,
                     history_owners: &std::collections::HashMap::new(),
                 },
                 &mut ir,
@@ -477,6 +478,7 @@ impl Natives {
             parameters: &self.parameters,
             owners: &self.owners,
             scopes: &self.scopes,
+            operations: crate::design::features::Operations::new(),
             document: None,
         }
     }

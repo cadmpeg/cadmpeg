@@ -20,8 +20,9 @@ fn row(state: u32, numbered: bool) -> Vec<u8> {
 }
 
 fn members(bytes: &[u8], kind: u32) -> Vec<CatiaStoragePropertyMember> {
-    crate::test_support::with_service_context(|_ctx| {
+    crate::test_support::with_service_context(|ctx| {
         parse(
+            ctx,
             bytes,
             &[FinjplSegment {
                 range: 0..bytes.len(),
