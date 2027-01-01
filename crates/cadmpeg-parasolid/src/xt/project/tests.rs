@@ -869,6 +869,50 @@ fn trim_limits_that_miss_the_vertices_take_the_range_the_vertices_give() {
     });
 }
 
+/// A straight range from the origin to 10 mm along X, whose end lies `miss`
+/// beside the end vertex.
+fn beside_end_vertex(miss: f64, vertex: Option<f64>, fit: Option<f64>) -> bool {
+    let [start, end] = [Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)];
+    EdgeEnds::new([(start, None), (end, vertex)], None, fit, LINEAR)
+        .orient([0.0, 10.0], [start, Point3::new(10.0, miss, 0.0)])
+        .is_some()
+}
+
+#[test]
+fn a_range_end_is_on_its_vertex_within_the_sum_of_part_10() {
+    // 2^-44 of 10 mm is 5.7e-13 mm.
+    assert!(beside_end_vertex(0.03 + 5.0e-13, Some(0.03), None));
+    assert!(!beside_end_vertex(0.03 + 6.0e-13, Some(0.03), None));
+    assert!(beside_end_vertex(0.049, Some(0.03), Some(0.02)));
+    assert!(!beside_end_vertex(0.051, Some(0.03), Some(0.02)));
+    assert!(beside_end_vertex(0.0099, None, None));
+    assert!(!beside_end_vertex(0.0101, None, None));
+}
+
+#[test]
+fn a_stated_direction_stands_where_both_directions_fit() {
+    let stated = EdgeEnds::new(
+        [
+            (Point3::new(0.1, 0.0, 0.0), Some(2.0)),
+            (Point3::new(0.0, 0.0, 0.0), None),
+        ],
+        None,
+        None,
+        LINEAR,
+    );
+    let unstated = EdgeEnds {
+        directed: false,
+        ..stated
+    };
+    let range = [0.0, 0.1];
+    let at = [Point3::new(0.0, 0.0, 0.0), Point3::new(0.1, 0.0, 0.0)];
+    assert_eq!(stated.orient(range, at), Some((range, false)));
+    assert_eq!(unstated.orient(range, at), Some((range, true)));
+    assert_eq!(unstated.orient(range, [at[1], at[0]]), Some((range, false)));
+    let middle = [Point3::new(0.05, 0.0, 0.0); 2];
+    assert_eq!(unstated.orient(range, middle), Some((range, false)));
+}
+
 #[test]
 fn trim_limits_past_a_b_curve_domain_clamp_and_bind_at_their_vertices() {
     let line = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(

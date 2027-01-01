@@ -190,6 +190,9 @@ struct PreparedEdge {
     against_source: bool,
     edge_tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
     stated_tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
+    /// The range of the whole curve, for an edge whose stated limits miss its
+    /// vertices and whose curve ends meet them.
+    reanchored_range: Option<[f64; 2]>,
     nurbs_range_job: Option<usize>,
 }
 
@@ -1364,6 +1367,7 @@ pub(crate) fn emit_topology(
         let mut edge_tolerance = decoded_tolerance(fields.tolerance());
         let range_from_domain = param_range.is_none();
         let trim_stated = !range_from_domain || trim_unbound;
+        let mut reanchored_range = None;
         if let (Some(carrier), Some(range)) = (&curve, param_range.or(domain_range)) {
             let oriented = if let Some((curve_index, start, end)) = curve_indices
                 .get(carrier)
@@ -1376,12 +1380,15 @@ pub(crate) fn emit_topology(
                     geometry: &ir.geometry.curves[curve_index].geometry,
                     curve: carrier,
                     range,
-                    ends: EdgeEnds::new(
-                        [start, end],
-                        edge_tolerance,
-                        curve_cache_tolerances.get(carrier).copied(),
-                        ir.tolerances.linear,
-                    ),
+                    ends: EdgeEnds {
+                        directed: sense.is_some(),
+                        ..EdgeEnds::new(
+                            [start, end],
+                            edge_tolerance,
+                            curve_cache_tolerances.get(carrier).copied(),
+                            ir.tolerances.linear,
+                        )
+                    },
                     procedural_curve: procedural_curve_ids.contains(carrier),
                 };
                 match orient_edge_range_with_budget(
@@ -1429,6 +1436,7 @@ pub(crate) fn emit_topology(
                         }
                         EdgeRangeReading::Domain | EdgeRangeReading::Vertices if trim_stated => {
                             reanchored_edge_intervals += 1;
+                            reanchored_range = Some(oriented);
                         }
                         _ => {}
                     }
@@ -1500,6 +1508,7 @@ pub(crate) fn emit_topology(
             against_source,
             edge_tolerance,
             stated_tolerance: decoded_tolerance(fields.tolerance()),
+            reanchored_range,
             nurbs_range_job,
         });
     }
@@ -1521,6 +1530,7 @@ pub(crate) fn emit_topology(
         mut against_source,
         mut edge_tolerance,
         stated_tolerance,
+        reanchored_range,
         nurbs_range_job,
     } in prepared_edges
     {
@@ -1538,7 +1548,9 @@ pub(crate) fn emit_topology(
                     ],
                 )
             };
-            if let Some((range, reverse_edge)) = derived {
+            if let Some((range, reverse_edge)) =
+                derived.or(reanchored_range.map(|range| (range, false)))
+            {
                 param_range = Some(range);
                 annotations.derived(&id, "carrier.param_range")?;
                 if reverse_edge {
@@ -4130,6 +4142,8 @@ pub(crate) struct EdgeEnds {
     /// The tolerance of a curve that is a cache.
     fit: Option<f64>,
     linear: cadmpeg_ir::scalar::PositiveLength,
+    /// Whether the file states how the edge runs along its curve.
+    directed: bool,
 }
 
 impl EdgeEnds {
@@ -4148,6 +4162,7 @@ impl EdgeEnds {
             ],
             fit,
             linear,
+            directed: true,
         }
     }
 
@@ -4165,10 +4180,16 @@ impl EdgeEnds {
     }
 
     /// `range` where the curve points `at` its ends lie on the vertices, and
-    /// whether it runs from the end vertex to the start vertex.
+    /// whether it runs from the end vertex to the start vertex. Where both
+    /// directions fit, a direction that the file states stands, and the closer
+    /// one holds otherwise.
     pub(crate) fn orient(&self, range: [f64; 2], at: [Point3; 2]) -> Option<([f64; 2], bool)> {
-        let order = EndMisses::new(at, self.positions).within(self.allowance(at))?;
-        Some((range, order == EndOrder::Against))
+        let misses = EndMisses::new(at, self.positions);
+        let sense = match misses.within(self.allowance(at))? {
+            EndOrder::Either if !self.directed => misses.nearer(),
+            order => order.sense(),
+        };
+        Some((range, sense == Some(cadmpeg_ir::topology::Sense::Reversed)))
     }
 }
 
