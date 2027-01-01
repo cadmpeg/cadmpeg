@@ -48,7 +48,7 @@ use crate::resolved_features::assembly::configuration_state_lane;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::Length;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::history::bind::bind_unique_sketch_feature;
