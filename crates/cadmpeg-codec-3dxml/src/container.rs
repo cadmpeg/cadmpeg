@@ -545,39 +545,6 @@ fn is_signature_member(name: &str) -> bool {
         || has_extension(name, "cert")
 }
 
-fn is_3dxml_family_member(name: &str) -> bool {
-    has_extension(name, "3dxml")
-        || has_extension(name, "3dxc")
-        || has_extension(name, "3drep")
-        || has_extension(name, "cgr")
-        || is_authored_catia_member(name)
-}
-
-fn is_rival_package_member(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    let basename = lower.rsplit('/').next().unwrap_or(&lower);
-    // DWF / DWFx / OPC
-    lower.starts_with("com.autodesk.dwf.")
-        || lower.starts_with("dwf/documents/")
-        || basename == "descriptor.xml"
-        || has_extension(name, "w2d")
-        || has_extension(name, "w3d")
-        || lower == "[content_types].xml"
-        || lower == "_rels/.rels"
-        // PVZ
-        || has_extension(name, "pvs")
-        || has_extension(name, "ol")
-        // SCDOC
-        || lower.starts_with("spaceclaim/")
-        // F3D
-        || lower.contains("fusionassetname")
-        || has_extension(name, "smbh")
-        || has_extension(name, "smb")
-        // FCStd
-        || lower == "document.xml"
-        || lower == "guidocument.xml"
-}
-
 fn looks_like_package_manifest_prefix(bytes: &[u8]) -> bool {
     xml::looks_like_manifest_prefix(bytes) || xml::looks_like_3dxc_manifest_prefix(bytes)
 }
