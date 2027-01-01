@@ -11,6 +11,7 @@ use crate::feature::tests::{
 use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::test_fixtures::{content_at, parse as with_bytes};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::hex_array;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_test_support::bytes::push_fields;
 
@@ -543,7 +544,7 @@ fn project_fixture_with_spacings(
                 record.identity.segment_token.clone(),
                 record.identity.record_ordinal,
             );
-            let admitted = match hex_type(record.identity.type_id.as_str()) {
+            let admitted = match hex_array::<16>(record.identity.type_id.as_str().as_bytes()) {
                 Some(LINE_DIRECTION_TYPE) => state == -1,
                 Some(EDGE_DIRECTION_TYPE) => matches!(state, 1 | 2),
                 _ => false,

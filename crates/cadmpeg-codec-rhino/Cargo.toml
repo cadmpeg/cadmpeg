@@ -34,6 +34,7 @@ roxmltree.workspace = true
 
 [dev-dependencies]
 cadmpeg-test-features.workspace = true
+sha2.workspace = true
 # Test-only golden harness and round-trip helpers.
 cadmpeg-test-support = { workspace = true }
 # Measured round-trip assertions on written documents.

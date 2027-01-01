@@ -1773,7 +1773,7 @@ fn a_typed_select_member_of_a_layer_is_its_reference() {
         .iter()
         .find(|layer| layer.name == "mesh layer")
         .expect("mesh presentation layer");
-    assert_eq!(layer.items.iter().count(), 1);
+    assert_eq!(layer.items.len(), 1);
 }
 
 #[test]

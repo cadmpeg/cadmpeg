@@ -4,7 +4,6 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::find;
-use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
 use cadmpeg_core::image::jpeg_extent;
 

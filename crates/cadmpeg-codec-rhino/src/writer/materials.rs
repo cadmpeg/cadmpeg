@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use cadmpeg_core::text::digest_guid;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::display::DisplayIndex;
@@ -258,7 +259,8 @@ impl<'a> MaterialPlan<'a> {
                         )?;
                         let mut cloned = self.materials[pos].clone();
                         cloned.index = new_idx;
-                        cloned.id = super::object_uuid(&format!("material:{scope_id}:channels"));
+                        cloned.id =
+                            digest_guid(&[format!("material:{scope_id}:channels").as_bytes()]);
                         cloned.channels = channels;
                         self.materials.push(cloned);
                         new_idx
@@ -277,7 +279,7 @@ impl<'a> MaterialPlan<'a> {
                         [255, 255, 255, 0]
                     };
                     self.materials.push(MaterialSpec {
-                        id: super::object_uuid(&format!("material:{scope_id}:channels")),
+                        id: digest_guid(&[format!("material:{scope_id}:channels").as_bytes()]),
                         index: new_idx,
                         name: String::new(),
                         diffuse,
@@ -540,7 +542,7 @@ fn build_material_spec(
 
     Ok((
         MaterialSpec {
-            id: super::object_uuid(&format!("material:{}", appearance.id)),
+            id: digest_guid(&[format!("material:{}", appearance.id).as_bytes()]),
             index,
             name: name.to_owned(),
             diffuse,

@@ -27,7 +27,6 @@ use std::ops::Range;
 
 use cadmpeg_core::bytes::{find, find_from};
 use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_core::image::JpegFrame;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FinitePoint3;
 

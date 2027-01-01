@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::graph::{dependency_order, Descent};
+use cadmpeg_core::text::digest_guid;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -412,7 +413,7 @@ impl<'a> ProductPlan<'a> {
                 .copied()
                 .unwrap_or_else(BBox::empty);
             definitions.push(encode_instance_definition(
-                super::object_uuid(&format!("idef:{def_id}")),
+                digest_guid(&[format!("idef:{def_id}").as_bytes()]),
                 index,
                 cut_name,
                 cut_desc,
@@ -615,7 +616,7 @@ impl<'a> ProductPlan<'a> {
             style.idef_member = parent_idef_id.is_some();
             let built = build_instance_ref_record(
                 &iref_identity,
-                super::object_uuid(&format!("idef:{proto_id}")),
+                digest_guid(&[format!("idef:{proto_id}").as_bytes()]),
                 transform,
                 iref_box,
                 cut_name,
@@ -626,7 +627,7 @@ impl<'a> ProductPlan<'a> {
             }
             if let Some(parent_id) = parent_idef_id {
                 if let Some(members) = self.idef_members.get_mut(parent_id) {
-                    members.push(super::object_uuid(&iref_identity));
+                    members.push(digest_guid(&[iref_identity.as_bytes()]));
                 }
                 if let Some(box_) = self.idef_boxes.get_mut(parent_id) {
                     box_.union(iref_box);

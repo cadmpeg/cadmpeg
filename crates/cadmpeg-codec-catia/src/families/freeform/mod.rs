@@ -13,7 +13,7 @@ mod weighted_plane;
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
-use cadmpeg_core::text::NamedCount;
+use cadmpeg_core::text::{hex_number, NamedCount};
 
 use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::codec::DecodeBody;

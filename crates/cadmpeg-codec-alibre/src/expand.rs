@@ -105,7 +105,7 @@ struct Build {
     losses: Vec<LossNote>,
     geometry_transferred: bool,
     tolerances: Vec<(String, Tolerances)>,
-    /// The definitions of the components, by lower-case file file_name and upper-case
+    /// The definitions of the components, by lower-case file stem and upper-case
     /// document GUID, so that two documents of one file name stay apart.
     definitions: BTreeMap<(String, String), ProductDefinitionId>,
     scopes: u32,
@@ -691,7 +691,7 @@ fn state_tolerances(build: &mut Build) {
     }
 }
 
-/// The key of a component in the build: its file file_name and document GUID.
+/// The key of a component in the build: its file stem and document GUID.
 fn definition_key(file: &str, inclusion: &Inclusion) -> (String, String) {
     (
         file.to_ascii_lowercase(),

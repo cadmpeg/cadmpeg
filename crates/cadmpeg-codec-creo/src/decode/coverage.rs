@@ -300,7 +300,7 @@ impl SketchSegmentTransferCoverage {
         expected: usize,
     ) -> Result<(), CodecError> {
         // Rows past the declared count are a loss of the table, not missing rows.
-        let missing = expected.checked_sub(decoded).unwrap_or_default();
+        let missing = expected.max(decoded).abs_diff(decoded);
         self.decoded_rows = self
             .decoded_rows
             .checked_add(decoded)
