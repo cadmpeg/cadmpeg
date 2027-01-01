@@ -16,19 +16,17 @@ use super::markers::{
     sketch_marker_follows, sketch_marker_offsets, sketch_marker_prefix_at,
 };
 use super::relation_geometry::{
-    charge_contradiction, declared_entity_handle_circular_marker,
+    charge_circle_place, declared_entity_handle_circular_marker,
     declared_entity_handle_has_resolved_pair,
     declared_entity_handle_indexed_circle_dimension_center, declared_entity_handle_owner,
     declared_entity_handle_point_dimension_center, declared_entity_handle_point_is_declared_radial,
     declared_slot_handle_dimension_center, direct_point_dimension_center, implicit_circle_marker,
     marker_place, owned_relation_parameters, DeclaredEntityHandleOwner, RelationPointNotes,
 };
-use super::relation_loci::{
-    is_circular_at, marker_transform_candidates_by_feature, same_dimension_length,
-};
+use super::relation_loci::{is_circular_at, marker_transforms_by_feature, same_dimension_length};
 use super::transforms::{
-    dimensioned_circle_surface_transforms, dimensioned_circle_transform,
-    marker_transforms_with_frame_fallback, sketch_frame_marker_transform,
+    dimensioned_circle_surface_transforms, dimensioned_circle_transform, sketch_frame_transforms,
+    SketchFrameTransform,
 };
 use super::typed_relations::marker_curve_endpoint_markers;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, MINUS_TWO_QUAD};
@@ -739,8 +737,10 @@ pub(crate) fn project_dimensioned_sketch_geometry(
     for marker in lanes.iter().flat_map(|lane| &lane.sketch_entities) {
         markers_by_id.insert(marker.id(), marker);
     }
-    let marker_transforms =
-        marker_transform_candidates_by_feature(nodes, sketches, entities, lanes);
+    let (marker_transforms, fitted) =
+        marker_transforms_by_feature(nodes, sketches, entities, lanes);
+    let frames = sketch_frame_transforms(sketches, QUANTUM);
+    let mut notes = RelationPointNotes::default();
     let mut circles = HashMap::<&str, Vec<_>>::new();
     let mut carriers = Vec::new();
     let relations = lanes.iter().flat_map(|lane| {
@@ -782,34 +782,28 @@ pub(crate) fn project_dimensioned_sketch_geometry(
     let mut transforms = HashMap::<&str, _>::new();
     for (feature, sketch_id) in &sketches_by_feature {
         let circles = circles.get(feature).map_or(&[][..], Vec::as_slice);
-        let candidates = if let Some(existing) = marker_transforms.get(*feature) {
-            let mut candidates = Vec::new();
-            candidates.extend_from_slice(existing);
-            candidates
-        } else if let Some(sketch) = sketches.iter().find(|sketch| sketch.id == **sketch_id) {
-            dimensioned_circle_surface_transforms(sketch, surfaces, circles, QUANTUM)
-        } else {
-            Vec::new()
+        // The first transform and whether the markers or the surfaces fit it.
+        let (candidates, fit) = match marker_transforms.get(*feature) {
+            Some(existing) => (existing.clone(), fitted.contains(feature)),
+            None => {
+                let sketch = sketches.iter().find(|sketch| sketch.id == **sketch_id);
+                let surfaced = sketch.map_or_else(Vec::new, |sketch| {
+                    dimensioned_circle_surface_transforms(sketch, surfaces, circles, QUANTUM)
+                });
+                (surfaced, true)
+            }
         };
-        let candidates =
-            if let Some(sketch) = sketches.iter().find(|sketch| sketch.id == **sketch_id) {
-                marker_transforms_with_frame_fallback(candidates, sketch, QUANTUM)
-            } else {
-                candidates
-            };
-        let framed = || {
-            let sketch = sketches.iter().find(|sketch| sketch.id == **sketch_id)?;
-            sketch_frame_marker_transform(sketch, QUANTUM)
-        };
-        let Some(transform) = dimensioned_circle_transform(&candidates, circles).or_else(framed)
-        else {
+        let frame = frames.get(*sketch_id).copied().flatten();
+        let chosen = dimensioned_circle_transform(&candidates, circles);
+        let chosen = chosen.map(|transform| (transform, fit));
+        let Some(transform) = chosen.or_else(|| Some((frame?.transform(), false))) else {
             continue;
         };
         transforms.insert(*feature, transform);
     }
     for (lane, relation, radius, carrier) in carriers {
         let lane_key = lane.key();
-        let (Some(sketch), Some(transform)) = (
+        let (Some(sketch), Some(&(transform, fit))) = (
             sketches_by_feature.get(relation.feature_ref.as_str()),
             transforms.get(relation.feature_ref.as_str()),
         ) else {
@@ -837,7 +831,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
         }
         let Some(entity) = (if let Some(arc) = carrier.curve().and_then(DimensionedCurveNative::arc)
         {
-            let Some(arc) = transformed_dimensioned_arc(*transform, arc) else {
+            let Some(arc) = transformed_dimensioned_arc(transform, arc) else {
                 continue;
             };
             if !same_dimension_length(arc.radius, radius) {
@@ -885,10 +879,14 @@ pub(crate) fn project_dimensioned_sketch_geometry(
         if carrier.construction_read {
             entity.read_construction(construction);
         }
+        let frame = frames.get(*sketch).copied().flatten();
+        let native = native_cell(carrier.center());
+        let marker = carrier.marker.id();
+        charge_circle_place(&mut notes, frame, sketch, marker, fit, center, native);
         entities.push(entity);
     }
 
-    Ok(RelationPointNotes::default())
+    Ok(notes)
 }
 
 pub(crate) fn project_relation_point_dimensioned_circles(
@@ -1533,15 +1531,9 @@ pub(crate) fn project_marker_dimensioned_circles(
     lanes: &[FeatureInputLane],
 ) -> Result<RelationPointNotes, cadmpeg_core::CodecError> {
     let mut notes = RelationPointNotes::default();
-    let transforms = marker_transform_candidates_by_feature(nodes, sketches, entities, lanes);
+    let (transforms, fitted) = marker_transforms_by_feature(nodes, sketches, entities, lanes);
     let inputs = MarkerCircleInputs::new(parameters, lanes);
-    let frames = sketches
-        .iter()
-        .map(|sketch| {
-            let frame = sketch_frame_marker_transform(sketch, QUANTUM);
-            (sketch.id.clone(), frame)
-        })
-        .collect::<HashMap<_, _>>();
+    let frames = sketch_frame_transforms(sketches, QUANTUM);
     let mut sketch_positions = HashMap::new();
     for (position, sketch) in sketches.iter().enumerate() {
         sketch_positions
@@ -1579,8 +1571,10 @@ pub(crate) fn project_marker_dimensioned_circles(
             transforms.get(native_ref).map_or(&[], Vec::as_slice);
         let frame = frames.get(sketch_id).copied().flatten();
         let mut place = |marker: &str, native| {
-            let center = marker_place(feature_transforms, frame, native)?;
-            charge_contradiction(&mut notes, frame, sketch_id, marker, &[center], &[native]);
+            let placing = frame.map(SketchFrameTransform::transform);
+            let center = marker_place(feature_transforms, placing, native)?;
+            let fit = fitted.contains(native_ref);
+            charge_circle_place(&mut notes, frame, sketch_id, marker, fit, center, native);
             Some(center)
         };
         let native_carriers = (entities.iter().filter(|entity| {

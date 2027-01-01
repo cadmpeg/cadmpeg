@@ -27,8 +27,8 @@ use super::relation_records::{
 use super::roster::SketchRelationEntities;
 use super::sketch_lists::record_markers;
 use super::transforms::{
-    is_compact_sketch, marker_entities, sketch_entity_locus_points, sketch_frame_marker_transform,
-    MarkerEntityFilter, MarkerTransform,
+    is_compact_sketch, marker_entities, sketch_entity_locus_points, sketch_frame_transforms,
+    MarkerEntityFilter, MarkerTransform, SketchFrameTransform,
 };
 use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
@@ -127,6 +127,37 @@ pub(super) fn charge_contradiction(
     );
 }
 
+/// Charge the place `center` of the circle centre at `native`: a `fitted`
+/// place that the frame of the sketch contradicts, or a place that neither a
+/// fit nor a frame gives.
+pub(super) fn charge_circle_place(
+    notes: &mut RelationPointNotes,
+    frame: Option<SketchFrameTransform>,
+    sketch: &SketchId,
+    marker: &str,
+    fitted: bool,
+    center: Point2,
+    native: GridPoint,
+) {
+    if fitted || !matches!(frame, Some(SketchFrameTransform::Assumed)) {
+        let read = frame.and_then(SketchFrameTransform::read);
+        charge_contradiction(notes, read, sketch, marker, &[center], &[native]);
+        return;
+    }
+    notes.charge(
+        MarkerPart::AssumedPoint,
+        marker,
+        crate::loss::SldprtLossCode::SketchRelationPointPlaceUnsettled
+            .note(format!(
+                "sketch {} marker {marker}: no unique fitted marker transform places the circle and the sketch has no resolved frame, so its place ({}, {}) mm is assumed from the stored marker coordinates",
+                sketch.as_str(),
+                center.u,
+                center.v,
+            ))
+            .about(sketch),
+    );
+}
+
 /// Where the markers of the sketch features stand in their sketches. The
 /// fitted transforms of a feature place a marker where they agree, and the
 /// frame of the sketch places it otherwise.
@@ -134,7 +165,7 @@ struct MarkerPlacement<'a> {
     sketches_by_feature: HashMap<&'a str, &'a SketchId>,
     markers_by_id: HashMap<&'a str, &'a SketchInputEntity>,
     fits: HashMap<&'a str, Vec<MarkerTransform>>,
-    frames: HashMap<&'a SketchId, Option<MarkerTransform>>,
+    frames: HashMap<SketchId, Option<SketchFrameTransform>>,
     /// The configuration of the stream that each sketch is drawn from.
     configurations: HashMap<&'a SketchId, &'a str>,
 }
@@ -150,12 +181,6 @@ impl<'a> MarkerPlacement<'a> {
             .iter()
             .filter_map(|node| Some((node.native_ref.as_str(), node.sketch()?)));
         let markers = lanes.iter().flat_map(|lane| &lane.sketch_entities);
-        let mut frames = HashMap::new();
-        for sketch in sketches {
-            frames
-                .entry(&sketch.id)
-                .or_insert_with(|| sketch_frame_marker_transform(sketch, QUANTUM));
-        }
         let of_lane = lanes.iter();
         let of_lane = of_lane.filter_map(|lane| Some((&*lane.id, lane.configuration.as_deref()?)));
         let of_lane = of_lane.collect::<HashMap<_, _>>();
@@ -170,7 +195,7 @@ impl<'a> MarkerPlacement<'a> {
             sketches_by_feature: bound.collect(),
             markers_by_id: markers.map(|marker| (marker.id(), marker)).collect(),
             fits: marker_transform_candidates_by_feature(nodes, sketches, entities, lanes),
-            frames,
+            frames: sketch_frame_transforms(sketches, QUANTUM),
         }
     }
 
@@ -186,8 +211,16 @@ impl<'a> MarkerPlacement<'a> {
         self.fits.get(feature).map_or(&[], Vec::as_slice)
     }
 
+    /// The transform that places a pair of `sketch` without a fit.
     fn frame(&self, sketch: &SketchId) -> Option<MarkerTransform> {
-        self.frames.get(sketch).copied().flatten()
+        let frame = self.frames.get(sketch).copied().flatten();
+        frame.map(SketchFrameTransform::transform)
+    }
+
+    /// The transform that the resolved frame of `sketch` gives.
+    fn read_frame(&self, sketch: &SketchId) -> Option<MarkerTransform> {
+        let frame = self.frames.get(sketch).copied().flatten();
+        frame.and_then(SketchFrameTransform::read)
     }
 
     fn framed(&self, sketch: &SketchId, native: GridPoint) -> Option<Point2> {
@@ -229,7 +262,7 @@ impl<'a> MarkerPlacement<'a> {
                 [start, end]
             }
         });
-        points(ends.or_else(|| along(self.frames.get(sketch)?.as_ref()?))?)
+        points(ends.or_else(|| along(&self.frame(sketch)?))?)
     }
 }
 
@@ -809,7 +842,10 @@ pub(crate) fn project_relation_point_geometry(
                 );
                 continue;
             }
-            let position = match (fitted, framed) {
+            let read = placement
+                .read_frame(sketch)
+                .and_then(|frame| frame.place(native));
+            let position = match (fitted, read) {
                 (Some(fitted), Some(framed))
                     if (fitted.u - framed.u).hypot(fitted.v - framed.v) > LINEAR_RESOLUTION_MM =>
                 {
@@ -885,8 +921,10 @@ pub(crate) fn project_relation_point_geometry(
                         }
                     }
                 }
-                (Some(position), _) | (None, Some(position)) => position,
-                (None, None) => continue,
+                _ => match fitted.or(framed) {
+                    Some(position) => position,
+                    None => continue,
+                },
             };
             let id_prefix = if main_reach {
                 RELATION_POINT_PREFIX
@@ -1078,7 +1116,7 @@ pub(crate) fn project_relation_point_geometry(
             if let Some((first, second)) = ends {
                 charge_contradiction(
                     &mut decisions,
-                    placement.frame(sketch),
+                    placement.read_frame(sketch),
                     sketch,
                     marker.id(),
                     &[start, end],
@@ -1370,7 +1408,7 @@ pub(crate) fn project_relation_solved_line_geometry(
                     {
                         charge_contradiction(
                             &mut notes,
-                            placement.frame(sketch),
+                            placement.read_frame(sketch),
                             sketch,
                             markers[0].id(),
                             &line,
@@ -1589,7 +1627,7 @@ pub(crate) fn project_relation_solved_point_geometry(
                     for (index, geometry_ref, position, at) in places {
                         charge_contradiction(
                             &mut notes,
-                            placement.frame(sketch),
+                            placement.read_frame(sketch),
                             sketch,
                             &geometry_ref,
                             &[position],

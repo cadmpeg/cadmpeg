@@ -2627,6 +2627,20 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
     sketch_entities: &[SketchEntity],
     lanes: &[FeatureInputLane],
 ) -> HashMap<&'a str, Vec<MarkerTransform>> {
+    marker_transforms_by_feature(nodes, sketches, sketch_entities, lanes).0
+}
+
+/// The marker transforms of each feature, and the features whose transforms a
+/// fit of their markers gives. The frame of the sketch gives the others.
+pub(super) fn marker_transforms_by_feature<'a>(
+    nodes: &'a [Node],
+    sketches: &[crate::design_read::sketches::Sketch],
+    sketch_entities: &[SketchEntity],
+    lanes: &[FeatureInputLane],
+) -> (
+    HashMap<&'a str, Vec<MarkerTransform>>,
+    HashSet<&'a str, FastBuildHasher>,
+) {
     let mut entities_by_sketch =
         HashMap::<&SketchId, Vec<&SketchEntity>, FastBuildHasher>::default();
     let mut entities_by_native =
@@ -2822,6 +2836,11 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
             }
         }
     }
+    let fitted = result
+        .iter()
+        .filter(|(_, fit)| !fit.is_empty())
+        .map(|(feature, _)| *feature)
+        .collect();
     result.retain(|feature, fit| {
         let record = sketches_by_feature
             .get(feature)
@@ -2831,7 +2850,7 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
         }
         !fit.is_empty()
     });
-    result
+    (result, fitted)
 }
 
 fn insert_compatible_locus(

@@ -28,7 +28,8 @@ fn transformed_dimensioned_arc_swaps_endpoint_identity_with_minor_geometry() {
     const EPS_FRAME: f64 = 1.0e-8;
     let sketch = front_sketch(mint::<SketchId>("synthetic:test:id#sketch"));
     let transform = super::super::transforms::sketch_frame_marker_transform(&sketch, EPS_FRAME)
-        .expect("axis-aligned sketch has a marker transform");
+        .expect("axis-aligned sketch has a marker transform")
+        .transform();
     let arc = super::DimensionedArcNative {
         center: [0.0, 0.0],
         start: [0.001, 0.0],

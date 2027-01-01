@@ -69,7 +69,7 @@ fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
     let stored = quantize(Point2::new(2.0, 3.0), 1.0e-8);
     assert_eq!(
         sketch_frame_marker_transform(sketch, EPS_MARKER_FRAME)
-            .and_then(|transform| transform.apply(stored)),
+            .and_then(|frame| frame.transform().apply(stored)),
         stored.cells()
     );
 }

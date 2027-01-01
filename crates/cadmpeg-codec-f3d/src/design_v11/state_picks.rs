@@ -5829,12 +5829,13 @@ impl FeatureWalker<'_, '_> {
                         ));
                         return;
                     }
-                    if let Some((surface, curves)) =
+                    if let Some((face, curves)) =
                         self.states.topo.single_loop_face_boundary(&face_id)
                     {
                         let witness = picks[index].witness.get_or_insert_with(Witness::default);
                         if witness.surface.is_none() {
-                            witness.surface = surface;
+                            witness.surface = face.surface;
+                            witness.direction = witness.direction.or(face.direction);
                         }
                         if witness.curves.is_empty() {
                             witness.curves = curves;

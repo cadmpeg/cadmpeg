@@ -11,7 +11,7 @@ use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::at_most_one;
-use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks};
+use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Witness};
 use cadmpeg_ir::document::Design;
 use cadmpeg_ir::geometry::{InlineSurface, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::BodyId;
@@ -403,7 +403,7 @@ fn retain_resolved_witness_indexed(pick: &mut Picked, state: &FaceState<'_>, bod
     let Some(resolved) = &pick.resolved else {
         return;
     };
-    let surfaces = resolved
+    let witnesses = resolved
         .iter()
         .map(|entity| {
             let EntityRef::Face(id) = entity else {
@@ -419,17 +419,26 @@ fn retain_resolved_witness_indexed(pick: &mut Picked, state: &FaceState<'_>, bod
                 return None;
             }
             let surface = (*state.surfaces.get(face.surface.as_str())?)?;
-            InlineSurface::flattened_from(surface.geometry.solved()?)
+            let witness = Witness::of_face(face, &surface.geometry);
+            witness.surface.is_some().then_some(witness)
         })
         .collect::<Option<Vec<_>>>();
-    let Some(surfaces) = surfaces else {
+    let Some(witnesses) = witnesses else {
         return;
     };
-    let Some(first) = surfaces.first() else {
+    let Some(first) = witnesses.first() else {
         return;
     };
-    if surfaces.iter().all(|surface| surface == first) {
-        pick.witness.get_or_insert_with(Default::default).surface = Some(first.clone());
+    if witnesses.iter().all(|other| other.surface == first.surface) {
+        let witness = pick.witness.get_or_insert_with(Default::default);
+        witness.surface.clone_from(&first.surface);
+        // Faces of one surface can face opposite sides of it.
+        if witnesses
+            .iter()
+            .all(|other| other.direction == first.direction)
+        {
+            witness.direction = witness.direction.or(first.direction);
+        }
     }
 }
 

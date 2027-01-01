@@ -148,17 +148,60 @@ impl MarkerTransform {
     }
 }
 
+/// The transform that places the marker pairs of a sketch without a fit.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum SketchFrameTransform {
+    /// The transform that the resolved frame of the sketch gives.
+    Read(MarkerTransform),
+    /// The sketch has no resolved frame, and the pair is placed as it is stored.
+    Assumed,
+}
+
+impl SketchFrameTransform {
+    pub(super) fn transform(self) -> MarkerTransform {
+        match self {
+            Self::Read(transform) => transform,
+            Self::Assumed => MarkerTransform::identity(),
+        }
+    }
+
+    /// The transform, where a frame gives it.
+    pub(super) fn read(self) -> Option<MarkerTransform> {
+        match self {
+            Self::Read(transform) => Some(transform),
+            Self::Assumed => None,
+        }
+    }
+}
+
 /// The transform the sketch placement gives the feature-input marker pair:
 /// the local sketch coordinate on the frame of a support plane (`sldprt.md`
-/// §2), else the model-component reading.
+/// §2), else the model-component reading. Nothing where a resolved frame gives
+/// no reading.
 pub(super) fn sketch_frame_marker_transform(
     sketch: &crate::design_read::sketches::Sketch,
     quantum: f64,
-) -> Option<MarkerTransform> {
+) -> Option<SketchFrameTransform> {
     match sketch.resolved_placement() {
-        Some(frame) => frame_marker_transform(&sketch.id, frame, quantum),
-        None => Some(MarkerTransform::identity()),
+        Some(frame) => {
+            frame_marker_transform(&sketch.id, frame, quantum).map(SketchFrameTransform::Read)
+        }
+        None => Some(SketchFrameTransform::Assumed),
     }
+}
+
+/// The frame transform of each sketch, from the first record of its identifier.
+pub(super) fn sketch_frame_transforms(
+    sketches: &[crate::design_read::sketches::Sketch],
+    quantum: f64,
+) -> HashMap<cadmpeg_ir::design::ids::SketchId, Option<SketchFrameTransform>> {
+    let mut frames = HashMap::new();
+    for sketch in sketches {
+        frames
+            .entry(sketch.id.clone())
+            .or_insert_with(|| sketch_frame_marker_transform(sketch, quantum));
+    }
+    frames
 }
 
 /// The transform that `frame` gives the feature-input marker pair of
@@ -351,6 +394,7 @@ pub(super) fn marker_transforms_with_frame_fallback(
 ) -> Vec<MarkerTransform> {
     if candidates.is_empty() {
         sketch_frame_marker_transform(sketch, quantum)
+            .map(SketchFrameTransform::transform)
             .into_iter()
             .collect()
     } else {

@@ -68,6 +68,7 @@ fn sketch_frame_translation_requires_representable_grid_cells() {
     assert_eq!(
         sketch_frame_marker_transform(&sketch(boundary, aligned), 1.0)
             .expect("negative i64 endpoint")
+            .transform()
             .apply((0, 0)),
         Some((i64::MIN, 0))
     );
@@ -76,6 +77,7 @@ fn sketch_frame_translation_requires_representable_grid_cells() {
     assert_eq!(
         sketch_frame_marker_transform(&sketch(-inside, aligned), 1.0)
             .expect("largest f64 below positive 2^63")
+            .transform()
             .apply((0, 0)),
         Some((9_223_372_036_854_774_784, 0))
     );
@@ -97,8 +99,9 @@ fn rotated_sketch_frame_projects_native_plane_coordinates() {
         profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
-    let transform =
-        sketch_frame_marker_transform(&sketch, EPS_MARKER_FRAME).expect("rotated frame");
+    let transform = sketch_frame_marker_transform(&sketch, EPS_MARKER_FRAME)
+        .expect("rotated frame")
+        .transform();
 
     assert!(matches!(transform.axes, Axes::Affine(_)));
     assert_eq!(

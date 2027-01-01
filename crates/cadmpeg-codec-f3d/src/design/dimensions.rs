@@ -6772,6 +6772,26 @@ const TANGENT_KIND: u64 = 0x40_0000_0000;
 /// dimensions).
 const ANGLE_KIND: u64 = 0x8000;
 
+/// Whether the curves of two entities have the relation that `relation` states
+/// of them, within `linear_tolerance`.
+fn pair_holds(
+    entities: [&crate::design::sketches::SketchEntity; 2],
+    linear_tolerance: f64,
+    relation: impl FnOnce(
+        Operand<Planar>,
+        Operand<Planar>,
+    ) -> cadmpeg_ir::design::stated_relation::SketchRelation<Planar>,
+) -> bool {
+    let [a, b] = entities.map(|entity| Operand::Entity(entity.id().clone()));
+    let shape = |operand: &Operand<Planar>| {
+        let entity = entities
+            .iter()
+            .find(|entity| *operand == Operand::Entity(entity.id().clone()))?;
+        entity.geometry.curve().and_then(Shape::of_planar)
+    };
+    solved_holds(&relation(a, b), shape, linear_tolerance)
+}
+
 fn exact_centered_entity_relation(
     entities: &[&crate::design::sketches::SketchEntity],
     linear_tolerance: f64,
@@ -6797,13 +6817,18 @@ fn exact_centered_entity_relation(
     if !points_close(first_center, second_center, linear_tolerance) {
         return None;
     }
-    if let (Some(first_radius), Some(second_radius)) = (first_radius, second_radius) {
-        if scalar_close(first_radius, second_radius) {
-            return Some(Definition::Coradial {
-                first: first.id().clone(),
-                second: second.id().clone(),
-            });
-        }
+    if first_radius.is_some()
+        && second_radius.is_some()
+        && pair_holds([first, second], linear_tolerance, |a, b| {
+            cadmpeg_ir::design::stated_relation::SketchRelation::Equal {
+                members: vec![a, b],
+            }
+        })
+    {
+        return Some(Definition::Coradial {
+            first: first.id().clone(),
+            second: second.id().clone(),
+        });
     }
     Some(Definition::Concentric {
         first: first.id().clone(),
@@ -6871,9 +6896,9 @@ fn exact_counted_dimension_relation_at_tolerance(
     }
     let (first_id, second_id) = (first.id().clone(), second.id().clone());
     if first_line.sine(second_line) <= EPS_DIMENSIONS_EXACT_COUNTED_DIMENSION_RELATION_E9 {
-        let offset = parallel_line_offset(&first.geometry, &second.geometry)?;
-        let on_one_carrier = offset.abs()
-            <= EPS_DIMENSIONS_EXACT_COUNTED_DIMENSION_RELATION_E9 * (1.0 + first_length);
+        let on_one_carrier = pair_holds([first, second], linear_tolerance, |a, b| {
+            cadmpeg_ir::design::stated_relation::SketchRelation::Collinear { a, b }
+        });
         return Some(if on_one_carrier {
             Definition::Collinear {
                 first: first_id,

@@ -58,7 +58,7 @@ use super::stream_readings::{
 };
 use super::terminations::WalkedFace;
 use super::transforms::{
-    is_compact_sketch, sketch_frame_marker_transform, COMPACT_SKETCH_KIND,
+    is_compact_sketch, sketch_frame_marker_transform, SketchFrameTransform, COMPACT_SKETCH_KIND,
     LEGACY_CONFIG_SKETCH_KIND, MARKER_SKETCH_KIND,
 };
 use super::typed_relations::{
@@ -1648,9 +1648,10 @@ pub(super) fn nested_profile_contains_declared_circular_carriers(
     entities: &[SketchEntity],
     declared: &[CircleCarrier],
 ) -> bool {
-    let Some(transform) = sketch_frame_marker_transform(sketch, QUANTUM) else {
+    let Some(frame) = sketch_frame_marker_transform(sketch, QUANTUM) else {
         return true;
     };
+    let transform = frame.transform();
     declared.iter().all(|CircleCarrier([u, v], radius)| {
         let Some(center) = transform.apply(native_cell([*u, *v])) else {
             return true;
@@ -3041,7 +3042,8 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     if !sketches.iter().any(|sketch| sketch.id == sketch_id) {
                         let sketch =
                             empty_sketch(sketch_id.clone(), native_feature, lane, frame, inward);
-                        let transform = sketch_frame_marker_transform(&sketch, QUANTUM);
+                        let transform = sketch_frame_marker_transform(&sketch, QUANTUM)
+                            .map(SketchFrameTransform::transform);
                         place_walked_texts(
                             walked_texts,
                             lane,

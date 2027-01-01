@@ -28,7 +28,9 @@ impl Frame {
             profiles: crate::design_read::sketches::SketchProfiles::default(),
             native_ref: None,
         };
-        sketch_frame_marker_transform(&sketch, QUANTUM).expect("frame")
+        sketch_frame_marker_transform(&sketch, QUANTUM)
+            .expect("frame")
+            .transform()
     }
 
     fn place(&self, transform: MarkerTransform, (a, b): (f64, f64)) -> Point3 {

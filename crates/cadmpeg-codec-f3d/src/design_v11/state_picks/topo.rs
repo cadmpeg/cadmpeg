@@ -175,7 +175,7 @@ impl<'a> TopoIndex<'a> {
     pub(super) fn single_loop_face_boundary(
         &self,
         face: &FaceId,
-    ) -> Option<(Option<InlineSurface>, Vec<InlineCurve>)> {
+    ) -> Option<(cadmpeg_ir::design::selection::Witness, Vec<InlineCurve>)> {
         let face = self.face(face)?;
         let mut loops = face.loops.stated();
         let (Some(only), None) = (loops.next(), loops.next()) else {
@@ -202,7 +202,11 @@ impl<'a> TopoIndex<'a> {
                 .or_else(|| self.edge_inline_curve(&coedge.edge, forward));
             curves.extend(curve);
         }
-        Some((self.inline_surface(face), curves))
+        let surface = self.row(|layer| &layer.surfaces, face.surface.as_str())?;
+        Some((
+            cadmpeg_ir::design::selection::Witness::of_face(face, &surface.geometry),
+            curves,
+        ))
     }
 
     fn inline_surface(&self, face: &Face) -> Option<InlineSurface> {
