@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bind the tools of a `Combine` that belong to another component than its
-//! target.
+//! Bind the tools of a `Combine` and a `Split` that belong to another component
+//! than their targets.
 
 use super::body_recipe_operands::{
     bind_body_recipe_operand_history_candidates, body_link_length_assumed, design_link,
@@ -19,7 +19,7 @@ use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccu
 use cadmpeg_f3d_native::records::feature::combine::{
     DesignCombineBodyNode, DesignCombineOperation,
 };
-use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
 use cadmpeg_f3d_native::records::topology::body_recipe::{
@@ -101,9 +101,6 @@ pub(crate) fn bind_combine_tools(
         if is_finalized(&scope.id) {
             continue;
         }
-        let Some(combine) = scope.combine_operation() else {
-            continue;
-        };
         let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id);
         let find = |record: u32| {
             let position = positions
@@ -111,6 +108,20 @@ pub(crate) fn bind_combine_tools(
                 .copied()
                 .flatten()?;
             Some((position, operands.get(position)?))
+        };
+        let Some(combine) = scope.combine_operation() else {
+            for (position, operand, other) in split_tools(scope, find, naming_spaces) {
+                let links = links.get_or_init(|| LastBodyLinks::new(histories));
+                let linked = other
+                    .history(document_prefix(&operand.id), histories)
+                    .and_then(|history| linked_body(links, histories, history, operand, &recipes));
+                if let Some((body, assumed)) = linked {
+                    charged.extend(assumed.map(|loss| (position, loss)));
+                    separated.push((position, Some(body)));
+                    elsewhere.push(position);
+                }
+            }
+            continue;
         };
         let Some((_, target)) = find(combine.target_record_index) else {
             continue;
@@ -130,20 +141,15 @@ pub(crate) fn bind_combine_tools(
             });
             if let Some(other) = other {
                 let history = other.history(document_prefix(&operand.id), histories);
-                let linked = history.and_then(|history| {
-                    let linked = links
-                        .get_or_init(|| LastBodyLinks::new(histories))
-                        .select_in(history, operand, &recipes)?;
-                    let brep_source = historical_brep_source(&histories[history].id)?.to_owned();
-                    if linked.length_assumed {
-                        charged.push((position, body_link_length_assumed(&operand.id)));
-                    }
-                    Some(DesignComponentBody {
-                        brep_source,
-                        slot: linked.body,
-                        named_by_node: false,
+                let linked = history
+                    .and_then(|history| {
+                        let links = links.get_or_init(|| LastBodyLinks::new(histories));
+                        linked_body(links, histories, history, operand, &recipes)
                     })
-                });
+                    .map(|(body, assumed)| {
+                        charged.extend(assumed.map(|loss| (position, loss)));
+                        body
+                    });
                 let body = linked.or_else(|| {
                     let node = tool.body_node?;
                     let rows = rows.get_or_init(|| BodyRows::new(bindings));
@@ -196,6 +202,64 @@ pub(crate) fn bind_combine_tools(
         operand.resolved_body_face_slots.clear();
         operand.component_body = body;
     }
+}
+
+/// The body tools of a `Split` whose component is not that of a target. The
+/// first reference of the scope is the tool group.
+fn split_tools<'o, 'n>(
+    scope: &DesignParameterScope,
+    find: impl Fn(u32) -> Option<(usize, &'o DesignBodyRecipeOperand)>,
+    naming_spaces: &'n [DesignComponentNamingSpace],
+) -> Vec<(usize, &'o DesignBodyRecipeOperand, OperandComponent<'n>)> {
+    if scope.kind() != DesignFeatureKind::Split {
+        return Vec::new();
+    }
+    let mut records = scope.reference_members().values().copied();
+    let Some(tool_group) = records.next() else {
+        return Vec::new();
+    };
+    let (tools, targets): (Vec<_>, Vec<_>) = records.filter_map(find).partition(|(_, operand)| {
+        operand
+            .owner
+            .group()
+            .is_some_and(|(group, _)| group == tool_group)
+    });
+    let target_components = targets
+        .into_iter()
+        .map(|(_, target)| Some(component(target, naming_spaces)?.record_index))
+        .collect::<Option<BTreeSet<_>>>()
+        .unwrap_or_default();
+    if target_components.is_empty() {
+        return Vec::new();
+    }
+    tools
+        .into_iter()
+        .filter_map(|(position, tool)| {
+            let held = component(tool, naming_spaces)?;
+            (!target_components.contains(&held.record_index)).then_some((position, tool, held))
+        })
+        .collect()
+}
+
+/// The body of `history` whose last Design link the recipe of `operand` stores,
+/// with the loss of a link whose stored length is not that of its Design id.
+fn linked_body(
+    links: &LastBodyLinks<'_>,
+    histories: &[AsmHistory],
+    history: usize,
+    operand: &DesignBodyRecipeOperand,
+    recipes: &FastMap<&str, Option<&ConstructionRecipe>>,
+) -> Option<(DesignComponentBody, Option<LossNote>)> {
+    let linked = links.select_in(history, operand, recipes)?;
+    let body = DesignComponentBody {
+        brep_source: historical_brep_source(&histories[history].id)?.to_owned(),
+        slot: linked.body,
+        named_by_node: false,
+    };
+    let assumed = linked
+        .length_assumed
+        .then(|| body_link_length_assumed(&operand.id));
+    Some((body, assumed))
 }
 
 /// The current body that the browser node of a body selection names, where
@@ -345,7 +409,7 @@ pub(crate) fn tool_occurrence_losses(
         })
         .map(|operand| {
             F3dLossCode::FeatureOccurrencePathUnresolved.note(format!(
-                "Combine tool {}: the design places the component of the tool several times; the pick states the body, and the occurrence that supplies it is not decoded",
+                "body tool {}: the design places the component of the tool several times; the pick states the body, and the occurrence that supplies it is not decoded",
                 operand.id
             ))
         })
