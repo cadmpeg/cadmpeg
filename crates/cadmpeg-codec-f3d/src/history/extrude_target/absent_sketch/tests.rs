@@ -13,6 +13,8 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
     AsmHistoricalRelation,
 };
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
 use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignFeatureKind};
 use cadmpeg_f3d_native::records::topology::entity_selection::{
@@ -231,6 +233,8 @@ struct Case {
     cached_faces: Option<usize>,
     is_foreign: bool,
     is_turned: bool,
+    /// The stored place of the component at the pick.
+    place: Option<[[f64; 4]; 4]>,
 }
 
 impl Case {
@@ -245,6 +249,7 @@ impl Case {
             cached_faces: None,
             is_foreign: false,
             is_turned: false,
+            place: None,
         }
     }
 
@@ -344,11 +349,23 @@ fn read_all(cases: &[Case], before: &[Face], after: &[Face]) -> Vec<CapProfile> 
         .iter()
         .zip(&scopes)
         .map(|(case, scope)| {
-            extrusion(
+            let mut made = extrusion(
                 scope,
                 ProfileRef::Planar(PlanarProfileRef::Native("group".to_owned())),
                 case.travel(),
-            )
+            );
+            made.profile_places = case.place.map(|rows| {
+                let place = || DesignOccurrencePlace {
+                    keys: Vec::new(),
+                    placement: rows.try_into().unwrap(),
+                };
+                DesignProfilePlaces {
+                    group_record_index: 5,
+                    own: place(),
+                    source: place(),
+                }
+            });
+            made
         })
         .collect::<Vec<_>>();
     let selections = cases
@@ -590,7 +607,7 @@ fn an_open_floor_shows_the_profile_of_a_lost_face() {
         );
         let message = read.loss().message;
         assert!(message.contains("can reach farther"), "{message}");
-        assert!(!message.contains("turns the component"), "{message}");
+        assert!(!message.contains("turn the component"), "{message}");
     }
     assert!(one(cached_cut(-3.0), &before, &notched()).is_none());
     assert!(one(cached_cut(4.0), &before, &notched()).is_none());
@@ -624,7 +641,31 @@ fn the_side_of_a_pocket_is_no_floor() {
 }
 
 #[test]
-fn the_floor_of_a_cut_proves_the_normal_of_a_turned_component() {
+fn a_floor_does_not_replace_a_stored_place_that_turns_the_normal() {
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    let tipped = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let spun = [
+        [0.0, -1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for (rows, holds) in [(tipped, false), (spun, true)] {
+        let case = Case {
+            place: Some(rows),
+            ..cached_cut(-4.0)
+        };
+        assert_eq!(one(case, &before, &notched()).is_some(), holds);
+    }
+}
+
+#[test]
+fn the_floor_of_a_cut_gives_the_normal_of_a_turned_component() {
     let turned = |case: Case| Case {
         is_turned: true,
         ..case
@@ -636,7 +677,7 @@ fn the_floor_of_a_cut_proves_the_normal_of_a_turned_component() {
     ] {
         let read = one(turned(cached_cut(-4.0)), &before, &after).unwrap();
         assert_eq!(corners(&read), (9.0, vec![vec![region]]));
-        assert!(read.loss().message.contains("turns the component"));
+        assert!(read.loss().message.contains("turn the component"));
         let stored = turned(Case::new(Cut, -4.0, &[4]));
         assert!(one(stored, &before, &after).is_none());
     }

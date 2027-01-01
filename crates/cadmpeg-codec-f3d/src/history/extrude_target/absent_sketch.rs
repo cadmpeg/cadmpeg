@@ -135,7 +135,12 @@ pub(crate) fn read(
             let extrusion = extrusions
                 .iter()
                 .find(|extrusion| extrusion.scope.id == selection.scope_id)?;
-            if is_turned(selection, extrusion) && selection.cached_faces.is_none() {
+            // The states have the frame of the component that the Extrude works in.
+            let turns = extrusion
+                .profile_places
+                .as_ref()
+                .is_some_and(|places| component_turn::is_turned(places, selection.normal));
+            if turns {
                 return None;
             }
             Some((selection, extrusion, inputs.step(extrusion.scope)?))
@@ -144,7 +149,7 @@ pub(crate) fn read(
     let own = steps
         .iter()
         .map(|(selection, extrusion, step)| {
-            if is_turned(selection, extrusion) {
+            if selection.is_turned {
                 return None;
             }
             inputs.end_faces(selection, extrusion, step)
@@ -154,7 +159,7 @@ pub(crate) fn read(
     for (at, (selection, extrusion, step)) in steps.iter().enumerate() {
         let shown = match &own[at] {
             Some(shown) => Some((shown.clone(), Source::EndFaces { met: shown.met })),
-            None if is_turned(selection, extrusion) => None,
+            None if selection.is_turned => None,
             None => {
                 let twins = steps
                     .iter()
@@ -179,8 +184,8 @@ pub(crate) fn read(
             }
         };
         let shown = shown.or_else(|| {
-            let is_turned = is_turned(selection, extrusion);
             let shown = inputs.floors(selection, extrusion, step)?;
+            let is_turned = selection.is_turned;
             Some((shown, Source::Floors { is_turned }))
         });
         let read = shown.and_then(|(shown, source)| {
@@ -197,16 +202,6 @@ pub(crate) fn read(
         found.extend(read);
     }
     found
-}
-
-/// Whether the profile normal of the scope can have another direction in the
-/// component that the Extrude works in, whose frame the states have.
-fn is_turned(selection: &SketchlessProfile, extrusion: &Extrusion<'_>) -> bool {
-    selection.is_turned
-        || extrusion
-            .profile_places
-            .as_ref()
-            .is_some_and(|places| component_turn::is_turned(places, selection.normal))
 }
 
 pub(crate) fn state(scopes: &mut [DesignParameterScope], profiles: Vec<CapProfile>) {
@@ -266,7 +261,7 @@ impl CapProfile {
             }
             Source::Floors { is_turned } => {
                 let turned = if *is_turned {
-                    "; an occurrence turns the component of the feature, and the stored profile normal is read in the frame of that component, where it is the normal of this floor"
+                    "; an occurrence can turn the component of the feature, and the stored profile normal is assumed to hold in the frame of that component, where it is the normal of this floor"
                 } else {
                     ""
                 };

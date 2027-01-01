@@ -16,11 +16,11 @@ use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// The part of space between the floor of a Cut and its profile plane.
+/// The part of space between the floor of a Cut and the plane that it starts in.
 struct Swept<'a> {
     frame: SketchFrame,
     regions: &'a [Region],
-    /// The heights of the floor and of the profile plane along the normal.
+    /// The heights of the floor and of the start plane along the normal.
     heights: [f64; 2],
     tolerance: f64,
 }
@@ -49,7 +49,7 @@ impl Inputs<'_> {
     /// it and no other face. An edge of the floor lies at such a wall, or at a
     /// flat face of the body, where the floor ends. The Cut of this profile is
     /// the stored one when each point that the step makes or removes lies
-    /// between the floor and the profile plane.
+    /// between the floor and the plane that the Cut starts in.
     pub(super) fn floors(
         &self,
         selection: &SketchlessProfile,
