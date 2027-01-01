@@ -18,6 +18,7 @@ pub(crate) mod row_prefix;
 mod ruled_arc_z;
 pub(crate) mod spline_rows;
 
+use cadmpeg_core::bytes::take_at;
 use std::ops::Range;
 
 use crate::uniqueness::all_equal;
@@ -3956,12 +3957,9 @@ fn named_scalar_sequence(
                 cursor.checked_add(1_usize)?,
             ))
         } else if name == "half_angle" {
-            scalar::decode_positive_dict(body, cursor)
-                .or_else(|| {
-                    let head = *body.get(cursor)?;
-                    scalar::dict_head(head).and_then(|dict| scalar::ieee7_dict(body, cursor, dict))
-                })
-                .filter(|(value, _)| ApexConeHalfAngle::new(value.abs()).is_some())
+            // A lattice value outside the cone interval still ends its field.
+            decode_cone_half_angle_scalar(body, cursor)
+                .or_else(|| scalar::grouped_lattice_literal(body, cursor))
         } else if radius_field {
             scalar::decode_named_surface_radius(body, cursor, cache)
         } else if parameter_bound_field {
@@ -5629,9 +5627,7 @@ fn decode_inline_selector_cylinder_envelope(
     let mut corners = [[None; 3]; 2];
     for coordinate in corners.iter_mut().flatten() {
         if matches!(body.get(cursor), Some(0x92 | 0xda)) {
-            let next = cursor.checked_add(7_usize)?;
-            body.get(cursor..next)?;
-            cursor = next;
+            take_at(body, &mut cursor, 7)?;
             continue;
         }
         let (decoded, next) = decode_coordinate(cursor)?;

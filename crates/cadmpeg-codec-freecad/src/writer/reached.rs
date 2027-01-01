@@ -18,8 +18,11 @@ use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::CadIr;
+
+use crate::loss::FreecadLossCode;
 
 /// The widest gap in millimeters that is a tolerance and no other place.
 // resource-cap: MAX_GAP_MM = N
@@ -229,16 +232,64 @@ impl Reached {
         })
     }
 
-    pub(super) fn state(self, ir: &mut Cow<'_, CadIr>) {
+    /// State the wider tolerances in `ir`, with one note for each tolerance of
+    /// the source that they replace and one for all records without their own.
+    pub(super) fn state(self, ir: &mut Cow<'_, CadIr>) -> Vec<LossNote> {
         if self.vertices.is_empty() && self.edges.is_empty() {
-            return;
+            return Vec::new();
         }
         let ir = ir.to_mut();
+        let mut widened = Widened::default();
         for (at, tolerance) in self.vertices {
-            ir.geometry.vertices[at].tolerance = Some(tolerance);
+            let vertex = &mut ir.geometry.vertices[at];
+            let stated = vertex.tolerance.replace(tolerance);
+            widened.add("vertex", vertex.id.as_str(), stated, tolerance);
         }
         for (at, tolerance) in self.edges {
-            ir.geometry.edges[at].tolerance = Some(tolerance);
+            let edge = &mut ir.geometry.edges[at];
+            let stated = edge.tolerance.replace(tolerance);
+            widened.add("edge", edge.id.as_str(), stated, tolerance);
         }
+        widened.losses(ir.tolerances.linear)
+    }
+}
+
+/// The records whose tolerance became wider.
+#[derive(Default)]
+struct Widened {
+    losses: Vec<LossNote>,
+    /// The number of records without a tolerance of their own, and the widest
+    /// tolerance that one of them got.
+    unstated: (usize, f64),
+}
+
+impl Widened {
+    fn add(&mut self, kind: &str, id: &str, stated: Option<PositiveLength>, wider: PositiveLength) {
+        if let Some(stated) = stated {
+            self.losses
+                .push(FreecadLossCode::WriterToleranceWidened.note(format!(
+                    "the tolerance of {kind} {id} is widened from {:e} mm to {:e} mm, to reach \
+                     the curves and surfaces that meet there",
+                    stated.get(),
+                    wider.get()
+                )));
+        } else {
+            let (count, widest) = self.unstated;
+            self.unstated = (count + 1, widest.max(wider.get()));
+        }
+    }
+
+    fn losses(mut self, linear: PositiveLength) -> Vec<LossNote> {
+        let (count, widest) = self.unstated;
+        if count > 0 {
+            self.losses
+                .push(FreecadLossCode::WriterToleranceWidened.note(format!(
+                    "{count} vertices and edges without their own tolerance get one wider than \
+                     the {:e} mm of the document, up to {widest:e} mm, to reach the curves and \
+                     surfaces that meet there",
+                    linear.get()
+                )));
+        }
+        self.losses
     }
 }

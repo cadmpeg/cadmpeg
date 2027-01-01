@@ -89,6 +89,7 @@ pub(crate) fn placed_xref_reference(
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        nested_contained_poses: Vec::new(),
         hidden_contained: Vec::new(),
     }
 }
@@ -112,6 +113,7 @@ pub(crate) fn unplaced_xref_reference(
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        nested_contained_poses: Vec::new(),
         hidden_contained: Vec::new(),
     }
 }
@@ -534,6 +536,24 @@ pub(crate) fn typed_cross_document_reference(
     lp_utf16(&mut bytes, "11111111-2222-3333-4444-555555555555");
     bytes.push(0);
     cadmpeg_test_support::bytes::push_lp(&mut bytes, type_guid);
+    lp_utf16(&mut bytes, link_name);
+    bytes.push(0);
+    bytes
+}
+
+/// A cross-document reference that states its target type in front of its asset.
+pub(crate) fn inline_typed_cross_document_reference(
+    target: u64,
+    type_guid: &str,
+    link_name: &str,
+) -> Vec<u8> {
+    let mut bytes = vec![1];
+    bytes.extend_from_slice(&target.to_le_bytes());
+    cadmpeg_test_support::bytes::push_lp(&mut bytes, type_guid);
+    bytes.push(1);
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    lp_utf16(&mut bytes, "11111111-2222-3333-4444-555555555555");
+    bytes.push(0);
     lp_utf16(&mut bytes, link_name);
     bytes.push(0);
     bytes

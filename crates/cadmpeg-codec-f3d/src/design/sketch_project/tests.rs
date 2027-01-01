@@ -614,6 +614,7 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
     assert!(point_lies_on_sketch_geometry(
         Point2::new(2.0, 1.0),
         &nurbs.geometry,
+        0.0,
     ));
 
     let relation = |record_index, member| {

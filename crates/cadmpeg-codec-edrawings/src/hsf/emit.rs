@@ -17,6 +17,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_ir::tessellation::UsedVertices;
 use std::collections::{btree_map, BTreeMap, BTreeSet, HashMap, HashSet};
 use std::iter::successors;
 
@@ -283,6 +285,15 @@ fn ancestor_listing<'s>(
     None
 }
 
+/// The charge for instance matrices that the identity replaced.
+fn invalid_placement_loss(names: &[String]) -> LossNote {
+    EdrawingsLossCode::StructurePlacementInvalid.note(format!(
+        "{} placements hold a non-finite value and were set to the identity: {}",
+        names.len(),
+        lead(names)
+    ))
+}
+
 /// The occurrence transform of a stream matrix, in millimetres, with a
 /// rounded rotation made exact. `None` when a value is not finite.
 fn placement(matrix: Option<NodeMatrix>, unit_scale: f64) -> Option<Transform> {
@@ -395,7 +406,7 @@ struct CompactedMesh {
 
 fn compact_if_nonfinite(
     mesh: &MeshData,
-    mut uvs: Option<Vec<FinitePoint2>>,
+    uvs: Option<Vec<FinitePoint2>>,
     drops: &mut TessellationDrops,
 ) -> Result<Option<CompactedMesh>, CodecError> {
     let any_bad_pos = mesh
@@ -437,69 +448,55 @@ fn compact_if_nonfinite(
         }));
     }
 
-    let mut remap: Vec<Option<u32>> = vec![None; mesh.positions.len()];
-    let mut positions = Vec::new();
-    let mut normals: Option<Vec<FiniteVector3>> = has_matching_normals.then(Vec::new);
-    let uvs_aligned = uvs
-        .as_ref()
-        .is_some_and(|v| v.len() == mesh.positions.len());
-    let mut out_uvs: Option<Vec<FinitePoint2>> = uvs_aligned.then(Vec::new);
-    let mut triangles = Vec::with_capacity(mesh.triangles.len());
-    for &[a, b, c] in &mesh.triangles {
-        let mut mapped = [0_u32; 3];
-        for (slot, old_u32) in mapped.iter_mut().zip([a, b, c]) {
-            let Ok(old) = usize::try_from(old_u32) else {
-                return Ok(None);
-            };
-            let Some(mapped_slot) = remap.get(old).copied() else {
-                return Ok(None);
-            };
-            let new_idx =
-                match mapped_slot {
-                    Some(idx) => idx,
-                    None => {
-                        let Some(&[x, y, z]) = mesh.positions.get(old) else {
-                            return Ok(None);
-                        };
-                        let Some(pos) = FinitePoint3::new(Point3::new(x, y, z)) else {
-                            return Ok(None);
-                        };
-                        let Ok(idx) = u32::try_from(positions.len()) else {
-                            return Ok(None);
-                        };
-                        positions.push(pos);
-                        if let Some(norm_out) = normals.as_mut() {
-                            match mesh.normals.as_deref().and_then(|ns| ns.get(old)).and_then(
-                                |&[nx, ny, nz]| FiniteVector3::new(Vector3::new(nx, ny, nz)),
-                            ) {
-                                Some(n) => norm_out.push(n),
-                                None => {
-                                    normals = None;
-                                    bump(&mut drops.normals, "dropped normals count overflow")?;
-                                }
-                            }
-                        }
-                        if let (Some(uv_in), Some(uv_out)) = (uvs.as_ref(), out_uvs.as_mut()) {
-                            let Some(&uv) = uv_in.get(old) else {
-                                return Ok(None);
-                            };
-                            uv_out.push(uv);
-                        }
-                        if let Some(entry) = remap.get_mut(old) {
-                            *entry = Some(idx);
-                        }
-                        idx
-                    }
-                };
-            *slot = new_idx;
+    let mut used = UsedVertices::new(mesh.positions.len());
+    let Some(triangles) = mesh
+        .triangles
+        .iter()
+        .map(|triangle| used.triangle(triangle.map(index_from_u32)))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    let Some(positions) = used
+        .rows()
+        .iter()
+        .map(|&row| {
+            let &[x, y, z] = mesh.positions.get(row)?;
+            FinitePoint3::new(Point3::new(x, y, z))
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    let normals = match mesh.normals.as_deref().filter(|_| has_matching_normals) {
+        Some(stored) => {
+            let normals = used
+                .rows()
+                .iter()
+                .map(|&row| {
+                    let &[x, y, z] = stored.get(row)?;
+                    FiniteVector3::new(Vector3::new(x, y, z))
+                })
+                .collect::<Option<Vec<_>>>();
+            if normals.is_none() {
+                bump(&mut drops.normals, "dropped normals count overflow")?;
+            }
+            normals
         }
-        triangles.push(mapped);
-    }
-    if uvs.is_some() && !uvs_aligned {
-        bump(&mut drops.uvs, "dropped uv count overflow")?;
-        uvs = None;
-        out_uvs = uvs;
-    }
+        None => None,
+    };
+    let out_uvs = match uvs {
+        Some(uvs) if uvs.len() == mesh.positions.len() => used
+            .rows()
+            .iter()
+            .map(|&row| uvs.get(row).copied())
+            .collect(),
+        Some(_) => {
+            bump(&mut drops.uvs, "dropped uv count overflow")?;
+            None
+        }
+        None => None,
+    };
     Ok(Some(CompactedMesh {
         positions,
         triangles,
@@ -947,14 +944,14 @@ pub(super) fn emit(
     let mut admitted = u64_from_index(ir.entity_count());
     let options = MeshBrepOptions::default();
     let lone_set = matches!(sets.sets.as_slice(), [set] if set.len() == 1);
-    let world = match single_node
+    // A matrix with a value that is not finite places nothing: the identity
+    // replaces it.
+    let world = single_node
         .and_then(|node| structure.nodes.get(node))
-        .and_then(|node| node.matrix)
-    {
-        None => Ok(None),
-        Some(NodeMatrix::Finite(matrix)) => Ok(Some(matrix)),
-        Some(NodeMatrix::NotFinite) => Err(MeshBrepError::NonFinitePlacement),
-    };
+        .and_then(|node| match node.matrix {
+            Some(NodeMatrix::Finite(matrix)) => Some(matrix),
+            Some(NodeMatrix::NotFinite) | None => None,
+        });
     for (body_index, scope) in &builds {
         let Some(library) = structure.bodies.get(*body_index) else {
             built.push(None);
@@ -990,7 +987,7 @@ pub(super) fn emit(
             match append_shell_with_attrs(
                 tree,
                 slot,
-                world.clone().unwrap_or_default(),
+                world,
                 unit_scale,
                 (MAX_POSITIONS, MAX_TRIANGLES),
                 &mut mesh,
@@ -1134,10 +1131,7 @@ pub(super) fn emit(
             triangles: &mesh.triangles,
             groups: prepared.has_diff_groups.then_some(tri_groups.as_slice()),
         };
-        match world
-            .clone()
-            .and_then(|_| add_mesh_body(ir, &input, options))
-        {
+        match add_mesh_body(ir, &input, options) {
             Ok(summary) => {
                 bump(&mut totals.bodies, "body total overflow")?;
                 bump_by(&mut totals.faces, summary.faces, "face total overflow")?;
@@ -1485,6 +1479,14 @@ pub(super) fn emit(
             for body in &mut ir.geometry.bodies {
                 body.visible = visible;
             }
+            if matches!(
+                structure.nodes.get(node).and_then(|node| node.matrix),
+                Some(NodeMatrix::NotFinite)
+            ) {
+                losses.push(invalid_placement_loss(&[display_name(
+                    tree, structure, node,
+                )]));
+            }
             if inferred {
                 losses.push(inferred_visibility_loss(
                     "bodies of single parts",
@@ -1628,11 +1630,7 @@ pub(super) fn emit(
         emitted_occurrences.insert(index, occ_id);
     }
     if !invalid_placements.is_empty() {
-        losses.push(EdrawingsLossCode::StructurePlacementInvalid.note(format!(
-            "{} placements hold a non-finite value and were set to the identity: {}",
-            invalid_placements.len(),
-            lead(&invalid_placements)
-        )));
+        losses.push(invalid_placement_loss(&invalid_placements));
     }
     if !dropped_occurrences.is_empty() {
         let names: Vec<String> = dropped_occurrences
@@ -2179,5 +2177,107 @@ mod tests {
             run_with_limit(exact - 1, true),
             Err(CodecError::ResourceLimit(_))
         ));
+    }
+
+    #[test]
+    fn mirrored_single_part_preserves_outward_winding_and_normals() {
+        let mirror = [
+            -1.0_f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+        ];
+        let face_normals: [[f32; 3]; 6] = [
+            [0.0, 0.0, -1.0],
+            [0.0, 0.0, 1.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+        ];
+        let mut s = Stream::new();
+        s.header(0).camera("default");
+        s.open("config0")
+            .open("sheet0")
+            .open("view0")
+            .open("3dmodel")
+            .open("includes");
+        s.open("instance0")
+            .open("part")
+            .modelling_matrix(&mirror)
+            .open("/include library/shared/body0");
+        for _ in 0..6 {
+            s.shell_placeholder().slot();
+        }
+        s.close()
+            .include("/include library/shared/body0")
+            .close()
+            .close()
+            .close()
+            .close()
+            .close()
+            .close()
+            .close();
+        s.separator();
+        for (idx, item) in box_shells([0.01, 0.01, 0.01]).into_iter().enumerate() {
+            let Item::Shell { points, strips } = item else {
+                continue;
+            };
+            let mut raw = vec![b'S', 0x0e];
+            raw.extend_from_slice(&u32::try_from(idx).unwrap().to_le_bytes());
+            raw.push(0);
+            raw.extend_from_slice(&u32::try_from(points.len()).unwrap().to_le_bytes());
+            for point in &points {
+                for component in point {
+                    raw.extend_from_slice(&component.to_le_bytes());
+                }
+            }
+            let mut list = vec![8_u8];
+            for strip in &strips {
+                list.push(u8::try_from(strip.len()).unwrap());
+                for &vertex in strip {
+                    list.push(u8::try_from(vertex).unwrap());
+                }
+            }
+            raw.push(1);
+            raw.extend_from_slice(&u32::try_from(list.len()).unwrap().to_le_bytes());
+            raw.extend_from_slice(&list);
+            raw.push(17);
+            for _ in 0..points.len() {
+                for component in face_normals[idx] {
+                    raw.extend_from_slice(&component.to_le_bytes());
+                }
+            }
+            raw.push(0);
+            s.raw(&raw);
+        }
+        s.separator().trailer_and_end();
+
+        let (ir, losses) = decode(&part_package(&s.into_bytes()));
+        assert!(
+            !losses.iter().any(|l| l.message.contains("were reversed")),
+            "mirrored body should already face outward: {losses:?}"
+        );
+        let tess = &ir.model.tessellations[0];
+        let positions = tess.vertices();
+        let normals = tess.vertex_normals();
+        assert_eq!(normals.len(), positions.len());
+        let origin = cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0);
+        let mut signed_volume = 0.0_f64;
+        for [a, b, c] in tess.triangles() {
+            let p = |idx: u32| positions[usize::try_from(idx).unwrap()].get();
+            let (pa, pb, pc) = (p(a), p(b), p(c));
+            let face_normal = pb.vector_from(pa).cross(pc.vector_from(pa));
+            let vn = normals[usize::try_from(a).unwrap()].get();
+            assert!(
+                vn.dot(face_normal) > 0.0,
+                "vertex normal {vn:?} disagrees with geometric normal {face_normal:?}"
+            );
+            signed_volume += pa
+                .vector_from(origin)
+                .dot(pb.vector_from(origin).cross(pc.vector_from(origin)))
+                / 6.0;
+        }
+        assert!(
+            (signed_volume - 1000.0).abs() < 1e-3,
+            "expected outward volume +1000, got {signed_volume}"
+        );
     }
 }

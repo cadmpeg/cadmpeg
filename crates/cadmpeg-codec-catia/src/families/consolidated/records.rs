@@ -540,12 +540,20 @@ fn consolidated_topology_edge_runs(data: &[u8]) -> Vec<ConsolidatedTopologyEdgeR
     let records = consolidated_records(data);
     consolidated_topology_edge_runs_from_records(data, &records)
         .expect("decode the consolidated topology edge runs")
+        .runs
+}
+
+/// The edge runs of a record stream.
+pub(crate) struct ConsolidatedTopologyEdgeRuns {
+    pub(crate) runs: Vec<ConsolidatedTopologyEdgeRun>,
+    /// Complete record runs that state no edge run.
+    pub(crate) unread: usize,
 }
 
 pub(crate) fn consolidated_topology_edge_runs_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
-) -> Result<Vec<ConsolidatedTopologyEdgeRun>, CodecError> {
+) -> Result<ConsolidatedTopologyEdgeRuns, CodecError> {
     let mut edges = BTreeMap::new();
     for edge in consolidated_edge_blocks_from_records(data, records) {
         edges.insert(edge.pcurves[0].pos, edge);
@@ -555,6 +563,7 @@ pub(crate) fn consolidated_topology_edge_runs_from_records(
         use_runs.insert(value.uses[0].pos, value);
     }
     let mut runs = Vec::new();
+    let mut unread = 0_usize;
     for window in records.windows(6) {
         let [pcurve0, pcurve1, _, use0, _, _] = window else {
             continue;
@@ -565,18 +574,26 @@ pub(crate) fn consolidated_topology_edge_runs_from_records(
             && b_run(&window[2..], [0x23, 0x06, 0x06, 0x5e]).is_some()
             && records_are_contiguous(window)
         {
-            if let (Some(edge), Some(use_run)) = (
+            // Every complete run is read or counted: a pcurve or parameter
+            // packet that does not parse or agree forms no edge block, and
+            // side uses that do not chain to the node form no use run.
+            match (
                 edges.remove(&pcurve0.byte_offset()),
                 use_runs.remove(&use0.byte_offset()),
             ) {
-                runs.push(ConsolidatedTopologyEdgeRun {
+                (Some(edge), Some(use_run)) => runs.push(ConsolidatedTopologyEdgeRun {
                     edge,
                     node: use_run.node,
-                });
+                }),
+                _ => {
+                    unread = unread
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("edge run count overflows"))?;
+                }
             }
         }
     }
-    Ok(runs)
+    Ok(ConsolidatedTopologyEdgeRuns { runs, unread })
 }
 
 /// Decode adjacent `18,19,23,06,06,5e` analytic-circle edge runs. The
@@ -1121,14 +1138,13 @@ fn is_simple_endpoint_cycle(edges: &[[usize; 2]]) -> bool {
     if adjacency.len() != edges.len() || adjacency.values().any(|neighbors| neighbors.len() != 2) {
         return false;
     }
-    let mut visited = HashSet::new();
-    let mut pending = vec![edges[0][0]];
-    while let Some(vertex) = pending.pop() {
-        if visited.insert(vertex) {
-            pending.extend(adjacency[&vertex].iter().copied());
-        }
-    }
-    visited.len() == adjacency.len()
+    let uses = edges
+        .iter()
+        .enumerate()
+        .flat_map(|(edge, ends)| ends.map(|end| (edge, end)));
+    cadmpeg_ir::disjoint_set::labels(edges.len(), uses)
+        .iter()
+        .all(|&group| group == 0)
 }
 
 struct CountedOwnerEndpointCycle {
@@ -1383,31 +1399,12 @@ fn consolidated_native_edge_graph(data: &[u8]) -> Option<ConsolidatedNativeEdgeG
         });
         edges.push(ConsolidatedNativeGraphEdge { vertices });
     }
-    let mut vertex_edges = vec![Vec::new(); vertex_identities.len()];
-    for (edge, value) in edges.iter().enumerate() {
-        for vertex in value.vertices {
-            vertex_edges[vertex].push(edge);
-        }
-    }
-    let mut unseen = (0..edges.len()).collect::<std::collections::BTreeSet<_>>();
-    let mut components = Vec::new();
-    while let Some(&first) = unseen.first() {
-        let mut component = Vec::new();
-        let mut stack = vec![first];
-        unseen.remove(&first);
-        while let Some(edge) = stack.pop() {
-            component.push(edge);
-            for vertex in edges[edge].vertices {
-                for &neighbor in &vertex_edges[vertex] {
-                    if unseen.remove(&neighbor) {
-                        stack.push(neighbor);
-                    }
-                }
-            }
-        }
-        component.sort_unstable();
-        components.push(component);
-    }
+    let uses = edges
+        .iter()
+        .enumerate()
+        .flat_map(|(edge, value)| value.vertices.map(|vertex| (edge, vertex)));
+    let components =
+        cadmpeg_ir::disjoint_set::groups(&cadmpeg_ir::disjoint_set::labels(edges.len(), uses));
     Some(ConsolidatedNativeEdgeGraph { edges, components })
 }
 

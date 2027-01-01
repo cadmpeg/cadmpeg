@@ -20,6 +20,7 @@ mod act_roles;
 mod cam;
 
 use crate::design::scope_histories::ScopeHistories;
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;
@@ -372,7 +373,7 @@ fn report_untyped_material_distances(
             &mut report.losses,
             F3dLossCode::MaterialDistanceUnitUntyped,
             format_args!(
-                "{count} Protein texture Distance property value(s) retain an untyped unit tag; their typed texture carriers were omitted. Records: {textures}."
+                "{count} Protein texture Distance property value(s) retain an untyped unit tag; their textures omit those distances. Records: {textures}."
             ),
         );
     }
@@ -667,7 +668,7 @@ fn design_projection_gaps(
     let authored_scopes = readable(
         crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
             &native.design_parameter_scopes,
-            &native.design_feature_timelines,
+            native.order_records(),
         ),
     )?;
     let unplaced_linked_scopes = authored_scopes
@@ -1262,10 +1263,7 @@ fn report_design_projection_gaps(
         scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Emboss
     };
     let positioned = if native.design_parameter_scopes.iter().any(is_emboss) {
-        crate::design::features::scope_ids(
-            &native.design_parameter_scopes,
-            &native.design_feature_timelines,
-        )
+        crate::design::features::scope_ids(&native.design_parameter_scopes, native.order_records())
     } else {
         std::collections::HashSet::new()
     };
@@ -1623,7 +1621,7 @@ fn store_bodyless_design(
     let tails = std::mem::take(&mut design.body_history_tails);
     let parameters = std::mem::take(&mut design.parameters);
     let scope_histories = std::mem::take(&mut design.scope_histories);
-    let inactive_outputs = std::mem::take(&mut design.inactive_outputs);
+    let made = std::mem::take(&mut design.made);
     design.store(native);
     attach_design(
         scan,
@@ -1632,7 +1630,7 @@ fn store_bodyless_design(
             sketches,
             parameters: &parameters,
             scope_histories: &scope_histories,
-            inactive_outputs: &inactive_outputs,
+            made: &made,
             history_owners: &std::collections::HashMap::new(),
         },
         ir,
@@ -1652,9 +1650,8 @@ pub(crate) fn attach_design(
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    let producers = crate::design::stored_results::body_producers(native);
     crate::history::owners::attach(scan, native, inputs, ir, losses)?;
-    crate::design::configurations::configure(native, &producers);
+    crate::design::configurations::configure(native, inputs.made);
     Ok(())
 }
 
@@ -2223,14 +2220,13 @@ impl<'a> F3dDecodeSession<'a> {
         &mut self,
         prereqs: &prereqs::ProductPrereqs,
     ) -> Result<(), CodecError> {
-        let Ok(timelines) = &prereqs.design_feature_timelines else {
+        if prereqs.feature_timelines().is_none() {
             return Ok(());
-        };
+        }
         match design_intent::decode_scope_images(
             self.ctx,
             self.scan,
             prereqs,
-            timelines,
             &self.ir.model.assets,
         ) {
             Ok(design_intent::ProjectedImages {
@@ -2299,7 +2295,6 @@ impl<'a> F3dDecodeSession<'a> {
                 self.ctx,
                 self.scan,
                 prereqs,
-                prereqs.feature_timelines().unwrap_or_default(),
                 &model.assets,
             );
         }
@@ -2584,6 +2579,15 @@ impl<'a> F3dDecodeSession<'a> {
                 &local.occurrences,
                 &mut self.report.losses,
             );
+            crate::xref_compose::superseded::mark_nested_paths(
+                scan,
+                &mut table.references,
+                prereqs
+                    .design_feature_timelines
+                    .as_deref()
+                    .unwrap_or_default(),
+                &prereqs.design_parameter_scopes,
+            )?;
         }
         if let (Some(table), Some(external)) = (prereqs.xref_table(), &external) {
             self.insertion_frames = InsertionFrames::collect(table, &external.at_current_pose);
@@ -2711,7 +2715,7 @@ impl<'a> F3dDecodeSession<'a> {
         }
         let mut component_inserts = crate::design::components::ComponentInserts::decide(
             &prereqs.design_parameter_scopes,
-            prereqs.feature_timelines().unwrap_or_default(),
+            prereqs.order_records(),
             prereqs
                 .xref_table()
                 .map(|table| table.references.as_slice())
@@ -2850,7 +2854,7 @@ impl<'a> F3dDecodeSession<'a> {
                     let tails = std::mem::take(&mut design.body_history_tails);
                     self.scope_histories = std::mem::take(&mut design.scope_histories);
                     self.parameters = std::mem::take(&mut design.parameters);
-                    let inactive_outputs = std::mem::take(&mut design.inactive_outputs);
+                    let made = std::mem::take(&mut design.made);
                     let roots_unbound = std::mem::take(&mut design.configuration_roots_unbound);
                     design.store(&mut self.native);
                     attach_design(
@@ -2860,7 +2864,7 @@ impl<'a> F3dDecodeSession<'a> {
                             sketches: &self.sketches,
                             parameters: &self.parameters,
                             scope_histories: &self.scope_histories,
-                            inactive_outputs: &inactive_outputs,
+                            made: &made,
                             history_owners: &self.history_owners,
                         },
                         &mut self.ir,
@@ -3138,6 +3142,13 @@ pub(crate) struct StandalonePrepared<'a> {
     histories: Result<crate::design_v11::states::HistoryBreps<'a>, CodecError>,
     annotation_streams: std::collections::HashMap<String, StreamHandle>,
     history_pool: std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
+    held_assets: Option<std::collections::BTreeSet<String>>,
+}
+
+/// The Design asset of the one document in `scan`, in lowercase.
+fn own_asset(scan: &ContainerScan<'_>) -> Option<std::collections::BTreeSet<String>> {
+    let asset = scan.design_asset_guid()?;
+    Some(std::iter::once(asset.to_ascii_lowercase()).collect())
 }
 
 pub(crate) fn start_standalone<'h>(
@@ -3186,6 +3197,7 @@ pub(crate) fn start_standalone<'h>(
         histories,
         annotation_streams,
         history_pool: std::sync::Arc::clone(scan.history_pool()),
+        held_assets: own_asset(scan),
     })
 }
 
@@ -3202,6 +3214,7 @@ pub(crate) fn finish_standalone(
         histories,
         annotation_streams,
         history_pool,
+        held_assets,
     } = prepared;
     let pre_compact: Option<PreCompactHook> =
         (!full_native).then_some(compact_root_source_backed_for_states);
@@ -3212,6 +3225,7 @@ pub(crate) fn finish_standalone(
             decoded,
             body_tails,
             crate::design_v11::states::HistorySource::Standalone(&histories),
+            held_assets.as_ref(),
             pre_compact,
         )
     })?;
@@ -3259,6 +3273,7 @@ pub(crate) fn decode_scanned_single(
                 decoded,
                 body_tails,
                 crate::design_v11::states::HistorySource::Member(scan),
+                own_asset(scan).as_ref(),
                 None,
             )
         })?;
@@ -3396,6 +3411,7 @@ fn project_document(
     mut decoded: AuthoredDecoded,
     body_tails: ProjectionTails,
     histories: crate::design_v11::states::HistorySource<'_>,
+    held_assets: Option<&std::collections::BTreeSet<String>>,
     pre_compact: Option<PreCompactHook>,
 ) -> Result<AuthoredDecoded, CodecError> {
     let depth = decoded.body.transfer.depth();
@@ -3430,6 +3446,7 @@ fn project_document(
                     walk: Some(&walk),
                     retain_member_scopes: false,
                     member_scope_histories: None,
+                    held_assets,
                     pre_compact,
                     pre_compact_annotations: pre_compact.is_some().then_some(&mut annotations),
                     ..Default::default()
@@ -4323,6 +4340,17 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             ),
         );
     }
+    let unbound_nested_poses = table
+        .unbound_nested_poses
+        .iter()
+        .map(|(stream, carrier)| crate::xref_compose::own_path::carrier_name(stream, *carrier))
+        .collect::<Vec<_>>();
+    push_named(
+        &mut report.losses,
+        F3dLossCode::XrefContainedPoseNative,
+        &unbound_nested_poses.iter().map(String::as_str).collect(),
+        "component-path carrier(s) state the pose of an occurrence several placements inside an external occurrence that no placement of this document names; those poses stay native.",
+    );
     for source in table
         .references
         .iter()
@@ -4936,13 +4964,18 @@ fn file_definition(
             .iter()
             .filter(|definition| !definition.is_root())
             .map(|definition| &definition.id)
-            .filter(|definition| !placed.contains(definition))
+            .filter(|definition| held.contains(definition) && !placed.contains(definition))
             .filter(own)
             .collect();
     }
     let mut top = top.into_iter();
     match (top.next(), top.next()) {
         (Some(definition), None) => Some(definition.clone()),
+        (None, _) => model
+            .product_definitions
+            .iter()
+            .find(|definition| definition.is_root())
+            .map(|definition| definition.id.clone()),
         _ => None,
     }
 }
@@ -7457,7 +7490,7 @@ pub(crate) fn apply_body_presentation_names_map(
     }
 
     let mut body_names =
-        std::collections::BTreeMap::<cadmpeg_ir::ids::BodyId, Option<String>>::new();
+        std::collections::BTreeMap::<cadmpeg_ir::ids::BodyId, Option<&String>>::new();
     for ((stream, entity_suffix), candidate) in stream_entity_names {
         let Some(name) = candidate else {
             losses.push(F3dLossCode::BodyDisplayNameAmbiguous.note(format!(
@@ -7488,27 +7521,20 @@ pub(crate) fn apply_body_presentation_names_map(
         let Some(body_id) = &bindings[0].body else {
             continue;
         };
-        match body_names.entry(body_id.clone()) {
-            std::collections::btree_map::Entry::Vacant(v) => {
-                v.insert(Some(name.clone()));
+        insert_agreeing(&mut body_names, body_id.clone(), name, |existing, name| {
+            if existing != name {
+                losses.push(F3dLossCode::BodyDisplayNameAmbiguous.note(format!(
+                        "Model body {body_id} receives conflicting presentation display names {existing:?} and {name:?}."
+                    )));
             }
-            std::collections::btree_map::Entry::Occupied(mut o) => {
-                if let Some(existing) = o.get().as_deref() {
-                    if existing != name {
-                        losses.push(F3dLossCode::BodyDisplayNameAmbiguous.note(format!(
-                            "Model body {body_id} receives conflicting presentation display names {existing:?} and {name:?}."
-                        )));
-                        o.insert(None);
-                    }
-                }
-            }
-        }
+            existing == name
+        });
     }
 
     for body in &mut ir.geometry.bodies {
         if let Some(Some(name)) = body_names.get(&body.id) {
             if body.name.is_none() {
-                body.name = Some(name.clone());
+                body.name = Some((*name).clone());
             }
         }
     }

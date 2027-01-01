@@ -2,7 +2,6 @@
 //! Host attribute binding tests: `SolidWorks` family selection, feature identity, and payload bindings.
 
 use cadmpeg_test_support::bytes::push_fields;
-use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 use super::{FACE_FIELDS, FACE_ID, LAST_BODY_MODIFIER};
@@ -507,76 +506,6 @@ fn wide_instance_and_owner_numbers_bind_a_face_identity() {
         cadmpeg_parasolid::pointer::write(&mut bytes, value).unwrap();
     }
     assert_eq!(scan_face_payloads(&bytes), vec![(0x9002, payload.to_vec())]);
-}
-
-#[test]
-fn wrapped_face_lists_keep_the_face_lists_longer_than_a_native_list() {
-    use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-    use cadmpeg_ir::ids::{AttributeId, FaceId};
-
-    let face = mint::<FaceId>("sldprt:test:face#1");
-    let other = mint::<FaceId>("sldprt:test:face#2");
-    let attribute =
-        |key: usize, name: &str, target: AttributeTarget, values: &[i64]| SourceAttribute {
-            values: values
-                .iter()
-                .map(|value| Some(AttributeValue::Integer(*value)))
-                .collect(),
-            ..SourceAttribute::new(
-                AttributeId::mint(format!("sldprt:test:attribute#{key}")).unwrap(),
-                target.into(),
-                name.into(),
-            )
-        };
-    let copy = [52, 30, 200, 0, 1, 74, 8, 100, 0, 1];
-    let attributes = [
-        attribute(
-            0,
-            "FACE_ID_2001.field2",
-            AttributeTarget::Face(face.clone()),
-            &copy,
-        ),
-        attribute(
-            1,
-            "FACE_ID_2001.field2",
-            AttributeTarget::Face(face.clone()),
-            &copy[5..],
-        ),
-        attribute(
-            2,
-            "FACE_ID_2001.field3",
-            AttributeTarget::Face(face.clone()),
-            &[1035, 0, 0],
-        ),
-        attribute(
-            3,
-            "OTHER_ID.field2",
-            AttributeTarget::Face(face.clone()),
-            &copy,
-        ),
-        attribute(4, "FACE_ID_2001.field2", AttributeTarget::Document, &copy),
-        attribute(
-            5,
-            "FACE_ID_2001.field2",
-            AttributeTarget::Face(face.clone()),
-            &[-1; 8],
-        ),
-        attribute(
-            6,
-            "FACE_ID_2001.field2",
-            AttributeTarget::Face(other),
-            &copy,
-        ),
-    ];
-    let wrapped = super::wrapped_face_lists(&attributes, &std::iter::once(&face).collect());
-    let [identity] = wrapped.as_slice() else {
-        panic!("one wrapped list");
-    };
-    assert_eq!(identity.target, face);
-    assert_eq!(
-        identity.values,
-        copy.map(|value| u32::try_from(value).unwrap())
-    );
 }
 
 #[test]

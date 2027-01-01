@@ -22,7 +22,7 @@ use cadmpeg_registry::{ForcedInput, Format, InputCatalog};
 use crate::application::artifact_store::{
     self, FileDestination, PayloadSpool, ReportDestination, SidecarPersistOutcome,
 };
-use crate::application::document::{DocumentEdit, LoadOrigin, LoadedDocument};
+use crate::application::document::{Content, DocumentEdit, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalStage};
 use crate::application::validators::check_loaded;
 use crate::loader;
@@ -478,10 +478,9 @@ pub(crate) struct OpenedConversion {
 
 impl OpenedConversion {
     pub(crate) fn emit_cadir(
-        mut self,
+        self,
         limits: ResourceLimits,
     ) -> Result<(LoadedDocument, ExportEmission), ApplicationError> {
-        let rendering = self.document.take_rendering();
         let input = self.document.encode_input().with_limits(limits);
         let plan_error = |error| {
             ApplicationError::from(error)
@@ -489,25 +488,19 @@ impl OpenedConversion {
                 .with_load(&self.document)
         };
         let emitted = if matches!(self.destination, ResolvedDestination::Stdout) {
-            let plan = CadirEncoder
-                .plan_stream(input.with_bounds_clean(self.document.bounds_clean))
-                .map_err(plan_error)?;
-            emit_cadir_stdout(plan, &self.document.origin)
+            let plan = CadirEncoder.plan_stream(input).map_err(plan_error)?;
+            emit_cadir_stdout(plan, &self.document.content)
         } else {
             let mut input = input.with_borrowed_annotations();
             if let Some(spool) = &self.spool {
                 input = input.with_spool(spool);
             }
-            let plan = match rendering {
-                Some(rendering) => CadirEncoder.plan_rendered(input, rendering),
-                None => CadirEncoder.plan(input),
-            }
-            .map_err(plan_error)?;
+            let plan = CadirEncoder.plan(input).map_err(plan_error)?;
             emit_export_plan(
                 plan,
                 Format::Cadir,
                 &self.destination,
-                &self.document.origin,
+                &self.document.content,
             )
         };
         let emission = emitted
@@ -716,8 +709,7 @@ impl<'a> PreparedConversion<'a> {
     /// Checks the document and plans its export. A check that a resource limit
     /// ends leaves the export with a plain document, unless
     /// [`Self::requires_check`].
-    pub(crate) fn plan(mut self) -> Result<PlannedConversion<'a>, ApplicationError> {
-        let rendering = self.document.take_rendering();
+    pub(crate) fn plan(self) -> Result<PlannedConversion<'a>, ApplicationError> {
         let options = &self.source.options;
         let checked = match check_loaded(
             self.inputs,
@@ -755,12 +747,7 @@ impl<'a> PreparedConversion<'a> {
         if let Some(spool) = &self.spool {
             input = input.with_spool(spool);
         }
-        let planned = match rendering {
-            Some(rendering) if self.selection.format == Format::Cadir => {
-                CadirEncoder.plan_rendered(input, rendering)
-            }
-            Some(_) | None => self.encoder.plan(input),
-        };
+        let planned = self.encoder.plan(input);
         let validation = match checked {
             Ok(checked) => Validation::Complete(checked.into_report()),
             Err(reason) => Validation::Incomplete(reason),
@@ -800,7 +787,7 @@ impl<'a> PreparedConversion<'a> {
     }
 
     fn output_names(&self) -> Result<Option<OutputNames>, ApplicationError> {
-        let definitions = self.encoder.output_definitions(&self.document.ir);
+        let definitions = self.encoder.output_definitions(self.document.ir());
         if definitions.len() < 2 {
             return Ok(None);
         }
@@ -875,7 +862,7 @@ impl<'a> PlannedConversion<'a> {
             return None;
         };
         if self.prepared.selection.format == Format::Cadir
-            && self.prepared.document.origin.fidelity().is_some()
+            && self.prepared.document.fidelity().is_some()
         {
             cadmpeg_ir::decode_sidecar_path(path)
         } else {
@@ -888,7 +875,7 @@ impl<'a> PlannedConversion<'a> {
             self.plan,
             self.prepared.selection.format,
             &self.prepared.destination,
-            &self.prepared.document.origin,
+            &self.prepared.document.content,
         )
     }
 }
@@ -940,9 +927,9 @@ const STDOUT_BUFFER_BYTES: usize = 2 * 1024 * 1024;
 
 pub(crate) fn emit_cadir_stdout(
     plan: cadmpeg_ir::codec::write::CadirStreamPlan<'_>,
-    origin: &LoadOrigin,
+    content: &Content,
 ) -> AnyResult<ExportEmission> {
-    let needs_sidecar = origin.fidelity().is_some();
+    let needs_sidecar = content.fidelity().is_some();
     let stdout = io::stdout().lock();
     let mut writer = BufWriter::with_capacity(STDOUT_BUFFER_BYTES, stdout);
     let report = plan.write_to(&mut writer)?;
@@ -961,16 +948,16 @@ pub(crate) fn emit_export_plan(
     mut plan: ExportPlan,
     format: Format,
     destination: &ResolvedDestination,
-    origin: &LoadOrigin,
+    content: &Content,
 ) -> AnyResult<ExportEmission> {
-    let needs_sidecar = format == Format::Cadir && origin.fidelity().is_some();
+    let needs_sidecar = format == Format::Cadir && content.fidelity().is_some();
     match destination {
         ResolvedDestination::File(path) => {
             let annotations_unchanged = plan.annotations_unchanged();
             let annotations = plan.take_annotations();
             let sidecar_annotations = annotations.as_ref().or_else(|| {
                 annotations_unchanged
-                    .then(|| origin.fidelity().map(|fidelity| &fidelity.annotations))
+                    .then(|| content.fidelity().map(|fidelity| &fidelity.annotations))
                     .flatten()
             });
             let (report, written) = artifact_store::write_plan_atomic(path, plan)?;
@@ -978,7 +965,7 @@ pub(crate) fn emit_export_plan(
                 Some(file) if format == Format::Cadir => artifact_store::persist_decode_sidecar(
                     path,
                     &file.sha256,
-                    origin,
+                    content,
                     sidecar_annotations,
                 )?,
                 Some(_) | None => SidecarPersistOutcome::Absent,

@@ -2,7 +2,10 @@
 //! Stable `Shapr3D` transfer-loss vocabulary.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy};
+use cadmpeg_ir::report::loss::{
+    LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind,
+};
+use cadmpeg_ir::report::Severity;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("shapr3d");
 
@@ -36,6 +39,7 @@ pub(crate) enum Shapr3dLossCode {
     MaterialFaceUnresolved,
     MaterialColorSpaceAssumed,
     DocumentUnitsAssumed,
+    DocumentUnitsUnreadable,
     FolderStructureNoncanonical,
     SketchRowUnreadable,
     SketchCurveUnsupported,
@@ -161,6 +165,10 @@ impl Shapr3dLossCode {
                 "material.color-space-assumed",
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
+            Self::DocumentUnitsUnreadable => (
+                "document.units-unreadable",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::DocumentUnitsAssumed => (
                 "document.units-assumed",
                 LossTaxonomy::NoncanonicalSourceSyntax,
@@ -218,7 +226,10 @@ impl Shapr3dLossCode {
 
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = self.descriptor();
-        LossNote::new(LossKind::namespaced(NAMESPACE, code, taxonomy), message)
+        // A recovered container deviation is malformed input (CADIR §3.2).
+        let floor = matches!(self, Self::ContainerNoncanonical).then_some(Severity::Warning);
+        let kind = NamespacedLossKind::new(NAMESPACE, code, taxonomy).with_strict_floor(floor);
+        LossNote::new(LossKind::from(kind), message)
     }
 
     #[cfg(test)]
@@ -320,6 +331,10 @@ mod tests {
             (
                 Shapr3dLossCode::DocumentUnitsAssumed,
                 "document.units-assumed",
+            ),
+            (
+                Shapr3dLossCode::DocumentUnitsUnreadable,
+                "document.units-unreadable",
             ),
             (
                 Shapr3dLossCode::FolderStructureNoncanonical,

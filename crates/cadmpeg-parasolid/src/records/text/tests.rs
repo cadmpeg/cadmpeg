@@ -61,6 +61,31 @@ fn a_pointer_is_the_logical_index_and_zero_is_null() {
 }
 
 #[test]
+fn a_tag_is_a_logical_index_like_a_pointer() {
+    for text in ["0 ", "7 ", "40000 "] {
+        assert_eq!(bytes(text, DataType::Tag), bytes(text, DataType::Pointer));
+    }
+}
+
+#[test]
+fn a_text_tag_list_keeps_the_node_after_it() {
+    let text = format!("{EMBEDDED_HEADER}88 255 3 5 7 40000 0 13 255 2 3 0 1 0 0 5 0 0 0 1 0");
+    let (binary, stop, assumed) = read_stream(text.as_bytes());
+    assert_eq!(stop, None);
+    assert_eq!(assumed, TextAssumptions::default());
+    let records = PrimaryRecords::read(&binary).unwrap().unwrap();
+    assert!(records.is_complete());
+    let kinds: Vec<_> = records.nodes().map(|node| node.kind()).collect();
+    assert_eq!(kinds, [88, 13]);
+    let tags = records.nodes().next().unwrap();
+    let range = tags.variable_range("values", DataType::Tag).unwrap();
+    let mut expected = vec![0, 8];
+    crate::pointer::write(&mut expected, 40_001).unwrap();
+    expected.extend([0, 1]);
+    assert_eq!(&binary[range], expected);
+}
+
+#[test]
 fn integer_fields_are_decimals_with_twos_complement_negatives() {
     assert_eq!(bytes("4 ", DataType::Byte), [4]);
     assert_eq!(bytes("300 ", DataType::Word), [1, 0x2c]);

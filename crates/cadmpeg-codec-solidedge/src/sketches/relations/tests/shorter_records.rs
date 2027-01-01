@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The shorter relation records of older saves (§5.5).
 
+use super::projected::keypoint_body;
 use super::*;
 use crate::test_support::shorter_relations::{
     marked_orientation, numbered_align, numbered_point_on, numbered_points, plain_orientation,
@@ -332,7 +333,7 @@ fn a_line_joins_an_arc_at_the_stored_end_that_the_number_names() {
 }
 
 #[test]
-fn number_zero_names_the_centre_of_an_arc_a_circle_and_a_hole() {
+fn number_zero_names_the_centre_of_a_curve_and_the_point_of_a_hole_or_sketch_point() {
     let mut hole = vec![0_u8; 24 - 8];
     put_f64(&mut hole, 8, 0.010);
     let mut point = vec![0_u8; 30 - 8];
@@ -356,7 +357,9 @@ fn number_zero_names_the_centre_of_an_arc_a_circle_and_a_hole() {
         ),
         ("CLSID_JHole2d", hole.clone(), 0, Outcome::Stated),
         ("CLSID_JHole2d", hole, 1, Outcome::Unread),
-        ("CLSID_JPoint2d", point, 0, Outcome::Unread),
+        ("CLSID_JPoint2d", point.clone(), 0, Outcome::Stated),
+        ("CLSID_JPoint2d", point.clone(), 1, Outcome::Unread),
+        ("Point Object", point, 0, Outcome::Stated),
     ] {
         let curves = [(200, class, body), line.clone()];
         let record = numbered_points(26, [(200, number), (201, 0)]);
@@ -366,6 +369,33 @@ fn number_zero_names_the_centre_of_an_arc_a_circle_and_a_hole() {
             "{class} {number}"
         );
     }
+}
+
+#[test]
+fn the_point_selector_joins_a_sketch_point_to_a_line_end() {
+    let curves = |x| {
+        let mut point = vec![0_u8; 30 - 8];
+        put_f64(&mut point, 10, x);
+        let line = line_body(0.010, 0.0, 0.020, 0.0);
+        [(200, "CLSID_JPoint2d", point), (201, "CLSID_JLine2d", line)]
+    };
+    let joins = |x, selector| {
+        let record = keypoint_body([(200, selector), (201, 0x1)]);
+        outcome_of(&curves(x), "CLSID_JKeyPoint2d", &record)
+    };
+    assert_eq!(joins(0.010, 0x40), Outcome::Stated);
+    assert_eq!(joins(0.012, 0x40), Outcome::Disagrees);
+    assert_eq!(joins(0.010, 0x20), Outcome::Unread);
+
+    let mut hole = vec![0_u8; 24 - 8];
+    put_f64(&mut hole, 8, 0.010);
+    let mut curves = curves(0.010);
+    curves[0] = (200, "CLSID_JHole2d", hole);
+    let record = keypoint_body([(200, 0x40), (201, 0x1)]);
+    assert_eq!(
+        outcome_of(&curves, "CLSID_JKeyPoint2d", &record),
+        Outcome::Unread
+    );
 }
 
 /// The spline runs from (0, 0) to (10, 0) mm with its middle at (5, 5) mm.

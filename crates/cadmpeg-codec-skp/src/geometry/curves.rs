@@ -288,8 +288,8 @@ fn build_arc_curve(
     }
     // Readers may store either scaled conjugate axes (|x| = rx, |y| = ry) or
     // unit axes paired with `radius` and optional `minor_radius`.
-    let (x_in, y_in) = if (raw_x_len - 1.0).abs() <= CIRCLE_AXIS_REL_TOL
-        && (raw_y_len - 1.0).abs() <= CIRCLE_AXIS_REL_TOL
+    let (x_in, y_in) = if raw_x_in.is_unit_within(CIRCLE_AXIS_REL_TOL)
+        && raw_y_in.is_unit_within(CIRCLE_AXIS_REL_TOL)
         && arc.radius > MIN_NORM
     {
         let ry = arc
@@ -340,7 +340,7 @@ fn build_arc_curve(
 
     let sweep = arc.end_angle - arc.start_angle;
     let is_full_turn = (sweep.abs() < ZERO_SWEEP_ANGLE_TOL && is_closed_cycle)
-        || (sweep.abs() - TAU).abs() < FULL_TURN_ANGLE_TOL;
+        || cadmpeg_ir::scalar::is_full_turn(sweep, FULL_TURN_ANGLE_TOL);
 
     let center_mm = FinitePoint3::new(Point3::new(
         center_in.x * MM_PER_INCH,

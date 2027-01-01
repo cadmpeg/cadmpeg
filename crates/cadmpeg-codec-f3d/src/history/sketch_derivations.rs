@@ -7,6 +7,7 @@
 mod projection;
 
 use crate::design::scope_histories::HistoryDraft;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -65,8 +66,8 @@ use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory, Fam
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::dimensions::{reference_lanes, DesignRecipeReference};
-use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::feature::work_geometry::{
@@ -114,7 +115,7 @@ const DERIVATION_PROJECT_ROLE: u64 = 0x0000_0081_0000_0000;
 
 pub(crate) struct SourceResolutionInputs<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
-    pub(crate) timelines: &'a [DesignFeatureTimeline],
+    pub(crate) order: OrderRecords<'a>,
     pub(crate) headers: &'a OperandHeaderIndex<'a>,
     pub(crate) recipes: &'a [ConstructionRecipe],
     pub(crate) histories: &'a [AsmHistory],
@@ -364,8 +365,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         .iter()
         .filter_map(|scope| Some(((native_stream(&scope.id)?, scope.record_index), scope)))
         .collect();
-    let source_ordinals =
-        crate::design::features::ordinals(inputs.scopes, inputs.timelines).positions;
+    let source_ordinals = crate::design::features::ordinals(inputs.scopes, inputs.order).positions;
     let features = FeatureStates::new(
         inputs.scopes,
         &source_ordinals,
@@ -1265,10 +1265,9 @@ fn parse_direct_selection_targets(
         return None;
     }
     let mut cursor = after_tag.checked_add(4)?;
-    if bytes.get(cursor..cursor.checked_add(10)?)? != [0; 10] {
+    if take_at(bytes, &mut cursor, 10)? != [0; 10] {
         return None;
     }
-    cursor = cursor.checked_add(10)?;
     let nested = take_reference(bytes, &mut cursor)?.into_local()?.0;
     if !matches!(
         nested.checked_sub(u64::from(member_header.record_index)),
@@ -2864,7 +2863,9 @@ mod tests {
                 &mut derivations,
                 &SourceResolutionInputs {
                     scopes: &scopes,
-                    timelines: &crate::design::test_support::synthetic_feature_timelines(&scopes),
+                    order: crate::design::test_support::order_of(
+                        &crate::design::test_support::synthetic_feature_timelines(&scopes),
+                    ),
                     headers: &header_index,
                     recipes: &recipes,
                     histories,

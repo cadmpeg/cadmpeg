@@ -39,13 +39,14 @@ use cadmpeg_ir::numeric::planar::same_circle;
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
 use super::{
-    atomic_sketch_regions, boundary_use_carrier, carrier_pieces_contain, chosen_regions, distance,
-    edge_piece, full_circle, oriented_loops, parallel_vectors, refined_samples, ring_bounds,
-    sides_of_middle, unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, NetOutline,
-    PlaneFrame, Sampled, Step, SIDE_OFFSET,
+    boundary_use_carrier, carrier_pieces_contain, chosen_regions, distance, edge_piece,
+    full_circle, oriented_loops, parallel_vectors, refined_samples, ring_bounds, sides_of_middle,
+    unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, NetOutline, PlaneFrame,
+    Sampled, Step, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
-use crate::design::geometry::ProfileGeometryWork;
+use crate::design::geometry::elliptical_arcs::EllipticalArcs;
+use crate::design::geometry::{atomic_regions_with, ProfileGeometryWork};
 use crate::design::profile_select::ring_names::{Claim, Named, NamedSides, RingNames};
 use crate::design::profile_select::transition_check::OutlineEdits;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
@@ -1883,12 +1884,19 @@ pub(in crate::design::profile_select) fn changed_regions(
     let Some((change, before)) = Change::of_step(&frame, resolution, states, travel) else {
         return Ok(None);
     };
-    let Some(regions) =
-        atomic_sketch_regions(sketch, resolution.entities, tolerance, work, resolution.ctx)?
+    let arcs = EllipticalArcs::Outside;
+    let Some(regions) = atomic_regions_with(
+        sketch,
+        resolution.entities,
+        arcs,
+        tolerance,
+        work,
+        resolution.ctx,
+    )?
     else {
         return Ok(None);
     };
-    let sampled = refined_samples(sketch, resolution, &regions);
+    let sampled = refined_samples(sketch, resolution, (&regions[..], arcs));
     let curves = (resolution.entities, work);
     let Some(outlines) = outlines(&sampled, resolution.entities, work) else {
         return Ok(None);

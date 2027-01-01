@@ -179,6 +179,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-container` | Budgeted ZIP, CFB, and compression primitives, and the read outcome of each CFB stream. |
 | `cadmpeg-asm` | Shared ShapeManager (ASM) and Spatial ACIS header, SAB/SAT framing, B-rep, and patch primitives. |
 | `cadmpeg-parasolid` | Shared Parasolid schema tokens, dialect identity, XMT pointers, neutral-binary record and Deltas grammar, fixed-record layout, carrier and topology model, neutral IR projection, decode driver, and stream emitter. |
+| `cadmpeg-pdf` | Bounded PDF object, cross-reference, filter, and empty-password security handler reader, with the 3D annotations, views, and embedded files that the PRC and U3D codecs read. |
 | `cadmpeg-protein` | Schema-driven decoder for Autodesk Protein appearance/material packages. |
 | `cadmpeg-layout-tables` | Typed access to generated binary layout tables. |
 | `cadmpeg-test-features` | Dependency features that let a per-crate test build reuse a workspace build. It has no code and is not a workspace member. |

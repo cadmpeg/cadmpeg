@@ -21,6 +21,7 @@ use crate::design_read::nodes::Node;
 use crate::records::classify;
 use crate::records::FeatureInputLane;
 use crate::sole::{same_ends, sole, unanimous};
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint2;
@@ -1535,7 +1536,11 @@ fn scoped_reference_support_frame(
     });
     let component = plane_index.profile_component_frame(context_start, start, end);
     let explicit = || -> Option<(Point3, Vector3, Vector3)> {
-        let (origin, normal, u_axis) = if let Some(cached) = cached_lane {
+        let stored =
+            super::reference_geometry::profile_absolute_plane_frame(payload, [start, end], classes);
+        let (origin, normal, u_axis) = if let Some(frame) = stored {
+            frame
+        } else if let Some(cached) = cached_lane {
             cached.explicit_frame(start, end)?
         } else {
             let object = payload.get(start..end)?;
@@ -1610,15 +1615,9 @@ pub(super) fn sketch_feature_frames_with_cache(
         feature: &str,
         frame: SupportFrame,
     ) {
-        if let Some(candidate) = candidates.get_mut(feature) {
-            if candidate.as_ref().is_some_and(|current| {
-                reference_plane_frame_key(&current.frame) != reference_plane_frame_key(&frame.frame)
-            }) {
-                *candidate = None;
-            }
-        } else {
-            candidates.insert(feature.to_owned(), Some(frame));
-        }
+        insert_agreeing(candidates, feature.to_owned(), frame, |current, next| {
+            reference_plane_frame_key(&current.frame) == reference_plane_frame_key(&next.frame)
+        });
     }
     fn unique(candidates: HashMap<String, Option<SupportFrame>>) -> HashMap<String, SupportFrame> {
         candidates

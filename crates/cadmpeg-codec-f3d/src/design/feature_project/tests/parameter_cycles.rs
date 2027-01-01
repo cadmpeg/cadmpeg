@@ -3,36 +3,26 @@
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use std::io::{Cursor, Write};
 
+use crate::design::test_support::parameter_record;
 use crate::loss::F3dLossCode;
-use crate::test_support::lp_utf16;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::F3dCodec;
 
 fn decode_parameters(records: &[(u32, &str, &str)]) -> DecodeResult {
     let mut bulk = Vec::new();
     for (ordinal, name, expression) in records {
-        let start = bulk.len();
         // Discriminated document parameter, as specified in F3D section 3.1.
-        bulk.extend_from_slice(&3_u32.to_le_bytes());
-        bulk.extend_from_slice(b"305");
-        bulk.extend_from_slice(&(100 + ordinal).to_le_bytes());
-        bulk.extend_from_slice(&[0; 11]);
-        bulk.extend_from_slice(&6_u64.to_le_bytes());
-        bulk.push(0);
-        bulk.extend_from_slice(&ordinal.to_le_bytes());
-        bulk.push(0);
-        lp_utf16(&mut bulk, expression);
-        bulk.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 1]);
-        lp_utf16(&mut bulk, "User Parameter");
-        bulk.extend_from_slice(&0_u32.to_le_bytes());
-        lp_utf16(&mut bulk, "mm");
-        lp_utf16(&mut bulk, name);
-        bulk.extend_from_slice(&1.0_f64.to_le_bytes());
-        bulk.extend_from_slice(&[0, 1, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut record =
+            parameter_record(None, expression, "User Parameter", Some("mm"), name, 1.0);
+        record[7..11].copy_from_slice(&(100 + ordinal).to_le_bytes());
+        record[22..30].copy_from_slice(&6_u64.to_le_bytes());
+        record[31..35].copy_from_slice(&ordinal.to_le_bytes());
+        let tail_byte = record.len() - 10;
+        record[tail_byte] = 16;
         assert!(
-            crate::design::decode::parameters::parse_design_parameter_record(&bulk[start..])
-                .is_some()
+            crate::design::decode::parameters::parse_design_parameter_record(&record).is_some()
         );
+        bulk.extend_from_slice(&record);
     }
     let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -63,7 +53,7 @@ fn parameters(decoded: &DecodeResult) -> Vec<crate::design::parameters::Paramete
             scopes: &native.design_parameter_scopes,
             ordinals: crate::design::features::ordinals(
                 &native.design_parameter_scopes,
-                &native.design_feature_timelines,
+                native.order_records(),
             ),
             annotation_frames: &native.design_dimension_annotation_frames,
             presentation_frames: &native.design_dimension_presentation_frames,

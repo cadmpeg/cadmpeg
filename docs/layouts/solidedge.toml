@@ -2451,6 +2451,7 @@ offset = 8
 type = "u32"
 source = "spec"
 anchor = "the `u32` eight bytes after the last operand names a reference line,"
+note = "Read at the count offsets 144, 124, 112, 92 and 88."
 
 [[record.gap]]
 offset = 12
@@ -2804,7 +2805,7 @@ kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/dressup.rs"
 section = "7.2"
 anchor = "Each `CLSID_JHole2d` member of the profile is one hole position."
-size = 48
+size = 74
 
 [[record.gap]]
 offset = 0
@@ -2836,6 +2837,18 @@ offset = 40
 type = "f64"
 source = "spec"
 anchor = "When present, the `f64` at object offset 40 is the bore diameter"
+
+[[record.gap]]
+offset = 48
+size = 18
+note = "§7.2 states no field between the bore diameter and the radius."
+
+[[record.field]]
+name = "radius"
+offset = 66
+type = "f64"
+source = "spec"
+anchor = "the `f64` at object offset 66 is the radius of that bore"
 
 [[record]]
 name = "hole_thread"

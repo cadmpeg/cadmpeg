@@ -352,6 +352,7 @@ fn spatial_revolve(profiles: &[&[u64]]) -> (bool, bool) {
         axis: None,
         axis_sense: None,
         face_against: None,
+        side_faces: None,
         elsewhere: false,
     }];
     let resolution = SketchProfileResolution {

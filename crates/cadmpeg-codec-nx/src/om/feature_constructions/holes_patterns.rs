@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::find;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
@@ -158,7 +159,7 @@ pub(crate) fn parse_hole_construction(
 
     let direct_placement = if all_scalars {
         let dir_vec = Vector3::new(pos_scalars[3], pos_scalars[4], pos_scalars[5]);
-        if (dir_vec.dot(dir_vec).sqrt() - 1.0).abs() <= ORTHONORMAL_TOLERANCE {
+        if dir_vec.is_unit_within(ORTHONORMAL_TOLERANCE) {
             let origin = FinitePoint3::new(Point3::new(
                 pos_scalars[0] * length_scale,
                 pos_scalars[1] * length_scale,
@@ -297,11 +298,9 @@ fn read_linear_run_block(
     *at = at.checked_add(1)?;
     let count_tok = PayloadIndexToken::read(payload.get(*at..)?)?;
     *at = at.checked_add(count_tok.raw().len())?;
-    let sep_end = at.checked_add(2)?;
-    if payload.get(*at..sep_end) != Some(&[0xff, 0x00]) {
+    if take_at(payload, at, 2)? != [0xff, 0x00] {
         return None;
     }
-    *at = sep_end;
     if payload.get(*at) == Some(&0xff) {
         *at = at.checked_add(1)?;
     }
@@ -377,13 +376,9 @@ fn parse_linear_pattern(
             continue;
         };
         at = next;
-        let Some(anchor_end) = at.checked_add(LINEAR_DIR_ANCHOR.len()) else {
-            continue;
-        };
-        if window.get(at..anchor_end) != Some(&LINEAR_DIR_ANCHOR) {
+        if take_at(window, &mut at, LINEAR_DIR_ANCHOR.len()) != Some(&LINEAR_DIR_ANCHOR) {
             continue;
         }
-        at = anchor_end;
         let dir1_ref = read_nullable_payload_ref(window, &mut at)?;
         let dir2_ref = read_nullable_payload_ref(window, &mut at)?;
 
@@ -438,13 +433,9 @@ fn parse_circular_pattern(
             continue;
         };
         at = next;
-        let Some(sep_end) = at.checked_add(2) else {
-            continue;
-        };
-        if window.get(at..sep_end) != Some(&[0xff, 0x00]) {
+        if take_at(window, &mut at, 2) != Some(&[0xff, 0x00]) {
             continue;
         }
-        at = sep_end;
         if window.get(at) == Some(&0xff) {
             let Some(next) = at.checked_add(1) else {
                 continue;
@@ -513,13 +504,9 @@ fn parse_circular_pattern(
             continue;
         };
         at = next;
-        let Some(sep_end) = at.checked_add(2) else {
-            continue;
-        };
-        if window.get(at..sep_end) != Some(&[0xff, 0x00]) {
+        if take_at(window, &mut at, 2) != Some(&[0xff, 0x00]) {
             continue;
         }
-        at = sep_end;
         if window.get(at) == Some(&0x00) {
             let Some(next) = at.checked_add(1) else {
                 continue;

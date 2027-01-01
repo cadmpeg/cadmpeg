@@ -24,6 +24,8 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum FreecadLossCode {
     TemplateNotTransferred,
     WriterRecordOmitted,
+    WriterPlacementAssumed,
+    WriterToleranceWidened,
     WriterHistoryOmitted,
     WriterHistoryFrozen,
     WriterIntervalAssumed,
@@ -151,6 +153,8 @@ impl FreecadLossCode {
         match self {
             Self::DrawingViewAxisNotTransferred => "drawing.view-axis-not-transferred",
             Self::WriterRecordOmitted => "writer.record-omitted",
+            Self::WriterPlacementAssumed => "writer.placement-assumed",
+            Self::WriterToleranceWidened => "writer.tolerance-widened",
             Self::WriterHistoryOmitted => "writer.history-omitted",
             Self::WriterHistoryFrozen => "writer.history-frozen",
             Self::WriterIntervalAssumed => "writer.interval-assumed",
@@ -317,7 +321,9 @@ impl FreecadLossCode {
             | Self::PcurveLocationAmbiguous
             | Self::FeatureSheetMetalNotTransferred
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
+            Self::WriterToleranceWidened => Severity::Info,
             Self::WriterRecordOmitted
+            | Self::WriterPlacementAssumed
             | Self::WriterHistoryOmitted
             | Self::WriterHistoryFrozen
             | Self::WriterIntervalAssumed
@@ -439,7 +445,9 @@ impl FreecadLossCode {
             Self::WriterHistoryOmitted | Self::WriterHistoryFrozen => {
                 LossTaxonomy::ParametricRecordOmitted
             }
-            Self::WriterLineLengthAssumed => LossTaxonomy::RecordNotTyped,
+            Self::WriterPlacementAssumed | Self::WriterLineLengthAssumed => {
+                LossTaxonomy::RecordNotTyped
+            }
             Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
                 LossTaxonomy::GeometryAgreementSampled
             }
@@ -460,7 +468,8 @@ impl FreecadLossCode {
             | Self::PersistenceSideEntryUnresolved => LossTaxonomy::RecordNotTyped,
             Self::DrawingAnnotationPositionFrameAssumed
             | Self::AppearanceTipFaceColorsAssumed
-            | Self::FeatureLinkContentAssumed => LossTaxonomy::DecodeDiagnostic,
+            | Self::FeatureLinkContentAssumed
+            | Self::WriterToleranceWidened => LossTaxonomy::DecodeDiagnostic,
             Self::FeatureCyclicHistory
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
@@ -592,6 +601,8 @@ mod tests {
             [
                 "drawing.template-not-transferred",
                 "writer.record-omitted",
+                "writer.placement-assumed",
+                "writer.tolerance-widened",
                 "writer.history-omitted",
                 "writer.history-frozen",
                 "writer.interval-assumed",

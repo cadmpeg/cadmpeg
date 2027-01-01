@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{Attached, JointSides};
+use crate::design::configuration::{DesignConfiguration, OccurrenceOverride, Overrides};
+use crate::design::ids::ConfigurationId;
 use crate::design::scope::OccurrenceDesign;
 use crate::design::selection::OccurrencePath;
 use crate::document::CadIr;
@@ -129,4 +131,50 @@ fn a_component_moves_with_the_rigid_body_or_the_inflexible_subassembly_around_it
     );
     let sides = JointSides::new(&ir);
     assert_eq!(sides.side(None, &connector).unwrap().frame, along_x(11.0));
+}
+
+#[test]
+fn a_joint_reads_its_components_in_the_active_configuration() {
+    let mut ir = document(&["sub"]);
+    let arm = occurrence("arm");
+    let to_arm = path(&["sub", "arm"]);
+    let attached = |ir: &CadIr| {
+        let sides = JointSides::new(ir);
+        let place = sides.placement(Some(&arm));
+        match sides.attached(None, Some(&to_arm)) {
+            Attached::Component(id) => (Some(id.clone()), place),
+            Attached::Absent => (None, place),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(attached(&ir), (Some(arm.clone()), Some(along_x(20.0))));
+
+    let states = [
+        (
+            "moved",
+            OccurrenceOverride {
+                transform: Some(along_x(30.0)),
+                ..OccurrenceOverride::default()
+            },
+        ),
+        (
+            "suppressed",
+            OccurrenceOverride {
+                suppressed: Some(true),
+                ..OccurrenceOverride::default()
+            },
+        ),
+    ];
+    let [moved, suppressed] = states.map(|(key, state)| {
+        let id = ConfigurationId::try_from(format!("test:model:configuration#{key}")).unwrap();
+        let mut overrides = Overrides::default();
+        overrides.occurrences.insert(arm.clone(), state);
+        let configuration = DesignConfiguration::new(id.clone(), definition("top"), overrides);
+        ir.design.configurations.push(configuration);
+        id
+    });
+    ir.scope_entry(&definition("top")).active_configuration = Some(moved);
+    assert_eq!(attached(&ir), (Some(arm.clone()), Some(along_x(40.0))));
+    ir.scope_entry(&definition("top")).active_configuration = Some(suppressed);
+    assert_eq!(attached(&ir), (None, None));
 }

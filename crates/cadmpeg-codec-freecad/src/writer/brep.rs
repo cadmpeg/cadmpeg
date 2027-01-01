@@ -2,6 +2,7 @@
 //! One text B-rep file from the placed bodies of a document.
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -11,6 +12,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::queries::placed::{placed_instances, Visited};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_lower::edge_recovery::recover_edge_curves;
 use cadmpeg_lower::placed_bodies::placed_bodies;
@@ -37,17 +39,41 @@ pub fn plan_brep_file(
             Some((complete, losses)) => (Cow::Owned(complete), losses),
             None => (Cow::Borrowed(ir), Vec::new()),
         };
-    let placed = match cadmpeg_ir::queries::placed::placements(&complete) {
-        Ok(placements) => placements.bodies,
-        Err(reason) => {
+    let mut unstated = BTreeSet::new();
+    let mut unresolved = Vec::new();
+    let instances = placed_instances(&complete, &mut |visited| {
+        if let Visited::Unresolved { error, .. } = visited {
+            unresolved.push(error.to_string());
+        }
+    });
+    for error in unresolved {
+        losses.push(FreecadLossCode::WriterRecordOmitted.note(format!(
+            "BREP export omits a part of the current state that does not resolve: {error}"
+        )));
+    }
+    let placed: Vec<_> = match instances {
+        Ok(instances) => {
+            let shown = instances.iter().filter(|at| display.is_shown(at.body));
+            unstated.extend(shown.filter_map(|at| at.placement.unstated()));
+            let placed = instances.iter();
+            placed
+                .map(|at| (at.body.clone(), at.placement.or_from_origins()))
+                .collect()
+        }
+        Err(failure) => {
             losses.push(FreecadLossCode::WriterRecordOmitted.note(format!(
                 "BREP export omits the placements of the occurrences: {}",
-                reason.message()
+                failure.refusal.message()
             )));
             let own = |body: &cadmpeg_ir::topology::Body| (body.id.clone(), Transform::identity());
             complete.geometry.bodies.iter().map(own).collect()
         }
     };
+    for occurrence in unstated {
+        losses.push(FreecadLossCode::WriterPlacementAssumed.note(format!(
+            "BREP export writes {occurrence}, which states no placement, at the origin of its owner"
+        )));
+    }
     let placed = placed
         .into_iter()
         .filter(|(id, _)| display.is_shown(id))
@@ -72,7 +98,7 @@ pub fn plan_brep_file(
     }
     let admission = EvaluationAdmission::Write(ctx);
     let (mut shaped, _) = with_redrawn_pcurves(admission, baked.document)?;
-    Reached::of(admission, &shaped)?.state(&mut shaped);
+    losses.extend(Reached::of(admission, &shaped)?.state(&mut shaped));
     let written =
         super::topology::placed_bodies(&super::topology::Source::new(ctx, &shaped), &placed)?;
     let bytes = match written {

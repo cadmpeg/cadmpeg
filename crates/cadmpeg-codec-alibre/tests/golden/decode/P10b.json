@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -414,8 +411,6 @@
           "name": "Sweep3"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [
         [
           {
@@ -964,8 +959,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -2670,7 +2664,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -3086,22 +3079,10 @@
           },
           "kind": "fields"
         },
-        "alibre:brep:entity#26": {
-          "fields": {
-            "carrier.param_range": "derived"
-          },
-          "kind": "fields"
-        },
         "alibre:brep:entity#32": {
           "fields": {
             "geometry.value.normal": "derived",
             "geometry.value.u_axis": "derived"
-          },
-          "kind": "fields"
-        },
-        "alibre:brep:entity#36": {
-          "fields": {
-            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -3119,22 +3100,10 @@
           },
           "kind": "fields"
         },
-        "alibre:brep:entity#46": {
-          "fields": {
-            "carrier.param_range": "derived"
-          },
-          "kind": "fields"
-        },
         "alibre:brep:entity#49": {
           "fields": {
             "geometry.value.axis": "derived",
             "geometry.value.ref_direction": "derived"
-          },
-          "kind": "fields"
-        },
-        "alibre:brep:entity#55": {
-          "fields": {
-            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -3527,7 +3496,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "9f24389bac884709dc0530522a3de2c47763ea7be48329dfcc641a65f081bffd",
+    "content_digest": "107633c33983d1258760a12c7362baef2fbd2c1e4418139eaea17868b5eb588c",
     "decode_digest": "2601c128d7c1ce4c9e98125766216f27a1301960bb8f235d1831b92769ed246d",
     "file_digests": {},
     "retained_records": {},

@@ -484,11 +484,10 @@
           "start": "synthetic:cube:vertex#3",
           "end": "synthetic:cube:vertex#0"
         }
-      },
-      {
+      },ı      {
         "id": "synthetic:cube:edge#4",
         "carrier": {
-          "curve›: "synthetic:cube:curve#4",
+          "curve": "synthetic:cube:curve#4",
           "param_range": [
             0.0,
             10.0
@@ -1084,8 +1083,7 @@
     "physics_scenes": [],
     "solver_settings": [],
     "declared_measures": [],
-    "point_clouds": [],
-    "saved_views": []
+    "point_clouds": []
   },
   "design": {
     "scopes": [],
@@ -1105,12 +1103,6 @@
     "arrangements": [],
     "publications": [],
     "evaluations": [],
-    "welds": [],
-    "cable_routes": [],
-    "motion_studies": [],
-    "motion_traces": [],
-    "contact_sets": [],
-    "configuration_rules": [],
     "names": []
   },
   "process": {

@@ -838,14 +838,27 @@ fn chamfered_edges<'a>(
         let lists = fillet_lists(reader);
         if let Some([edges, faces, []]) = lists.as_deref() {
             if let Some(picks) = listed_edges(reader, edges, faces) {
-                let beside = edges.iter().map(|edge| match edge {
-                    Some(WalkedEntity::Edge(hops)) => Some(Stored {
+                let read = reader.context.read;
+                let beside = edges.iter().map(|edge| {
+                    let hops = match edge.as_ref()? {
+                        WalkedEntity::Edge(hops) => hops.as_slice(),
+                        edge if edge.is_unlisted_edge() => {
+                            let faces =
+                                |exact: &'a ExactProfiles,
+                                 lane: &str,
+                                 _: &std::ops::Range<usize>| {
+                                    exact.unlisted_edge_faces(lane, edge)
+                                };
+                            read.held(reader.record, faces)?
+                        }
+                        _ => return None,
+                    };
+                    Some(Stored {
                         hops,
                         path: String::new(),
                         owner: None,
                         producers: &[],
-                    }),
-                    _ => None,
+                    })
                 });
                 let beside = beside.collect::<Option<Vec<_>>>();
                 let beside = beside.filter(|_| faces.is_empty());
@@ -871,7 +884,10 @@ pub(super) fn chamfer(mut reader: Reader<'_>) -> FeatureOperation {
             chamfer_reference(&mut reader, &setback, stored)
                 .or_else(|| shown_reference(&mut reader, size.as_ref(), stored))
         });
-        let reference = reference.flatten();
+        let reference = reference.flatten().or_else(|| {
+            let whole = stored.is_empty();
+            whole.then(|| selected_reference(&mut reader, &setback))?
+        });
         if reference.is_none() {
             reader.unread("the reference face and the flip of a chamfer");
         }
@@ -983,7 +999,11 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
     let measured = context.read.measured(reader.record, setback);
     let sides = measured
         .iter()
-        .map(|&(start, end)| reference_side([holds(first, start, end), holds(second, start, end)]));
+        .filter(|length| length.spans_value())
+        .map(|length| {
+            let holds = |list| holds(list, length.start, length.end);
+            reference_side([holds(first), holds(second)])
+        });
     sole::unanimous(sides).flatten()
 }
 
@@ -1067,6 +1087,33 @@ fn shown_reference(
     let faces = faces.collect::<Option<Vec<_>>>()?;
     let picks = faces.into_iter().map(|list| reader.named_face(list));
     let picks = super::picks::named(picks)?;
+    reader.inferred("definition.operation.value.sets");
+    Some(reader.selection(picks))
+}
+
+/// The reference faces of a chamfer that selects whole faces and no edge: the selected faces, where
+/// the measured edge has its reference on one of them.
+fn selected_reference(reader: &mut Reader<'_>, setback: &str) -> Option<SetSelection> {
+    let read = reader.context.read;
+    let walked = read.named(reader.record, ExactProfiles::chamfer)?;
+    let faces = walked.selected.iter().map(|entry| match entry {
+        Some(WalkedEntity::Face(list)) => Some(list),
+        _ => None,
+    });
+    let faces = faces.collect::<Option<Vec<_>>>()?;
+    let sides = walked.edge.get(..2)?;
+    let measured = measured_side(reader, setback, sides);
+    let reference = &sides[measured.or(walked.reference)?];
+    if !faces.contains(&reference) {
+        return None;
+    }
+    let picks = faces.into_iter().map(|list| reader.named_face(list));
+    let picks = picks::named(picks)?;
+    let chamfer = reader.feature.id.clone();
+    if measured.is_none() {
+        reader.out.chamfer_flags.push(chamfer.clone());
+    }
+    reader.out.chamfer_references.push(chamfer);
     reader.inferred("definition.operation.value.sets");
     Some(reader.selection(picks))
 }

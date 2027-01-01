@@ -3,8 +3,10 @@
 
 use std::io::{Cursor, Read};
 
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, ParabolaCurve, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
@@ -12,12 +14,13 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::ProceduralCurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength};
 use cadmpeg_ir::topology::{EdgeCarrier, Point, Sense};
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 
-use crate::FcstdCodec;
+use crate::loss::FreecadLossCode;
+use crate::{plan_brep_file, FcstdCodec};
 
 pub(super) fn archive_of(ir: &CadIr) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -40,18 +43,22 @@ fn shape_text(ir: &CadIr) -> String {
     text
 }
 
-pub(super) fn read_back(ir: &CadIr) -> Topology {
-    let decoded = FcstdCodec
+fn decode_written(ir: &CadIr) -> CadIr {
+    FcstdCodec
         .decode(&mut Cursor::new(archive_of(ir)), &DecodeOptions::default())
-        .expect("the archive reads back");
-    let topology = decoded.ir().geometry.clone();
+        .expect("the archive reads back")
+        .ir()
+        .clone()
+}
+
+pub(super) fn read_back(ir: &CadIr) -> Topology {
+    let topology = decode_written(ir).geometry;
     assert_eq!(topology.bodies.len(), 1);
     topology
 }
 
 #[test]
 fn faces_sharing_a_surface_emit_one_surface_record() {
-    use std::io::Read;
     let mut ir = solid_cylinder();
     let original_faces = ir.geometry.faces.len();
     let planes: Vec<usize> = ir
@@ -107,7 +114,10 @@ fn a_transparency_is_written_as_a_whole_percentage() {
     let color = |alpha| cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, alpha).unwrap();
     for (opacity, read) in [(0.9, 0.9), (128.0 / 255.0, 0.5)] {
         ir.geometry.bodies[0].color = Some(color(opacity));
-        let shown = read_back(&ir).bodies[0].color.unwrap();
+        let decoded = decode_written(&ir);
+        let shown = DisplayIndex::of(&decoded)
+            .color(&decoded.geometry.bodies[0].id)
+            .unwrap();
         assert_eq!((shown.r(), shown.g(), shown.b()), (1.0, 0.0, 0.0));
         assert!((shown.a() - read).abs() < f64::from(f32::EPSILON));
     }
@@ -440,6 +450,62 @@ fn a_small_gap_at_a_corner_becomes_its_tolerance() {
             .fold(0.0, f64::max);
         assert_eq!(widest >= gap, covered, "{gap}: {widest}");
         assert!(widest <= 2.0 * gap, "{gap}: {widest}");
+    }
+}
+
+#[test]
+fn a_wider_tolerance_is_reported_with_the_one_that_it_replaces() {
+    let widened = |stated: Option<f64>| {
+        let mut ir = solid_cylinder();
+        let vertex = &mut ir.geometry.vertices[0];
+        vertex.tolerance = stated.and_then(PositiveLength::new);
+        let (id, at) = (vertex.id.clone(), vertex.point.clone());
+        let point = (ir.geometry.points.iter_mut())
+            .find(|point| point.id == at)
+            .expect("its point");
+        let mut beside = point.position().get();
+        beside.x += 1e-3;
+        let beside = FinitePoint3::new(beside).expect("a finite point");
+        *point = Point::new(at, beside, None);
+        let code = FreecadLossCode::WriterToleranceWidened.note("").code;
+        let synthesis = (FcstdCodec.plan(EncodeInput::new(&ir, None)))
+            .expect("the body is written")
+            .report()
+            .losses
+            .clone();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("a context");
+        let brep = plan_brep_file(&ctx, EncodeInput::new(&ir, None)).expect("the shape is written");
+        let reports = [synthesis, brep.losses].map(|losses| {
+            (losses.into_iter())
+                .filter(|loss| loss.code == code)
+                .map(|loss| loss.message)
+                .collect::<Vec<_>>()
+        });
+        (id, reports)
+    };
+    let (id, reports) = widened(Some(1e-9));
+    let named = format!("the tolerance of vertex {id} is widened from 1e-9 mm to ");
+    for report in reports {
+        assert!(
+            report.iter().any(|text| text.starts_with(&named)),
+            "{report:?}"
+        );
+    }
+    let (_, reports) = widened(None);
+    for report in reports {
+        assert!(
+            matches!(&report[..], [text] if text.contains("without their own tolerance")),
+            "{report:?}"
+        );
+    }
+    let (_, reports) = widened(Some(0.1));
+    for report in reports {
+        assert!(
+            report.iter().all(|text| !text.contains(" vertex ")),
+            "{report:?}"
+        );
     }
 }
 

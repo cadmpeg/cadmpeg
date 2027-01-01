@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +39,7 @@ pub(crate) struct CatiaObjectChamfer {
 }
 
 pub(super) fn consolidated_chamfers(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
     parameter_points: &[CatiaConsolidatedParameterPoint],
@@ -51,7 +53,7 @@ pub(super) fn consolidated_chamfers(
         point_ids.insert(point.byte_offset, point.id.as_str());
     }
     let mut output = Vec::new();
-    for (index, construction) in constructions.into_iter().enumerate() {
+    for construction in constructions {
         let positions = b2::chamfer::parameter_positions(bytes, records, &construction);
         let mut contacts = Vec::new();
         for position in positions {
@@ -67,7 +69,7 @@ pub(super) fn consolidated_chamfers(
             .checked_sub(construction.pos)
             .ok_or_else(|| CodecError::malformed("consolidated chamfer ends before it starts"))?;
         let value = CatiaConsolidatedChamfer {
-            id: format!("catia:consolidated:chamfer#{index}"),
+            id: super::consolidated_id("chamfer", u64_from_index(construction.pos)),
             byte_offset: u64_from_index(construction.pos),
             byte_len: u64_from_index(byte_len),
             support_surfaces: construction.support_surfaces,
@@ -75,29 +77,31 @@ pub(super) fn consolidated_chamfers(
             parameters: construction.parameters,
             parameter_points: contacts,
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         output.push(value);
     }
     Ok(output)
 }
 
-pub(super) fn object_chamfers(bytes: &[u8]) -> Result<Vec<CatiaObjectChamfer>, CodecError> {
-    let mut output = Vec::new();
-    for (index, construction) in b5::chamfer::records(bytes).into_iter().enumerate() {
+pub(super) fn object_chamfers(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+) -> Result<Vec<CatiaObjectChamfer>, CodecError> {
+    let built = b5::chamfer::records(bytes).into_iter().map(|construction| {
         let byte_len = construction
             .end
             .checked_sub(construction.pos)
             .ok_or_else(|| CodecError::malformed("object chamfer ends before it starts"))?;
-        let value = CatiaObjectChamfer {
-            id: format!("catia:object:chamfer#{index}"),
+        Ok(CatiaObjectChamfer {
+            id: super::offset_id("object:chamfer", u64_from_index(construction.pos)),
             byte_offset: u64_from_index(construction.pos),
             byte_len: u64_from_index(byte_len),
             object_id: construction.object_id,
             references: construction.references,
             parameters: construction.parameters,
-        };
-        output.push(value);
-    }
-    Ok(output)
+        })
+    });
+    super::admit_records(ctx, built, "admit CATIA consolidated record")
 }
 
 #[cfg(test)]
@@ -121,7 +125,7 @@ mod tests {
         ];
         bytes.extend_from_slice(&7_u32.to_le_bytes());
         bytes.extend_from_slice(&payload);
-        let rows = with_service_context(|_ctx| object_chamfers(&bytes))
+        let rows = with_service_context(|ctx| object_chamfers(ctx, &bytes))
             .expect("valid bounded chamfer scan");
         assert_eq!(rows.len(), 1);
         assert_eq!(
@@ -144,7 +148,7 @@ mod tests {
         assert!(json::from_value::<CatiaObjectChamfer>(invalid).is_err());
         let at = bytes.len() - 22;
         bytes[at + 2] = 3;
-        assert!(with_service_context(|_ctx| object_chamfers(&bytes))
+        assert!(with_service_context(|ctx| object_chamfers(ctx, &bytes))
             .expect("valid bounded chamfer scan")
             .is_empty());
     }
@@ -162,7 +166,7 @@ mod tests {
         let mut wrapped = vec![0xb5, 0x03, 0x42, u8::try_from(inner.len()).expect("len")];
         wrapped.extend_from_slice(&9_u32.to_le_bytes());
         wrapped.extend_from_slice(&inner);
-        assert!(with_service_context(|_ctx| object_chamfers(&wrapped))
+        assert!(with_service_context(|ctx| object_chamfers(ctx, &wrapped))
             .expect("valid bounded chamfer scan")
             .is_empty());
     }

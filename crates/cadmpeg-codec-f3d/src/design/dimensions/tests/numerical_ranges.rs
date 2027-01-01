@@ -10,8 +10,8 @@ fn numerical_ranges_line_angle_is_independent_of_lengths() {
     for length in [1e-10, 1.0, 1e200] {
         let a = line(Point2::new(0., 0.), Point2::new(length, 0.));
         let b = line(Point2::new(0., 0.), Point2::new(length, length));
-        assert!(line_angle_matches(&a, &b, std::f64::consts::FRAC_PI_4));
-        assert!(!line_angle_matches(&a, &b, 0.));
+        assert!(line_angle_matches(&a, &b, std::f64::consts::FRAC_PI_4, 0.0));
+        assert!(!line_angle_matches(&a, &b, 0., 0.0));
     }
 }
 #[test]

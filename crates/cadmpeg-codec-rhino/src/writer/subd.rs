@@ -6,6 +6,7 @@
 //! component's `m_id` is its one-based index among its own type.
 
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::tessellation::fan_indices;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -91,12 +92,9 @@ pub(super) fn control_mesh(cage: &SubdCage) -> Result<ControlMesh, CodecError> {
             [] | [_] | [_, _] => {}
             [a, b, c] => faces.push([a, b, c, c]),
             [a, b, c, d] => faces.push([a, b, c, d]),
-            [first, ref rest @ ..] => {
+            _ => {
                 fanned = true;
-                faces.extend(
-                    rest.windows(2)
-                        .map(|pair| [first, pair[0], pair[1], pair[1]]),
-                );
+                faces.extend(fan_indices(corners.iter().copied()).map(|[a, b, c]| [a, b, c, c]));
             }
         }
     }

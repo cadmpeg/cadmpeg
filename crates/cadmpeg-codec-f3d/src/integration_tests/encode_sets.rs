@@ -5,15 +5,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
+use cadmpeg_core::decode::{DecodeDemand, DecodeDepth};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::target::DialectFree;
 use cadmpeg_ir::codec::write::{
-    ArenaCoverage, EditSupport, EncodeInput, Encoder, EncoderBackend, ExportBody,
-    NativeDispositions, OutputNames, Outputs,
+    ArenaCoverage, EditSupport, EncodeInput, Encoder, ExportBody, NativeDispositions, OutputNames,
+    Outputs,
 };
-use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::CadIr;
@@ -27,29 +25,18 @@ use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_protein_with_generated_sketch_dimension,
 };
 
-#[derive(Default)]
-struct PlannedDocuments {
-    documents: Mutex<Vec<CadIr>>,
-    selected_output: Option<(ProductDefinitionId, bool)>,
-}
-
-impl EncoderBackend for PlannedDocuments {
-    const FORMAT: FormatId = cadmpeg_ir::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    const DEFINITION_PER_FILE: bool = true;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        _: &DecodeContext<'_>,
-        _token: cadmpeg_ir::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
+cadmpeg_ir::test_support::synthesized_backend!(
+    #[derive(Default)]
+    PlannedDocuments {
+        documents: Mutex<Vec<CadIr>>,
+        selected_output: Option<(ProductDefinitionId, bool)>,
+    };
+    format = "cadir",
+    name = "CADIR",
+    demand = DecodeDemand::at(DecodeDepth::Design),
+    edit = EditSupport::EvaluatedOnly,
+    per_file = true,
+    body = |self, input| {
         if let Some((selected, include)) = &self.selected_output {
             let is_selected = input
                 .ir()
@@ -69,7 +56,7 @@ impl EncoderBackend for PlannedDocuments {
             NativeDispositions::written(),
         ))
     }
-}
+);
 
 fn record_ids(ir: &CadIr) -> BTreeSet<String> {
     let design = &ir.design;
@@ -123,7 +110,7 @@ fn each_output_of_an_archive_holds_the_records_its_definition_reaches() {
                 scopes: &native.design_parameter_scopes,
                 ordinals: crate::design::features::ordinals(
                     &native.design_parameter_scopes,
-                    &native.design_feature_timelines,
+                    native.order_records(),
                 ),
                 ..Default::default()
             },

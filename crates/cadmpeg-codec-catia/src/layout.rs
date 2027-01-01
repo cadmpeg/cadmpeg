@@ -378,6 +378,8 @@ pub(crate) mod e5_record_frame {
     pub(crate) const LEN: usize = 13;
     /// Offset of `class` (`u8`). Spec §9.
     pub(crate) const CLASS: usize = 3;
+    /// Offset of `payload_size` (`u16`, little-endian). Spec §9.
+    pub(crate) const PAYLOAD_SIZE: usize = 5;
     /// Offset of `record_id` (`u32`, little-endian). Spec §9.
     pub(crate) const RECORD_ID: usize = 9;
 }

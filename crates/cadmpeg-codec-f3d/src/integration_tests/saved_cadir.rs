@@ -53,7 +53,7 @@ fn parameter(ir: &CadIr, name: &str) -> ParameterId {
 }
 
 #[test]
-fn a_complete_pipe_is_written_without_an_unread_operand() {
+fn a_replayed_pipe_loses_no_operand_that_its_decode_did_not_read() {
     use crate::test_support::pipe::{Config, Fixture, Layout, SectionFrame};
     for (thickness, complete) in [(0.15, true), (-0.15, false)] {
         let source = Fixture::new(Config {
@@ -73,13 +73,14 @@ fn a_complete_pipe_is_written_without_an_unread_operand() {
         };
         assert_eq!(feature.unstated.is_none(), complete);
         let (written, report) = write(decoded.ir(), &decoded);
-        assert_eq!(
-            !report
-                .losses
-                .iter()
-                .any(|loss| loss.message.contains(feature.id.as_str())),
-            complete
-        );
+        assert!(matches!(
+            report.write_path(),
+            WritePath::VerbatimReplay { .. }
+        ));
+        assert!(!report
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains(feature.id.as_str())));
         let again = decode(&written);
         assert_eq!(again.ir().design.features, decoded.ir().design.features);
     }
@@ -211,6 +212,23 @@ fn a_retained_archive_that_does_not_decode_declines_the_patch() {
         report.write_path()
     );
     assert_eq!(d1(&bytes), Some(three_millimetres()));
+}
+
+#[test]
+fn a_displaced_write_names_the_records_that_an_undecodable_archive_withholds() {
+    let decoded = decode(&off_catalog_source());
+    let read = saved(decoded.ir());
+    let unread = |fidelity: &SourceFidelity| {
+        let (_, report) = write_to(&read, fidelity, TargetRequest::Explicit(CATALOG_ROW));
+        let code = crate::loss::F3dLossCode::WriterSourceRecordsUnread.kind();
+        report
+            .losses
+            .iter()
+            .filter(|loss| loss.code == code)
+            .count()
+    };
+    assert_eq!(unread(&undecodable(&decoded)), 1);
+    assert_eq!(unread(decoded.source_fidelity()), 0);
 }
 
 #[test]
@@ -508,6 +526,7 @@ fn compacted_saved_cadir_round_trips_neutral_edit_and_restores_native_arenas() {
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &restored_ir,
             Some(&crate::writer::KeptArchive::new(image, &arena)),
+            &mut Vec::new(),
         )
     })
     .expect("restore source-image native")

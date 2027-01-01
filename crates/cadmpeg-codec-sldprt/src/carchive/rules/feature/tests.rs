@@ -3,6 +3,7 @@
 mod bend_table;
 mod fillet_entries;
 mod long_strings;
+mod modeled_thread;
 mod passed_bytes;
 mod plane_geometry;
 mod point_references;
@@ -194,4 +195,28 @@ fn scale_tail_records_scaled_body_ids() {
         assert_eq!(reader.scale_tails.len(), 1);
         assert_eq!(reader.scale_tails[0].scale.bodies, Some(vec![42]));
     });
+}
+
+#[test]
+fn scale_tail_records_nothing_for_an_unstated_factor() {
+    use super::scale_tail;
+    use crate::test_support::carchive::read_with_classes;
+    use cadmpeg_test_support::bytes::push_fields;
+    use std::collections::HashMap;
+
+    for unstated in [0.0_f64, f64::NAN] {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        for factor in [2.0, unstated, 2.0] {
+            bytes.extend_from_slice(&factor.to_le_bytes());
+        }
+        bytes.extend_from_slice(&0_u32.to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        push_fields(&mut bytes, "00 00 u32:1 u32:42");
+        read_with_classes(&bytes, HashMap::new(), 2, Some(17_000), |reader| {
+            scale_tail(reader, Some("Scale1")).expect("scale tail");
+            assert!(reader.scale_tails.is_empty());
+        });
+    }
 }
