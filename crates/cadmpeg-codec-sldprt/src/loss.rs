@@ -423,8 +423,8 @@ pub(crate) enum SldprtLossCode {
     AssemblyMateValueUnread => ("assembly.mate-value-unread", Warning, AssemblyPlacementsNotTransferred),
     AssemblyComponentsExternal => ("assembly.components-external", Info, AssemblyComponentsExternal),
     AssemblyVirtualComponentsNotTransferred => ("assembly.virtual-components-not-transferred", Warning, AssemblyComponentsExternal),
-    /// The bodies of a component after the cuts of the assembly are stored by
-    /// a key that no decoded record names, so they join no occurrence.
+    /// The bodies of a component after the cuts of the assembly are stored in
+    /// a section that is not joined to one placed component.
     AssemblyCutComponentsNotPlaced => ("assembly.cut-components-not-placed", Warning, AssemblyComponentsExternal),
     AssemblyPlacementUnresolved => ("assembly.placement-unresolved", Error, AssemblyPlacementsNotTransferred),
     AssemblyComponentStateUnread => ("assembly.component-state-unread", Warning, AssemblyPlacementsNotTransferred),
@@ -435,6 +435,9 @@ pub(crate) enum SldprtLossCode {
     /// The assembly gives a flexible part a shape of its own, which is not
     /// transferred; the occurrence keeps the shape of the part document.
     AssemblyFlexiblePartShapeNotTransferred => ("assembly.flexible-part-shape-not-transferred", Error, AssemblyPlacementsNotTransferred),
+    /// A component shows the solids that the assembly changed, and an unchanged
+    /// solid or a surface body of its part is not stated for it.
+    AssemblyComponentSurfaceBodiesUnstated => ("assembly.component-surface-bodies-unstated", Warning, GeometryNotTransferred),
     /// The assembly hides or shows a component inside a sub-assembly, and the
     /// record of that choice is not resolved.
     AssemblyNestedVisibilityNotTransferred => ("assembly.nested-visibility-not-transferred", Warning, AssemblyPlacementsNotTransferred),
@@ -1114,6 +1117,7 @@ mod tests {
                 "assembly.configurations-not-transferred",
                 "assembly.flexible-placements-not-transferred",
                 "assembly.flexible-part-shape-not-transferred",
+                "assembly.component-surface-bodies-unstated",
                 "assembly.nested-visibility-not-transferred",
                 "assembly.embedded-documents-not-transferred",
                 "assembly.mirror-not-typed",
