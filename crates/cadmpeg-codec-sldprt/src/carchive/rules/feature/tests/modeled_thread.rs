@@ -61,8 +61,11 @@ fn a_thread_record_reads_to_one_end_with_and_without_a_known_method() {
         ("00*28 u32:1 00*42", Some(WalkedThreadMethod::Add)),
         ("00*28 u32:2 00*42", None),
         ("00*28 u32:1 00*41 01", None),
-        ("00*8 u32:1 u32:0 u32:1 00*54", None),
-        ("00*40 u32:1 u32:1 00*26", None),
+        (
+            "00*8 u32:1 u32:0 u32:1 00*54",
+            Some(WalkedThreadMethod::Cut),
+        ),
+        ("00*40 u32:1 u32:1 00*26", Some(WalkedThreadMethod::Cut)),
     ] {
         let bytes = thread_record(block);
         read_with_classes(&bytes, classes.clone(), 20, Some(VERSION), |reader| {

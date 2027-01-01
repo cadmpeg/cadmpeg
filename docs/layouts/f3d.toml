@@ -10979,6 +10979,131 @@ source = "spec"
 anchor = "a null marked reference `00` at offset 32"
 
 [[record]]
+name = "two_flag_loft_operation_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "The two-flag standard form stores two flag bytes"
+size = 32
+note = "Offsets are relative to the primary indexed header. The Loft scope body starts at offset 32."
+
+[[record.gap]]
+offset = 0
+size = 11
+note = "The indexed Design record header (indexed_design_record_header)."
+
+[[record.field]]
+name = "zero_run_9"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "nine zero bytes at offsets 11 through 19"
+
+[[record.field]]
+name = "presence"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "byte `01` at offset 20"
+
+[[record.field]]
+name = "zero_run_4"
+offset = 21
+type = "bytes[4]"
+source = "spec"
+anchor = "four zero bytes at offsets 21 through 24"
+
+[[record.field]]
+name = "flags"
+offset = 25
+type = "bytes[2]"
+source = "spec"
+anchor = "two flag bytes at offsets 25 and 26"
+
+[[record.field]]
+name = "operation"
+offset = 27
+type = "u32"
+source = "spec"
+anchor = "the result-operation u32 at offset 27"
+
+[[record.field]]
+name = "null_reference"
+offset = 31
+type = "u8"
+source = "spec"
+anchor = "a null marked reference `00` at offset 31"
+
+[[record]]
+name = "one_flag_loft_operation_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "The one-flag standard form stores one flag byte"
+size = 31
+note = "Offsets are relative to the primary indexed header. The Loft scope body starts at offset 31."
+
+[[record.gap]]
+offset = 0
+size = 11
+note = "The indexed Design record header (indexed_design_record_header)."
+
+[[record.field]]
+name = "zero_run_9"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "nine zero bytes at offsets 11 through 19"
+
+[[record.field]]
+name = "presence"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "byte `01` at offset 20"
+
+[[record.field]]
+name = "zero_run_4"
+offset = 21
+type = "bytes[4]"
+source = "spec"
+anchor = "four zero bytes at offsets 21 through 24"
+
+[[record.field]]
+name = "flag"
+offset = 25
+type = "u8"
+source = "spec"
+anchor = "one flag byte at offset 25"
+
+[[record.field]]
+name = "operation"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "the result-operation u32 at offset 26"
+
+[[record.field]]
+name = "null_reference"
+offset = 30
+type = "u8"
+source = "spec"
+anchor = "a null marked reference `00` at offset 30"
+
+[[record]]
+name = "loft_scope_body_short_end"
+kind = "byte"
+section = "3.1"
+anchor = "an end condition starts with a [4-byte head]"
+size = 4
+note = "Offsets are relative to the first byte of an end condition of the Loft scope body in the two-flag and one-flag forms. Two nullable references follow."
+
+[[record.field]]
+name = "word"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "of one u32 word"
+
+[[record]]
 name = "compact_sweep_prologue"
 kind = "byte"
 section = "3.1"

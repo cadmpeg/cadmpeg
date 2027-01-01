@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::PlaneFrame;
+use super::super::{PlaneFrame, Wall};
 use super::{surface_hull, Section};
 use crate::design::test_support::empty_sketch;
 use cadmpeg_f3d_native::history_records::{HistoricalFaceSurface, SharedHistoricalNurbsSurface};
@@ -8,6 +8,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use std::rc::Rc;
 
 const TOLERANCE: f64 = 1.0e-6;
 
@@ -61,6 +62,28 @@ fn a_spline_surface_along_the_normal_has_a_section() {
     let top = way(&wall, [(2.0, 0.0), (0.0, 0.0)], None).unwrap();
     assert!((top - 1.0).abs() < 1.0e-2, "{top}");
     assert_eq!(way(&wall, [(0.0, 0.0), (5.0, 0.0)], None), None);
+}
+
+/// A plane wall or a cylinder wall whose corners lie on the section is another
+/// wall.
+#[test]
+fn a_curved_wall_holds_another_curved_wall_alone() {
+    let wall = || Wall::Curved(Rc::new(section(&arched(0.0, None)).unwrap()));
+    let corners = [(0.0, 0.0), (2.0, 0.0)].map(|(u, v)| Point2::new(u, v));
+    let plane = Wall::Plane {
+        at: corners[0],
+        normal: Vector3::new(0.0, 1.0, 0.0),
+    };
+    let cylinder = Wall::Cylinder {
+        center: Point2::new(1.0, 0.0),
+        radius: 1.0,
+    };
+    assert!(wall().holds_curved(&wall(), &corners, TOLERANCE));
+    let off = [corners[0], Point2::new(2.0, 0.1)];
+    assert!(!wall().holds_curved(&wall(), &off, TOLERANCE));
+    for new in [plane, cylinder] {
+        assert!(!wall().holds_curved(&new, &corners, TOLERANCE));
+    }
 }
 
 #[test]

@@ -234,13 +234,14 @@ enum Wall {
 }
 
 impl Wall {
-    /// Whether this is a curved wall whose section runs through all `corners`.
-    fn runs_through(&self, corners: &[Point2], tolerance: f64) -> bool {
-        match self {
-            Self::Curved(section) => corners
+    /// Whether this and `new` are curved walls and the section of this one runs
+    /// through all `corners` of `new`.
+    fn holds_curved(&self, new: &Self, corners: &[Point2], tolerance: f64) -> bool {
+        match (self, new) {
+            (Self::Curved(section), Self::Curved(_)) => corners
                 .iter()
                 .all(|corner| section.passes(*corner, tolerance)),
-            Self::Plane { .. } | Self::Cylinder { .. } => false,
+            _ => false,
         }
     }
 
@@ -999,7 +1000,8 @@ impl Change {
             .into_iter()
             .filter(|(wall, corners)| {
                 !old_walls.iter().any(|old| {
-                    wall.same_carrier(old, frame, tolerance) || old.runs_through(corners, tolerance)
+                    wall.same_carrier(old, frame, tolerance)
+                        || old.holds_curved(wall, corners, tolerance)
                 })
             })
             .flat_map(|(_, corners)| corners)
