@@ -862,7 +862,8 @@ fn picked_beside_a_body(others: &[Block], operation: DesignExtrudeOperation) -> 
     ];
     let slots = others.iter().map(|block| block.slot).collect::<Vec<_>>();
     let before = [&[target][..], others].concat();
-    let after = [&[target][..], others, &filled].concat();
+    let mut after = [&[target][..], others, &filled].concat();
+    after.sort_by_key(|block| block.slot);
     let states = [before, after].map(|blocks| (with_own_body(body(&blocks), &slots), Vec::new()));
     let through = travel(operation, TravelSides::One(TravelEnd::ThroughAll));
     picked_between(states, &through).map(|regions| regions.len())
