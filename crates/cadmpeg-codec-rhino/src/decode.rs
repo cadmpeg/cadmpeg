@@ -2757,18 +2757,11 @@ impl<'a> DecodeContext<'a> {
                             .push(Vertex::new(vertex_id.clone(), point_id.clone()));
                         push_point_body(
                             &mut candidate.geometry,
+                            candidate_annotations,
                             ids.clone(),
                             vec![vertex_id.clone()],
                             display,
                         );
-                        for id in [
-                            cadmpeg_ir::annotations::AnnotationKey::from(&vertex_id),
-                            cadmpeg_ir::annotations::AnnotationKey::from(&ids.shell),
-                            cadmpeg_ir::annotations::AnnotationKey::from(&ids.region),
-                            cadmpeg_ir::annotations::AnnotationKey::from(&ids.body),
-                        ] {
-                            candidate_annotations.exactness(id, Exactness::Derived);
-                        }
                         Ok::<_, CandidateError>(())
                     });
                 match result {
@@ -2796,7 +2789,7 @@ impl<'a> DecodeContext<'a> {
                 }
                 let ids = unplaced::object_body_ids(&key);
                 let body_id = ids.body.clone();
-                let result = self.validate_candidate_fallible(|candidate, _| {
+                let result = self.validate_candidate_fallible(|candidate, annotations| {
                     let mut vertices = Vec::with_capacity(points.len());
                     for (index, position) in points.into_iter().enumerate() {
                         let point_key =
@@ -2822,7 +2815,7 @@ impl<'a> DecodeContext<'a> {
                             .push(Vertex::new(vertex_id.clone(), point_id));
                         vertices.push(vertex_id);
                     }
-                    push_point_body(&mut candidate.geometry, ids, vertices, display);
+                    push_point_body(&mut candidate.geometry, annotations, ids, vertices, display);
                     Ok::<_, CandidateError>(())
                 });
                 match result {
@@ -6118,12 +6111,21 @@ fn color(value: [u8; 4]) -> Color {
     Color::from_rgba8(value[0], value[1], value[2], value[3]).invert_alpha()
 }
 
-fn push_point_body(
+/// The body of a point object. The file stores the points and none of the
+/// topology around them.
+pub(crate) fn push_point_body(
     geometry: &mut cadmpeg_ir::brep::Topology,
+    annotations: &mut impl ExactnessTarget,
     ids: WireBodyIds,
     vertices: Vec<cadmpeg_ir::ids::VertexId>,
     display: ObjectDisplay,
 ) {
+    for vertex in &vertices {
+        annotate_derived(annotations, vertex);
+    }
+    annotate_derived(annotations, &ids.shell);
+    annotate_derived(annotations, &ids.region);
+    annotate_derived(annotations, &ids.body);
     if let Some(body) = geometry.push_wire_body(ids, Vec::new(), vertices) {
         body.name = display.name;
         body.color = display.color;
