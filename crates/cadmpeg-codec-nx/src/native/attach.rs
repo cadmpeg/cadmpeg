@@ -36,6 +36,7 @@ pub(super) mod expressions;
 pub(super) mod feature_projection;
 mod lineage;
 mod model_projection;
+mod part_images;
 mod pattern_records;
 mod saved_views;
 mod sketch_frame;
@@ -150,7 +151,7 @@ fn attach_container_payloads(
         )?;
     }
     attach_jpeg_preview_assets(ctx, ir, scan, annotations, unknowns, losses)?;
-    Ok(())
+    part_images::attach(ctx, ir, scan, annotations, unknowns, losses)
 }
 
 fn attach_indexed_om_unknowns(

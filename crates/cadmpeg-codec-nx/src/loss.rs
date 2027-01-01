@@ -162,6 +162,9 @@ cadmpeg_ir::loss_codes! {
     /// The description of the part has a length or a letter without a reading.
     DescriptionUnread => ("metadata.description-unread", Warning, MetadataNotTransferred),
     DescriptionEncodingAssumed => ("metadata.description-encoding-assumed", Warning, DecodeDiagnostic),
+    /// A picture in the part has an unknown form.
+    ImageNotTransferred => ("image.not-transferred", Warning, ObjectRecordsUntransferred),
+    ImagePlacementNotTransferred => ("image.placement-not-transferred", Warning, ObjectRecordsUntransferred),
     StoredStateUnread => ("history.stored-state-unread", Warning, FeatureHistoryRetained),
     }
 }
@@ -466,6 +469,8 @@ mod tests {
                 "view.length-unit-assumed",
                 "metadata.description-unread",
                 "metadata.description-encoding-assumed",
+                "image.not-transferred",
+                "image.placement-not-transferred",
                 "history.stored-state-unread",
             ]
         );

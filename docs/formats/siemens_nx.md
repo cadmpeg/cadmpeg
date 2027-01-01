@@ -446,6 +446,7 @@ an unresolved input slot remains absent without reordering the other slots.
 | `/Root/UG_PART/LastSavedToggleInfoStream` | saved toggle-information stream                                                |
 | `/Root/images/preview`                    | JPEG preview image                                                             |
 | `/Root/images/model_views/<view>`         | JPEG image of the saved model view `<view>`                                    |
+| `/Root/display/images/<name>`             | picture that was put into the part                                             |
 | `/Root/materialsTif/<name>`               | named TIFF material texture                                                    |
 | `/Root/*/ExternalReferences`              | `EXTREFSTREAM`; own name, child-part names, filesystem paths, occurrence handles |
 | `/Root/part/attrs`                        | `<UgAttributes>` UTF-8 XML key/value part metadata                             |
@@ -588,6 +589,14 @@ produce preview metadata.
 A `/Root/images/model_views/<view>` stream, where `<view>` is one non-empty
 path component without `/`, is a JPEG marker stream of the same form; it holds
 the image of the saved model view named `<view>`.
+
+A `/Root/display/images/<name>` file entry, where `<name>` is one non-empty path
+component without `/`, holds a picture that was put into the part, such as a complete PNG
+image with the name and the pixels of the source file. The entry can stand in the FOOTER
+directory. A PNG image whose chunks fill the entry, or a JPEG marker stream, transfers as a
+document asset with the exact bytes of the entry. Another form is retained as an unknown
+record and charges `image.not-transferred`. A `UGS::Display::RasterImage` of the `model`
+section places the picture; its place charges `image.placement-not-transferred` (OM-6585B).
 
 Each `/Root/materialsTif/<name>` file entry contains one TIFF stream. The first
 eight bytes are byte-order magic `II`, version `42:u16 LE`, and a little-endian

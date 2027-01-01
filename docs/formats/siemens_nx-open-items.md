@@ -859,6 +859,14 @@ new entry with the release and with the message of its chain.
 
 **Need.** Save a part with each status that the program offers, and compare the word. Save a part with a description in letters behind ASCII on machines with two code pages, and compare the bytes.
 
+### OM-6585B. Place of a picture in the part
+
+**Question.** Which fields of a `UGS::Display::RasterImage` place its picture in the model?
+
+**Known.** `siemens_nx.md` §2.3 "A `/Root/display/images/<name>` file entry, where" gives the picture. The display root links to a `UGS::Display::ImageDataTable`. A `UGS::Display::ImageData` holds the path of the source file as a text, and a `UGS::Display::RasterImage` holds a matrix, reals with the size, and colors.
+
+**Need.** Save a part with one picture. Move it, turn it, and change its size, with one change for each save, and compare the record. Save a part with a JPEG and a TIFF picture, and compare the form of each entry with its source file.
+
 ## 3. Assembly and material data
 
 ### AM-01. Fast-load structure stream

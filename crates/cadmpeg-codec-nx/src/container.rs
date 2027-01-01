@@ -84,6 +84,8 @@ pub(crate) enum EntryContent {
     SaveToggleInfo,
     PreviewImage,
     ModelViewImage,
+    /// A picture that was put into the part.
+    PartImage,
     MaterialTexture,
     Arrangements,
     PartAttributes,
@@ -103,7 +105,7 @@ impl EntryContent {
             Self::ExternalReferences => ContainerRole::ExternalReferences,
             Self::SaveToggleInfo => ContainerRole::SaveToggleInfo,
             Self::PreviewImage => ContainerRole::PreviewImage,
-            Self::ModelViewImage => ContainerRole::Image,
+            Self::ModelViewImage | Self::PartImage => ContainerRole::Image,
             Self::MaterialTexture => ContainerRole::MaterialTexture,
             Self::Arrangements => ContainerRole::Arrangements,
             Self::PartAttributes => ContainerRole::PartAttributes,
@@ -113,7 +115,8 @@ impl EntryContent {
     }
 
     pub(crate) fn retains_opaque_payload_at(self, container_only: bool) -> bool {
-        self.retains_opaque_payload() || (container_only && self == Self::ModelViewImage)
+        self.retains_opaque_payload()
+            || (container_only && matches!(self, Self::ModelViewImage | Self::PartImage))
     }
 
     pub(crate) fn retains_opaque_payload(self) -> bool {
@@ -162,6 +165,7 @@ impl DirEntry {
                 name if name.ends_with("/ExternalReferences") => EntryContent::ExternalReferences,
                 name if name.starts_with("/Root/materialsTif/") => EntryContent::MaterialTexture,
                 name if model_view_name(name).is_some() => EntryContent::ModelViewImage,
+                name if part_image_name(name).is_some() => EntryContent::PartImage,
                 _ => EntryContent::NamedOpaqueStream,
             },
         }
@@ -171,6 +175,11 @@ impl DirEntry {
 pub(crate) fn model_view_name(path: &str) -> Option<&str> {
     path.strip_prefix("/Root/images/model_views/")
         .filter(|view| !view.is_empty() && !view.contains('/'))
+}
+
+pub(crate) fn part_image_name(path: &str) -> Option<&str> {
+    path.strip_prefix("/Root/display/images/")
+        .filter(|name| !name.is_empty() && !name.contains('/'))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

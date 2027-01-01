@@ -1258,6 +1258,7 @@ modules = [
     "src/native/attach.rs",
     "src/native/attach/assembly_occurrences.rs",
     "src/native/attach/feature_projection.rs",
+    "src/native/attach/part_images.rs",
     "src/native/attach/saved_views.rs",
     "src/native/display_jt.rs",
     "src/native/display_jt/admission.rs",
