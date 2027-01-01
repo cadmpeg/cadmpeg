@@ -509,6 +509,8 @@ pub(crate) struct WalkedText {
     pub(crate) position: [f64; 3],
     pub(crate) format: Option<WalkedCharFormat>,
     pub(crate) on_path: bool,
+    /// The one sketch curve that the text runs along.
+    pub(crate) path: Option<WalkedEntity>,
 }
 
 /// A `utCharFormat_c` object the walk read (§2.3).
@@ -3664,6 +3666,15 @@ impl<'b> Reader<'b> {
             };
             self.sketch_references.insert(at, curve);
         }
+    }
+
+    /// The one sketch curve that the references in `span` name.
+    pub(crate) fn sketch_curve_in(&self, span: &std::ops::Range<usize>) -> Option<WalkedEntity> {
+        let objects = self.trace.iter().rev();
+        let objects = objects.take_while(|object| object.at >= span.start);
+        let objects = objects.filter(|object| object.at < span.end);
+        let named = objects.filter_map(|object| self.sketch_references.get(&object.at));
+        crate::sole::sole(named).cloned()
     }
 
     /// Keep what the reference `pointer` at `reference_at` names, for the sketch record whose

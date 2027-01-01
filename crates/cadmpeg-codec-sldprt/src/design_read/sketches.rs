@@ -11,6 +11,7 @@ use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector2};
 
+use super::relations::ArrayKind;
 use super::spatial_sketches::EPS_SPATIAL_LINE_LENGTH;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -39,7 +40,17 @@ pub(crate) struct SketchText {
     pub(crate) content: String,
     pub(crate) format: Option<(String, SketchTextSize)>,
     pub(crate) anchor: Option<Point2>,
+    pub(crate) path: Option<SketchTextPath>,
     pub(crate) outline: Option<Vec<Vec<PlanarCurve>>>,
+}
+
+/// The curve that a text runs along, by its record in the sketch of the text.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchTextPath {
+    pub(crate) kind: ArrayKind,
+    pub(crate) slot: u16,
+    /// The position of each character, in the order of the text.
+    pub(crate) characters: Vec<Point2>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

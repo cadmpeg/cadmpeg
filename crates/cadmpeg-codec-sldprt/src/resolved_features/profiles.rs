@@ -2012,7 +2012,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 walked_texts,
                 lane,
                 start..end,
-                &sketch_id,
+                (&sketch_id, native_feature.source_value()),
                 &project_point,
                 texts,
             );
@@ -2533,11 +2533,41 @@ fn walked_text_id(lane: &FeatureInputLane, at: usize) -> Option<SketchEntityId> 
     .ok()
 }
 
+/// The path of `text` of the sketch of the feature with the number `feature`, where each character
+/// has a position in the sketch.
+fn text_path(
+    text: &crate::carchive::reader::WalkedText,
+    feature: Option<u32>,
+    project: &dyn Fn([f64; 2]) -> Option<Point2>,
+) -> Option<crate::design_read::sketches::SketchTextPath> {
+    let crate::carchive::reader::WalkedEntity::SketchCurve {
+        sketch,
+        handle,
+        slot,
+    } = text.path.as_ref()?
+    else {
+        return None;
+    };
+    if feature != Some(*sketch) {
+        return None;
+    }
+    let characters = text.characters.iter();
+    let characters = characters.map(|character| {
+        let [x, y, _] = character.position;
+        project([x, y])
+    });
+    Some(crate::design_read::sketches::SketchTextPath {
+        kind: super::relation_table::class_kind(handle)?,
+        slot: *slot,
+        characters: characters.collect::<Option<_>>()?,
+    })
+}
+
 fn place_walked_texts(
     walked: &[crate::carchive::reader::WalkedText],
     lane: &FeatureInputLane,
     span: std::ops::Range<usize>,
-    sketch: &SketchId,
+    (sketch, feature): (&SketchId, Option<u32>),
     project: &dyn Fn([f64; 2]) -> Option<Point2>,
     texts: &mut Vec<crate::design_read::sketches::SketchText>,
 ) {
@@ -2569,6 +2599,7 @@ fn place_walked_texts(
             content: text.content.clone(),
             format,
             anchor,
+            path: text_path(text, feature, project),
             outline: super::text_outline::curves(text, walked, project),
         });
     }
@@ -3056,7 +3087,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             walked_texts,
                             lane,
                             start..end,
-                            &sketch_id,
+                            (&sketch_id, native_feature.source_value()),
                             &|position: [f64; 2]| transform?.place_native(position),
                             texts,
                         );
@@ -4077,6 +4108,9 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             .and_then(|(walked, _)| {
                                 project_coordinates([walked.position[0], walked.position[1]])
                             });
+                    text.path = walked.and_then(|(walked, _)| {
+                        text_path(walked, native_feature.source_value(), &project_coordinates)
+                    });
                     text.outline = walked.and_then(|(walked, texts)| {
                         super::text_outline::curves(walked, texts, &project_coordinates)
                     });
@@ -4087,7 +4121,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 walked_texts,
                 lane,
                 start..end,
-                &sketch_id,
+                (&sketch_id, native_feature.source_value()),
                 &project_coordinates,
                 texts,
             );
@@ -5991,6 +6025,7 @@ mod detached_legacy_sketch_tests {
                 size,
             }),
             on_path,
+            path: None,
         };
         let mut exact = ExactProfiles::default();
         crate::test_support::carchive::walk_of(&mut exact, lane_id).texts = vec![
