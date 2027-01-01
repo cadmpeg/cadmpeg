@@ -57,7 +57,8 @@ pub(crate) struct ModelView {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ModelViews {
     pub(crate) views: Vec<ModelView>,
-    /// The number of view records that do not read.
+    /// The number of view records that do not read. A view that the part does
+    /// not have now is none of them.
     pub(crate) unread: usize,
     /// Whether the chain of view records reads to its end.
     pub(crate) complete: bool,
@@ -85,6 +86,7 @@ pub(crate) fn model_views(
     let shown = section.shown_view(&section.chain(&heads, LAYOUT_TYPE).0);
     let views = records
         .iter()
+        .filter(|&&index| !section.is_absent(index))
         .map(|&index| section.view(index, shown == Some(index)))
         .collect::<Vec<_>>();
     Some(ModelViews {
@@ -196,10 +198,17 @@ impl<'a> Section<'a> {
         (records, true)
     }
 
+    /// Whether the object is a view that the part does not have now.
+    fn is_absent(&self, index: usize) -> bool {
+        self.record(index)
+            .and_then(|mut fields| fields.head())
+            .is_some_and(|head| head.kind == VIEW_TYPE && head.state != PRESENT)
+    }
+
     fn view(&self, index: usize, shown: bool) -> Option<ModelView> {
         let mut fields = self.record(index)?;
         let head = fields.head()?;
-        (head.kind == VIEW_TYPE && head.state == PRESENT).then_some(())?;
+        (head.kind == VIEW_TYPE).then_some(())?;
         // The line font and width, the color, and the layer.
         fields.read(read_number)?;
         fields.read(read_short)?;

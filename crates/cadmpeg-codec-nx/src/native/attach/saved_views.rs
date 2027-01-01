@@ -38,7 +38,7 @@ pub(super) fn attach(
         .partition(|view| view.kind == ViewKind::Other);
     if !other.is_empty() {
         losses.push(NxLossCode::ViewNotTransferred.note(format!(
-            "{} NX view(s) of drawing sheets are not transferred.",
+            "{} NX view(s) of another kind, such as those of drawing sheets, are not transferred.",
             other.len()
         )));
     }

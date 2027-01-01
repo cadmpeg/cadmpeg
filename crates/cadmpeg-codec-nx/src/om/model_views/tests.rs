@@ -249,8 +249,8 @@ fn the_subtype_states_the_kind_of_a_view() {
 fn an_unknown_form_leaves_out_its_view_and_no_other() {
     let place = usize::from(FIRST_VIEW);
     // The class of an option, the class of an area, a null link to the matrix,
-    // the type, and the state.
-    let forms: [(usize, u8); 5] = [(3, 7), (7, 12), (15, NULL), (29, 0x3e), (31, 0x07)];
+    // and the type.
+    let forms: [(usize, u8); 4] = [(3, 7), (7, 12), (15, NULL), (29, 0x3e)];
     for (at, byte) in forms {
         let mut objects = objects();
         objects[place][at] = byte;
@@ -263,6 +263,17 @@ fn an_unknown_form_leaves_out_its_view_and_no_other() {
         let mut objects = objects();
         objects[place].truncate(len);
         assert_eq!(names(&read(&objects).unwrap()), ["Cut #1"], "{len}");
+    }
+}
+
+#[test]
+fn a_view_that_the_part_does_not_have_now_is_not_an_unread_one() {
+    for state in [0x01, 0x03, 0x07] {
+        let mut objects = objects();
+        objects[usize::from(FIRST_VIEW)] = View { state, ..FRONT }.bytes();
+        let views = read(&objects).unwrap();
+        assert_eq!(names(&views), ["Cut #1"], "{state}");
+        assert_eq!((views.unread, views.complete), (0, true), "{state}");
     }
 }
 
