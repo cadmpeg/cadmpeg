@@ -17,8 +17,8 @@ use crate::history::limit_face::bound_face_loss;
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::{extrusion, travel};
 use crate::test_support::history::{
-    authored_timeline, bounded_face_member, copied_body, drafted_histories, linked_state,
-    operand_group_wire,
+    authored_timeline, bounded_face_member, copied_body, drafted_histories, face_name_tag,
+    linked_state, operand_group_wire,
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
@@ -247,6 +247,38 @@ fn a_profile_member_takes_the_face_that_it_names_in_the_other_component() {
         assert_eq!(face.target.keys[0].as_str(), TARGET);
         assert!(face.by_own_name && settled);
     }
+}
+
+#[test]
+fn a_profile_member_that_a_later_feature_changes_takes_the_face_before_it() {
+    let mut operand = operand();
+    let mut change = operand.recipe_references[0].clone();
+    change.design_reference = -7;
+    operand.recipe_references.insert(1, change);
+    let source = other_component();
+    let mut planes = AsmHistoricalTopology::clone(&source.topology(&source.states()[0]).unwrap());
+    planes
+        .persistent_subentity_tags
+        .push(face_name_tag(101, "face0", &[0, 9]));
+    let histories = [
+        history(
+            "a",
+            vec![state(3, planes), state(2, AsmHistoricalTopology::default())],
+        ),
+        own_component(5.0),
+    ];
+    let native = PlanarProfileRef::Native(GROUP.into());
+    let (faces, _) = run_in(
+        &histories,
+        (native, false),
+        &mut [operand],
+        AUTHORED,
+        &mut Vec::new(),
+    );
+    let [(_, face)] = faces.as_slice() else {
+        panic!("one profile face: {faces:?}");
+    };
+    assert_eq!((face.brep_source.as_str(), face.face.slot), ("a.smbh", 100));
 }
 
 #[test]
