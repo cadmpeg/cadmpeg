@@ -92,8 +92,9 @@ pub(super) fn loft_of(
 ) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
     use self::coincident_losses::STREAM;
     use cadmpeg_f3d_native::records::feature::{
+        extrude::DesignExtrudeOperation,
         path_features::DesignLoftConstruction,
-        scope::{DesignExtrudeOperation, DesignParameterScope, DesignScopePayload},
+        scope::{DesignParameterScope, DesignScopePayload},
     };
     const UNCLOSED: u32 = 1_000_000;
     let mut scope = DesignParameterScope::try_empty(
