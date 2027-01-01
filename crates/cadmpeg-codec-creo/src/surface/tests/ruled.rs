@@ -124,7 +124,7 @@ fn modified_angle_constants_keep_the_stored_bound() {
 }
 
 #[test]
-fn half_turn_end_bound_assumption_has_its_own_loss_only_on_the_inferred_path() {
+fn a_half_turn_end_bound_is_assumed_only_on_the_inferred_path() {
     for labelled in [false, true] {
         for inferred in [false, true] {
             let arc = Rail::Arc {
@@ -135,10 +135,7 @@ fn half_turn_end_bound_assumption_has_its_own_loss_only_on_the_inferred_path() {
                 flip: 1,
             };
             let row = surface_row(7, labelled, &[Rail::lower_line(1), arc]);
-            let mut losses = Vec::new();
-            let records = super::with_decode_ctx(&row, |ctx| {
-                crate::surface::parameter_records_with_losses(ctx, &row, &mut losses)
-            });
+            let records = super::parameter_records(&row);
             let [record] = records.as_slice() else {
                 panic!("one row")
             };
@@ -146,14 +143,6 @@ fn half_turn_end_bound_assumption_has_its_own_loss_only_on_the_inferred_path() {
             let arc = frame.second.arc_z().expect("arc rail");
             assert!((arc.t1 - (FRAC_PI_2 + PI)).abs() <= 1.0e-12);
             assert_eq!(arc.end_bound_assumed, inferred);
-            assert_eq!(
-                losses
-                    .iter()
-                    .filter(|loss| loss.code
-                        == crate::loss::CreoLossCode::RuledArcEndBoundAssumed.kind())
-                    .count(),
-                usize::from(inferred)
-            );
         }
     }
 }

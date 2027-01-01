@@ -162,6 +162,9 @@ pub(crate) struct LimitGroups<'a> {
     /// new body with a distance is its profile (DR-322), and no group that does
     /// not close can be the start group.
     pub(crate) start_absent: bool,
+    /// The one termination group, where it belongs to the second side and the
+    /// first side names no target (DR-360).
+    pub(crate) second_alone: Option<&'a DesignConstructionOperandGroup>,
     /// The control prefix of the second side.
     pub(crate) second_prefix: u16,
 }
@@ -279,10 +282,15 @@ impl<'a> LimitGroups<'a> {
                 }
                 _ => false,
             };
+        let second_alone = match ends[..] {
+            [group] if scope.extrude_first_target_absent() => Some(group),
+            _ => None,
+        };
         Self {
             start,
             ends,
             start_absent,
+            second_alone,
             second_prefix: scope
                 .extrude_side_controls()
                 .map_or(0, |controls| controls.second_prefix),
@@ -560,6 +568,16 @@ impl<'a, P> StoredSides<'a, P> {
                 };
                 between(Some(stored), start, target(limits.end(), 0), Sides::Two)
             }
+            Some(
+                Form::TwoSidedToTargetsOptionZero
+                | Form::TwoSidedToTargetsOptionTwo
+                | Form::TwoSidedToFaces,
+            ) if limits.second_alone.is_some() => between(
+                Some(!stored),
+                StoredEnd::Origin,
+                target(limits.second_alone, 1),
+                Sides::One,
+            ),
             Some(
                 Form::TwoSidedToTargetsOptionZero
                 | Form::TwoSidedToTargetsOptionTwo
