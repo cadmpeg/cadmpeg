@@ -14,7 +14,7 @@ use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PointId, VertexId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::ParameterInterval;
-use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{is_full_turn, FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
     Sense, Vertex,
@@ -955,7 +955,7 @@ impl<'ov> SeamState<'ov> {
                 (self.tol / station.radius).clamp(ANGLE_TOLERANCE_MIN, ANGLE_TOLERANCE_MAX);
             if let Some(range) = edge.param_range() {
                 let span = (range.get()[1] - range.get()[0]).abs();
-                if (span - TAU).abs() > angle_tol {
+                if !is_full_turn(span, angle_tol) {
                     return None;
                 }
             }

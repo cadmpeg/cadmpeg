@@ -8,6 +8,7 @@ use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::Magnification;
 use cadmpeg_ir::transform::Transform;
 
 /// Threshold used by the published `AutoCAD` Arbitrary Axis Algorithm (`1 / 64`).
@@ -135,10 +136,12 @@ impl DrawingUnits {
             Self::AstronomicalUnits => 1.495_978_707e14,
             Self::LightYears => 9.460_730_472_580_8e18,
             Self::Parsecs => 3.085_677_581_491_367e19,
-            Self::UsSurveyFeet => 1200.0 / 3937.0 * 1_000.0,
-            Self::UsSurveyInches => 100.0 / 3937.0 * 1_000.0,
-            Self::UsSurveyYards => 3600.0 / 3937.0 * 1_000.0,
-            Self::UsSurveyMiles => 5280.0 * 1200.0 / 3937.0 * 1_000.0,
+            Self::UsSurveyFeet => 1200.0 / 3937.0 * Magnification::MILLIMETERS_PER_METER.get(),
+            Self::UsSurveyInches => 100.0 / 3937.0 * Magnification::MILLIMETERS_PER_METER.get(),
+            Self::UsSurveyYards => 3600.0 / 3937.0 * Magnification::MILLIMETERS_PER_METER.get(),
+            Self::UsSurveyMiles => {
+                5280.0 * 1200.0 / 3937.0 * Magnification::MILLIMETERS_PER_METER.get()
+            }
         }
     }
 

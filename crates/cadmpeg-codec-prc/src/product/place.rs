@@ -4,6 +4,7 @@
 
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Magnification;
 use cadmpeg_ir::transform::Transform;
 
 use crate::loss::PrcLossCode;
@@ -64,7 +65,7 @@ pub(super) fn unit_system(mm: f64) -> Option<UnitSystem> {
         (1.0e-3, UnitSymbol::Um),
         (1.0, UnitSymbol::Mm),
         (10.0, UnitSymbol::Cm),
-        (1_000.0, UnitSymbol::M),
+        (Magnification::MILLIMETERS_PER_METER.get(), UnitSymbol::M),
         (1_000_000.0, UnitSymbol::Km),
         (25.4, UnitSymbol::In),
         (304.8, UnitSymbol::Ft),

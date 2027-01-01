@@ -41,7 +41,7 @@ impl Default for UnitFactors {
     fn default() -> Self {
         // ISO 16739-1 SI base units when unit assignment is absent.
         Self {
-            length_to_mm: 1_000.0,
+            length_to_mm: Magnification::MILLIMETERS_PER_METER.get(),
             angle_to_rad: 1.0,
             area_to_mm2: cadmpeg_ir::physics::SQUARE_MM_PER_SQUARE_M,
             volume_to_mm3: cadmpeg_ir::physics::CUBIC_MM_PER_CUBIC_M,

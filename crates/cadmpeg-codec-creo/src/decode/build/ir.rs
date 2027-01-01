@@ -20,9 +20,7 @@ use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::tessellation::{
-    ShadedVertex, Strips, Tessellation, TessellationLaneError, TessellationMesh,
-};
+use cadmpeg_ir::tessellation::{ShadedVertex, Tessellation, TessellationMesh};
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
@@ -42,6 +40,7 @@ use super::report::has_transferred_geometry;
 use crate::decode::analytic::planes::placed_plane_surfaces;
 use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::loss::CreoLossCode;
+use crate::primdata::PrimitiveStrips;
 use crate::vecmath::dot;
 
 pub(in super::super) struct BuiltIr {
@@ -298,21 +297,25 @@ fn transfer_display_tessellations(
         .framing
         .principal_unit
         .and_then(crate::legacy::PrincipalUnitSystem::length_scale_mm);
-    'strips: for strip in &scan.primitives.triangle_strips {
+    for strip in &scan.primitives.triangle_strips {
         let id: TessellationId = crate::identity::compose_checked(
             &cadmpeg_ir::identity_namespace!("creo", "solid_primdata", "tessellation"),
             strip.offset,
         )?;
         ctx.charge_entities(1, "admit Creo model tessellations")?;
-        let vertex_size = if strip.normals().is_some() {
-            std::mem::size_of::<ShadedVertex<FinitePoint3, FiniteVector3>>()
-        } else {
-            std::mem::size_of::<FinitePoint3>()
+        let (vertex_count, vertex_size) = match &strip.strips {
+            PrimitiveStrips::Unshaded(strips) => {
+                (strips.vertex_count(), std::mem::size_of::<FinitePoint3>())
+            }
+            PrimitiveStrips::Shaded(strips) => (
+                strips.vertex_count(),
+                std::mem::size_of::<ShadedVertex<FinitePoint3, FiniteVector3>>(),
+            ),
         };
         let skip = |losses: &mut Vec<LossNote>, detail: String| {
             losses.push(CreoLossCode::TriangleStripUnread.note(detail));
         };
-        let Some(vertex_bytes) = cadmpeg_core::decode::u64_from_index(strip.positions().len())
+        let Some(vertex_bytes) = cadmpeg_core::decode::u64_from_index(vertex_count)
             .checked_mul(cadmpeg_core::decode::u64_from_index(vertex_size))
         else {
             skip(
@@ -321,8 +324,7 @@ fn transfer_display_tessellations(
             );
             continue;
         };
-        let mut positions = Vec::new();
-        for position in strip.positions() {
+        let point = |position: FiniteVector<3>| {
             let mut point = Point3::from(position.get());
             if let Some(scale) = length_scale {
                 point = Point3::new(
@@ -331,8 +333,8 @@ fn transfer_display_tessellations(
                     point.z * scale.get(),
                 );
             }
-            let Some(point) = FinitePoint3::new(point) else {
-                let reason = if length_scale.is_some() {
+            FinitePoint3::new(point).ok_or_else(|| {
+                if length_scale.is_some() {
                     format!(
                         "SolidPrimdata display triangle strip at byte {} has a vertex \
                          that cannot be represented in millimeters",
@@ -341,57 +343,34 @@ fn transfer_display_tessellations(
                 } else {
                     display_strip_error(strip.offset, "vertices contain a non-finite coordinate")
                         .to_string()
-                };
+                }
+            })
+        };
+        let mesh = match strip.strips.clone() {
+            PrimitiveStrips::Unshaded(strips) => strips
+                .try_map(point)
+                .map(|strips| TessellationMesh::Strips { strips }),
+            PrimitiveStrips::Shaded(strips) => strips
+                .try_map(|row| {
+                    let position = point(row.position)?;
+                    let normal =
+                        FiniteVector3::new(Vector3::from(row.normal.get())).ok_or_else(|| {
+                            display_strip_error(
+                                strip.offset,
+                                "normals contain a non-finite coordinate",
+                            )
+                            .to_string()
+                        })?;
+                    Ok::<_, String>(ShadedVertex { position, normal })
+                })
+                .map(|strips| TessellationMesh::ShadedStrips { strips }),
+        };
+        let mesh = match mesh {
+            Ok(mesh) => mesh,
+            Err(reason) => {
                 skip(losses, reason);
-                continue 'strips;
-            };
-            positions.push(point);
-        }
-        let mesh = if let Some(normals) = strip.normals() {
-            let mut rows = Vec::new();
-            for (position, normal) in positions.into_iter().zip(normals) {
-                let Some(normal) = FiniteVector3::new(Vector3::from(normal.get())) else {
-                    skip(
-                        losses,
-                        display_strip_error(
-                            strip.offset,
-                            "normals contain a non-finite coordinate",
-                        )
-                        .to_string(),
-                    );
-                    continue 'strips;
-                };
-                rows.push(ShadedVertex { position, normal });
+                continue;
             }
-            let Some(strips) = Strips::from_spans(rows, strip.strip_lengths()) else {
-                skip(
-                    losses,
-                    display_strip_error(
-                        strip.offset,
-                        TessellationLaneError::Strips {
-                            spans: strip.strip_lengths().len(),
-                        },
-                    )
-                    .to_string(),
-                );
-                continue;
-            };
-            TessellationMesh::ShadedStrips { strips }
-        } else {
-            let Some(strips) = Strips::from_spans(positions, strip.strip_lengths()) else {
-                skip(
-                    losses,
-                    display_strip_error(
-                        strip.offset,
-                        TessellationLaneError::Strips {
-                            spans: strip.strip_lengths().len(),
-                        },
-                    )
-                    .to_string(),
-                );
-                continue;
-            };
-            TessellationMesh::Strips { strips }
         };
         let tessellation = match Tessellation::from_parts(id.clone(), mesh, Vec::new()) {
             Ok(tessellation) => tessellation,

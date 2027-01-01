@@ -7,6 +7,7 @@ use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{utf16le_lossy, View};
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
+use cadmpeg_ir::scalar::Magnification;
 
 use crate::placement::NAME_MARKER;
 
@@ -143,7 +144,7 @@ fn unit_of_scale(scale: f64, quantity: Quantity) -> Option<UnitSymbol> {
         }
         let (canonical, _) = symbol.canonical();
         let si = if quantity == Quantity::Length {
-            canonical / 1_000.0
+            canonical / Magnification::MILLIMETERS_PER_METER.get()
         } else {
             canonical
         };

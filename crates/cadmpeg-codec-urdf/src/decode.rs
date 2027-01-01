@@ -34,7 +34,7 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind,
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FinitePoint3, FiniteReal, Length, NonNegativeReal, PositiveReal};
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+use cadmpeg_ir::tessellation::{fan_indices, Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, ExternalDocument, SourceFidelity, SourceMeta};
@@ -1091,20 +1091,17 @@ fn build_box_mesh(size: [f64; 3], pose: &Pose) -> (Vec<[f64; 3]>, Vec<[u32; 3]>)
         .map(|p| transform_point_mm(pose, p))
         .collect();
     // Outward-wound triangles for the 6 box faces.
-    let faces = vec![
-        [0, 2, 1],
-        [0, 3, 2],
-        [4, 5, 6],
-        [4, 6, 7],
-        [0, 1, 5],
-        [0, 5, 4],
-        [2, 3, 7],
-        [2, 7, 6],
-        [1, 2, 6],
-        [1, 6, 5],
-        [3, 0, 4],
-        [3, 4, 7],
-    ];
+    let faces = [
+        [0, 3, 2, 1],
+        [4, 5, 6, 7],
+        [0, 1, 5, 4],
+        [2, 3, 7, 6],
+        [1, 2, 6, 5],
+        [3, 0, 4, 7],
+    ]
+    .into_iter()
+    .flat_map(fan_indices)
+    .collect();
     (verts, faces)
 }
 
@@ -1143,8 +1140,7 @@ fn build_cylinder_mesh(
         let (Some(t0), Some(t1)) = (b0.checked_add(1), b1.checked_add(1)) else {
             break;
         };
-        faces.push([b0, b1, t1]);
-        faces.push([b0, t1, t0]);
+        faces.extend(fan_indices([b0, b1, t1, t0]));
         faces.push([0, b1, b0]);
         faces.push([1, t0, t1]);
     }

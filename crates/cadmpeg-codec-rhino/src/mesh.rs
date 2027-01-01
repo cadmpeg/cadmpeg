@@ -19,7 +19,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteBinary32;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::tessellation::{Tessellation, TessellationChannel};
+use cadmpeg_ir::tessellation::{fan_indices, Tessellation, TessellationChannel};
 use cadmpeg_ir::Exactness;
 use sha1::{Digest, Sha1};
 
@@ -743,7 +743,7 @@ pub(crate) fn triangulate_faces<P: Copy>(
                 })?],
             ));
             if diagonal_02 <= diagonal_13 {
-                triangles.extend([[face[0], face[1], face[2]], [face[0], face[2], face[3]]]);
+                triangles.extend(fan_indices(*face));
             } else {
                 triangles.extend([[face[0], face[1], face[3]], [face[1], face[2], face[3]]]);
             }

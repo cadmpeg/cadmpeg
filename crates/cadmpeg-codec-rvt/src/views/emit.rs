@@ -23,8 +23,8 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{
-    Angle, FinitePoint3, FiniteReal, FiniteVector, InteriorAngle, NonzeroVector, PositiveLength,
-    PositiveReal, UnitVector3,
+    covers_full_turn, Angle, FinitePoint3, FiniteReal, FiniteVector, InteriorAngle, NonzeroVector,
+    PositiveLength, PositiveReal, UnitVector3,
 };
 use cadmpeg_ir::topology::ShellMember;
 use cadmpeg_ir::views::{SavedView, SectionPlane, ViewCamera, ViewProjection, ViewSection};
@@ -1575,7 +1575,7 @@ fn project_curve_to_view(
             let sweep = (param_range[1] - param_range[0]).abs();
             let center = FiniteVector::new(project_to_view_2d_mm(*center_ft, view)?)?;
             let radius = PositiveLength::new(space::feet_to_mm(*radius_ft))?;
-            if sweep >= std::f64::consts::TAU - FULL_CIRCLE_SWEEP_TOL {
+            if covers_full_turn(sweep, FULL_CIRCLE_SWEEP_TOL) {
                 return Some(DrawingCurveGeometry::Circle { center, radius });
             }
             let start = FiniteVector::new(project_to_view_2d_mm(pt_at(param_range[0]), view)?)?;

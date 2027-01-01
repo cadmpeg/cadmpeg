@@ -90,8 +90,12 @@ fn is_bound(owned: &[&PropertyRecord], path: &str) -> bool {
         .is_some_and(|engine| engine.bindings().any(|binding| binding.path == path))
 }
 
+fn is_turn(degrees: f64) -> bool {
+    cadmpeg_ir::scalar::is_full_turn(degrees.to_radians(), EPS_FULL_TURN_DEGREES.to_radians())
+}
+
 pub(crate) fn is_full_turn(degrees: f64) -> bool {
-    (degrees - 360.0).abs() <= EPS_FULL_TURN_DEGREES
+    degrees > 0.0 && is_turn(degrees)
 }
 
 pub(crate) fn read_ortho<E>(
@@ -413,7 +417,7 @@ impl CopyLayout {
 
     fn turns_back_a_full_turn(&self) -> bool {
         matches!(self, Self::Polar { degrees, .. }
-            if (degrees + 360.0).abs() <= EPS_FULL_TURN_DEGREES)
+            if *degrees < 0.0 && is_turn(*degrees))
     }
 
     pub(crate) fn index(&self, position: usize) -> Option<Vec<i32>> {

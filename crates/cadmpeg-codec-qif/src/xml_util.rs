@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::design::units::UnitSymbol;
+use cadmpeg_ir::scalar::Magnification;
 use roxmltree::Node;
 
 const UNIT_FACTOR_REL_TOL: f64 = 1.0e-9;
@@ -66,7 +67,7 @@ pub(crate) fn infer_linear_symbol_from_meters(meters_per_unit: f64) -> Option<Un
         UnitSymbol::Um,
     ];
     for symbol in CANDIDATES {
-        let reference = symbol.canonical().0 / 1_000.0;
+        let reference = symbol.canonical().0 / Magnification::MILLIMETERS_PER_METER.get();
         if (meters_per_unit - reference).abs() <= reference * UNIT_FACTOR_REL_TOL {
             return Some(symbol);
         }

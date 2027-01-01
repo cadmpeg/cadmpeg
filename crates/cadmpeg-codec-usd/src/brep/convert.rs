@@ -458,8 +458,7 @@ fn loop_span(loop_: &LoopTrace, axis: usize) -> [f64; 2] {
 }
 
 fn is_full_turn(span: [f64; 2]) -> bool {
-    let tau = std::f64::consts::TAU;
-    (span[1] - span[0] - tau).abs() <= FULL_TURN * tau
+    cadmpeg_ir::scalar::is_full_turn(span[1] - span[0], FULL_TURN * std::f64::consts::TAU)
 }
 
 fn full_turn_domain(range: [f64; 2]) -> [f64; 2] {

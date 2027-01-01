@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::scalar::{covers_full_turn, Angle, PositiveLength};
 use cadmpeg_ir::scalar::{
     FinitePoint2, FinitePoint3, FiniteVector, OrthonormalFrame3, UnitVector2,
 };
@@ -929,7 +929,7 @@ fn read_arc(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeError> {
         return Err(ShapeError::Degenerate);
     }
 
-    let is_full = sweep_deg.abs() >= 360.0 - FULL_TURN_DEG_TOL;
+    let is_full = covers_full_turn(sweep_deg.to_radians(), FULL_TURN_DEG_TOL.to_radians());
     let unverified_flags = if !is_full && sweep_deg < 0.0 {
         UNVERIFIED_ARC_NEG_SWEEP
     } else {

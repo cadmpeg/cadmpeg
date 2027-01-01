@@ -16,6 +16,8 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::numeric::planar::same_circle;
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use cadmpeg_ir::scalar::covers_full_turn;
+use cadmpeg_ir::scalar::is_full_turn;
 
 use std::collections::HashSet;
 
@@ -89,7 +91,7 @@ fn is_edge(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bo
     } = piece
     {
         let angular = tolerance / radius.get();
-        if (end_angle - start_angle).abs() >= TAU - angular {
+        if covers_full_turn(end_angle - start_angle, angular) {
             let turn = edges
                 .iter()
                 .filter_map(|edge| match edge {
@@ -101,7 +103,7 @@ fn is_edge(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bo
                     _ => None,
                 })
                 .sum::<f64>();
-            return (turn - TAU).abs() <= angular;
+            return is_full_turn(turn, angular);
         }
     }
     edges.iter().any(|edge| {

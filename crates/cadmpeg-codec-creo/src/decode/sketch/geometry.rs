@@ -15,7 +15,7 @@ use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::ccw_range;
-use cadmpeg_ir::scalar::{Angle, FinitePoint2, FiniteVector, Length, PositiveLength};
+use cadmpeg_ir::scalar::{is_full_turn, Angle, FinitePoint2, FiniteVector, Length, PositiveLength};
 
 use super::super::sketch_ids::sketch_entity_id;
 use super::radii::trim_segment_id;
@@ -615,8 +615,7 @@ pub(in crate::decode) fn saved_section_entity_geometry(
                 [Some(start), Some(end)]
                     if start.is_finite()
                         && end.is_finite()
-                        && (end - start - std::f64::consts::TAU).abs()
-                            <= EPS_PARAMETER_FULL_TURN =>
+                        && is_full_turn(end - start, EPS_PARAMETER_FULL_TURN) =>
                 {
                     None
                 }
@@ -665,8 +664,7 @@ pub(in crate::decode) fn is_full_circle_geometry(geometry: &SectionGeometry) -> 
                 start_angle,
                 end_angle,
                 ..
-                } if (end_angle.get() - start_angle.get() - std::f64::consts::TAU).abs()
-                    <= EPS_ANGLE_FULL_TURN
+                } if is_full_turn(end_angle.get() - start_angle.get(), EPS_ANGLE_FULL_TURN)
         )
 }
 

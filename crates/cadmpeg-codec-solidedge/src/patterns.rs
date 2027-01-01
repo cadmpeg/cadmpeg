@@ -38,7 +38,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FinitePoint3, Length, UnitVector3};
+use cadmpeg_ir::scalar::{is_full_turn, Angle, FinitePoint3, Length, UnitVector3};
 
 use crate::collection::flagged_objects;
 use crate::extents::model_point;
@@ -624,7 +624,7 @@ fn read_profile_pattern(
                 ..
             } = circular.angular.spacing
             {
-                if is_full_turn(counts[0], step.get()) {
+                if is_full_turn(f64::from(counts[0]) * step.get(), FULL_TURN_TOLERANCE) {
                     for index in &mut skipped {
                         let coordinate = u32::try_from(index.0[0])
                             .map_err(|_| "a skipped index does not fit".to_owned())?;
@@ -1461,10 +1461,6 @@ pub(crate) fn mirror_copy_entries(
     Some((copy_list_id, pairs))
 }
 
-fn is_full_turn(count: u32, step: f64) -> bool {
-    (f64::from(count) * step - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE
-}
-
 fn is_partial_clockwise(operation: &FeatureOperation, arc_direction: Option<u8>) -> bool {
     let FeatureOperation::Pattern(pat) = operation else {
         return false;
@@ -1479,7 +1475,9 @@ fn is_partial_clockwise(operation: &FeatureOperation, arc_direction: Option<u8>)
     else {
         return false;
     };
-    count > 1 && arc_direction == Some(0) && !is_full_turn(count, step.get())
+    count > 1
+        && arc_direction == Some(0)
+        && !is_full_turn(f64::from(count) * step.get(), FULL_TURN_TOLERANCE)
 }
 
 /// The copy index of smart-pattern occurrence `result_idx + 1` in the emitted

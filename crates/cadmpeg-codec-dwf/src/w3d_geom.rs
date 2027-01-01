@@ -4,7 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::tessellation::{strip_indices, StripSwap};
+use cadmpeg_ir::tessellation::{fan_indices, strip_indices, StripSwap};
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -596,14 +596,14 @@ pub(crate) fn read_mesh_grid(view: &mut View<'_>) -> Result<ParsedShellData, &'s
                     .ok_or("HSF mesh index overflow")?,
             )
             .map_err(|_| "HSF mesh index overflow")?;
-            if triangles.len() >= MAX_W3D_SHELL_TRIANGLES {
+            if triangles
+                .len()
+                .checked_add(2)
+                .is_none_or(|count| count > MAX_W3D_SHELL_TRIANGLES)
+            {
                 return Err("HSF mesh triangle count exceeded MAX_W3D_SHELL_TRIANGLES");
             }
-            triangles.push([i00, i10, i11]);
-            if triangles.len() >= MAX_W3D_SHELL_TRIANGLES {
-                return Err("HSF mesh triangle count exceeded MAX_W3D_SHELL_TRIANGLES");
-            }
-            triangles.push([i00, i11, i01]);
+            triangles.extend(fan_indices([i00, i10, i11, i01]));
         }
     }
     Ok(ParsedShellData {

@@ -27,7 +27,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{covers_full_turn, FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, Point, Region, Sense, Shell, Vertex,
@@ -343,7 +343,7 @@ pub(crate) fn build_sweep_one(
         return Err("sweep profile with holes is not yet supported".into());
     }
 
-    let is_full = arc_deg.abs() >= 360.0 - FULL_TURN_DEG_TOL;
+    let is_full = covers_full_turn(arc_deg.to_radians(), FULL_TURN_DEG_TOL.to_radians());
     let (a0, a1) = if is_full {
         (0.0_f64, TAU)
     } else if arc_deg > 0.0 {

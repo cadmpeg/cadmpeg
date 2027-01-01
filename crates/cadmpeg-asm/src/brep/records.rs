@@ -20,6 +20,27 @@ cadmpeg_core::named_optional_field!(deserialize_source_brep, String, "source_bre
 /// Source namespaces used to derive native record ids.
 pub mod identity;
 
+/// The identity walks of a native record: its own identity, then each field
+/// that holds one.
+macro_rules! native_record_identities {
+    ($name:ident, $kind:literal $(, $field:ident)*) => {
+        impl cadmpeg_ir::schema::rewrite::typed::RewriteIdentities for $name {
+            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
+                let _depth = ctx.enter_nested("walk ASM native references")?;
+                self.source_namespace.visit($kind, self.record_index, visitor)?;
+                $(cadmpeg_ir::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.$field, ctx, visitor)?;)*
+                Ok(())
+            }
+            fn rewrite_identities(mut self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
+                let _depth = ctx.enter_nested("rewrite ASM native fields")?;
+                self.source_namespace = self.source_namespace.rewrite($kind, self.record_index, map)?;
+                $(self.$field = cadmpeg_ir::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.$field, ctx, map)?;)*
+                Ok(self)
+            }
+        }
+    };
+}
+
 macro_rules! native_record {
     (
         $(#[doc = $record_doc:literal])*
@@ -116,22 +137,7 @@ macro_rules! native_record {
             }
         }
 
-        impl cadmpeg_ir::schema::rewrite::typed::RewriteIdentities for $name {
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("walk ASM native references")?;
-                self.source_namespace.visit($kind, self.record_index, visitor)?;
-                cadmpeg_ir::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.$entity, ctx, visitor)?;
-                $(cadmpeg_ir::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.$field, ctx, visitor)?;)*
-                Ok(())
-            }
-            fn rewrite_identities(mut self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("rewrite ASM native fields")?;
-                self.source_namespace = self.source_namespace.rewrite($kind, self.record_index, map)?;
-                self.$entity = cadmpeg_ir::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.$entity, ctx, map)?;
-                $(self.$field = cadmpeg_ir::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.$field, ctx, map)?;)*
-                Ok(self)
-            }
-        }
+        native_record_identities!($name, $kind, $entity $(, $field)*);
 
         #[cfg(feature = "schema")]
         impl JsonSchema for $name {
@@ -267,6 +273,8 @@ impl JsonSchema for FaceSidedness {
         FaceSidednessWire::json_schema(generator)
     }
 }
+
+native_record_identities!(FaceSidedness, "face-sidedness", face);
 
 impl FaceSidedness {
     fn normalized_sense(&self) -> cadmpeg_ir::topology::Sense {

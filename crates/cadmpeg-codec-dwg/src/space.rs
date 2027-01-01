@@ -6,6 +6,7 @@
 //! millimetres through [`DrawingUnits`].
 
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
+use cadmpeg_ir::scalar::Magnification;
 
 /// Millimetres per angstrom.
 const MM_PER_ANGSTROM: f64 = 1.0e-7;
@@ -131,10 +132,12 @@ impl DrawingUnits {
             Self::AstronomicalUnits => 1.495_978_707e14,
             Self::LightYears => 9.460_730_472_580_8e18,
             Self::Parsecs => 3.085_677_581_491_367e19,
-            Self::UsSurveyFeet => 1200.0 / 3937.0 * 1_000.0,
-            Self::UsSurveyInches => 100.0 / 3937.0 * 1_000.0,
-            Self::UsSurveyYards => 3600.0 / 3937.0 * 1_000.0,
-            Self::UsSurveyMiles => 5280.0 * 1200.0 / 3937.0 * 1_000.0,
+            Self::UsSurveyFeet => 1200.0 / 3937.0 * Magnification::MILLIMETERS_PER_METER.get(),
+            Self::UsSurveyInches => 100.0 / 3937.0 * Magnification::MILLIMETERS_PER_METER.get(),
+            Self::UsSurveyYards => 3600.0 / 3937.0 * Magnification::MILLIMETERS_PER_METER.get(),
+            Self::UsSurveyMiles => {
+                5280.0 * 1200.0 / 3937.0 * Magnification::MILLIMETERS_PER_METER.get()
+            }
         }
     }
 

@@ -161,7 +161,8 @@ impl<V> Strips<V> {
         self.0.iter_mut().flat_map(Strip::vertices_mut)
     }
 
-    fn try_map<W, E>(self, mut map: impl FnMut(V) -> Result<W, E>) -> Result<Strips<W>, E> {
+    /// The same strips over the vertices `map` gives, or its first refusal.
+    pub fn try_map<W, E>(self, mut map: impl FnMut(V) -> Result<W, E>) -> Result<Strips<W>, E> {
         self.0
             .into_iter()
             .map(|strip| {

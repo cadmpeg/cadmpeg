@@ -1989,7 +1989,7 @@ impl Lowerer<'_> {
             end += TAU;
         }
         let span = end - start;
-        let closed = span >= TAU - FULL_TURN_TOL_RAD;
+        let closed = cadmpeg_ir::scalar::covers_full_turn(span, FULL_TURN_TOL_RAD);
         let final_end = if closed { start + TAU } else { end };
         let Some(eid) = self.emit_circle_edge(circle, start, final_end, closed)? else {
             self.bump_degenerate();
@@ -2060,7 +2060,7 @@ impl Lowerer<'_> {
             t1 += TAU;
         }
         let span = t1 - t0;
-        let closed = span >= TAU - FULL_TURN_TOL_RAD;
+        let closed = cadmpeg_ir::scalar::covers_full_turn(span, FULL_TURN_TOL_RAD);
         let final_t1 = if closed { t0 + TAU } else { t1 };
         let Ok(range) = ParameterInterval::new([t0, final_t1]) else {
             self.bump_degenerate();

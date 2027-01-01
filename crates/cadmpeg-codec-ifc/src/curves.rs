@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::scalar::covers_full_turn;
 use std::f64::consts::TAU;
 
 use crate::geom_math::{
@@ -910,7 +911,7 @@ fn decode_trimmed_curve_3d(
             .ok_or("IFCTRIMMEDCURVE on conic missing Trim2")?;
 
             let raw_diff = a2 - a1;
-            let sweep = if raw_diff.abs() >= TAU - TRIM_ANGLE_FULL_TOL {
+            let sweep = if covers_full_turn(raw_diff, TRIM_ANGLE_FULL_TOL) {
                 if sense {
                     TAU
                 } else {

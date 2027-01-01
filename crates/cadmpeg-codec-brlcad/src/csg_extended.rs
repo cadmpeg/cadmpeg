@@ -14,7 +14,7 @@ use cadmpeg_core::decode::{index_from_u32, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::tessellation::ShadedTriangle;
+use cadmpeg_ir::tessellation::{fan_indices, ShadedTriangle};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
@@ -388,6 +388,18 @@ fn push_shaded_tri(
     out.push(ShadedTriangle { corners, normals });
 }
 
+fn push_shaded_quad(
+    out: &mut Vec<ShadedTriangle<FiniteVector3>>,
+    [a, b, c, d]: [u32; 4],
+    [na, nb, nc, nd]: [FiniteVector3; 4],
+) {
+    let rows = fan_indices([(a, na), (b, nb), (c, nc), (d, nd)]);
+    out.extend(rows.map(|row| ShadedTriangle {
+        corners: row.map(|(corner, _)| corner),
+        normals: row.map(|(_, normal)| normal),
+    }));
+}
+
 #[derive(Clone, Copy)]
 struct ProfilePrismSpec<'a> {
     origin: [f64; 3],
@@ -500,8 +512,7 @@ fn lower_profile_prism(
         // Bottom cap (-h_hat), top cap (+h_hat), curved wall.
         push_shaded_tri(&mut triangles, [bot_center, b1, b0], [bot_n, bot_n, bot_n]);
         push_shaded_tri(&mut triangles, [top_center, t0, t1], [top_n, top_n, top_n]);
-        push_shaded_tri(&mut triangles, [b0, b1, t1], [n0, n1, n1]);
-        push_shaded_tri(&mut triangles, [b0, t1, t0], [n0, n1, n0]);
+        push_shaded_quad(&mut triangles, [b0, b1, t1, t0], [n0, n1, n1, n0]);
     }
 
     // Flat back face closes index last_i back to index 0 (normal = -u_hat).
@@ -526,15 +537,10 @@ fn lower_profile_prism(
         [top_center, t_last, t_first],
         [top_n, top_n, top_n],
     );
-    push_shaded_tri(
+    push_shaded_quad(
         &mut triangles,
-        [b_last, b_first, t_first],
-        [back_n, back_n, back_n],
-    );
-    push_shaded_tri(
-        &mut triangles,
-        [b_last, t_first, t_last],
-        [back_n, back_n, back_n],
+        [b_last, b_first, t_first, t_last],
+        [back_n; 4],
     );
 
     emit_shaded_tessellation(ctx, obj_idx, name, color, vertices, triangles, ir)
@@ -785,8 +791,7 @@ fn lower_dome(
                 ring_normals[i_b0],
                 ring_normals[i_b1],
             );
-            push_shaded_tri(&mut triangles, [a0, b0, b1], [na0, nb0, nb1]);
-            push_shaded_tri(&mut triangles, [a0, b1, a1], [na0, nb1, na1]);
+            push_shaded_quad(&mut triangles, [a0, b0, b1, a1], [na0, nb0, nb1, na1]);
         }
     }
 
@@ -994,29 +999,12 @@ fn lower_eto(
             ) else {
                 return Ok(false);
             };
-            if flip {
-                push_shaded_tri(
-                    &mut triangles,
-                    [a, c, b],
-                    [normals[ia], normals[ic], normals[ib]],
-                );
-                push_shaded_tri(
-                    &mut triangles,
-                    [a, d, c],
-                    [normals[ia], normals[id], normals[ic]],
-                );
+            let (ids, rows) = if flip {
+                ([a, d, c, b], [ia, id, ic, ib])
             } else {
-                push_shaded_tri(
-                    &mut triangles,
-                    [a, b, c],
-                    [normals[ia], normals[ib], normals[ic]],
-                );
-                push_shaded_tri(
-                    &mut triangles,
-                    [a, c, d],
-                    [normals[ia], normals[ic], normals[id]],
-                );
-            }
+                ([a, b, c, d], [ia, ib, ic, id])
+            };
+            push_shaded_quad(&mut triangles, ids, rows.map(|row| normals[row]));
         }
     }
 
@@ -1253,20 +1241,12 @@ fn lower_pipe(
             ) else {
                 return Ok(false);
             };
-            push_shaded_tri(
+            push_shaded_quad(
                 &mut triangles,
-                [a0, a1, b1],
+                [a0, a1, b1, b0],
                 [
                     outer_normals[i_a0],
                     outer_normals[i_a1],
-                    outer_normals[i_b1],
-                ],
-            );
-            push_shaded_tri(
-                &mut triangles,
-                [a0, b1, b0],
-                [
-                    outer_normals[i_a0],
                     outer_normals[i_b1],
                     outer_normals[i_b0],
                 ],
@@ -1303,22 +1283,14 @@ fn lower_pipe(
                     return Ok(false);
                 };
                 // Reversed winding with inward normals.
-                push_shaded_tri(
+                push_shaded_quad(
                     &mut triangles,
-                    [a0, b1, a1],
-                    [
-                        inner_normals[i_a0],
-                        inner_normals[i_b1],
-                        inner_normals[i_a1],
-                    ],
-                );
-                push_shaded_tri(
-                    &mut triangles,
-                    [a0, b0, b1],
+                    [a0, b0, b1, a1],
                     [
                         inner_normals[i_a0],
                         inner_normals[i_b0],
                         inner_normals[i_b1],
+                        inner_normals[i_a1],
                     ],
                 );
             }
@@ -1351,8 +1323,7 @@ fn lower_pipe(
             ) else {
                 return Ok(false);
             };
-            push_shaded_tri(&mut triangles, [is0, os1, os0], [start_n, start_n, start_n]);
-            push_shaded_tri(&mut triangles, [is0, is1, os1], [start_n, start_n, start_n]);
+            push_shaded_quad(&mut triangles, [is0, is1, os1, os0], [start_n; 4]);
 
             let (Some(oe0), Some(oe1), Some(ie0), Some(ie1)) = (
                 o_end.checked_add(k),
@@ -1362,8 +1333,7 @@ fn lower_pipe(
             ) else {
                 return Ok(false);
             };
-            push_shaded_tri(&mut triangles, [ie0, oe0, oe1], [end_n, end_n, end_n]);
-            push_shaded_tri(&mut triangles, [ie0, oe1, ie1], [end_n, end_n, end_n]);
+            push_shaded_quad(&mut triangles, [ie0, oe0, oe1, ie1], [end_n; 4]);
         }
     } else {
         let Some(c_start) = push_fp(&mut vertices, stations[0].center) else {

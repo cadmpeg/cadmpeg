@@ -683,7 +683,9 @@ pub(crate) fn push_ellipse_edge(
             if !span.is_finite() || span <= 0.0 {
                 return None;
             }
-            if cadmpeg_ir::eval::edge_range::is_full_turn(span) || span >= TAU - FULL_TURN_TOL_RAD {
+            if cadmpeg_ir::eval::edge_range::is_full_turn(span)
+                || cadmpeg_ir::scalar::covers_full_turn(span, FULL_TURN_TOL_RAD)
+            {
                 (EdgeCarrier::Curve(cid.clone()), None)
             } else {
                 let s0 = wrap_start_into_tau(t0);

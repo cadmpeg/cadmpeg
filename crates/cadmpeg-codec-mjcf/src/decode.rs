@@ -37,7 +37,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{
     Angle, FinitePoint3, FiniteReal, Length, NonNegativeReal, PositiveReal, UnitVector3,
 };
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+use cadmpeg_ir::tessellation::{fan_indices, Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, ExternalDocument, SourceFidelity, SourceMeta};
@@ -1327,7 +1327,7 @@ fn build_plane_mesh(half_extents: [f64; 2], pose: &Pose) -> (Vec<[f64; 3]>, Vec<
             [w[0] * MM_PER_M, w[1] * MM_PER_M, w[2] * MM_PER_M]
         })
         .collect();
-    (verts, vec![[0, 1, 2], [0, 2, 3]])
+    (verts, fan_indices([0, 1, 2, 3]).collect())
 }
 
 fn build_cylinder_mesh(
@@ -1370,9 +1370,7 @@ fn build_cylinder_mesh(
         let (Some(t0), Some(t1)) = (b0.checked_add(1), b1.checked_add(1)) else {
             break;
         };
-        // Side quad
-        faces.push([b0, b1, t1]);
-        faces.push([b0, t1, t0]);
+        faces.extend(fan_indices([b0, b1, t1, t0]));
         // Bottom cap (outward normal -Z)
         faces.push([0, b1, b0]);
         // Top cap (outward normal +Z)

@@ -25,7 +25,7 @@ use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::references::InstanceTarget;
-use cadmpeg_ir::scalar::{FinitePoint3, NonZeroReal, ParameterInterval};
+use cadmpeg_ir::scalar::{covers_full_turn, FinitePoint3, NonZeroReal, ParameterInterval};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
@@ -1104,7 +1104,7 @@ impl Lowerer<'_, '_> {
             return Ok(Some((eid, label)));
         };
 
-        if sweep_rad.abs() >= TAU - FULL_SWEEP_TOL_RAD {
+        if covers_full_turn(sweep_rad, FULL_SWEEP_TOL_RAD) {
             let eid = self.push_curve_edge(geom, None, None)?;
             return Ok(Some((eid, label)));
         }

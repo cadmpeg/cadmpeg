@@ -26,7 +26,7 @@ use cadmpeg_f3d_native::records::{
 };
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::scalar::{covers_full_turn, Angle, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 use std::collections::{HashMap, HashSet};
 
@@ -39,7 +39,7 @@ const EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E9: f64 = 1.0e-9;
 const EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E12: f64 = 1.0e-12;
 
 fn is_full_turn(start: f64, end: f64) -> bool {
-    (end - start).abs() >= std::f64::consts::TAU - FULL_CIRCLE_SPAN_TOLERANCE
+    covers_full_turn(end - start, FULL_CIRCLE_SPAN_TOLERANCE)
 }
 
 /// The neutral ellipse of an elliptical arc that lies in the sketch plane. The

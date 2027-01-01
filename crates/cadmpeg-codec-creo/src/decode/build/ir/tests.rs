@@ -26,7 +26,7 @@ fn inch_strip(positions: Vec<[f64; 3]>) -> ContainerScan<'static> {
                 .map(|position| FiniteVector::new(position).expect("finite strip position"))
                 .collect(),
             None,
-            vec![3],
+            &[3],
         )
         .expect("build the triangle strip"),
     );

@@ -6,6 +6,7 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::scalar::covers_full_turn;
 
 use crate::units::{is_svg_whitespace, split_number_prefix, PreserveAspectRatio, ViewBox};
 
@@ -465,7 +466,7 @@ pub(crate) fn transform_conic(
             }
         }
         Some((theta1, delta_theta)) => {
-            if delta_theta.abs() >= TAU - FULL_TURN_EPS {
+            if covers_full_turn(delta_theta, FULL_TURN_EPS) {
                 return if is_circle {
                     TransformedConic::Circle {
                         center: c_prime,

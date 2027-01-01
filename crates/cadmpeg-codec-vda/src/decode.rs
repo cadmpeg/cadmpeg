@@ -24,8 +24,8 @@ use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{
-    FinitePoint3, FiniteReal, FiniteVector3, IncreasingParameterInterval, OrthonormalFrame3,
-    PositiveLength,
+    covers_full_turn, FinitePoint3, FiniteReal, FiniteVector3, IncreasingParameterInterval,
+    OrthonormalFrame3, PositiveLength,
 };
 use cadmpeg_ir::topology::{
     Body, BodyKind, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Point, Region, Sense, Shell,
@@ -796,7 +796,7 @@ impl LowerState<'_, '_> {
         if span_deg < 0.0 {
             span_deg += 360.0;
         }
-        let full_circle = span_deg >= 360.0 - EPS_FULL_CIRCLE_DEG;
+        let full_circle = covers_full_turn(span_deg.to_radians(), EPS_FULL_CIRCLE_DEG.to_radians());
         let (t0, t1) = if full_circle {
             (0.0, std::f64::consts::TAU)
         } else {

@@ -192,36 +192,31 @@ fn map_solid_trace(
         let (verts, tris) = if is_tri {
             (
                 vec![b_pts[0], b_pts[1], b_pts[2], t_pts[0], t_pts[1], t_pts[2]],
-                vec![
-                    [0, 2, 1],
-                    [3, 4, 5],
-                    [0, 1, 4],
-                    [0, 4, 3],
-                    [1, 2, 5],
-                    [1, 5, 4],
-                    [2, 0, 3],
-                    [2, 3, 5],
-                ],
+                [[0, 2, 1], [3, 4, 5]]
+                    .into_iter()
+                    .chain(
+                        [[0, 1, 4, 3], [1, 2, 5, 4], [2, 0, 3, 5]]
+                            .into_iter()
+                            .flat_map(fan_indices),
+                    )
+                    .collect(),
             )
         } else {
             (
                 vec![
                     b_pts[0], b_pts[1], b_pts[2], b_pts[3], t_pts[0], t_pts[1], t_pts[2], t_pts[3],
                 ],
-                vec![
-                    [0, 2, 1],
-                    [0, 3, 2],
-                    [4, 5, 6],
-                    [4, 6, 7],
-                    [0, 1, 5],
-                    [0, 5, 4],
-                    [1, 2, 6],
-                    [1, 6, 5],
-                    [2, 3, 7],
-                    [2, 7, 6],
-                    [3, 0, 4],
-                    [3, 4, 7],
-                ],
+                [
+                    [0, 3, 2, 1],
+                    [4, 5, 6, 7],
+                    [0, 1, 5, 4],
+                    [1, 2, 6, 5],
+                    [2, 3, 7, 6],
+                    [3, 0, 4, 7],
+                ]
+                .into_iter()
+                .flat_map(fan_indices)
+                .collect(),
             )
         };
         return push_tessellation(ctx, def_idx, key, verts, tris, Vec::new(), Some(label));

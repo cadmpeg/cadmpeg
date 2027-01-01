@@ -8,6 +8,7 @@
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::scalar::covers_full_turn;
 use cadmpeg_ir::scalar::is_full_turn;
 
 use crate::parser::OutlineVertex;
@@ -329,7 +330,10 @@ fn build_seg_2d(p0: [f64; 2], p1: [f64; 2], included_angle_deg: f64) -> Option<S
             kind: SegKind::Line,
         });
     }
-    if included_angle_deg.abs() >= 360.0 - FULL_CIRCLE_ANGLE_TOL_DEG {
+    if covers_full_turn(
+        included_angle_deg.to_radians(),
+        FULL_CIRCLE_ANGLE_TOL_DEG.to_radians(),
+    ) {
         return None;
     }
     let theta = included_angle_deg * (PI / 180.0);

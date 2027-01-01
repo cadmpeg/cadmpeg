@@ -32,7 +32,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::OrthonormalFrame3;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{covers_full_turn, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{TessellationChannel, TessellationMesh};
 use cadmpeg_ir::topology::{FaceBoundary, Sense};
 use cadmpeg_ir::CadIr;
@@ -2062,7 +2062,7 @@ impl RuledRevolvedTrim {
                 && axial >= self.min_axial - tolerance
                 && axial <= self.max_axial + tolerance
                 && angular.is_some_and(|angular| {
-                    self.angular_span >= std::f64::consts::TAU - EPS_CYLINDER_ANGLE
+                    covers_full_turn(self.angular_span, EPS_CYLINDER_ANGLE)
                         || angle_in_sweep(
                             angular,
                             self.angular_start,
@@ -2962,7 +2962,7 @@ fn ruled_revolved_trim(
         if let (Some((arc, curve_axis)), Some(range)) = (arc_for_range, edge.param_range()) {
             let [lower, upper] = range.get();
             let span = (upper - lower).abs();
-            if span >= std::f64::consts::TAU - EPS_CYLINDER_ANGLE {
+            if covers_full_turn(span, EPS_CYLINDER_ANGLE) {
                 arc_sweeps.push((0.0, std::f64::consts::TAU));
             } else if span > EPS_CYLINDER_ANGLE {
                 let a_start = revolved_angle(arc.point_at(lower), origin, &frame, ratio.get())?;

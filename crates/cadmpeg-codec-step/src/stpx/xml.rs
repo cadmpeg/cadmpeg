@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
+use cadmpeg_ir::scalar::Magnification;
 use cadmpeg_ir::transform::Transform;
 use roxmltree::Node;
 
@@ -530,7 +531,7 @@ pub(super) fn parse_unit(node: Node<'_, '_>) -> Option<ParsedUnit> {
         }
         (None, "metre" | "meter") => Some(ParsedUnit::Length {
             symbol: UnitSymbol::M,
-            scale_to_mm: 1000.0,
+            scale_to_mm: Magnification::MILLIMETERS_PER_METER.get(),
         }),
         (Some("kilo"), "metre" | "meter") | (None, "kilometre" | "kilometer") => {
             Some(ParsedUnit::Length {

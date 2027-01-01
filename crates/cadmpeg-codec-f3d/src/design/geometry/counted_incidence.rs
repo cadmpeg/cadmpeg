@@ -21,6 +21,8 @@ use cadmpeg_ir::numeric::planar::segment::{spans_cover, PlanarSegment};
 use cadmpeg_ir::numeric::planar::{
     circle_touch, line_circle_touch, line_projection_parameter, same_circle,
 };
+use cadmpeg_ir::scalar::covers_full_turn;
+use cadmpeg_ir::scalar::is_full_turn;
 use cadmpeg_ir::scalar::FinitePoint2;
 use std::collections::HashSet;
 use std::f64::consts::TAU;
@@ -276,8 +278,8 @@ fn runs_piece(
     tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    if periodic && (piece[1] - piece[0] - TAU).abs() <= parameter_tolerance {
-        return Ok((high - low - TAU).abs() <= parameter_tolerance);
+    if periodic && is_full_turn(piece[1] - piece[0], parameter_tolerance) {
+        return Ok(is_full_turn(high - low, parameter_tolerance));
     }
     Ok(same_curve_param(
         entity,
@@ -504,7 +506,7 @@ fn collect_touching_ends(
         ..
     } = right
     {
-        if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE {
+        if covers_full_turn(end_angle - start_angle, FULL_CIRCLE_SPAN_TOLERANCE) {
             return;
         }
     }
@@ -623,7 +625,7 @@ fn whole_circle(segment: &PlanarSegment) -> Option<(Point2, f64)> {
             radius,
             start_angle,
             end_angle,
-        } if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE => {
+        } if covers_full_turn(end_angle - start_angle, FULL_CIRCLE_SPAN_TOLERANCE) => {
             Some((center, radius.get()))
         }
         _ => None,
@@ -638,7 +640,7 @@ fn end_points_on(
     let closed = matches!(
         other,
         PlanarSegment::Arc { start_angle, end_angle, .. }
-            if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE
+            if covers_full_turn(end_angle - start_angle, FULL_CIRCLE_SPAN_TOLERANCE)
     );
     let (start, end) = other.ends();
     [start, end]
@@ -669,7 +671,7 @@ fn collect_coincident_cuts(
             if !on_same_circle(left, right, tolerance) {
                 return false;
             }
-            if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE {
+            if covers_full_turn(end_angle - start_angle, FULL_CIRCLE_SPAN_TOLERANCE) {
                 circle_seams.push(start);
                 return true;
             }

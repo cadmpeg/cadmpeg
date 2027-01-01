@@ -13,6 +13,7 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::tessellation::fan_indices;
 use cadmpeg_ir::topology::shell_volume::{mean_chart_point, ShellVolume};
 
 use super::super::{curve_point, interval_parameter, Patch, Use, GAP_MM};
@@ -181,8 +182,7 @@ fn face_mesh(patch: &Patch) -> Result<Option<Vec<Triangle>>, CodecError> {
             };
             let right = &columns[next];
             for (left, right) in left.windows(2).zip(right.windows(2)) {
-                triangles.push([left[0], left[1], right[1]]);
-                triangles.push([left[0], right[1], right[0]]);
+                triangles.extend(fan_indices([left[0], left[1], right[1], right[0]]));
             }
         }
     }

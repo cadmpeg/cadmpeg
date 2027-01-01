@@ -22,7 +22,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, Magnification};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal, UnitBinary32};
 use cadmpeg_ir::tessellation::{
     ChannelAddressing, Tessellation, TessellationChannel, TessellationMesh,
@@ -62,7 +62,7 @@ use crate::loss::JtLossCode;
 // resource-cap: MAX_JT_SCENE_VISITS = 4
 const MAX_JT_SCENE_VISITS: usize = 1 << 16;
 
-const DEFAULT_MM_PER_UNIT: f64 = 1000.0;
+const DEFAULT_MM_PER_UNIT: f64 = Magnification::MILLIMETERS_PER_METER.get();
 
 #[derive(Clone, Copy)]
 struct SegmentSlice {

@@ -21,6 +21,7 @@ use cadmpeg_ir::eval::end_order::{
 use cadmpeg_ir::math::array::{cross, distance, dot, norm, scale, sub};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::tessellation::fan_indices;
 use cadmpeg_ir::topology::shell_volume::{mean_and_spread, turn_about};
 use cadmpeg_ir::topology::Sense;
 use std::collections::{BTreeMap, BTreeSet};
@@ -914,7 +915,7 @@ fn add_face_turns(record: &Face, face: &FaceTopology, near: &mut [(usize, Vec3, 
                     continue;
                 }
                 for (_, point, turns) in near.iter_mut() {
-                    for triangle in [[a, b, c], [a, c, d]] {
+                    for triangle in fan_indices([a, b, c, d]) {
                         *turns += side * turn_about(triangle.map(Point3::from), (*point).into());
                     }
                 }

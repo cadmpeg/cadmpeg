@@ -6,6 +6,7 @@
 use crate::{psb, scalar};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::tessellation::Strips;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrimitiveArrayField {
@@ -36,77 +37,42 @@ pub(crate) struct PrimitiveScalarArray {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct PrimitiveShadedVertex {
-    position: FiniteVector<3>,
-    normal: FiniteVector<3>,
+pub(crate) struct PrimitiveShadedVertex {
+    pub(crate) position: FiniteVector<3>,
+    pub(crate) normal: FiniteVector<3>,
 }
+
 #[derive(Debug, Clone, PartialEq)]
-enum PrimitiveVertices {
-    Unshaded(Vec<FiniteVector<3>>),
-    Shaded(Vec<PrimitiveShadedVertex>),
+pub(crate) enum PrimitiveStrips {
+    Unshaded(Strips<FiniteVector<3>>),
+    Shaded(Strips<PrimitiveShadedVertex>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PrimitiveTriangleStrip {
     pub(crate) offset: usize,
-    vertices: PrimitiveVertices,
-    strip_lengths: Vec<u32>,
+    pub(crate) strips: PrimitiveStrips,
 }
 impl PrimitiveTriangleStrip {
     pub(crate) fn new(
         offset: usize,
         positions: Vec<FiniteVector<3>>,
         normals: Option<Vec<FiniteVector<3>>>,
-        strip_lengths: Vec<u32>,
+        strip_lengths: &[u32],
     ) -> Option<Self> {
-        let total = strip_lengths.iter().try_fold(0usize, |total, length| {
-            if *length < 3 {
-                return None;
-            }
-            total.checked_add(usize::try_from(*length).ok()?)
-        })?;
-        if strip_lengths.is_empty()
-            || total != positions.len()
-            || normals
-                .as_ref()
-                .is_some_and(|normals| normals.len() != positions.len())
-        {
-            return None;
-        }
-        let vertices = match normals {
-            None => PrimitiveVertices::Unshaded(positions),
-            Some(normals) => PrimitiveVertices::Shaded(
-                positions
+        let strips = match normals {
+            None => PrimitiveStrips::Unshaded(Strips::from_spans(positions, strip_lengths)?),
+            Some(normals) if normals.len() == positions.len() => {
+                let rows = positions
                     .into_iter()
                     .zip(normals)
                     .map(|(position, normal)| PrimitiveShadedVertex { position, normal })
-                    .collect(),
-            ),
+                    .collect();
+                PrimitiveStrips::Shaded(Strips::from_spans(rows, strip_lengths)?)
+            }
+            Some(_) => return None,
         };
-        Some(Self {
-            offset,
-            vertices,
-            strip_lengths,
-        })
-    }
-    pub(crate) fn positions(&self) -> impl ExactSizeIterator<Item = &FiniteVector<3>> {
-        let count = match &self.vertices {
-            PrimitiveVertices::Unshaded(rows) => rows.len(),
-            PrimitiveVertices::Shaded(rows) => rows.len(),
-        };
-        (0..count).map(|index| match &self.vertices {
-            PrimitiveVertices::Unshaded(rows) => &rows[index],
-            PrimitiveVertices::Shaded(rows) => &rows[index].position,
-        })
-    }
-    pub(crate) fn normals(&self) -> Option<impl ExactSizeIterator<Item = &FiniteVector<3>>> {
-        match &self.vertices {
-            PrimitiveVertices::Unshaded(_) => None,
-            PrimitiveVertices::Shaded(rows) => Some(rows.iter().map(|row| &row.normal)),
-        }
-    }
-    pub(crate) fn strip_lengths(&self) -> &[u32] {
-        &self.strip_lengths
+        Some(Self { offset, strips })
     }
 }
 
@@ -244,7 +210,7 @@ fn triangle_strip(
         return Ok(None);
     }
     let geometry = triangle_strip_geometry(&scalar_arrays(record), vertex_count)?;
-    PrimitiveTriangleStrip::new(offset, geometry.positions, geometry.normals, strip_lengths)
+    PrimitiveTriangleStrip::new(offset, geometry.positions, geometry.normals, &strip_lengths)
         .map(Some)
         .ok_or(TriangleStripError::Unread)
 }
@@ -412,20 +378,28 @@ mod tests {
         assert!(scan.conflicting.is_empty());
         let strips = scan.strips;
         assert_eq!(strips.len(), 1);
+        let super::PrimitiveStrips::Shaded(rows) = &strips[0].strips else {
+            panic!("the normals make a shaded strip");
+        };
+        let [strip] = rows.as_slice() else {
+            panic!("one stated strip");
+        };
         assert_eq!(
-            strips[0]
-                .positions()
-                .map(|position| position.get())
+            strip
+                .vertices()
+                .iter()
+                .map(|row| row.position.get())
                 .collect::<Vec<_>>(),
             [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
         );
         assert_eq!(
-            strips[0]
-                .normals()
-                .map(|normals| normals.copied().collect::<Vec<_>>()),
-            Some(finite_points(vec![[0.0, 1.0, 0.0]; 3]))
+            strip
+                .vertices()
+                .iter()
+                .map(|row| row.normal)
+                .collect::<Vec<_>>(),
+            finite_points(vec![[0.0, 1.0, 0.0]; 3])
         );
-        assert_eq!(strips[0].strip_lengths, [3]);
     }
 
     #[test]
@@ -534,24 +508,26 @@ mod tests {
         {
             let positions = || finite_points(vec![[0.0; 3]; 3]);
             for spans in [vec![], vec![2], vec![4], vec![3, 3]] {
-                assert!(super::PrimitiveTriangleStrip::new(0, positions(), None, spans).is_none());
+                assert!(super::PrimitiveTriangleStrip::new(0, positions(), None, &spans).is_none());
             }
             assert!(super::PrimitiveTriangleStrip::new(
                 0,
                 positions(),
                 Some(finite_points(vec![[0.0; 3]; 2])),
-                vec![3]
+                &[3]
             )
             .is_none());
             let shaded = super::PrimitiveTriangleStrip::new(
                 0,
                 positions(),
                 Some(finite_points(vec![[0.0, 1.0, 0.0]; 3])),
-                vec![3],
+                &[3],
             )
             .expect("service");
-            assert_eq!(shaded.positions().len(), 3);
-            assert_eq!(shaded.normals().expect("shaded").len(), 3);
+            let super::PrimitiveStrips::Shaded(strips) = shaded.strips else {
+                panic!("the normals make a shaded strip");
+            };
+            assert_eq!(strips.vertex_count(), 3);
         };
     }
 }

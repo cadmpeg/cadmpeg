@@ -26,7 +26,7 @@ use cadmpeg_ir::design::selection::{NativeOwner, OrderedSelection, PickTarget, P
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::reference::derive_reference_direction;
-use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::scalar::{is_full_turn, Angle, Length, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use super::super::names::Copies;
@@ -491,7 +491,7 @@ impl Reader<'_> {
         .or_else(|| held(&|name| Some(name) != angle))
         .unwrap_or_default();
         let turn = angle.and_then(|name| self.value(name, &ANGLE, Angle::new)?.0);
-        let spacing = if turn.is_some_and(|turn| (turn.get() - TAU).abs() <= EPS_FULL_TURN_RAD) {
+        let spacing = if turn.is_some_and(|turn| is_full_turn(turn.get(), EPS_FULL_TURN_RAD)) {
             Spacing::Span {
                 count: self.count(count),
                 span: angle.and_then(|name| self.named_size(name, &ANGLE, Angle::new)),

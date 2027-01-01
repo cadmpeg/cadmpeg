@@ -2,8 +2,8 @@
 //! Typed identity traversal for ASM-native record variants.
 
 use super::{
-    EndpointSlot, EvaluatedToleranceSlot, FaceContainment, FaceSidedness, TolerantCoedgeExtension,
-    WireMembers, WireSide,
+    EndpointSlot, EvaluatedToleranceSlot, FaceContainment, TolerantCoedgeExtension, WireMembers,
+    WireSide,
 };
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -49,33 +49,6 @@ impl RewriteIdentities for WireMembers {
             Self::Edges(edges) => Self::Edges(edges.rewrite_identities(ctx, map)?),
             Self::Vertex(vertex) => Self::Vertex(vertex.rewrite_identities(ctx, map)?),
         })
-    }
-}
-
-impl RewriteIdentities for FaceSidedness {
-    fn visit_identity_references(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("walk ASM face sidedness")?;
-
-        self.source_namespace
-            .visit("face-sidedness", self.record_index, visitor)?;
-        self.face.visit_identity_references(ctx, visitor)
-    }
-    fn rewrite_identities(
-        mut self,
-        ctx: &DecodeContext<'_>,
-        map: &mut IdentityMap<'_>,
-    ) -> Result<Self, CodecError> {
-        let _depth = ctx.enter_nested("rewrite ASM face sidedness")?;
-
-        self.source_namespace =
-            self.source_namespace
-                .rewrite("face-sidedness", self.record_index, map)?;
-        self.face = self.face.rewrite_identities(ctx, map)?;
-        Ok(self)
     }
 }
 
