@@ -3825,6 +3825,7 @@ fn build_ir(
             &mut pmi_losses,
         )?);
     *admitted_entities = brep_entities;
+    let mut sweep_assumptions = crate::resolved_features::sweeps::SweepAssumptions::default();
     if modeling {
         read.sweep_paths = crate::resolved_features::sweeps::sweeps(
             &read.nodes,
@@ -3835,7 +3836,7 @@ fn build_ir(
                 entities: &mut read.sketch_entities,
                 spatial_entities: &mut read.spatial_sketch_entities,
             },
-            &mut pmi_losses,
+            &mut sweep_assumptions,
             &|lane| exact_profiles.known_tags(lane),
         );
     }
@@ -3869,6 +3870,7 @@ fn build_ir(
                     read: &mut read,
                     histories: &histories,
                     exact: &exact_profiles,
+                    sweep_assumptions: &mut sweep_assumptions,
                 },
                 crate::resolved_features::lane_cache::CachedLanes {
                     lanes: &all_lanes,
@@ -3897,6 +3899,7 @@ fn build_ir(
             &mut pmi_losses,
         );
     }
+    pmi_losses.extend(sweep_assumptions.into_notes());
     let face_identities = topology
         .as_ref()
         .map_or(&[][..], |topology| &topology.face_identities);

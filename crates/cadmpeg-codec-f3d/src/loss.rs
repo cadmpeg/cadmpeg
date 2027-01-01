@@ -710,6 +710,8 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeShapeTargetOrdinalAssumed => ("feature.extrude-shape-target-ordinal-assumed", Warning, FeatureHistoryRetained),
     FeatureExtrudeOpaqueDistanceWordAssumed => ("feature.extrude-opaque-distance-word-assumed", Warning, FeatureHistoryRetained),
     FeatureExtrudeStartFaceAbsentAssumed => ("feature.extrude-start-face-absent-assumed", Warning, FeatureHistoryRetained),
+    /// The first of two sides that end at faces names no target group (DR-360).
+    FeatureExtrudeFirstTargetAbsentAssumed => ("feature.extrude-first-target-absent-assumed", Warning, FeatureHistoryRetained),
     /// An Extrude starts in the plane through the vertex or the sketch point
     /// that its start group selects (DR-480).
     FeatureExtrudeStartPointAssumed => ("feature.extrude-start-point-assumed", Warning, FeatureHistoryRetained),
@@ -924,6 +926,9 @@ pub(crate) enum F3dLossCode {
     FeatureSplitToolFaceUnresolved => ("feature.split-tool-face-unresolved", Warning, FeatureHistoryRetained),
     FeatureSplitSketchNormalAssumed => ("feature.split-sketch-normal-assumed", Warning, FeatureHistoryRetained),
     FeatureSelectionSketchOrBodyAssumed => ("feature.selection-sketch-or-body-assumed", Warning, FeatureHistoryRetained),
+    /// A source-pair scope is read as no part of the derive operation of its
+    /// owner, although no stored record settles it.
+    FeatureDerivedBaseGroupAssumed => ("feature.derived-base-group-assumed", Warning, FeatureHistoryRetained),
     /// A derive record that a feature links is read in the form that the
     /// version of its type, or of its base type, is assumed to select. The
     /// document that it names is read as the source of its derive, and a body
@@ -1788,6 +1793,7 @@ mod tests {
                 "feature.extrude-shape-target-ordinal-assumed",
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
+                "feature.extrude-first-target-absent-assumed",
                 "feature.extrude-start-point-assumed",
                 "feature.extrude-start-offset-direction-assumed",
                 "feature.extrude-direction-by-caps-assumed",
@@ -1971,6 +1977,7 @@ mod tests {
                 "feature.split-tool-face-unresolved",
                 "feature.split-sketch-normal-assumed",
                 "feature.selection-sketch-or-body-assumed",
+                "feature.derived-base-group-assumed",
                 "feature.derived-source-assumed",
                 "feature.surface-extend-distance-nonpositive",
                 "feature.surface-boundary-flag-record-assumed",

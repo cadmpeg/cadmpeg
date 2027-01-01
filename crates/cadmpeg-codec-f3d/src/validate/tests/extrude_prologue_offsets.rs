@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operation offsets and extent-slot spans of reference-aware Extrude scopes.
 
-use crate::test_support::extrusion::{owner, parameter};
+use crate::test_support::extrusion::{group, owner, parameter};
 use crate::test_support::native_fixture::f3d_native_mut;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::extrude::{
@@ -11,6 +11,9 @@ use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignFeatureKind, DesignParameterScope, DesignScopePayload,
 };
 use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandRole,
+};
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#0";
@@ -145,6 +148,14 @@ fn extent_conflicts(parameters: &[&str], direction_reversed: bool) -> bool {
     common.side_extent_discriminators = [4, 1];
     common.direction_reversed = direction_reversed;
     *extent = DesignExtrudeExtent::TwoSidedThroughAllDistance;
+    conflicts(scope, parameters, Vec::new())
+}
+
+fn conflicts(
+    scope: DesignParameterScope,
+    parameters: &[&str],
+    groups: Vec<DesignConstructionOperandGroup>,
+) -> bool {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     {
         let mut native = f3d_native_mut(&mut ir);
@@ -156,6 +167,7 @@ fn extent_conflicts(parameters: &[&str], direction_reversed: bool) -> bool {
                 .design_parameters
                 .push(parameter(record + 1, role, "mm", 0.2));
         }
+        native.design_construction_operand_groups.extend(groups);
         native.design_parameter_scopes.push(scope);
     }
     crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, &ir))
@@ -181,5 +193,62 @@ fn a_through_all_side_and_a_distance_take_one_second_distance() {
         &["AgainstDistance", "Side2Offset"],
     ] {
         assert!(extent_conflicts(parameters, false), "{parameters:?}");
+    }
+}
+
+#[test]
+fn a_two_sided_extrude_can_lack_the_target_group_of_its_first_side() {
+    use cadmpeg_f3d_native::records::topology::extrude_selection::{
+        DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
+    };
+
+    let extents = [
+        DesignExtrudeExtent::TwoSidedToFaces,
+        DesignExtrudeExtent::TwoSidedToTargetsOptionZero,
+        DesignExtrudeExtent::TwoSidedToTargetsOptionTwo,
+    ];
+    for (first_absent, ends, conflicting, form) in [
+        (true, 1, false),
+        (false, 1, true),
+        (false, 2, false),
+        (true, 2, true),
+    ]
+    .into_iter()
+    .flat_map(|(absent, ends, conflicting)| extents.map(|form| (absent, ends, conflicting, form)))
+    {
+        let mut scope = plain_one_sided_scope(28);
+        let record = scope.record_index;
+        let extrude = scope.extrude_mut().expect("an Extrude scope");
+        extrude.extrude_first_target_absent = first_absent;
+        let Some(DesignExtrudePrologue::ReferenceAware { common, extent, .. }) =
+            extrude.extrude_prologue.as_mut()
+        else {
+            panic!("reference-aware prologue");
+        };
+        common.operation = DesignExtrudeOperation::NewBody;
+        common.start = DesignExtrudeStart::FromFace;
+        common.direction_face_extend_values = [2, 0];
+        common.side_extent_discriminators = [2, 0];
+        *extent = form;
+        let faces = |record_index, usage| {
+            let role = DesignConstructionOperandRole::ExtrudeFaces {
+                encoding: DesignExtrudeFaceEncoding::Faces,
+                usage,
+            };
+            group(record, record_index, &[record_index + 1], role)
+        };
+        let mut groups = vec![faces(95, DesignExtrudeFaceRole::Start)];
+        groups.extend(
+            [97, 99]
+                .into_iter()
+                .take(ends)
+                .map(|record| faces(record, DesignExtrudeFaceRole::Termination)),
+        );
+        let parameters = ["ProfileOffset", "Side1Offset", "Side2Offset"];
+        assert_eq!(
+            conflicts(scope, &parameters, groups),
+            conflicting,
+            "{first_absent} {ends} {form:?}"
+        );
     }
 }
