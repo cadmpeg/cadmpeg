@@ -3,6 +3,7 @@
 use super::super::{Aabb2, Meets, EVERYWHERE};
 use super::{Cylinder, Edge, HalfCylinder};
 use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
 const TOLERANCE: f64 = 1.0e-6;
 
@@ -22,6 +23,7 @@ fn circle(x: f64) -> Edge {
         interior: Some(at(x, 0.0, 1.0)),
         axis: Some([at(x, 0.0, 2.0), at(1.0, 0.0, 0.0)]),
         bounds: None,
+        chords: None,
     }
 }
 
@@ -84,6 +86,7 @@ fn a_part_of_a_cylinder_has_the_height_of_its_own_half() {
         interior: Some(at(2.0, y, 2.8)),
         axis: Some([at(0.0, y, 2.8), at(1.0, 0.0, 0.0)]),
         bounds: None,
+        chords: None,
     };
     let [left, right] = [(-0.6, 2.8), (0.6, 2.8)];
     let halves = read(
@@ -110,6 +113,7 @@ fn a_slanted_section_ends_the_two_halves_apart() {
         interior: Some(at(3.0, 0.0, 1.0)),
         axis: Some([at(4.0, 0.0, 2.0), at(1.0, 0.0, -1.0)]),
         bounds: None,
+        chords: None,
     };
     let halves = read(&level(), &[circle(0.0), slanted]);
     assert_heights(heights(&halves, (2.5, 0.0)), [Some(1.0), Some(3.0)]);
@@ -142,6 +146,7 @@ fn a_helix_is_no_line_along_the_axis() {
         interior: Some(at(2.0, 0.0, 3.0)),
         axis: None,
         bounds,
+        chords: None,
     };
     let edges = |bounds| [circle(-1.0), circle(5.0), helix(bounds)];
     let halves = read(
@@ -195,10 +200,66 @@ fn a_cylinder_with_a_slanted_axis_has_the_heights_of_its_two_sides() {
         interior: Some(at(x, -1.0, z)),
         axis: Some([at(x, 0.0, z), axis]),
         bounds: None,
+        chords: None,
     };
     let cylinder = Cylinder::new(at(0.0, 0.0, 0.0), axis, 1.0).unwrap();
     let halves = read(&cylinder, &[end(0.0, 0.0), end(6.0, 8.0)]);
     let [low, high] = [4.0 - 1.0 / 0.6, 4.0 + 1.0 / 0.6];
     assert_heights(heights(&halves, (3.0, 0.0)), [Some(low), Some(high)]);
     assert_heights(heights(&halves, (9.0, 0.0)), [None, None]);
+}
+
+/// A hole along the normal goes through the upper half only. Its projection is a
+/// square about the point (2, 0).
+#[test]
+fn an_edge_on_a_side_wall_bounds_the_half_on_which_it_lies() {
+    let corners = [(2.3, -0.3), (2.3, 0.3), (1.7, 0.3), (1.7, -0.3)];
+    let chords = (0..4).map(|side| {
+        let [start, end] =
+            [side, (side + 1) % 4].map(|corner| Point2::new(corners[corner].0, corners[corner].1));
+        PlanarSegment::Line { start, end }
+    });
+    let chords = chords.collect::<Vec<_>>();
+    let edge = |low: f64, chords: Option<Vec<PlanarSegment>>| Edge {
+        ends: [at(2.3, -0.3, 2.95); 2],
+        interior: Some(at(1.7, 0.3, 2.95)),
+        axis: None,
+        bounds: Some([at(1.7, -0.3, low), at(2.3, 0.3, 3.0)]),
+        chords,
+    };
+    let halves = read(
+        &level(),
+        &[circle(0.0), circle(5.0), edge(2.9, Some(chords.clone()))],
+    );
+    for (point, upper) in [
+        ((1.0, 0.0), Some(3.0)),
+        ((2.0, 0.0), None),
+        ((4.0, 0.0), Some(3.0)),
+    ] {
+        assert_heights(heights(&halves, point), [Some(1.0), upper]);
+    }
+    assert!(is_unread(&halves[1], (1.7, 0.0)));
+    // A box on both halves does not show on which one the edge lies.
+    for unknown in [edge(1.9, Some(chords)), edge(2.9, None)] {
+        let halves = read(&level(), &[circle(0.0), circle(5.0), unknown]);
+        assert!(is_unread(&halves[1], (2.0, 0.0)));
+    }
+}
+
+/// The line through the point along the axis runs through an end of the edge.
+#[test]
+fn a_line_through_an_end_of_an_edge_on_a_side_wall_is_read_from_the_other_side() {
+    let chord = |from: (f64, f64), to: (f64, f64)| PlanarSegment::Line {
+        start: Point2::new(from.0, from.1),
+        end: Point2::new(to.0, to.1),
+    };
+    let edge = Edge {
+        ends: [at(5.0, 0.0, 3.0), at(4.0, 0.5, 2.8)],
+        interior: Some(at(4.5, 0.25, 2.9)),
+        axis: None,
+        bounds: Some([at(4.0, 0.0, 2.7), at(5.0, 0.5, 3.0)]),
+        chords: Some(vec![chord((5.0, 0.0), (4.0, 0.5))]),
+    };
+    let halves = read(&level(), &[circle(0.0), edge]);
+    assert_heights([heights(&halves, (2.0, 0.0))[1], None], [Some(3.0), None]);
 }

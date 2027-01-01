@@ -23,7 +23,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use cadmpeg_core::CodecError;
@@ -31,6 +33,7 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalEdgeSample, AsmHistoricalEnvelope,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
+    HistoricalFaceSurface,
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -53,14 +56,18 @@ use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse};
 use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 
+mod curved_wall;
 mod half_cylinder;
 pub(in crate::design::profile_select) mod ring_areas;
 
+use curved_wall::{arc_chords, box_corners, surface_hull, Section};
 use half_cylinder::{Cylinder, Edge, HalfCylinder};
 
 const PERPENDICULAR_WALL: f64 = 1.0e-9;
 // resource-cap: MAX_COLUMN_FACES = 4
 const MAX_COLUMN_FACES: usize = 20_000_000;
+// resource-cap: MAX_WALL_CHORDS = 4
+const MAX_WALL_CHORDS: usize = 60_000;
 const EVERYWHERE: Aabb2 = Aabb2 {
     min_u: f64::NEG_INFINITY,
     min_v: f64::NEG_INFINITY,
@@ -101,6 +108,8 @@ impl Height {
 struct Sheet {
     height: Height,
     pieces: Vec<PlanarSegment>,
+    /// One piece of each edge: the middle one of the chords along a curved wall.
+    middles: Vec<PlanarSegment>,
     bounds: Aabb2,
     /// The boxes of the edges that are read from samples alone.
     sampled: Vec<Aabb2>,
@@ -205,11 +214,29 @@ struct CoverFace {
 }
 
 enum Wall {
-    Plane { at: Point2, normal: Vector3 },
-    Cylinder { center: Point2, radius: f64 },
+    Plane {
+        at: Point2,
+        normal: Vector3,
+    },
+    Cylinder {
+        center: Point2,
+        radius: f64,
+    },
+    /// A spline surface or an elliptical cylinder.
+    Curved(Rc<Section>),
 }
 
 impl Wall {
+    /// Whether this is a curved wall whose section runs through all `corners`.
+    fn runs_through(&self, corners: &[Point2], tolerance: f64) -> bool {
+        match self {
+            Self::Curved(section) => corners
+                .iter()
+                .all(|corner| section.passes(*corner, tolerance)),
+            Self::Plane { .. } | Self::Cylinder { .. } => false,
+        }
+    }
+
     fn same_carrier(&self, other: &Self, frame: &PlaneFrame, tolerance: f64) -> bool {
         match (self, other) {
             (
@@ -255,6 +282,9 @@ struct State<'a> {
     envelopes: FastMap<i64, Option<&'a AsmHistoricalEnvelope>>,
     edge_envelopes: FastMap<i64, Option<&'a AsmHistoricalEnvelope>>,
     senses: FastMap<i64, Option<bool>>,
+    surfaces: FastMap<i64, Option<&'a HistoricalFaceSurface>>,
+    sections: RefCell<FastMap<i64, Option<Rc<Section>>>>,
+    chords_left: Cell<usize>,
     tolerance: f64,
 }
 
@@ -283,6 +313,14 @@ impl<'a> State<'a> {
                 .iter()
                 .map(|row| (row.face, row.forward)),
         );
+        let mut surfaces = FastMap::default();
+        cadmpeg_core::decode::extend_unique(
+            &mut surfaces,
+            topology
+                .face_samples
+                .iter()
+                .map(|row| (row.face, &row.surface)),
+        );
         Self {
             frame,
             topology,
@@ -292,8 +330,86 @@ impl<'a> State<'a> {
             envelopes,
             edge_envelopes,
             senses,
+            surfaces,
+            sections: RefCell::default(),
+            chords_left: Cell::new(MAX_WALL_CHORDS),
             tolerance,
         }
+    }
+
+    /// The section of a face that is a side wall on a spline surface or on an
+    /// elliptical cylinder.
+    fn section(&self, face: i64) -> Option<Rc<Section>> {
+        if let Some(section) = self.sections.borrow().get(&face) {
+            return section.clone();
+        }
+        let surface = self.surfaces.get(&face).copied().flatten();
+        let section = surface
+            .and_then(|surface| Section::of(surface, self.frame, self.tolerance))
+            .map(Rc::new);
+        self.sections.borrow_mut().insert(face, section.clone());
+        section
+    }
+
+    /// The chords along the projection of an edge of `face` that lies on a
+    /// curved side wall beside it.
+    fn chords_on_wall(
+        &self,
+        face: i64,
+        edge: i64,
+        (from, to): (Point3, Point3),
+    ) -> Option<Vec<PlanarSegment>> {
+        let ends = [from, to].map(|end| self.frame.project(end));
+        let sample = self.index.edge_samples.at_most_one(edge).ok()?;
+        let interior = sample.map(|sample| self.frame.project(sample.interior));
+        let limit = self.chords_left.get();
+        let chords = self
+            .index
+            .edge_faces(edge)
+            .flatten()
+            .filter(|owner| *owner != face)
+            .filter_map(|owner| self.section(owner))
+            .find_map(|section| section.chords_between(ends, interior, self.tolerance, limit))?;
+        self.chords_left.set(limit.checked_sub(chords.len())?);
+        Some(chords)
+    }
+
+    /// The chords along the projection of an edge of `face` that lies on a
+    /// curved side wall or on a cylinder along the normal beside it.
+    fn chords_beside(
+        &self,
+        face: i64,
+        edge: i64,
+        (from, to): (Point3, Point3),
+    ) -> Option<Vec<PlanarSegment>> {
+        if let Some(chords) = self.chords_on_wall(face, edge, (from, to)) {
+            return Some(chords);
+        }
+        let is_wall = |owner: i64| {
+            let surface = self.index.face_surface(owner).ok().flatten();
+            let cylinder = surface
+                .and_then(|surface| self.index.surface_cylinders.at_most_one(surface).ok()?);
+            cylinder.is_some_and(|cylinder| parallel_vectors(cylinder.axis, self.frame.normal))
+        };
+        let mut owners = self.index.edge_faces(edge).flatten();
+        if !owners.any(|owner| owner != face && is_wall(owner)) {
+            return None;
+        }
+        let (piece, points) = edge_piece(
+            self.frame,
+            &self.index,
+            face,
+            edge,
+            (from, to),
+            self.tolerance,
+        )?;
+        if points.is_some() {
+            return None;
+        }
+        let limit = self.chords_left.get();
+        let chords = arc_chords(&piece, self.tolerance, limit)?;
+        self.chords_left.set(limit.checked_sub(chords.len())?);
+        Some(chords)
     }
 
     fn points_up(&self, face: i64) -> Option<bool> {
@@ -357,6 +473,9 @@ impl<'a> State<'a> {
             };
             return Some(Reading::Covers(vec![self.sheet(face, height)]));
         }
+        if let Some(section) = self.section(face) {
+            return Some(Reading::Wall(Wall::Curved(section)));
+        }
         Some(Reading::Covers(vec![self.unread(face, None)]))
     }
 
@@ -385,26 +504,30 @@ impl<'a> State<'a> {
         }
     }
 
-    /// The box of a face on the Sketch plane, and the heights of the face.
+    /// The box of a face on the Sketch plane, and the heights of the face. A
+    /// face without a stored box lies in the box of its surface.
     fn face_box(&self, face: i64) -> Option<(Aabb2, Span)> {
-        self.envelope_box(self.envelopes.get(&face).copied().flatten()?)
+        if let Some(envelope) = self.envelopes.get(&face).copied().flatten() {
+            return self.envelope_box(envelope);
+        }
+        let surface = self.surfaces.get(&face).copied().flatten()?;
+        self.box_of(surface_hull(surface)?)
     }
 
     fn envelope_box(&self, envelope: &AsmHistoricalEnvelope) -> Option<(Aabb2, Span)> {
-        let mut corners = Vec::with_capacity(8);
+        self.box_of(box_corners(envelope.low, envelope.high))
+    }
+
+    fn box_of(&self, points: impl IntoIterator<Item = Point3>) -> Option<(Aabb2, Span)> {
+        let mut places = Vec::new();
         let [mut low, mut high] = [f64::INFINITY, f64::NEG_INFINITY];
-        for x in [envelope.low.x, envelope.high.x] {
-            for y in [envelope.low.y, envelope.high.y] {
-                for z in [envelope.low.z, envelope.high.z] {
-                    let corner = Point3::new(x, y, z);
-                    corners.push(self.frame.project(corner));
-                    let height = self.frame.height(corner);
-                    low = low.min(height);
-                    high = high.max(height);
-                }
-            }
+        for point in points {
+            places.push(self.frame.project(point));
+            let height = self.frame.height(point);
+            low = low.min(height);
+            high = high.max(height);
         }
-        let bounds = ring_bounds(&corners)?.expanded(self.tolerance);
+        let bounds = ring_bounds(&places)?.expanded(self.tolerance);
         Some((bounds, [low, high]))
     }
 
@@ -431,17 +554,22 @@ impl<'a> State<'a> {
         let edges = oriented_loops(&self.index, face)?
             .into_iter()
             .flatten()
-            .map(|(edge, from, to)| self.edge_on_cylinder(edge, [from, to]))
+            .map(|(edge, from, to)| self.edge_on_cylinder(face, edge, [from, to]))
             .collect::<Option<Vec<_>>>()?;
         let (bounds, _) = self.face_box(face).unwrap_or((EVERYWHERE, ANY_HEIGHT));
         HalfCylinder::both(&carrier, &edges, bounds, self.tolerance)
     }
 
-    fn edge_on_cylinder(&self, edge: i64, ends: [Point3; 2]) -> Option<Edge> {
+    fn edge_on_cylinder(&self, face: i64, edge: i64, ends: [Point3; 2]) -> Option<Edge> {
         let (curve, sample) = self.edge(edge)?;
         let axis = match curve.carrier {
             Some(curve) => self.index.curve_axis(curve).ok()?,
             None => None,
+        };
+        let chords = if axis.is_none() {
+            self.chords_beside(face, edge, ends.into())
+        } else {
+            None
         };
         let bounds = self.edge_envelopes.get(&edge).copied().flatten();
         Some(Edge {
@@ -461,17 +589,24 @@ impl<'a> State<'a> {
                     ]
                 },
             ),
+            chords,
         })
     }
 
     fn sheet(&self, face: i64, height: Height) -> Cover {
         let read = |height: Height| {
             let mut pieces = Vec::new();
+            let mut middles = Vec::new();
             let mut sampled = Vec::new();
             let mut loose = Vec::new();
             let mut has_chords = false;
             let mut boxes = Aabb2::EMPTY;
             for (edge, from, to) in oriented_loops(&self.index, face)?.into_iter().flatten() {
+                if let Some(chords) = self.chords_on_wall(face, edge, (from, to)) {
+                    middles.extend(chords.get(chords.len() / 2));
+                    pieces.extend(chords);
+                    continue;
+                }
                 let read = self
                     .circle_piece(edge, (from, to))
                     .map(|piece| (piece, None))
@@ -497,6 +632,7 @@ impl<'a> State<'a> {
                     let [start, end] = [from, to].map(|point| self.frame.project(point));
                     if distance(start, end) > self.tolerance {
                         pieces.push(PlanarSegment::Line { start, end });
+                        middles.push(PlanarSegment::Line { start, end });
                     }
                     continue;
                 };
@@ -513,6 +649,7 @@ impl<'a> State<'a> {
                     );
                 }
                 pieces.push(piece);
+                middles.push(piece);
             }
             let bounds = pieces
                 .iter()
@@ -521,6 +658,7 @@ impl<'a> State<'a> {
             (!pieces.is_empty()).then_some(Sheet {
                 height,
                 pieces,
+                middles,
                 bounds,
                 sampled,
                 loose,
@@ -848,10 +986,10 @@ impl Change {
         let held = Self::held_faces([&before, &after], &states, &Revised::by(delta));
         let corners = new_walls
             .into_iter()
-            .filter(|(wall, _)| {
-                !old_walls
-                    .iter()
-                    .any(|old| wall.same_carrier(old, frame, tolerance))
+            .filter(|(wall, corners)| {
+                !old_walls.iter().any(|old| {
+                    wall.same_carrier(old, frame, tolerance) || old.runs_through(corners, tolerance)
+                })
             })
             .flat_map(|(_, corners)| corners)
             .collect();
@@ -1123,7 +1261,7 @@ impl Change {
                     let middle = sheet.has_chords.then(|| middle_of(common));
                     points.extend(middle.filter(|point| is_asked(*point)));
                     let sides = sheet
-                        .pieces
+                        .middles
                         .iter()
                         .filter_map(|piece| part_within(piece, bounds))
                         .filter_map(|part| sides_of_middle(&part, SIDE_OFFSET * tolerance));
@@ -1200,7 +1338,7 @@ impl Change {
                 continue;
             }
             let sides = sheet
-                .pieces
+                .middles
                 .iter()
                 .filter_map(|piece| sides_of_middle(piece, SIDE_OFFSET * tolerance));
             points.extend(
@@ -1844,8 +1982,19 @@ fn holds_corners(
     tolerance: f64,
 ) -> bool {
     let net = NetOutline::of(sampled, regions, entities, work, tolerance);
+    let mut outline = Vec::new();
+    for (use_, carrier) in net.uses.iter().zip(&net.carriers) {
+        match carrier {
+            Some(piece) => outline.push(*piece),
+            None => outline.extend(
+                boundary_use_chords(use_, entities, work, tolerance)
+                    .into_iter()
+                    .flatten(),
+            ),
+        }
+    }
     change.corners.iter().all(|corner| {
-        let mut pieces = net.carriers.iter().flatten();
+        let mut pieces = outline.iter();
         pieces.any(|piece| piece.distance(*corner) <= tolerance)
     })
 }
