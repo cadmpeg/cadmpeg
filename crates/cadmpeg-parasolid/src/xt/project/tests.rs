@@ -12,6 +12,9 @@ use crate::xt::carrier::geometry_work::GeometryWorkBudget;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::PositiveLength;
+
+const LINEAR: PositiveLength = PositiveLength::new(1.0e-6).expect("a positive length");
 
 #[test]
 fn a_pcurve_use_range_snaps_to_the_knot_domain() {
@@ -620,7 +623,7 @@ fn an_unevaluated_procedural_edge_keeps_its_stated_direction() {
                         ],
                         None,
                         None,
-                        1.0e-6,
+                        LINEAR,
                     ),
                     procedural_curve: true,
                 },
@@ -659,7 +662,7 @@ fn a_full_turn_circle_range_rounded_past_two_pi_keeps_its_phase() {
                 geometry: &geometry,
                 curve: &curve,
                 range,
-                ends: EdgeEnds::new([(vertex, None), (vertex, None)], None, None, 1.0e-6),
+                ends: EdgeEnds::new([(vertex, None), (vertex, None)], None, None, LINEAR),
                 procedural_curve: false,
             },
             &mut CurvePointCache::default(),
@@ -696,7 +699,7 @@ fn an_arc_range_rounded_below_zero_starts_at_zero() {
                     ],
                     None,
                     None,
-                    1.0e-6,
+                    LINEAR,
                 ),
                 procedural_curve: false,
             },
@@ -761,10 +764,15 @@ fn polyline_vertices_inside_a_chart_bound_its_sub_range() {
     ));
     let ([low, high], reversed) = polyline_vertex_range(
         &chart,
-        &super::EdgeEnds {
-            positions: [Point3::new(2.5, 0.1, 0.0), Point3::new(0.5, -0.1, 0.0)],
-            allowance: 0.2,
-        },
+        &EdgeEnds::new(
+            [
+                (Point3::new(2.5, 0.1, 0.0), None),
+                (Point3::new(0.5, -0.1, 0.0), None),
+            ],
+            PositiveLength::new(0.2),
+            None,
+            LINEAR,
+        ),
     )
     .expect("both vertices lie within the allowance");
     assert!((low - 0.5).abs() < 1e-12);
@@ -772,10 +780,15 @@ fn polyline_vertices_inside_a_chart_bound_its_sub_range() {
     assert!(reversed);
     assert!(polyline_vertex_range(
         &chart,
-        &super::EdgeEnds {
-            positions: [Point3::new(0.5, 0.5, 0.0), Point3::new(2.5, 0.0, 0.0)],
-            allowance: 0.2,
-        },
+        &EdgeEnds::new(
+            [
+                (Point3::new(0.5, 0.5, 0.0), None),
+                (Point3::new(2.5, 0.0, 0.0), None),
+            ],
+            PositiveLength::new(0.2),
+            None,
+            LINEAR,
+        ),
     )
     .is_none());
 }
@@ -810,7 +823,7 @@ fn trim_limits_that_miss_the_vertices_take_the_range_the_vertices_give() {
                         [(vertices[0], None), (vertices[1], None)],
                         None,
                         Some(0.01),
-                        1.0e-6,
+                        LINEAR,
                     ),
                     procedural_curve: false,
                 },
@@ -886,7 +899,7 @@ fn trim_limits_past_a_b_curve_domain_clamp_and_bind_at_their_vertices() {
                         [(vertices[0], None), (vertices[1], None)],
                         None,
                         Some(0.01),
-                        1.0e-6,
+                        LINEAR,
                     ),
                     procedural_curve: false,
                 },
@@ -1032,7 +1045,7 @@ fn trim_limits_at_the_chart_points_closest_to_off_chart_vertices_bind() {
                         [(vertices[0], None), (vertices[1], None)],
                         None,
                         Some(0.01),
-                        1.0e-6,
+                        LINEAR,
                     ),
                     procedural_curve: true,
                 },
@@ -1508,33 +1521,34 @@ fn parallel_vertex_range_nurbs_matches_serial() {
             ]
         };
         curves.push(nurbs);
-        jobs.push(endpoints);
+        jobs.push(EdgeEnds::new(
+            endpoints.map(|point| (point, None)),
+            None,
+            None,
+            LINEAR,
+        ));
     }
 
     let run = |workers: usize| {
         with_decode_context(|ctx| {
             let (results, trace) = ctx.record_trace(|| {
                 let prefix = if workers > 1 {
-                    ctx.fork_prefix(workers, &jobs, |fork_ctx, endpoints| {
-                        let idx = jobs.iter().position(|e| e == endpoints).unwrap();
-                        super::vertex_range_nurbs(
-                            fork_ctx,
-                            &curves[idx],
-                            *endpoints,
-                            [None, None],
-                            None,
-                        )
-                        .ok()
+                    ctx.fork_prefix(workers, &jobs, |fork_ctx, ends| {
+                        let idx = jobs
+                            .iter()
+                            .position(|job| job.positions == ends.positions)
+                            .unwrap();
+                        super::vertex_range_nurbs(fork_ctx, &curves[idx], ends).ok()
                     })
                 } else {
                     Vec::new()
                 };
                 let mut results = Vec::with_capacity(jobs.len());
-                for (idx, endpoints) in jobs.iter().enumerate() {
+                for (idx, ends) in jobs.iter().enumerate() {
                     let res = if let Some(&cached) = prefix.get(idx) {
                         cached
                     } else {
-                        super::vertex_range_nurbs(ctx, &curves[idx], *endpoints, [None, None], None)
+                        super::vertex_range_nurbs(ctx, &curves[idx], ends)
                             .expect("vertex_range_nurbs succeeds")
                     };
                     results.push(res);
