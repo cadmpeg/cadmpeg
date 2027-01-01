@@ -26,6 +26,12 @@ pub(crate) mod thicken;
 
 pub(crate) mod thread;
 
+/// The texts between double quotes in `message`.
+pub(crate) fn quoted_names(message: &str) -> Vec<String> {
+    let parts = message.split('"').skip(1).step_by(2);
+    parts.map(str::to_owned).collect()
+}
+
 pub(crate) fn features(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     document: &crate::rse::RseInventory<'_>,

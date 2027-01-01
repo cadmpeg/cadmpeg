@@ -2574,11 +2574,18 @@ The decoder reads no record of these streams. It searches them for runs of the A
 The decoder states a name without a loss if the bytes show no other start or end of it. It assumes the name and charges `inventor/reference.name-assumed`, which lists the name, in these two cases:
 
 - A path can hold the code unit directly before or after the run. These are all units except the values below 32 and `"`, `*`, `<`, `>`, `?`, and `|`. A binary value beside a complete name can be such a unit.
-- The value of a character of the name equals the number of units after it in the run. Spaces after the name and one NUL after the run can be in this number. The character can then be the count of the text after it. The loss gives both readings, and the external model keeps the longer one.
+- The value of a character of the name equals the number of units after it in the run. Spaces after the name and one NUL after the run can be in this number. The character can then be the count of the text after it. More than one character of a name can have such a value, and the bytes do not show which of them is a count. The loss gives each reading between double quotes: the name, and the text after each such character. The external model keeps the name.
 
-A name that another source of the document states, or that a reference stream also holds without such a unit or count, is not assumed. A run that is only the extension gives no name. If a path can hold the unit before it, as in `Gehäuseä.ipt`, the decoder charges `inventor/reference.name-unread`.
+A name that another source of the document states, or that a reference stream also holds without such a unit or count, is not assumed. The decoder charges `inventor/reference.name-unread` for an extension that gives no name, in these two cases:
 
-The bytes do not show each wrong start or end. Text of the search characters directly before a name without a count becomes part of the name, without a loss. A name with such a character directly after it, other than a space, gives no name and no loss.
+- The run starts with the extension, and a path can hold the unit before it, as in `Gehäuseä.ipt`.
+- A search character other than `:` is directly after the extension, and the extension is not at the start of the run. This is a value or a count that reads as such a character, as in `part.ipt` before the u32 value 50, or more text, as in `part.ipt.bak`. If the run also ends in an extension, the whole run is a name, and the loss is charged for the extension inside it. A `:` after the extension starts the number of an occurrence label, which gives no name and no loss.
+
+The bytes do not show each error. Three kinds stay without a loss:
+
+- Search characters directly before a name without a count become part of the name. They can be text, as in `Part1part.ipt`, or a binary value: the value 65 before `part.ipt` gives `Apart.ipt`.
+- A name with a `:` directly after it gives no name. The value 58 is this character.
+- A cut name that equals a stated name is not assumed. `Gehäuse.ipt` gives `use.ipt`. If the document also states `use.ipt`, the document has one external model for the two names.
 
 ## 16. Given-up parts and strict floors
 

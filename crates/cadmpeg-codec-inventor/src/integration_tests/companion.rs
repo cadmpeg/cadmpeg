@@ -17,6 +17,7 @@ use crate::container::{
     INVENTOR_PRESENTATION_CLASS,
 };
 use crate::loss::InventorLossCode;
+use crate::test_support::quoted_names;
 use crate::test_support::test_fixtures::{
     acis_sphere_kernel_stream, build_cfb, companion_rse_streams, primary_envelope_fixture,
     primary_envelope_fixture_with_amdc_design_version, CompanionSegmentSpec,
@@ -287,51 +288,74 @@ fn a_long_reference_stream_states_the_models_after_its_first_bytes() {
     );
 }
 
-fn reference_losses(refs: Vec<u8>) -> (Vec<String>, [usize; 2]) {
+/// The external models, the names that the note of each
+/// `reference.name-assumed` loss quotes, and the number of
+/// `reference.name-unread` losses.
+fn reference_names(refs: Vec<u8>) -> (Vec<String>, Vec<Vec<String>>, usize) {
     let decoded = InventorCodec
         .decode(
             &mut std::io::Cursor::new(&idw_with(31, refs, Vec::new())),
             &DecodeOptions::default(),
         )
         .expect("idw decode");
-    let count = |code: InventorLossCode| {
-        let losses = &decoded.report().losses;
-        losses
-            .iter()
-            .filter(|loss| loss.code == code.kind())
-            .count()
+    let losses = |code: InventorLossCode| {
+        let losses = decoded.report().losses.iter();
+        losses.filter(move |loss| loss.code == code.kind())
     };
-    let losses = [
-        count(InventorLossCode::ReferenceNameAssumed),
-        count(InventorLossCode::ReferenceNameUnread),
-    ];
-    let names = external_paths(&decoded)
+    let assumed = losses(InventorLossCode::ReferenceNameAssumed)
+        .map(|loss| quoted_names(&loss.message))
+        .collect();
+    let unread = losses(InventorLossCode::ReferenceNameUnread).count();
+    let models = external_paths(&decoded)
         .into_iter()
         .map(str::to_owned)
         .collect();
     validate_neutral_and_native(decoded);
-    (names, losses)
+    (models, assumed, unread)
 }
 
 #[test]
 fn a_reference_name_that_can_start_or_end_elsewhere_is_reported() {
-    let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
-    assert_eq!(
-        reference_losses(utf16le_bytes(&["part.ipt", "frame.iam"])),
-        (names(&["part.ipt", "frame.iam"]), [0, 0])
-    );
-    assert_eq!(
-        reference_losses(utf16le_bytes(&["Gehäuse.ipt", "R&D.iam", "part.ipt"])),
-        (names(&["use.ipt", "D.iam", "part.ipt"]), [1, 0])
-    );
-    assert_eq!(
-        reference_losses(utf16le_bytes(&["Gehäuseä.ipt", "筐体.iam", "part.ipt"])),
-        (names(&["part.ipt"]), [0, 1])
-    );
-    assert_eq!(
-        reference_losses(utf16le_bytes(&["ä&USE.ipt", "part.ipt", "use.ipt"])),
-        (names(&["USE.ipt", "part.ipt"]), [0, 0])
-    );
+    let (models, assumed, unread) = reference_names(utf16le_bytes(&["part.ipt", "frame.iam"]));
+    assert_eq!(models, ["part.ipt", "frame.iam"]);
+    assert_eq!((assumed.len(), unread), (0, 0));
+
+    let (models, assumed, unread) =
+        reference_names(utf16le_bytes(&["Gehäuse.ipt", "R&D.iam", "part.ipt"]));
+    assert_eq!(models, ["use.ipt", "D.iam", "part.ipt"]);
+    assert_eq!((assumed, unread), (vec![models[..2].to_vec()], 0));
+
+    let (models, assumed, unread) =
+        reference_names(utf16le_bytes(&["Gehäuseä.ipt", "筐体.iam", "part.ipt"]));
+    assert_eq!(models, ["part.ipt"]);
+    assert_eq!((assumed.len(), unread), (0, 1));
+
+    let (models, assumed, unread) =
+        reference_names(utf16le_bytes(&["ä&USE.ipt", "part.ipt", "use.ipt"]));
+    assert_eq!(models, ["USE.ipt", "part.ipt"]);
+    assert_eq!((assumed.len(), unread), (0, 0));
+}
+
+/// The u16 count of the name is 49, which is `1`. In the name, `(` is 40 and has
+/// 40 characters after it.
+#[test]
+fn the_note_of_an_assumed_reference_name_holds_the_stored_name() {
+    let stored = format!("plate000({:a<36}.ipt", "");
+    assert_eq!(stored.len(), 49);
+    let (models, assumed, unread) = reference_names(utf16le_bytes(&[&format!("1{stored}")]));
+    assert_eq!(models, [format!("1{stored}")]);
+    assert_eq!((assumed.len(), unread), (1, 0));
+    assert!(assumed[0].contains(&stored), "{assumed:?}");
+}
+
+/// The u32 value 50 after the text is `2` and a NUL unit.
+#[test]
+fn a_reference_name_with_a_value_directly_after_it_is_unread() {
+    for (text, expected) in [("part.ipt2", 1), ("Gehäuse.ipt2", 1), ("part.ipt:12", 0)] {
+        let (models, assumed, unread) = reference_names(utf16le_bytes(&[text]));
+        assert_eq!((models.len(), assumed.len()), (0, 0), "{text}");
+        assert_eq!(unread, expected, "{text}");
+    }
 }
 
 #[test]

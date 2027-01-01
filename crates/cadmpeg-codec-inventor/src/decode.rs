@@ -1534,8 +1534,9 @@ fn decode_container<'a>(
         }
         if container.unread_reference_name {
             losses.push(InventorLossCode::ReferenceNameUnread.note(
-                "The reference streams hold a model file extension after text that is not read; \
-                 it gives no external model.",
+                "The reference streams hold a model file extension with no readable name before \
+                 it, or with more text directly after it. Such an extension gives no external \
+                 model.",
             ));
         }
     }
@@ -4237,7 +4238,7 @@ impl MetadataProjection {
 }
 
 /// The external models of a drawing or a presentation, each once, and those
-/// that only a doubtful name of a reference stream gives, with both readings.
+/// that only doubtful names of the reference streams give, with all readings.
 fn collect_companion_referenced_models(
     reference_models: &[ReferenceModel],
     external_references: &[ExternalReferenceRecord],
@@ -4278,10 +4279,17 @@ fn collect_companion_referenced_models(
         .filter(|model| model.doubt.is_none())
         .map(|model| model.name.to_ascii_lowercase())
         .collect();
+    let mut searched = std::collections::BTreeSet::new();
     let mut assumed = Vec::new();
     for ReferenceModel { name, doubt } in reference_models {
-        if push(name) && !stated.contains(&name.to_ascii_lowercase()) {
-            assumed.extend(doubt.clone());
+        let key = name.to_ascii_lowercase();
+        if push(name) {
+            searched.insert(key.clone());
+        }
+        if let (Some(others), true) = (doubt, searched.contains(&key) && !stated.contains(&key)) {
+            let readings = std::iter::once(name).chain(others);
+            let quoted: Vec<_> = readings.map(|name| format!("\"{name}\"")).collect();
+            assumed.push(quoted.join(" or "));
         }
     }
     (models, assumed)

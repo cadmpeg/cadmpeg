@@ -416,8 +416,8 @@ pub(crate) enum InventorLossCode {
     /// The bytes of a model file name in a reference stream allow another start
     /// or end. The text that the search gives is an external model.
     ReferenceNameAssumed,
-    /// A reference stream holds a model file extension whose name is not read.
-    /// It gives no external model.
+    /// A reference stream holds a model file extension whose name is cut off, or
+    /// has more text directly after it. It gives no external model.
     ReferenceNameUnread,
     PmiTargetUnresolved,
     PmiToleranceUnresolved,

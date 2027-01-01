@@ -23,6 +23,7 @@ use crate::container::ReferenceModel;
 use crate::loss::InventorLossCode;
 use crate::native::{DatabaseIssueRecord, DatabaseRecord, DatabaseReferenceRecord};
 use crate::property_set::{Property, PropertyValue};
+use crate::test_support::quoted_names;
 use crate::test_support::test_fixtures::{
     acis_sphere_kernel_stream, fixture, primary_envelope_fixture,
     primary_envelope_fixture_with_design, primary_envelope_fixture_with_drawing,
@@ -816,28 +817,37 @@ fn unmapped_support_chart_charges_support_chart_loss() {
 
 #[test]
 fn a_doubtful_reference_name_is_assumed_only_if_no_other_source_states_it() {
-    let doubtful = |name: &str, doubt: &str| ReferenceModel {
+    let doubtful = |name: &str, others: &[&str]| ReferenceModel {
         name: name.to_owned(),
-        doubt: Some(doubt.to_owned()),
+        doubt: Some(others.iter().map(|other| (*other).to_owned()).collect()),
     };
     let references = [
-        doubtful("use.ipt", "use.ipt"),
-        doubtful("1plate.ipt", "1plate.ipt (or plate.ipt)"),
-        doubtful("frame.iam", "frame.iam"),
+        doubtful("use.ipt", &[]),
+        doubtful("1plate.ipt", &["late.ipt", "plate.ipt"]),
+        doubtful("frame.iam", &[]),
+        doubtful("FRAME.iam", &["RAME.iam"]),
+        doubtful("part.ipt", &[]),
+        ReferenceModel {
+            name: "Part.ipt".to_owned(),
+            doubt: None,
+        },
     ];
     let collect = |database: &[DatabaseReferenceRecord]| {
-        collect_companion_referenced_models(&references, &[], database, &[])
+        let (models, assumed) =
+            collect_companion_referenced_models(&references, &[], database, &[]);
+        let readings: Vec<Vec<String>> = assumed.iter().map(|names| quoted_names(names)).collect();
+        (models, readings)
     };
+    let (models, readings) = collect(&[]);
+    assert_eq!(models, ["use.ipt", "1plate.ipt", "frame.iam", "part.ipt"]);
     assert_eq!(
-        collect(&[]),
-        (
-            ["use.ipt", "1plate.ipt", "frame.iam"]
-                .map(str::to_owned)
-                .to_vec(),
-            ["use.ipt", "1plate.ipt (or plate.ipt)", "frame.iam"]
-                .map(str::to_owned)
-                .to_vec()
-        )
+        readings,
+        [
+            vec!["use.ipt"],
+            vec!["1plate.ipt", "late.ipt", "plate.ipt"],
+            vec!["frame.iam"],
+            vec!["FRAME.iam", "RAME.iam"],
+        ]
     );
     let frame = DatabaseReferenceRecord {
         id: String::new(),
@@ -850,15 +860,10 @@ fn a_doubtful_reference_name_is_assumed_only_if_no_other_source_states_it() {
         name: String::new(),
         values: [0; 3],
     };
+    let (models, readings) = collect(&[frame]);
+    assert_eq!(models, ["FRAME.iam", "use.ipt", "1plate.ipt", "part.ipt"]);
     assert_eq!(
-        collect(&[frame]),
-        (
-            ["FRAME.iam", "use.ipt", "1plate.ipt"]
-                .map(str::to_owned)
-                .to_vec(),
-            ["use.ipt", "1plate.ipt (or plate.ipt)"]
-                .map(str::to_owned)
-                .to_vec()
-        )
+        readings,
+        [vec!["use.ipt"], vec!["1plate.ipt", "late.ipt", "plate.ipt"],]
     );
 }

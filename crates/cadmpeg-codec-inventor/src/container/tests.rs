@@ -99,22 +99,20 @@ fn stated(name: &str) -> ReferenceModel {
 }
 
 fn cut(name: &str) -> ReferenceModel {
-    ReferenceModel {
-        name: name.to_owned(),
-        doubt: Some(name.to_owned()),
-    }
+    counting(name, &[])
 }
 
-fn counting(name: &str, other: &str) -> ReferenceModel {
+fn counting(name: &str, others: &[&str]) -> ReferenceModel {
     ReferenceModel {
         name: name.to_owned(),
-        doubt: Some(format!("{name} (or {other})")),
+        doubt: Some(others.iter().map(|other| (*other).to_owned()).collect()),
     }
 }
 
 #[test]
 fn a_reference_name_is_in_doubt_only_if_its_bytes_allow_another_start_or_end() {
     let [n35, n48, n49] = [35, 48, 49].map(name_of_length);
+    let value = 50_u32.to_le_bytes().to_vec();
     let cases: Vec<(Vec<u8>, Vec<Option<ReferenceModel>>)> = vec![
         // No path can hold the units beside the name.
         (counted("part.ipt"), vec![Some(stated("part.ipt"))]),
@@ -142,29 +140,39 @@ fn a_reference_name_is_in_doubt_only_if_its_bytes_allow_another_start_or_end() {
         // `1` is 49.
         (
             counted(&n49),
-            vec![Some(counting(&format!("1{n49}"), &n49))],
+            vec![Some(counting(&format!("1{n49}"), &[&n49]))],
         ),
         (
             [utf16("Part1"), counted(&n49)].concat(),
-            vec![Some(counting(&format!("Part11{n49}"), &n49))],
+            vec![Some(counting(&format!("Part11{n49}"), &[&n49]))],
         ),
         (
             utf16(&format!("1{n48} ")),
-            vec![Some(counting(&format!("1{n48}"), &n48))],
+            vec![Some(counting(&format!("1{n48}"), &[&n48]))],
         ),
         (
             utf16(&format!("1{n48}\0")),
-            vec![Some(counting(&format!("1{n48}"), &n48))],
+            vec![Some(counting(&format!("1{n48}"), &[&n48]))],
         ),
         (
             format!("1{n49}").into_bytes(),
-            vec![Some(counting(&format!("1{n49}"), &n49))],
+            vec![Some(counting(&format!("1{n49}"), &[&n49]))],
         ),
         (
             utf16(&format!("1{n48}")),
             vec![Some(stated(&format!("1{n48}")))],
         ),
         (counted("part.ipt:1"), vec![]),
+        // `2` is 50, the low unit of the u32 value after the text.
+        ([counted("part.ipt"), value.clone()].concat(), vec![None]),
+        ([counted("Gehäuse.ipt"), value.clone()].concat(), vec![None]),
+        ([counted("筐体.ipt"), value.clone()].concat(), vec![None]),
+        ([counted("part.ipt:1"), value.clone()].concat(), vec![]),
+        ([counted("筐体.ipt:1"), value].concat(), vec![]),
+        (
+            [counted("part.ipt"), counted(&n49)].concat(),
+            vec![None, Some(counting(&format!("part.ipt1{n49}"), &[&n49]))],
+        ),
     ];
     for (bytes, expected) in cases {
         for offset in 0..2 {
@@ -173,6 +181,18 @@ fn a_reference_name_is_in_doubt_only_if_its_bytes_allow_another_start_or_end() {
             assert_eq!(found, expected, "{bytes:x?}");
         }
     }
+}
+
+/// `1` is 49, `0` is 48, and `(` is 40.
+#[test]
+fn each_count_in_a_reference_name_gives_a_reading() {
+    let inner = format!("{:a<36}.ipt", "");
+    let after_zero = format!("plateaa({inner}");
+    let name = format!("0{after_zero}");
+    assert_eq!([name.len(), after_zero.len(), inner.len()], [49, 48, 40]);
+    let found: Vec<_> = model_filenames(&counted(&name)).collect();
+    let readings = [&*name, &*after_zero, &*inner];
+    assert_eq!(found, [Some(counting(&format!("1{name}"), &readings))]);
 }
 
 /// The search takes each longest run of ASCII path characters, without outer

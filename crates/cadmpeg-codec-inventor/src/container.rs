@@ -150,8 +150,9 @@ fn has_companion_corroboration(path: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReferenceModel {
     pub(crate) name: String,
-    /// The known readings of the name if its bytes allow another start or end.
-    pub(crate) doubt: Option<String>,
+    /// Present if the bytes of the name allow another start or end. It holds the
+    /// other names that a count inside the name gives.
+    pub(crate) doubt: Option<BTreeSet<String>>,
 }
 
 pub(crate) struct InventorContainer<'a> {
@@ -161,10 +162,10 @@ pub(crate) struct InventorContainer<'a> {
     pub(crate) protein: ProteinState<'a>,
     pub(crate) ufrx: UfrxState<'a>,
     /// The model file names that the reference streams of a drawing or a
-    /// presentation give. A name occurs once with a doubt and once without.
+    /// presentation give. A name occurs once with each doubt and once without.
     pub(crate) reference_models: Vec<ReferenceModel>,
-    /// A reference stream holds a model file extension after text that the
-    /// search does not take.
+    /// A reference stream holds a model file extension whose name the search
+    /// does not give.
     pub(crate) unread_reference_name: bool,
     pub(crate) streams: StreamLedger<'a>,
 }
@@ -323,7 +324,7 @@ impl<'a> InventorContainer<'a> {
                             *unread = true;
                             continue;
                         };
-                        if seen.insert((model.name.to_ascii_lowercase(), model.doubt.is_some())) {
+                        if seen.insert((model.name.to_ascii_lowercase(), model.doubt.clone())) {
                             let name =
                                 ctx.retain_text(&model.name, "retain Inventor reference name")?;
                             models.push(ReferenceModel { name, ..model });
@@ -379,7 +380,7 @@ fn is_valid_path_char(ch: char) -> bool {
 }
 
 /// The model file names in the UTF-16LE text of `bytes` at each alignment,
-/// then those in its ASCII text. `None` is an extension whose name is cut off.
+/// then those in its ASCII text. `None` is an extension whose name is not given.
 fn model_filenames(bytes: &[u8]) -> impl Iterator<Item = Option<ReferenceModel>> + '_ {
     [0_usize, 1]
         .into_iter()
@@ -408,54 +409,53 @@ fn names_in<'a, T>(
     units
         .split_inclusive(move |unit| read(unit).is_none())
         .filter_map(move |piece| {
-            let (run, after) = match piece.split_last() {
-                Some((last, run)) if read(last).is_none() => (run, Some(last)),
-                _ => (piece, None),
-            };
+            let after = piece.last().filter(|unit| read(unit).is_none());
             let cut_before = std::mem::replace(&mut before, after).is_some_and(fits_path);
-            let name = model_filename(run, read)?;
-            if name.len() == EXTENSION_LEN {
-                return cut_before.then_some(None);
+            if !piece.iter().any(|unit| latin(unit) == Some(b'.')) {
+                return None;
             }
-            let spaces = run.iter().rev().take_while(|unit| read(unit) == Some(' '));
-            let nul = after.filter(|unit| latin(unit) == Some(0));
-            let tail = spaces.chain(nul).count();
-            let mut rests = name.bytes().rev().enumerate().skip(EXTENSION_LEN + 1);
-            let counted = rests.find_map(|(rest, count)| {
-                let extra = usize::from(count).checked_sub(rest)?;
-                let start = name.len().checked_sub(rest)?;
-                name.get(start..).filter(|_| extra <= tail)
+            let text: String = piece.iter().filter_map(read).collect();
+            let name = text.trim_matches(' ');
+            let (mut is_name, mut unread) = (false, false);
+            for (start, _) in name.match_indices('.') {
+                let extension = name.get(start..).and_then(|rest| rest.split_at_checked(4));
+                let Some((extension, next)) = extension else {
+                    continue;
+                };
+                if is_model_extension(extension) && (start > 0 || cut_before) {
+                    is_name = next.is_empty() && start > 0;
+                    unread |= !is_name && !next.starts_with(':');
+                }
+            }
+            let model = is_name.then(|| {
+                let spaces = text.bytes().rev().take_while(|byte| *byte == b' ');
+                let nul = after.and_then(latin).filter(|byte| *byte == 0);
+                let tail = spaces.chain(nul).count();
+                let counts = name.bytes().rev().enumerate().skip(5);
+                let readings: BTreeSet<_> = counts
+                    .filter_map(|(rest, count)| {
+                        let extra = usize::from(count).checked_sub(rest)?;
+                        let start = name.len().checked_sub(rest)?;
+                        name.get(start..).filter(|_| extra <= tail)
+                    })
+                    .map(|reading| reading.trim_start().to_owned())
+                    .collect();
+                let doubtful = cut_before || after.is_some_and(fits_path) || !readings.is_empty();
+                ReferenceModel {
+                    name: name.to_owned(),
+                    doubt: doubtful.then_some(readings),
+                }
             });
-            let doubt = if let Some(other) = counted {
-                Some(format!("{name} (or {})", other.trim_start()))
-            } else {
-                (cut_before || after.is_some_and(fits_path)).then(|| name.clone())
-            };
-            Some(Some(ReferenceModel { name, doubt }))
+            Some([unread.then_some(None), model.map(Some)])
         })
+        .flatten()
+        .flatten()
 }
 
-const EXTENSION_LEN: usize = 4;
-
-/// The text of `run` without outer spaces, if it ends as a model file name.
-fn model_filename<T>(run: &[T], read: impl Fn(&T) -> Option<char>) -> Option<String> {
-    let inner = |item: &T| read(item).is_some_and(|ch| ch != ' ');
-    let start = run.iter().position(inner)?;
-    let last = run.iter().rposition(inner)?;
-    let (stem, extension) = run.get(start..=last)?.split_last_chunk::<EXTENSION_LEN>()?;
-    let extension = extension.iter().filter_map(&read).collect::<String>();
-    if ![".ipt", ".iam", ".ipn", ".idw"]
+fn is_model_extension(text: &str) -> bool {
+    [".ipt", ".iam", ".ipn", ".idw"]
         .iter()
-        .any(|known| extension.eq_ignore_ascii_case(known))
-    {
-        return None;
-    }
-    Some(
-        stem.iter()
-            .filter_map(read)
-            .chain(extension.chars())
-            .collect(),
-    )
+        .any(|known| text.eq_ignore_ascii_case(known))
 }
 
 pub(crate) fn deviation_losses(
