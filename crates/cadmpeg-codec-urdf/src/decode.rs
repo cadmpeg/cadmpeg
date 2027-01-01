@@ -24,7 +24,7 @@ use cadmpeg_ir::design::ops::shared::{
     JointKind, JointMotion, JointOffset,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{Anchor, OccurrencePath, PickTarget, Picked, Selection};
+use cadmpeg_ir::design::selection::{Anchor, OccurrencePath, OrderedSelection};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::physics::{
     Articulation, Collider, ColliderShape, MassProperties, PhysicsTarget, PrincipalInertia,
@@ -890,11 +890,8 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
                 continue;
             };
 
-            let picks = vec![
-                Picked::new(PickTarget::Feature(leader.feature_id)),
-                Picked::new(PickTarget::Feature(follower.feature_id)),
-            ];
-            let Ok(selection) = Selection::named(Anchor::Current, picks) else {
+            let features = [leader.feature_id, follower.feature_id];
+            let Ok(selection) = OrderedSelection::features(features) else {
                 continue;
             };
             let joint = Joint::new(

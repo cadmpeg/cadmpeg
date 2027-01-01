@@ -922,8 +922,7 @@ fn operation(
     boolean: Boolean,
 ) -> Result<FeatureOperation, CodecError> {
     let profile: ProfileRef =
-        Selection::named(Anchor::Input, vec![Picked::new(PickTarget::Sketch(sketch))])
-            .map_err(CodecError::malformed)?;
+        Selection::one(Anchor::Input, Picked::new(PickTarget::Sketch(sketch)));
     let loops = Some(LoopNesting::Alternate);
     let output = SolidOutput {
         body: Some(BodyForm::Solid),

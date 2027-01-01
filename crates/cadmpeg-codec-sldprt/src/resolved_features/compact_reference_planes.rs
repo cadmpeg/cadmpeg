@@ -18,7 +18,7 @@ use crate::word::CLASS_TAG_BIT;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::{write_separated, NamedCount};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::FiniteVector3;
+use cadmpeg_ir::scalar::{FiniteVector3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
 use std::collections::HashMap;
 
@@ -791,23 +791,12 @@ fn front_lane_fallback_frame() -> PlaneFrame {
 /// (`sldprt.md` §2): the Top frame is the frame its principal-plane component
 /// record stores.
 pub(crate) fn principal_sketch_frame(plane: PrincipalPlane) -> (Point3, Vector3, Vector3) {
-    match plane {
-        PrincipalPlane::Front => (
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ),
-        PrincipalPlane::Top => (
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ),
-        PrincipalPlane::Right => (
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, -1.0),
-        ),
-    }
+    let u_axis = match plane {
+        PrincipalPlane::Front | PrincipalPlane::Top => Vector3::new(1.0, 0.0, 0.0),
+        PrincipalPlane::Right => Vector3::new(0.0, 0.0, -1.0),
+    };
+    let normal = plane.entity().plane_normal().unwrap_or(UnitVector3::Z_AXIS);
+    (Point3::new(0.0, 0.0, 0.0), normal.get(), u_axis)
 }
 
 /// How a profile sketch's support frame was chosen (open items DI-73 and

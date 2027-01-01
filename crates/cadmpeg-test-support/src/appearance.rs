@@ -2,7 +2,7 @@
 //! Appearance records that state only what a test reads.
 
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::ids::{AppearanceId, Identity, OccurrenceId};
 use cadmpeg_ir::references::InstanceTarget;
@@ -39,9 +39,7 @@ pub fn bare_binding(
 pub fn in_one_instance(entity: AppearanceTarget) -> InstanceTarget<AppearanceTarget> {
     let occurrence = OccurrenceId::mint("test:model:occurrence#one").expect("valid identity");
     InstanceTarget {
-        path: Some(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
-            occurrence,
-        ))])),
+        path: Some(std::iter::once(occurrence).collect::<OccurrencePath>()),
         ..entity.into()
     }
 }

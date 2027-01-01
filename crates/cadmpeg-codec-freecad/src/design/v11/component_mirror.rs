@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::assembly::{MirrorComponents, MirrorResult};
-use cadmpeg_ir::design::selection::{Anchor, Members, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::ProductDefinition;
@@ -51,7 +51,7 @@ fn operation(
     let result = occurrence(&mirror.object, "instance")?;
     owners.get(&result)?;
     let seed = joints::pick(container_path(&mirror.source, root, owners)?, String::new());
-    let seeds = Selection::new(Anchor::Current, Picks::Named(Members::one(seed)));
+    let seeds = Selection::one(Anchor::Current, seed);
     Some(FeatureOperation::MirrorComponents(Box::new(
         MirrorComponents {
             results: vec![MirrorResult::new(result)],

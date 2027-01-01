@@ -86,12 +86,9 @@ pub(super) fn state(
             }
         }
         ReadLayout::Path(path) => PatternLayout::Path {
-            path: Selection::new(
+            path: Selection::one(
                 Anchor::Current,
-                Picks::Named(Members::one(pick(
-                    PickTarget::Sketch(path.path.clone()),
-                    None,
-                ))),
+                pick(PickTarget::Sketch(path.path.clone()), None),
             ),
             run: PatternRun::new(
                 Spacing::Span {
@@ -146,12 +143,8 @@ fn features(
         );
         return None;
     };
-    let selection = |picks| -> Option<OrderedSelection> {
-        Some(Selection::new(
-            at.clone(),
-            Picks::Named(Members::new(picks).ok()?),
-        ))
-    };
+    let selection =
+        |picks| -> Option<OrderedSelection> { Selection::named(at.clone(), picks).ok() };
     Some((selection(picks)?, selection(vec![first])?))
 }
 

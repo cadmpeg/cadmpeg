@@ -21,7 +21,7 @@ use cadmpeg_ir::design::ops::shared::{
     CircularLayout, CompositeStage, InstanceOrientation, LinearLayout, LinearRun, PatternLayout,
     PatternRun, RunSides, Spacing,
 };
-use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, OccurrenceId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -224,7 +224,7 @@ fn operation(
         ComponentPattern {
             instances,
             ..ComponentPattern::new(
-                Selection::new(Anchor::Current, Picks::Named(Members::one(seed))),
+                Selection::one(Anchor::Current, seed),
                 stating.layout(&pattern.layout)?,
             )
         },
@@ -262,9 +262,9 @@ impl Stating<'_> {
                 .ok()?;
                 let span = Length::new(*span)?;
                 return Some(PatternLayout::Path {
-                    path: Selection::new(
+                    path: Selection::one(
                         Anchor::Current,
-                        Picks::Named(Members::one(Picked::new(PickTarget::Sketch(path_sketch)))),
+                        Picked::new(PickTarget::Sketch(path_sketch)),
                     ),
                     run: PatternRun::new(
                         Spacing::Span {

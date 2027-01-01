@@ -219,7 +219,7 @@ pub fn dependency_cut_ir(mut source: Value, decode: impl FnOnce(&Value) -> CadIr
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions, Targets};
     use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
-    use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+    use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
 
     source["params"] = json!([{"name":"r","expr":"2 mm","unit":"mm","model":false}]);
     source["features"] = json!([
@@ -258,12 +258,12 @@ pub fn dependency_cut_ir(mut source: Value, decode: impl FnOnce(&Value) -> CadIr
     };
     extrude.output.boolean = Some(Boolean::Apply {
         op: BooleanOp::Cut,
-        targets: Some(Targets::Selected(Selection::new(
+        targets: Some(Targets::Selected(Selection::one(
             Anchor::Input,
-            Picks::Named(Members::one(Picked {
+            Picked {
                 resolved: Some(vec![EntityRef::Body(body)]),
                 ..Picked::new(PickTarget::Native { within: None })
-            })),
+            },
         ))),
     });
     ir.design.evaluations = vec![Evaluation {

@@ -47,7 +47,7 @@ use cadmpeg_ir::design::parameter::{DesignParameter, DimensionDisplay, Parameter
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
+    Anchor, MemberOrder, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::blend_rails::BlendRails;
@@ -145,12 +145,8 @@ fn picks_of<O: MemberOrder>(
     let native = native_text(native)?;
     Ok(Selection {
         native,
-        ..Selection::new(
-            Anchor::Input,
-            Picks::Named(
-                Members::new(picks).map_err(|_| invalid("a selection holds a repeated member"))?,
-            ),
-        )
+        ..Selection::named(Anchor::Input, picks)
+            .map_err(|_| invalid("a selection holds a repeated member"))?
     })
 }
 
@@ -496,14 +492,11 @@ impl Projection<'_> {
                 }
                 None => {
                     any_unread = true;
-                    let mut pick = Picked::new(PickTarget::Native { within: None });
-                    pick.native = NonBlankString::new(signature_text(signature)).map(|value| {
-                        cadmpeg_ir::design::names::NativeName {
-                            codec: cadmpeg_ir::codec_id!("alibre"),
-                            value: cadmpeg_ir::design::names::NativeNameValue::Text(value),
-                        }
-                    });
-                    picks.push(pick);
+                    let target = PickTarget::Native { within: None };
+                    let codec = cadmpeg_ir::codec_id!("alibre");
+                    let named =
+                        Picked::native_text(target.clone(), codec, signature_text(signature));
+                    picks.push(named.unwrap_or_else(|| Picked::new(target)));
                 }
             }
         }

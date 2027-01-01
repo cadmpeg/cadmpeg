@@ -33,7 +33,7 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection, Witness,
+    Anchor, OrderedSelection, PickTarget, Picked, Picks, Selection, Witness,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
@@ -459,10 +459,7 @@ pub(crate) fn key_point_limit(
                 subject: Subject::Whole,
                 relation: Relation::Coincident,
             }),
-            reference: Some(InputReference::Picks(Selection::new(
-                Anchor::Input,
-                Picks::Named(Members::one(pick)),
-            ))),
+            reference: Some(InputReference::Picks(Selection::one(Anchor::Input, pick))),
             ..ConstructionInput::new()
         }],
         resolved: Some(point),
@@ -638,7 +635,7 @@ fn between_planes(
         let (pick, note) = end_pick(object, &face, run.keys);
         (
             Limit::ToGeometry {
-                target: Selection::new(Anchor::Input, Picks::Named(Members::one(pick))),
+                target: Selection::one(Anchor::Input, pick),
                 offset: None,
                 extend: None,
                 far: None,

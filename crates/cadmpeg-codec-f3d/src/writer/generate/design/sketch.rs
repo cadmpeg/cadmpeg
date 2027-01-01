@@ -75,11 +75,16 @@ impl OriginPlane {
     }
 
     pub(super) const fn axes(self) -> [[f64; 3]; 3] {
-        match self {
-            Self::Xy => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-            Self::Xz => [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
-            Self::Yz => [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
+        let [u, v] = match self {
+            Self::Xy => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            Self::Xz => [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0]],
+            Self::Yz => [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        };
+        let mut normal = [0.0; 3];
+        if let Some(axis) = self.entity().normal_axis() {
+            normal[axis] = 1.0;
         }
+        [u, v, normal]
     }
 
     /// The origin, u direction and v direction of the plane's origin record,

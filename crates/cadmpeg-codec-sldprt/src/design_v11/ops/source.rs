@@ -17,7 +17,7 @@ use cadmpeg_ir::design::options::{
     SolidOutput,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection, SetSelection,
+    Anchor, NativeOwner, PickTarget, Picked, Picks, Selection, SetSelection,
 };
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -136,10 +136,7 @@ impl Reader<'_> {
         } else {
             Vec::new()
         };
-        Some(Selection::new(
-            Anchor::Input,
-            Picks::Named(Members::new(picks).ok()?),
-        ))
+        Selection::named(Anchor::Input, picks).ok()
     }
 }
 

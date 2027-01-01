@@ -15,8 +15,8 @@ use crate::design::sketches::{
     SpatialSketchEntityPair, SpatialSketchGeometry,
 };
 use crate::design::solved_relation::{
-    coordinate_resolution, midpoint_relation, points_close, shapes_meet, solved_holds,
-    spatial_points_close, spatial_relation, tangent, MidpointCarrier,
+    coordinate_resolution, midpoint_relation, points_close, shapes_meet, shapes_mirror,
+    solved_holds, spatial_points_close, spatial_relation, tangent, MidpointCarrier,
 };
 use crate::layout::sketch_item_dimension_frame_angular as angular_measurement;
 use crate::layout::sketch_item_dimension_frame_linear as linear_measurement;
@@ -7209,10 +7209,16 @@ fn reflected_carriers_match(
                 },
             ),
         ) => {
-            linear_measurement_matches(first_radius.get(), second_radius.get(), linear_tolerance)
-                && reflect_point(first_center.get(), *axis_start, *axis_end).is_some_and(
-                    |reflected| points_close(reflected, second_center.get(), linear_tolerance),
+            let carrier =
+                |center: Point2, radius: f64| Shape::circle([center.u, center.v], radius, None);
+            mirror_axis(*axis_start, *axis_end).is_some_and(|axis| {
+                shapes_mirror(
+                    carrier(first_center.get(), first_radius.get()),
+                    carrier(second_center.get(), second_radius.get()),
+                    axis,
+                    linear_tolerance,
                 )
+            })
         }
         _ => false,
     }
@@ -7282,10 +7288,6 @@ fn reflected_geometry_matches_at_tolerance(
     axis_end: &Point2,
     linear_tolerance: f64,
 ) -> bool {
-    let mirrors = |first: Point2, second: Point2| {
-        reflect_point(first, *axis_start, *axis_end)
-            .is_some_and(|reflected| points_close(reflected, second, linear_tolerance))
-    };
     match (first, second) {
         (
             SketchGeometry::Curve(PlanarCurve::Nurbs(first)),
@@ -7296,31 +7298,38 @@ fn reflected_geometry_matches_at_tolerance(
                 sense,
                 ParameterRelation::Affine,
                 EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9,
-                mirrors,
+                |first, second| {
+                    reflect_point(first, *axis_start, *axis_end)
+                        .is_some_and(|image| points_close(image, second, linear_tolerance))
+                },
             )
         }),
-        (
-            SketchGeometry::Curve(PlanarCurve::Point(first)),
-            SketchGeometry::Curve(PlanarCurve::Point(second)),
-        ) => mirrors(first.get(), second.get()),
-        (
-            SketchGeometry::Curve(PlanarCurve::Circle {
-                center: first_center,
-                radius: first_radius,
-            }),
-            SketchGeometry::Curve(PlanarCurve::Circle {
-                center: second_center,
-                radius: second_radius,
-            }),
-        ) => {
-            linear_measurement_matches(first_radius.get(), second_radius.get(), linear_tolerance)
-                && mirrors(first_center.get(), second_center.get())
+        _ => {
+            // The bounds of an elliptical arc are not compared, so it has no
+            // mirror image here.
+            let shape = |geometry: &SketchGeometry| match geometry {
+                SketchGeometry::Curve(
+                    curve @ (PlanarCurve::Point(_)
+                    | PlanarCurve::Line { .. }
+                    | PlanarCurve::Circle { .. }
+                    | PlanarCurve::Arc { .. }),
+                ) => Shape::of_planar(curve),
+                _ => None,
+            };
+            let operands = shape(first).zip(shape(second));
+            let axis = mirror_axis(*axis_start, *axis_end);
+            operands.zip(axis).is_some_and(|((first, second), axis)| {
+                shapes_mirror(first, second, axis, linear_tolerance)
+            })
         }
-        (first, second) => first
-            .segment()
-            .zip(second.segment())
-            .is_some_and(|(first, second)| first.same_points(&second, mirrors)),
     }
+}
+
+/// The line through two points that are far enough apart to give it.
+fn mirror_axis(start: Point2, end: Point2) -> Option<Shape> {
+    Shape::segment([start.u, start.v], [end.u, end.v]).filter(|shape| {
+        matches!(shape, Shape::Line(line) if line.length > Some(EPS_REFLECTION_AXIS_LENGTH))
+    })
 }
 
 const EPS_REFLECTION_AXIS_LENGTH: f64 = 1.0e-9;

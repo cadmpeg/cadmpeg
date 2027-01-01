@@ -66,6 +66,19 @@ pub(super) fn solved_holds(
         .is_some_and(Residual::holds)
 }
 
+/// Whether `first` and `second` mirror each other in `about` within
+/// `linear_tolerance`.
+pub(super) fn shapes_mirror(
+    first: Shape,
+    second: Shape,
+    about: Shape,
+    linear_tolerance: f64,
+) -> bool {
+    first
+        .mirrors(second, about, &Positions(linear_tolerance))
+        .is_some_and(Residual::holds)
+}
+
 /// Whether two points, or a point and the carrier of a line or a circle, meet.
 pub(super) fn shapes_meet(first: Shape, second: Shape, linear_tolerance: f64) -> bool {
     first

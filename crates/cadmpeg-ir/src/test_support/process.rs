@@ -12,7 +12,7 @@ use crate::design::dimension::{Dimension, ParamRef, ParameterRef, RefTarget};
 use crate::design::evaluation::{EvaluationStatus, StateBase, StateDelta};
 use crate::design::names::{NativeName, NativeNameValue};
 use crate::design::parameter::ParameterValue;
-use crate::design::selection::{Anchor, OccurrencePath, PathStep, Picks, Selection, StepRef};
+use crate::design::selection::{Anchor, OccurrencePath, Picks, Selection};
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::CadIr;
 use crate::process::feature::{MachiningFeature, MachiningFeatureClass};
@@ -275,9 +275,9 @@ pub fn place_pin(ir: &mut CadIr) {
 
 pub fn width_through(occurrence: &str) -> ParamRef {
     ParamRef::Design(ParameterRef {
-        through: Some(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
-            design::id("occurrence", occurrence),
-        ))])),
+        through: Some(
+            std::iter::once(design::id("occurrence", occurrence)).collect::<OccurrencePath>(),
+        ),
         ..ParameterRef::new(RefTarget::Parameter(design::id("parameter", "width")))
     })
 }

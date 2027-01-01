@@ -128,9 +128,10 @@ fn input(
 ) -> Option<ConstructionInput> {
     Some(ConstructionInput {
         role: Some(InputRole { subject, relation }),
-        reference: Some(InputReference::Picks(
-            OrderedSelection::named(Anchor::Input, vec![Picked::new(target)]).ok()?,
-        )),
+        reference: Some(InputReference::Picks(OrderedSelection::one(
+            Anchor::Input,
+            Picked::new(target),
+        ))),
         value: match value {
             Some(value) => Some(ScalarDimension::Length(Dimension::Literal(Length::new(
                 value,
@@ -476,9 +477,10 @@ fn axis_inputs(
                 subject: Subject::Whole,
                 relation,
             }),
-            reference: Some(InputReference::Picks(
-                OrderedSelection::named(Anchor::Input, vec![pick]).map_err(|_| Refusal::Input)?,
-            )),
+            reference: Some(InputReference::Picks(OrderedSelection::one(
+                Anchor::Input,
+                pick,
+            ))),
             ..ConstructionInput::new()
         });
     }

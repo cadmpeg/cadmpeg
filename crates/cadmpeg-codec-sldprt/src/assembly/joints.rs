@@ -19,7 +19,7 @@ use cadmpeg_ir::design::construction::{AxisValue, Construction, PlaneValue, Rela
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::{CodecName, NativeName};
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::{
     Alignment, Coupling, Joint, JointConnector, JointKind, JointMotion, JointOffset,
 };
@@ -481,25 +481,11 @@ fn named(picks: Vec<Picked>) -> OrderedSelection {
             distinct.push(pick);
         }
     }
-    match Members::new(distinct) {
-        Ok(members) => Selection {
-            at: Anchor::Current,
-            picks: Picks::Named(members),
-            native: None,
-        },
-        Err(_) => unread(),
-    }
+    Selection::named(Anchor::Current, distinct).unwrap_or_else(|_| unread())
 }
 
 fn unread() -> OrderedSelection {
     Selection::new(Anchor::Current, Picks::Unread)
-}
-
-fn native_name(text: String) -> Option<NativeName> {
-    Some(NativeName::text(
-        cadmpeg_ir::codec_id!("sldprt"),
-        NonBlankString::new(text)?,
-    ))
 }
 
 fn codec_name(name: &str) -> Option<CodecName> {
@@ -527,10 +513,11 @@ fn component_connector(record: &MateRecord, index: usize, tree: &Tree) -> JointC
 }
 
 fn stored_pick(path: Option<&Placed>, name: &str) -> Option<JointConnector> {
+    let target = PickTarget::Native { within: None };
+    let pick = Picked::native_text(target, cadmpeg_ir::codec_id!("sldprt"), name)?;
     Some(JointConnector::Entity(named(vec![Picked {
         context: path.map(Placed::context),
-        native: Some(native_name(name.to_owned())?),
-        ..Picked::new(PickTarget::Native { within: None })
+        ..pick
     }])))
 }
 

@@ -42,9 +42,14 @@ pub(super) fn line(entity: &SketchEntity) -> Option<Straight> {
 /// from the other.
 pub(super) fn line_distance(first: Straight, second: Straight) -> Option<f64> {
     let distance = first.distance(second.through);
-    (first.sine(second) <= SKETCH_POINT_TOLERANCE
-        && first.stays_apart(second, distance, SKETCH_POINT_TOLERANCE))
-    .then_some(distance)
+    first
+        .parallel_at(
+            second,
+            distance,
+            SKETCH_POINT_TOLERANCE,
+            SKETCH_POINT_TOLERANCE,
+        )
+        .then_some(distance)
 }
 
 pub(super) fn shape(entity: &SketchEntity, point: Option<CurvePoint>) -> Option<Shape> {

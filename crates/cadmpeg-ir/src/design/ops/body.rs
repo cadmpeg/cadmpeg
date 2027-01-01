@@ -475,7 +475,7 @@ impl SplitTool {
             Some(pick) => Self::Plane(Box::new(Construction::new(
                 vec![ConstructionInput::coincident(Selection {
                     native: tools.native,
-                    ..Selection::new(tools.at, Picks::Named(Members::one(pick)))
+                    ..Selection::one(tools.at, pick)
                 })],
                 None,
             ))),

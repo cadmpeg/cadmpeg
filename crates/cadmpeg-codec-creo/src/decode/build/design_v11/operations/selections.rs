@@ -25,10 +25,7 @@ pub(super) fn unread<O: MemberOrder>() -> Selection<O> {
 }
 
 fn unread_record<O: MemberOrder>(native: &str) -> Selection<O> {
-    Selection {
-        native: vec![native.to_owned()].try_into().ok(),
-        ..unread()
-    }
+    Selection::unread_native(Anchor::Input, native).unwrap_or_else(|_| unread())
 }
 
 /// A construction input whose reference and role the decoder does not read

@@ -12,7 +12,7 @@ use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, PickContext, PickTarget, Picked, Picks, Selection, Witness,
+    Anchor, PickContext, PickTarget, Picked, Picks, Selection, Witness,
 };
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::document::Model;
@@ -478,9 +478,9 @@ fn connector(
         }),
         ..Picked::new(PickTarget::Native { within: None })
     };
-    Some(JointConnector::Entity(Selection::new(
+    Some(JointConnector::Entity(Selection::one(
         Anchor::Current,
-        Picks::Named(Members::one(pick)),
+        pick,
     )))
 }
 

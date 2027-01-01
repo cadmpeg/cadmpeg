@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{AxisValue, CurveValue, FrameValue, PlaneValue};
+use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
@@ -197,12 +198,13 @@ const ORIGIN: Vector3 = Vector3 {
     z: 0.0,
 };
 
-pub(super) const fn principal(plane: PrincipalPlane) -> PlaneAt {
-    let (normal, x_axis) = match plane {
-        PrincipalPlane::Xy => (UnitVector3::Z_AXIS, UnitVector3::X_AXIS),
-        PrincipalPlane::Yz => (UnitVector3::X_AXIS, UnitVector3::Y_AXIS),
-        PrincipalPlane::Zx => (UnitVector3::Y_AXIS, UnitVector3::Z_AXIS),
+pub(super) fn principal(plane: PrincipalPlane) -> PlaneAt {
+    let (entity, x_axis) = match plane {
+        PrincipalPlane::Xy => (PrincipalEntity::XyPlane, UnitVector3::X_AXIS),
+        PrincipalPlane::Yz => (PrincipalEntity::YzPlane, UnitVector3::Y_AXIS),
+        PrincipalPlane::Zx => (PrincipalEntity::XzPlane, UnitVector3::Z_AXIS),
     };
+    let normal = entity.plane_normal().unwrap_or(UnitVector3::Z_AXIS);
     PlaneAt {
         origin: ORIGIN,
         normal,

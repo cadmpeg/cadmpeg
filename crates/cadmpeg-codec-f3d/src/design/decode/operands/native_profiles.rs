@@ -30,7 +30,6 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::{
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -278,12 +277,9 @@ pub(crate) fn charge_unheld_profiles(features: &[Feature], losses: &mut Vec<Loss
         }
         let records = picks
             .into_iter()
-            .filter_map(|pick| match &pick.native.as_ref()?.value {
-                NativeNameValue::Integers(values) => match values.as_slice() {
-                    [record] => Some(*record),
-                    // Not a record: the slot of a held face or edge.
-                    _ => None,
-                },
+            .filter_map(|pick| match pick.native_integers()? {
+                [record] => Some(*record),
+                // Not a record: the slot of a held face or edge.
                 _ => None,
             })
             .collect::<Vec<_>>();

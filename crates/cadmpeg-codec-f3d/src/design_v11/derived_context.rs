@@ -227,11 +227,7 @@ pub(crate) fn source_selection(
     if picks.is_empty() {
         return None;
     }
-    Some(SetSelection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(picks).ok()?),
-        native: None,
-    })
+    SetSelection::named(Anchor::Current, picks).ok()
 }
 
 /// What the derive operation names for its scopes.

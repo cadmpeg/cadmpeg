@@ -12,9 +12,7 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
-};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, PrincipalEntity, Selection};
 
 use crate::classification::FeatureClass;
 use crate::history::classify::PrincipalPlanes;
@@ -98,10 +96,7 @@ fn on<K: ConstructionKind>(pick: Picked) -> Construction<K> {
             subject: Subject::Whole,
             relation: Relation::Coincident,
         }),
-        reference: Some(InputReference::Picks(Selection::new(
-            Anchor::Input,
-            Picks::Named(Members::one(pick)),
-        ))),
+        reference: Some(InputReference::Picks(Selection::one(Anchor::Input, pick))),
         ..ConstructionInput::new()
     };
     Construction {

@@ -12,7 +12,7 @@ use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::options::{BooleanOp, NativeOption};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection, SetSelection,
+    Anchor, OrderedSelection, PickTarget, Picked, Selection, SetSelection,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
@@ -213,13 +213,8 @@ fn decode_combine(
     insert_real_option(&mut native_options, "boolean_option_2", opt2);
 
     let target: SetSelection = Selection::one(Anchor::Input, body_pick(target_key));
-    let tools: OrderedSelection = Selection::new(
-        Anchor::Input,
-        Picks::Named(
-            Members::new(tool_picks)
-                .map_err(|_| "multibody boolean repeats a tool body pick".to_owned())?,
-        ),
-    );
+    let tools: OrderedSelection = Selection::named(Anchor::Input, tool_picks)
+        .map_err(|_| "multibody boolean repeats a tool body pick".to_owned())?;
     Ok(Combine {
         target: Some(target),
         op: Some(op),

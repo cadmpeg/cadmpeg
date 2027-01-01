@@ -45,7 +45,7 @@ pub(super) fn extract(
     let held = source.and_then(|source| {
         let target = stating.result(source)?;
         let at = anchor(&[source], stating)?;
-        Selection::named(at, vec![pick(target, None)]).ok()
+        Some(Selection::one(at, pick(target, None)))
     });
     let source = held.unwrap_or_else(|| {
         stating.note(&["copy source"], losses);
@@ -171,7 +171,7 @@ pub(super) fn clone(
 ) -> (FeatureOperation, bool) {
     let source = stating.result(&read.source).and_then(|target| {
         let at = anchor(&[&read.source], stating)?;
-        Selection::named(at, vec![pick(target, None)]).ok()
+        Some(Selection::one(at, pick(target, None)))
     });
     let unstated = source.is_none();
     if unstated {
@@ -318,7 +318,7 @@ fn binder_context(context: &ReadBinderContext) -> Option<SetSelection> {
     }
     let path = context.path.as_ref().map(NonBlankString::as_str);
     let named = name_pick(context.object.as_str(), path)?;
-    Selection::named(Anchor::Current, vec![named]).ok()
+    Some(Selection::one(Anchor::Current, named))
 }
 
 fn binder_sources(read: &ReadBinder, stating: &Stating<'_>) -> Option<(SetSelection, bool)> {

@@ -18,7 +18,7 @@ use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, Derivation, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve,
     SketchConstraint, SketchEntity, SketchRelation,
 };
-use cadmpeg_ir::design::sketch_measure::Shape;
+use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::FinitePoint2;
@@ -557,12 +557,16 @@ fn project_keypoint(
     )
 }
 
+/// Whether two points a step `(u, v)` apart have the relation.
 fn points_fit(kind: PointRelationKind, (u, v): (f64, f64)) -> bool {
+    let [first, second] = [Shape::point([0.0, 0.0]), Shape::point([u, v])];
+    let within = dimensions::Within(EPS_POINT_FIT_MM);
     match kind {
-        PointRelationKind::Coincident => u.hypot(v) <= EPS_POINT_FIT_MM,
-        PointRelationKind::Horizontal => v.abs() <= EPS_POINT_FIT_MM,
-        PointRelationKind::Vertical => u.abs() <= EPS_POINT_FIT_MM,
+        PointRelationKind::Coincident => first.meets(second, &within),
+        PointRelationKind::Horizontal => first.one_height(second, &within),
+        PointRelationKind::Vertical => first.one_width(second, &within),
     }
+    .is_some_and(Residual::holds)
 }
 
 /// Whether the saved point is on the line or the circle of `curve`. Another
@@ -749,11 +753,12 @@ fn project_point_on(
         &rctx.sketch.frame,
         curve,
     ) {
-        if rctx
-            .keypoints
-            .coords(&plan_a)
-            .is_some_and(|coords| line.signed_distance(coords).abs() <= EPS_POINT_FIT_MM)
-        {
+        if rctx.keypoints.coords(&plan_a).is_some_and(|(u, v)| {
+            let within = dimensions::Within(EPS_POINT_FIT_MM);
+            Shape::point([u, v])
+                .meets(Shape::Line(line.straight()), &within)
+                .is_some_and(Residual::holds)
+        }) {
             let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
             rctx.emit(
                 constraint_id(rctx.source_profile, object.id),

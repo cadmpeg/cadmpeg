@@ -664,10 +664,7 @@ fn pick(target: PickTarget, native: Option<NativeName>) -> InputReference {
         native,
         ..Picked::new(target)
     };
-    InputReference::Picks(Selection::new(
-        Anchor::Input,
-        Picks::Named(Members::one(pick)),
-    ))
+    InputReference::Picks(Selection::one(Anchor::Input, pick))
 }
 
 fn unread() -> InputReference {

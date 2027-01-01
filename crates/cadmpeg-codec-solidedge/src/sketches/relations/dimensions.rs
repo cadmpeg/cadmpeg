@@ -533,6 +533,19 @@ fn saved_line(curve: &PlanarCurve) -> Option<Straight> {
 
 pub(super) struct SavedGeometry;
 
+/// Saved coordinates that are equal within this length, in millimeters.
+pub(super) struct Within(pub(super) f64);
+
+impl Tolerance for Within {
+    fn length(&self, _: f64) -> f64 {
+        self.0
+    }
+
+    fn angle(&self, _: f64) -> f64 {
+        EPS_ANG_RAD
+    }
+}
+
 impl Tolerance for SavedGeometry {
     fn length(&self, _: f64) -> f64 {
         EPS_DIM_MM
@@ -809,7 +822,7 @@ fn project_linear(
         return Ok(MemberOutcome::Unread("operand not in sketch"));
     };
     if let (Some(l0), Some(l1)) = (saved_line(c0), saved_line(c1)) {
-        if l0.sine(l1) <= EPS_PARALLEL && l0.stays_apart(l1, v_mm, EPS_DIM_MM) {
+        if l0.parallel_at(l1, v_mm, EPS_PARALLEL, EPS_DIM_MM) {
             let relation = SketchRelation::Distance {
                 a: Operand::Entity(id0.clone()),
                 b: Operand::Entity(id1.clone()),

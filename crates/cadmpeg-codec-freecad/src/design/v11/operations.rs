@@ -125,10 +125,9 @@ fn stated_boolean(op: ReadBoolean, anchor: &Anchor) -> Boolean {
 }
 
 fn unread<O: MemberOrder>(native: Option<&str>, anchor: &Anchor) -> Selection<O> {
-    Selection {
-        native: native.and_then(|name| vec![name.to_owned()].try_into().ok()),
-        ..Selection::new(anchor.clone(), Picks::Unread)
-    }
+    native
+        .and_then(|name| Selection::unread_native(anchor.clone(), name).ok())
+        .unwrap_or_else(|| Selection::new(anchor.clone(), Picks::Unread))
 }
 
 fn name_pick(object: &str, part: Option<&str>) -> Option<Picked> {
@@ -189,10 +188,7 @@ fn picked(
     target: PickTarget,
     anchor: &Anchor,
 ) -> Selection<cadmpeg_ir::design::selection::Ordered> {
-    Selection::new(
-        anchor.clone(),
-        Picks::Named(Members::one(pick(target, None))),
-    )
+    Selection::one(anchor.clone(), pick(target, None))
 }
 
 pub(super) type Parameters<'a> = BTreeMap<(&'a FeatureId, &'a str), Vec<&'a DesignParameter>>;

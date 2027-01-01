@@ -33,9 +33,7 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
-};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -366,10 +364,7 @@ pub fn resolved_length(ir: &CadIr, amount: &Dimension<Length>) -> f64 {
 
 /// The selection of `target` alone.
 pub fn picked<O: MemberOrder>(target: PickTarget) -> Selection<O> {
-    Selection::new(
-        Anchor::Input,
-        Picks::Named(Members::one(Picked::new(target))),
-    )
+    Selection::one(Anchor::Input, Picked::new(target))
 }
 
 /// A construction of `inputs` that resolves to `resolved`.

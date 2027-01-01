@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     BendSpec, FlangeWidth, RadiusSide, Relief, ReliefShape, SheetMetal, SheetMetalKind,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SymmetricMeasure, Thickness};
-use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -154,10 +154,7 @@ fn edges(reader: &mut Reader<'_, '_>, profile: u32) -> Result<(OrderedSelection,
         Err(reason) => reader.unread.push(reason),
     }
     Ok((
-        Selection::new(
-            Anchor::Input,
-            Picks::Named(Members::new(picks).map_err(|_| "the edge list is empty")?),
-        ),
+        Selection::named(Anchor::Input, picks).map_err(|_| "the edge list is empty")?,
         run,
     ))
 }

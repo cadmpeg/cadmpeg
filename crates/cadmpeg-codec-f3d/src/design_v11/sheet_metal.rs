@@ -19,7 +19,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::selection::{
-    Keyed, MemberOrder, NativeOwner, PickTarget, Picked, Picks, Selection, SelectionRule,
+    Anchor, Keyed, MemberOrder, NativeOwner, PickTarget, Picked, Picks, Selection, SelectionRule,
     SetSelection,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -1320,10 +1320,7 @@ fn unread_group<O: MemberOrder>(
     });
     let name = group.map_or(source.scope.id.as_str(), |group| group.id.as_str());
     source.unread.push(operand);
-    Selection {
-        native: vec![name.to_owned()].try_into().ok(),
-        ..selections::unread()
-    }
+    Selection::unread_native(Anchor::Input, name).unwrap_or_else(|_| selections::unread())
 }
 
 /// The selection of the members of the group at `record`, or one with no read

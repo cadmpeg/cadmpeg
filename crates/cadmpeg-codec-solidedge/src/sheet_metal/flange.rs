@@ -19,7 +19,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     RadiusSide, Relief, ReliefShape, SheetMetal, SheetMetalKind,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength};
@@ -227,12 +227,9 @@ impl<'a, 'b> Slots<'a, 'b> {
                 combined.extend(members.into_vec());
             }
         }
-        let members = Members::new(combined)
+        let edges = Selection::named(Anchor::Input, combined)
             .map_err(|_| "the flange edge proxies hold no stated edges".to_owned())?;
-        Ok((
-            Selection::new(Anchor::Input, Picks::Named(members)),
-            all_stated,
-        ))
+        Ok((edges, all_stated))
     }
 
     fn edge_length(&self) -> Result<f64, String> {

@@ -284,12 +284,15 @@ impl Straight {
         Some(range)
     }
 
-    /// Whether each end of each segment is `distance` from the other line,
-    /// `within` a length. The directions of the lines are not compared.
+    /// Whether the lines are parallel `distance` apart: the sine of the angle
+    /// between them is at most `sine`, and each end of each segment is
+    /// `distance` from the other line, `within` a length.
     #[must_use]
-    pub fn stays_apart(self, other: Self, distance: f64, within: f64) -> bool {
-        self.ends_across(other)
-            .all(|(end, line)| (line.distance(end) - distance).abs() <= within)
+    pub fn parallel_at(self, other: Self, distance: f64, sine: f64, within: f64) -> bool {
+        self.sine(other) <= sine
+            && self
+                .ends_across(other)
+                .all(|(end, line)| (line.distance(end) - distance).abs() <= within)
     }
 
     fn parallel(self, other: Self, tolerance: &impl Tolerance) -> Residual {
@@ -628,6 +631,18 @@ impl Shape {
             return None;
         };
         Some(Residual::lengths(across(first), across(second), tolerance))
+    }
+
+    /// How far two points are from one height. Other shapes have no answer.
+    #[must_use]
+    pub fn one_height(self, other: Self, tolerance: &impl Tolerance) -> Option<Residual> {
+        self.beside(other, height, tolerance)
+    }
+
+    /// How far two points are from one lying above the other.
+    #[must_use]
+    pub fn one_width(self, other: Self, tolerance: &impl Tolerance) -> Option<Residual> {
+        self.beside(other, width, tolerance)
     }
 
     fn halves(self, of: Self, tolerance: &impl Tolerance) -> Option<Residual> {

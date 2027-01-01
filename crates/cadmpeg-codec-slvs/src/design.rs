@@ -29,9 +29,7 @@ use cadmpeg_ir::design::options::{NativeOption, SolidOutput};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
-};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Selection};
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -549,8 +547,7 @@ fn bump(value: usize, label: &str) -> Result<usize, CodecError> {
 }
 
 fn pick_sketch<O: MemberOrder>(sketch: SketchId) -> Selection<O> {
-    let members = Members::one(Picked::new(PickTarget::Sketch(sketch)));
-    Selection::new(Anchor::Input, Picks::Named(members))
+    Selection::one(Anchor::Input, Picked::new(PickTarget::Sketch(sketch)))
 }
 
 fn resolve_workplane_frame(parsed: &ParsedSlvs, wp_handle: u32) -> Option<FrameBasis> {

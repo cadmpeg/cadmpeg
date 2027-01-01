@@ -40,7 +40,7 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, NativeSelections, PickTarget, Picked, Picks, Selection, SetSelection,
+    Anchor, NativeSelections, PickTarget, Picked, Selection, SetSelection,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
@@ -488,7 +488,7 @@ fn faces_of_feature(
         }),
         ..Picked::new(PickTarget::FeatureResult(feature_id(feature)))
     };
-    let selection = Selection::new(Anchor::Input, Picks::Named(Members::one(pick)));
+    let selection = Selection::one(Anchor::Input, pick);
     Ok((feature, selection))
 }
 

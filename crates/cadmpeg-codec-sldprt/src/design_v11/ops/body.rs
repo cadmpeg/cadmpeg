@@ -99,18 +99,14 @@ impl Reader<'_> {
                         self.context.name(dependency, &self.feature.id);
                     }
                 }
-                let mut picked = Picked::new(PickTarget::Entity(TopoName::Generated {
+                let target = PickTarget::Entity(TopoName::Generated {
                     kind: NameKind::Body,
                     feature: producer,
                     role: None,
                     generator: None,
                     index: None,
-                }));
-                picked.native = Some(NativeName::text(
-                    cadmpeg_ir::codec_id!("sldprt"),
-                    cadmpeg_core::text::NonBlankString::new(resolved.local_ids)?,
-                ));
-                Some(picked)
+                });
+                Picked::native_text(target, cadmpeg_ir::codec_id!("sldprt"), resolved.local_ids)
             })
             .or_else(|| text(path, None))?;
         let picks = named(std::iter::once(Some(picked)))?;
@@ -187,13 +183,9 @@ fn piece_owners(
     if targets.len() == 1 {
         return Some(vec![0; boxes.len()]);
     }
-    let lists = targets.iter().map(|target| match &target.native {
-        Some(NativeName {
-            value: NativeNameValue::Integers(values),
-            ..
-        }) => values.as_slice(),
-        _ => &[],
-    });
+    let lists = targets
+        .iter()
+        .map(|target| target.native_integers().unwrap_or_default());
     let lists = lists.collect::<Vec<_>>();
     // How many leading words the name of each target shares with a face.
     let shared = |piece: &PieceBox, list: &[i64]| {

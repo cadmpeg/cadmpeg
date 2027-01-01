@@ -560,10 +560,8 @@ pub(super) fn native_name(name: &str) -> Option<NativeName> {
 }
 
 fn pick(name: &str) -> Option<Picked> {
-    Some(Picked {
-        native: Some(native_name(name)?),
-        ..Picked::new(PickTarget::Native { within: None })
-    })
+    let target = PickTarget::Native { within: None };
+    Picked::native_text(target, cadmpeg_ir::codec_id!("nx"), name)
 }
 
 fn selected<O: MemberOrder>(native: &str, picks: Option<Vec<Picked>>) -> Selection<O> {

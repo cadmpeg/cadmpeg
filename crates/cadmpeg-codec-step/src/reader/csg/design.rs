@@ -22,9 +22,7 @@ use cadmpeg_ir::design::ops::swept::{
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
-};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Vector3;
@@ -367,8 +365,7 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
 }
 
 fn single<O: MemberOrder>(at: Anchor, pick: Picked) -> Selection<O> {
-    let picks = Picks::Named(Members::one(pick));
-    Selection::new(at, picks)
+    Selection::one(at, pick)
 }
 
 fn step_name(id: u64) -> NativeName {

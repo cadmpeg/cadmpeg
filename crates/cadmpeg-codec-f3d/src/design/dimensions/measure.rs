@@ -56,7 +56,8 @@ pub(in crate::design) fn separation(
         (Shape::Line(first), Shape::Line(second)) => {
             let distance = first.distance(second.through);
             let within = length_tolerance(distance, linear_tolerance);
-            (parallel(first, second) && first.stays_apart(second, distance, within))
+            first
+                .parallel_at(second, distance, EPS_PARALLEL_LINES, within)
                 .then_some(distance)
         }
         _ => first.distance(second),
@@ -76,7 +77,7 @@ pub(super) fn separated_by(
         && match (first, second) {
             (Shape::Line(first), Shape::Line(second)) => {
                 let within = length_tolerance(measured.max(expected.abs()), linear_tolerance);
-                first.stays_apart(second, expected.abs(), within)
+                first.parallel_at(second, expected.abs(), EPS_PARALLEL_LINES, within)
             }
             _ => true,
         }

@@ -13,7 +13,7 @@ mod documents;
 mod pairs;
 
 use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId};
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::queries::presence::Absence;
 use cadmpeg_ir::transform::Transform;
@@ -177,9 +177,5 @@ pub fn body(key: &str) -> BodyId {
 /// The path of the occurrences `keys`.
 #[must_use]
 pub fn occurrence_path(keys: &[&str]) -> OccurrencePath {
-    OccurrencePath(
-        keys.iter()
-            .map(|key| PathStep::new(StepRef::Occurrence(occurrence(key))))
-            .collect(),
-    )
+    keys.iter().map(|key| occurrence(key)).collect()
 }

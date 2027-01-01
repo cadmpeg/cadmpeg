@@ -38,11 +38,9 @@ pub(crate) fn body_operation_ir(operation: &serde_json::Value) -> CadIr {
     );
     let mut ir = decoded.ir().clone();
     ir.source = None;
-    let selection = Selection::new(
+    let selection = Selection::one(
         Anchor::Input,
-        Picks::Named(Members::one(Picked::new(PickTarget::FeatureResult(
-            ir.design.features[0].id.clone(),
-        )))),
+        Picked::new(PickTarget::FeatureResult(ir.design.features[0].id.clone())),
     );
     match &mut ir.design.features[1].definition.operation {
         FeatureOperation::Pattern(pattern) => {
@@ -710,17 +708,15 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
         panic!()
     };
     plane.inputs.push(ConstructionInput {
-        reference: Some(InputReference::Picks(Selection::new(
+        reference: Some(InputReference::Picks(Selection::one(
             Anchor::Input,
-            Picks::Named(Members::one(Picked::new(PickTarget::Entity(
-                TopoName::Generated {
-                    kind: NameKind::Face,
-                    feature,
-                    role: Some(GenerationRole::End),
-                    generator: None,
-                    index: None,
-                },
-            )))),
+            Picked::new(PickTarget::Entity(TopoName::Generated {
+                kind: NameKind::Face,
+                feature,
+                role: Some(GenerationRole::End),
+                generator: None,
+                index: None,
+            })),
         ))),
         ..ConstructionInput::new()
     });
@@ -1089,12 +1085,12 @@ fn revolve_of(sketch: &serde_json::Value) -> CadIr {
     };
     let axis = Construction {
         inputs: vec![ConstructionInput {
-            reference: Some(InputReference::Picks(Selection::new(
+            reference: Some(InputReference::Picks(Selection::one(
                 Anchor::Input,
-                Picks::Named(Members::one(Picked::new(PickTarget::Principal {
+                Picked::new(PickTarget::Principal {
                     entity: PrincipalEntity::YAxis,
                     container: None,
-                }))),
+                }),
             ))),
             ..ConstructionInput::new()
         }],
@@ -1214,9 +1210,9 @@ pub(super) fn shell_ir() -> CadIr {
     let FeatureOperation::Shell(shell) = &mut ir.design.features[1].definition.operation else {
         panic!()
     };
-    shell.removed = Selection::new(
+    shell.removed = Selection::one(
         Anchor::Input,
-        Picks::Named(Members::one(Picked {
+        Picked {
             witness: Some(Witness {
                 point: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                     10.0, 10.0, 20.0,
@@ -1231,7 +1227,7 @@ pub(super) fn shell_ir() -> CadIr {
                 generator: None,
                 index: None,
             }))
-        })),
+        },
     );
     let Some(Thickness::OneSide { value, .. }) = &mut shell.thickness else {
         panic!()
@@ -1577,15 +1573,15 @@ pub(super) fn isolated_fillet_ir() -> CadIr {
         let FilletSet::Edges { edges, .. } = &mut fillet.sets[0] else {
             panic!()
         };
-        *edges = Selection::new(
+        *edges = Selection::one(
             Anchor::Input,
-            Picks::Named(Members::one(Picked {
+            Picked {
                 witness: Some(Witness {
                     point: Some(FinitePoint3::new(Point3::from(point)).unwrap()),
                     ..Witness::default()
                 }),
                 ..Picked::new(PickTarget::FeatureResult(target.clone()))
-            })),
+            },
         );
     }
     ir

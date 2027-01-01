@@ -25,7 +25,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::names::{CodecName, NameEntry, NameTable, NativeName, TopoName};
+use cadmpeg_ir::design::names::{CodecName, NameEntry, NameTable, TopoName};
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::dressup::{
     Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
@@ -1953,12 +1953,9 @@ fn new_solid_output() -> SolidOutput {
 }
 
 fn picked_native(label: &str) -> Picked {
-    let native =
-        NonBlankString::new(label).map(|name| NativeName::text(cadmpeg_ir::codec_id!("vwx"), name));
-    Picked {
-        native,
-        ..Picked::new(PickTarget::Native { within: None })
-    }
+    let target = PickTarget::Native { within: None };
+    let named = Picked::native_text(target.clone(), cadmpeg_ir::codec_id!("vwx"), label);
+    named.unwrap_or_else(|| Picked::new(target))
 }
 
 fn make_feature(id: FeatureId, operation: FeatureOperation) -> Feature {

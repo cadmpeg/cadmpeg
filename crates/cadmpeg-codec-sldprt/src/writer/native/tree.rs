@@ -215,12 +215,12 @@ impl PrincipalPlane {
         }
     }
 
+    /// The rows of the rotation whose columns are the [axes](Self::axes), where
+    /// the plane is not the front one.
     pub(super) fn reference_rotation(self) -> Option<[f64; 9]> {
-        match self {
-            Self::Front => None,
-            Self::Top => Some([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0]),
-            Self::Right => Some([-0.0, 0.0, 1.0, -0.0, 1.0, 0.0, -1.0, 0.0, 0.0]),
-        }
+        let axes = self.axes();
+        // Adding zero gives every zero the positive sign.
+        (self != Self::Front).then(|| std::array::from_fn(|at| axes[at % 3][at / 3] + 0.0))
     }
 
     /// The u axis, v axis and normal of the plane's frame.

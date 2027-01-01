@@ -40,7 +40,7 @@ use crate::slots::{is, single_side};
 use crate::units::MM_PER_M;
 use cadmpeg_ir::design::ops::sheet_metal::RadiusSide;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
 use cadmpeg_ir::scalar::Angle;
 
 pub(crate) const STREAM: &str = "CustomPropertyVariableInfo";
@@ -643,11 +643,9 @@ fn insert_bend(
             Err(reason) => unread_options.push(format!("{name}: {reason}")),
         }
     }
-    let line = Selection::new(
+    let line = Selection::one(
         Anchor::Input,
-        Picks::Named(Members::one(Picked::new(PickTarget::SketchEntity(
-            line_entity.id.clone(),
-        )))),
+        Picked::new(PickTarget::SketchEntity(line_entity.id.clone())),
     );
     Ok((
         FeatureOperation::SheetMetal(Box::new(SheetMetal {

@@ -3889,12 +3889,7 @@ fn plane_reference(
         "PartDesign::Plane" | "App::Plane" => z_axis,
         "PartDesign::CoordinateSystem" => match selector {
             None => z_axis,
-            Some(name) => match datum_part(name)? {
-                PrincipalEntity::XyPlane => z_axis,
-                PrincipalEntity::XzPlane => y_axis,
-                PrincipalEntity::YzPlane => x_axis,
-                _ => return None,
-            },
+            Some(name) => [x_axis, y_axis, z_axis][datum_part(name)?.normal_axis()?],
         },
         kind if is_sketch(kind) => match selector {
             None => z_axis,

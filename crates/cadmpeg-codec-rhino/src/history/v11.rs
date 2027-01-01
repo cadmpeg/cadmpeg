@@ -16,7 +16,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::{Anchor, Members, Picked, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, Picked, Selection};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -365,10 +365,8 @@ impl History<'_> {
                 self.pick(object)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(NativeOption::Selection(Selection::new(
-            at,
-            Picks::Named(Members::new(picks).map_err(CodecError::malformed)?),
-        )))
+        let selection = Selection::named(at, picks).map_err(CodecError::malformed)?;
+        Ok(NativeOption::Selection(selection))
     }
 }
 

@@ -9,7 +9,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sheet_metal::{BendSpec, SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
 use cadmpeg_ir::CadIr;
 
 use crate::design_v11::operations::edge_witness;
@@ -83,14 +83,8 @@ pub(crate) fn definition<'a>(
         });
     }
     let native = |text: String| -> Result<_, CodecError> {
-        Ok(Selection {
-            native: Some(
-                vec![text]
-                    .try_into()
-                    .map_err(|_| CodecError::malformed("Inventor contour selection is blank"))?,
-            ),
-            ..Selection::new(Anchor::Input, Picks::Unread)
-        })
+        Selection::unread_native(Anchor::Input, text)
+            .map_err(|_| CodecError::malformed("Inventor contour selection is blank"))
     };
     let edges = Selection {
         native: Some(
@@ -98,10 +92,7 @@ pub(crate) fn definition<'a>(
                 .try_into()
                 .map_err(|_| CodecError::malformed("Inventor contour attachment is blank"))?,
         ),
-        ..Selection::new(
-            Anchor::Input,
-            Picks::Named(Members::new(picks).map_err(CodecError::malformed)?),
-        )
+        ..Selection::named(Anchor::Input, picks).map_err(CodecError::malformed)?
     };
     let controls = source.id();
     let controls = cadmpeg_core::text::NonBlankString::new(controls)

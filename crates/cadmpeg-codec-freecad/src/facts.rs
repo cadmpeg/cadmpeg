@@ -264,10 +264,8 @@ pub(crate) fn native_name_from(value: NativeNameValue) -> NativeName {
 }
 
 pub(crate) fn native_pick(within: Option<NativeOwner>, name: &str) -> Option<Picked> {
-    Some(Picked {
-        native: Some(native_name(name)?),
-        ..Picked::new(PickTarget::Native { within })
-    })
+    let target = PickTarget::Native { within };
+    Picked::native_text(target, cadmpeg_ir::codec_id!("freecad"), name)
 }
 
 fn is_picture(property: &PropertyRecord) -> bool {

@@ -165,12 +165,11 @@ impl<'a> Reader<'a> {
             WalkedEntity::BodyIds(ids) => return self.numbered(NameKind::Body, ids),
             WalkedEntity::Edge(lists) => (self.edge_name(lists)?, lists),
             WalkedEntity::Identity(hop) => {
-                let mut picked = Picked::new(PickTarget::Entity(self.identity_name(hop)?));
-                picked.native = Some(NativeName::from_text(
+                return Picked::native_text(
+                    PickTarget::Entity(self.identity_name(hop)?),
                     cadmpeg_ir::codec_id!("sldprt"),
                     identity_text(hop),
-                )?);
-                return Some(picked);
+                );
             }
             WalkedEntity::Corner(hops) => {
                 let names = hops.iter().map(|hop| self.identity_name(hop));
@@ -685,10 +684,7 @@ impl<'a> Reader<'a> {
     }
 
     pub(super) fn picked<O: MemberOrder>(target: PickTarget) -> Selection<O> {
-        Selection::new(
-            Anchor::Input,
-            Picks::Named(Members::one(Picked::new(target))),
-        )
+        Selection::one(Anchor::Input, Picked::new(target))
     }
 
     pub(super) fn sketch_of(&self, record: &str) -> Option<SketchId> {

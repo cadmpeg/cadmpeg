@@ -172,12 +172,7 @@ impl Mechanism<'_> {
                 .collect::<Option<Vec<_>>>()?;
             Selection::named(Anchor::Current, picks).ok()
         };
-        stated().or_else(|| {
-            Some(Selection {
-                native: vec![record.to_string()].try_into().ok(),
-                ..Selection::new(Anchor::Current, Picks::Unread)
-            })
-        })
+        stated().or_else(|| Selection::unread_native(Anchor::Current, record.to_string()).ok())
     }
 
     /// The joint that `record` couples two others by. The second coordinate
@@ -298,11 +293,7 @@ impl Mechanism<'_> {
         let (connectors, joints) = if a == b {
             (self.joints.get(&a)?.connectors.clone(), None)
         } else {
-            let picks = order.map(|joint| {
-                Picked::new(PickTarget::Feature(make::feature_id(&format!(
-                    "joint:{joint}"
-                ))))
-            });
+            let features = order.map(|joint| make::feature_id(&format!("joint:{joint}")));
             let member = |joint: u64, other: u64| {
                 let known = self.joints.get(&joint)?;
                 let on = |record: &Value, side: &str| record.get(side)?.get("occurrence").cloned();
@@ -326,7 +317,7 @@ impl Mechanism<'_> {
             (
                 // The part of each joint that the other joint does not hold.
                 [member(order[0], order[1])?, member(order[1], order[0])?],
-                Some(Selection::named(Anchor::Current, picks.into()).ok()?),
+                Some(OrderedSelection::features(features).ok()?),
             )
         };
         let joint = Joint {

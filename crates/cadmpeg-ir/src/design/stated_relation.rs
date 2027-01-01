@@ -20,7 +20,7 @@ use super::ops::sketch::{
     SketchConstraint, SketchRelation, SketchSpace, SpatialCurve,
 };
 use super::options::{NativeOption, NativeOptions};
-use super::selection::{Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection};
+use super::selection::{Anchor, PickTarget, Picked, PrincipalEntity, Selection};
 use super::units::Quantity;
 use crate::ids::{Identity, IdentityKeyTail};
 use crate::scalar::{Angle, FiniteReal, Length};
@@ -874,10 +874,7 @@ impl StoredOperand<'_> {
             native: Some(NativeName { codec, value }),
             ..Picked::new(PickTarget::Native { within: None })
         };
-        Operand::Model(Box::new(Selection::new(
-            at.clone(),
-            Picks::Named(Members::one(pick)),
-        )))
+        Operand::Model(Box::new(Selection::one(at.clone(), pick)))
     }
 
     /// What the record stores of `operands` beside the records that they

@@ -9,7 +9,7 @@ use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
-use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::box_document;
@@ -37,11 +37,9 @@ pub(super) fn suppressed_body_remove() -> Vec<u8> {
             .unwrap(),
     );
     let producer = decoded.ir().design.features[1].id.clone();
-    let bodies = Selection::new(
+    let bodies = Selection::one(
         Anchor::Input,
-        Picks::Named(Members::one(Picked::new(PickTarget::FeatureResult(
-            producer,
-        )))),
+        Picked::new(PickTarget::FeatureResult(producer)),
     );
     {
         let mut ir = decoded.ir_mut();

@@ -389,11 +389,7 @@ impl<'a> Reader<'a> {
         if selected.is_empty() {
             return None;
         }
-        let selection = cadmpeg_ir::design::selection::Selection::new(
-            Anchor::Input,
-            Picks::Named(Members::new(selected).ok()?),
-        );
-        Some(selection)
+        cadmpeg_ir::design::selection::Selection::named(Anchor::Input, selected).ok()
     }
 }
 

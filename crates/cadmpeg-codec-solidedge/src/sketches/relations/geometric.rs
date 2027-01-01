@@ -12,14 +12,14 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
     Contact, Operand, Planar, PlanarCurve, SketchOffset, SketchRelation,
 };
-use cadmpeg_ir::design::sketch_measure::{Residual, Shape, Tolerance};
+use cadmpeg_ir::design::sketch_measure::{Residual, Shape, Straight, Tolerance};
 use cadmpeg_ir::design::stated_relation::EntityClass;
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::numeric::planar::segment::{counterclockwise_sweep, sweeps_share_an_angle};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::super::current_members::curve_ends;
-use super::dimensions::SavedGeometry;
+use super::dimensions::{SavedGeometry, Within};
 use super::operands::{self, Form};
 use super::origin_proxy;
 use super::{
@@ -281,11 +281,14 @@ fn project_pair(
             proxy_member,
         ) {
             if let Some((curve_id, curve)) = rctx.sketch.curves.get(&curve_member) {
+                let reference = Shape::Line(line.straight());
                 let fits = match (kind, curve) {
                     (PairKind::Collinear, PlanarCurve::Line { start, end }) => {
-                        let (a, b) = (start.get(), end.get());
-                        line.signed_distance((a.u, a.v)).abs() <= EPS_OFFSET_MM
-                            && line.signed_distance((b.u, b.v)).abs() <= EPS_OFFSET_MM
+                        [start.get(), end.get()].into_iter().all(|end| {
+                            Shape::point([end.u, end.v])
+                                .meets(reference, &Within(EPS_OFFSET_MM))
+                                .is_some_and(Residual::holds)
+                        })
                     }
                     (
                         PairKind::Tangent,
@@ -293,7 +296,9 @@ fn project_pair(
                         | PlanarCurve::Arc { center, radius, .. },
                     ) => {
                         let c = center.get();
-                        (line.signed_distance((c.u, c.v)).abs() - radius.get()).abs() <= EPS_TAN_MM
+                        Shape::circle([c.u, c.v], radius.get(), None)
+                            .tangent(reference, &Within(EPS_TAN_MM))
+                            .is_some_and(Residual::holds)
                     }
                     _ => false,
                 };
@@ -827,27 +832,18 @@ fn sweep(curve: &PlanarCurve) -> Option<[f64; 2]> {
 fn signed_offset(src: &PlanarCurve, dst: &PlanarCurve) -> Option<f64> {
     match (src, dst) {
         (PlanarCurve::Line { start: s0, end: s1 }, PlanarCurve::Line { start: d0, end: d1 }) => {
-            let (s0, s1, d0, d1) = (s0.get(), s1.get(), d0.get(), d1.get());
-            let (sx, sy) = (s1.u - s0.u, s1.v - s0.v);
-            let (dx, dy) = (d1.u - d0.u, d1.v - d0.v);
-            let (sl, dl) = (sx.hypot(sy), dx.hypot(dy));
-            if sl <= EPS_DIST_MM || dl <= EPS_DIST_MM {
-                return None;
-            }
-            let (ux, uy) = (sx / sl, sy / sl);
-            let (vx, vy) = (dx / dl, dy / dl);
-            if (ux * vy - uy * vx).abs() > EPS_PARALLEL {
-                return None;
-            }
-            // The distance of `point` to the left of the line through `at`.
-            let left = |(at, x, y): (Point2, f64, f64), point: Point2| {
-                (point.v - at.v) * x - (point.u - at.u) * y
+            let line = |start: Point2, end: Point2| {
+                let [start, end] = [start, end].map(|at| Vector3::new(at.u, at.v, 0.0));
+                Straight::segment(start, end).filter(|line| line.length > Some(EPS_DIST_MM))
             };
-            let even = |line, [first, last]: [Point2; 2]| {
-                (left(line, first) - left(line, last)).abs() <= EPS_OFFSET_MM
-            };
-            let source = (s0, ux, uy);
-            (even(source, [d0, d1]) && even((d0, vx, vy), [s0, s1])).then(|| left(source, d0))
+            let (s0, d0) = (s0.get(), d0.get());
+            let source = line(s0, s1.get())?;
+            let other = line(d0, d1.get())?;
+            let along = source.direction;
+            let offset = (d0.v - s0.v) * along.x - (d0.u - s0.u) * along.y;
+            source
+                .parallel_at(other, offset.abs(), EPS_PARALLEL, EPS_OFFSET_MM)
+                .then_some(offset)
         }
         (
             PlanarCurve::Circle {

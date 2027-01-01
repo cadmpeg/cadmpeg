@@ -20,7 +20,7 @@ use cadmpeg_ir::design::ops::assembly::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, OrderedSelection, PathStep, Picked, Picks, Selection, StepRef,
+    Anchor, OccurrencePath, OrderedSelection, PathStep, Picked, Selection, StepRef,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -504,8 +504,7 @@ fn read_mirror(
             object_list(pending),
         );
     }
-    let seeds: OrderedSelection =
-        Selection::new(Anchor::Input, Picks::Named(Members::new(seed_picks).ok()?));
+    let seeds: OrderedSelection = Selection::named(Anchor::Input, seed_picks).ok()?;
     let feature = Feature {
         name: (!name.is_empty()).then_some(name),
         unstated: incomplete.then_some(cadmpeg_ir::topology::Unstated::Members),
