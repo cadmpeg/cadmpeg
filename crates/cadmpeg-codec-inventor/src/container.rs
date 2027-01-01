@@ -8,7 +8,7 @@ use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{
     CompoundClassId, CompoundEntry, CompoundPaths, CompoundSnapshot, CompoundStreamId,
 };
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 
@@ -150,9 +150,10 @@ fn has_companion_corroboration(path: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReferenceModel {
     pub(crate) name: String,
-    /// Present if the bytes of the name allow another start or end. It holds the
-    /// other names that a count inside the name gives.
-    pub(crate) doubt: Option<BTreeSet<String>>,
+    /// Present if the bytes of the name allow another start or end. Each count
+    /// inside the name gives a shorter name: the number of first characters that
+    /// it leaves out.
+    pub(crate) doubt: Option<Vec<usize>>,
 }
 
 pub(crate) struct InventorContainer<'a> {
@@ -325,11 +326,8 @@ impl<'a> InventorContainer<'a> {
                             continue;
                         };
                         if seen.insert((model.name.to_ascii_lowercase(), model.doubt.clone())) {
-                            let operation = "retain Inventor reference name";
-                            for reading in model.doubt.iter().flatten() {
-                                ctx.retain_bytes(u64_from_index(reading.len()), operation)?;
-                            }
-                            let name = ctx.retain_text(&model.name, operation)?;
+                            let name =
+                                ctx.retain_text(&model.name, "retain Inventor reference name")?;
                             models.push(ReferenceModel { name, ..model });
                         }
                     }
@@ -436,19 +434,22 @@ fn names_in<'a, T>(
                 let spaces = text.bytes().rev().take_while(|byte| *byte == b' ');
                 let nul = after.and_then(latin).filter(|byte| *byte == 0);
                 let tail = spaces.chain(nul).count();
-                let counts = name.bytes().rev().enumerate().skip(5);
-                let readings: BTreeSet<_> = counts
-                    .filter_map(|(rest, count)| {
-                        let extra = usize::from(count).checked_sub(rest)?;
-                        let start = name.len().checked_sub(rest)?;
-                        name.get(start..).filter(|_| extra <= tail)
+                let mut shorter: Vec<_> = name
+                    .bytes()
+                    .enumerate()
+                    .filter_map(|(index, count)| {
+                        let (_, rest) = name.split_at_checked(index.checked_add(1)?)?;
+                        let extra = usize::from(count).checked_sub(rest.len())?;
+                        let reading = rest.trim_start();
+                        (extra <= tail && reading.len() > 4)
+                            .then(|| name.len().checked_sub(reading.len()))?
                     })
-                    .map(|reading| reading.trim_start().to_owned())
                     .collect();
-                let doubtful = cut_before || after.is_some_and(fits_path) || !readings.is_empty();
+                shorter.dedup();
+                let doubtful = cut_before || after.is_some_and(fits_path) || !shorter.is_empty();
                 ReferenceModel {
                     name: name.to_owned(),
-                    doubt: doubtful.then_some(readings),
+                    doubt: doubtful.then_some(shorter),
                 }
             });
             Some([unread.then_some(None), model.map(Some)])

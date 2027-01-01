@@ -5,15 +5,11 @@
 
 use cadmpeg_container::compound::CompoundClassId;
 use cadmpeg_container::property_set::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
-use cadmpeg_core::decode::{
-    DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, InspectOptions, ResourceDimension,
-};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, InspectOptions};
 use cadmpeg_core::dialect::Admission;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::DecodeFailure;
 use cadmpeg_test_support::bytes::push_fields;
 
 use crate::container::{
@@ -21,7 +17,7 @@ use crate::container::{
     INVENTOR_PRESENTATION_CLASS,
 };
 use crate::loss::InventorLossCode;
-use crate::test_support::quoted_names;
+use crate::test_support::name_readings;
 use crate::test_support::test_fixtures::{
     acis_sphere_kernel_stream, build_cfb, companion_rse_streams, primary_envelope_fixture,
     primary_envelope_fixture_with_amdc_design_version, CompanionSegmentSpec,
@@ -292,9 +288,8 @@ fn a_long_reference_stream_states_the_models_after_its_first_bytes() {
     );
 }
 
-/// The external models, the names that the note of each
-/// `reference.name-assumed` loss quotes, and the number of
-/// `reference.name-unread` losses.
+/// The external models, the readings of each name in the notes of
+/// `reference.name-assumed`, and the number of `reference.name-unread` losses.
 fn reference_names(refs: Vec<u8>) -> (Vec<String>, Vec<Vec<String>>, usize) {
     let decoded = InventorCodec
         .decode(
@@ -307,7 +302,7 @@ fn reference_names(refs: Vec<u8>) -> (Vec<String>, Vec<Vec<String>>, usize) {
         losses.filter(move |loss| loss.code == code.kind())
     };
     let assumed = losses(InventorLossCode::ReferenceNameAssumed)
-        .map(|loss| quoted_names(&loss.message))
+        .flat_map(|loss| name_readings(&loss.message))
         .collect();
     let unread = losses(InventorLossCode::ReferenceNameUnread).count();
     let models = external_paths(&decoded)
@@ -327,7 +322,8 @@ fn a_reference_name_that_can_start_or_end_elsewhere_is_reported() {
     let (models, assumed, unread) =
         reference_names(utf16le_bytes(&["Gehäuse.ipt", "R&D.iam", "part.ipt"]));
     assert_eq!(models, ["use.ipt", "D.iam", "part.ipt"]);
-    assert_eq!((assumed, unread), (vec![models[..2].to_vec()], 0));
+    assert_eq!(assumed, [["use.ipt"], ["D.iam"]]);
+    assert_eq!(unread, 0);
 
     let (models, assumed, unread) =
         reference_names(utf16le_bytes(&["Gehäuseä.ipt", "筐体.iam", "part.ipt"]));
@@ -350,39 +346,6 @@ fn the_note_of_an_assumed_reference_name_holds_the_stored_name() {
     assert_eq!(models, [format!("1{stored}")]);
     assert_eq!((assumed.len(), unread), (1, 0));
     assert!(assumed[0].contains(&stored), "{assumed:?}");
-}
-
-/// A name has 131 characters. In the crafted names, each character whose
-/// position allows it equals the number of characters after it, so a name has
-/// more than 5000 bytes of readings.
-#[test]
-fn the_readings_of_reference_names_are_charged_as_retained_bytes() {
-    let crafted: String = (5..=122_u8)
-        .rev()
-        .map(|rest| match char::from(rest) {
-            ch if ch.is_ascii_alphanumeric() || r"_-./\: ()".contains(ch) => ch,
-            _ => 'a',
-        })
-        .collect();
-    let plain = "_".repeat(crafted.len());
-    let decode = |stem: &str| {
-        let names: Vec<String> = (0..300).map(|n| format!("{n:07}x{stem}a.ipt")).collect();
-        let refs = names.join("\0").into_bytes();
-        let mut options = DecodeOptions::default();
-        options.policy.limits.max_retained_bytes = 1 << 20;
-        InventorCodec.decode(
-            &mut std::io::Cursor::new(&idw_with(31, refs, Vec::new())),
-            &options,
-        )
-    };
-    let decoded = decode(&plain).expect("the names fit the limit");
-    assert_eq!(external_paths(&decoded).len(), 300);
-    assert!(matches!(
-        decode(&crafted),
-        Err(DecodeFailure::Codec(CodecError::ResourceLimit(limit)))
-            if limit.dimension == ResourceDimension::RetainedBytes
-                && limit.operation == "retain Inventor reference name"
-    ));
 }
 
 /// The u32 value 50 after the text is `2` and a NUL unit, and the value 58 is `:`.

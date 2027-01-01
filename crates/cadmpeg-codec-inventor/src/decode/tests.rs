@@ -23,7 +23,7 @@ use crate::container::ReferenceModel;
 use crate::loss::InventorLossCode;
 use crate::native::{DatabaseIssueRecord, DatabaseRecord, DatabaseReferenceRecord};
 use crate::property_set::{Property, PropertyValue};
-use crate::test_support::quoted_names;
+use crate::test_support::name_readings;
 use crate::test_support::test_fixtures::{
     acis_sphere_kernel_stream, fixture, primary_envelope_fixture,
     primary_envelope_fixture_with_design, primary_envelope_fixture_with_drawing,
@@ -817,15 +817,15 @@ fn unmapped_support_chart_charges_support_chart_loss() {
 
 #[test]
 fn a_doubtful_reference_name_is_assumed_only_if_no_other_source_states_it() {
-    let doubtful = |name: &str, others: &[&str]| ReferenceModel {
+    let doubtful = |name: &str, shorter: &[usize]| ReferenceModel {
         name: name.to_owned(),
-        doubt: Some(others.iter().map(|other| (*other).to_owned()).collect()),
+        doubt: Some(shorter.to_vec()),
     };
     let references = [
         doubtful("use.ipt", &[]),
-        doubtful("1plate.ipt", &["late.ipt", "plate.ipt"]),
+        doubtful("1plate.ipt", &[1, 2]),
         doubtful("frame.iam", &[]),
-        doubtful("FRAME.iam", &["RAME.iam"]),
+        doubtful("FRAME.iam", &[1]),
         doubtful("part.ipt", &[]),
         ReferenceModel {
             name: "Part.ipt".to_owned(),
@@ -835,7 +835,10 @@ fn a_doubtful_reference_name_is_assumed_only_if_no_other_source_states_it() {
     let collect = |database: &[DatabaseReferenceRecord]| {
         let (models, assumed) =
             collect_companion_referenced_models(&references, &[], database, &[]);
-        let readings: Vec<Vec<String>> = assumed.iter().map(|names| quoted_names(names)).collect();
+        let readings: Vec<Vec<String>> = assumed
+            .iter()
+            .flat_map(|names| name_readings(names))
+            .collect();
         (models, readings)
     };
     let (models, readings) = collect(&[]);
@@ -844,7 +847,7 @@ fn a_doubtful_reference_name_is_assumed_only_if_no_other_source_states_it() {
         readings,
         [
             vec!["use.ipt"],
-            vec!["1plate.ipt", "late.ipt", "plate.ipt"],
+            vec!["1plate.ipt", "plate.ipt", "late.ipt"],
             vec!["frame.iam"],
             vec!["FRAME.iam", "RAME.iam"],
         ]
@@ -864,6 +867,6 @@ fn a_doubtful_reference_name_is_assumed_only_if_no_other_source_states_it() {
     assert_eq!(models, ["FRAME.iam", "use.ipt", "1plate.ipt", "part.ipt"]);
     assert_eq!(
         readings,
-        [vec!["use.ipt"], vec!["1plate.ipt", "late.ipt", "plate.ipt"],]
+        [vec!["use.ipt"], vec!["1plate.ipt", "plate.ipt", "late.ipt"],]
     );
 }

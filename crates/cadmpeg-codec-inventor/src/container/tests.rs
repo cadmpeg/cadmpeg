@@ -105,13 +105,18 @@ fn cut(name: &str) -> ReferenceModel {
 fn counting(name: &str, others: &[&str]) -> ReferenceModel {
     ReferenceModel {
         name: name.to_owned(),
-        doubt: Some(others.iter().map(|other| (*other).to_owned()).collect()),
+        doubt: Some(
+            others
+                .iter()
+                .map(|other| name.strip_suffix(other).expect("a shorter name").len())
+                .collect(),
+        ),
     }
 }
 
 #[test]
 fn a_reference_name_is_in_doubt_only_if_its_bytes_allow_another_start_or_end() {
-    let [n35, n48, n49, n58] = [35, 48, 49, 58].map(name_of_length);
+    let [n31, n35, n47, n48, n49, n58] = [31, 35, 47, 48, 49, 58].map(name_of_length);
     let colon = 58_u16.to_le_bytes().to_vec();
     let value = 50_u32.to_le_bytes().to_vec();
     let cases: Vec<(Vec<u8>, Vec<Option<ReferenceModel>>)> = vec![
@@ -162,6 +167,15 @@ fn a_reference_name_is_in_doubt_only_if_its_bytes_allow_another_start_or_end() {
         (
             utf16(&format!("1{n48}")),
             vec![Some(stated(&format!("1{n48}")))],
+        ),
+        // The readings have no outer spaces. A space is 32.
+        (
+            counted(&format!("  {n47}")),
+            vec![Some(counting(&format!("1  {n47}"), &[&n47]))],
+        ),
+        (
+            utf16(&format!("a  {n31}\0")),
+            vec![Some(counting(&format!("a  {n31}"), &[&n31]))],
         ),
         (counted("part.ipt:1"), vec![]),
         // `2` is 50, the low unit of the u32 value after the text.

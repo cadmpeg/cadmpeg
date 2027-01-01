@@ -4286,10 +4286,14 @@ fn collect_companion_referenced_models(
         if push(name) {
             searched.insert(key.clone());
         }
-        if let (Some(others), true) = (doubt, searched.contains(&key) && !stated.contains(&key)) {
-            let readings = std::iter::once(name).chain(others);
-            let quoted: Vec<_> = readings.map(|name| format!("\"{name}\"")).collect();
-            assumed.push(quoted.join(" or "));
+        if let (Some(shorter), true) = (doubt, searched.contains(&key) && !stated.contains(&key)) {
+            let numbers: Vec<_> = shorter.iter().map(usize::to_string).collect();
+            assumed.push(if numbers.is_empty() {
+                format!("\"{name}\"")
+            } else {
+                let numbers = numbers.join(" or ");
+                format!("\"{name}\" (or without its first {numbers} characters)")
+            });
         }
     }
     (models, assumed)

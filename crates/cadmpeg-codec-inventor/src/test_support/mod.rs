@@ -26,10 +26,22 @@ pub(crate) mod thicken;
 
 pub(crate) mod thread;
 
-/// The texts between double quotes in `message`.
-pub(crate) fn quoted_names(message: &str) -> Vec<String> {
-    let parts = message.split('"').skip(1).step_by(2);
-    parts.map(str::to_owned).collect()
+/// The readings of each name between double quotes in `message`: the name, and
+/// for each number after it the name without that many first characters.
+pub(crate) fn name_readings(message: &str) -> Vec<Vec<String>> {
+    let parts: Vec<&str> = message.split('"').skip(1).collect();
+    let (pairs, _) = parts.as_chunks::<2>();
+    pairs
+        .iter()
+        .map(|[name, after]| {
+            let numbers = after.split(|ch: char| !ch.is_ascii_digit());
+            let shorter = numbers.filter_map(|number| number.parse::<usize>().ok());
+            std::iter::once(0)
+                .chain(shorter)
+                .map(|number| name[number..].to_owned())
+                .collect()
+        })
+        .collect()
 }
 
 pub(crate) fn features(

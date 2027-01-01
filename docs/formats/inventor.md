@@ -2574,7 +2574,7 @@ The decoder reads no record of these streams. It searches them for runs of the A
 The decoder states a name without a loss if the bytes show no other start or end of it. It assumes the name and charges `inventor/reference.name-assumed`, which lists the name, in these two cases:
 
 - A path can hold the code unit directly before or after the run. These are all units except the values below 32 and `"`, `*`, `<`, `>`, `?`, and `|`. A binary value beside a complete name can be such a unit.
-- The value of a character of the name equals the number of units after it in the run. Spaces after the name and one NUL after the run can be in this number. The character can then be the count of the text after it. More than one character of a name can have such a value, and the bytes do not show which of them is a count. The loss gives each reading between double quotes: the name, and the text after each such character. The external model keeps the name.
+- The value of a character of the name equals the number of units after it in the run. Spaces after the name and one NUL after the run can be in this number. The character can then be the count of the text after it. More than one character of a name can have such a value, and the bytes do not show which of them is a count. The loss gives the name between double quotes and, for each such character, the number of first characters to leave out. The name without them is the text after that character, without its first spaces. The external model keeps the whole name.
 
 A name that another source of the document states, or that a reference stream also holds without such a unit or count, is not assumed. The decoder charges `inventor/reference.name-unread` for an extension that gives no name, in these two cases:
 
