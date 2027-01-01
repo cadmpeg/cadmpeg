@@ -1,0 +1,63 @@
+name: Slice check
+on:
+  push:
+    branches: ['check/**']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  CADMPEG_THREADS: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"part": 0, "key": "clippy"}, {"part": 1, "key": "stable"}, {"part": 2, "key": "stable"}, {"part": 3, "key": "stable"}]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/pinned-rust
+        with:
+          components: rustfmt, clippy
+      - id: profiles
+        uses: ./.github/actions/cargo-profile-key
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.key }}
+          prefix-key: v0-rust-${{ steps.profiles.outputs.hash }}
+          save-if: false
+      - uses: ./.github/actions/cargo-job-count
+      - name: swap  # 30 Dec: runs with many large test crates were killed (exit 143) while they compiled
+        run: |
+          f=/build-swap; sudo fallocate -l 12G $f && sudo chmod 600 $f && sudo mkswap $f && sudo swapon $f || true
+          free -m; df -h /
+      - name: commands
+        shell: bash
+        run: |
+          set +e
+          rc=0
+          export CARGO_BUILD_JOBS=3
+          (while sleep 30; do free -m | awk 'NR==2 {m=$3} NR==3 {print "memory used " m " MiB, swap used " $3 " MiB"}'; done) &
+          mem=$!
+          case ${{ matrix.part }} in
+          0)
+          echo '@@ 0 cargo check -q --tests --keep-going -p cadmpeg-codec-3dxml -p cadmpeg-codec-alibre -p cadmpeg-codec-c3d -p cadmpeg-codec-catia -p cadmpeg-codec-cgr -p cadmpeg-codec-ckd -p cadmpeg-codec-cocreate -p cadmpeg-codec-dgn -p cadmpeg-codec-dwf -p cadmpeg-codec-dwg -p cadmpeg-codec-edrawings -p cadmpeg-codec-f3d -p cadmpeg-codec-freecad -p cadmpeg-codec-ifc -p cadmpeg-codec-inventor -p cadmpeg-codec-ironcad -p cadmpeg-codec-kompas -p cadmpeg-codec-nwd -p cadmpeg-codec-nx -p cadmpeg-codec-onshape -p cadmpeg-codec-pvz -p cadmpeg-codec-rvt -p cadmpeg-codec-scdoc -p cadmpeg-codec-skp -p cadmpeg-codec-sldprt -p cadmpeg-codec-solidcraft -p cadmpeg-codec-solidedge -p cadmpeg-codec-step -p cadmpeg-codec-topsolid -p cadmpeg-codec-usd -p cadmpeg-container -p cadmpeg-core -p cadmpeg-f3d-native -p cadmpeg-ir -p cadmpeg-pdf -p cadmpeg-registry'; cargo check -q --tests --keep-going -p cadmpeg-codec-3dxml -p cadmpeg-codec-alibre -p cadmpeg-codec-c3d -p cadmpeg-codec-catia -p cadmpeg-codec-cgr -p cadmpeg-codec-ckd -p cadmpeg-codec-cocreate -p cadmpeg-codec-dgn -p cadmpeg-codec-dwf -p cadmpeg-codec-dwg -p cadmpeg-codec-edrawings -p cadmpeg-codec-f3d -p cadmpeg-codec-freecad -p cadmpeg-codec-ifc -p cadmpeg-codec-inventor -p cadmpeg-codec-ironcad -p cadmpeg-codec-kompas -p cadmpeg-codec-nwd -p cadmpeg-codec-nx -p cadmpeg-codec-onshape -p cadmpeg-codec-pvz -p cadmpeg-codec-rvt -p cadmpeg-codec-scdoc -p cadmpeg-codec-skp -p cadmpeg-codec-sldprt -p cadmpeg-codec-solidcraft -p cadmpeg-codec-solidedge -p cadmpeg-codec-step -p cadmpeg-codec-topsolid -p cadmpeg-codec-usd -p cadmpeg-container -p cadmpeg-core -p cadmpeg-f3d-native -p cadmpeg-ir -p cadmpeg-pdf -p cadmpeg-registry || rc=1
+          ;;
+          1)
+          echo '@@ 1 cargo test -q --no-fail-fast -p cadmpeg-codec-f3d -p cadmpeg-f3d-native -p cadmpeg-codec-onshape -p cadmpeg-codec-rvt -p cadmpeg-core -p cadmpeg-codec-pvz -p cadmpeg-container -p cadmpeg-codec-3dxml -p cadmpeg-codec-cocreate -p cadmpeg-codec-c3d -p cadmpeg-codec-scdoc'; cargo test -q --no-fail-fast -p cadmpeg-codec-f3d -p cadmpeg-f3d-native -p cadmpeg-codec-onshape -p cadmpeg-codec-rvt -p cadmpeg-core -p cadmpeg-codec-pvz -p cadmpeg-container -p cadmpeg-codec-3dxml -p cadmpeg-codec-cocreate -p cadmpeg-codec-c3d -p cadmpeg-codec-scdoc || rc=1
+          ;;
+          2)
+          echo '@@ 1 cargo test -q --no-fail-fast -p cadmpeg-codec-sldprt -p cadmpeg-codec-step -p cadmpeg-codec-freecad -p cadmpeg-codec-solidedge -p cadmpeg-codec-usd -p cadmpeg-codec-skp -p cadmpeg-codec-edrawings -p cadmpeg-codec-ifc -p cadmpeg-codec-dwf -p cadmpeg-registry -p cadmpeg-codec-kompas -p cadmpeg-codec-cgr'; cargo test -q --no-fail-fast -p cadmpeg-codec-sldprt -p cadmpeg-codec-step -p cadmpeg-codec-freecad -p cadmpeg-codec-solidedge -p cadmpeg-codec-usd -p cadmpeg-codec-skp -p cadmpeg-codec-edrawings -p cadmpeg-codec-ifc -p cadmpeg-codec-dwf -p cadmpeg-registry -p cadmpeg-codec-kompas -p cadmpeg-codec-cgr || rc=1
+          ;;
+          3)
+          echo '@@ 1 cargo test -q --no-fail-fast -p cadmpeg-ir -p cadmpeg-codec-catia -p cadmpeg-codec-inventor -p cadmpeg-codec-nx -p cadmpeg-codec-solidcraft -p cadmpeg-codec-dwg -p cadmpeg-codec-alibre -p cadmpeg-codec-ironcad -p cadmpeg-codec-dgn -p cadmpeg-pdf -p cadmpeg-codec-topsolid -p cadmpeg-codec-ckd -p cadmpeg-codec-nwd'; cargo test -q --no-fail-fast -p cadmpeg-ir -p cadmpeg-codec-catia -p cadmpeg-codec-inventor -p cadmpeg-codec-nx -p cadmpeg-codec-solidcraft -p cadmpeg-codec-dwg -p cadmpeg-codec-alibre -p cadmpeg-codec-ironcad -p cadmpeg-codec-dgn -p cadmpeg-pdf -p cadmpeg-codec-topsolid -p cadmpeg-codec-ckd -p cadmpeg-codec-nwd || rc=1
+          ;;
+          esac
+          kill $mem
+          echo "all commands of this job ended"
+          exit $rc
