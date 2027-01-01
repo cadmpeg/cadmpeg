@@ -142,7 +142,10 @@ impl<'a> Items<'a> {
             };
         let mut owned = HashMap::new();
         if !components.is_empty() {
-            for ((stream, owner), group) in derived_base_groups(scopes) {
+            for ((stream, owner), group) in
+                derived_base_groups(scopes, &records.design_body_bindings)
+            {
+                let group = group.scopes;
                 let Some((first, parts)) = group
                     .first()
                     .zip(components.get(&(stream, u64::from(owner))))

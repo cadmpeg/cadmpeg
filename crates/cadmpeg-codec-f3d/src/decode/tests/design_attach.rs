@@ -203,8 +203,7 @@ fn a_linked_derived_base_makes_the_body_that_its_record_names_off_the_feature_or
         }
         let settled = settle_features(
             &scopes,
-            &native.design_feature_timelines,
-            &native.design_body_bindings,
+            native.order_records(),
             draft,
             &mut [],
             &DesignGeometry {
@@ -281,12 +280,14 @@ fn non_history_intent_keeps_embedded_canvas_and_decal_assets() {
             let ctx = cadmpeg_core::decode::test_support::service_decode_context();
             let mut prereqs = super::super::prereqs::decode(&ctx, scan).unwrap();
             prereqs.design_parameter_scopes = vec![scope];
-            let timeline = reverse_normal::timeline_in(&stream, &[u64::from(item)]);
+            prereqs.design_feature_timelines = Ok(vec![reverse_normal::timeline_in(
+                &stream,
+                &[u64::from(item)],
+            )]);
             let outputs = super::super::design_intent::decode_non_history_design_intent(
                 &ctx,
                 scan,
                 &prereqs,
-                &[timeline],
                 &[],
             )
             .unwrap();

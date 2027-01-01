@@ -39,7 +39,7 @@ fn a_sketch_takes_the_display_name_of_the_placement_that_names_its_scope() {
     let timelines = synthetic_feature_timelines(&scopes);
     let features = read(
         &scopes,
-        &ordinals(&scopes, &timelines),
+        &ordinals(&scopes, crate::design::test_support::order_of(&timelines)),
         std::slice::from_ref(&placement),
         &mut Vec::new(),
     );
@@ -69,7 +69,7 @@ fn a_stream_without_an_order_states_no_feature() {
     let timelines = synthetic_feature_timelines(&scopes[..2]);
     let features = read(
         &scopes,
-        &ordinals(&scopes, &timelines),
+        &ordinals(&scopes, crate::design::test_support::order_of(&timelines)),
         &[],
         &mut Vec::new(),
     );
@@ -103,7 +103,7 @@ fn the_active_row_supplies_the_suppression_that_the_records_do_not_store() {
         let timelines = synthetic_feature_timelines(&scopes);
         let features = read(
             &scopes,
-            &ordinals(&scopes, &timelines),
+            &ordinals(&scopes, crate::design::test_support::order_of(&timelines)),
             &[],
             &mut Vec::new(),
         );
@@ -118,7 +118,12 @@ fn named(scope: DesignParameterScope) -> (String, bool) {
     let scopes = [scope];
     let timelines = synthetic_feature_timelines(&scopes);
     let mut losses = Vec::new();
-    let features = read(&scopes, &ordinals(&scopes, &timelines), &[], &mut losses);
+    let features = read(
+        &scopes,
+        &ordinals(&scopes, crate::design::test_support::order_of(&timelines)),
+        &[],
+        &mut losses,
+    );
     let composed = losses
         .iter()
         .filter(|loss| loss.code == F3dLossCode::FeatureConstructionNameComposed.kind())
@@ -196,7 +201,7 @@ fn the_items_after_a_thread_companion_move_on_with_the_scopes() {
         scope(STREAM, DesignFeatureKind::Extrude, 20),
     ];
     let timeline = crate::test_support::reverse_normal::timeline_in(STREAM, &[10, 20, 30]);
-    let order = ordinals(&scopes, &[timeline]);
+    let order = ordinals(&scopes, crate::design::test_support::order_of(&[timeline]));
     assert_eq!(order.item_position(STREAM, 12), Some(1));
     assert_eq!(order.item_position(STREAM, 20), Some(2));
     assert!(order.is_item(STREAM, 20));
@@ -264,7 +269,7 @@ fn unreadable_feature_order_charges_a_decode_loss() {
         scope(STREAM, DesignFeatureKind::Sketch, 20),
         scope(STREAM, DesignFeatureKind::Extrude, 21),
     ];
-    let order = ordinals(&scopes, &[]);
+    let order = ordinals(&scopes, crate::design::test_support::order_of(&[]));
     assert_eq!(order.unread_streams.len(), 1);
     let mut losses = Vec::new();
     let features = read(&scopes, &order, &[], &mut losses);
