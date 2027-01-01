@@ -1451,10 +1451,10 @@ mod tests;
 
 use super::super::reader::{
     bad, MarkOwner, MeshSource, ParameterRecord, PointPlace, Ptr, RadiusForm, Reader, Res, Stop,
-    TurnReference, WalkedFill, V,
+    TurnReference, WalkedFill, WalkedSweepSection, V,
 };
 use super::endspec::{
-    up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
+    face_section, up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
 };
 use super::favhandle::view_frames_end;
 use super::frame::{frame, frame_end};
@@ -1490,7 +1490,9 @@ use crate::layout::mfc_new_class_header as new_class_header;
 use crate::layout::revolution_end_spec as rev_end;
 use crate::sole::sole;
 use crate::stored::{fixed_tail, mate_operand_counts};
-use crate::word::{short_class_index, tag_at, tagword, CLASS_TAG_BIT, LONG_TAG_LEN, TAG_LEN};
+use crate::word::{
+    short_class_index, tag_at, tagword, CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN,
+};
 use axis::axistail;
 use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use dimension::{
@@ -1771,7 +1773,14 @@ fn block_kid(reader: &mut Reader<'_>, owner: Option<&String>) -> Res<Ptr> {
 
 pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Vec<Ptr>)> {
     reader.expect_zeros(4, &format!("{class} head zeros"))?;
-    let _w4 = reader.u16()?;
+    if reader.u16()? == LONG_TAG_WORD {
+        // The long form of a back-reference to an earlier object.
+        let at = reader.p;
+        let index = reader.u32()?;
+        if !(1..reader.counter).contains(&index) {
+            return Err(bad(format!("{class} head reference at +{at}")));
+        }
+    }
     let count = reader.u16()?;
     let mut kids: Vec<Ptr> = Vec::new();
     let owner = block_owner(class);
@@ -4540,17 +4549,30 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     }
     if (cls == "moSweepCut_c" || cls == "moSweep_c")
         && reader.eq(reader.p, &[1, 0])
-        && at_class(reader, reader.p, 2, &["moGeneralCurveRef_w"])?
+        && at_class(
+            reader,
+            reader.p,
+            2,
+            &["moGeneralCurveRef_w", "moSingleFaceRef_w"],
+        )?
     {
         reader.skip(2);
-        let section = reader.ptr(None)?;
+        let section_at = reader.p;
+        let (section, source) = if isclass(reader, section_at, &["moSingleFaceRef_w"])? {
+            let face = face_section(reader)?;
+            let named = reader.entity_in(section_at..reader.p);
+            (face, WalkedSweepSection::Face(named))
+        } else {
+            let curve = reader.ptr(None)?;
+            let source = sweep_options::source_section(&curve);
+            (curve, source)
+        };
         reader.expect_bytes(&[1, 0], "sweep u16 1")?;
         reader.ptr(Some(&["moWireContact_c"]))?;
         let path_at = reader.p;
         let path = reader.ptr(Some(&["moGeneralCurveRef_w"]))?;
         let options = sweep_options::at(reader, reader.p).map(|(_, options)| options);
-        let sweep =
-            sweep_options::note_sweep(reader, &count, Some(&section), (&path, path_at), options);
+        let sweep = sweep_options::note_sweep(reader, &count, source, (&path, path_at), options);
         let mark = reader
             .p
             .checked_add(SWEEP_GUIDE_REACH)
@@ -4702,7 +4724,13 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         let path_at = reader.p;
         let profile = reader.ptr(Some(&["moGeneralCurveRef_w"]))?;
         let options = sweep_options::at(reader, reader.p).map(|(_, options)| options);
-        let sweep = sweep_options::note_sweep(reader, &count, None, (&profile, path_at), options);
+        let sweep = sweep_options::note_sweep(
+            reader,
+            &count,
+            WalkedSweepSection::Unread,
+            (&profile, path_at),
+            options,
+        );
         let reach_end = reader.p.checked_add(SWEEP_GUIDE_REACH);
         let end = if let Some(mark) =
             reach_end.and_then(|limit| reader.find(&SWEEP_GUIDE_MARK, reader.p, limit))
@@ -4891,8 +4919,8 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
             || vertex_block_at(reader)
         {
             // The reader stands inside the block's first bytes.
-        } else if offset_block::offset_block_at(reader) {
-            reader.skip(offset_block::LEN);
+        } else if let Some(len) = offset_block::offset_block_len(reader) {
+            reader.skip(len);
         } else {
             return Err(bad(format!("extrusion 76-byte block at +{}", reader.p)));
         }
@@ -6419,7 +6447,8 @@ const FILLET_DIM_OBJECTS: usize = 4;
 /// `moEdgeDim_c`, `moVertDim_c`: a variable fillet's dimension at an edge or
 /// a vertex: objects up to its component (a display dimension before a
 /// vertex's), then zero bytes, u32 `1` and, before another dimension, a zero
-/// byte.
+/// byte. After an edge, the zero bytes and the positions of its two vertices
+/// (`fillet_tail::edge_ends`, and `fillet_tail::lost_edge_ends` where the edge is lost).
 pub(crate) fn fillet_dim(r: &mut Reader<'_>) -> Res<V> {
     let mut parts = Vec::new();
     loop {
@@ -6439,6 +6468,18 @@ pub(crate) fn fillet_dim(r: &mut Reader<'_>) -> Res<V> {
         if parts.len() >= FILLET_DIM_OBJECTS {
             return Err(bad(format!("fillet dimension: no component at +{}", r.p)));
         }
+    }
+    let on_edge = parts.last().and_then(Ptr::obj_class) == Some("moCompEdge_c");
+    if let Some((len, ends)) = on_edge.then(|| fillet_tail::edge_ends(r)).flatten() {
+        r.skip(len);
+        return Ok(V::map([
+            ("parts", V::from(parts)),
+            ("ends", V::List(ends.into_iter().map(V::from).collect())),
+        ]));
+    }
+    if let Some(len) = on_edge.then(|| fillet_tail::lost_edge_ends(r)).flatten() {
+        r.skip(len);
+        return Ok(V::map([("parts", V::from(parts))]));
     }
     let Some(z) = (0..=FILLET_DIM_ZEROS).find(|&z| {
         r.zeros(r.p, z)
@@ -7576,7 +7617,9 @@ pub(crate) fn surfacesweep(r: &mut Reader<'_>) -> Res<V> {
     let sweep = sweep_options::note_sweep(
         r,
         &n,
-        section.copied(),
+        section
+            .copied()
+            .map_or(WalkedSweepSection::Unread, sweep_options::source_section),
         (path, contact_at.unwrap_or(end)),
         options,
     );

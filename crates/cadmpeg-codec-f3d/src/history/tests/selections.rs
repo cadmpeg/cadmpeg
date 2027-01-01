@@ -713,6 +713,17 @@ fn combine_recipe_family_proves_unordered_generated_tools() {
         &duplicate_selector
     )
     .is_none());
+
+    operands[0].resolved_brep_source = Some("other.smbh".to_owned());
+    assert!(combine_recipe_family_tool_slots(
+        (stream, 10),
+        &[1, 2, 3, 4],
+        317,
+        1,
+        &operands,
+        &recipes
+    )
+    .is_none());
 }
 
 #[test]

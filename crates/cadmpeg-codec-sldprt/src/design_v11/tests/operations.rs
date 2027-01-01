@@ -861,7 +861,7 @@ fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
     let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
     let sweep = crate::carchive::reader::WalkedSweep {
         name: "Sweep1".to_owned(),
-        section: None,
+        section: crate::carchive::reader::WalkedSweepSection::Unread,
         path: Some(8),
         options: None,
         curve: crate::carchive::reader::WalkedSweepCurve::Unread,
