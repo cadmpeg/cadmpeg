@@ -1222,17 +1222,27 @@ impl SpatialSketchConstraintDefinition {
 pub(crate) fn text_admits(text: &SketchText) -> bool {
     NonBlankString::new(text.text.clone()).is_some()
         && NonBlankString::new(text.font_family.clone()).is_some()
-        && matches!(text.font_weight, 400 | 500 | 750)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SketchFrame, SketchGeometry};
+    use super::{text_admits, SketchFrame, SketchGeometry};
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
     use cadmpeg_ir::scalar::FinitePoint2;
     use cadmpeg_ir::scalar::{Angle, PositiveLength};
     use std::f64::consts::PI;
+
+    #[test]
+    fn a_text_has_a_neutral_form_with_any_font_weight_and_none_without_content() {
+        let mut text = crate::test_support::sketch_text::neutral_text_record();
+        for weight in [100, 400, 700] {
+            text.font_weight = weight;
+            assert!(text_admits(&text), "{weight}");
+        }
+        text.text.clear();
+        assert!(!text_admits(&text));
+    }
 
     #[test]
     fn the_box_of_an_arc_is_the_same_in_both_directions() {
