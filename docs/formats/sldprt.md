@@ -3024,19 +3024,26 @@ to the next object of a feature that is not a bend or a profile feature. An
 object name that names no feature does not end these bytes. From the end of the
 `moCompSheetmetalFeat_c` declaration, the parameters hold:
 
-- at +111, an f64: the thickness in metres;
-- at +119, the class of the fixed face (`moSingleFaceRef_w`) and its
-  reference, which ends in the component path of the face;
+- at +101, a u16 count of object references, which is the bend count, and
+  that many references (each the index of an object: a u16, or u16 `0x7fff`
+  and a u32);
+- a u32 whose role is open;
+- an f64: the thickness in metres;
+- the class of the fixed face (`moSingleFaceRef_w`) and its reference, which
+  ends in the component path of the face. The selection role of its component
+  vector can be zero. A nonzero u32 and four zero bytes can stand between two
+  components of the path;
 - after the reference, the four f64 `-1`, `1`, `1`, `-1`;
 - two u32 `0` and a u32 whose role is open;
 - an f64: the relief ratio (`0.5` in the files known to the project);
 - an f64: the default inner bend radius in metres, which is the value of the
   feature's `D1`;
 - an f64: the default gap in metres;
-- u32 `0` and a u32 count of bends;
+- u32 `0` and a u32 count of bends, which is `0` for a body whose faces meet
+  in no bend;
 - that many bend elements.
 
-The head of the parameters, up to the class of the fixed face, is the record
+The head of the parameters, up to the first reference, is the record
 [sheet_metal_convert_parameters_head](../layouts/sldprt.md#sheet_metal_convert_parameters_head).
 
 A bend element is the class of `moSingleBendData_c`, an f64 radius, a u32 flag,
@@ -3096,9 +3103,15 @@ A Corner Relief is a `SheetMetalKind::CornerRelief` (`cadir-v11.md` §6.6) with 
 
 A Hem (`moHem_c`) names, in stream order, its profile feature and its bend. The bend is written with a class tag, so its record can have no class. The hem's `D7` is its length and `D8` its gap. The bend object stands inside the hem object, before the hem's own dimensions, so the first `D1` and `D4` after the bend's name are the bend's and a later `D1` is the hem's. The bend's `D1` is the inner radius of the fold and `D4` its angle. In a flat or an open hem `D4` is π and `D1` is half of `D8`. The length runs parallel to the sheet from the outer apex of the fold to the free end of the hem.
 
-The edge chain of the hem follows the bend and the dimensions. The first `moHemEdgeChain_c` of a stream declares its class in place, with a u16 element count and that many `moHemEdgeChainElement_c` objects. An element holds the edge reference of one picked edge. The first two hops of the reference are the two faces beside the edge, and the other hops are the faces at its ends. A chain of one element gives the picked edge.
+The edge chain of the hem follows the bend and the dimensions. The first `moHemEdgeChain_c` of a stream declares its class in place, and a later one writes its class token. A u16 element count follows, and that many `moHemEdgeChainElement_c` objects, each with its declaration or its class token. An element holds the edge reference of one picked edge. The first two hops of the reference are the two faces beside the edge, and the other hops are the faces at its ends. A chain of one element gives the picked edge.
 
-A hem whose fold has these values is a `Hem` of the form `FlatOrOpen`, its length measured from the outer apex. The stored word that selects a flat or an open hem is not read (open item EV-247). Its edge is a native pick within the feature that made the faces beside the edge, and it is `Unread` where the chain is not read or has more than one element. The final body states the side of the hem: where the face beside the picked edge that the body keeps bounds the inner cylinder of the hem's bend, the hem folds over that face (`SelectedEdgeFace`), and where it bounds the outer cylinder, the hem folds over the other face (`OppositeFace`). The place of the fold against the edge is not read. The feature is marked `unstated: members`. A hem with other values stays native. A native and a typed hem charge `design.sheet-hem-unread`.
+A hem whose fold has these values is a `Hem` of the form `FlatOrOpen`, its length measured from the outer apex. The stored word that selects a flat or an open hem is not read (open item EV-247).
+
+A hem that has neither `D7` nor `D8`, and whose own `D1` and `D4` are the radius and the angle of its bend, has the form `Rolled` where the final body shows that the fold ends free: each inner cylinder of the bend touches one plane, and its other end lies on a plane through its axis. A tear-drop hem goes on from its fold in a tangent face, so its inner cylinder touches a plane at both ends, and it stays native.
+
+The edge of a typed hem is a native pick within the feature that made the faces beside the edge, and it is `Unread` where the chain is not read or has more than one element. The final body states the side of the hem: where the face beside the picked edge that the body keeps bounds the inner cylinder of the hem's bend, the hem folds over that face (`SelectedEdgeFace`), and where it bounds the outer cylinder, the hem folds over the other face (`OppositeFace`). The two hops beside the edge name their faces by class, producer, time stamp and local identifier: a base flange of an open profile gives its two large faces one local identifier, and the class (`moFromSktEntSurfIdRep_c` or `moThinOffsetSurfIdRep_c`) tells them apart.
+
+The place of the fold against the edge is read where one of the two faces is the closing face (`moThinClosingSurfIdRep_c`) of a base flange whose profile sketch is a run of lines. The sheet of that flange ended at an open end of the sketch. Where the outer cylinder of the bend touches the plane across the sheet through that end, the place is `TangentToSide`; where the axis of the bend lies in that plane, it is `AtEdge`. On another edge the place is not read. A hem that lacks its edge, its side or its place is marked `unstated: members` and charges `design.sheet-hem-unread`, as a native hem does. A hem with other values stays native.
 
 The thickness of a `moTemplateSheetMetal_c` is also the value of its thickness dimension object, a `ParallelPlaneDistanceDim_c` that the object stream declares after the template. A `moSMEnvTableFeat_c` object can stand between the template and that declaration. The object holds the thickness in metres in four f64 cells, at +0, +24, +170 and +194 from the first cell. The four cells state one value, and the cell values can differ in the last bits. The Keywords text of the thickness dimension is that value rounded to the document's length precision, so the cells give the exact thickness. A template whose stream writes the dimension class as a token and does not declare it after the template has no such cells. The scalar named `D1` that the template holds is its bend radius in metres, the inner radius of a bend. The radius and the thickness equal the radius and the thickness of the concentric bend cylinders that the template's default bends produce. A bend whose own `D1` differs from the template's has other cylinders.
 
