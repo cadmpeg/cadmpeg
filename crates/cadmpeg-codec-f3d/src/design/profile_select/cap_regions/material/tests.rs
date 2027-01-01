@@ -24,6 +24,7 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::collections::BTreeSet;
 
+mod curved_sides;
 mod cylinders;
 mod idle_regions;
 mod islands;
@@ -1481,7 +1482,7 @@ fn picks_beside_a_wall_on_the_shared_edge(opposite: bool) -> bool {
     let cut = DesignExtrudeOperation::Cut;
     let through = travel(cut, TravelSides::One(TravelEnd::ThroughAll));
     let work = ProfileGeometryWork::new();
-    let outlines = outlines(&sampled, &entities, &work).unwrap();
+    let outlines = outlines(&sampled, &entities, &work, TOLERANCE).unwrap();
     let shown = super::picked(&change, &through, (&sampled, &outlines), TOLERANCE);
     shown.is_some_and(|(shown, _)| {
         let regions = shown.iter().map(|picked| picked.region).collect::<Vec<_>>();
