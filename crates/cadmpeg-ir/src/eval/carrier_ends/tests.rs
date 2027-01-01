@@ -441,5 +441,5 @@ fn the_ends_of_a_parameterized_tolerant_edge_come_from_its_supports_not_its_cach
     )
     .unwrap();
 
-    assert_eq!(super::super::edge_curve_misses(&ctx, &index).unwrap(), []);
+    assert_eq!(super::edge_curve_misses(&ctx, &index).unwrap(), []);
 }

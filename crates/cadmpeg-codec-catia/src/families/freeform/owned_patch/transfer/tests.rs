@@ -176,7 +176,7 @@ fn owned_sheet_reports_actual_rolling_ball_rail_movement() {
         forward: true,
     };
     let mut patch = fit(
-        &TopologyRecords::new(&source.geometry),
+        &cadmpeg_ir::index::records::TopologyRecords::new(&source.geometry),
         0,
         20,
         member,

@@ -723,7 +723,14 @@ fn nurbs_distance_handles_diagonal_cubic_rational_cubic_tiny_distance_and_many_s
             (got - expected).abs() <= 1e-3,
             "arc at {query:?}: expected {expected}, got {got}"
         );
-        let fallback_got = curve_distance(&ctx, &arc_curve, query).unwrap().unwrap();
+        let fallback_got = curve_distance(
+            &ctx,
+            &crate::index::ModelIndex::build(&CadIr::empty()),
+            &arc_curve,
+            query,
+        )
+        .unwrap()
+        .unwrap();
         assert!(
             (fallback_got - expected).abs() <= 1e-3,
             "curve_distance arc at {query:?}: expected {expected}, got {fallback_got}"
@@ -874,9 +881,14 @@ fn transformed_unranged_curves_measure_distance() {
         )
         .unwrap(),
     );
-    let d_circle = curve_distance(&ctx, &place(circle), Point3::new(15.05, 20.0, 30.0))
-        .unwrap()
-        .expect("transformed unranged circle has distance");
+    let d_circle = curve_distance(
+        &ctx,
+        &crate::index::ModelIndex::build(&CadIr::empty()),
+        &place(circle),
+        Point3::new(15.05, 20.0, 30.0),
+    )
+    .unwrap()
+    .expect("transformed unranged circle has distance");
     assert!((d_circle - 0.05).abs() < 1e-6, "circle: {d_circle}");
 
     let parabola = SolvedCurveGeometry::Parabola(
@@ -888,9 +900,14 @@ fn transformed_unranged_curves_measure_distance() {
         )
         .unwrap(),
     );
-    let d_parabola = curve_distance(&ctx, &place(parabola), Point3::new(9.99, 20.0, 30.0))
-        .unwrap()
-        .expect("transformed unranged parabola has distance");
+    let d_parabola = curve_distance(
+        &ctx,
+        &crate::index::ModelIndex::build(&CadIr::empty()),
+        &place(parabola),
+        Point3::new(9.99, 20.0, 30.0),
+    )
+    .unwrap()
+    .expect("transformed unranged parabola has distance");
     assert!((d_parabola - 0.01).abs() < 1e-6, "parabola: {d_parabola}");
 
     let hyperbola = SolvedCurveGeometry::Hyperbola(
@@ -903,9 +920,14 @@ fn transformed_unranged_curves_measure_distance() {
         )
         .unwrap(),
     );
-    let d_hyperbola = curve_distance(&ctx, &place(hyperbola), Point3::new(12.01, 20.0, 30.0))
-        .unwrap()
-        .expect("transformed unranged hyperbola has distance");
+    let d_hyperbola = curve_distance(
+        &ctx,
+        &crate::index::ModelIndex::build(&CadIr::empty()),
+        &place(hyperbola),
+        Point3::new(12.01, 20.0, 30.0),
+    )
+    .unwrap()
+    .expect("transformed unranged hyperbola has distance");
     assert!(
         (d_hyperbola - 0.01).abs() < 1e-6,
         "hyperbola: {d_hyperbola}"
@@ -946,9 +968,14 @@ fn non_similarity_transformed_parabola_minimizes_distance_in_model_space() {
     // Placed curve is Q(t) = (t^2, 20t, 0). At t = 1: Q(1) = (1, 20, 0), Q'(1) = (2, 20, 0).
     let norm = 20.0_f64.hypot(2.0);
     let vertex = Point3::new(1.0 - 0.01 * 20.0 / norm, 20.0 + 0.01 * 2.0 / norm, 0.0);
-    let distance = curve_distance(&ctx, &placed, vertex)
-        .unwrap()
-        .expect("stretched unranged parabola has distance");
+    let distance = curve_distance(
+        &ctx,
+        &crate::index::ModelIndex::build(&CadIr::empty()),
+        &placed,
+        vertex,
+    )
+    .unwrap()
+    .expect("stretched unranged parabola has distance");
     assert!(
         (distance - 0.01).abs() < 1e-6,
         "expected model-space distance ~0.01, got {distance}"

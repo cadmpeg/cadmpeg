@@ -36,8 +36,8 @@ pub(super) fn add_site(sites: &mut Sites, body: (usize, usize), id: usize, point
 /// A face in one of the shells that name it.
 type FaceKey = ((usize, usize), usize);
 
-pub(super) struct FacePasses<'a, R, P> {
-    model: &'a TopologyRecords<'a>,
+pub(super) struct FacePasses<'a, 'm, R, P> {
+    model: &'a TopologyRecords<'m>,
     source: &'a Source<'a, R, P>,
     carriers: &'a BTreeMap<usize, usize>,
     listed: BTreeMap<FaceKey, (usize, Member)>,
@@ -49,13 +49,13 @@ pub(super) struct FacePasses<'a, R, P> {
     patches: Vec<Patch>,
 }
 
-impl<'a, R, P> FacePasses<'a, R, P>
+impl<'a, 'm: 'a, R, P> FacePasses<'a, 'm, R, P>
 where
     R: Fn(usize, AllocationReference) -> Option<usize>,
     P: Fn(usize) -> Option<usize>,
 {
     pub(super) fn new(
-        model: &'a TopologyRecords<'a>,
+        model: &'a TopologyRecords<'m>,
         source: &'a Source<'a, R, P>,
         carriers: &'a BTreeMap<usize, usize>,
     ) -> Self {
