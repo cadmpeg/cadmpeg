@@ -232,6 +232,29 @@ fn a_fraction_out_of_range_is_charged() {
 }
 
 #[test]
+fn a_parameter_states_an_end_past_the_path() {
+    for (value, stated_past) in [(1.5, true), (-0.5, false)] {
+        let document = railed([value, 0.0, 1.0, 0.0, 0.0, 0.0]).parameter(
+            "AlongDistance",
+            ValueKind::Quantity(Quantity::REAL),
+            ParameterValue::Number(real(value)),
+        );
+        let stated = place_last_parameter(document, 30, value).stated();
+        assert_eq!(stated.lost("a fraction of the path"), !stated_past);
+        let FeatureOperation::Sweep(sweep) = stated.operation else {
+            panic!("expected a sweep")
+        };
+        let along = sweep.extent.unwrap().along;
+        assert_eq!(
+            matches!(along, Some(Dimension::Parameter(_))),
+            stated_past,
+            "{along:?}"
+        );
+        assert_eq!(along.is_none(), !stated_past);
+    }
+}
+
+#[test]
 fn a_computed_twist_or_taper_of_zero_charges_its_parameter() {
     use cadmpeg_ir::design::expr::{AddOp, Expression, Neutral, Node};
 

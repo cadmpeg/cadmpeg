@@ -59,9 +59,9 @@ impl Target {
         }
         let held = projected::resolve(rctx, proxy)?;
         let straight = saved_line(&held.curve);
-        let line = match curve? {
+        let line = match curve.as_ref()? {
             ProjectedCurve2d::Line { start, end } => {
-                RefPlaneLine::between(start, end, held.operand)
+                RefPlaneLine::between(*start, *end, held.operand)
             }
             _ => None,
         };
@@ -257,6 +257,7 @@ fn measure_selected(rctx: &RelationCtx<'_, '_>, dim: &ParsedDim) -> Result<Readi
     };
 
     let saved = saved_line(curve);
+    let whole_only = target.curve.is_none();
     let point = target.curve.and_then(|curve| {
         origin_proxy::point_operand(&rctx.sketch.frame, curve, proxy_op.selector)
     });
@@ -269,7 +270,7 @@ fn measure_selected(rctx: &RelationCtx<'_, '_>, dim: &ParsedDim) -> Result<Readi
     let lines = line.is_some() && saved.is_some();
     // A zero selector names the whole curve, so it leaves no point to compare.
     let curve_known = selected.is_some() || curve_op.selector == 0;
-    let point_known = point.is_some() || proxy_op.selector == 0 || target.curve.is_none();
+    let point_known = point.is_some() || proxy_op.selector == 0 || whole_only;
     let refused = |known: bool, compared: bool| {
         if known && compared {
             MemberOutcome::Disagrees(DISAGREES)
@@ -372,6 +373,7 @@ pub(super) fn project_distance(
     };
     let curve = Operand::Entity(curve);
     let (ProjectedPart::Whole(projected) | ProjectedPart::Point(projected)) = projected;
+    projected::count_spline(rctx, &projected)?;
     let (a, b) = if projected_first {
         (projected, curve)
     } else {

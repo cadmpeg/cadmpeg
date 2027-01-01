@@ -425,3 +425,121 @@ fn a_consumed_body_prefers_its_proven_container_owner_without_a_fallback_loss() 
         outcome.losses
     );
 }
+
+#[test]
+fn a_hidden_body_of_a_history_without_current_bodies_takes_the_owner_of_its_consumed_bodies() {
+    let design = design(&["a", "b", "c", "d", "e"], "e", Vec::new());
+    let part = ProductDefinitionId::mint("test:design:definition#part").expect("identity grammar");
+    let bodies = |names: &[&str]| {
+        records(Topology {
+            bodies: names.iter().map(|name| body(name, None)).collect(),
+            ..Topology::default()
+        })
+    };
+    let mut emptied = read(
+        3,
+        Topology::default(),
+        vec![
+            (want(3, &[]), Ok(bodies(&[]))),
+            (want(3, &[7]), Ok(bodies(&["block"]))),
+            (want(2, &[7]), Ok(bodies(&["block", "piece"]))),
+            (want(1, &[7]), Ok(bodies(&["block"]))),
+        ],
+    );
+    emptied.read.head_consumed = BTreeMap::from([(7, body("block", None).id)]);
+    emptied.read.head_unnamed = BTreeSet::from([body("piece", None).id]);
+    let in_y = |at| points(vec![point("y", at)]);
+    let outcome = run(
+        &design,
+        vec![
+            bound(0, 1, None),
+            bound(0, 2, Some(1)),
+            bound(0, 3, Some(2)),
+            bound(1, 1, None),
+            bound(1, 2, Some(1)),
+        ],
+        &[
+            Stored {
+                name: "BREP.x",
+                states: &[1, 2, 3],
+            },
+            Stored {
+                name: "BREP.y",
+                states: &[1, 2],
+            },
+        ],
+        &[
+            Ok(emptied),
+            Ok(read(
+                2,
+                in_y(2.0),
+                vec![(want(1, &[]), Ok(records(in_y(1.0))))],
+            )),
+        ],
+        &[
+            Consumed {
+                placed: BTreeMap::from([(7, Some(3))]),
+                owners: BTreeMap::from([(7, (part.clone(), Rule::Container))]),
+                ..Consumed::default()
+            },
+            Consumed::default(),
+        ],
+        &no_fidelity(),
+    );
+    let [_, c, b, a] = evaluations_after(&outcome, ["d", "c", "b", "a"]);
+    let piece = body("piece", None).id;
+    assert_eq!(content(c).1.records.bodies, [body("block", None)]);
+    assert_eq!(content(b).1.records.bodies, [body("piece", None)]);
+    assert_eq!(
+        content(b).1.owners,
+        BTreeMap::from([(piece.clone(), Some(part.clone()))])
+    );
+    assert_eq!(content(a).1.removed, [RecordRef::Body(piece)]);
+    let [loss] = outcome.losses.as_slice() else {
+        panic!("one loss: {:#?}", outcome.losses);
+    };
+    assert_eq!(loss.code, F3dLossCode::HistoryStateOwnerAssumed.kind());
+    assert!(
+        loss.message.contains("f3d:brep:entity#piece")
+            && loss.message.contains(part.as_str())
+            && loss.message.contains("has no current body"),
+        "{}",
+        loss.message
+    );
+}
+
+#[test]
+fn a_history_has_the_one_owner_of_its_current_bodies_else_of_its_consumed_bodies() {
+    let [root, part, other] = ["root", "part", "other"].map(|name| {
+        ProductDefinitionId::mint(format!("test:design:definition#{name}"))
+            .expect("identity grammar")
+    });
+    let solid = body("1", None).id;
+    let edge = BodyId::mint("f3d:brep:saved-edge-body#2".to_owned()).expect("identity grammar");
+    let current = BTreeMap::from([(solid.clone(), part.clone()), (edge.clone(), root.clone())]);
+    let owned = |owners: &[&ProductDefinitionId]| Consumed {
+        owners: (7..)
+            .zip(owners)
+            .map(|(key, owner)| (key, ((*owner).clone(), Rule::Container)))
+            .collect(),
+        ..Consumed::default()
+    };
+    for (held, consumed, expected) in [
+        (vec![&solid, &edge], owned(&[&other]), Some(&part)),
+        (vec![&edge], owned(&[&other, &other]), Some(&other)),
+        (vec![&edge], owned(&[]), Some(&root)),
+        (Vec::new(), owned(&[&part, &other]), None),
+        (Vec::new(), owned(&[]), None),
+    ] {
+        let held = [held.into_iter().cloned().collect::<BTreeSet<_>>()];
+        let owners = history_owners(&held, &current);
+        let found = hidden_body_owners(&held, owners, &[consumed]);
+        assert_eq!(found, [expected.cloned()]);
+    }
+    let unowned = [BTreeSet::from([body("3", None).id])];
+    let owners = history_owners(&unowned, &current);
+    assert_eq!(
+        hidden_body_owners(&unowned, owners, &[owned(&[&part])]),
+        [None]
+    );
+}

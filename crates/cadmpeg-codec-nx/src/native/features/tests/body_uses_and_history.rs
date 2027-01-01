@@ -9,6 +9,7 @@ use crate::native::features::FeatureOperationLabel;
 use crate::native::features::FeatureOperationTerminalFrame;
 use crate::test_support::decode_prt;
 use crate::test_support::nx_arena;
+use cadmpeg_core::serde_erase::json;
 
 use crate::test_support::test_om::composed_feature_history_payload;
 use crate::test_support::test_prt::prt_with_named_payloads;
@@ -630,7 +631,7 @@ fn operation_history_uses_serialized_offsets_for_section_and_member_order() {
 }
 
 #[test]
-fn decoded_operation_frames_resolve_unique_offset_store_targets() {
+fn decoded_operation_frames_do_not_take_the_link_of_the_next_operation_for_a_block() {
     let input_slots: &'static [u8] = &[1, 0xff, 0xff, 0xff];
     let common_and_terminal = vec![
         0x00, 0x81, 0x5f, 0x80, 0xab, 0x01, 0x03, 0x02, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00, 0x00,
@@ -647,24 +648,12 @@ fn decoded_operation_frames_resolve_unique_offset_store_targets() {
         nx_arena::<FeatureOperationCommonFrame>(result.ir(), "feature_operation_common_frames");
     assert_eq!(common_frames.len(), 1);
     assert_eq!(common_frames[0].frame.suffix().object_index(), Some(65));
-    assert_eq!(
-        common_frames[0]
-            .frame
-            .suffix()
-            .target()
-            .and_then(Option::as_deref),
-        Some("nx:om-data-blocks-0:block#65")
-    );
+    let wire = json::to_value(&common_frames[0]).unwrap();
+    assert!(wire.get("data_block").is_none(), "{wire}");
     let terminal_frames =
         nx_arena::<FeatureOperationTerminalFrame>(result.ir(), "feature_operation_terminal_frames");
     assert_eq!(terminal_frames.len(), 1);
     assert_eq!(terminal_frames[0].frame.suffix().object_index(), Some(65));
-    assert_eq!(
-        terminal_frames[0]
-            .frame
-            .suffix()
-            .target()
-            .and_then(Option::as_deref),
-        Some("nx:om-data-blocks-0:block#65")
-    );
+    let wire = json::to_value(&terminal_frames[0]).unwrap();
+    assert!(wire.get("data_block").is_none(), "{wire}");
 }

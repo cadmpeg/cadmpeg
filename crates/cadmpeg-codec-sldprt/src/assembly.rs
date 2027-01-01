@@ -30,7 +30,7 @@ use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::design::container::Folder;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
@@ -42,8 +42,8 @@ use cadmpeg_ir::ExternalDocument;
 use cadmpeg_core::bytes::contains;
 
 use crate::container::{
-    active_configuration_index, is_embedded_document, section_payload, unwrapped_name,
-    virtual_component_key, xml_text_checked, ContainerScan,
+    active_configuration_index, component_body_section, is_embedded_document, section_payload,
+    unwrapped_name, virtual_component_key, xml_text_checked, ContainerScan,
 };
 use crate::dialect::walk_version;
 use crate::loss::{named, SldprtLossCode};
@@ -55,6 +55,7 @@ use self::native::{
 };
 use self::solved::{Arrangement, DisplayPlacements};
 
+mod component_bodies;
 mod flexible_shape;
 mod joints;
 mod listed;
@@ -97,6 +98,52 @@ pub(crate) struct AssemblyProjection {
     root_instances: Vec<mirror::RootInstance>,
     mirrors: Vec<mirror::ProjectedMirror>,
     keeps_design: bool,
+    user_components: Vec<component_bodies::UserComponent>,
+    changed_components: Vec<component_bodies::ChangedComponent>,
+}
+
+/// The sections whose bodies the components of an assembly own, by site key.
+#[derive(Debug, Default)]
+pub(crate) struct ComponentSites {
+    /// The documents of the placed virtual components.
+    pub(crate) documents: BTreeSet<String>,
+    /// The changed bodies that a component shows. `None` where the document
+    /// places no component, so that it joins none of these sections.
+    pub(crate) changed: Option<BTreeSet<String>>,
+}
+
+impl ComponentSites {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.documents.is_empty() && self.changed.as_ref().is_none_or(BTreeSet::is_empty)
+    }
+}
+
+/// The bodies of `ir` that come from each of `sites`, by the qualifier that
+/// ends their identities.
+fn bodies_by_site<'s>(
+    ir: &CadIr,
+    sites: impl IntoIterator<Item = &'s str>,
+) -> BTreeMap<&'s str, Vec<BodyId>> {
+    let mut held = sites
+        .into_iter()
+        .map(|site| (site, Vec::new()))
+        .collect::<BTreeMap<_, _>>();
+    if held.is_empty() {
+        return held;
+    }
+    for body in &ir.geometry.bodies {
+        let id = body.id.as_str();
+        for (at, _) in id.match_indices('@') {
+            if let Some(bodies) = at
+                .checked_add(1)
+                .and_then(|start| id.get(start..))
+                .and_then(|site| held.get_mut(site))
+            {
+                bodies.push(body.id.clone());
+            }
+        }
+    }
+    held
 }
 
 const PART_MODEL_ABSENT: [SldprtLossCode; 3] = [
@@ -114,22 +161,10 @@ impl AssemblyProjection {
     ) -> Result<(), CodecError> {
         let mut bodiless = Vec::new();
         if !self.virtual_sites.is_empty() {
-            let mut sites = BTreeMap::new();
-            for (_, site, _) in &self.virtual_sites {
-                sites.entry(site.as_str()).or_insert_with(Vec::new);
-            }
-            for body in &decoded.ir.geometry.bodies {
-                let id = body.id.as_str();
-                for (at, _) in id.match_indices('@') {
-                    if let Some(bodies) = at
-                        .checked_add(1)
-                        .and_then(|start| id.get(start..))
-                        .and_then(|site| sites.get_mut(site))
-                    {
-                        bodies.push(body.id.clone());
-                    }
-                }
-            }
+            let sites = bodies_by_site(
+                &decoded.ir,
+                self.virtual_sites.iter().map(|(_, site, _)| site.as_str()),
+            );
             let mut targets = BTreeMap::new();
             for target in &mut self.definitions {
                 targets.entry(&target.id).or_insert(&mut target.bodies);
@@ -153,6 +188,7 @@ impl AssemblyProjection {
                 )),
             );
         }
+        self.state_changed_components(ctx, &decoded.ir)?;
         if self.keeps_design {
             self.join_root(&mut decoded.ir);
         }
@@ -266,6 +302,16 @@ impl AssemblyProjection {
             .iter()
             .map(|(_, site, _)| site.clone())
             .collect()
+    }
+
+    /// The sections whose bodies the components own.
+    pub(crate) fn component_sites(&self) -> ComponentSites {
+        let changed = self.changed_components.iter();
+        ComponentSites {
+            documents: self.virtual_site_keys(),
+            changed: (!self.occurrences.is_empty())
+                .then(|| changed.map(|component| component.site.clone()).collect()),
+        }
     }
 
     fn state_listed_mirrors(
@@ -494,6 +540,7 @@ pub(crate) fn read(
     let mut keywords_differ = false;
     let mut flexible_sections = flexible_shape::Sections::default();
     let mut configuration_payloads = NamedPayloads::new();
+    let mut changed_sections = component_bodies::Sections::default();
     for section in scan.sections() {
         let parasolid = !section.ps_streams().is_empty() || section.ps_probe_capped();
         let Some(name) = section.name() else {
@@ -514,6 +561,10 @@ pub(crate) fn read(
                     shared_virtual_names.push(name.to_string());
                 }
             }
+            continue;
+        }
+        if let Some(key) = component_body_section(name) {
+            changed_sections.push(key, section);
             continue;
         }
         carries_parasolid |= parasolid;
@@ -724,6 +775,7 @@ pub(crate) fn read(
     projection.flexible_parts = flexible_parts;
     projection.carries_parasolid = carries_parasolid;
     projection.keeps_design = keeps_design;
+    changed_sections.resolve(active_configuration_index(scan), &mut projection);
     if ctx.wants(Product::ModelingHistory) {
         let listed = listed_mirrors(ctx, keywords, &mut projection.losses)?;
         projection.state_listed_mirrors(
@@ -1219,6 +1271,11 @@ fn native_project(
     native.set_instance_names(root_model_names(&models, root_model, &configurations));
     if own_shape {
         native.state_own_shape();
+    }
+    if let Some(model) = root.descendants().find(|node| {
+        node.tag_name().name() == "swModel" && node.attribute("id") == Some(root_model)
+    }) {
+        native.set_user_components(component_bodies::user_components(ctx, model)?);
     }
     Ok(native)
 }

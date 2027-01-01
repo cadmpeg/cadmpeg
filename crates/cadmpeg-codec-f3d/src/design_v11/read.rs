@@ -230,9 +230,13 @@ pub(super) struct Index<'a> {
     derived_bases: HashMap<(&'a str, u32), DerivedBaseGroup<'a>>,
     derived_contexts: super::derived_context::Contexts<'a>,
     work_points: FastMap<FeatureId, FinitePoint3>,
+    /// The scopes of the work planes, work axes, and work points.
+    datums: FastMap<FeatureId, &'a DesignParameterScope>,
     history: &'a [Feature],
     records: &'a Records,
     scope_histories: ScopeHistories,
+    /// The component-mirror items that are one operation with their steps.
+    pub(super) mirrors: super::component_mirror::Items<'a>,
 }
 
 /// The order of the features in the containers of a design (cadir-v11.md
@@ -392,6 +396,13 @@ pub(super) struct LimitReach {
 struct ToolReach {
     context: Option<PickContext>,
     stands: bool,
+}
+
+/// The component of a datum that a feature picks in another component.
+pub(super) struct DatumReach {
+    pub(super) context: Option<PickContext>,
+    /// Whether both components stand as the operand group stores them.
+    pub(super) stands: bool,
 }
 
 pub(super) struct ProfileReach {
@@ -809,6 +820,7 @@ impl<'a> Index<'a> {
             history,
             records,
             scope_histories: scope_histories.clone(),
+            mirrors: super::component_mirror::Items::default(),
             body_rows: BodyRows::new(&records.design_body_bindings),
             meshes,
             partial_meshes,
@@ -842,6 +854,19 @@ impl<'a> Index<'a> {
                     let pt = crate::design::datum::position(stored)?;
                     Some((crate::record_ids::neutral_feature_id(scope), pt))
                 })
+                .collect(),
+            datums: records
+                .design_parameter_scopes
+                .iter()
+                .filter(|scope| {
+                    matches!(
+                        scope.kind(),
+                        DesignFeatureKind::WorkPlane
+                            | DesignFeatureKind::WorkAxis
+                            | DesignFeatureKind::WorkPoint
+                    )
+                })
+                .map(|scope| (crate::record_ids::neutral_feature_id(scope), scope))
                 .collect(),
         }
     }
@@ -2110,6 +2135,14 @@ impl<'a> Read<'a> {
         self.path(occurrence, component).map(component_pick)
     }
 
+    /// The component-mirror item that is one operation with its step `scope`.
+    pub(super) fn mirror_item(
+        &self,
+        scope: &DesignParameterScope,
+    ) -> Option<&'a super::component_mirror::Item<'a>> {
+        self.index.mirrors.of_step(scope)
+    }
+
     /// The pick of the component `occurrence` in a feature of `component`, and
     /// the placement there of the component that contains it. The occurrence
     /// keys `keys` lead to it and tell the placements of its container apart.
@@ -2924,6 +2957,74 @@ impl<'a> Read<'a> {
         self.component_context(self.datum_component(plane)?, component)
     }
 
+    /// The component of `datum`, which the pick at `record` of `scope` names,
+    /// as seen from `component`, or from the definition of the scope. `None`
+    /// where the datum belongs to it, or where one of the two features has no
+    /// owner. The locators of the operand group tell several occurrences of a
+    /// component apart.
+    pub(super) fn datum_reach(
+        &self,
+        scope: &'a DesignParameterScope,
+        component: Option<&ProductDefinitionId>,
+        (datum, record): (&FeatureId, Option<u32>),
+    ) -> Option<DatumReach> {
+        let Scope {
+            definition,
+            places: held,
+            ..
+        } = self.scope;
+        let datum = *self.index.datums.get(datum)?;
+        let (held_by, scope_owner) = (datum.product_owner.as_ref()?, scope.product_owner.as_ref()?);
+        if held_by == scope_owner {
+            return None;
+        }
+        let own = component.unwrap_or(definition);
+        let Some(home) = self.owner_component(datum) else {
+            return Some(DatumReach {
+                context: None,
+                stands: false,
+            });
+        };
+        if home == own {
+            return None;
+        }
+        let stored = record.and_then(|record| {
+            let mut groups = self.groups(scope).iter();
+            let group = groups.find(|group| {
+                let mut members = group.members().iter();
+                members.any(|member| member.value == record)
+            })?;
+            let mut places = scope.operand_places.iter();
+            places.find(|places| places.group_record_index == group.record_index)
+        });
+        let named = stored.and_then(|places| {
+            let own_place = held.named_since(&places.own.keys, definition)?;
+            let target = held.named_since(&places.source.keys, definition)?;
+            (own_place.definition == own && target.definition == home)
+                .then_some((own_place, target))
+        });
+        let (context, present) = match named {
+            Some((own_place, target)) => (
+                Some(self.context_between(Some(own_place.path), target.path)),
+                own_place
+                    .placement
+                    .zip(target.placement)
+                    .and_then(|(own, target)| own.try_inverse_affine().ok()?.compose(target).ok()),
+            ),
+            None => (
+                self.component_context(home, component),
+                held.between(home, own, definition),
+            ),
+        };
+        let picked = stored.and_then(|places| places.source.placement_in(&places.own));
+        Some(DatumReach {
+            context,
+            stands: present
+                .zip(picked)
+                .is_some_and(|(present, picked)| agree(present, picked)),
+        })
+    }
+
     /// The component that holds the construction entity of `plane`.
     fn datum_component(&self, plane: &DesignParameterScope) -> Option<&'a ProductDefinitionId> {
         let stream = native_stream(&plane.id)?;
@@ -3134,7 +3235,7 @@ impl<'a> Read<'a> {
             return None;
         }
         let along = if plane.is_some() {
-            super::datum::work_plane(datum, &self.tolerances)?.normal
+            super::datum::component_plane(datum, &self.tolerances)?.normal
         } else {
             crate::design::datum::axis::direction(datum)?
         };
@@ -3265,7 +3366,7 @@ impl<'a> Read<'a> {
             .entity(scope, record)
             .filter(|selection| selection.secondary().is_none())?;
         if let Some(plane) = self.work_plane(scope, selection) {
-            return super::datum::work_plane(plane, &self.tolerances);
+            return super::datum::component_plane(plane, &self.tolerances);
         }
         let OriginEntity::Plane(ordinal) = self.origin_entity(scope, selection.primary_identity)?
         else {

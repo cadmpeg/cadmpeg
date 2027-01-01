@@ -33,7 +33,7 @@ pub(super) const ALIGNED: u8 = 0x01;
 pub(super) const VERTICAL: u8 = 0x04;
 
 pub(super) const FIRST: u32 = 0x1;
-const SECOND: u32 = 0x2;
+pub(super) const SECOND: u32 = 0x2;
 const CENTER: u32 = 0x4;
 const MIDDLE: u32 = 0x20;
 
@@ -46,7 +46,7 @@ pub(super) const SLOPED: [f64; 4] = [0.001, 0.002, 0.009, 0.006];
 
 /// The sketch line from (20, 7) to (30, 31) mm. From its start to the end of
 /// [`SLOPED`] is 11 mm along x and 1 mm along y.
-fn steep() -> (u32, &'static str, Vec<u8>) {
+pub(super) fn steep() -> (u32, &'static str, Vec<u8>) {
     (CURVE, LINE, line_body(0.02, 0.007, 0.03, 0.031))
 }
 

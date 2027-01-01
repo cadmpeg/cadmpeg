@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::topology::BodyKind;
 
-use crate::test_support::design_facts::{bodies_after, feature, operation, picks, rows, wire};
+use crate::test_support::design_facts::{
+    bodies_after, feature, operation, picks, resolved_bodies, rows, wire,
+};
 
 fn check_stitch(bytes: &'static [u8], makers: &[&str], kind: BodyKind) {
     let result = super::corpus_decode(bytes);
@@ -68,6 +70,29 @@ fn a_stitch_of_surfaces_in_two_components_leaves_one_body() {
         .collect();
     history_only.sort_unstable();
     assert_eq!(history_only, [false, true, true]);
+    // The surfaces of the two components, which the stitch consumes.
+    let consumed = native
+        .design_body_bindings
+        .iter()
+        .filter(|binding| binding.history_only)
+        .map(|binding| binding.blob_name().strip_prefix("BREP.").unwrap())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(consumed.len(), 2);
+    let ir = wire(result.ir());
+    let stitch = feature(&ir, "SurfaceStitch1");
+    let selected = resolved_bodies(&operation(stitch, "knit")["elements"]);
+    let streams = selected
+        .iter()
+        .map(|body| crate::history::brep_source::entity_brep_source(body).unwrap())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(selected.len(), 2);
+    assert_eq!(streams, consumed);
+    let inputs = rows(&ir["design"]["features"])
+        .iter()
+        .filter(|maker| maker["name"] == "Extrude1")
+        .flat_map(|maker| bodies_after(&ir, maker))
+        .collect::<BTreeSet<_>>();
+    assert_eq!(selected.into_iter().collect::<BTreeSet<_>>(), inputs);
     for code in [
         "design.consumed-body-end-assumed",
         "history.state-body-consumer-unresolved",

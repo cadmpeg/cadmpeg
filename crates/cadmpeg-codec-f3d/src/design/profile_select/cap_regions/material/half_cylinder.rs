@@ -12,13 +12,13 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use cadmpeg_ir::numeric::planar::segment::{point_chord_distance, PlanarSegment};
 use cadmpeg_ir::scalar::UnitVector3;
 
 use super::{middle_of, parallel_vectors, part_within, Aabb2, Meets, Span, PERPENDICULAR_WALL};
 
 /// One boundary edge of a face on the cylinder, measured from its origin.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Rim {
     /// A part of a line along the axis, at one angle.
     Along(f64),
@@ -29,8 +29,19 @@ enum Rim {
         tilt: Vector3,
         turn: Option<Turn>,
     },
+    /// An edge on a side wall, by the chords along its projection.
+    OnWall(WallEdge),
     /// An edge that is known to lie in a box alone.
     Within([Vector3; 2]),
+}
+
+/// An edge on a half of the cylinder whose projection is known.
+#[derive(Clone)]
+struct WallEdge {
+    chords: Vec<[Point2; 2]>,
+    /// The projected ends of an open edge.
+    ends: Option<[Point2; 2]>,
+    is_upper: bool,
 }
 
 /// The angles of an open edge: from `from` over the positive angle `sweep`.
@@ -48,6 +59,8 @@ pub(super) struct Edge {
     /// circle or ellipse.
     pub(super) axis: Option<[Vector3; 2]>,
     pub(super) bounds: Option<[Vector3; 2]>,
+    /// The chords along its projection, when it lies on a side wall.
+    pub(super) chords: Option<Vec<PlanarSegment>>,
 }
 
 #[derive(Clone)]
@@ -79,6 +92,47 @@ fn vec_sub(left: Vector3, right: Vector3) -> Vector3 {
     Vector3::new(left.x - right.x, left.y - right.y, left.z - right.z)
 }
 
+impl WallEdge {
+    /// Count the crossings of the edge with the line through `at` along the
+    /// axis, before and after the point. `None` when the point lies on the edge.
+    fn cross(
+        &self,
+        cylinder: &Cylinder,
+        at: Vector3,
+        tolerance: f64,
+        crossings: &mut [Option<bool>; 2],
+    ) -> Option<()> {
+        let Vector3 { x, y, .. } = cylinder.axis;
+        let length = x.hypot(y);
+        // How far a point lies ahead on the line, and beside it.
+        let from_point = |point: Point2| {
+            let [u, v] = [point.u - at.x, point.v - at.y];
+            [(u * x + v * y) / length, (v * x - u * y) / length]
+        };
+        for end in self.ends.iter().flatten() {
+            let [ahead, beside] = from_point(*end);
+            if beside.abs() <= tolerance {
+                crossings[usize::from(ahead > 0.0)] = None;
+            }
+        }
+        let point = Point2::new(at.x, at.y);
+        for &[start, end] in &self.chords {
+            if point_chord_distance(point, (start, end)) <= tolerance {
+                return None;
+            }
+            let [from, to] = [start, end].map(from_point);
+            if (from[1] >= 0.0) == (to[1] >= 0.0) {
+                continue;
+            }
+            let share = from[1] / (from[1] - to[1]);
+            let ahead = from[0] + share * (to[0] - from[0]);
+            let side = &mut crossings[usize::from(ahead > 0.0)];
+            *side = side.map(|odd| !odd);
+        }
+        Some(())
+    }
+}
+
 impl Cylinder {
     pub(super) fn new(origin: Vector3, axis: Vector3, radius: f64) -> Option<Self> {
         let axis = UnitVector3::normalized(axis)?;
@@ -100,11 +154,55 @@ impl Cylinder {
 
     /// `None` when nothing bounds where the edge lies.
     fn rim(&self, edge: &Edge, tolerance: f64) -> Option<Rim> {
-        self.known_rim(edge, tolerance).or_else(|| {
-            let margin = Vector3::new(tolerance, tolerance, tolerance);
-            let [low, high] = edge.bounds?.map(|corner| vec_sub(corner, self.origin));
-            Some(Rim::Within([vec_sub(low, margin), vec_add(high, margin)]))
+        self.known_rim(edge, tolerance)
+            .or_else(|| self.wall_edge(edge, tolerance).map(Rim::OnWall))
+            .or_else(|| {
+                let margin = Vector3::new(tolerance, tolerance, tolerance);
+                let [low, high] = edge.bounds?.map(|corner| vec_sub(corner, self.origin));
+                Some(Rim::Within([vec_sub(low, margin), vec_add(high, margin)]))
+            })
+    }
+
+    /// An edge on a side wall whose box lies on one side of the plane through
+    /// the axis that divides the halves.
+    fn wall_edge(&self, edge: &Edge, tolerance: f64) -> Option<WallEdge> {
+        let place = |point: Point2| Point2::new(point.u - self.origin.x, point.v - self.origin.y);
+        let chords = edge
+            .chords
+            .as_ref()?
+            .iter()
+            .map(|chord| {
+                let (start, end) = chord.ends();
+                [start, end].map(place)
+            })
+            .collect::<Vec<_>>();
+        let [low, high] = edge.bounds?;
+        let middles = [
+            [low.x, low.y],
+            [low.x, high.y],
+            [high.x, low.y],
+            [high.x, high.y],
+        ]
+        .map(|[u, v]| self.middle_height(Point2::new(u, v)));
+        let is_upper = middles.iter().all(|middle| low.z > middle + tolerance);
+        if !is_upper && !middles.iter().all(|middle| high.z < middle - tolerance) {
+            return None;
+        }
+        let [start, end] = edge.ends.map(|end| place(Point2::new(end.x, end.y)));
+        let is_open = (start.u - end.u).hypot(start.v - end.v) > tolerance;
+        Some(WallEdge {
+            chords,
+            ends: is_open.then_some([start, end]),
+            is_upper,
         })
+    }
+
+    /// The height nearest to the axis on the line through a point along the
+    /// normal.
+    fn middle_height(&self, point: Point2) -> f64 {
+        let from = self.radial(vec_sub(Vector3::new(point.u, point.v, 0.0), self.origin));
+        let step = self.radial(Vector3::new(0.0, 0.0, 1.0));
+        -from.dot(step) / step.dot(step)
     }
 
     fn known_rim(&self, edge: &Edge, tolerance: f64) -> Option<Rim> {
@@ -207,7 +305,7 @@ impl HalfCylinder {
             cylinder.origin,
         ));
         let step = cylinder.radial(Vector3::new(0.0, 0.0, 1.0));
-        let middle = -from.dot(step) / step.dot(step);
+        let middle = cylinder.middle_height(point);
         (middle, vec_add(from, step.scale(middle)).norm())
     }
 
@@ -330,6 +428,11 @@ impl HalfCylinder {
                     }
                     let side = &mut crossings[usize::from(ahead > 0.0)];
                     *side = side.filter(|_| !is_at_end).map(|odd| !odd);
+                }
+                Rim::OnWall(edge) => {
+                    if edge.is_upper == self.is_upper {
+                        edge.cross(cylinder, at, tolerance, &mut crossings)?;
+                    }
                 }
                 Rim::Within(bounds) => {
                     let Some([from, to]) = cylinder.part_within(at, *bounds) else {
