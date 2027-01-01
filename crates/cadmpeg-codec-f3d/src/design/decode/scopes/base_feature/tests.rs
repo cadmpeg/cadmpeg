@@ -9,13 +9,13 @@ use super::{
 };
 use crate::design::decode::body_consumers::REMOVE_BODY_TYPE_GUID;
 use crate::loss::F3dLossCode;
-use crate::test_support::{indexed_header, lp_utf16, typed_local_reference};
+use crate::test_support::{indexed_header, lp_utf16, push_marked_reference, typed_local_reference};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_f3d_native::records::feature::base_feature::{
     DesignBaseFeatureConstruction, DesignMovePlacements, DesignMovedBody, DesignPasteSource,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
 use cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::{LossKind, LossNote};
@@ -470,4 +470,75 @@ fn owned_body_runs_reads_paired_inline_typed_body_references() {
             .collect::<Vec<_>>(),
         [61]
     );
+}
+
+const PASSIVE: u32 = 74;
+
+/// The one-body frame with the compact count field `01 00 00 00 00 flag
+/// repeat`, in a class pair without an envelope of its own. Body 61 has the
+/// passive reference 74 and the result 76.
+fn compact_count_frame(flag: u8, repeat: u8) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"411", SCOPE);
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.push(1);
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    for body in [61, u64::from(PASSIVE)] {
+        bytes.push(1);
+        bytes.extend_from_slice(&body.to_le_bytes());
+        bytes.extend_from_slice(&[0; 6]);
+    }
+    bytes.extend_from_slice(&[1, 0, 0, 0, 0, flag, repeat]);
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    push_marked_reference(&mut bytes, PASSIVE);
+    bytes.push(0);
+    bytes.push(1);
+    bytes.extend_from_slice(&75_u64.to_le_bytes());
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    push_marked_reference(&mut bytes, 76);
+    bytes.extend_from_slice(&[0; 8]);
+    lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
+    bytes.extend_from_slice(&[0; 3]);
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    push_marked_reference(&mut bytes, 75);
+    bytes.extend_from_slice(&5_u32.to_le_bytes());
+    lp_utf16(&mut bytes, "Base Feature");
+    bytes.resize(314, 0);
+    bytes
+}
+
+#[test]
+fn a_compact_count_field_can_set_the_flag_of_its_null_reference() {
+    let mut scope = DesignParameterScope::try_empty(
+        "f3d:Design1/BulkStream.dat:design-parameter-scope#51",
+        DesignFeatureKind::BaseFeature,
+        SCOPE,
+    )
+    .unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = 314;
+            draft.paired_byte_offset = 314;
+            draft.reference_count_offset = 190;
+            draft.reference_members = ReferenceRun::located(vec![Located {
+                value: 75,
+                offset: 195,
+            }]);
+            draft.kind_offset = 213;
+            draft.feature_ordinal_offset = 237;
+        })
+        .unwrap();
+    let read = |flag: u8, repeat: u8| {
+        let bytes = compact_count_frame(flag, repeat);
+        let read = super::exact_base_feature_construction(&bytes, &scope)?;
+        Some((
+            read.body_entity_suffixes().collect::<Vec<_>>(),
+            read.null_reference_flag_offset(),
+        ))
+    };
+    assert_eq!(read(0, 0), Some((vec![61], None)));
+    assert_eq!(read(1, 0), Some((vec![61], Some(59))));
+    assert_eq!(read(2, 0), None);
+    assert_eq!(read(1, 1), None);
 }
