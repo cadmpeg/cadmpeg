@@ -10924,6 +10924,12 @@ pub(crate) mod constructed_plane_entity_prefix {
 /// Offsets are relative to the end of the property block: offset 21 when the presence byte is `0`, 25 for an empty block, and 77 for the one property `EntityGenesis`. The LP-UTF16 code units of the Design entity ID follow.
 /// ```
 pub(crate) mod constructed_plane_entity_body {
+    /// Offset of `origin` (`f64[3]`, little-endian). Spec §3.1.
+    pub(crate) const ORIGIN: usize = 21;
+    /// Offset of `u_direction` (`f64[3]`, little-endian). Spec §3.1.
+    pub(crate) const U_DIRECTION: usize = 45;
+    /// Offset of `v_direction` (`f64[3]`, little-endian). Spec §3.1.
+    pub(crate) const V_DIRECTION: usize = 69;
     /// Offset of `entity_id_code_unit_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const ENTITY_ID_CODE_UNIT_COUNT: usize = 109;
 }
@@ -10938,6 +10944,12 @@ pub(crate) mod constructed_plane_entity_body {
 pub(crate) mod constructed_plane_entity_without_id {
     /// Offset of `zero_byte` (`u8`). Spec §3.1.
     pub(crate) const ZERO_BYTE: usize = 16;
+    /// Offset of `origin` (`f64[3]`, little-endian). Spec §3.1.
+    pub(crate) const ORIGIN: usize = 17;
+    /// Offset of `u_direction` (`f64[3]`, little-endian). Spec §3.1.
+    pub(crate) const U_DIRECTION: usize = 41;
+    /// Offset of `v_direction` (`f64[3]`, little-endian). Spec §3.1.
+    pub(crate) const V_DIRECTION: usize = 65;
     /// Offset of `ordinal` (`u32`, little-endian). Spec §3.1.
     pub(crate) const ORDINAL: usize = 105;
 }
