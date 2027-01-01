@@ -294,7 +294,7 @@ impl Inserted<'_> {
             member_definition_key(definition.id.as_str()).filter(|_| bodies.is_empty())
         {
             bodies = named
-                .filter(|visibility| member_key(&visibility.id) == Some(key))
+                .filter(|visibility| member_key(visibility.id()) == Some(key))
                 .map(|visibility| &visibility.body)
                 .collect();
         }
