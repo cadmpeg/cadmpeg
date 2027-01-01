@@ -128,6 +128,17 @@ impl<'a> Context<'a> {
         self.named.borrow_mut().push(named);
     }
 
+    /// Whether `read` holds. The features that it names order the timeline only where it does: a
+    /// reading that the decoder drops states no operand.
+    pub(super) fn holds_named(&self, read: impl FnOnce() -> bool) -> bool {
+        let before = self.named.borrow().len();
+        let held = read();
+        if !held {
+            self.named.borrow_mut().truncate(before);
+        }
+        held
+    }
+
     pub(super) fn precedes(&self, feature: &FeatureId, other: &FeatureId) -> bool {
         self.name(feature, other);
         matches!(
