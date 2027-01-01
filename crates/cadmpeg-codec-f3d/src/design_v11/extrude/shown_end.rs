@@ -46,7 +46,7 @@ pub(super) fn state(
     losses.push(
         F3dLossCode::FeatureExtrudeEndFromStoredFaceAssumed
             .note(format!(
-                "Extrude {} ends at a target that no face of the design resolves; the plane of the one end face that its stored step makes across its travel, with the area of its profile, is assumed to be the plane of the target (DR-XXXX).",
+                "Extrude {} ends at a target that no face of the design resolves; the plane of the one end face that its stored step makes across its travel, with the area of its profile, is assumed to be the plane of the target (DR-6586).",
                 source.feature
             ))
             .with_entity(source.feature.as_str()),
