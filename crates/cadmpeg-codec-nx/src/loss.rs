@@ -147,6 +147,18 @@ cadmpeg_ir::loss_codes! {
     BodyResolutionUnread => ("body.resolution-unread", Warning, DecodeDiagnostic),
     FeatureRecognitionToleranceFloor => ("feature.recognition-tolerance-floor", Warning, DecodeDiagnostic),
     NameMergedFromGroups => ("history.name-merged-from-groups", Warning, FeatureHistoryRetained),
+    /// A view record of a `model` section does not read, or the view belongs to
+    /// a drawing sheet.
+    ViewNotTransferred => ("view.not-transferred", Warning, ObjectRecordsUntransferred),
+    /// The camera of a section view transferred without its cutting plane.
+    ViewSectionNotTransferred => ("view.section-not-transferred", Warning, ObjectRecordsUntransferred),
+    /// A view has a parallel camera, because the field that states a perspective
+    /// projection is not known.
+    ViewProjectionAssumed => ("view.projection-assumed", Warning, DecodeDiagnostic),
+    /// A view of subtype 7 has no cutting plane, because the field that states
+    /// one is not known.
+    ViewSectionAbsentAssumed => ("view.section-absent-assumed", Warning, DecodeDiagnostic),
+    ViewLengthUnitAssumed => ("view.length-unit-assumed", Warning, DecodeDiagnostic),
     StoredStateUnread => ("history.stored-state-unread", Warning, FeatureHistoryRetained),
     }
 }
@@ -444,6 +456,11 @@ mod tests {
                 "body.resolution-unread",
                 "feature.recognition-tolerance-floor",
                 "history.name-merged-from-groups",
+                "view.not-transferred",
+                "view.section-not-transferred",
+                "view.projection-assumed",
+                "view.section-absent-assumed",
+                "view.length-unit-assumed",
                 "history.stored-state-unread",
             ]
         );

@@ -15,6 +15,25 @@ const MORE_THAN_64: u16 = 65;
 /// A body selector with one identifier.
 const SELECTOR: &str = "u32:1 u32:8 ff*4 00*8";
 
+/// The back-reference before the count of a block's inputs is a u16, or u16 `0x7fff` and a u32.
+#[test]
+fn a_block_head_can_open_with_a_long_back_reference() {
+    let inputs = |head: &str| {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, &format!("00*4 {head} u16:1 05 00 07 00"));
+        read_with_classes(&bytes, HashMap::new(), 9, None, |reader| {
+            feature::block_inputs(reader, "moExtrusion_c")
+                .map(|(count, kids)| (count, kids.len(), bytes.len() - reader.p))
+        })
+    };
+    for head in ["00 00", "04 00", "ff 7f u32:8"] {
+        assert_eq!(inputs(head), Ok((1, 1, 2)), "{head}");
+    }
+    for refused in ["ff 7f u32:0", "ff 7f u32:9", "ff 7f u32:0x80000004"] {
+        assert!(matches!(inputs(refused), Err(Stop::Bad(_))), "{refused}");
+    }
+}
+
 #[test]
 fn a_matrix_helper_can_hold_more_than_64_bodies() {
     let mut bytes = vec![0, 0];

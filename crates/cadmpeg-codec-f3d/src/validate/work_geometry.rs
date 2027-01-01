@@ -216,18 +216,18 @@ fn valid_input_selections(
     })
 }
 
-/// Whether the plane entity of the frame of `scope` is absent, or a constructed
-/// plane entity.
+/// Whether the plane entity of the frame of `scope` is a constructed plane
+/// entity, or is absent and gives no frame.
 fn valid_plane_entity(
     scope: &records::feature::scope::DesignParameterScope,
     registrations: Option<&Registrations<'_>>,
 ) -> bool {
     use crate::design::decode::placement_construction::work_planes::is_plane_entity;
-    let Some(entity) = scope
-        .work_plane_frame()
-        .and_then(|frame| frame.work_plane_entity)
-    else {
+    let Some(frame) = scope.work_plane_frame() else {
         return true;
+    };
+    let Some(entity) = frame.work_plane_entity else {
+        return frame.work_plane_component_transform.is_none();
     };
     registrations.is_some_and(|registrations| is_plane_entity(registrations, entity))
 }
@@ -253,6 +253,7 @@ pub(super) fn valid_work_plane_construction(
             input_selections: None,
             work_plane_construction: None,
             work_plane_entity: None,
+            work_plane_component_transform: None,
             ..frame.clone()
         };
         return crate::design::decode::placement_construction::work_planes::solved_frame(

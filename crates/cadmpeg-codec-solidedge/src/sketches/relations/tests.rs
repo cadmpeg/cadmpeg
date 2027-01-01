@@ -1144,6 +1144,7 @@ mod point_fix;
 mod projected;
 mod projected_dimensions;
 mod projected_links;
+mod projected_splines;
 mod radial_difference;
 mod shorter_projected;
 mod shorter_records;

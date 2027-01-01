@@ -123,7 +123,7 @@ fn align_body([first, second]: [(u32, u32); 2]) -> Vec<u8> {
     body
 }
 
-fn symmetric_body(axis: u32, first: u32, second: u32, selector: u32) -> Vec<u8> {
+pub(super) fn symmetric_body(axis: u32, first: u32, second: u32, selector: u32) -> Vec<u8> {
     let mut body = vec![0_u8; 26 - 8];
     put_u32(&mut body, 8, axis);
     put_u32(&mut body, 12, first);
@@ -381,7 +381,7 @@ fn a_proxy_without_one_finite_marker_of_a_read_class_is_unread() {
 
 #[test]
 fn an_older_tag_is_read_with_a_marker_and_charges_the_assumption() {
-    const STATED: [[u8; 3]; 8] = [
+    const STATED: [[u8; 3]; 11] = [
         [0x02, 0x42, 0x02],
         [0x02, 0x43, 0x02],
         [0x02, 0x46, 0x02],
@@ -390,6 +390,9 @@ fn an_older_tag_is_read_with_a_marker_and_charges_the_assumption() {
         [0x04, 0x49, 0x02],
         [0x04, 0x49, 0x00],
         [0x0B, 0x07, 0x00],
+        [0x0B, 0x03, 0x00],
+        [0x0B, 0x05, 0x00],
+        [0x0B, 0x09, 0x00],
     ];
     const OLDER: [[u8; 3]; 7] = [
         [0x02, 0x42, 0xFF],
