@@ -1693,10 +1693,7 @@ fn a_fillet_without_a_set_states_no_edge_set() {
     let stated = Document::new([source]).stated();
     assert!(matches!(
         stated.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Fillet,
-            ..
-        }
+        FeatureOperation::Unresolved { .. }
     ));
     assert!(stated.noted(F3dLossCode::FeatureNativeValueOmitted));
 }

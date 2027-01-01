@@ -2908,6 +2908,14 @@ fn parse_registered_parameter_scope(
             {
                 continue;
             }
+            // The GUID of a `Fillet` without a set stands as far from the end
+            // of the scope as the name in a 104-byte tail.
+            if at
+                .checked_add(GUID_TO_REFERENCE_COUNT)
+                .is_some_and(|count_at| empty_fillet_table_at(bytes, count_at))
+            {
+                continue;
+            }
             let kind = selected
                 .as_ref()
                 .map_or(kind.as_str(), scope::DesignFeatureKind::as_str);
