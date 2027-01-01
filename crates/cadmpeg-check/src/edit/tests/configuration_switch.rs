@@ -336,6 +336,11 @@ fn arranged(way: InForce) -> CadIr {
     let mut document = configured();
     let evaluations = &mut document.design.evaluations;
     evaluations.retain(|evaluation| evaluation.id != id("evaluation", 6));
+    // The id that a switch gives the state of configuration 2 that it stores.
+    let stored = (evaluations.iter_mut())
+        .find(|evaluation| evaluation.configuration == Some(configuration(2)))
+        .unwrap();
+    stored.id = "test:edit:evaluation#2/3".to_owned().try_into().unwrap();
     let (root, rig): (ProductDefinitionId, ProductDefinitionId) =
         (id("product-definition", 3), id("product-definition", 2));
     let (outer, inner): (OccurrenceId, OccurrenceId) = (id("occurrence", 2), id("occurrence", 1));
