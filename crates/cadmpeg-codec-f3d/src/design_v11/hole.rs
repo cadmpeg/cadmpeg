@@ -227,12 +227,16 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
                 .locations
                 .iter()
                 .map(|location| {
-                    let DesignWorkPointInputCarrier::SketchPoint { selection } =
-                        location.vertex_input.as_ref()?.carrier()?
-                    else {
-                        return None;
-                    };
-                    let target = source.read.sketch_entity(&selection.point_native_id)?;
+                    let carrier = location.vertex_input.as_ref()?.carrier();
+                    let target = match (carrier, location.vertex_record) {
+                        (Some(DesignWorkPointInputCarrier::SketchPoint { selection }), _) => {
+                            source.read.sketch_entity(&selection.point_native_id)
+                        }
+                        (None, Some(record)) => {
+                            source.read.sketch_point_record_target(source.scope, record)
+                        }
+                        _ => None,
+                    }?;
                     Some(read::named(target, location.record_index))
                 })
                 .collect::<Option<Vec<Picked>>>()

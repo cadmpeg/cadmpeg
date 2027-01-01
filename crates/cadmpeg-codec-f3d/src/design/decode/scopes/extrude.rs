@@ -4,6 +4,7 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
+mod early_lanes;
 pub(crate) mod frame_layouts;
 pub(crate) mod legacy_tail;
 pub(crate) mod pick_normal;
@@ -275,7 +276,9 @@ fn exact_plain_extrude_prologue(
     .or_else(|| {
         exact_class_296_legacy_one_sided_extrude_prologue(bytes, start, frame, reference_members)
     })
-    .or_else(|| exact_legacy_distance_extrude_prologue(bytes, start, reference_count_at))
+    .or_else(|| {
+        exact_legacy_distance_extrude_prologue(bytes, start, reference_count_at, reference_members)
+    })
     .or_else(|| current(PrologueSpelling::PlainAnyDirection, false))
     .or_else(|| current(PrologueSpelling::Plain, true))
     .or_else(|| current(PrologueSpelling::PlainAnyDirection, true))
@@ -532,6 +535,7 @@ fn exact_legacy_distance_extrude_prologue(
     bytes: &[u8],
     start: usize,
     reference_count_at: usize,
+    reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
     let (layout, operation_offset) =
         match bytes.get(start.checked_add(early_absent::ABSENT_PREFIX)?)? {
@@ -546,19 +550,30 @@ fn exact_legacy_distance_extrude_prologue(
             _ => return None,
         };
     let field = |offset: usize| operation_offset.checked_add(offset);
-    if View::u32_le_at(bytes, field(4)?)? != 2 {
+    if View::u32_le_at(bytes, field(4)?)? != 2
+        || !zeros_in(bytes, field(10)?..field(early_lanes::PROFILE_NORMAL)?)
+    {
         return None;
     }
+    let reference_count = reference_count_at.checked_sub(start)?;
+    let against_reference = if layout.is_shortest(reference_count) {
+        None
+    } else {
+        early_lanes::read(
+            bytes,
+            operation_offset,
+            reference_count_at,
+            reference_members,
+        )?
+        .against_reference
+    };
     layout.complete(
         start,
-        reference_count_at.checked_sub(start)?,
+        reference_count,
         extrude_operation_at(bytes, operation_offset)?,
         flag_byte_at(bytes, field(8)?)?,
-        match View::u32_le_at(bytes, field(9)?)? {
-            0 => false,
-            1 => true,
-            _ => return None,
-        },
+        flag_byte_at(bytes, field(9)?)?,
+        against_reference.map(u64_from_index),
     )
 }
 

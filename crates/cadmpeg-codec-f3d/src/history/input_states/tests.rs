@@ -293,6 +293,7 @@ fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParam
             frame: DesignDirectionFrame::Owner,
             reference_type: 10,
             vertex_input: None,
+            vertex_record: None,
             plane: None,
             edge: None,
         }],

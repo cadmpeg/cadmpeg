@@ -31,6 +31,7 @@ use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::slots::unit_axis;
 
+pub(crate) mod axis;
 mod dimensions;
 mod geometric;
 mod hole_diameters;
@@ -61,7 +62,7 @@ const UNDECIDED: &str = "saved geometry does not decide the relation";
 /// Why a relation is unread that names a topology proxy.
 const PROXY_OPERAND: &str = "proxy operand";
 /// Why a member is unread that is no relation the decoder knows.
-const UNSUPPORTED_CLASS: &str = "unsupported relation class";
+pub(super) const UNSUPPORTED_CLASS: &str = "unsupported relation class";
 
 const EPS_DIR: f64 = 1e-6;
 const EPS_POINT_FIT_MM: f64 = 1e-2;
@@ -451,9 +452,7 @@ pub(super) fn project(
                 MemberOutcome::HoleDiameter(dimension) => out.hole_diameters.push(dimension),
             }
         }
-        for _ in unused_proxies {
-            add_count(&mut out.unread, PROXY_CLASS, UNSUPPORTED_CLASS)?;
-        }
+        out.unused_proxies.extend(unused_proxies);
     }
     out.projections_with_other_ends
         .retain(|id| !out.derived.contains_key(id));
@@ -464,6 +463,9 @@ pub(super) fn project(
 
 #[derive(Default)]
 pub(super) struct ProjectedRelations {
+    /// The topology proxies that a sketch lists and that none of its relations
+    /// names, for each sketch.
+    pub(super) unused_proxies: Vec<u32>,
     /// Fix relations whose point number is read by an assumption (§5.5).
     pub(super) assumed_fixed_points: usize,
     pub(super) assumed_states: usize,

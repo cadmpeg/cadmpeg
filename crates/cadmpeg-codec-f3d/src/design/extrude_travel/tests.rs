@@ -432,6 +432,54 @@ fn a_new_body_whose_one_group_is_its_profile_starts_at_an_offset() {
 }
 
 #[test]
+fn a_boolean_over_one_distance_with_only_profile_and_bodies_stores_no_start_group() {
+    use DesignConstructionOperandRole::{ExtrudeBodiesA, ExtrudeProfile, Other};
+    use DesignExtrudeOperation::{Cut, Intersect, Join, NewBody};
+
+    let profile = || group(7, 97, &[98], ExtrudeProfile);
+    let bodies = || group(7, 99, &[100], ExtrudeBodiesA);
+    let faces = || group(7, 95, &[96], Other(DesignOperandRole::ROLE_0X5));
+    let one = DesignExtrudeExtent::OneSidedDistance;
+    let symmetric = DesignExtrudeExtent::SymmetricDistance;
+    let two = DesignExtrudeExtent::TwoSidedDistance;
+    for (extent, operation, groups, unclosed, absent) in [
+        (one, Cut, vec![bodies(), profile()], vec![], true),
+        (one, Join, vec![profile(), bodies()], vec![], true),
+        (
+            symmetric,
+            Intersect,
+            vec![bodies(), profile()],
+            vec![],
+            true,
+        ),
+        (symmetric, NewBody, vec![profile()], vec![], true),
+        (one, NewBody, vec![profile(), bodies()], vec![], false),
+        (one, Cut, vec![profile()], vec![], false),
+        (one, Cut, vec![bodies()], vec![], false),
+        (one, Cut, vec![bodies(), profile()], vec![91], false),
+        (
+            one,
+            Cut,
+            vec![bodies(), profile(), profile()],
+            vec![],
+            false,
+        ),
+        (one, Cut, vec![bodies(), profile(), faces()], vec![], false),
+        (two, Cut, vec![bodies(), profile()], vec![], false),
+    ] {
+        let mut form = prologue(extent, DesignExtrudeStart::FromFace);
+        let Some(common) = shifted_mut(&mut form) else {
+            panic!("reference-aware prologue");
+        };
+        common.operation = operation;
+        let mut scope = scope(form, None);
+        scope.unclosed_construction_operand_groups = unclosed;
+        let read = LimitGroups::read(&scope, form, groups.iter());
+        assert_eq!(read.start_absent, absent, "{operation:?} {groups:?}");
+    }
+}
+
+#[test]
 fn a_through_all_side_does_not_stand_for_an_unclosed_start_group() {
     use DesignConstructionOperandRole::{ExtrudeBodiesA, ExtrudeProfile, Other};
     let form = prologue(

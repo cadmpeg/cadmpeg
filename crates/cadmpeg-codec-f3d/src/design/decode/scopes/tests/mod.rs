@@ -15,6 +15,7 @@ mod compact_tapered_extrude;
 mod copy_paste_component;
 mod derived_instance;
 mod draft_flags;
+mod early_extrude;
 mod extrude_refusals;
 mod extrude_slots;
 mod face_target_payload;

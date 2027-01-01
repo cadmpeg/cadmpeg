@@ -257,18 +257,19 @@ fn framed_count(
 ) -> Option<StatedParameter> {
     let offset = usize::try_from(scalar.offset).ok()?;
     let cell = count_cell(payload, offset)?;
+    let classed = scalar.archive_class == Some(ArchiveParameterClass::Integer);
     if scalar.value.is_some()
         || scalar.object_id.is_none()
         || scalar
             .archive_class
             .is_some_and(|class| class != ArchiveParameterClass::Integer)
-        || (cell != offset && !(compact_header && cell == offset.checked_add(COUNT_LEN)?))
+        || (cell != offset
+            && !((compact_header || classed) && cell == offset.checked_add(COUNT_LEN)?))
         || ambiguous_count_cell(payload, offset)
     {
         return None;
     }
     let count = View::i32_le_at(payload, cell)?;
-    let classed = scalar.archive_class == Some(ArchiveParameterClass::Integer);
     (count != 0 || classed).then_some(StatedParameter::Count(count))
 }
 

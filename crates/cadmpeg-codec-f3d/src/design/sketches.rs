@@ -252,6 +252,10 @@ impl SketchEntity {
         &self.id
     }
 
+    fn is_text(&self) -> bool {
+        matches!(self.geometry, SketchGeometry::Text(_))
+    }
+
     pub(crate) fn with_construction(mut self, construction: bool) -> Self {
         self.construction = construction;
         self
@@ -268,7 +272,7 @@ impl<'a> From<&'a SketchEntity> for ArrangedEntity<'a> {
         Self {
             id: &entity.id,
             sketch: &entity.sketch,
-            construction: entity.construction,
+            construction: entity.construction || entity.is_text(),
             point: false,
             non_curve: false,
             curve: entity.geometry.curve().map(neutral_curve),
