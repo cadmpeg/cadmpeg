@@ -142,6 +142,17 @@ fn a_hole_starts_on_the_face_that_the_selection_of_its_point_data_record_resolve
         start(&[], &[9]),
         Some((POINT_DATA, 9, StartFaceEvidence::Stated))
     );
+    assert_eq!(start(&[3], &[9]), start(&[], &[9]));
+}
+
+/// f3d.md: a selection can resolve to the faces of several bodies that repeat
+/// its names. The start face is then the one on a body that the Hole changes.
+#[test]
+fn a_selection_of_faces_on_several_bodies_starts_the_hole_on_a_changed_body() {
+    let named = Some((POINT_DATA, 3, StartFaceEvidence::Named));
+    assert_eq!(start(&[3, 9], &[3, 9]), named);
+    assert_eq!(start(&[3, 4, 9], &[3, 9]), named);
+    assert_eq!(start(&[3, 4], &[3, 4]), None);
     assert_eq!(start(&[3], &[4, 9]), None);
 }
 

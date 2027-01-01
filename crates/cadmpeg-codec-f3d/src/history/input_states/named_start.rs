@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The start face of a Hole by the names of its face selection, where neither
-//! the selection nor the stored placement gives a face.
+//! the selection nor the stored placement gives one face.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -75,7 +75,7 @@ pub(in crate::history) fn prepare(
     let job = |scope: &DesignParameterScope| {
         let target_index = open_start(scope, operands)?;
         let selection = named_selection(operands, target_index).unwrap_or(target_index);
-        if !operands.get(selection)?.resolved_face_slots.is_empty() {
+        if operands.get(selection)?.resolved_face_slots.len() == 1 {
             return None;
         }
         let held = histories_of_scope(scope_histories.of(&scope.id), histories);
@@ -98,8 +98,9 @@ pub(in crate::history) fn prepare(
 }
 
 /// The one plane face of `topology` that repeats every name of the selection
-/// and takes the entry points. Of several such faces, the one on a body of
-/// which the step updates or deletes a face.
+/// and takes the entry points. A selection that resolves to several faces
+/// gives one of them. Of several such faces, the one on a body of which the
+/// step updates or deletes a face.
 pub(in crate::history) fn visit(
     all_histories: &[AsmHistory],
     topology: &AsmHistoricalTopology,
@@ -115,7 +116,11 @@ pub(in crate::history) fn visit(
         return Ok(None);
     };
     let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-    let named = faces_with_every_name(selection, topology, &work)?;
+    let mut named = faces_with_every_name(selection, topology, &work)?;
+    let resolved = &selection.resolved_face_slots;
+    if !resolved.is_empty() {
+        named.retain(|face| resolved.contains(face));
+    }
     if named.is_empty() {
         return Ok(None);
     }
