@@ -481,6 +481,9 @@ pub(crate) enum F3dLossCode {
     HoleTerminationUnresolved => ("feature.hole-termination-unresolved", Warning, FeatureHistoryRetained),
     HoleStartFaceAssumed => ("feature.hole-start-face-assumed", Warning, FeatureHistoryRetained),
     HoleEdgeFractionAssumed => ("feature.hole-edge-fraction-assumed", Warning, FeatureHistoryRetained),
+    /// The carrier point of a Hole does not have the distances to its two
+    /// reference edges, and the distances give the position.
+    HolePositionFromDistancesAssumed => ("feature.hole-position-from-distances-assumed", Warning, FeatureHistoryRetained),
     /// Direction control `1` of a Hole of type version 3 or 4 is read as in the
     /// later versions, as travel along the carrier normal.
     HoleDirectionControlAssumed => ("feature.hole-direction-control-assumed", Warning, FeatureHistoryRetained),
@@ -1596,6 +1599,7 @@ mod tests {
                 "feature.hole-termination-unresolved",
                 "feature.hole-start-face-assumed",
                 "feature.hole-edge-fraction-assumed",
+                "feature.hole-position-from-distances-assumed",
                 "feature.hole-direction-control-assumed",
                 "feature.hole-tapped-diameter-stored",
                 "feature.hole-thread-minor-diameter-assumed",
