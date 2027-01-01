@@ -965,7 +965,7 @@ fn decode_header_chunk(
         if let Some(loss) = extrude_extent_native_loss(&scope) {
             losses.push(loss);
         }
-        super::split::decode_split_tool_extension(bytes, &mut scope, losses);
+        super::split::decode_split_tool_extension(bytes, stream_types, &mut scope, losses);
         bind_coil_extent_from_parameters(&mut scope, parameters, parameter_owners);
         let version = class_types
             .get(&scope.class_tag.code())

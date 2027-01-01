@@ -51693,7 +51693,7 @@ section = "3.1"
 anchor = "The splitting-tool extension Boolean follows the empty property block."
 size = 5
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/split.rs"
-note = "Offsets start at the end of the parameter-scope prologue. A nullable local record reference follows this control."
+note = "Offsets start at the end of the parameter-scope prologue. The entries and the tool group follow this control."
 
 [[record.field]]
 name = "extend_tool"
@@ -51703,12 +51703,11 @@ source = "spec"
 anchor = "Zero disables extension and one enables extension."
 
 [[record.field]]
-name = "following_word"
+name = "entry_count"
 offset = 1
 type = "u32"
-value = 1
 source = "spec"
-anchor = "A u32 with value one and a nullable local record reference follow the Boolean."
+anchor = "A u32 entry count of zero or one follows the Boolean."
 
 [[record]]
 name = "split_body_compact_group_prefix"
