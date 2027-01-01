@@ -209,6 +209,7 @@ pub(super) struct Index<'a> {
     curves: crate::design::sketch_curves::SketchCurveIndex<'a>,
     curves_by_record: FastMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
     points: HashMap<(&'a str, u64, u64), Option<&'a SketchPoint>>,
+    points_by_record: HashMap<(&'a str, u32), Option<&'a SketchPoint>>,
     origins: HashMap<&'a str, HashMap<u64, OriginEntity>>,
     component_origins: HashMap<&'a str, HashMap<String, HashMap<u64, OriginEntity>>>,
     root_component_uuids: HashMap<&'a str, String>,
@@ -232,6 +233,8 @@ pub(super) struct Index<'a> {
     history: &'a [Feature],
     records: &'a Records,
     scope_histories: ScopeHistories,
+    /// The component-mirror items that are one operation with their steps.
+    pub(super) mirrors: super::component_mirror::Items<'a>,
 }
 
 /// The order of the features in the containers of a design (cadir-v11.md
@@ -748,6 +751,9 @@ impl<'a> Index<'a> {
                     point,
                 ))
             })),
+            points_by_record: unique_index(records.sketch_points.iter().filter_map(|point| {
+                Some(((native_stream(&point.id)?, point.record_index), point))
+            })),
             origins,
             component_origins,
             root_component_uuids: records
@@ -805,6 +811,7 @@ impl<'a> Index<'a> {
             history,
             records,
             scope_histories: scope_histories.clone(),
+            mirrors: super::component_mirror::Items::default(),
             body_rows: BodyRows::new(&records.design_body_bindings),
             meshes,
             partial_meshes,
@@ -1069,16 +1076,6 @@ impl<'a> Read<'a> {
                 .map(|scope| scope.record_index),
         )?;
         Some((context.record, led))
-    }
-
-    pub(super) fn outputs_are(&self, scope: &DesignParameterScope, kind: BodyKind) -> bool {
-        BodyForm::of_kinds(scope.output_bodies.iter().map(|output| {
-            self.index
-                .bodies
-                .get(output)
-                .map_or(BodyKind::General, |body| body.kind)
-        })) == BodyForm::of_kinds(Some(kind))
-            && !scope.output_bodies.is_empty()
     }
 
     pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
@@ -2116,6 +2113,14 @@ impl<'a> Read<'a> {
         self.path(occurrence, component).map(component_pick)
     }
 
+    /// The component-mirror item that is one operation with its step `scope`.
+    pub(super) fn mirror_item(
+        &self,
+        scope: &DesignParameterScope,
+    ) -> Option<&'a super::component_mirror::Item<'a>> {
+        self.index.mirrors.of_step(scope)
+    }
+
     /// The pick of the component `occurrence` in a feature of `component`, and
     /// the placement there of the component that contains it. The occurrence
     /// keys `keys` lead to it and tell the placements of its container apart.
@@ -2230,6 +2235,19 @@ impl<'a> Read<'a> {
 
     pub(super) fn sketch_entity(&self, id: &str) -> Option<PickTarget> {
         self.sketch_entities.get(id)?.clone()
+    }
+
+    /// The sketch point at `record` of the Design stream that holds `scope`.
+    pub(super) fn sketch_point_record_target(
+        &self,
+        scope: &DesignParameterScope,
+        record: u32,
+    ) -> Option<PickTarget> {
+        let point = (*self
+            .index
+            .points_by_record
+            .get(&(native_stream(&scope.id)?, record))?)?;
+        self.sketch_entity(&point.id)
     }
 
     pub(super) fn sketch_curve_target(

@@ -120,6 +120,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::ops::shared::JointKind;
 use cadmpeg_ir::design::ops::surface::MeshKind;
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::CadIr;
@@ -1651,6 +1652,20 @@ fn role(operation: &FeatureOperation) -> Role {
         },
         _ => Role::Geometry,
     }
+}
+
+/// Whether `operation` places the copies of a `DerivedInstance` scope.
+fn copies_components(operation: &FeatureOperation) -> bool {
+    let settings = match operation {
+        FeatureOperation::MirrorComponents(mirror) => &mirror.source_settings,
+        FeatureOperation::Place(place) => &place.source_settings,
+        FeatureOperation::PlaceSet(set) => &set.source_settings,
+        _ => return false,
+    };
+    settings
+        .get("f3d:item_kind")
+        .and_then(NativeOption::literal_text)
+        == Some("DerivedInstance")
 }
 
 pub(super) fn configuration<'a>(
@@ -3252,7 +3267,7 @@ fn tails_assumed(
         }
         losses.push(F3dLossCode::HistoryStateTailAssumed.note(format!(
             "scope {definition}: no timeline position joins the states {} of {}, which it stores after state {state} of feature {feature}. They are the states of scopes that the timeline does not list, or of items whose scope tail is not read; the current state is taken to hold their change.",
-            later.iter().collect::<crate::loss::named_records::NamedRecords>(),
+            join(later.iter().map(String::as_str)),
             history.blob.stream
         )));
     }
@@ -3491,9 +3506,7 @@ fn stop_note(
     (!features.is_empty()).then(|| {
         code.note(format!(
             "scope {definition}: the states after features {} are {outcome}: {}.",
-            features
-                .iter()
-                .collect::<crate::loss::named_records::NamedRecords>(),
+            join(features),
             stop.reason
         ))
     })
@@ -3773,8 +3786,10 @@ fn inherited_bodies(definition: &ProductDefinitionId, inherited: &BTreeSet<&str>
     out
 }
 
-fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> crate::loss::named_records::NamedRecords {
-    items.into_iter().collect()
+/// Every id of `items`. A feature with a held, inferred or omitted state is
+/// named by the loss of its scope alone, so the loss names each of them.
+pub(super) fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
+    items.into_iter().collect::<Vec<_>>().join(", ")
 }
 
 enum BlobSource<'s> {
@@ -4761,6 +4776,18 @@ impl<'r> Reader<'r, '_> {
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
         let context = role == Role::Context;
+        // A component-mirror item stores its states in the scopes of the
+        // components that it creates.
+        let copies = || {
+            self.ir
+                .feature_definition_in(feature, configuration)
+                .is_ok_and(|definition| copies_components(&definition.operation))
+        };
+        let role = if tail.is_none() && copies() {
+            Role::Geometry
+        } else {
+            role
+        };
         let role = match role.settled(tail.map(|tail| tail.state.is_some())) {
             Role::Geometry
                 if !histories.is_empty()

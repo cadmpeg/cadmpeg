@@ -112,6 +112,8 @@ pub(crate) struct Walk {
     pub(crate) threads: Vec<reader::WalkedThread>,
     pub(crate) flat_faces: Vec<(String, Option<reader::FixedFace>)>,
     pub(crate) flange_edges: Vec<(String, Option<reader::WalkedEntity>)>,
+    /// The edges of each hem edge chain, with where the chain starts, in stream order.
+    pub(crate) hem_chains: Vec<(usize, references::Named)>,
     pub(crate) lines: Vec<reader::WalkedLine>,
     pub(crate) member_parts: Vec<(usize, reader::MemberPart)>,
     pub(crate) thread_values: Vec<reader::ThreadValues>,
@@ -523,6 +525,7 @@ fn finish(
         threads: r.threads,
         flat_faces: r.flat_faces,
         flange_edges: r.flange_edges,
+        hem_chains: r.hem_chains,
         lines: r.lines,
         member_parts: r.member_parts,
         thread_values: r.thread_values,

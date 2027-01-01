@@ -1225,6 +1225,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         foot_origin_placements,
         timeline_scopes,
         mut own_names,
+        unnamed_faces,
         mut history_draft,
         scope_history_losses,
         shell_wall_selections,
@@ -1290,6 +1291,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                     untyped_tracking_paths,
                     losses: profile_losses,
                     own_names,
+                    unnamed_faces,
                     given_up: related_given_up,
                     history_draft,
                     scope_history_losses,
@@ -1594,6 +1596,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                     foot_origin_placements,
                     timeline_scopes,
                     own_names,
+                    unnamed_faces,
                     history_draft,
                     scope_history_losses,
                     shell_wall_selections,
@@ -1770,6 +1773,9 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     let recipe_records = &design.design_dimension_recipe_records;
     let asm_histories_mut = &mut design.asm_histories;
 
+    let lost_members =
+        crate::design::decode::operands::lost_references::LostReferences::read(scan)?;
+
     let (tail_res, sketch_result) = cadmpeg_f3d_native::scoped::join(
         cadmpeg_core::parallelism() > 1,
         || -> Result<_, CodecError> {
@@ -1795,6 +1801,16 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 edge_operands_ref,
                 edge_identities_ref,
                 &fillet_bindings.replaced_edges,
+                &mut pre_group_losses,
+            );
+            crate::history::tied_members::complete_by_members(
+                &mut edge_groups.treatments,
+                edge_operands_ref,
+                edge_identities_ref,
+                |group, record| {
+                    cadmpeg_f3d_native::ids::native_stream(&group.id)
+                        .is_some_and(|stream| lost_members.selects_nothing(stream, record))
+                },
                 &mut pre_group_losses,
             );
             let edge_groups = edge_groups.into_groups();
@@ -2125,6 +2141,17 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &mut face_profile_losses,
     )?;
     losses.extend(face_profile_losses);
+    let lost = crate::design::decode::operands::lost_references::LostReferences::read(scan)?;
+    crate::history::extrude_target::cached_profile::withdraw(
+        &mut extrusions,
+        &mut design.design_face_operands,
+        &design.design_construction_operand_groups,
+        &crate::history::extrude_target::cached_profile::FaceSources {
+            lost: &lost,
+            unnamed: &unnamed_faces,
+        },
+        &mut losses,
+    );
     crate::design::profile_select::absent_curves::bind_absent_profile_curves(
         scan,
         &mut extrusions,
@@ -2423,6 +2450,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         curves: &design.design_profile_curve_selections,
         entities: &design.design_entity_selection_operands,
         placements: &design.design_sketch_placements,
+        lost: &lost,
     };
     crate::design::decode::operands::native_profiles::charge_native_profiles(
         extrusions.iter().filter(|extrusion| {
@@ -2551,14 +2579,16 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             scope_histories: &scope_histories,
         },
     )?;
+    let inserted_kinds = crate::history::feature_outputs::inserted_body_kinds(
+        &design.design_parameter_scopes,
+        &design.asm_histories,
+        &scope_histories,
+        &bound_outputs.made,
+    );
     design.outputs = ScopeOutputs {
         made: bound_outputs.made,
         inferred,
-        inserted_kinds: crate::history::feature_outputs::inserted_body_kinds(
-            &design.design_parameter_scopes,
-            &design.asm_histories,
-            &scope_histories,
-        ),
+        inserted_kinds,
     };
     if matches!(geometry.path, DesignPath::Geometry) {
         crate::history::discard_projection_caches(&mut design.asm_histories);
@@ -2687,6 +2717,7 @@ struct RelatedDesignOutcome {
     untyped_tracking_paths: NamedRecords,
     losses: Vec<LossNote>,
     own_names: Vec<crate::history::face_operand_history::OwnNameFace>,
+    unnamed_faces: crate::history::face_operand_history::UnnamedFaces,
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     history_draft: HistoryDraft,
     scope_history_losses: Vec<LossNote>,
@@ -3921,6 +3952,7 @@ fn extend_related_design_records(
         untyped_tracking_paths,
         losses: profile_losses,
         own_names: face_history_losses.own_names,
+        unnamed_faces: face_history_losses.unnamed_faces,
         given_up,
         history_draft,
         scope_history_losses,
