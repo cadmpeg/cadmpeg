@@ -16,11 +16,12 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{Picked, SetSelection};
+use cadmpeg_ir::design::selection::{PickTarget, Picked, SetSelection, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::geometry::{analytic::PlaneSurface, InlineSurface};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, Length, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, FiniteVector3, Length, UnitVector3};
 
 use super::body::{input, names_bodies, Source, MM_PER_CM, TARGET_BODIES};
 use super::pattern::has_role;
@@ -461,6 +462,12 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
         return Some(source.selection(vec![plane], "the start face"));
     }
     let record = face.or_else(|| Some(point?.face_selection.as_ref()?.record_index));
+    if let Some(plane) = point
+        .filter(|_| record.is_none())
+        .and_then(reconstructed_plane)
+    {
+        return Some(source.selection(vec![plane], "the start face"));
+    }
     match record {
         Some(record) => {
             first_start_face(source);
@@ -481,6 +488,32 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
         None if point.is_some_and(DesignHoleConstruction::placed_by_sketch_points) => None,
         None => Some(source.unread("the start face")),
     }
+}
+
+/// The reconstructed plane that holds the entry point of the one Hole.
+fn reconstructed_plane(point: &DesignHoleConstruction) -> Option<Picked> {
+    let frame = point.plane_frame()?;
+    let [location] = point.locations.as_slice() else {
+        return None;
+    };
+    let plane = location.plane.as_ref()?;
+    let origin = frame
+        .point(plane.origin)?
+        .map(|value| value.get() * MM_PER_CM);
+    let origin = Point3::new(origin[0], origin[1], origin[2]);
+    let axis = |stored| Some(Vector3::from(frame.vector(stored)?.map(FiniteReal::get)));
+    let (u, v) = (axis(plane.u_axis)?, axis(plane.v_axis)?);
+    let surface = PlaneSurface::try_new(origin, u.cross(v).unit()?, u).ok()?;
+    Some(Picked {
+        witness: Some(Witness {
+            surface: Some(InlineSurface::Plane(surface)),
+            ..Witness::default()
+        }),
+        ..read::named(
+            PickTarget::Native { within: None },
+            plane.selection_record_index,
+        )
+    })
 }
 
 /// Charge the reading of the first direct face operand as the start face where
