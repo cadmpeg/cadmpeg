@@ -960,7 +960,7 @@ fn inert_common_frame_distinguishes_zeroed_state_fields() {
             CommonFramePrefix::from_wire([0, 1, 2], &[&[0x00], &[0x01], &[0x02]], [1, 1, 1])
                 .expect("prefix");
         let suffix = CommonFrameSuffix::from_wire(1, &[0x01], None, &[0xff]).expect("suffix");
-        CommonFrame::<u64, _>::new(prefix, state, suffix, 0u64).expect("frame")
+        CommonFrame::<u64>::new(prefix, state, suffix, 0u64).expect("frame")
     };
 
     assert!(is_inert_common_frame(&make([1, 1, 1, 0, 0, 0, 0, 0])));

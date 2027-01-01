@@ -2011,6 +2011,12 @@ fn working_bodies(
         .map(|body| (&body.body, i64::from(body.record_index)))
 }
 
+/// The bodies of `asm` that hold a region. A body keeps its record when an
+/// item deletes its last face.
+fn bodies_with_a_region(asm: &AsmBrep) -> BTreeSet<&BodyId> {
+    asm.regions.iter().map(|region| &region.body).collect()
+}
+
 struct StateDecoder<'a> {
     prefix: &'a str,
     blob: &'a Blob<'a>,
@@ -2445,6 +2451,7 @@ impl StateDecoder<'_> {
         raw_bodies: impl IntoIterator<Item = &'a BodyId>,
         (held, head, consumed): (&HeadBodies<'_>, &Head, &BTreeSet<u64>),
         mut is_region: impl FnMut(&BodyId) -> bool,
+        mut holds_region: impl FnMut(&BodyId) -> bool,
     ) -> Result<Vec<BodyId>, CodecError> {
         let kept_consumed: BTreeSet<&BodyId> = consumed
             .iter()
@@ -2456,7 +2463,7 @@ impl StateDecoder<'_> {
             let id = selector.select(body)?;
             if held.current.contains(&id)
                 || kept_consumed.contains(&id)
-                || held.unnamed && head.unnamed.contains(&id)
+                || held.unnamed && head.unnamed.contains(&id) && holds_region(body)
                 || !(head.bodies.contains(&id) || is_region(body))
             {
                 kept.push(body.clone());
@@ -2473,6 +2480,7 @@ impl StateDecoder<'_> {
         follows: bool,
         skip_manifest: bool,
     ) -> Result<Result<row_snapshot::RequestedSnapshot, String>, CodecError> {
+        let mut filled = None;
         let kept = {
             let eng = self.engine.borrow();
             let selector = eng.body_selector(self.blob.namespace, self.prefix);
@@ -2481,6 +2489,14 @@ impl StateDecoder<'_> {
                 out.arenas().bodies().values().map(|b| &b.id),
                 target,
                 |id| eng.is_sketch_region_body(id),
+                |id| {
+                    filled
+                        .get_or_insert_with(|| {
+                            let regions = out.arenas().regions().values();
+                            regions.map(|region| &region.body).collect::<BTreeSet<_>>()
+                        })
+                        .contains(id)
+                },
             )?
         };
         let sequence = self.next_sequence();
@@ -2503,6 +2519,7 @@ impl StateDecoder<'_> {
             prefix: self.prefix,
         };
         let mut regions = None;
+        let mut filled = None;
         let kept = Self::select_kept_bodies(
             &selector,
             asm.bodies.iter().map(|b| &b.id),
@@ -2510,6 +2527,11 @@ impl StateDecoder<'_> {
             |id| {
                 regions
                     .get_or_insert_with(|| crate::brep::graph_ops::sketch_region_bodies(&asm))
+                    .contains(id)
+            },
+            |id| {
+                filled
+                    .get_or_insert_with(|| bodies_with_a_region(&asm))
                     .contains(id)
             },
         )?;
@@ -2929,6 +2951,7 @@ impl StateDecoder<'_> {
             prefix: self.prefix,
         };
         let mut regions = None;
+        let filled = bodies_with_a_region(&asm);
         let kept_consumed: BTreeSet<&BodyId> = consumed
             .iter()
             .chain(held.unconsumed)
@@ -2939,7 +2962,7 @@ impl StateDecoder<'_> {
             let id = selector.select(&body.id)?;
             if held.current.contains(&id)
                 || kept_consumed.contains(&id)
-                || held.unnamed && head.unnamed.contains(&id)
+                || held.unnamed && head.unnamed.contains(&id) && filled.contains(&body.id)
                 || !(head.bodies.contains(&id)
                     || regions
                         .get_or_insert_with(|| crate::brep::graph_ops::sketch_region_bodies(&asm))

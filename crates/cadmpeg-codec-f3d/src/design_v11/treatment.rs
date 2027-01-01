@@ -646,6 +646,15 @@ fn assume_bevels<'a>(stored: &DesignChamferScope, sets: &[BevelSet<'a>], source:
             "one size is the size of face groups and of a group whose role is not the edge role, which is read as the edge group",
         );
     }
+    if sets
+        .iter()
+        .any(|set| set.group.is_some() && set.chain.is_none())
+    {
+        source.assume(
+            F3dLossCode::ChamferTangentChainAssumed,
+            "no tangent-chain flag is read for a group: its edges, or the edges of its faces, are read as every edge that its set bevels, and its propagation as off (DR-460)",
+        );
+    }
     for set in stored.sets.iter().flat_map(|list| &list.sets) {
         let not_faces = |group: &&DesignConstructionOperandGroup| {
             set.group_record_index.is_none()
@@ -704,7 +713,7 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         entry_count,
         unlisted: _,
     } = set;
-    let edges = edges(group, chain, source);
+    let edges = edges(group, Some(chain.unwrap_or(false)), source);
     let size = match bevel {
         Bevel::Distance(distance) => distance.length(source).map(ChamferSize::Distance),
         Bevel::Distances(distances) => {
