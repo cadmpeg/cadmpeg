@@ -36,7 +36,7 @@ use crate::facts::StoredValue;
 use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
 use crate::property_type::{
-    is_single_sub_link, link_form, property_quantity, property_type, LinkForm, ValueKind,
+    is_single_sub_link, link_form, property_quantity, property_type, LinkForm, StoredKind,
 };
 
 const CONSTRAINT_LIST: &str = "Sketcher::PropertyConstraintList";
@@ -444,8 +444,8 @@ impl<'a> Catalog<'a> {
     }
 }
 
-fn value_kind(type_name: &str) -> ValueKind {
-    property_type(type_name).map_or(ValueKind::Other, |spec| spec.value)
+fn value_kind(type_name: &str) -> StoredKind {
+    property_type(type_name).map_or(StoredKind::Other, |spec| spec.value)
 }
 
 /// The kind of the value of a property of type `type_name`, or of its
@@ -462,11 +462,11 @@ pub(crate) fn property_kind(type_name: &str, sub: &[String]) -> Kind {
             Some("Placement"),
             ["Rotation", "Axis", "x" | "y" | "z"] | ["Rotation", "Yaw" | "Pitch" | "Roll"],
         ) => Quantity::REAL,
-        (_, []) if stated == ValueKind::Boolean => return Kind::Boolean,
+        (_, []) if stated == StoredKind::Boolean => return Kind::Boolean,
         (_, [])
             if matches!(
                 stated,
-                ValueKind::Text | ValueKind::Enumeration | ValueKind::FileIncluded
+                StoredKind::Text | StoredKind::Enumeration | StoredKind::FileIncluded
             ) =>
         {
             return Kind::Text
@@ -490,15 +490,15 @@ pub(crate) fn property_python(type_name: &str, sub: &[String]) -> Python {
     let sub = sub.iter().map(String::as_str).collect::<Vec<_>>();
     let stated = value_kind(type_name);
     match (type_name.strip_prefix("App::Property"), sub.as_slice()) {
-        (_, []) if matches!(stated, ValueKind::Integer | ValueKind::Boolean) => Python::Int,
-        (_, []) if stated == ValueKind::Number => Python::Float,
+        (_, []) if matches!(stated, StoredKind::Integer | StoredKind::Boolean) => Python::Int,
+        (_, []) if stated == StoredKind::Number => Python::Float,
         (
             Some("Placement"),
             ["Rotation", "Axis", "x" | "y" | "z"] | ["Rotation", "Yaw" | "Pitch" | "Roll"],
         ) => Python::Float,
         (_, []) if is_single_sub_link(type_name) => Python::Refused,
-        (_, []) if matches!(stated, ValueKind::Color | ValueKind::IntegerSet) => Python::Refused,
-        (_, []) if stated == ValueKind::PythonObject => Python::Opaque,
+        (_, []) if matches!(stated, StoredKind::Color | StoredKind::IntegerSet) => Python::Refused,
+        (_, []) if stated == StoredKind::PythonObject => Python::Opaque,
         _ => Python::Object,
     }
 }

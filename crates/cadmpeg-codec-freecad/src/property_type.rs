@@ -63,7 +63,7 @@ pub(crate) const MATERIAL_LIST_TAG: &str = "MaterialList";
 
 /// The value that a property of a runtime type holds in its root element.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ValueKind {
+pub(crate) enum StoredKind {
     Boolean,
     Integer,
     Enumeration,
@@ -134,8 +134,8 @@ fn dimension(name: &str) -> Option<Quantity> {
 /// holds a number whose dimension is read.
 pub(crate) fn property_quantity(type_name: &str) -> Option<Quantity> {
     match property_type(type_name)?.value {
-        ValueKind::Quantity(dimension) => dimension,
-        ValueKind::Number | ValueKind::Integer => Some(Quantity::REAL),
+        StoredKind::Quantity(dimension) => dimension,
+        StoredKind::Number | StoredKind::Integer => Some(Quantity::REAL),
         _ => None,
     }
 }
@@ -196,7 +196,7 @@ pub(crate) struct PropertyType {
     /// The one element that holds the value, where a value has such a form.
     pub(crate) root: Option<&'static str>,
     pub(crate) link: Option<LinkForm>,
-    pub(crate) value: ValueKind,
+    pub(crate) value: StoredKind,
 }
 
 pub(crate) fn is_vector_type(type_name: &str) -> bool {
@@ -205,7 +205,7 @@ pub(crate) fn is_vector_type(type_name: &str) -> bool {
 
 pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
     use PropertyFamily as Family;
-    use ValueKind as Value;
+    use StoredKind as Value;
     if let Some(link) = LinkForm::of(type_name) {
         return Some(PropertyType {
             family: Family::Link,

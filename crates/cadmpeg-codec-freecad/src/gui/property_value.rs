@@ -7,7 +7,7 @@ use cadmpeg_core::CodecError;
 use super::techdraw::validate_gui_techdraw_list;
 use crate::drawing_formats::record_tag;
 use crate::native::property_bool_word;
-use crate::property_type::{property_type, ValueKind, POINTS_TAG};
+use crate::property_type::{property_type, StoredKind, POINTS_TAG};
 
 pub(crate) fn has_registered_property_grammar(property_name: &str, type_name: &str) -> bool {
     property_type(type_name).is_some() || is_visual_layer_list(property_name, type_name)
@@ -28,7 +28,9 @@ pub(super) fn validate_gui_property(
     if let Some(record_tag) = record_tag(type_name) {
         return validate_gui_techdraw_list(property, property_name, record_tag);
     }
-    let value = known.as_ref().map_or(ValueKind::Other, |known| known.value);
+    let value = known
+        .as_ref()
+        .map_or(StoredKind::Other, |known| known.value);
     let root_tag = known.and_then(|known| known.root);
     let tag = root_tag.unwrap_or_default();
     match type_name {
@@ -83,14 +85,14 @@ pub(super) fn validate_gui_property(
         })
     };
     match value {
-        ValueKind::Boolean => {
+        StoredKind::Boolean => {
             if property_bool_word(scalar("value")?).is_none() {
                 return Err(CodecError::malformed(format_args!(
                     "GUI property {property_name} has an invalid Boolean"
                 )));
             }
         }
-        ValueKind::Integer | ValueKind::Enumeration => {
+        StoredKind::Integer | StoredKind::Enumeration => {
             scalar("value")?.parse::<i64>().map_err(|_| {
                 CodecError::malformed(format_args!(
                     "GUI property {property_name} has an invalid integer"
@@ -99,13 +101,13 @@ pub(super) fn validate_gui_property(
             if is_gui_integer_constraint_type(type_name) {
                 validate_gui_constraint_attributes(root, property_name, true)?;
             }
-            if value == ValueKind::Enumeration {
+            if value == StoredKind::Enumeration {
                 return crate::enumeration::check(property).map_err(|fault| {
                     CodecError::malformed(format_args!("GUI property {property_name} {fault}"))
                 });
             }
         }
-        ValueKind::Number | ValueKind::Quantity(_) => {
+        StoredKind::Number | StoredKind::Quantity(_) => {
             // A size that is no number is reported by the appearance, not refused here.
             let size = matches!(property_name, "LineWidth" | "PointSize");
             if crate::native::parse_finite(scalar("value")?).is_none() && !size {
@@ -117,10 +119,10 @@ pub(super) fn validate_gui_property(
                 validate_gui_constraint_attributes(root, property_name, false)?;
             }
         }
-        ValueKind::Text | ValueKind::PythonObject => {
+        StoredKind::Text | StoredKind::PythonObject => {
             scalar("value")?;
         }
-        ValueKind::PersistentObject => {
+        StoredKind::PersistentObject => {
             scalar("value")?;
             if has_more_roots
                 || !second_root.is_some_and(|node| node.has_tag_name("PersistentObject"))
@@ -131,7 +133,7 @@ pub(super) fn validate_gui_property(
             }
             return Ok(());
         }
-        ValueKind::MaterialList => {
+        StoredKind::MaterialList => {
             scalar("file")?;
             if has_nested_gui_elements(root) {
                 return Err(gui_nested_value_error(property_name, expected_tag));
@@ -152,14 +154,14 @@ pub(super) fn validate_gui_property(
                 )));
             }
         }
-        ValueKind::Color => {
+        StoredKind::Color => {
             scalar("value")?.parse::<u32>().map_err(|_| {
                 CodecError::malformed(format_args!(
                     "GUI property {property_name} has an invalid color"
                 ))
             })?;
         }
-        ValueKind::Vector => {
+        StoredKind::Vector => {
             let mut values = [scalar("valueX")?, scalar("valueY")?, scalar("valueZ")?].into_iter();
             if crate::facts::vector_components(|_| values.next()).is_none() {
                 return Err(CodecError::malformed(format_args!(
@@ -167,8 +169,8 @@ pub(super) fn validate_gui_property(
                 )));
             }
         }
-        ValueKind::Material => validate_gui_material(root, property_name)?,
-        ValueKind::BoolList => {
+        StoredKind::Material => validate_gui_material(root, property_name)?,
+        StoredKind::BoolList => {
             if !scalar("value")?
                 .bytes()
                 .all(|byte| matches!(byte, b'0' | b'1'))
@@ -181,11 +183,11 @@ pub(super) fn validate_gui_property(
                 return Err(gui_nested_value_error(property_name, "BoolList"));
             }
         }
-        ValueKind::StringList => validate_gui_string_list(root, property_name)?,
-        ValueKind::IntegerList => validate_gui_integer_list(root, property_name, false)?,
-        ValueKind::IntegerSet => validate_gui_integer_list(root, property_name, true)?,
-        ValueKind::Map => validate_gui_map(root, property_name)?,
-        ValueKind::Matrix => {
+        StoredKind::StringList => validate_gui_string_list(root, property_name)?,
+        StoredKind::IntegerList => validate_gui_integer_list(root, property_name, false)?,
+        StoredKind::IntegerSet => validate_gui_integer_list(root, property_name, true)?,
+        StoredKind::Map => validate_gui_map(root, property_name)?,
+        StoredKind::Matrix => {
             for row in 1..=4 {
                 for column in 1..=4 {
                     let attribute = format!("a{row}{column}");
@@ -193,19 +195,19 @@ pub(super) fn validate_gui_property(
                 }
             }
         }
-        ValueKind::Placement => validate_gui_placement(root, property_name)?,
-        ValueKind::Rotation => {
+        StoredKind::Placement => validate_gui_placement(root, property_name)?,
+        StoredKind::Rotation => {
             for attribute in ["A", "Ox", "Oy", "Oz"] {
                 require_finite_attribute(root, property_name, "rotation", attribute)?;
             }
         }
-        ValueKind::SideList => {
+        StoredKind::SideList => {
             scalar("file")?;
             if has_nested_gui_elements(root) {
                 return Err(gui_nested_value_error(property_name, expected_tag));
             }
         }
-        ValueKind::FileIncluded => {
+        StoredKind::FileIncluded => {
             let has_file = root.attribute("file").is_some();
             let has_data = root.attribute("data").is_some();
             if has_file == has_data {
@@ -217,7 +219,7 @@ pub(super) fn validate_gui_property(
                 return Err(gui_nested_value_error(property_name, "FileIncluded"));
             }
         }
-        ValueKind::Other => {}
+        StoredKind::Other => {}
     }
     if second_root.is_some() {
         return Err(CodecError::malformed(format_args!(

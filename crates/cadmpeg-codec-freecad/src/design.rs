@@ -49,7 +49,7 @@ use crate::brep::ShapePayloadMeta;
 use crate::enumeration::Enumeration;
 use crate::loss::FreecadLossCode;
 use crate::native::{EntryRecord, ObjectRecord, PropertyBody, PropertyRecord};
-use crate::property_type::{link_form, property_type, LinkForm, ValueKind};
+use crate::property_type::{link_form, property_type, LinkForm, StoredKind};
 
 macro_rules! required {
     ($value:expr) => {
@@ -3646,7 +3646,10 @@ fn scalar_literal(property: &PropertyRecord) -> Option<(FiniteReal, &str)> {
     let spec = property_type(&property.type_name)?;
     if !matches!(
         spec.value,
-        ValueKind::Integer | ValueKind::Enumeration | ValueKind::Number | ValueKind::Quantity(_)
+        StoredKind::Integer
+            | StoredKind::Enumeration
+            | StoredKind::Number
+            | StoredKind::Quantity(_)
     ) {
         return None;
     }
@@ -3670,15 +3673,15 @@ fn scalar_text<T>(property: &PropertyRecord, use_value: impl FnOnce(&str) -> T) 
     let spec = property_type(&property.type_name)?;
     if !matches!(
         spec.value,
-        ValueKind::Boolean
-            | ValueKind::Integer
-            | ValueKind::Enumeration
-            | ValueKind::Number
-            | ValueKind::Quantity(_)
-            | ValueKind::BoolList
-            | ValueKind::Text
-            | ValueKind::PersistentObject
-            | ValueKind::FileIncluded
+        StoredKind::Boolean
+            | StoredKind::Integer
+            | StoredKind::Enumeration
+            | StoredKind::Number
+            | StoredKind::Quantity(_)
+            | StoredKind::BoolList
+            | StoredKind::Text
+            | StoredKind::PersistentObject
+            | StoredKind::FileIncluded
     ) {
         return None;
     }

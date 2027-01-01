@@ -12,7 +12,7 @@ use crate::native::joint::{
 };
 use crate::native::{stored_property, LinkTarget, ObjectRecord, PropertyRecord};
 use crate::product::{give_up, readable_property, stored_frame};
-use crate::property_type::ValueKind;
+use crate::property_type::StoredKind;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
@@ -159,9 +159,9 @@ fn parameter_tag(kind: ParameterKind, type_name: &str) -> Option<&'static str> {
     let spec = crate::property_type::property_type(type_name)?;
     let float = type_name == "App::PropertyFloat";
     let matches = match kind {
-        ParameterKind::Angle => float || spec.value == ValueKind::Quantity(Some(Quantity::ANGLE)),
+        ParameterKind::Angle => float || spec.value == StoredKind::Quantity(Some(Quantity::ANGLE)),
         ParameterKind::Length => float || type_name == "App::PropertyLength",
-        ParameterKind::Boolean => spec.value == ValueKind::Boolean,
+        ParameterKind::Boolean => spec.value == StoredKind::Boolean,
     };
     matches.then_some(spec.root).flatten()
 }

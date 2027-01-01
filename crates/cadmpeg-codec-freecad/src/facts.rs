@@ -28,7 +28,7 @@ use crate::native::{
     id_key, model_id, native_id, property_bool_word, stored_property, LinkTarget, PropertyBody,
     PropertyRecord, ValueRecord,
 };
-use crate::property_type::{link_form, property_type, ValueKind, BOOL_TAG, FLOAT_TAG, STRING_TAG};
+use crate::property_type::{link_form, property_type, StoredKind, BOOL_TAG, FLOAT_TAG, STRING_TAG};
 
 #[derive(Clone)]
 pub(crate) enum StoredValue {
@@ -47,7 +47,7 @@ pub(crate) enum StoredValue {
 /// The value of a scalar property by its runtime type, with the text that states it.
 pub(crate) fn dynamic_scalar(source: &PropertyRecord) -> Option<(StoredValue, String)> {
     let spec = property_type(&source.type_name)?;
-    if spec.value == ValueKind::Boolean {
+    if spec.value == StoredKind::Boolean {
         let flag = source.sole_flag()?;
         let text = if flag { "True" } else { "False" };
         return Some((StoredValue::Boolean(flag), text.to_owned()));
@@ -55,19 +55,21 @@ pub(crate) fn dynamic_scalar(source: &PropertyRecord) -> Option<(StoredValue, St
     let text = attribute(source, spec.root?)?;
     let number = || crate::native::parse_finite(text);
     let value = match spec.value {
-        ValueKind::Quantity(Some(Quantity::LENGTH)) => StoredValue::Length(Length::new(number()?)?),
-        ValueKind::Quantity(Some(Quantity::ANGLE)) => {
+        StoredKind::Quantity(Some(Quantity::LENGTH)) => {
+            StoredValue::Length(Length::new(number()?)?)
+        }
+        StoredKind::Quantity(Some(Quantity::ANGLE)) => {
             StoredValue::Angle(Angle::new(number()?.to_radians())?)
         }
-        ValueKind::Number | ValueKind::Quantity(Some(Quantity::REAL)) => {
+        StoredKind::Number | StoredKind::Quantity(Some(Quantity::REAL)) => {
             StoredValue::Real(FiniteReal::new(number()?)?)
         }
-        ValueKind::Quantity(Some(quantity)) => StoredValue::Quantity {
+        StoredKind::Quantity(Some(quantity)) => StoredValue::Quantity {
             quantity,
             value: FiniteReal::new(number()?)?,
         },
-        ValueKind::Integer => StoredValue::Integer(text.parse::<i64>().ok()?),
-        ValueKind::Text if source.type_name == "App::PropertyString" => {
+        StoredKind::Integer => StoredValue::Integer(text.parse::<i64>().ok()?),
+        StoredKind::Text if source.type_name == "App::PropertyString" => {
             StoredValue::String(text.to_owned())
         }
         _ => return None,
@@ -462,10 +464,10 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
     let spec = property_type(kind)?;
     let root = spec.root;
     match spec.value {
-        ValueKind::Boolean
-        | ValueKind::Integer
-        | ValueKind::Number
-        | ValueKind::Quantity(Some(Quantity::LENGTH | Quantity::ANGLE)) => {
+        StoredKind::Boolean
+        | StoredKind::Integer
+        | StoredKind::Number
+        | StoredKind::Quantity(Some(Quantity::LENGTH | Quantity::ANGLE)) => {
             Some(match dynamic_scalar(property)?.0 {
                 StoredValue::Length(value) => NativeOption::Length(Dimension::Literal(value)),
                 StoredValue::Angle(value) => NativeOption::Angle(Dimension::Literal(value)),
@@ -476,24 +478,24 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
                 StoredValue::Quantity { .. } => return None,
             })
         }
-        ValueKind::Enumeration => {
+        StoredKind::Enumeration => {
             let selected = crate::enumeration::Enumeration::of(property)?;
             Some(NativeOption::Integer(Dimension::Literal(
                 selected.signed_index()?,
             )))
         }
-        ValueKind::Text | ValueKind::FileIncluded | ValueKind::PersistentObject => {
+        StoredKind::Text | StoredKind::FileIncluded | StoredKind::PersistentObject => {
             Some(NativeOption::text(attribute(property, root?)?))
         }
-        ValueKind::Vector if kind == "App::PropertyPosition" => {
+        StoredKind::Vector if kind == "App::PropertyPosition" => {
             point(sole_vector(property)?).map(NativeOption::Point)
         }
-        ValueKind::Vector => {
+        StoredKind::Vector => {
             let [x, y, z] = sole_vector(property)?.get();
             FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }).map(NativeOption::Vector)
         }
-        ValueKind::Color => integer(property.sole_value(root?)?.attributes.get("value")?),
-        ValueKind::Material if kind == "Materials::PropertyMaterial" => {
+        StoredKind::Color => integer(property.sole_value(root?)?.attributes.get("value")?),
+        StoredKind::Material if kind == "Materials::PropertyMaterial" => {
             let value = property.sole_value(root?)?;
             let has_image = ["image", "imagePath"].iter().any(|name| {
                 value
@@ -506,11 +508,11 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
             }
             Some(NativeOption::text(value.attributes.get("uuid")?.as_str()))
         }
-        ValueKind::StringList => items(STRING_TAG, "value", &|text: &str| {
+        StoredKind::StringList => items(STRING_TAG, "value", &|text: &str| {
             Some(NativeOption::text(text))
         }),
-        ValueKind::IntegerList => items("I", "v", &integer),
-        ValueKind::Map => {
+        StoredKind::IntegerList => items("I", "v", &integer),
+        StoredKind::Map => {
             let root = property.sole_value(root?)?;
             (root.attributes.len() == 1
                 && root.attributes.get("count").map(String::as_str) == Some("0"))
