@@ -658,7 +658,7 @@ A 34-property Cut with both sheet Booleans false and a distance extent can omit 
 
 **Need.** Presentation tweak, trail, camera, and storyboard records require exact layouts and graph joins before semantic animation or exploded-view transfer.
 
-### EN-03. Reference streams
+### EN-6510. Reference streams
 
 **Question.** Which record layouts do the `RSeStorage/RefdFiles/RefdFile_<n>` streams, and the `RefdFiles`, `ModelReferences`, and `References` streams, of a drawing or a presentation have, and which record field names a model file?
 
