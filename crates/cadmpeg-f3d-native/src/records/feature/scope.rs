@@ -3890,6 +3890,7 @@ impl DesignParameterScope {
             || (draft.reference_members.is_empty()
                 && empty_table_at != Some(draft.reference_count_offset)
                 && kind != "Position"
+                && !(kind == "Fillet" && draft.history_state_id.is_none())
                 && !(kind == "MoveFace"
                     && [
                         crate::layout::move_face_marker_zero_prologue::REFERENCE_COUNT,

@@ -1682,6 +1682,26 @@ pub(in crate::design_v11) fn edge_at(slot: i64, interior: FinitePoint3) -> Desig
 }
 
 #[test]
+fn a_fillet_without_a_set_states_no_edge_set() {
+    let mut source = scope(DesignFeatureKind::Fillet);
+    source
+        .try_edit(|draft| {
+            draft.reference_members = ReferenceRun::located(Vec::new());
+            draft.reference_count_offset = draft.kind_offset - 12;
+        })
+        .unwrap();
+    let stated = Document::new([source]).stated();
+    assert!(matches!(
+        stated.operation,
+        FeatureOperation::Unresolved {
+            family: OperationFamily::Fillet,
+            ..
+        }
+    ));
+    assert!(stated.noted(F3dLossCode::FeatureNativeValueOmitted));
+}
+
+#[test]
 fn a_scope_with_no_reference_records_still_reports_an_unstated_operation() {
     let mut source = scope(DesignFeatureKind::MoveFace);
     source

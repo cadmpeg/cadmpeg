@@ -1217,6 +1217,7 @@ fn operation(
         DesignScopePayload::SplitFace(_) => split_face(source),
         DesignScopePayload::DeleteFace => Some(delete_faces(Heal::Extend, source)),
         DesignScopePayload::SurfaceDeleteFace => Some(delete_faces(Heal::Open, source)),
+        DesignScopePayload::Fillet(_) if scope.reference_members().is_empty() => None,
         DesignScopePayload::Fillet(stored) => Some(super::treatment::fillet(stored, source)),
         DesignScopePayload::Chamfer(stored) => Some(super::treatment::chamfer(stored, source)),
         DesignScopePayload::Hole(stored) => super::hole::hole(stored, source),
