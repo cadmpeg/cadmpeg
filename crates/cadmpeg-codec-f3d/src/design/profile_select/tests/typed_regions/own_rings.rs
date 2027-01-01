@@ -820,6 +820,50 @@ fn a_changed_curve_bounds_the_ring_with_other_pieces_or_not_at_all() {
     }
 }
 
+/// Two lines run along the bottom and two along the left side. One of each two
+/// was cut back at the corner between them, and the choices of pieces are too
+/// many to compare. A bottom that also runs past the ring has a piece on no loop.
+#[test]
+fn a_ring_with_many_changed_pieces_is_read_when_every_piece_bounds_it() {
+    let along = [
+        (Shape::Line((0.0, 6.0), (0.0, 4.0)), OLDER),
+        (Shape::Line((0.0, 10.0), (0.0, 8.0)), OLDER),
+        (Shape::Line((0.0, 0.0), (12.0, 0.0)), OLDER),
+        (Shape::Line((4.0, 0.0), (20.0, 0.0)), OLDER),
+    ];
+    let ring = [vec![
+        (1, [0, 1, 2]),
+        (1, [0, 2, 2]),
+        (2, [0, 1, 1]),
+        (3, [0, 1, 1]),
+        (4, [0, 1, 3]),
+        (4, [0, 2, 3]),
+        (4, [0, 3, 3]),
+        (5, [0, 1, 1]),
+        (6, [0, 1, 1]),
+        (7, [0, 1, 1]),
+        (8, [0, 1, 2]),
+        (8, [0, 2, 2]),
+    ]];
+    let mut past = SIDES;
+    past[0] = Shape::Line((0.0, 0.0), (25.0, 0.0));
+    for (name, outline, read) in [
+        ("on the ring", SIDES, (Some(vec![9]), true)),
+        ("past the ring", past, (None, false)),
+    ] {
+        assert_eq!(
+            loop_lengths(outline, &along, &ring, Coincident::Assumed),
+            (None, false),
+            "{name}"
+        );
+        assert_eq!(
+            loop_lengths(outline, &along, &ring, Coincident::AssumedWithChangedCurves),
+            read,
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn a_ring_with_a_changed_curve_can_have_lines_against_their_flags() {
     let moved = [(Shape::Line((0.0, -3.0), (20.0, -3.0)), OLDER)];

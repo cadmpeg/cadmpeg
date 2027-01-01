@@ -760,7 +760,7 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
             }
             edge.set_param_range(Some(cadmpeg_ir::scalar::ParameterInterval::from(range)));
             annotations
-                .derived(&edge.id, "param_range")
+                .derived(&edge.id, "carrier.param_range")
                 .map_err(cadmpeg_core::CodecError::from)?;
         }
     }
@@ -2526,11 +2526,15 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
             edge.set_param_range(Some(cadmpeg_ir::scalar::ParameterInterval::from(range)));
             if unsolved_tolerant {
                 annotations
-                    .field_exactness(&edge.id, "param_range", cadmpeg_ir::Exactness::Inferred)
+                    .field_exactness(
+                        &edge.id,
+                        "carrier.param_range",
+                        cadmpeg_ir::Exactness::Inferred,
+                    )
                     .map_err(cadmpeg_core::CodecError::from)?;
             } else {
                 annotations
-                    .derived(&edge.id, "param_range")
+                    .derived(&edge.id, "carrier.param_range")
                     .map_err(cadmpeg_core::CodecError::from)?;
             }
         }
@@ -4885,7 +4889,7 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
         edge.set_curve(Some(curve_id.clone()))
             .map_err(cadmpeg_core::CodecError::malformed)?;
         annotations
-            .derived(&edge_id, "curve")
+            .derived(&edge_id, "carrier.curve")
             .map_err(cadmpeg_core::CodecError::from)?;
         if let Some(node) = graph.get(NodeKind::Edge, xmt) {
             annotations.note(

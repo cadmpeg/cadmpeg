@@ -329,6 +329,8 @@ pub(crate) const TRANSFERRED_INCOMPLETE_KNIT_SURFACE_FEATURE_COUNT: CoverageKey 
     CoverageKey::new("transferred_incomplete_knit_surface_feature_count");
 pub(crate) const TRANSFERRED_INCOMPLETE_OTHER_CONSTRUCTION_FEATURE_COUNT: CoverageKey =
     CoverageKey::new("transferred_incomplete_other_construction_feature_count");
+pub(crate) const TRANSFERRED_INCOMPLETE_PATH_SWEEP_FEATURE_COUNT: CoverageKey =
+    CoverageKey::new("transferred_incomplete_path_sweep_feature_count");
 pub(crate) const TRANSFERRED_INCOMPLETE_PATTERN_FEATURE_COUNT: CoverageKey =
     CoverageKey::new("transferred_incomplete_pattern_feature_count");
 pub(crate) const TRANSFERRED_INCOMPLETE_REVOLVE_EXTENT_FEATURE_COUNT: CoverageKey =
@@ -1501,6 +1503,7 @@ const ALL: &[CoverageKey] = &[
     TRANSFERRED_INCOMPLETE_HOLE_FEATURE_COUNT,
     TRANSFERRED_INCOMPLETE_KNIT_SURFACE_FEATURE_COUNT,
     TRANSFERRED_INCOMPLETE_OTHER_CONSTRUCTION_FEATURE_COUNT,
+    TRANSFERRED_INCOMPLETE_PATH_SWEEP_FEATURE_COUNT,
     TRANSFERRED_INCOMPLETE_PATTERN_FEATURE_COUNT,
     TRANSFERRED_INCOMPLETE_REVOLVE_EXTENT_FEATURE_COUNT,
     TRANSFERRED_INCOMPLETE_REVOLVE_FEATURE_COUNT,

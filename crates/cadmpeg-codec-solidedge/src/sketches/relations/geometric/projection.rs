@@ -42,6 +42,17 @@ struct Link<'s> {
     older_variant: bool,
 }
 
+/// Whether an offset record states that its sources are projected curves.
+pub(super) fn has_projected_source_kind(bytes: &[u8]) -> bool {
+    View::u32_le_at(bytes, offset_cns_2d::SOURCE_KIND) == Some(SOURCE_PROJECTED)
+}
+
+/// Whether an offset record states the distance zero.
+pub(super) fn has_zero_distance(bytes: &[u8]) -> bool {
+    View::f64_le_at(bytes, offset_cns_2d::DISTANCE)
+        .is_some_and(|distance| (distance * MM_PER_M).abs() <= EPS_OFFSET_MM)
+}
+
 /// How much of the projected curve a sketch curve on it states.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Extent {
@@ -329,11 +340,8 @@ fn state_offsets(
         );
         return Ok(MemberOutcome::Emitted);
     }
-    let states_projection =
-        View::u32_le_at(object.bytes, offset_cns_2d::SOURCE_KIND) == Some(SOURCE_PROJECTED);
-    let states_zero = View::f64_le_at(object.bytes, offset_cns_2d::DISTANCE)
-        .is_some_and(|distance| (distance * MM_PER_M).abs() <= EPS_OFFSET_MM);
-    if states_projection && states_zero {
+    let states_projection = has_projected_source_kind(object.bytes);
+    if states_projection && has_zero_distance(object.bytes) {
         return state_projections(rctx, object, links);
     }
     let mut distances = Vec::with_capacity(links.len());
