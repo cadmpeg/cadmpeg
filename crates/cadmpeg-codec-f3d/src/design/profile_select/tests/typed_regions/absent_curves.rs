@@ -25,6 +25,7 @@ use cadmpeg_ir::scalar::Angle;
 use std::collections::BTreeSet;
 use std::f64::consts::{PI, TAU};
 
+mod cut_by_lost_curve;
 mod later_curves;
 
 const BOTTOM: u64 = 103;
