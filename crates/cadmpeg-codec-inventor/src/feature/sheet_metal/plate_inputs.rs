@@ -7,7 +7,7 @@
 //! The plate consumes the revision that is live in the state before the plate
 //! (section 13.10).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use super::open_history;
 use super::operands;
@@ -15,6 +15,7 @@ use crate::feature::edge_selection::historical::{EdgeKey, SelectedEdge};
 use crate::feature::history_states::{History, StateReader, Walked};
 use crate::feature::{FeatureFamily, FeatureInventory};
 
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
@@ -70,24 +71,9 @@ fn wanted(inventory: &FeatureInventory) -> Vec<Wanted<'_>> {
 
 type Key = (String, EdgeKey);
 
-fn keep(
-    resolved: &mut HashMap<Key, (i64, SelectedEdge)>,
-    ambiguous: &mut HashSet<Key>,
-    key: Key,
-    revision: i64,
-    edge: SelectedEdge,
-) {
-    match resolved.get(&key) {
-        Some((prev_rev, previous))
-            if *prev_rev != revision || !previous.geometry.same_as(&edge.geometry) =>
-        {
-            ambiguous.insert(key);
-        }
-        Some(_) => {}
-        None => {
-            resolved.insert(key, (revision, edge));
-        }
-    }
+/// Whether two states of one selected edge give one input.
+fn same_input(first: &(i64, SelectedEdge), next: &(i64, SelectedEdge)) -> bool {
+    first.0 == next.0 && first.1.geometry.same_as(&next.1.geometry)
 }
 
 pub(in crate::feature) fn read(
@@ -118,8 +104,7 @@ pub(in crate::feature) fn read(
     let Some((&oldest, _)) = before.first_key_value() else {
         return Ok(());
     };
-    let mut resolved = HashMap::<Key, (i64, SelectedEdge)>::new();
-    let mut ambiguous = HashSet::<Key>::new();
+    let mut resolved = HashMap::<Key, Option<(i64, SelectedEdge)>>::new();
     let walked = open.walk_selected_states(
         ctx,
         oldest,
@@ -139,7 +124,7 @@ pub(in crate::feature) fn read(
                     let Some(&revision) = versions.get(&edge.owner) else {
                         continue;
                     };
-                    keep(&mut resolved, &mut ambiguous, key, revision, edge);
+                    insert_agreeing(&mut resolved, key, (revision, edge), same_input);
                 }
             }
         },
@@ -148,10 +133,10 @@ pub(in crate::feature) fn read(
         open.chain.note_cut(StateReader::PlateEdges, plates.len());
         return Ok(());
     }
-    for (key, (_, edge)) in resolved {
-        if ambiguous.contains(&key) {
+    for (key, input) in resolved {
+        let Some((_, edge)) = input else {
             continue;
-        }
+        };
         let Some(generators) = open
             .selectors
             .get(key.0.as_str())
@@ -194,18 +179,10 @@ mod tests {
     }
 
     #[test]
-    fn keep_treats_same_revision_edges_within_geometry_tolerance_as_equal() {
-        let mut resolved = HashMap::new();
-        let mut ambiguous = HashSet::new();
-        let key = ("fixture".to_owned(), EdgeKey { item: 1, source: 2 });
-        keep(&mut resolved, &mut ambiguous, key.clone(), 7, edge_at(10.0));
-        keep(
-            &mut resolved,
-            &mut ambiguous,
-            key.clone(),
-            7,
-            edge_at(10.0 + 1.0e-12),
-        );
-        assert!(!ambiguous.contains(&key));
+    fn same_revision_edges_within_geometry_tolerance_are_one_input() {
+        assert!(same_input(
+            &(7, edge_at(10.0)),
+            &(7, edge_at(10.0 + 1.0e-12))
+        ));
     }
 }

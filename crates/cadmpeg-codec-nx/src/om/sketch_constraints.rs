@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::collections::{insert_agreeing, insert_consistent};
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve, SketchRelation};
 use cadmpeg_ir::design::selection::PrincipalEntity;
@@ -669,10 +670,9 @@ fn resolve_vertices(
         }
     }
     let xform = select_vertex_transform(bindings, &vertex_pos, geom_entities, tol);
-    let mut resolved: BTreeMap<usize, ResolvedSketchVertex> = BTreeMap::new();
-    let mut conflicted = BTreeSet::new();
+    let mut resolved = BTreeMap::new();
     for &b in bindings {
-        if ref_entities.contains(&b.curve_idx) || conflicted.contains(&b.vertex_idx) {
+        if ref_entities.contains(&b.curve_idx) {
             continue;
         }
         let Some(ent) = geom_entities.get(&b.curve_idx) else {
@@ -738,18 +738,19 @@ fn resolve_vertices(
             role,
             point,
         };
-        if let Some(existing) = resolved.get(&b.vertex_idx) {
-            if existing.owner_object_id != candidate.owner_object_id
-                || existing.role != candidate.role
-            {
-                resolved.remove(&b.vertex_idx);
-                conflicted.insert(b.vertex_idx);
-            }
-        } else {
-            resolved.insert(b.vertex_idx, candidate);
-        }
+        insert_agreeing(
+            &mut resolved,
+            b.vertex_idx,
+            candidate,
+            |first: &ResolvedSketchVertex, next| {
+                first.owner_object_id == next.owner_object_id && first.role == next.role
+            },
+        );
     }
     resolved
+        .into_iter()
+        .filter_map(|(vertex, candidate)| Some((vertex, candidate?)))
+        .collect()
 }
 
 /// Resolves single-vertex `CS2_vertex` objects bidirectionally linked to a
@@ -763,7 +764,6 @@ fn resolve_point_vertices(
     already_bound: &BTreeMap<usize, ResolvedSketchVertex>,
 ) -> BTreeMap<usize, usize> {
     let mut point_vertices = BTreeMap::new();
-    let mut conflicted = BTreeSet::new();
     for (&ent_idx, ent) in geom_entities {
         if ent.kind != GeomEntityKind::Point {
             continue;
@@ -809,16 +809,12 @@ fn resolve_point_vertices(
         if owner_idx != ent_idx {
             continue;
         }
-        if let Some(&prev) = point_vertices.get(&vertex_idx) {
-            if prev != ent_idx {
-                point_vertices.remove(&vertex_idx);
-                conflicted.insert(vertex_idx);
-            }
-        } else if !conflicted.contains(&vertex_idx) {
-            point_vertices.insert(vertex_idx, ent_idx);
-        }
+        insert_consistent(&mut point_vertices, vertex_idx, ent_idx);
     }
     point_vertices
+        .into_iter()
+        .filter_map(|(vertex, entity)| Some((vertex, entity?)))
+        .collect()
 }
 
 struct DecodeEnv<'a, 'b> {

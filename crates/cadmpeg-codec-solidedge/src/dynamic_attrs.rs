@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::compound::CompoundStreamId;
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{utf16le, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
@@ -403,31 +404,10 @@ fn parse_attr_header(bytes: &[u8]) -> Option<(u32, u16, &[u8])> {
 
 #[derive(Default)]
 struct Extracted {
-    object_names: BTreeMap<u32, String>,
-    occurrence_names: BTreeMap<u32, String>,
+    object_names: BTreeMap<u32, Option<String>>,
+    occurrence_names: BTreeMap<u32, Option<String>>,
     part_phy_props: Option<PartPhyProps>,
     phy_props_conflict: bool,
-}
-
-fn insert_unique_name(
-    map: &mut BTreeMap<u32, String>,
-    conflicted: &mut BTreeSet<u32>,
-    owner: u32,
-    name: String,
-) {
-    if conflicted.contains(&owner) {
-        return;
-    }
-    match map.get(&owner) {
-        Some(existing) if existing != &name => {
-            map.remove(&owner);
-            conflicted.insert(owner);
-        }
-        Some(_) => {}
-        None => {
-            map.insert(owner, name);
-        }
-    }
 }
 
 fn parse_value_cluster(
@@ -439,8 +419,6 @@ fn parse_value_cluster(
 ) -> Option<bool> {
     let mut seen = 0usize;
     let mut all_accountable = true;
-    let mut conflicted_obj = BTreeSet::new();
-    let mut conflicted_occ = BTreeSet::new();
     let name_ascii_idx = schema.by_guid.get(&GUID_NAME_ASCII).copied();
     let name_utf16_idx = schema.by_guid.get(&GUID_NAME_UTF16).copied();
     let asm_ref_idx = schema.by_guid.get(&GUID_ASM_REF).copied();
@@ -464,32 +442,17 @@ fn parse_value_cluster(
                 if Some(set_index) == name_ascii_idx {
                     if let Some(name) = fields.first().and_then(|f| *f).and_then(decode_ascii_field)
                     {
-                        insert_unique_name(
-                            &mut out.object_names,
-                            &mut conflicted_obj,
-                            owner_id,
-                            name,
-                        );
+                        insert_consistent(&mut out.object_names, owner_id, name);
                     }
                 } else if Some(set_index) == name_utf16_idx {
                     if let Some(name) = fields.first().and_then(|f| *f).and_then(decode_utf16_field)
                     {
-                        insert_unique_name(
-                            &mut out.object_names,
-                            &mut conflicted_obj,
-                            owner_id,
-                            name,
-                        );
+                        insert_consistent(&mut out.object_names, owner_id, name);
                     }
                 } else if Some(set_index) == asm_ref_idx && stream_name == REF_ATTR_STREAM {
                     if let Some(name) = fields.get(4).and_then(|f| *f).and_then(decode_utf16_field)
                     {
-                        insert_unique_name(
-                            &mut out.occurrence_names,
-                            &mut conflicted_occ,
-                            owner_id,
-                            name,
-                        );
+                        insert_consistent(&mut out.occurrence_names, owner_id, name);
                     }
                 } else if Some(set_index) == asm_phys_idx && stream_name == PHYS_ATTR_STREAM {
                     if !is_unset_asm_phys(&fields) {
@@ -522,9 +485,16 @@ fn apply_names(
     design_bodies: &[BodyId],
     ir: &mut CadIr,
 ) {
+    let stated = |names: &'_ BTreeMap<u32, Option<String>>| {
+        names
+            .iter()
+            .filter_map(|(&id, name)| Some((id, name.as_ref()?)))
+            .collect::<Vec<_>>()
+    };
+    let object_names = stated(&extracted.object_names);
     let mut profile_names: BTreeMap<u32, String> = BTreeMap::new();
     if let Some((cluster, types)) = root_psm {
-        for (&owner_id, name) in &extracted.object_names {
+        for &(owner_id, name) in &object_names {
             let Some(object) = cluster.object_of_class(types, owner_id, "CLSID_JProfileSet") else {
                 continue;
             };
@@ -537,10 +507,9 @@ fn apply_names(
             }
         }
     }
-    let feature_names: BTreeMap<_, _> = extracted
-        .object_names
+    let feature_names: BTreeMap<_, _> = object_names
         .iter()
-        .map(|(&id, name)| (feature_id(id), name))
+        .map(|&(id, name)| (feature_id(id), name))
         .collect();
     for feature in &mut ir.design.features {
         if feature.name.is_some() {
@@ -561,10 +530,9 @@ fn apply_names(
         })
         .map(|feature| feature.id.clone())
         .collect();
-    let sketch_names: BTreeMap<_, _> = extracted
-        .object_names
+    let sketch_names: BTreeMap<_, _> = object_names
         .iter()
-        .map(|(&id, name)| (sketch_id(id), name))
+        .map(|&(id, name)| (sketch_id(id), name))
         .collect();
     let via_set_names: BTreeMap<_, _> = profile_names
         .iter()
@@ -596,10 +564,9 @@ fn apply_names(
         }
         feature.name = owner_feature_names.remove(&feature.id);
     }
-    let occurrence_names: BTreeMap<_, _> = extracted
-        .occurrence_names
-        .iter()
-        .map(|(&id, name)| (occurrence_id(id), name))
+    let occurrence_names: BTreeMap<_, _> = stated(&extracted.occurrence_names)
+        .into_iter()
+        .map(|(id, name)| (occurrence_id(id), name))
         .collect();
     for occurrence in &mut ir.model.occurrences {
         if occurrence.name.is_some() {

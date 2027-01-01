@@ -5,6 +5,7 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::AnnotationBuilder;
@@ -270,15 +271,11 @@ fn charge_differing_names(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut agreed = BTreeMap::<u32, Option<&[u8]>>::new();
     for reference in &scan.features.reference_names {
-        let name = Some(reference.name_bytes.as_slice());
-        agreed
-            .entry(reference.feature_id)
-            .and_modify(|first| {
-                if *first != name {
-                    *first = None;
-                }
-            })
-            .or_insert(name);
+        insert_consistent(
+            &mut agreed,
+            reference.feature_id,
+            reference.name_bytes.as_slice(),
+        );
     }
     let differing = agreed
         .into_iter()

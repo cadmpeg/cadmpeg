@@ -10,7 +10,7 @@ use cadmpeg_core::bytes::take_at;
 use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{ControlFlow, Range};
 
-use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::collections::{insert_agreeing, insert_consistent};
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::{nurbs_pcurve_uv, rolling_ball_jet_point};
@@ -2209,7 +2209,6 @@ fn implicit_pcurve_bindings(
     surfaces: &BTreeMap<u32, B5Surface>,
 ) -> (BTreeMap<u32, u32>, usize) {
     let mut bindings = BTreeMap::new();
-    let mut ambiguous = HashSet::new();
     for record in records.iter().filter(|record| record.class == 0x62) {
         let Some((references, _, _)) = loop_references_and_metadata(record) else {
             continue;
@@ -2249,16 +2248,18 @@ fn implicit_pcurve_bindings(
             {
                 continue;
             }
-            if bindings
-                .insert(pcurve, surface)
-                .is_some_and(|existing| existing != surface)
-            {
-                ambiguous.insert(pcurve);
-            }
+            insert_consistent(&mut bindings, pcurve, surface);
         }
     }
-    bindings.retain(|pcurve, _| !ambiguous.contains(pcurve));
-    (bindings, ambiguous.len())
+    let ambiguous = bindings
+        .values()
+        .filter(|surface| surface.is_none())
+        .count();
+    let bindings = bindings
+        .into_iter()
+        .filter_map(|(pcurve, surface)| Some((pcurve, surface?)))
+        .collect();
+    (bindings, ambiguous)
 }
 
 pub(super) fn evaluate_pcurve(
@@ -5098,8 +5099,7 @@ fn topology_records_and_candidates(
     refusal: Option<&mut crate::nurbs::LaneRefusals>,
 ) -> Option<(Vec<B5Record>, DependencyCandidates)> {
     let mut records = Vec::<(usize, B5Record)>::new();
-    let mut seen = HashMap::<u32, ObjectFrame>::new();
-    let mut conflicting = HashSet::<u32>::new();
+    let mut seen = HashMap::<u32, Option<ObjectFrame>>::new();
     let mut candidates = DependencyCandidates::with_capacity(frames.len());
     for frame in frames {
         if is_reference_dependency_class(frame.family, frame.class) {
@@ -5113,22 +5113,22 @@ fn topology_records_and_candidates(
         if record_budget.is_some_and(|budget| !budget.charge()) {
             return None;
         }
-        if conflicting.contains(&frame.object_id) {
-            continue;
-        }
-        if let Some(previous) = seen.get(&frame.object_id) {
-            if previous.class == frame.class && previous.payload(bytes) == frame.payload(bytes) {
-                continue;
-            }
-            conflicting.insert(frame.object_id);
+        if seen.contains_key(&frame.object_id) {
+            insert_agreeing(&mut seen, frame.object_id, *frame, |first, next| {
+                first.class == next.class && first.payload(bytes) == next.payload(bytes)
+            });
             continue;
         }
         let Some(record) = record_from_frame(bytes, frame) else {
             continue;
         };
-        seen.insert(frame.object_id, *frame);
+        seen.insert(frame.object_id, Some(*frame));
         records.push((frame.end, record));
     }
+    let conflicting = seen
+        .into_iter()
+        .filter_map(|(object_id, frame)| frame.is_none().then_some(object_id))
+        .collect::<HashSet<_>>();
     if !conflicting.is_empty() {
         records.retain(|(_, record)| !conflicting.contains(&record.object_id));
         candidates.retain(|object_id, _| !conflicting.contains(object_id));
