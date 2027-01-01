@@ -2040,7 +2040,6 @@ fn try_decode_brep(
             classification,
             fallback_losses,
             given_up,
-            given_up_partitions,
         );
     }
     let resolved_active_site = active_site
@@ -2103,7 +2102,6 @@ fn try_decode_brep(
                 classification,
                 fallback_losses,
                 given_up,
-                given_up_partitions,
             );
         }
     } else {
@@ -2130,7 +2128,6 @@ fn try_decode_brep(
                 classification,
                 fallback_losses,
                 given_up,
-                given_up_partitions,
             );
         }
     }
@@ -2252,7 +2249,6 @@ fn decode_component_bodies(
     classification: &crate::dialect::LayerClassification,
     fallback_losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     given_up: &mut Vec<GivenUpPart>,
-    given_up_partitions: BTreeSet<usize>,
 ) -> Result<Option<(DecodedBrep, DecodeBody)>, CodecError> {
     let mut decoded = Brep::default();
     merge_virtual_component_bodies(ctx, scan, &placed.documents, &mut decoded, given_up)?;
@@ -2274,7 +2270,7 @@ fn decode_component_bodies(
         DecodedBrep {
             metadata_header: changed,
             brep: decoded,
-            given_up_partitions,
+            given_up_partitions: partitions_given_up(scan, given_up),
             ..DecodedBrep::default()
         },
         report,

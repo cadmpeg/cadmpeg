@@ -5246,7 +5246,7 @@ A section that fails another condition than the first is left out of the model. 
 
 A section holds the changed solids only. A surface body of the part is not in it, and the instance does not show one. One `assembly.component-surface-bodies-unstated` loss names the components with changed bodies. The names of the faces, edges and vertices of the changed bodies are not read, so a reference does not resolve in them by name.
 
-When the decoder places no component of the assembly, all sections are left out and counted in this loss. A section whose `<stamp>` has another form is left out and counted too. No section gives a body of the document itself.
+When the decoder places no component of the assembly, all sections are left out and counted in `assembly.cut-components-not-placed`. A section whose `<stamp>` has another form is left out and counted too. No section gives a body of the document itself.
 
 ## 12. Codec digests
 
