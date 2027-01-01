@@ -1178,7 +1178,7 @@ Unstated regions:
 
 ## `hole_2d`
 
-Spec §7.2 · layout: byte offsets · size: 48 B
+Spec §7.2 · layout: byte offsets · size: 74 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/dressup.rs`
@@ -1188,11 +1188,13 @@ Parsed by:
 | 8 | 8 | `x` | `f64` | little | spec | values at object offsets 8 and 16 are the position x and y in the profile |
 | 16 | 8 | `y` | `f64` | little | spec | values at object offsets 8 and 16 are the position x and y in the profile |
 | 40 | 8 | `bore_diameter` | `f64` | little | spec | When present, the `f64` at object offset 40 is the bore diameter |
+| 66 | 8 | `radius` | `f64` | little | spec | the `f64` at object offset 66 is the radius of that bore |
 
 Unstated regions:
 
 - `0..8` (8 B): §7.2 states no field before the position x.
 - `24..40` (16 B): §7.2 states no field between position y and bore diameter.
+- `48..66` (18 B): §7.2 states no field between the bore diameter and the radius.
 
 ## `hole_thread`
 
@@ -1230,6 +1232,24 @@ Unstated regions:
 
 - `0..12` (12 B): §6.4 states no field before the axis marker.
 - `61..69` (8 B): §6.4 states no field between the direction and the length.
+
+## `ref_axis_source`
+
+Spec §6.4 · layout: byte offsets · size: 48 B
+
+Offsets are from the start of the block. The start varies with the length of the axis object.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/axis_source.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `class_id` | `bytes[16]` | little | spec | \| 0 \| class identifier `D0 81 00 D6 01 12 CE 11 8E 3B 08 00 36 01 EC 31` \| · value `[208, 129, 0, 214, 1, 18, 206, 17, 142, 59, 8, 0, 54, 1, 236, 49]` |
+| 16 | 4 | `opening` | `u32` | little | spec | \| 16 \| `u32` `16` \| · value `16` |
+| 20 | 4 | `mark` | `u32` | little | spec | \| 20 \| `u32` `0x80000000` \| · value `2147483648` |
+| 24 | 4 | `source` | `u32` | little | spec | \| 24 \| `u32` identifier of the source object \| |
+| 28 | 16 | `end_id` | `bytes[16]` | little | spec | \| 28 \| identifier `C0 FD 6A A1 C5 AE CD 11 8B A4 08 00 36 24 FC 01` \| · value `[192, 253, 106, 161, 197, 174, 205, 17, 139, 164, 8, 0, 54, 36, 252, 1]` |
+| 44 | 4 | `closing` | `u32` | little | spec | \| 44 \| `u32` `16` \| · value `16` |
 
 ## `pattern_group`
 

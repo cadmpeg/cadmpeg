@@ -10,9 +10,8 @@ use crate::record_ids::neutral_feature_id;
 use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
 use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
-use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::derived_base::{
-    is_derived_base, projected_derived_base_group, timeline_items,
+    is_derived_base, projected_derived_base_group, timeline_items, OrderRecords,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
@@ -42,11 +41,11 @@ pub(crate) struct StoredResults<'a> {
 
 pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
+    records: OrderRecords<'_>,
     ordinals: &ScopeOrder<'_>,
     rows: &BodyRows<'a>,
 ) -> StoredResults<'a> {
-    let items = timeline_items(timelines);
+    let items = timeline_items(records.timelines);
     let named = scopes
         .iter()
         .filter_map(|scope| Some((scope.id.as_str(), named_bodies(scope, rows)?)))
@@ -60,7 +59,13 @@ pub(crate) fn read<'a>(
             })
         })
         .map(|scope| {
-            let group = projected_derived_base_group(scope, scopes, &ordinals.positions, &items);
+            let group = projected_derived_base_group(
+                scope,
+                scopes,
+                records.bodies,
+                &ordinals.positions,
+                &items,
+            );
             Producer {
                 scope,
                 id: neutral_feature_id(scope),

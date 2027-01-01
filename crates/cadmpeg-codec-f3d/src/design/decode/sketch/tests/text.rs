@@ -57,7 +57,7 @@ use crate::design::decode::sketch::decode_sketch_texts_from_stream;
 use crate::design::decode::sketch::decode_sketch_curve_identities_from_stream;
 
 #[test]
-fn text_fixture_records_preserve_styles_and_refuse_unrepresented_orientation() {
+fn text_fixture_records_preserve_styles_and_refuse_unknown_styles() {
     let cases = crate::test_support::sketch_text::text_fixture_records();
     for case in cases {
         let text = case.decode();
@@ -607,7 +607,7 @@ fn frame_sketch_text_record_refuses_a_transform_that_is_not_a_planar_rotation() 
 }
 
 #[test]
-fn frame_sketch_text_record_with_a_turned_over_plane_is_mirrored() {
+fn frame_sketch_text_record_with_a_turned_over_plane_keeps_its_placement() {
     let bytes = sketch_text_record(&[("textex_tag", 109)], [None, None], Some((1.0, 2.0, 0.0)));
     let at = bytes.len() - 128 - 30 - 11;
     let mut mirrored = bytes.clone();
@@ -615,15 +615,92 @@ fn frame_sketch_text_record_with_a_turned_over_plane_is_mirrored() {
         mirrored[at + element * 8..at + element * 8 + 8].copy_from_slice(&(-1.0f64).to_le_bytes());
     }
     let text = decode_sketch_text(&mirrored).expect("mirrored sketch text record");
-    assert_eq!(
-        text.placement().map(|placement| placement.anchor.get()),
-        None
+    let placement = text.placement().expect("a placement");
+    assert_eq!(placement.anchor.get(), Point2::new(10.0, 20.0));
+    assert!(placement.rotation.get().abs() < 1.0e-12);
+    assert!(placement.turned_over);
+    assert_eq!(super::super::sketch_text_neutral_state(&text), Some(true));
+    let wire = json::to_value(&text).unwrap();
+    assert_eq!(wire["turned_over"], true);
+    let replay: cadmpeg_f3d_native::records::sketch_geometry::SketchText =
+        json::from_value(wire.clone()).unwrap();
+    assert_eq!(replay, text);
+    let mut unplaced = wire;
+    let fields = unplaced.as_object_mut().unwrap();
+    fields.remove("anchor");
+    fields.remove("rotation");
+    assert!(
+        json::from_value::<cadmpeg_f3d_native::records::sketch_geometry::SketchText>(unplaced)
+            .is_err()
     );
-    assert_eq!(super::super::sketch_text_neutral_state(&text), Some(false));
+
+    let plain = decode_sketch_text(&bytes).expect("plain sketch text record");
+    assert!(!plain.placement().expect("a placement").turned_over);
+    assert!(json::to_value(&plain).unwrap().get("turned_over").is_none());
 
     let mut turned = bytes;
     turned[at + 10 * 8..at + 10 * 8 + 8].copy_from_slice(&(-1.0f64).to_le_bytes());
     assert!(decode_sketch_text(&turned).is_none());
+}
+
+#[test]
+fn a_flip_byte_or_a_flag_byte_of_unknown_meaning_refuses_a_neutral_text() {
+    use super::super::TextFlips;
+
+    let bytes = sketch_text_record(&[("textex_tag", 109)], [None, None], Some((1.0, 2.0, 0.0)));
+    let mut content = Vec::new();
+    lp_utf16(&mut content, "path text");
+    let at = bytes
+        .windows(content.len())
+        .position(|window| window == content)
+        .expect("fixture text string");
+    let vertical_at = at + content.len() + 4;
+    let flips = |flags: [u8; 3], vertical: u8| {
+        let mut flipped = bytes.clone();
+        flipped[at - 3..at].copy_from_slice(&flags);
+        flipped[vertical_at] = vertical;
+        let text = decode_sketch_text(&flipped).expect("flipped sketch text record");
+        let flips = super::super::sketch_text_flips(&text);
+        assert_eq!(
+            super::super::sketch_text_neutral_state(&text),
+            Some(flips.is_some())
+        );
+        flips
+    };
+    for (horizontal, vertical) in [(false, false), (true, false), (false, true), (true, true)] {
+        assert_eq!(
+            flips([u8::from(horizontal), 0, 0], u8::from(vertical)),
+            Some(TextFlips {
+                horizontal,
+                vertical
+            })
+        );
+    }
+    for (flags, vertical) in [([2, 0, 0], 0), ([0, 1, 0], 0), ([0, 0, 1], 0), ([0; 3], 2)] {
+        assert_eq!(flips(flags, vertical), None, "{flags:?} {vertical}");
+    }
+
+    let legacy = txt_tag_sketch_text_record_at(&[("txt_tag", 300)], &[], &[], (0.25, -1.5), 4);
+    let mut content = Vec::new();
+    lp_utf16(&mut content, "sketch text");
+    let at = legacy
+        .windows(content.len())
+        .position(|window| window == content)
+        .expect("fixture text string")
+        - (2 + 16 + 11);
+    for (flags, horizontal) in [([0, 0], Some(false)), ([1, 0], Some(true)), ([0, 1], None)] {
+        let mut flipped = legacy.clone();
+        flipped[at..at + 2].copy_from_slice(&flags);
+        let text = decode_sketch_text(&flipped).expect("flipped txt_tag record");
+        assert_eq!(
+            super::super::sketch_text_flips(&text),
+            horizontal.map(|horizontal| TextFlips {
+                horizontal,
+                vertical: false
+            }),
+            "{flags:?}"
+        );
+    }
 }
 
 fn txt_tag_outline_curve(degree: u32, knots: &[f64], points: &[[f64; 3]]) -> Vec<u8> {

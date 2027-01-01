@@ -227,6 +227,7 @@ fn a_state_inspection_keeps_undecoded_bytes_and_their_carrier_location() {
         .annotation_records
         .iter()
         .find(|annotation| annotation.id.as_str() == record.id().as_str())
+        .and_then(|annotation| annotation.source.as_ref())
         .expect("source location");
     assert_eq!(source.stream, "carrier");
     assert_eq!(source.offset, record.offset());

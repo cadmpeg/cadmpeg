@@ -819,6 +819,8 @@ An **indexed primvar** has a companion attribute `primvars:<name>:indices` of ty
 
 `primvars:displayColor` (`color3f[]`) and `primvars:displayOpacity` (`float[]`) state the display color and opacity of a primitive.
 
+The decoder moves a colour or opacity value outside 0 to 1 to the range and reports `usd/material.value-clamped`.
+
 A **texture-coordinate primvar** holds `(u, v)` texture coordinates: a primvar of type `texCoord2h[]`, `texCoord2f[]`, or `texCoord2d[]`, or a primvar of type `half2[]`, `float2[]`, or `double2[]` whose name is `st` or `st` followed by decimal digits. The primvar `st` is the default set of a mesh. A `(u, v)` of `(0, 0)` is the lower left corner of an image, and `(1, 1)` its upper right corner.
 
 ### 11.2 Imageable

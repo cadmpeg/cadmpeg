@@ -522,11 +522,11 @@ impl FlatAxis {
     fn of(frame: &PlaneFrame, axis: &Axis, tolerance: f64) -> Option<Self> {
         let along = [axis.direction.dot(frame.u), axis.direction.dot(frame.v)];
         (frame.height(axis.origin).abs() <= tolerance
-            && (along[0].hypot(along[1]) - 1.0).abs() <= PARALLEL_CAP)
-            .then(|| Self {
-                origin: frame.project(axis.origin),
-                along,
-            })
+            && Vector3::new(along[0], along[1], 0.0).is_unit_within(PARALLEL_CAP))
+        .then(|| Self {
+            origin: frame.project(axis.origin),
+            along,
+        })
     }
 
     /// The place of a point along the axis, and its signed distance from it.

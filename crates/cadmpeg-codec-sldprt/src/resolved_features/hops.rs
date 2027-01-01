@@ -94,6 +94,14 @@ pub(crate) mod code {
     pub(crate) const MIRROR_PATTERN_2: u32 = 132;
 }
 
+/// The code of `class` in a `FACE_ID_2001` list, for a class that wraps no other hop.
+pub(super) fn simple_class_code(class: &str) -> Option<u32> {
+    let mut classes = CLASSES.iter();
+    classes
+        .find(|(name, _)| *name == class)
+        .map(|(_, code)| *code)
+}
+
 pub(crate) fn listed_class(class: &str) -> bool {
     WRAPPING_CLASSES.iter().any(|(name, _)| *name == class)
 }

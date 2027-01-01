@@ -46,6 +46,7 @@ fn code_strings_are_pinned() {
             "appearance.material-not-transferred",
             "appearance.texture-mapping-approximated",
             "appearance.texture-value-approximated",
+            "material.value-clamped",
             "appearance.texture-unlocated",
             "brep.element-not-transferred",
             "brep.exact-carrier-not-transferred",

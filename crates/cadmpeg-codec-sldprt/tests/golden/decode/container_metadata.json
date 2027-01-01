@@ -242,6 +242,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "metadata.preview-unreadable",
+            "kind": "attributes_not_transferred",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "A stored PNG preview header does not read; its dimensions are not stated.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "record.unreadable",
             "kind": "decode_diagnostic",
             "namespace": "decode",

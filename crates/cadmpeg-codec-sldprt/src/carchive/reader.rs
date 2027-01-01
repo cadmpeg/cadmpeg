@@ -7,7 +7,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::references::WRAPPER_SUFFIX;
+use super::references::{Named, WRAPPER_SUFFIX};
 use super::surface_words::CLOSED_CLASSES;
 use crate::stored::ScaleCenter;
 use crate::word::{self, short_class_index, tag_at, word_at, Word, LONG_TAG_WORD, TAG_LEN};
@@ -19,9 +19,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use cadmpeg_container::compression::inflate_zlib_exact_owned;
-use cadmpeg_core::decode::{
-    u64_from_index, utf16le_lossy, DecodeContext, ExpandSpec, ResourceLimit, View,
-};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
 use super::layered_map::LayeredMap;
 use crate::archive::clipped;
@@ -328,6 +326,8 @@ pub(crate) struct Trace {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ParameterRecord {
     pub(crate) class: Arc<str>,
+    /// The class of the object that writes the parameter in place; `None` where it stands alone.
+    pub(crate) holder: Option<Arc<str>>,
     pub(crate) name: V,
     pub(crate) value: f64,
     pub(crate) at: usize,
@@ -335,6 +335,23 @@ pub(crate) struct ParameterRecord {
     /// The object identifier after the trailer's zero byte and tolerance
     /// pointer (§2.3); `None` where the rule reads no identifier.
     pub(crate) object_id: Option<u32>,
+}
+
+/// The class of the second size of a circle that another dimension of the sketch sizes.
+const SAME_CIRCLE_CLASS: &str = "sgSameCircleDim";
+
+/// The object identifier of a parameter that has none.
+const NO_OBJECT_ID: u32 = u32::MAX;
+
+impl ParameterRecord {
+    /// Whether the parameter is the second size of a circle that another dimension sizes
+    /// (`docs/formats/sldprt.md` §2): its name pointer is null and it has no object identifier,
+    /// so it is no dimension of a feature.
+    pub(crate) fn is_same_circle_size(&self) -> bool {
+        self.holder.as_deref() == Some(SAME_CIRCLE_CLASS)
+            && self.object_id == Some(NO_OBJECT_ID)
+            && matches!(&self.name, V::Ptr(name) if name.is_null())
+    }
 }
 
 /// The class of the projection of a split line, whose end the reader keeps.
@@ -594,10 +611,16 @@ pub(crate) enum SweepTwist {
     Conflicting,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The values of a cosmetic thread (`moCThreadData_c`).
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ThreadValues {
     pub(crate) at: usize,
-    pub(crate) per_mm: f64,
+    /// The threads on one millimetre.
+    pub(crate) per_mm: Option<f64>,
+    /// The pitch in metres.
+    pub(crate) pitch: Option<f64>,
+    /// Its standard, its type and its size designation. An empty text states none.
+    pub(crate) names: [String; 3],
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1488,7 +1511,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) open: Vec<(Arc<str>, usize)>,
     pub(crate) checkpoints: Vec<Checkpoint>,
     /// Where each profile-family object and each object of [`CLOSED_CLASSES`], each
-    /// component and each wrapper of a component ends, by its tag position.
+    /// component, each wrapper of a component and each element of a hem edge chain ends, by its
+    /// tag position.
     pub(crate) ends: LayeredMap<usize, usize>,
     pub(crate) profile_bodies: Vec<ProfileBody>,
     pub(crate) sketch_planes: Vec<SketchPlanePointer>,
@@ -1522,6 +1546,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) flat_faces: Vec<(String, Option<FixedFace>)>,
     /// The edge of each edge record of an edge flange, with the name of the flange, in stream order.
     pub(crate) flange_edges: Vec<(String, Option<WalkedEntity>)>,
+    /// What each element of a hem edge chain names, with where the chain starts, in stream order.
+    pub(crate) hem_chains: Vec<(usize, Named)>,
     pub(crate) lines: Vec<WalkedLine>,
     /// The parts of structural members, each with the place of its object, in stream order.
     pub(crate) member_parts: Vec<(usize, MemberPart)>,
@@ -1848,6 +1874,7 @@ snapshot_fields! {
         threads,
         flat_faces,
         flange_edges,
+        hem_chains,
         lines,
         thread_values,
         thin_walls,
@@ -1952,6 +1979,7 @@ impl<'b> Reader<'b> {
             threads: Vec::new(),
             flat_faces: Vec::new(),
             flange_edges: Vec::new(),
+            hem_chains: Vec::new(),
             lines: Vec::new(),
             member_parts: Vec::new(),
             member_next: None,
@@ -2948,6 +2976,7 @@ impl<'b> Reader<'b> {
             || ENTITY_CLASSES.contains(&&*class)
             || CURVE_CLASSES.contains(&&*class)
             || &*class == GROUP_CLASS
+            || &*class == crate::sheet_classes::HEM_EDGE_CLASS
             || class.ends_with(WRAPPER_SUFFIX)
         {
             self.ends.insert(at, self.p);
@@ -3733,6 +3762,17 @@ impl<'b> Reader<'b> {
         }
     }
 
+    /// The edge that the element of a hem edge chain names to which `pointer`, read at `at`,
+    /// points.
+    pub(crate) fn hem_edge(&self, at: usize, pointer: &Ptr) -> Option<WalkedEntity> {
+        if pointer.class() != Some(crate::sheet_classes::HEM_EDGE_CLASS) {
+            return None;
+        }
+        let start = self.pointed_at(at, pointer)?;
+        let end = self.ends.get(&start).copied()?;
+        self.entity_in(start..end).filter(WalkedEntity::is_edge)
+    }
+
     pub(crate) fn obj(&mut self, want: Option<&[&str]>) -> Res<Ptr> {
         let at = self.p;
         let v = self.ptr(want)?;
@@ -4248,7 +4288,9 @@ impl<'b> Reader<'b> {
     pub(crate) fn retained_utf16(&self, range: Range<usize>, label: &'static str) -> Res<String> {
         self.check_depth_stop()?;
         let end = range.end;
-        let value = utf16le_lossy(self.b.get(range).ok_or(Stop::End(end))?);
+        let value = self
+            .ctx
+            .utf16le_kept(self.b.get(range).ok_or(Stop::End(end))?);
         self.ctx
             .retain_bytes(u64_from_index(value.len()), label)
             .map_err(stopped)?;

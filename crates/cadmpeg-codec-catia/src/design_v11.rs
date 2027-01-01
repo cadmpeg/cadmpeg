@@ -181,6 +181,14 @@ pub(crate) fn project<'n>(
         owners,
     );
     parameters::own(&mut ir.design, records.parameters);
+    losses.extend(
+        cadmpeg_ir::design::ops::sheet_metal::refuse_k_factors_outside_sheet(
+            &mut ir.design.sheet_metal_rules,
+            &ir.design.parameters,
+        )
+        .into_iter()
+        .map(|refused| CatiaLossCode::DesignSheetMetalReadingAssumed.note(refused)),
+    );
     bind_constraint_parameters(&mut ir.design, records.constraints, &definition);
     let tolerance_option = cadmpeg_ir::design::names::CodecName::new(
         &cadmpeg_ir::codec_id!("catia"),
