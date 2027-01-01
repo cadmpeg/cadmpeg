@@ -4,7 +4,7 @@
 
 use super::extrude_selections::utf16_decimal_u64;
 use super::face_sources::{indexed_operand_headers, OperandHeaderIndex};
-use super::lost_references::{lost_references, PROFILE_REFERENCE_LOST};
+use super::lost_references::{lost_references, LostReferences, PROFILE_REFERENCE_LOST};
 use super::operand_candidates::{sketch_profile_other_selection, sketch_profile_text_picks};
 use super::tail_marker::{
     nested_record_delta, sketch_profile_selection_delta, NESTED_WITHOUT_MARKER,
@@ -1263,6 +1263,9 @@ pub(crate) struct SketchlessProfile {
     /// The profile normal that the scope stores.
     pub(crate) normal: cadmpeg_ir::math::Vector3,
     pub(crate) groups: Vec<DesignProfileRegionGroup>,
+    /// The number of selected faces, for a selection of faces that the design
+    /// lost and uses from its cache. Such a selection has no groups.
+    pub(crate) cached_faces: Option<usize>,
 }
 
 pub(crate) fn sketchless_profiles(
@@ -1315,6 +1318,7 @@ pub(crate) fn sketchless_profiles(
             owner_text,
             normal,
             groups,
+            cached_faces: None,
         });
     }
     Ok(found)
@@ -1342,6 +1346,18 @@ fn sole_native_member(
     extrusion: &crate::design::extrusions::Extrusion<'_>,
     groups: &ScopeGroups<'_>,
 ) -> Option<(u32, u32)> {
+    let group = sole_native_group(extrusion, groups)?;
+    match group.members() {
+        [member] => Some((group.record_index, member.value)),
+        _ => None,
+    }
+}
+
+/// The sole profile group of `extrusion`, when the profile is not read.
+fn sole_native_group<'g>(
+    extrusion: &crate::design::extrusions::Extrusion<'_>,
+    groups: &ScopeGroups<'g>,
+) -> Option<&'g DesignConstructionOperandGroup> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
     if !matches!(
@@ -1353,14 +1369,12 @@ fn sole_native_member(
     let mut profiles = groups
         .of_scope(extrusion.scope)
         .iter()
+        .copied()
         .filter(|group| group.extrude_role() == Some(DesignExtrudeOperandRole::Profile));
     let (Some(group), None) = (profiles.next(), profiles.next()) else {
         return None;
     };
-    match group.members() {
-        [member] => Some((group.record_index, member.value)),
-        _ => None,
-    }
+    Some(group)
 }
 
 /// The selections that name curves of a Sketch by an entity suffix that the
@@ -1417,6 +1431,7 @@ pub(crate) fn unregistered_sketch_profiles(
             owner_text: selection.owner_text.clone(),
             normal,
             groups: selection.groups.clone(),
+            cached_faces: None,
         });
     }
     Ok(found)
@@ -1466,6 +1481,55 @@ pub(crate) fn absent_sketch_operands(
             owner_text: operand.entity_id.suffix().to_string(),
             normal,
             groups: region_groups(selection),
+            cached_faces: None,
+        });
+    }
+    Ok(found)
+}
+
+/// The profiles of Extrudes whose members all select faces that the design
+/// lost and uses from its cache.
+pub(crate) fn cached_face_profiles(
+    scan: &ContainerScan<'_>,
+    groups: &[DesignConstructionOperandGroup],
+    extrusions: &[crate::design::extrusions::Extrusion<'_>],
+    lost: &LostReferences,
+) -> Result<Vec<SketchlessProfile>, CodecError> {
+    use crate::design::decode::scopes::extrude::pick_normal::pick_normal;
+
+    let mut found = Vec::new();
+    let scope_groups = ScopeGroups::of(groups);
+    for extrusion in extrusions {
+        let scope = extrusion.scope;
+        let Some((stream, prologue)) = native_stream(&scope.id).zip(scope.extrude_prologue())
+        else {
+            continue;
+        };
+        let Some(group) = sole_native_group(extrusion, &scope_groups) else {
+            continue;
+        };
+        let members = group.members();
+        let is_cached = members
+            .iter()
+            .all(|member| lost.uses_cache(stream, member.value));
+        if members.is_empty() || !is_cached {
+            continue;
+        }
+        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
+        else {
+            continue;
+        };
+        let Some((normal, _)) = pick_normal(scan.entry_bytes(&entry.name)?, prologue) else {
+            continue;
+        };
+        found.push(SketchlessProfile {
+            scope_id: scope.id.clone(),
+            asset_guid: String::new(),
+            is_foreign: false,
+            owner_text: String::new(),
+            normal,
+            groups: Vec::new(),
+            cached_faces: Some(members.len()),
         });
     }
     Ok(found)

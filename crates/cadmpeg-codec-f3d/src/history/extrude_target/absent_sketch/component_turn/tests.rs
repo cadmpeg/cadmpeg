@@ -127,6 +127,7 @@ fn a_selection_with_a_place_at_the_pick_does_not_follow_later_turns() {
         owner_text: "77".to_owned(),
         normal: UP,
         groups: Vec::new(),
+        cached_faces: None,
     }];
     let archive = design_stream_archive(
         "FusionAssetName[Active]/Design1/BulkStream.dat",
