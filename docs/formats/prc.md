@@ -211,7 +211,7 @@ Non-curve entity tags read a 4-bit code (`0` = new loop marker, `1` = end loop m
 
 An analytic face lists the curves of a loop in traversal order: each curve ends where the next one starts, and the last ends where the first starts. An isoparametric face has one loop of four sides in the same order.
 
-A loop follows a curve from its stored start to its stored end where the body stores the curve, and from end to start where the loop refers to a curve that the body stored before. The rule holds for analytic and isoparametric faces. A curve that stores no endpoint has no stored direction: its neighbours in the loop give it. Where the stored directions do not close a loop, the decoder takes the directions that break it in the fewest places.
+A loop follows a curve from its stored start to its stored end where the body stores the curve, and from end to start where the loop refers to a curve that the body stored before. The rule holds for analytic and isoparametric faces. A curve that stores no endpoint has no stored direction: its neighbours in the loop give it. Where two such curves follow each other, the vertex that they share gives the direction of both. Where the stored directions do not close a loop, the decoder takes the directions that break it in the fewest places.
 
 `surface_orientation_with_shell` states whether the face normal is the surface normal. A loop whose orientation flag differs from it is stored against the face normal, and is walked in the reverse order.
 

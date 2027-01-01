@@ -961,7 +961,11 @@ impl Corners {
                 }
             }
         }
+        // A use that is not settled yet states no direction: its neighbour may
+        // meet it at either of its ends.
+        let mut unsettled: HashSet<(usize, usize, usize)> = open.iter().copied().collect();
         for (fi, li, k) in open {
+            unsettled.remove(&(fi, li, k));
             let (Some(lp), Some(forward)) = (
                 brep.faces.get(fi).and_then(|face| face.loops.get(li)),
                 senses.get_mut(fi).and_then(|loops| loops.get_mut(li)),
@@ -987,20 +991,42 @@ impl Corners {
             };
             let arrives = end_node(previous, previous_fwd);
             let leaves = end_node(next, !next_fwd);
+            let open_before = unsettled.contains(&(fi, li, before));
+            let open_after = unsettled.contains(&(fi, li, after));
+            let arriving = if open_before {
+                [end_node(previous, false), end_node(previous, true)]
+            } else {
+                [arrives; 2]
+            };
+            let leaving = if open_after {
+                [end_node(next, false), end_node(next, true)]
+            } else {
+                [leaves; 2]
+            };
             // Where this use starts and ends, from the patch or the neighbours.
             let patch = brep
                 .faces
                 .get(fi)
                 .and_then(|face| patch_corners(face, brep));
             let [from, to] = match patch {
-                Some(patch) => [patch[k % 4].0, patch[next_corner(k)].0],
-                None => [corners.placed(arrives), corners.placed(leaves)],
+                Some(patch) => [[patch[k % 4].0; 2], [patch[next_corner(k)].0; 2]],
+                None => [
+                    arriving.map(|node| corners.placed(node)),
+                    leaving.map(|node| corners.placed(node)),
+                ],
             };
             let ends = [false, true].map(|end| corners.placed(end_node(cid, end)));
             let apart = |fwd: bool| {
                 let [first, last] = if fwd { ends } else { [ends[1], ends[0]] };
-                let gap = |a: Option<[f64; 3]>, b: Option<[f64; 3]>| Some(vec_dist(a?, b?));
-                match (gap(from, first), gap(last, to)) {
+                let gap = |candidates: [Option<[f64; 3]>; 2], end: Option<[f64; 3]>| {
+                    let end = end?;
+                    candidates
+                        .into_iter()
+                        .flatten()
+                        .map(|candidate| vec_dist(candidate, end))
+                        .min_by(f64::total_cmp)
+                };
+                match (gap(from, first), gap(to, last)) {
                     (None, None) => None,
                     (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
                 }
@@ -1010,11 +1036,13 @@ impl Corners {
                 _ => {
                     let mut fits = |fwd: bool| {
                         [
-                            corners.meet(arrives, end_node(cid, !fwd)),
-                            corners.meet(end_node(cid, fwd), leaves),
+                            (arriving, end_node(cid, !fwd)),
+                            (leaving, end_node(cid, fwd)),
                         ]
                         .into_iter()
-                        .filter(|met| *met)
+                        .filter(|&(nodes, own)| {
+                            nodes.into_iter().any(|node| corners.meet(node, own))
+                        })
                         .count()
                     };
                     let (with, against) = (fits(true), fits(false));
@@ -1028,8 +1056,14 @@ impl Corners {
             if let Some(slot) = forward.get_mut(k) {
                 *slot = fwd;
             }
-            corners.join(arrives, end_node(cid, !fwd));
-            corners.join(end_node(cid, fwd), leaves);
+            // The use of an unsettled neighbour joins the two, once its
+            // direction is known.
+            if !open_before {
+                corners.join(arrives, end_node(cid, !fwd));
+            }
+            if !open_after {
+                corners.join(end_node(cid, fwd), leaves);
+            }
         }
         corners
     }
@@ -2174,7 +2208,7 @@ pub(super) fn compressed_wire_to_input(
 mod tests {
     use super::{
         build_ana_cone, chained_senses, collapsed_side, compressed_brep_to_input, patch_senses,
-        ring_torus_of_arcs, AnalyticSurface, ResolvedArc,
+        ring_torus_of_arcs, traversal_senses, AnalyticSurface, Corners, ResolvedArc,
     };
     use crate::bodies::input::CurveInputKind;
     use crate::model::geom::BaseTopology;
@@ -2298,6 +2332,55 @@ mod tests {
         let ends = [Some((0, 1)), Some((2, 1)), None];
 
         assert_eq!(chained_senses(&ends, &[true; 3]), vec![true, false, true]);
+    }
+
+    #[test]
+    fn adjacent_curves_without_ends_meet_at_their_shared_vertex() {
+        // The first two faces store curve 0 from vertex 0 to vertex 1 and curve
+        // 1 from vertex 0 to vertex 2. The third face refers to both, so it
+        // goes along curve 0 to vertex 0 and on along curve 1. Vertex 1 is
+        // nearer to vertex 2 than vertex 0 is.
+        let mut brep = arch_patch();
+        brep.vertices = vec![
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [4.0, 1.0, 0.0],
+            [-1.0, 1.0, 0.0],
+            [4.0, -1.0, 0.0],
+        ];
+        let line = |start, end| CompressedCurve {
+            kind: CompressedCurveKind::Line,
+            ends: CompressedCurveEnds::Vertices { start, end },
+        };
+        let open = brep.curves[0].clone();
+        brep.curves = vec![
+            open.clone(),
+            open.clone(),
+            line(1, 3),
+            line(3, 0),
+            line(2, 4),
+            line(4, 0),
+            open.clone(),
+            open,
+        ];
+        let face = |curves: &[usize]| CompressedFace {
+            kind: CompressedFaceKind::AnaPlane {
+                nx: 0.0,
+                ny: 0.0,
+                positive_z: true,
+            },
+            loops: vec![CompressedLoop {
+                orientation_with_surface: true,
+                curves: curves.to_vec(),
+            }],
+            ..brep.faces[0].clone()
+        };
+        brep.faces = vec![face(&[0, 2, 3]), face(&[1, 4, 5]), face(&[0, 1, 6, 7])];
+        let mut senses = traversal_senses(&brep.faces, &brep.curves);
+
+        Corners::trace(&brep, &mut senses);
+
+        assert_eq!(senses[2][0][..2], [false, true]);
     }
 
     #[test]
