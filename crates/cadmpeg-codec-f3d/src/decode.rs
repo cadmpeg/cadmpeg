@@ -5124,9 +5124,7 @@ fn derived_only_annotations(
 ) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
     let mut annotations = AnnotationBuilder::new();
     for record in brep.unwrap_or_default() {
-        for field in &record.derived_fields {
-            annotations.derived(&record.id, field)?;
-        }
+        record.mark(&mut annotations)?;
     }
     if native
         .sketch_curve_identities

@@ -2170,8 +2170,10 @@ the model-space ruled surface.
 When a nonzero `t0`, opposite endpoints, and upper-bound token `11` contradict
 the absolute upper bound, the reader assumes `t1 = t0 + pi` if that sweep
 agrees with the endpoints. It reports
-`creo/geometry.ruled-arc-end-bound-assumed` for each such rail. A bound read
-directly from its stored scalar does not charge this assumption.
+`creo/geometry.ruled-arc-end-bound-assumed` for each such rail. The loss names
+the rail curve of a visible surface row, the surface of a non-visible row, and
+the row record of a cross-section row. A bound read directly from its stored
+scalar does not charge this assumption.
 
 The native ruled chart uses `u` from zero to one along each rail in traversal
 order and `v` from zero on `curve_1` to one on `curve_2`. On an arc, `u` is
@@ -8632,8 +8634,9 @@ index; canonical compact integers retain their index values. Each defined index 
 `color_tab` row (§1.2). Index-slot order and undefined state remain explicit.
 A nonempty property body does not use the two-empty-property grammar.
 The decoder assumes that an `element_id` of `f6` selects the complete part.
-This path charges `appearance.part-owner-assumed`. It accepts a defined first
-index with an undefined second slot, or two equal defined indices.
+This path charges `appearance.part-owner-assumed`, which names the appearance
+binding. It accepts a defined first index with an undefined second slot, or two
+equal defined indices.
 
 An `element_id` comparison uses the owning model's topology face-reference
 namespace even when no same-ID surface row is materialized.
