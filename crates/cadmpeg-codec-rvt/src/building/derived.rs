@@ -9,6 +9,7 @@
 
 use std::f64::consts::PI;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -21,7 +22,6 @@ use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::CadIr;
 
 type PrismFaceDef = ([f64; 3], [f64; 3], [(u32, bool); 4]);
 
@@ -89,7 +89,7 @@ fn to_vec3(v: [f64; 3]) -> Vector3 {
 /// Builds a closed 6-face rectangular prism B-rep in millimetres aligned to an
 /// orthonormal right-handed frame.
 pub(super) fn build_prism_body(
-    ir: &mut CadIr,
+    built: &mut Topology,
     doc: DocKey,
     elem_id: u64,
     spec: &PrismSpec<'_>,
@@ -271,21 +271,21 @@ pub(super) fn build_prism_body(
 
     radial_rings::link(&mut coedges);
 
-    ir.geometry.points.extend(points);
-    ir.geometry.vertices.extend(vertices);
-    ir.geometry.curves.extend(curves);
-    ir.geometry.edges.extend(edges);
-    ir.geometry.surfaces.extend(surfaces);
-    ir.geometry.faces.extend(faces);
-    ir.geometry.loops.extend(loops);
-    ir.geometry.coedges.extend(coedges);
-    ir.geometry
+    built.points.extend(points);
+    built.vertices.extend(vertices);
+    built.curves.extend(curves);
+    built.edges.extend(edges);
+    built.surfaces.extend(surfaces);
+    built.faces.extend(faces);
+    built.loops.extend(loops);
+    built.coedges.extend(coedges);
+    built
         .shells
         .push(Shell::new(shell_id.clone(), region_id.clone()));
-    ir.geometry
+    built
         .regions
         .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
-    ir.geometry.bodies.push(Body {
+    built.bodies.push(Body {
         name: Some(name.to_owned()),
         ..Body::new(body_id.clone(), BodyKind::Solid)
     });
@@ -296,7 +296,7 @@ pub(super) fn build_prism_body(
 /// (2 planar circular caps + 2 half-cylinder faces, 4 vertices, 6 edges) so
 /// every edge joins two distinct vertices.
 pub(super) fn build_cylinder_body(
-    ir: &mut CadIr,
+    built: &mut Topology,
     doc: DocKey,
     elem_id: u64,
     start_ft: [f64; 3],
@@ -481,21 +481,21 @@ pub(super) fn build_cylinder_body(
 
     radial_rings::link(&mut coedges);
 
-    ir.geometry.points.extend(points);
-    ir.geometry.vertices.extend(vertices);
-    ir.geometry.curves.extend(curves);
-    ir.geometry.edges.extend(edges);
-    ir.geometry.surfaces.extend(surfaces);
-    ir.geometry.faces.extend(faces);
-    ir.geometry.loops.extend(loops);
-    ir.geometry.coedges.extend(coedges);
-    ir.geometry
+    built.points.extend(points);
+    built.vertices.extend(vertices);
+    built.curves.extend(curves);
+    built.edges.extend(edges);
+    built.surfaces.extend(surfaces);
+    built.faces.extend(faces);
+    built.loops.extend(loops);
+    built.coedges.extend(coedges);
+    built
         .shells
         .push(Shell::new(shell_id.clone(), region_id.clone()));
-    ir.geometry
+    built
         .regions
         .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
-    ir.geometry.bodies.push(Body {
+    built.bodies.push(Body {
         name: Some(name.to_owned()),
         ..Body::new(body_id.clone(), BodyKind::Solid)
     });
