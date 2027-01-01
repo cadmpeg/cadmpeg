@@ -76,7 +76,9 @@ pub enum Standing<'ir, T> {
         /// puts in force is marked, no arrangement that these two put in
         /// force states anything. An arrangement that the instance uses, or
         /// that an arrangement above names for it, states its values also
-        /// where it is marked.
+        /// where it is marked, except in a
+        /// [colour](crate::queries::DisplayQueries::color), which leaves out
+        /// each marked arrangement and no other statement.
         held: T,
         /// The record that leaves it open.
         reason: Unsettled<'ir>,

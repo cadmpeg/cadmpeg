@@ -317,6 +317,83 @@ fn switching_configurations_retargets_model_objects_and_tessellations() {
 }
 
 #[test]
+fn a_switch_moves_a_binding_below_a_marked_arrangement_to_the_outgoing_state() {
+    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+    use cadmpeg_ir::design::refs::StateRef;
+    use cadmpeg_ir::design::selection::OccurrencePath;
+    use cadmpeg_ir::references::InstanceTarget;
+    use cadmpeg_ir::topology::Unstated;
+
+    let marked: cadmpeg_ir::design::ids::ArrangementId = id("arrangement", 9);
+    for used in [true, false] {
+        let mut document = configured();
+        let evaluations = &mut document.design.evaluations;
+        evaluations.retain(|evaluation| evaluation.id != id("evaluation", 6));
+        let (root, rig): (ProductDefinitionId, ProductDefinitionId) =
+            (id("product-definition", 3), id("product-definition", 2));
+        let (outer, inner): (OccurrenceId, OccurrenceId) =
+            (id("occurrence", 2), id("occurrence", 1));
+        for (owner, placed, prototype) in [(&root, &outer, &rig), (&rig, &inner, &definition())] {
+            let model = &mut document.model;
+            model
+                .occurrences
+                .push(Occurrence::new(placed.clone(), prototype.clone(), None));
+            model.product_definitions.push(ProductDefinition {
+                occurrences: vec![placed.clone()],
+                ..ProductDefinition::new(owner.clone(), Storage::Embedded)
+            });
+        }
+        let mut partial = arrangement(9, BTreeMap::new());
+        partial.scope = rig.clone();
+        partial.unstated = Some(Unstated::Members);
+        document.design.arrangements.push(partial);
+        if used {
+            let uses = OccurrenceDesign {
+                arrangements: vec![ArrangementRef::Local(marked.clone())],
+                ..OccurrenceDesign::default()
+            };
+            let scope = document.scope_entry(&root);
+            scope.occurrences.insert(outer.clone(), uses);
+            document.scope_entry(&rig);
+        } else {
+            let scope = document.scope_entry(&rig);
+            scope.active_arrangements.insert(marked.clone());
+        }
+        let appearance: Appearance = json::from_value(
+            json!({"id": "test:edit:appearance#1", "properties": {}, "textures": []}),
+        )
+        .unwrap();
+        document.model.appearances.push(appearance);
+        document.model.appearance_bindings.push(AppearanceBinding {
+            id: id("appearance-binding", 1),
+            target: InstanceTarget {
+                path: Some(OccurrencePath::from_iter([outer, inner])),
+                ..InstanceTarget::new(AppearanceTarget::Body(id("body", 1)))
+            },
+            appearance: id("appearance", 1),
+            precedence: None,
+            source_entity_id: None,
+            visible: None,
+            channels: BTreeMap::new(),
+            native_ref: None,
+        });
+        let strictness = cadmpeg_ir::report::strictness::Strictness::default();
+        let edited = Editor::new(&mut document, &strictness)
+            .unwrap()
+            .set_active_configuration(&definition(), &configuration(2));
+        assert_eq!(edited, Ok(()), "used: {used}");
+        assert_eq!(
+            document.model.appearance_bindings[0].target.state,
+            Some(StateRef {
+                configuration: Some(configuration(1)),
+                ..StateRef::new(Evaluated::State(after(3)))
+            }),
+            "used: {used}"
+        );
+    }
+}
+
+#[test]
 fn switching_the_active_configuration_exchanges_each_extent() {
     let mut document = configured();
     let chained = document.resolved(&id("evaluation", 6)).unwrap();

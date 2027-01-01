@@ -23,7 +23,7 @@ use super::configured::{
     configured_statements, nested_statements, occurrence_overrides, prototype_in_force,
     Levels as ConfiguredLevels,
 };
-use super::{EditError, Unsettled};
+use super::{EditError, Standing, Unsettled};
 use crate::appearance::{AppearanceBinding, AppearanceTarget};
 use crate::brep::Topology;
 use crate::design::configuration::AppearancePrecedence;
@@ -186,6 +186,10 @@ pub(crate) struct PathResolver<'a> {
     /// would: another one, or the base.
     requested: Option<(&'a ProductDefinitionId, Option<&'a ConfigurationId>)>,
     outer: Option<&'a DesignScope>,
+    /// A path that only marked arrangements leave open resolves, without what
+    /// each of them states. One that a marked arrangement replaces is not in
+    /// force and states nothing either.
+    past_marked: bool,
     index: Option<Index<'a>>,
 }
 
@@ -274,7 +278,16 @@ impl<'a> PathResolver<'a> {
             passed_over: Cell::new(false),
             requested: None,
             outer: None,
+            past_marked: false,
             index: None,
+        }
+    }
+
+    /// A resolver that reads each path without its marked arrangements.
+    pub(crate) fn past_marked(ir: &'a CadIr) -> Self {
+        Self {
+            past_marked: true,
+            ..Self::of(ir)
         }
     }
 
@@ -559,7 +572,7 @@ impl CadIr {
             }
         }
         let mut resolved_target = target.clone();
-        resolved_target.state = self.display_state(target)?;
+        resolved_target.state = self.display_state(&resolver, target)?;
         Ok(self
             .target_definition(&resolved_target)?
             .as_ref()
@@ -727,11 +740,15 @@ impl CadIr {
         &self,
         target: &InstanceTarget<AppearanceTarget>,
     ) -> Result<Option<Color>, EditError> {
-        DisplayQueries::of(self).color(target)
+        match DisplayQueries::of(self).color(target)? {
+            Standing::Settled(color) => Ok(color),
+            Standing::Open { reason, .. } => Err(reason.into()),
+        }
     }
 
     fn display_state(
         &self,
+        resolver: &PathResolver<'_>,
         target: &InstanceTarget<AppearanceTarget>,
     ) -> Result<Option<StateRef>, EditError> {
         if target.state.is_some() {
@@ -740,7 +757,7 @@ impl CadIr {
         let Some(path) = &target.path else {
             return Ok(None);
         };
-        let resolver = PathResolver::of(self);
+        resolver.passed_over.set(false);
         let Some((levels, _)) = resolver.levels(path)? else {
             return Ok(None);
         };
@@ -885,8 +902,9 @@ impl<'a> DisplayQueries<'a> {
         if let Some(record) = in_display_index(target) {
             return Ok(self.current().is_shown(record));
         }
+        let resolver = PathResolver::of(self.ir);
         if let Some(path) = &target.path {
-            if let Some(resolved) = PathResolver::of(self.ir).resolve_path(path)? {
+            if let Some(resolved) = resolver.resolve_path(path)? {
                 if resolved
                     .iter()
                     .any(|occurrence| occurrence.visible == Some(false))
@@ -895,7 +913,7 @@ impl<'a> DisplayQueries<'a> {
                 }
             }
         }
-        let state = self.ir.display_state(target)?;
+        let state = self.ir.display_state(&resolver, target)?;
         let topology = self.ir.state_topology(state.as_ref())?;
         let body = holding_body(&topology, &target.entity);
         let mut entities = vec![target.entity.clone()];
@@ -965,19 +983,44 @@ impl<'a> DisplayQueries<'a> {
             .any(|layer| layer.items.iter().any(listed)))
     }
 
-    /// As [`CadIr::effective_display_color`].
+    /// The colour of the statement that holds at `target` (§4). Where a marked
+    /// arrangement leaves it open, the held colour is the one that the
+    /// document states without the marked arrangements in force on the path.
     ///
     /// # Errors
     ///
-    /// As [`CadIr::effective_visibility`].
-    pub fn color(
+    /// As [`CadIr::effective_visibility`], except where only marked
+    /// arrangements leave the colour open.
+    pub fn color<'t>(
+        &'t self,
+        target: &'t InstanceTarget<AppearanceTarget>,
+    ) -> Result<Standing<'t, Option<Color>>, EditError> {
+        if let Some(record) = in_display_index(target) {
+            return Ok(Standing::Settled(self.current().color(record)));
+        }
+        let resolver = PathResolver::of(self.ir);
+        let refusal = match self.resolved_color(&resolver, target) {
+            Ok(color) => return Ok(Standing::Settled(color)),
+            Err(refusal) => refusal,
+        };
+        let path = target.path.as_ref();
+        let Some(reason @ Unsettled::Arrangement(_)) =
+            path.and_then(|path| resolver.levels(path).err())
+        else {
+            return Err(refusal);
+        };
+        match self.resolved_color(&PathResolver::past_marked(self.ir), target) {
+            Ok(held) => Ok(Standing::Open { held, reason }),
+            Err(_) => Err(refusal),
+        }
+    }
+
+    fn resolved_color(
         &self,
+        resolver: &PathResolver<'_>,
         target: &InstanceTarget<AppearanceTarget>,
     ) -> Result<Option<Color>, EditError> {
-        if let Some(record) = in_display_index(target) {
-            return Ok(self.current().color(record));
-        }
-        let state = self.ir.display_state(target)?;
+        let state = self.ir.display_state(resolver, target)?;
         let topology = self.ir.state_topology(state.as_ref())?;
         let own = |entity: &AppearanceTarget| {
             own_display(&self.ir.model, &topology, entity, |id| self.mesh(id)).0
@@ -1000,7 +1043,6 @@ impl<'a> DisplayQueries<'a> {
             .filter(|_| inherits)
             .map(AppearanceTarget::Body)
             .filter(|body| body != &target.entity);
-        let resolver = PathResolver::of(self.ir);
         let levels = match &target.path {
             Some(path) => resolver.levels(path)?.map(|(levels, _)| levels),
             None => None,
@@ -1011,9 +1053,24 @@ impl<'a> DisplayQueries<'a> {
             .map_or(&[][..], |path| path.0.as_slice());
         let mut resolved_target = target.clone();
         resolved_target.state = state;
+        // Below a marked arrangement a target keeps the state that it names,
+        // also where `None` reaches the same one (§8).
+        let shown = (levels.as_ref())
+            .and_then(|levels| levels.last())
+            .filter(|_| resolver.past_marked && resolved_target.state.is_none())
+            .and_then(|last| (self.ir.design.design_scope(last.prototype)).or(last.scope));
+        let names_shown = |state: &StateRef| {
+            shown.is_some_and(|scope| {
+                let active = &scope.active_configuration;
+                (state.configuration.is_none() || &state.configuration == active)
+                    && (scope.current.iter())
+                        .any(|current| state.of == Evaluated::State(current.at.clone()))
+            })
+        };
         let matches_state = |bound_state: &Option<StateRef>,
                              bound_path: &Option<OccurrencePath>| {
             bound_state == &resolved_target.state
+                || bound_state.as_ref().is_some_and(names_shown)
                 || (target.state.is_none() && bound_state.is_none() && bound_path.is_some())
         };
         let outer_state = |bound_state: &Option<StateRef>, bound_path: &Option<OccurrencePath>| {
@@ -1358,29 +1415,35 @@ impl<'a> PathResolver<'a> {
         Ok(Some(resolved))
     }
 
-    fn levels<'x>(&'x self, path: &'x OccurrencePath) -> Result<Option<Levels<'x>>, EditError> {
+    fn levels<'x>(&self, path: &'x OccurrencePath) -> Result<Option<Levels<'x>>, Unsettled<'x>>
+    where
+        'a: 'x,
+    {
+        let resolver: &PathResolver<'x> = self;
         let Some(ids) = occurrence_ids(path) else {
             return Ok(None);
         };
         let mut levels: Vec<Level<'_>> = Vec::with_capacity(ids.len());
         for (at, occurrence) in ids.iter().enumerate() {
-            let Some(record) = self.record(occurrence) else {
+            let Some(record) = resolver.record(occurrence) else {
                 return Ok(None);
             };
             let parent = levels.last();
-            if parent.is_some_and(|parent| self.gone(parent, occurrence)) {
+            if parent.is_some_and(|parent| resolver.gone(parent, occurrence)) {
                 return Ok(None);
             }
-            let scope =
-                self.owning_scope(occurrence, parent.map_or(self.outer, |level| level.scope));
+            let scope = resolver.owning_scope(
+                occurrence,
+                parent.map_or(resolver.outer, |level| level.scope),
+            );
             let stated = at
                 .checked_sub(1)
                 .and_then(|above| path.0[above].configuration.as_ref());
-            let below = self.below(&levels, &ids[..at], scope, stated);
+            let below = resolver.below(&levels, &ids[..at], scope, stated);
             if let Some(reason) = below.unsettled {
-                return Err(reason.into());
+                return Err(reason);
             }
-            let level = Level::new(&levels, self.owner(occurrence), record, &below);
+            let level = Level::new(&levels, resolver.owner(occurrence), record, &below);
             levels.push(level);
         }
         Ok(Some((levels, ids)))
@@ -1486,7 +1549,9 @@ impl<'a> PathResolver<'a> {
     ///
     /// With them, what leaves open which values they state. Where that is the
     /// scope, a configuration, or an arrangement that one of the two puts in
-    /// force, the arrangements that the two put in force are left out.
+    /// force, the arrangements that the two put in force are left out. For a
+    /// resolver that reads [past](Self::past_marked) the marked ones, only
+    /// those are left out, and they leave nothing open.
     fn arranged_for(
         &self,
         levels: &[Level<'a>],
@@ -1505,6 +1570,16 @@ impl<'a> PathResolver<'a> {
             return (parent.arrangements.clone(), None);
         }
         let used = self.arranged_below(levels, ids, scope);
+        if self.past_marked {
+            let named = (self.design).arrangements_named(&scope.definition, configuration, &used);
+            return match named {
+                Ok(mut named) => {
+                    named.retain(|arrangement| arrangement.unstated.is_none());
+                    (named, None)
+                }
+                Err(reason) => (used, Some(reason)),
+            };
+        }
         let in_force = (self.design).arrangements_in_force(&scope.definition, configuration, &used);
         match in_force {
             Ok(in_force) => (in_force, marked_arrangement(&used)),

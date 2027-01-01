@@ -102,6 +102,26 @@ impl Design {
         configuration: Option<&'e ConfigurationId>,
         used: &[&'a Arrangement],
     ) -> Result<Vec<&'a Arrangement>, Unsettled<'e>> {
+        let in_force = self.arrangements_named(scope, configuration, used)?;
+        match marked_arrangement(&in_force[used.len()..]) {
+            Some(marked) => Err(marked),
+            None => Ok(in_force),
+        }
+    }
+
+    /// The list of [`Design::arrangements_in_force`], with each marked
+    /// arrangement in it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Design::configuration_chain`], and [`Unsettled::Scope`] for a
+    /// marked scope.
+    pub(super) fn arrangements_named<'a: 'e, 'e>(
+        &'a self,
+        scope: &ProductDefinitionId,
+        configuration: Option<&'e ConfigurationId>,
+        used: &[&'a Arrangement],
+    ) -> Result<Vec<&'a Arrangement>, Unsettled<'e>> {
         let chain = match configuration {
             Some(configuration) => self.configuration_chain(configuration)?,
             None => Vec::new(),
@@ -117,10 +137,7 @@ impl Design {
                 .find(|candidate| &candidate.id == id)
         });
         active.retain(|arrangement| !replaced(used, arrangement));
-        match marked_arrangement(&active) {
-            Some(marked) => Err(marked),
-            None => Ok([used, &active].concat()),
-        }
+        Ok([used, &active].concat())
     }
 }
 

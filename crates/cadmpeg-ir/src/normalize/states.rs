@@ -332,6 +332,15 @@ impl<'a> Reach<'a> {
         }
     }
 
+    /// As [`Reach::new`], where a path that only marked arrangements leave open
+    /// selects what it selects without them.
+    pub(crate) fn past_marked(states: &'a States, ir: &'a CadIr) -> Self {
+        Self {
+            resolver: PathResolver::past_marked(ir),
+            ..Self::new(states, ir)
+        }
+    }
+
     /// Whether a target at `path` reaches the state `state` names, spelled
     /// through its member, with `state: None` (§8): `state` names a current
     /// state's position in the scope that holds it, and its configuration
