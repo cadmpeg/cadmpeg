@@ -93,6 +93,32 @@ fn overlapping_arcs_of_one_circle_up_to_rounding_meet() {
     }
 }
 
+/// The line runs beside the top of the arc, or cuts a sliver off it there. The
+/// end of the arc and the cut are two nodes.
+#[test]
+fn a_line_that_cuts_a_sliver_off_an_arc_divides_the_area_beside_it() {
+    for height in [5.0e-9, -5.0e-9] {
+        for turn in [0.0, FRAC_PI_2, PI, -FRAC_PI_2] {
+            let (sin, cos) = turn.sin_cos();
+            let at = |u: f64, v: f64| (u * cos - v * sin, u * sin + v * cos);
+            let entities = [
+                line("bottom", at(-3.0, -2.0), at(3.0, -2.0)),
+                line("right", at(3.0, -2.0), at(3.0, 1.0)),
+                line("top", at(3.0, 1.0), at(-3.0, 1.0)),
+                line("left", at(-3.0, 1.0), at(-3.0, -2.0)),
+                line("middle", at(-3.0, height), at(3.0, height)),
+                arc("round", at(0.0, -1.0), 1.0, [FRAC_PI_2 + turn, PI + turn]),
+                line("post", at(-1.0, -1.0), at(-1.0, -2.0)),
+            ];
+            assert_eq!(
+                face_count(&entities, &local_profile_work()),
+                Some(3),
+                "{height} {turn}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_joint_holds_a_crossing_as_far_from_it_as_two_welded_ends() {
     let entities = [
