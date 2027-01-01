@@ -79,7 +79,7 @@ fn led_string_flag(r: &Reader<'_>) -> bool {
 }
 
 /// Whether four zero bytes stand before a flag word that has bit 16 and not bit 7 set, told by the
-/// byte `1` that opens the view block after the word.
+/// view block after the word: it opens with a byte `1`, or with a byte `0` and a unit vector.
 fn led_view_flag(r: &Reader<'_>) -> bool {
     let Some(word) = r.p.checked_add(FAV_FLAG_WORD) else {
         return false;
@@ -90,7 +90,27 @@ fn led_view_flag(r: &Reader<'_>) -> bool {
             .is_ok_and(|flag| flag & !FAV_VIEW_BLOCK <= 1 && flag & FAV_VIEW_BLOCK != 0)
         && word
             .checked_add(FAV_FLAG_WORD)
-            .is_some_and(|at| r.byte(at).is_ok_and(|byte| byte == 1))
+            .is_some_and(|at| match r.byte(at) {
+                Ok(0) => at
+                    .checked_add(1)
+                    .is_some_and(|axis| unit_vector_at(r, axis)),
+                Ok(byte) => byte == 1,
+                Err(_) => false,
+            })
+}
+
+/// Whether the three f64 at `at` are a unit vector.
+fn unit_vector_at(r: &Reader<'_>, at: usize) -> bool {
+    const UNIT_TOLERANCE: f64 = 1e-9;
+    let square = |step: usize| {
+        let value = r.pf64(at.checked_add(step)?).ok()?;
+        Some(value * value)
+    };
+    [0, 8, 16]
+        .into_iter()
+        .map(square)
+        .sum::<Option<f64>>()
+        .is_some_and(|length| (length - 1.0).abs() <= UNIT_TOLERANCE)
 }
 
 /// Whether the first direction of the linear pattern that is being read follows its reverse-flags
@@ -744,6 +764,15 @@ mod tests {
         assert_eq!(after_strings(20_000, circular, &plain), Ok(89));
         assert_eq!(after_strings(19_000, circular, &plain), Ok(89));
         assert_ne!(after_strings(19_000, circular, &led), Ok(93));
+        // A view block that opens with a byte `0`, told by its unit vector.
+        for (axis, end) in [
+            ("f64:0 f64:0.6 f64:-0.8", Some(93)),
+            ("f64:0 f64:0.6 f64:-0.6", None),
+        ] {
+            let led = format!("00*4 u32:65537 00 {axis} 00*56 1b 00 00 00 00*2");
+            let read = after_strings(20_000, circular, &led);
+            assert_eq!(read.ok().filter(|&at| at == 93), end, "{axis}");
+        }
         // A zero flag word and the reverse flags of a linear pattern, before its first direction.
         for flags in ["00*4", "01 00 00 00", "01 01 00 00"] {
             let led = format!("00*4 u32:0 00*50 {flags} 00*2");

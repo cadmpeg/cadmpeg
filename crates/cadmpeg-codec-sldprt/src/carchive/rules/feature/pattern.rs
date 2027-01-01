@@ -118,6 +118,9 @@ pub(super) struct PatternBlock {
     /// (228) and 233 for a linear pattern (192 or 228), and a flag byte `01` after the
     /// eleven zero bytes that follow the fourth `suObList`.
     pub(super) flagged: bool,
+    /// Whether a linear pattern writes a block longer than 192 bytes. Its two u32 words behind the
+    /// directions can then be zero.
+    pub(super) long: bool,
     pub(super) body_ids: Option<Vec<V>>,
     pub(super) helper_byte: Option<u8>,
 }
@@ -142,6 +145,7 @@ pub(super) fn pattern_block(reader: &Reader<'_>, class: &str) -> PatternBlock {
             return PatternBlock {
                 length,
                 flagged: length == later,
+                long: class == "moLPattern_c" && length != earlier,
                 body_ids: None,
                 helper_byte: None,
             };
@@ -150,6 +154,7 @@ pub(super) fn pattern_block(reader: &Reader<'_>, class: &str) -> PatternBlock {
     PatternBlock {
         length: earlier,
         flagged: false,
+        long: false,
         body_ids: None,
         helper_byte: None,
     }
@@ -453,7 +458,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         note_body_seeds(reader, &seeds, body_count, bodies_at);
     }
     let mut body_ids = None;
-    let mut later = false;
+    let mut long = false;
     if let Some(block) = body_block {
         if let Some(helper_byte) = block.helper_byte {
             reader.note_pattern_body_helper(helper_byte);
@@ -489,10 +494,11 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     } else if let PatternBlock {
         length,
         flagged: true,
+        long: longer,
         ..
     } = pattern_block(reader, class)
     {
-        later = true;
+        long = longer;
         reader.skip(length);
     } else if let Some(at) = pattern_field_start(reader, class) {
         reader.p = at;
@@ -505,15 +511,16 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
             reader,
             class,
             count,
-            later,
+            long,
             body_ids.as_deref(),
             skipped_items.as_ref(),
         );
     } else {
-        let block = pattern_block(reader, class).length;
+        let block = pattern_block(reader, class);
+        long = block.long;
         let short_limit = reader
             .p
-            .checked_add(block)
+            .checked_add(block.length)
             .ok_or_else(|| bad(format!("pattern block at +{}", reader.p)))?;
         let flagged_limit = short_limit
             .checked_add(PATTERN_FLAG_REACH)
@@ -529,7 +536,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         reader,
         class,
         count,
-        later,
+        long,
         body_ids.as_deref(),
         skipped_items.as_ref(),
     )
@@ -622,7 +629,7 @@ fn pattern_fields(
     reader: &mut Reader<'_>,
     class: &str,
     count: V,
-    later: bool,
+    long: bool,
     body_ids: Option<&[V]>,
     skipped_items: Option<&Ptr>,
 ) -> Res<V> {
@@ -680,7 +687,7 @@ fn pattern_fields(
                 && reader.zeros(zeros_at, 12)
                 && objat(reader, obj_at)
         });
-        let zero_words = (later && lead.is_none() && short.is_none())
+        let zero_words = (long && lead.is_none() && short.is_none())
             .then(|| {
                 (LPATTERN_FLAGS_LEAD..LPATTERN_FLAGS_REACH).find(|&z| {
                     let Some(len) = z.checked_add(20) else {
@@ -694,7 +701,7 @@ fn pattern_fields(
             })
             .flatten();
         if let Some(z) = zero_words {
-            // The later form writes the two u32 words as zero.
+            // A pattern with the longer block can write the two u32 words as zero.
             let skip = z.checked_add(20).ok_or_else(|| bad("lpattern skip"))?;
             reader.skip(skip);
         } else if let (None, Some(z)) = (lead, short) {
@@ -974,15 +981,15 @@ mod tests {
     /// `docs/formats/sldprt.md`, feature patterns: the block before the fourth `suObList`.
     #[test]
     fn the_fourth_list_tells_the_length_of_a_pattern_block() {
-        for (class, at, length, flagged) in [
-            ("moLPattern_c", 192, 192, false),
-            ("moLPattern_c", 228, 228, false),
-            ("moLPattern_c", 233, 233, true),
-            ("moLPattern_c", 200, 192, false),
-            ("moCirPattern_c", 228, 228, false),
-            ("moCirPattern_c", 233, 233, true),
-            ("moMirrorPattern_c", 228, 192, false),
-            ("moMirrorPattern_c", 197, 197, true),
+        for (class, at, length, flagged, long) in [
+            ("moLPattern_c", 192, 192, false, false),
+            ("moLPattern_c", 228, 228, false, true),
+            ("moLPattern_c", 233, 233, true, true),
+            ("moLPattern_c", 200, 192, false, false),
+            ("moCirPattern_c", 228, 228, false, false),
+            ("moCirPattern_c", 233, 233, true, false),
+            ("moMirrorPattern_c", 228, 192, false, false),
+            ("moMirrorPattern_c", 197, 197, true, false),
         ] {
             let mut bytes = vec![0; at];
             bytes.extend([1, 0x80]);
@@ -992,8 +999,8 @@ mod tests {
             let reader = Reader::new(&ctx, &bytes, 0, known, 2, None);
             let block = pattern_block(&reader, class);
             assert_eq!(
-                (block.length, block.flagged),
-                (length, flagged),
+                (block.length, block.flagged, block.long),
+                (length, flagged, long),
                 "{class} {at}"
             );
         }
