@@ -5,11 +5,13 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::test_support::component_insert_frames::{
-    compact_carrier, compact_carrier_matrix_at, exact, fixture, generic_carrier,
-    shifted_matrix_carrier, tail_form, typed_fixture, Form, Head, IDENTITY, ROLE, SHIFTED_MATRIX,
-    TRANSFORM,
+    compact_carrier, compact_carrier_matrix_at, exact, fixture, generic_carrier, push_scope,
+    shifted_matrix_carrier, tail_form, typed_fixture, typed_reference, typed_relation, Form, Head,
+    COMPONENT_INSERT_TYPE_GUID, IDENTITY, ROLE, SHIFTED_MATRIX, TRANSFORM,
 };
+use cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
 
 fn paired_frame_rejected(
     mut scope: DesignParameterScope,
@@ -269,6 +271,121 @@ fn repeated_relations_give_the_carrier_that_each_of_them_names() {
         .unwrap()
         .is_none()
     );
+}
+
+/// The carrier record that the partial reading of the insert `scope` names.
+fn named_carrier(bytes: &[u8], scope: &DesignParameterScope) -> Option<u32> {
+    use crate::design::decode::scopes::component_constructions as constructions;
+    let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
+    constructions::unresolved_component_insert_carrier(bytes, &records, scope)
+        .unwrap()
+        .map(|(carrier, _)| carrier)
+}
+
+/// The bytes between the indexed header of `scope` and the three zero bytes
+/// before its reference table, and the one reference of that table.
+fn prologue_and_reference(bytes: &[u8], scope: &DesignParameterScope) -> (Vec<u8>, Vec<u8>) {
+    let at = |offset: u64| usize::try_from(offset).unwrap();
+    let table = at(scope.reference_count_offset());
+    (
+        bytes[at(scope.byte_offset()) + 11..table - 3].to_vec(),
+        bytes[table + 4..at(scope.kind_offset()) - 8].to_vec(),
+    )
+}
+
+#[test]
+fn a_plain_insert_names_the_relation_that_its_tail_selects() {
+    let carrier = compact_carrier(2, TRANSFORM);
+    for (tail, selected, other) in [
+        (76, 57, 58),
+        (77, 57, 58),
+        (87, 57, 58),
+        (78, 58, 57),
+        (88, 58, 57),
+    ] {
+        for head in [
+            Head::TenZero,
+            Head::FourteenZero,
+            Head::Marked,
+            Head::MarkedShifted,
+        ] {
+            let form = Form {
+                head,
+                tail,
+                ..SHIFTED_MATRIX
+            };
+            let (bytes, scope, _) = fixture(&carrier, selected, form);
+            assert_eq!(named_carrier(&bytes, &scope), Some(10), "tail {tail}");
+            let (bytes, scope, _) = fixture(&carrier, other, form);
+            assert_eq!(named_carrier(&bytes, &scope), None, "tail {tail}");
+        }
+    }
+    let labeled = Form {
+        tail: 78 + 2 * 2,
+        ..SHIFTED_MATRIX
+    };
+    let (bytes, mut scope, _) = fixture(&carrier, 58, labeled);
+    assert_eq!(named_carrier(&bytes, &scope), None);
+    scope.label = Some(Located {
+        value: "L2".to_owned(),
+        offset: scope.feature_ordinal_offset() + 12,
+    });
+    assert_eq!(named_carrier(&bytes, &scope), Some(10));
+}
+
+#[test]
+fn a_plain_insert_names_no_relation_with_typed_references() {
+    let carrier = compact_carrier(2, TRANSFORM);
+    let form = Form {
+        head: Head::TenZero,
+        tail: 77,
+        ..SHIFTED_MATRIX
+    };
+    let (plain, scope, scope_at) = fixture(&carrier, 57, form);
+    let (prologue, reference) = prologue_and_reference(&plain, &scope);
+
+    let carrier_reference = carrier.len() + 21;
+    let mut first_typed = plain[..scope_at].to_vec();
+    let mut typed = Vec::new();
+    typed_reference(&mut typed, 10, OCCURRENCE_PLACEMENT_TYPE_GUID);
+    first_typed.splice(carrier_reference..carrier_reference + 11, typed);
+
+    let mut all_typed = carrier;
+    all_typed.extend(typed_relation(
+        OCCURRENCE_PLACEMENT_TYPE_GUID,
+        COMPONENT_INSERT_TYPE_GUID,
+        30,
+    ));
+    for mut bytes in [first_typed, all_typed] {
+        let (scope, _) = push_scope(&mut bytes, form.class_tag, &prologue, &reference, form.tail);
+        assert_eq!(scope.canonical_name_frame_length(), Some(385));
+        assert_eq!(named_carrier(&bytes, &scope), None);
+    }
+}
+
+#[test]
+fn a_typed_insert_names_its_typed_relation_beside_a_plain_one() {
+    let carrier = compact_carrier(2, TRANSFORM);
+    let (plain, _, scope_at) = fixture(&carrier, 57, SHIFTED_MATRIX);
+    let (typed, typed_scope) = typed_fixture(false, true, Some(TRANSFORM), 30);
+    let (prologue, reference) = prologue_and_reference(&typed, &typed_scope);
+
+    let mut alone = plain[..scope_at].to_vec();
+    let mut both = alone.clone();
+    both.extend(typed_relation(
+        OCCURRENCE_PLACEMENT_TYPE_GUID,
+        COMPONENT_INSERT_TYPE_GUID,
+        30,
+    ));
+    let (scope, _) = push_scope(&mut alone, *b"289", &prologue, &reference, 196);
+    assert_eq!(scope.canonical_name_frame_length(), Some(584));
+    assert_eq!(named_carrier(&alone, &scope), None);
+
+    let (scope, _) = push_scope(&mut both, *b"289", &prologue, &reference, 196);
+    assert_eq!(named_carrier(&both, &scope), Some(10));
+    let plain_carrier = carrier.len() + 22;
+    both[plain_carrier..plain_carrier + 4].copy_from_slice(&12_u32.to_le_bytes());
+    assert_eq!(named_carrier(&both, &scope), Some(10));
 }
 
 #[test]

@@ -28,6 +28,8 @@ use crate::layout::component_insert_scope_283_262_257 as component_scope_283_257
 use crate::layout::component_insert_scope_283_262_385 as component_scope_283_385;
 use crate::layout::component_insert_typed_matrix_scope_584_prefix as typed_insert;
 use crate::layout::component_insert_typed_relation_177 as typed_relation;
+use crate::layout::derived_instance_relation_58 as marked_relation;
+use crate::layout::named_parameter_scope_tail as marked_tail;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::native_stream;
@@ -1028,18 +1030,25 @@ pub(crate) fn assumed_occurrence_key(
 }
 
 /// The carrier that the relation of an insert names, and its occurrence key. A
-/// stream can store the relation more than once; each copy names one carrier.
+/// stream can store relations of several lengths that name the scope; those of
+/// the length that the scope selects name one carrier.
 pub(crate) fn unresolved_component_insert_carrier(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
 ) -> Result<Option<(u32, Option<StoredOccurrenceKey>)>, CodecError> {
-    let Some(relation) = insert_relations(bytes, records, scope).and_then(|mut stored| {
-        let first = stored.next()?;
-        stored.try_fold(first, |kept, next| {
-            (next.step.carrier.0 == kept.step.carrier.0).then_some(next)
+    let Some(relation) = insert_prologue(bytes, scope)
+        .and_then(|prologue| named_relation_length(scope, prologue.typed))
+        .zip(insert_relations(bytes, records, scope))
+        .and_then(|(length, stored)| {
+            let mut named =
+                stored.filter(|relation| relation.at.checked_add(length) == Some(relation.paired));
+            let first = named.next()?;
+            named.try_fold(first, |kept, next| {
+                (next.step.carrier.0 == kept.step.carrier.0).then_some(next)
+            })
         })
-    }) else {
+    else {
         return Ok(None);
     };
     let Ok(carrier) = u32::try_from(relation.step.carrier.0) else {
@@ -1069,9 +1078,33 @@ pub(super) fn component_insert_is_active(
 /// bytes with plain references has.
 fn relation_length(frame_length: u64) -> usize {
     match frame_length {
-        272 | 276 | 400 | 404 => crate::layout::derived_instance_relation_58::LEN,
+        272 | 276 | 400 | 404 => marked_relation::LEN,
         _ => component_insert_relation_345::LEN,
     }
+}
+
+/// The bytes of the relation that an insert names, whatever its frame is: the
+/// typed relation for a `typed` relation reference, else the relation with the
+/// scope-member byte when the scope tail has that byte.
+fn named_relation_length(scope: &DesignParameterScope, typed: bool) -> Option<usize> {
+    const MARKED_TAIL: u64 = u64_from_index(marked_tail::LEN);
+    const MARKED_TAIL_WITH_REFERENCE: u64 =
+        u64_from_index(marked_tail::LEN + cadmpeg_f3d_native::bytes::PLAIN_LOCAL_REFERENCE_LEN - 1);
+    if typed {
+        return Some(typed_relation::LEN);
+    }
+    let label_units = scope
+        .label
+        .as_ref()
+        .map_or(0, |label| label.value.encode_utf16().count());
+    let tail = scope
+        .paired_byte_offset()
+        .checked_sub(scope.feature_ordinal_offset())?
+        .checked_sub(u64_from_index(label_units).checked_mul(2)?)?;
+    Some(match tail {
+        MARKED_TAIL | MARKED_TAIL_WITH_REFERENCE => marked_relation::LEN,
+        _ => component_insert_relation_345::LEN,
+    })
 }
 
 /// The one relation of a `Component Insert`.
