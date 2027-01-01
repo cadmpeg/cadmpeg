@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The shape that is written for the faces and the edges of a neutral body.
 
-use cadmpeg_ir::display::DisplayIndex;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, ParabolaCurve, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
@@ -13,7 +13,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::ProceduralCurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{EdgeCarrier, Sense};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::topology::{EdgeCarrier, Point, Sense};
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 
@@ -45,7 +46,6 @@ pub(super) fn read_back(ir: &CadIr) -> Topology {
 
 #[test]
 fn faces_sharing_a_surface_emit_one_surface_record() {
-    use std::io::Read;
     let mut ir = solid_cylinder();
     let original_faces = ir.geometry.faces.len();
     let planes: Vec<usize> = ir
@@ -379,6 +379,67 @@ fn an_edge_on_a_constructed_curve_is_written_on_its_solved_curve() {
         };
     }
     assert_eq!(read_back(&constructed), read_back(&solved));
+}
+
+#[test]
+fn an_open_edge_without_an_interval_has_the_one_between_its_ends() {
+    let stated = solid_cylinder();
+    let mut bare = stated.clone();
+    let seam = (bare.geometry.edges.iter_mut())
+        .find(|edge| edge.carrier.param_range().is_some())
+        .expect("the seam");
+    let id = seam.id.clone();
+    seam.carrier = EdgeCarrier::unbounded(seam.carrier.curve().cloned());
+    assert_eq!(read_back(&bare), read_back(&stated));
+    let plan = FcstdCodec
+        .plan(EncodeInput::new(&bare, None))
+        .expect("the body is written");
+    assert!(plan.report().losses.iter().any(|loss| {
+        loss.message
+            == format!("FCStd export derives the interval of edge {id} from its end vertices")
+    }));
+
+    let end = bare.geometry.edges.iter().find(|edge| edge.id == id);
+    let end = end
+        .and_then(|edge| edge.ends.as_ref())
+        .expect("its ends")
+        .end
+        .clone();
+    let vertex = (bare.geometry.vertices.iter())
+        .find(|vertex| vertex.id == end)
+        .expect("its last vertex");
+    let point = (bare.geometry.points.iter_mut())
+        .find(|point| point.id == vertex.point)
+        .expect("its last point");
+    let mut beside = point.position().get();
+    beside.x += CYLINDER_RADIUS;
+    let beside = FinitePoint3::new(beside).expect("a finite point");
+    *point = Point::new(point.id.clone(), beside, None);
+    assert_eq!(
+        read_back(&bare).faces.len(),
+        stated.geometry.faces.len() - 1
+    );
+}
+
+#[test]
+fn a_small_number_is_written_with_an_exponent() {
+    let mut ir = solid_cylinder();
+    for point in &mut ir.geometry.points {
+        let mut near = point.position().get();
+        near.y += 1.234_567_890_123_456_7e-17;
+        let near = FinitePoint3::new(near).expect("a finite point");
+        *point = Point::new(point.id.clone(), near, None);
+    }
+    let mut archive = zip::ZipArchive::new(Cursor::new(archive_of(&ir))).expect("an archive");
+    let mut text = String::new();
+    archive
+        .by_name("Body0.brp")
+        .expect("the shape")
+        .read_to_string(&mut text)
+        .expect("text");
+    assert!(text.contains("e-17"), "{text}");
+    let longest = text.split_whitespace().map(str::len).max();
+    assert!(longest <= Some(24), "{longest:?}");
 }
 
 #[test]

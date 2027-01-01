@@ -11,7 +11,7 @@ use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
 use cadmpeg_ir::geometry::nurbs::homogeneous::RANGE_ROUNDING;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
-use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::{BodyId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::OrthonormalFrame3;
@@ -24,8 +24,10 @@ use cadmpeg_lower::joined_knots::{curve_direction, surface_direction, weighted_p
 use cadmpeg_lower::use_intervals::UseIntervals;
 
 use cadmpeg_brep::topology_transfer::occt_parabola_range;
+use intervals::interval_from_ends;
 use trims::{reach, Chart, Use};
 
+mod intervals;
 mod trims;
 
 // resource-cap: MAX_ARCS = N
@@ -50,6 +52,49 @@ impl<'a, 'ctx, 'arena> Source<'a, 'ctx, 'arena> {
             index: ModelIndex::new_model_only(ir),
             uses: UseIntervals::new(ir, admission, EPS_VERTEX),
             admission,
+        }
+    }
+
+    /// The range of `edge`, whose curve is `geometry`. An edge without a range
+    /// has the one between its end vertices, and a closed circle or ellipse
+    /// without vertices on it has a full turn.
+    fn edge_range(
+        &self,
+        edge: &Edge,
+        geometry: &SolvedCurveGeometry,
+    ) -> Result<[f64; 2], CodecError> {
+        if let Some(range) = edge.param_range() {
+            return Ok(range.get());
+        }
+        let linear = self.ir.tolerances.linear;
+        let place = |id: &VertexId| {
+            let vertex = self.index.vertices(id.as_str(), StandardIndex)?;
+            let point = self
+                .index
+                .points(vertex.point.as_str(), StandardIndex)?
+                .position()
+                .get();
+            Some((point, vertex.tolerance.unwrap_or(linear).get()))
+        };
+        let ends = edge.ends.as_ref();
+        let between = ends.and_then(|ends| {
+            let (start, start_tolerance) = place(&ends.start)?;
+            let (end, end_tolerance) = place(&ends.end)?;
+            let tolerance = edge.tolerance.unwrap_or(linear).get();
+            let widest = tolerance.max(start_tolerance).max(end_tolerance);
+            interval_from_ends(geometry, start, end, widest)
+        });
+        if let Some(range) = between {
+            return Ok(range);
+        }
+        let closed = ends.is_none_or(|ends| ends.start == ends.end);
+        match geometry {
+            SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) if closed => {
+                Ok([0.0, std::f64::consts::TAU])
+            }
+            _ => Err(unsupported(
+                "edge without a parameter interval has ends that bound none on its curve",
+            )),
         }
     }
 }
@@ -102,6 +147,13 @@ pub(super) struct WrittenBody {
     pub(super) untrimmed: Vec<String>,
 }
 
+/// A real number of the text, with an exponent where its magnitude is small.
+/// Open CASCADE reads a token of limited length, and the decimal form of a
+/// value such as `1e-17` is longer.
+fn number(value: f64) -> String {
+    format!("{value:?}")
+}
+
 fn unsupported(message: &str) -> CodecError {
     CodecError::NotImplemented(message.to_owned())
 }
@@ -128,7 +180,7 @@ impl Shapes<'_, '_, '_, '_> {
 
     fn add_vertex(&mut self, id: &str, p: Point3, tolerance: Option<PositiveLength>) -> usize {
         let tolerance = tolerance.unwrap_or(self.source.ir.tolerances.linear).get();
-        let data = format!("Ve\n{tolerance} {} {} {}\n0 0\n", p.x, p.y, p.z);
+        let data = format!("Ve\n{tolerance:?} {:?} {:?} {:?}\n0 0\n", p.x, p.y, p.z);
         self.add(id, data, Vec::new())
     }
 
@@ -178,7 +230,7 @@ impl Shapes<'_, '_, '_, '_> {
                 return Err(unsupported("edge has no curve"));
             }
             let pole = self.vertex(ends.start.as_str())?;
-            return Ok(self.add_edge(id, format!("Ed\n{tolerance} 1 1 1\n"), [pole; 2]));
+            return Ok(self.add_edge(id, format!("Ed\n{tolerance:?} 1 1 1\n"), [pole; 2]));
         };
         let curve = self
             .source
@@ -188,31 +240,34 @@ impl Shapes<'_, '_, '_, '_> {
         let Some(geometry) = curve.geometry.solved() else {
             return Err(unsupported("procedural edge curve"));
         };
-        let range = edge_range(edge, geometry)?;
+        let range = self.source.edge_range(edge, geometry)?;
         let text = match geometry {
             SolvedCurveGeometry::Line(line) => {
                 let p = line.origin().get();
                 let d = Vector3::from(line.direction());
-                format!("1 {} {} {} {} {} {}\n", p.x, p.y, p.z, d.x, d.y, d.z)
+                format!(
+                    "1 {:?} {:?} {:?} {:?} {:?} {:?}\n",
+                    p.x, p.y, p.z, d.x, d.y, d.z
+                )
             }
             SolvedCurveGeometry::Circle(circle) => format!(
-                "2 {} {}\n",
+                "2 {} {:?}\n",
                 frame(circle.center().get(), circle.frame()),
                 circle.radius().get()
             ),
             SolvedCurveGeometry::Ellipse(c) => format!(
-                "3 {} {} {}\n",
+                "3 {} {:?} {:?}\n",
                 frame(c.center().get(), c.frame()),
                 c.major_radius().get(),
                 c.minor_radius().get()
             ),
             SolvedCurveGeometry::Parabola(c) => format!(
-                "4 {} {}\n",
+                "4 {} {:?}\n",
                 frame(c.vertex().get(), c.frame()),
                 c.focal_distance().get()
             ),
             SolvedCurveGeometry::Hyperbola(c) => format!(
-                "5 {} {} {}\n",
+                "5 {} {:?} {:?}\n",
                 frame(c.center().get(), c.frame()),
                 c.major_radius().get(),
                 c.minor_radius().get()
@@ -236,7 +291,7 @@ impl Shapes<'_, '_, '_, '_> {
             self.vertex(ends.end.as_str())?,
         ];
         let data = format!(
-            "Ed\n{tolerance} 1 1 0\n1 {} 0 {} {}\n",
+            "Ed\n{tolerance:?} 1 1 0\n1 {} 0 {:?} {:?}\n",
             self.curves.len(),
             written[0],
             written[1]
@@ -345,7 +400,7 @@ impl Shapes<'_, '_, '_, '_> {
                 Some(id) => source
                     .index
                     .curves(id.as_str(), StandardIndex)
-                    .and_then(|curve| edge_range(edge, curve.geometry.solved()?).ok()),
+                    .and_then(|curve| source.edge_range(edge, curve.geometry.solved()?).ok()),
                 None => None,
             };
             match self.trim(coedge, edge, surface, chart, range)? {
@@ -482,29 +537,8 @@ impl Shapes<'_, '_, '_, '_> {
         let tolerance = face.tolerance.unwrap_or(source.ir.tolerances.linear).get();
         // Open CASCADE reads the line after the location of the surface to look
         // for a triangulation, so the flags do not start on it.
-        let data = format!("Fa\n0 {tolerance} {surface_index} 0\n\n");
+        let data = format!("Fa\n0 {tolerance:?} {surface_index} 0\n\n");
         Ok((self.add(face.id.as_str(), data, children), sense))
-    }
-}
-
-/// The range of `edge`, whose curve is `geometry`. A closed circle or ellipse
-/// without a range has a full turn.
-fn edge_range(edge: &Edge, geometry: &SolvedCurveGeometry) -> Result<[f64; 2], CodecError> {
-    if let Some(range) = edge.param_range() {
-        return Ok(range.get());
-    }
-    if edge
-        .ends
-        .as_ref()
-        .is_some_and(|ends| ends.start != ends.end)
-    {
-        return Err(unsupported("open edge parameter interval is absent"));
-    }
-    match geometry {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            Ok([0.0, std::f64::consts::TAU])
-        }
-        _ => Err(unsupported("edge parameter interval is absent")),
     }
 }
 
@@ -522,7 +556,7 @@ fn spline_text(
     for pole in poles {
         count += 1;
         for value in pole {
-            text.push_str(&value.to_string());
+            text.push_str(&number(value));
             text.push(' ');
         }
     }
@@ -537,7 +571,7 @@ fn spline_text(
 fn knots_text(knots: &[f64], multiplicities: &[usize]) -> String {
     let mut runs = Vec::with_capacity(2 * knots.len());
     for (knot, count) in knots.iter().zip(multiplicities) {
-        runs.extend([knot.to_string(), count.to_string()]);
+        runs.extend([number(*knot), count.to_string()]);
     }
     runs.join(" ") + " "
 }
@@ -574,25 +608,25 @@ fn surface_text(
             format!("1 {}\n", frame(p.origin().get(), p.frame()))
         }
         SolvedSurfaceGeometry::Cylinder(c) => format!(
-            "2 {} {}\n",
+            "2 {} {:?}\n",
             frame(c.origin().get(), c.frame()),
             c.radius().get()
         ),
         SolvedSurfaceGeometry::Cone(c) if c.ratio().get() == 1.0 => {
             format!(
-                "3 {} {} {}\n",
+                "3 {} {:?} {:?}\n",
                 frame(c.origin().get(), c.frame()),
                 c.radius().get(),
                 c.half_angle().get()
             )
         }
         SolvedSurfaceGeometry::Sphere(c) => format!(
-            "4 {} {}\n",
+            "4 {} {:?}\n",
             frame(c.center().get(), c.frame()),
             c.radius().get()
         ),
         SolvedSurfaceGeometry::Torus(c) => format!(
-            "5 {} {} {}\n",
+            "5 {} {:?} {:?}\n",
             frame(c.center().get(), c.frame()),
             c.major_radius().get(),
             c.minor_radius().get()
@@ -650,7 +684,7 @@ fn nurbs_text(surface: &NurbsSurface) -> Result<String, CodecError> {
             let (at, weight) = weighted_pole(surface, row, column);
             let weight = rational.then_some(weight * row_factor * column_factor);
             for value in [at.x, at.y, at.z].into_iter().chain(weight) {
-                text.push_str(&value.to_string());
+                text.push_str(&number(value));
                 text.push(' ');
             }
         }
@@ -668,10 +702,10 @@ fn frame(point: Point3, frame: &OrthonormalFrame3) -> String {
 }
 
 fn axes_text(point: Point3, axes: [Vector3; 3]) -> String {
-    let mut text = format!("{} {} {}", point.x, point.y, point.z);
+    let mut text = format!("{:?} {:?} {:?}", point.x, point.y, point.z);
     for value in axes.into_iter().flat_map(<[f64; 3]>::from) {
         text.push(' ');
-        text.push_str(&value.to_string());
+        text.push_str(&number(value));
     }
     text
 }
@@ -768,7 +802,7 @@ fn finish(shapes: Shapes<'_, '_, '_, '_>, uses: &[(usize, Option<Transform>)]) -
             locations.push('1');
             for value in transform.affine_rows().into_iter().flatten() {
                 locations.push(' ');
-                locations.push_str(&value.to_string());
+                locations.push_str(&number(value));
             }
             locations.push('\n');
             located

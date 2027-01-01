@@ -28,6 +28,12 @@ pub(crate) enum FreecadLossCode {
     WriterHistoryOmitted,
     WriterHistoryFrozen,
     WriterIntervalAssumed,
+    WriterFeatureNotTransferred,
+    WriterEdgeReferencesUnresolved,
+    WriterSketchEntityNotTransferred,
+    WriterSketchConstraintNotTransferred,
+    WriterDesignReadingAssumed,
+    WriterParameterExpressionNotTransferred,
     WriterPlaneAssumed,
     WriterLineLengthAssumed,
     EdgePcurveAgreementSampled,
@@ -150,6 +156,16 @@ impl FreecadLossCode {
             Self::WriterHistoryOmitted => "writer.history-omitted",
             Self::WriterHistoryFrozen => "writer.history-frozen",
             Self::WriterIntervalAssumed => "writer.interval-assumed",
+            Self::WriterFeatureNotTransferred => "writer.feature-not-transferred",
+            Self::WriterEdgeReferencesUnresolved => "writer.edge-references-unresolved",
+            Self::WriterSketchEntityNotTransferred => "writer.sketch-entity-not-transferred",
+            Self::WriterSketchConstraintNotTransferred => {
+                "writer.sketch-constraint-not-transferred"
+            }
+            Self::WriterDesignReadingAssumed => "writer.design-reading-assumed",
+            Self::WriterParameterExpressionNotTransferred => {
+                "writer.parameter-expression-not-transferred"
+            }
             Self::WriterPlaneAssumed => "writer.plane-assumed",
             Self::WriterLineLengthAssumed => "writer.line-length-assumed",
             Self::EdgePcurveAgreementSampled => "geometry.edge-pcurve-agreement-sampled",
@@ -308,6 +324,12 @@ impl FreecadLossCode {
             | Self::WriterHistoryOmitted
             | Self::WriterHistoryFrozen
             | Self::WriterIntervalAssumed
+            | Self::WriterFeatureNotTransferred
+            | Self::WriterEdgeReferencesUnresolved
+            | Self::WriterSketchEntityNotTransferred
+            | Self::WriterSketchConstraintNotTransferred
+            | Self::WriterDesignReadingAssumed
+            | Self::WriterParameterExpressionNotTransferred
             | Self::WriterPlaneAssumed
             | Self::WriterLineLengthAssumed
             | Self::EdgePcurveAgreementSampled
@@ -408,14 +430,21 @@ impl FreecadLossCode {
             Self::MeshPlacementNotTransferred | Self::MeshPlacementBounded => {
                 LossTaxonomy::GeometryNotTransferred
             }
+            Self::WriterRecordOmitted
+            | Self::WriterIntervalAssumed
+            | Self::WriterFeatureNotTransferred
+            | Self::WriterEdgeReferencesUnresolved
+            | Self::WriterSketchEntityNotTransferred
+            | Self::WriterSketchConstraintNotTransferred
+            | Self::WriterDesignReadingAssumed
+            | Self::WriterParameterExpressionNotTransferred => LossTaxonomy::RecordNotTyped,
             Self::WriterPlaneAssumed => LossTaxonomy::CarrierAxisInferred,
             Self::WriterHistoryOmitted | Self::WriterHistoryFrozen => {
                 LossTaxonomy::ParametricRecordOmitted
             }
-            Self::WriterRecordOmitted
-            | Self::WriterPlacementAssumed
-            | Self::WriterIntervalAssumed
-            | Self::WriterLineLengthAssumed => LossTaxonomy::RecordNotTyped,
+            Self::WriterPlacementAssumed | Self::WriterLineLengthAssumed => {
+                LossTaxonomy::RecordNotTyped
+            }
             Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
                 LossTaxonomy::GeometryAgreementSampled
             }
@@ -572,6 +601,12 @@ mod tests {
                 "writer.history-omitted",
                 "writer.history-frozen",
                 "writer.interval-assumed",
+                "writer.feature-not-transferred",
+                "writer.edge-references-unresolved",
+                "writer.sketch-entity-not-transferred",
+                "writer.sketch-constraint-not-transferred",
+                "writer.design-reading-assumed",
+                "writer.parameter-expression-not-transferred",
                 "writer.plane-assumed",
                 "writer.line-length-assumed",
                 "geometry.edge-pcurve-agreement-sampled",
