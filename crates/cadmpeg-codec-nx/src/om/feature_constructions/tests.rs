@@ -35,9 +35,9 @@ fn build_expression_section(objects: &[(u32, Vec<u8>)]) -> Vec<u8> {
 
     let mut offsets = Vec::new();
     for (_, obj) in objects {
-        // Object bytes start at `14 + offset`, so `offset = len - 14`.
-        let rel = u32::try_from(section.len() - 14).unwrap();
+        let rel = u32::try_from(section.len() - 12).unwrap();
         offsets.push(rel);
+        section.extend_from_slice(&[0x01, 0x01]);
         section.extend_from_slice(obj);
     }
     // Index table with exact `run == count` offsets (no trailing sentinel).
@@ -464,10 +464,10 @@ fn revolve_tube_draft_and_mirror_decode_cross_section_operands() {
     let objs = [(600u32, mat), (601, dir), (602, axis), (603, plane)];
     let mut offs = Vec::new();
     for (_, o) in &objs {
-        offs.push(u32::try_from(model_sec.len() - 15).unwrap());
+        offs.push(u32::try_from(model_sec.len() - 12).unwrap());
         model_sec.extend_from_slice(o);
     }
-    offs.push(u32::try_from(model_sec.len() - 15).unwrap());
+    offs.push(u32::try_from(model_sec.len() - 12).unwrap());
     model_sec.extend_from_slice(&0u32.to_le_bytes());
     for off in offs {
         model_sec.extend_from_slice(&off.to_le_bytes());
@@ -601,10 +601,10 @@ fn build_model_section_test(objs: &[(u32, Vec<u8>)]) -> Vec<u8> {
     sec.extend_from_slice(&[0xaa; 16]);
     let mut offs = Vec::new();
     for (_, o) in objs {
-        offs.push(u32::try_from(sec.len() - 15).unwrap());
+        offs.push(u32::try_from(sec.len() - 12).unwrap());
         sec.extend_from_slice(o);
     }
-    offs.push(u32::try_from(sec.len() - 15).unwrap());
+    offs.push(u32::try_from(sec.len() - 12).unwrap());
     sec.extend_from_slice(&0u32.to_le_bytes());
     for off in offs {
         sec.extend_from_slice(&off.to_le_bytes());

@@ -465,6 +465,35 @@ fn an_active_item_without_a_state_id_or_a_current_result_holds_the_stored_histor
 }
 
 #[test]
+fn an_item_that_adds_no_body_and_stores_one_identity_holds_the_stored_history() {
+    let read = |name: &str, stored: Tail<'static>| {
+        let item = feature_id(name);
+        let named = |losses: &[LossNote], code: F3dLossCode, text: &str| {
+            losses.iter().any(|loss| {
+                loss.code == code.kind() && loss.message.contains(&format!("{item}{text}"))
+            })
+        };
+        let (design, losses) = between_with_tail(name, Some(stored));
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code != F3dLossCode::HistoryStatePosesAssumed.kind()));
+        (
+            removed_bodies(&design, name),
+            named(
+                &losses,
+                F3dLossCode::HistoryStateHeld,
+                " add no body and store one identity",
+            ),
+            named(&losses, F3dLossCode::HistoryStateUnread, " is not stated"),
+        )
+    };
+    let once = tail(Some(9), Some(9));
+    assert_eq!(read("nothing", once), (Some(1), true, false));
+    assert_eq!(read("nothing", tail(Some(9), Some(8))), (None, false, true));
+    assert_eq!(read("b", once), (None, false, true));
+}
+
+#[test]
 fn a_derive_context_that_is_not_known_to_link_no_scope_has_no_evaluation() {
     for item in ["derive", "source", "source-empty"] {
         let (design, losses) = between_two_bodies(item, false);

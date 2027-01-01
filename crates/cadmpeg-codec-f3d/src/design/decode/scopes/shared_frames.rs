@@ -125,6 +125,7 @@ pub(in crate::design) fn exact_fixed_scalar(
                 || slice(19, 24) != Some(&[1, 1, 0, 0, 0])
                 || !TYPED_SCALAR_OWNER_TYPES
                     .iter()
+                    .chain([&super::torus::TYPE_GUID])
                     .any(|guid| guid.eq_ignore_ascii_case(owner.1))
                 || repeated_owner != owner
                 || trailing_owner != owner
@@ -434,5 +435,13 @@ mod tests {
         let bytes = typed_scalar(b"00000000-0000-0000-0000-000000000000");
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());
+    }
+
+    #[test]
+    fn a_typed_fixed_scalar_can_belong_to_a_torus() {
+        let bytes = typed_scalar(b"13BE0EF0-467B-4F5A-BFFB-E0976171B678");
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        let scalar = exact_fixed_scalar(&bytes, &records, 30).expect("typed fixed scalar");
+        assert_eq!(scalar.owner_record_index, Some(10));
     }
 }

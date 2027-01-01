@@ -140,6 +140,33 @@ fn a_two_sided_extrude_without_a_seventh_slot_names_the_target_of_its_second_sid
 }
 
 #[test]
+fn two_sides_from_the_profile_plane_end_at_groups_of_both_termination_roles() {
+    use DesignConstructionOperandRole::Other;
+
+    let extent = DesignExtrudeExtent::TwoSidedToFaces;
+    let mut form = scope(extent, false, 0);
+    let prologue = prologue(extent, DesignExtrudeStart::ProfilePlane);
+    form.extrude_mut().unwrap().extrude_prologue = Some(prologue);
+    for roles in [
+        [DesignOperandRole::ROLE_0X12, DesignOperandRole::FACES],
+        [DesignOperandRole::ROLE_0X12, DesignOperandRole::ROLE_0X12],
+    ] {
+        let [first, second] = roles.map(Other);
+        let mut groups = [
+            group(226, 705, &[730], first),
+            group(226, 706, &[740], second),
+        ];
+        assign_extrude_face_roles(&form, &mut groups, Some(705));
+        let ends = LimitGroups::read(&form, prologue, groups.iter()).two_ends();
+        assert_eq!(
+            ends.map(|end| end.map(|group| group.record_index)),
+            [Some(705), Some(706)],
+            "{roles:?}"
+        );
+    }
+}
+
+#[test]
 fn a_shape_target_beside_one_termination_group_leaves_no_absent_first_target() {
     use DesignConstructionOperandRole::Other;
 

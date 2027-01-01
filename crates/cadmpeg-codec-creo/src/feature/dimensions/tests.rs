@@ -235,11 +235,14 @@ fn equal_chamfer_rows_state_one_distance_and_conflicts_withhold_it() {
     for (second, expected) in [
         (
             b"\x2f\x14\x00".as_slice(),
-            RoundDimensionRadius::Constant(positive(5.0)),
+            super::ChamferDimensionSize::Constant(positive(5.0)),
         ),
-        (b"\x2f\x18\x00", RoundDimensionRadius::Ambiguous),
-        (b"\xe1", RoundDimensionRadius::Ambiguous),
-        (b"\x18", RoundDimensionRadius::Ambiguous),
+        (
+            b"\x2f\x18\x00",
+            super::ChamferDimensionSize::Distances(positive(5.0), positive(6.0)),
+        ),
+        (b"\xe1", super::ChamferDimensionSize::Ambiguous),
+        (b"\x18", super::ChamferDimensionSize::Ambiguous),
     ] {
         let second = later(second);
         let rows = dimensions(
@@ -275,10 +278,64 @@ fn angular_chamfer_rows_and_short_packed_owners_remain_unread() {
         dimensions(&dim_array(b"", &[DimSlot::Prototype(PROTOTYPE), DimSlot::Later(angle)]).0);
     assert_eq!(
         super::chamfer_size(&rows, 100),
-        RoundDimensionRadius::Ambiguous
+        super::ChamferDimensionSize::Ambiguous
     );
     let owner = b"\xe3\xe2\xe2\xe1\x08\x03\xc0\x00\x07\x20\xe4\x02\xe3\x2f\x14\x00";
     let rows =
         dimensions(&dim_array(b"", &[DimSlot::Prototype(PROTOTYPE), DimSlot::Later(owner)]).0);
     assert_eq!(round_radius(&rows, 7), RoundDimensionRadius::NotPresent);
+}
+
+#[test]
+fn chamfer_dimension_forms_preserve_slot_order_and_refuse_invalid_rows() {
+    use super::{ChamferDimensionSize as Size, ModelDimension};
+    let row = |dim_type, value| ModelDimension {
+        offset: 0,
+        dim_type,
+        feature_id: Some(100),
+        value,
+    };
+    for (rows, expected) in [
+        (vec![], Size::NotPresent),
+        (vec![row(9, Some(3.0))], Size::Constant(positive(3.0))),
+        (
+            vec![row(9, Some(3.0)), row(9, Some(5.0))],
+            Size::Distances(positive(3.0), positive(5.0)),
+        ),
+        (
+            vec![row(9, Some(5.0)), row(9, Some(3.0))],
+            Size::Distances(positive(5.0), positive(3.0)),
+        ),
+        (
+            vec![row(9, Some(3.0)), row(21, Some(60.0))],
+            Size::DistanceAngle(positive(3.0), positive(60.0)),
+        ),
+        (
+            vec![row(21, Some(60.0)), row(9, Some(3.0))],
+            Size::Ambiguous,
+        ),
+        (vec![row(9, Some(3.0)); 3], Size::Constant(positive(3.0))),
+        (
+            vec![row(9, Some(3.0)), row(9, Some(3.0)), row(9, Some(5.0))],
+            Size::Ambiguous,
+        ),
+        (
+            vec![row(9, Some(3.0)), row(9, Some(5.0)), row(9, Some(5.0))],
+            Size::Ambiguous,
+        ),
+        (vec![row(9, Some(0.0))], Size::Ambiguous),
+        (vec![row(9, Some(-3.0))], Size::Ambiguous),
+        (
+            vec![row(9, Some(3.0)), row(21, Some(180.0))],
+            Size::Ambiguous,
+        ),
+        (vec![row(9, Some(3.0)), row(21, Some(0.0))], Size::Ambiguous),
+        (
+            vec![row(9, Some(3.0)), row(21, Some(-1.0))],
+            Size::Ambiguous,
+        ),
+        (vec![row(9, Some(3.0)), row(9, None)], Size::Ambiguous),
+    ] {
+        assert_eq!(super::chamfer_size(&rows, 100), expected);
+    }
 }

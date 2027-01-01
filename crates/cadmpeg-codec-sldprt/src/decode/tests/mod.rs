@@ -440,8 +440,6 @@ fn parallel_container_and_display_match_serial() {
 
 #[test]
 fn overlapped_prefix_matches_serial_on_normal_and_refusal_budgets() {
-    use std::collections::BTreeSet;
-
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
     let mut source = crate::test_support::tessellation::sldprt_with_body_and_display_list(
@@ -470,7 +468,7 @@ fn overlapped_prefix_matches_serial_on_normal_and_refusal_budgets() {
             &ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
             super::ScannedPart::Owned(&mut scan),
-            &BTreeSet::new(),
+            &crate::assembly::ComponentSites::default(),
             true,
             false,
             workers,
