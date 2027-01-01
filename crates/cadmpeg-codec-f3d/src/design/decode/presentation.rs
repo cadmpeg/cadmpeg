@@ -2,6 +2,7 @@
 //! Parse typed Design body-presentation and browser-node records.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -30,9 +31,10 @@ use cadmpeg_f3d_native::records::presentation::{
     BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_MATERIAL_ENVELOPE_ID,
     BODY_PRESENTATION_TYPE_GUID, BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID,
     BODY_SCENE_NODE_TYPE_VERSION, BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION,
-    BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, GUID_LEN,
-    MODERN_APPEARANCE_LIBRARY_IDS, PHYSICAL_MATERIAL_LIBRARY_ID, PROTEIN_ASSET_MANAGER_TYPE_GUID,
+    BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, GUID_LEN, MODERN_APPEARANCE_LIBRARY_IDS,
+    PHYSICAL_MATERIAL_LIBRARY_ID, PROTEIN_ASSET_MANAGER_TYPE_GUID,
 };
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 use cadmpeg_ir::report::loss::LossNote;
 
 // resource-cap: MAX_ENVELOPE_GAP = 1
@@ -227,7 +229,7 @@ fn browser_node(
     frame.require_registration(
         "browser-node",
         DESIGN_MODULE_FUSION,
-        BROWSER_NODE_BASE_TYPE_GUID,
+        DATA_MODEL_BASE_TYPE_GUID,
     )?;
     let record = &bytes[frame.start..frame.end];
     let record_index = View::u32_le_at(record, 7).ok_or_else(|| {
@@ -1129,16 +1131,11 @@ pub(crate) fn collect_body_presentation_names(
         if !is_custom_body_name(name) {
             continue;
         }
-        match stream_entity_names.entry((stream.to_owned(), presentation.entity_suffix)) {
-            std::collections::btree_map::Entry::Vacant(v) => {
-                v.insert(Some(name.to_string()));
-            }
-            std::collections::btree_map::Entry::Occupied(mut o) => {
-                if o.get().as_deref() != Some(name) {
-                    o.insert(None);
-                }
-            }
-        }
+        insert_consistent(
+            stream_entity_names,
+            (stream.to_owned(), presentation.entity_suffix),
+            name.to_string(),
+        );
     }
 }
 
@@ -1160,10 +1157,10 @@ mod tests {
         APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID,
         BODY_PRESENTATION_MATERIAL_ENVELOPE_ID, BODY_PRESENTATION_TYPE_GUID,
         BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION,
-        BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, BROWSER_NODE_BASE_TYPE_GUID,
-        BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, MODERN_APPEARANCE_LIBRARY_IDS,
-        PHYSICAL_MATERIAL_LIBRARY_ID,
+        BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, BROWSER_NODE_TYPE_GUID,
+        BROWSER_NODE_TYPE_VERSION, MODERN_APPEARANCE_LIBRARY_IDS, PHYSICAL_MATERIAL_LIBRARY_ID,
     };
+    use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
     use cadmpeg_test_support::bytes::push_lp;
 
     const SCENE_NODE_TAIL: [u8; 11] = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -1270,7 +1267,7 @@ mod tests {
     fn browser_node_type(version: u32, records: Vec<u64>) -> SegmentTypeData {
         design_type(
             BROWSER_NODE_TYPE_GUID,
-            Some(BROWSER_NODE_BASE_TYPE_GUID),
+            Some(DATA_MODEL_BASE_TYPE_GUID),
             version,
             DESIGN_MODULE_FUSION,
             records,

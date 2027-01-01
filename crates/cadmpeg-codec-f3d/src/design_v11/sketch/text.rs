@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch text and the relation that places it (§3.1).
 
+use cadmpeg_ir::scalar::scalar_close;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
@@ -15,7 +16,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::{PlanarRecords, Points, Scope, Sketches};
-use crate::design::constraints::scalar_close;
 use crate::design::sketches::{
     SketchConstraint, SketchConstraintDefinition as Kind, SketchEntity as Stored,
 };

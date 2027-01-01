@@ -11,7 +11,6 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use serde_json::Value as Json;
 
 use super::walk::{BoundDimension, Collect};
 use super::{Held, Holder};
@@ -113,10 +112,11 @@ pub(super) fn resolve_dimension<'a, T: Bound + Clone>(
     dimension: &Dimension<T>,
     lookup: impl FnOnce(&cadmpeg_ir::design::ids::ParameterId) -> Option<&'a ParameterValue>,
 ) -> Option<T> {
-    let (parameter, negated) = match dimension {
-        Dimension::Literal(value) => return Some(value.clone()),
-        Dimension::Parameter(parameter) => (parameter, false),
-        Dimension::Negated(parameter) => (parameter, true),
+    let Some((parameter, negated)) = dimension.binding() else {
+        return match dimension {
+            Dimension::Literal(value) => Some(value.clone()),
+            _ => None,
+        };
     };
     from_cache(lookup(parameter)?, negated)
 }
@@ -174,16 +174,7 @@ fn admits<T: Bound>(value: &ParameterValue, negated: bool) -> bool {
 /// `value`, with the opposite sign or the complement where `negated` (§5.14).
 /// `None` where `T` does not admit it.
 fn from_cache<T: Bound>(value: &ParameterValue, negated: bool) -> Option<T> {
-    let wire = match (value, negated) {
-        (ParameterValue::Number(number), false) => Json::from(number.get()),
-        (ParameterValue::Number(number), true) => Json::from(-number.get()),
-        (ParameterValue::Integer(integer), false) => Json::from(*integer),
-        (ParameterValue::Integer(integer), true) => Json::from(integer.checked_neg()?),
-        (ParameterValue::Boolean(boolean), negated) => Json::Bool(*boolean != negated),
-        (ParameterValue::Text(text), false) => Json::String(text.clone()),
-        (ParameterValue::Text(_), true) => return None,
-    };
-    cadmpeg_core::serde_erase::from_json_value::<T>(&wire).ok()
+    Dimension::<T>::from_cache(value, negated).ok()
 }
 
 fn check_bound(
@@ -290,5 +281,43 @@ fn check_sketch_constraints<S: SketchSpace>(
                 ),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::from_cache;
+    use cadmpeg_ir::design::dimension::Bound;
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::units::ValueKind;
+    use serde::Deserialize;
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    enum Tagged {
+        Alpha,
+        Native { value: String },
+    }
+
+    impl Bound for Tagged {
+        const NAME: &'static str = "tagged";
+        const NEGATABLE: bool = false;
+        fn kind() -> ValueKind {
+            ValueKind::Text
+        }
+    }
+
+    #[test]
+    fn a_text_cache_matches_tagged_and_native_enum_dimensions() {
+        assert_eq!(
+            from_cache::<Tagged>(&ParameterValue::Text("alpha".into()), false),
+            Some(Tagged::Alpha)
+        );
+        assert_eq!(
+            from_cache::<Tagged>(&ParameterValue::Text("custom".into()), false),
+            Some(Tagged::Native {
+                value: "custom".into(),
+            })
+        );
     }
 }

@@ -5,6 +5,7 @@ use super::super::uniqueness::unique_feature_definition_for_transform;
 use crate::container::ContainerScan;
 use crate::feature::schema::SchemaClass;
 use crate::uniqueness::{all_equal, UniqueById};
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_ir::scalar::PositiveAngle;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -237,16 +238,7 @@ impl<'a> FeatureSchemaClasses<'a> {
             let Some(schema_class) = row.root_schema_class else {
                 continue;
             };
-            match row_classes.entry(row.feature_id) {
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    if *entry.get() != Some(schema_class) {
-                        entry.insert(None);
-                    }
-                }
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(schema_class));
-                }
-            }
+            insert_consistent(&mut row_classes, row.feature_id, schema_class);
         }
         Self {
             operations: UniqueById::new(&scan.features.operations, |operation| {

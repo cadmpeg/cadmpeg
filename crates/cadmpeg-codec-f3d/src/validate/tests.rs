@@ -45,6 +45,7 @@ mod inline_meshes;
 mod operand_group_carrier;
 mod repro_fragments;
 mod subentity_tags;
+mod thread_groups;
 mod timeline;
 mod xref;
 

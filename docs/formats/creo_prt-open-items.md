@@ -1006,9 +1006,8 @@ by the `entities_to_hide` array followed by `rigid_data`. Named and nameless
 compact section frames also admit the four positional successor fields.
 Named placement-array transforms and the section-location field have separate
 owners. A complete array without a type-20 row does not refuse the section
-frame. Positional
-copied-feature transforms still require an enclosing owner and a complete
-motion join; an unresolved copy keeps the section unplaced.
+frame. The one type-20 row of a positional or labelled array moves the section
+location, and the placement record of the same feature must confirm the result.
 
 **Need.** Identify the enclosing record of each such frame before a consumer
 uses it.
@@ -1043,9 +1042,9 @@ a fallback.
 
 ### SP-11. `relat_ptr` operand-vector roles
 
-**Question.** Which remaining type-specific tuple shapes and selectors have transferable reference or scalar roles? Which field names the dimension of a type-five or type-six radius relation, and does a type-zero sign-zero row with dimension ordinal 0 name a dimension?
+**Question.** Which remaining type-specific tuple shapes and selectors have transferable reference or scalar roles? Which field names the dimension of a type-five or type-six radius relation?
 
-**Known.** The three tuples use relation-type-specific namespaces. Point keys, order-table internal identifiers, radius keys, selectors, nulls, and scalar coefficients are distinct roles. Complete source tuples remain native data. Only independently joined slots supply object references; joined `skamp_ptr` items supply entity and sense operands separately. The arc's radius key, read as a `dimtab_ptr` ordinal, does not name the dimension of a type-five or type-six relation: in one corpus section the dimension at that ordinal stores 2.116, while the type-14 relation on the same radius key and the solved trim arc both state 6.852. A type-zero relation with sign zero and dimension ordinal 0 repeats across many point pairs of one section, and stored coordinates refute that dimension for some pairs.
+**Known.** The three tuples use relation-type-specific namespaces. Point keys, order-table internal identifiers, radius keys, selectors, nulls, and scalar coefficients are distinct roles. Complete source tuples remain native data. Only independently joined slots supply object references; joined `skamp_ptr` items supply entity and sense operands separately. The arc's radius key, read as a `dimtab_ptr` ordinal, does not name the dimension of a type-five or type-six relation: in one corpus section the dimension at that ordinal stores 2.116, while the type-14 relation on the same radius key and the solved trim arc both state 6.852. A type-zero relation with sign zero states an equality and names no dimension, with every operand-vector form.
 
 **Need.** Obtain complete tuple productions with independently bounded point, order, radius, and incidence joins for each unresolved shape. Preserve scalar coefficients and selector values without treating them as object indices. For radius relations, save one arc with a driving radius dimension, then change only the radius value and then only the dimension order, and compare `dimtab_ptr`, the relation tuples, and the `var_arr` radius rows.
 
@@ -1107,7 +1106,9 @@ point-key, relation, and dimension namespaces. Missing local `segtab` geometry
 does not prove an external binding. A counted class reference is not a
 model-item identifier. The section location frame is a separate projection
 input. A row declaration can continue after `flip_flag` with a
-`save_entity_ptr(line)` object. A six-integer prefix and a declared row count
+saved line, which has two known forms: one with six integers before it and one
+with seven. Rows with another saved entity, and rows of labelled placements,
+have no known line. A six-integer prefix and a declared row count
 do not certify that complete declaration or its replay binding.
 
 **Need.** Establish the selected row-class declaration, field order, complete
@@ -1765,8 +1766,9 @@ graph or partial neutral output does not certify correct closed bodies.
 
 ### TP-13. Element-color side and instance ownership
 
-**Question.** Which serialized slot convention binds the two `color_inds`
-values to an oriented model-item side, and which owner-qualified reference
+**Question.** Which side does each `color_inds` slot select on a face that
+does not belong to a solid, what does a defined second slot that differs from
+the first state on a face of a solid, and which owner-qualified reference
 resolves item identifiers outside the established topology-reference match?
 
 **Known.** Complete two-empty-property `element_colors` rows store one item
@@ -1774,15 +1776,21 @@ identifier, two ordered color indices, and two empty `surfprop_ptr` bodies.
 The row contains no contour, loop, boundary-role, or bounded-face selector.
 Exact item identifiers can occur in topology face-reference pairs without a
 materialized surface row. Such a reference can support several bounded faces.
+On a face of a solid, the first slot is the side outside the material for
+either direction of the carrier normal (`creo_prt.md` §8.6). The decoder binds
+a defined first slot with an undefined second slot on such a face.
 PTC's side-appearance API accepts a model item and side zero along the normal
 or side one on the other side; that API alone does not establish serialized
-array order. A selected-set graph with the same counts and degrees as an
-exported appearance set does not prove unique individual face identity under
-symmetry. Nonempty property pointers are outside the empty-body grammar.
+array order on an open surface or quilt. A selected-set graph with the same
+counts and degrees as an exported appearance set does not prove unique
+individual face identity under symmetry. Nonempty property pointers are
+outside the empty-body grammar.
 
-**Need.** We must know the directional slot convention, additional item
-namespaces, and complete carrier-to-instance ownership before transferring
-these appearances onto bounded face sides.
+**Need.** We must know the slot order on open surfaces and quilts, the use of
+a second slot that differs from the first, additional item namespaces, and
+complete carrier-to-instance ownership before transferring the remaining
+appearances onto bounded face sides. A controlled save of a quilt with a
+different color on each side can show the slot order.
 
 ### TP-14. Unresolved `NeuPrtSld` appearance references
 
@@ -1799,7 +1807,8 @@ feature-row sets. Those nonmatches establish unresolved references; they do
 not prove a different model-item class or exclude an unmaterialized or stale
 reference. The public appearance API supports multiple model-item classes,
 but does not identify the class of an unmatched serialized value. Slot-to-side
-ordering and nonempty property pointees remain separate unresolved contracts.
+ordering outside solids (TP-13) and nonempty property pointees remain
+separate unresolved contracts.
 
 **Need.** We must know those identity and side contracts before promoting
 unresolved native appearances onto model faces. A nearest ID, table ordinal,
@@ -1827,17 +1836,16 @@ transferring display metadata onto final bounded face uses.
 
 ### TP-16. Unresolved RGB constants and appearance projection
 
-**Question.** Which RGB-lane evidence fixes `0d` and `18`, and which owned
-row grammar binds the channels to an appearance and its model-item uses?
+**Question.** Which RGB-lane evidence fixes `0d`, and which owned row
+grammar binds the channels to an appearance and its model-item uses?
 
-**Known.** `creo_prt.md` §1.2 defines RGB `0f = 1` and bounded predecessor
-replay within three channels. The non-RGB transmission field stores
-`18 = 0`; that field does not define RGB `18`. Complete `NeuPrtSld` bytes
+**Known.** `creo_prt.md` §1.2 defines RGB `0f = 1`, `18 = 0`, and bounded
+predecessor replay within three channels. Complete `NeuPrtSld` bytes
 are retained with a typed `color_tab` parser and reference-based appearance
-bindings (§1.2, §8.6). The RGB constants remain unresolved in those rows.
+bindings (§1.2, §8.6). RGB `0d` remains unresolved in those rows.
 Explicit positive RGB values remain separate from unresolved compact constants.
 
-**Need.** Establish each unresolved constant with independently paired RGB
+**Need.** Establish the unresolved constant with independently paired RGB
 definitions or controlled RGB changes. Compare all three channels and their
 physical tokens without using a shading lane to supply an RGB constant.
 

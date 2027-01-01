@@ -1057,6 +1057,62 @@ fn an_unread_flag_keeps_the_base_suppression_and_is_named() {
 }
 
 #[test]
+fn features_without_an_active_configuration_keep_the_tree_suppression_and_are_named() {
+    let named_features = |losses: &[cadmpeg_ir::report::loss::LossNote]| {
+        losses
+            .iter()
+            .filter(|note| note.code == SldprtLossCode::DesignConfigurationSuppressionUnread.kind())
+            .map(|note| note.message.clone())
+            .collect::<Vec<_>>()
+    };
+    for (attributes, suppressed) in [("", false), (r#" Suppressed="1""#, true)] {
+        let (ir, losses) = with_suppression("Missing", attributes, [1, 1]);
+        let boss = design::feature(&ir, "Boss");
+        assert_eq!(boss.suppressed, Some(Dimension::Literal(suppressed)));
+        let messages = named_features(&losses);
+        let [message] = messages.as_slice() else {
+            panic!("one note: {losses:#?}");
+        };
+        assert!(message.contains(boss.id.as_str()), "{message}");
+    }
+
+    let (_, losses) = with_suppression("Default", "", [0, 1]);
+    assert!(named_features(&losses).is_empty(), "{losses:#?}");
+}
+
+#[test]
+fn a_lane_without_a_stored_configuration_leaves_the_suppression_unread() {
+    let unread = |lane: Option<u16>| {
+        let mut source = sldprt_with_body(&triangle_body());
+        source.extend(make_block(
+            0x42,
+            "swXmlContents/KeyWords",
+            br#"<Keywords Name="Bracket">
+                <Extrusion Name="Boss" Type="BossExtrude" id="7">
+                    <Dimension Name="Depth">10mm</Dimension>
+                </Extrusion>
+            </Keywords>"#,
+        ));
+        if let Some(flag) = lane {
+            source.extend(make_block(
+                0x45,
+                "Contents/Config-0-ResolvedFeatures",
+                &resolved_feature_objects(&[("moExtrusion_c", "Boss", 7, flag)]),
+            ));
+        }
+        let (ir, losses) = decoded(&source);
+        let boss = design::feature(&ir, "Boss");
+        assert_eq!(boss.suppressed, Some(Dimension::Literal(false)));
+        losses
+            .iter()
+            .filter(|note| note.code == SldprtLossCode::DesignConfigurationSuppressionUnread.kind())
+            .count()
+    };
+    assert_eq!(unread(None), 0);
+    assert_eq!(unread(Some(1)), 1);
+}
+
+#[test]
 fn a_lane_that_builds_a_feature_the_tree_suppresses_is_named() {
     let (ir, losses) = with_suppression("Default", r#" Suppressed="1""#, [0, 1]);
     let boss = design::feature(&ir, "Boss");

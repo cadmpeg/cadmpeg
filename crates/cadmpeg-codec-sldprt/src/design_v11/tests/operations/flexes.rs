@@ -90,7 +90,7 @@ fn a_bend_states_its_frame_its_angle_and_its_trims() {
         options.collect::<Vec<_>>(),
         [("sldprt:trim_1".to_owned(), NativeOption::Length(outside))]
     );
-    assert!(notes.contains("a trim plane outside their bodies"));
+    assert!(notes.contains("a trim plane outside its bodies"));
     for read in [DEFORMATION, FRAME, "a dimension that no operand holds"] {
         assert!(!notes.contains(read), "{read}");
     }

@@ -120,7 +120,7 @@ fn run_in(
             withdrawn: &Withdrawn::new(),
             naming_spaces: &[naming_space(20, TARGET, "a"), naming_space(30, OWN, "b")],
             scopes: &scopes,
-            timelines: &[authored_timeline(STREAM, &order)],
+            order: crate::design::test_support::order_of(&[authored_timeline(STREAM, &order)]),
             histories: &[corner(), own],
             scope_histories: &scope_histories,
             linear_tolerance: 1.0e-8,

@@ -371,7 +371,7 @@ pub(crate) fn joint_placed_identity_occurrences<'a>(
 /// What the joint-placed loss of a document is about: the root of that document.
 /// A member that joins an archive moves the subject with its other ids, so the
 /// loss of the member is about another root than the loss of the host.
-const JOINT_PLACED_ROOT: &str = "f3d:model:product-definition#root";
+const JOINT_PLACED_ROOT: &str = cadmpeg_f3d_native::ids::FILE_ROOT_DEFINITION_ID;
 
 pub(crate) fn joint_placed_occurrence_loss(
     joint_placed: usize,
@@ -1603,6 +1603,7 @@ fn project_assembly_joint(
         ));
     }
     let [first_operand, second_operand] = operands;
+    let [first_origin, second_origin] = root_path_joint_origins(scope, stream, scopes);
     let angle = FiniteReal::new(alignment.angle())
         .ok_or_else(|| CodecError::Malformed("joint angle must be finite".into()))?;
     let [x, y, z] = alignment.offset().map(|value| {
@@ -1627,12 +1628,14 @@ fn project_assembly_joint(
                 frame: first_frame,
                 member_root: None,
                 origin: None,
+                joint_origin: first_origin,
             },
             Connector {
                 operand: second_operand,
                 frame: second_frame,
                 member_root: None,
                 origin: None,
+                joint_origin: second_origin,
             },
         ],
         sense: None,
@@ -1714,12 +1717,14 @@ fn rigid_group_member_joints(
                     frame: first_frame,
                     member_root: None,
                     origin: None,
+                    joint_origin: None,
                 },
                 Connector {
                     operand: member_operand,
                     frame: member_frame,
                     member_root: None,
                     origin: None,
+                    joint_origin: None,
                 },
             ],
             sense: projected_frame_sense(scope),
@@ -1886,6 +1891,34 @@ fn project_qualified_operands(
     ])
 }
 
+/// The feature of the `JointOrigin` scope that each side of the `Assemble`
+/// scope `scope` with a root path names by its connector reference.
+fn root_path_joint_origins(
+    scope: &DesignParameterScope,
+    stream: &str,
+    scopes: &[DesignParameterScope],
+) -> [Option<String>; 2] {
+    use cadmpeg_f3d_native::records::feature::{
+        assembly::DesignAssemblyAlignmentForm, scope::DesignFeatureKind,
+    };
+    let form = scope
+        .assembly_alignment()
+        .filter(|_| scope.kind() == DesignFeatureKind::Assemble)
+        .and_then(|alignment| alignment.form.as_ref());
+    let Some(DesignAssemblyAlignmentForm::Qualified(operands)) = form else {
+        return [None, None];
+    };
+    operands.each_ref().map(|operand| {
+        operand
+            .qualifier
+            .occurrence_path()
+            .filter(|path| path.is_root())?;
+        let origin =
+            project_joint_origin_operand(operand.frame.reference_record_index, stream, scopes)?;
+        Some(origin.object)
+    })
+}
+
 fn project_joint_origin_operand(
     scope_record_index: u32,
     stream: &str,
@@ -1930,6 +1963,7 @@ mod tests {
 
     mod frame_conversion;
     mod joint_placed_count;
+    mod root_path_joint_origin;
     mod scope_lanes;
 
     use cadmpeg_core::decode::DecodeDepth;

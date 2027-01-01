@@ -9,6 +9,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{View, WorkBudget};
@@ -243,18 +244,11 @@ impl<'a> BitStreamReader<'a> {
                 .checked_sub(self.byte_pos)
                 .ok_or_else(|| BitStreamError("arithmetic byte cursor overflow".into()))?;
             let copy_len = remaining.min(4);
-            let end = self
-                .byte_pos
-                .checked_add(copy_len)
-                .ok_or_else(|| BitStreamError("arithmetic byte end overflow".into()))?;
-            let slice = self
-                .data
-                .get(self.byte_pos..end)
+            let slice = take_at(self.data, &mut self.byte_pos, copy_len)
                 .ok_or_else(|| BitStreamError("arithmetic input slice out of bounds".into()))?;
             if let Some(dst) = word_bytes.get_mut(..copy_len) {
                 dst.copy_from_slice(slice);
             }
-            self.byte_pos = end;
             // ECMA-363 §9.10: reverse bits of each 32-bit little-endian word
             // so bit 0 of the word shifts out first from the MSB position.
             let word = View::u32_le_at(&word_bytes, 0).ok_or_else(|| {

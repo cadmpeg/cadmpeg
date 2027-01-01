@@ -6,8 +6,6 @@
 use cadmpeg_core::decode::{u64_from_index, ParseError, View};
 use cadmpeg_core::CodecError;
 
-use crate::bitstream::BitReader;
-
 /// Three-byte ASCII signature at the start of every PRC stream and
 /// `FileStructureHeader`.
 pub(crate) const PRC_MAGIC: &[u8; 3] = b"PRC";
@@ -16,15 +14,6 @@ pub(crate) const PRC_MAGIC: &[u8; 3] = b"PRC";
 /// `FileStructureHeader` (`3 + 4 + 4 + 16 + 16 + 4`).
 pub(crate) const MIN_HEADER_PREFIX_LEN: usize = 47;
 const MIN_HEADER_PREFIX_LEN_U32: u32 = 47;
-
-/// Entity type identifier for `PRC_TYPE_ASM_ModelFile` (ISO 14739-1).
-pub(crate) const PRC_TYPE_ASM_MODEL_FILE: u32 = 301;
-
-/// Entity type identifier for `PRC_TYPE_MISC_Attribute` (ISO 14739-1).
-const PRC_TYPE_MISC_ATTRIBUTE: u32 = 201;
-
-/// Attribute title carrying the internal PRC authoring version.
-const INTERNAL_VERSION_ATTRIBUTE: &str = "__PRC_RESERVED_ATTRIBUTE_PRCInternalVersion";
 
 /// Maximum `FileStructureInformation` entries admitted in one PRC header.
 // resource-cap: MAX_FILE_STRUCTURES = 2
@@ -37,14 +26,6 @@ pub(crate) const MAX_SECTIONS_PER_STRUCTURE: usize = 64;
 /// Maximum uncompressed auxiliary files admitted in one header block.
 // resource-cap: MAX_UNCOMPRESSED_FILES = 2
 pub(crate) const MAX_UNCOMPRESSED_FILES: usize = 1_024;
-
-/// Maximum attribute groups read from `ModelFileData`.
-// resource-cap: MAX_MODEL_FILE_ATTRIBUTES = 2
-const MAX_MODEL_FILE_ATTRIBUTES: usize = 256;
-
-/// Maximum key-value pairs read from one `ModelFileData` attribute group.
-// resource-cap: MAX_MODEL_FILE_PAIRS = 2
-const MAX_MODEL_FILE_PAIRS: usize = 256;
 
 /// Local parse error converted into [`CodecError`].
 struct PrcParseError(String);
@@ -159,34 +140,6 @@ impl SectionSpan {
     pub(crate) const fn len(self) -> usize {
         self.len
     }
-}
-
-/// Real-valued attribute pair extracted from `ModelFileData` (`pair_type == 2`).
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ModelFileRealAttribute {
-    pub(crate) attr_title: Option<String>,
-    pub(crate) pair_title: Option<String>,
-    pub(crate) value: f64,
-}
-
-/// Root `FileStructure` product occurrence reference from `ModelFileData`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ModelFileRootOccurrence {
-    pub(crate) file_structure_uuid: [u32; 4],
-    pub(crate) occurrence_index: u32,
-}
-
-/// Metadata extracted from the compressed `ModelFileData` bitstream.
-#[derive(Debug, Default, Clone, PartialEq)]
-pub(crate) struct ModelFileMetadata {
-    pub(crate) schema_entry_count: u32,
-    pub(crate) entity_type: u32,
-    pub(crate) internal_version: Option<i32>,
-    pub(crate) model_name: Option<String>,
-    pub(crate) real_attributes: Vec<ModelFileRealAttribute>,
-    pub(crate) unit_from_cad_file: Option<bool>,
-    pub(crate) unit_mm: Option<f64>,
-    pub(crate) root_occurrences: Vec<ModelFileRootOccurrence>,
 }
 
 /// Returns whether `bytes` begins with a structurally valid ISO 14739-1 PRC
@@ -530,158 +483,6 @@ pub(crate) fn format_uuid(uuid: [u32; 4]) -> String {
     )
 }
 
-/// Reads the header, attributes (including compressed IEEE-754 double pairs),
-/// model name, unit scalar, and root occurrence references from an inflated
-/// `ModelFileData` bitstream (ISO 14739-1 §6.3 / §7.1).
-pub(crate) fn read_model_file_metadata(bytes: &[u8]) -> Result<ModelFileMetadata, CodecError> {
-    let mut reader = BitReader::new(bytes);
-    let schema_entry_count = reader.read_u32()?;
-    if schema_entry_count > 0 {
-        reader.skip_schema_entries(schema_entry_count)?;
-    }
-
-    let entity_type = reader.read_u32()?;
-    if entity_type != PRC_TYPE_ASM_MODEL_FILE {
-        return Err(CodecError::Malformed(format!(
-            "PRC ModelFileData starts with entity type {entity_type}, expected {PRC_TYPE_ASM_MODEL_FILE}"
-        )));
-    }
-
-    let attr_count_u32 = reader.read_u32()?;
-    let attr_count = usize::try_from(attr_count_u32)
-        .map_err(|_| CodecError::Malformed("PRC attribute count overflows usize".into()))?;
-    if attr_count > MAX_MODEL_FILE_ATTRIBUTES {
-        return Err(CodecError::Malformed(format!(
-            "PRC ModelFileData declares {attr_count} attributes, exceeding {MAX_MODEL_FILE_ATTRIBUTES}"
-        )));
-    }
-
-    let mut internal_version = None;
-    let mut real_attributes = Vec::new();
-    for _ in 0..attr_count {
-        let attr_type = reader.read_u32()?;
-        if attr_type != PRC_TYPE_MISC_ATTRIBUTE {
-            return Err(CodecError::Malformed(format!(
-                "unexpected PRC attribute type {attr_type}"
-            )));
-        }
-        let title_is_int = reader.read_bit()?;
-        let attr_title = if title_is_int {
-            reader.skip_u32()?;
-            None
-        } else {
-            Some(reader.read_string()?)
-        };
-        let pair_count_u32 = reader.read_u32()?;
-        let pair_count = usize::try_from(pair_count_u32).map_err(|_| {
-            CodecError::Malformed("PRC attribute pair count overflows usize".into())
-        })?;
-        if pair_count > MAX_MODEL_FILE_PAIRS {
-            return Err(CodecError::Malformed(format!(
-                "PRC attribute declares {pair_count} pairs, exceeding {MAX_MODEL_FILE_PAIRS}"
-            )));
-        }
-        for _ in 0..pair_count {
-            let pair_title_is_int = reader.read_bit()?;
-            let pair_title = if pair_title_is_int {
-                reader.skip_u32()?;
-                None
-            } else {
-                let text = reader.read_string()?;
-                if text.is_empty() {
-                    None
-                } else {
-                    Some(text)
-                }
-            };
-            let pair_type = reader.read_u32()?;
-            match pair_type {
-                1 => {
-                    let value = reader.read_i32()?;
-                    if attr_title.as_deref() == Some(INTERNAL_VERSION_ATTRIBUTE)
-                        && internal_version.is_none()
-                    {
-                        internal_version = Some(value);
-                    }
-                }
-                2 => {
-                    let value = reader.read_double()?;
-                    real_attributes.push(ModelFileRealAttribute {
-                        attr_title: attr_title.clone(),
-                        pair_title,
-                        value,
-                    });
-                }
-                3 => {
-                    reader.skip_u32()?;
-                }
-                4 => {
-                    reader.skip_string()?;
-                }
-                other => {
-                    return Err(CodecError::Malformed(format!(
-                        "unsupported PRC ModelFileData attribute pair type {other}"
-                    )));
-                }
-            }
-        }
-    }
-
-    let mut current_name = String::new();
-    let model_name_raw = reader.read_string_cached(&mut current_name)?;
-    let model_name = if model_name_raw.is_empty() {
-        None
-    } else {
-        Some(model_name_raw)
-    };
-
-    let mut unit_from_cad_file = None;
-    let mut unit_mm = None;
-    let mut root_occurrences = Vec::new();
-    if !reader.is_only_zero_padding() {
-        unit_from_cad_file = Some(reader.read_bit()?);
-        let unit = reader.read_double()?;
-        if !unit.is_finite() || unit <= 0.0 {
-            return Err(CodecError::Malformed(format!(
-                "PRC ModelFileData unit scalar {unit} must be finite and positive"
-            )));
-        }
-        unit_mm = Some(unit);
-
-        if !reader.is_only_zero_padding() {
-            let root_count_u32 = reader.read_u32()?;
-            let root_count = usize::try_from(root_count_u32).map_err(|_| {
-                CodecError::Malformed("PRC root occurrence count overflows usize".into())
-            })?;
-            if root_count > MAX_FILE_STRUCTURES {
-                return Err(CodecError::Malformed(format!(
-                    "PRC ModelFileData declares {root_count} root occurrences, exceeding {MAX_FILE_STRUCTURES}"
-                )));
-            }
-            root_occurrences.reserve(root_count);
-            for _ in 0..root_count {
-                let file_structure_uuid = reader.read_uuid()?;
-                let occurrence_index = reader.read_u32()?;
-                root_occurrences.push(ModelFileRootOccurrence {
-                    file_structure_uuid,
-                    occurrence_index,
-                });
-            }
-        }
-    }
-
-    Ok(ModelFileMetadata {
-        schema_entry_count,
-        entity_type,
-        internal_version,
-        model_name,
-        real_attributes,
-        unit_from_cad_file,
-        unit_mm,
-        root_occurrences,
-    })
-}
-
 fn read_uuid(view: &mut View<'_>) -> Result<[u32; 4], PrcParseError> {
     Ok([
         view.req_u32_le()?,
@@ -721,11 +522,9 @@ mod tests {
 
     use super::{
         format_uuid, looks_like_prc_header, model_file_span, parse_header, parse_structure_header,
-        read_model_file_metadata, structure_section_spans, SectionKind, PRC_TYPE_ASM_MODEL_FILE,
+        structure_section_spans, SectionKind,
     };
-    use crate::test_support::{
-        build_minimal_prc, build_model_file_bitstream, build_prc_with_uncompressed_file,
-    };
+    use crate::test_writer::{build_minimal_prc, build_prc_with_uncompressed_file};
 
     #[test]
     fn parses_header_sections_and_structure_header_of_synthetic_prc() {
@@ -769,22 +568,11 @@ mod tests {
     }
 
     #[test]
-    fn decodes_model_file_bitstream_internal_version_and_name() {
-        let bitstream = build_model_file_bitstream(Some(15082), "SyntheticAssembly");
-        let meta = read_model_file_metadata(&bitstream).expect("metadata decodes");
-        assert_eq!(meta.schema_entry_count, 0);
-        assert_eq!(meta.entity_type, PRC_TYPE_ASM_MODEL_FILE);
-        assert_eq!(meta.internal_version, Some(15082));
-        assert_eq!(meta.model_name.as_deref(), Some("SyntheticAssembly"));
-    }
-
-    #[test]
     fn rejects_invalid_prc_prefixes_and_version_inversions() {
         use cadmpeg_core::CodecError;
 
         assert!(!looks_like_prc_header(b"PRC"));
         let mut inverted = build_minimal_prc(8137, 8137, "Part");
-        // Set authoring_version < minimal_version_for_read.
         inverted[7..11].copy_from_slice(&7000_u32.to_le_bytes());
         assert!(!looks_like_prc_header(&inverted));
         assert!(matches!(
@@ -792,7 +580,6 @@ mod tests {
             Err(CodecError::Malformed(_))
         ));
 
-        // Set number_of_file_structures = 0.
         let mut zero_fs = build_minimal_prc(8137, 8137, "Part");
         zero_fs[43..47].copy_from_slice(&0_u32.to_le_bytes());
         assert!(!looks_like_prc_header(&zero_fs));

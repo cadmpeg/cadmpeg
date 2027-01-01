@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::{Coedge, Edge, Face, Loop, Region, Shell};
 use crate::identity_hash::FastBuildHasher;
-use crate::ids::{BodyId, FaceId, LoopId, RegionId, ShellId};
+use crate::ids::{BodyId, CurveId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId};
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<T> = HashSet<T, FastBuildHasher>;
@@ -85,6 +85,29 @@ pub fn loops_from_faces<'l, T: Copy>(
     loops
         .iter()
         .filter_map(|ring| Some((&ring.id, *faces.get(&ring.face)?)))
+        .collect()
+}
+
+/// The surface of the face of each of `loops`. A loop of no face in `faces` is
+/// left out.
+#[must_use]
+pub fn surfaces_of_loops<'a>(
+    faces: &'a [Face],
+    loops: &'a [Loop],
+) -> HashMap<&'a LoopId, &'a SurfaceId, FastBuildHasher> {
+    let surfaces = faces
+        .iter()
+        .map(|face| (&face.id, &face.surface))
+        .collect::<FastMap<_, _>>();
+    loops_from_faces(&surfaces, loops)
+}
+
+/// The curve of each edge that has one.
+#[must_use]
+pub fn curves_of_edges(edges: &[Edge]) -> HashMap<&EdgeId, &CurveId, FastBuildHasher> {
+    edges
+        .iter()
+        .filter_map(|edge| Some((&edge.id, edge.curve()?)))
         .collect()
 }
 

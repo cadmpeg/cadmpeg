@@ -23,7 +23,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::TextReplacements;
 use cadmpeg_ir::SourceFidelity;
 
-use super::merge::InstanceScopes;
+use super::merge::{InstanceScopes, Replaced};
 use cadmpeg_f3d_native::ids::{
     member_definition_id, member_definition_key, member_key, MEMBER_DEFINITION_SCOPE, SCHEME_PREFIX,
 };
@@ -33,10 +33,15 @@ pub(super) struct MemberKeys {
     keys: HashMap<String, String, FastBuildHasher>,
     read: HashSet<String, FastBuildHasher>,
     placers: HashMap<String, Option<String>, FastBuildHasher>,
+    replaced: HashMap<String, String, FastBuildHasher>,
 }
 
 impl MemberKeys {
-    pub(super) fn new(model: &Model, instance_scopes: &InstanceScopes) -> Self {
+    pub(super) fn new(
+        model: &Model,
+        instance_scopes: &InstanceScopes,
+        replaced: &Replaced,
+    ) -> Self {
         let definitions = model
             .product_definitions
             .iter()
@@ -98,14 +103,43 @@ impl MemberKeys {
                 Some((read_at, placers.into_iter().next()?))
             })
             .collect();
-        Self {
+        let mut members = Self {
             keys,
             read,
             placers,
-        }
+            replaced: HashMap::default(),
+        };
+        members.replaced = replaced
+            .iter()
+            .map(|(document, definition)| {
+                let definition = definition.as_str();
+                let stated = members.map(definition);
+                (
+                    document.as_str().to_owned(),
+                    stated.unwrap_or_else(|| definition.to_owned()),
+                )
+            })
+            .collect();
+        members
+    }
+
+    /// The replaced definition that `text` starts with, and the one in its place.
+    fn replaced_at(&self, text: &str) -> Option<(&str, &str)> {
+        let end = text
+            .find(|c: char| !c.is_ascii_alphanumeric() && !".:#@%/_-".contains(c))
+            .unwrap_or(text.len());
+        let token = &text[..end];
+        // A sentence ends in characters that an identity can hold.
+        [token, token.trim_end_matches(['.', ':'])]
+            .into_iter()
+            .find_map(|id| self.replaced.get_key_value(id))
+            .map(|(document, definition)| (document.as_str(), definition.as_str()))
     }
 
     pub(super) fn map(&self, id: &str) -> Option<String> {
+        if let Some(definition) = self.replaced.get(id) {
+            return Some(definition.clone());
+        }
         if let Some(read_at) = member_definition_key(id) {
             let key = self.keys.get(read_at)?;
             let placer = self.placers.get(read_at)?;
@@ -128,7 +162,10 @@ impl MemberKeys {
         id: &Identity,
         occurrences: &HashMap<String, String, FastBuildHasher>,
     ) -> Result<Option<Identity>, CodecError> {
-        if let Some(target) = occurrences.get(id.as_str()) {
+        if let Some(target) = occurrences
+            .get(id.as_str())
+            .or_else(|| self.replaced.get(id.as_str()))
+        {
             return Identity::new(target.clone())
                 .map(Some)
                 .map_err(CodecError::malformed);
@@ -172,9 +209,13 @@ impl MemberKeys {
         Some(format!("{key}@"))
     }
 
-    fn rekey_text(&self, text: &str) -> Option<String> {
+    fn rekey_text(&self, text: &str) -> Result<Option<String>, CodecError> {
         let definition = MEMBER_DEFINITION_SCOPE;
         super::merge::rewrite_scheme_ids(text, false, |full, head, after| {
+            if let Some((document, definition)) = self.replaced_at(full) {
+                let span = document.len().checked_sub(SCHEME_PREFIX.len())?;
+                return Some((span, definition.strip_prefix(SCHEME_PREFIX)?.to_owned()));
+            }
             let local = after
                 .strip_prefix('@')
                 .unwrap_or(&full[SCHEME_PREFIX.len()..]);
@@ -214,14 +255,14 @@ impl MemberKeys {
         fidelity: &mut SourceFidelity,
         losses: &mut [LossNote],
     ) -> Result<(), CodecError> {
-        if self.keys.is_empty() {
+        if self.keys.is_empty() && self.replaced.is_empty() {
             return Ok(());
         }
         super::merge::rescope_losses(
             losses,
             |stream| self.map(stream),
             |message| self.rekey_text(message),
-            |id| self.rekey_text(id).unwrap_or_else(|| id.to_owned()),
+            |id| Ok(self.rekey_text(id)?.unwrap_or_else(|| id.to_owned())),
         )?;
         let mut taken = HashSet::<String, FastBuildHasher>::default();
         let mut mapped = Vec::new();

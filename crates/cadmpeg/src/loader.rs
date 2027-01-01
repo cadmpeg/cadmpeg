@@ -14,7 +14,7 @@ use cadmpeg_ir::{CadIr, DecodeSidecar, ReadFailure, ReadOptions};
 use cadmpeg_registry::{ForcedInput, InputCatalog, ResolveSourceError, ResolvedSource, Selection};
 
 use crate::application::artifact_store::{self, PayloadSpool, SidecarLoad};
-use crate::application::document::{LoadOrigin, LoadedDocument};
+use crate::application::document::{Content, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal};
 
 pub(crate) mod companions;
@@ -103,19 +103,18 @@ fn print_load_notice(path: &Path, document: &LoadedDocument) {
             entry.message
         );
     }
-    if let Some(note) = scope_note(document.ir.scope()) {
+    if let Some(note) = scope_note(document.ir().scope()) {
         eprintln!("note: {}: {note}", path.display());
     }
-    let LoadOrigin::Decoded {
+    let Content::Decoded {
         selection: Selection::Detected { confidence },
-        report,
-        ..
-    } = &document.origin
+        result,
+    } = &document.content
     else {
         return;
     };
     if *confidence < Confidence::High {
-        let format_id = report.format();
+        let format_id = result.report().format();
         eprintln!(
             "warning: detected {format_id} with {confidence} confidence; use --input-format to override"
         );
@@ -300,7 +299,7 @@ fn names_decode_sidecar(path: &Path) -> bool {
 #[allow(clippy::default_trait_access)]
 mod tests {
     use super::load_artifact;
-    use crate::application::document::LoadOrigin;
+    use crate::application::document::Content;
     use cadmpeg_ir::codec::DecodeOptions;
     use cadmpeg_ir::CadIr;
     use cadmpeg_registry::{ForcedInput, InputCatalog};
@@ -327,7 +326,7 @@ mod tests {
             super::DigestReaders::None,
         )
         .unwrap();
-        assert_eq!(recorded.ir, omitted.ir);
+        assert_eq!(recorded.ir(), omitted.ir());
         assert_eq!(recorded.decode_report(), omitted.decode_report());
         let mut recorded_fidelity = recorded.fidelity().unwrap().clone();
         assert!(recorded_fidelity.content_digest.take().is_some());
@@ -380,7 +379,7 @@ mod tests {
             Some(ForcedInput::Cadir),
         )
         .unwrap();
-        assert!(matches!(outcome.origin, LoadOrigin::Restored { .. }));
+        assert!(matches!(outcome.content, Content::Restored { .. }));
         assert_eq!(outcome.input_bytes, u64::try_from(text.len()).unwrap());
 
         std::fs::write(&path, format!("{text}\n")).unwrap();
@@ -391,8 +390,8 @@ mod tests {
             Some(ForcedInput::Cadir),
         )
         .expect("a stale sidecar does not refuse the load");
-        assert_eq!(outcome.origin, LoadOrigin::Neutral);
-        assert_eq!(outcome.ir, CadIr::empty());
+        assert!(matches!(outcome.content, Content::Neutral(_)));
+        assert_eq!(outcome.ir(), &CadIr::empty());
         let loss = outcome
             .stale_sidecar
             .expect("the load reports the stale sidecar");

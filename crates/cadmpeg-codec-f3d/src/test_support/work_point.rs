@@ -78,7 +78,7 @@ pub(crate) fn bound_work_point(
         .collect::<Vec<_>>();
     let losses = crate::history::vertex_recipes::bind_vertex_recipe_history(
         &mut scopes,
-        &[authored_timeline(stream, &records)],
+        crate::design::test_support::order_of(&[authored_timeline(stream, &records)]),
         histories,
         &scope_histories,
     )

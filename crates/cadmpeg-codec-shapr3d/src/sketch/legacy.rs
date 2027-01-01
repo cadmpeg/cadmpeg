@@ -103,6 +103,7 @@ fn decode_row(
     refs: &mut SketchRefs<'_>,
     row: &Row<'_, '_>,
     raw_id: &str,
+    notes: &mut Vec<&'static str>,
 ) -> Result<ConstraintOutcome, String> {
     match table {
         "ConstraintAngleBetweenCurves" => {
@@ -111,8 +112,20 @@ fn decode_row(
             let value = row_f64(row, "Angle")
                 .and_then(angle_dim_from_rad_f64)
                 .ok_or_else(|| "invalid Angle".to_owned())?;
-            let p1_end = row.get_bool("PointOfCurve1IsEndPoint").unwrap_or(false);
-            let p2_end = row.get_bool("PointOfCurve2IsEndPoint").unwrap_or(false);
+            let mut at_end = |column: &str, note: &'static str| {
+                row.get_bool(column).unwrap_or_else(|| {
+                    notes.push(note);
+                    false
+                })
+            };
+            let p1_end = at_end(
+                "PointOfCurve1IsEndPoint",
+                "PointOfCurve1IsEndPoint does not read; the start of the curve is assumed",
+            );
+            let p2_end = at_end(
+                "PointOfCurve2IsEndPoint",
+                "PointOfCurve2IsEndPoint does not read; the start of the curve is assumed",
+            );
             // Reversing curve1 leaves the counterclockwise angle equal to reversing curve2.
             Ok(constraints::build_angle_lines(
                 refs,
@@ -173,7 +186,10 @@ fn decode_row(
             let dist = row_f64(row, "Distance")
                 .and_then(non_negative_length_from_m)
                 .ok_or_else(|| "invalid Distance".to_owned())?;
-            let kind = row.get_i64("TypeOfConstraint").unwrap_or(2);
+            let kind = row.get_i64("TypeOfConstraint").unwrap_or_else(|| {
+                notes.push("TypeOfConstraint does not read; the aligned distance is assumed");
+                2
+            });
             if kind == 2 {
                 Ok(constraints::build_distance_aligned(
                     refs, raw_id, p1, p2, dist,
@@ -335,7 +351,14 @@ fn decode_row(
             let c2 = need_curve(refs, row, "Curve2ID")?;
             let contact = match row_point(refs, row, "PointID") {
                 Some(Operand::Entity(pt)) => Some(Contact::Via(pt)),
-                _ => None,
+                _ => {
+                    if ids::raw_value_key(&row.get("PointID")).is_some() {
+                        notes.push(
+                            "PointID names no sketch point entity; the tangent states no contact",
+                        );
+                    }
+                    None
+                }
             };
             Ok(constraints::build_tangent(refs, raw_id, &c1, &c2, contact))
         }
@@ -368,8 +391,14 @@ pub(super) fn decode_legacy_constraints(
             ) else {
                 return Ok(());
             };
-            let result = acc.with_refs(ir, |refs| decode_row(table, refs, &row, &raw_id));
+            let mut notes = Vec::new();
+            let result = acc.with_refs(ir, |refs| {
+                decode_row(table, refs, &row, &raw_id, &mut notes)
+            });
             let subject = format!("{table} row {raw_id} in sketch {sk_key}");
+            losses.extend(notes.into_iter().map(|note| {
+                Shapr3dLossCode::SketchRowUnreadable.note(format!("{subject}: {note}"))
+            }));
             if emit_constraint(&subject, result, ir, losses) && is_unverified_legacy_table(table) {
                 losses.push(Shapr3dLossCode::SketchConstraintUnverified.note(format!(
                     "{subject}: legacy table layout and semantics are not established"

@@ -109,7 +109,7 @@ pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote
             (!pins.is_empty()).then(|| format!("{} (pin {})", occurrence.id, list(pins)))
         })
         .collect::<Vec<_>>();
-    losses.extend(F3dLossCode::AssemblyOccurrencePinFrameNative.note_named_list(&unframed, "nested occurrence(s) are stated grounded because a pin holds each one in place against the whole design, along the occurrence path of the pin's native option; they are not grounded to their parent component, and the grounding states no frame and applies to each placement of the component that holds the occurrence"));
+    losses.extend(F3dLossCode::AssemblyOccurrencePinFrameNative.note_named_list(&unframed.iter().collect(), "nested occurrence(s) are stated grounded because a pin holds each one in place against the whole design, along the occurrence path of the pin's native option; they are not grounded to their parent component, and the grounding states no frame and applies to each placement of the component that holds the occurrence"));
     let spans = ir.spanned_definitions_of_scopes();
     for scope in &mut ir.design.scopes {
         let Some(spanned) = spans.get(scope.definition.as_str()) else {
@@ -241,12 +241,11 @@ fn segment(stream: &str) -> &str {
         .map_or(stream, |(segment, _)| segment)
 }
 
-fn list(features: &[FeatureId]) -> String {
+fn list(features: &[FeatureId]) -> crate::loss::named_records::NamedRecords {
     features
         .iter()
         .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
+        .collect::<crate::loss::named_records::NamedRecords>()
 }
 
 struct Target<'k> {

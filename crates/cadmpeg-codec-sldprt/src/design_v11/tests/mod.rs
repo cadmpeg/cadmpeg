@@ -1548,6 +1548,18 @@ fn picked_sketch_precedes_its_consumer_when_marks_reverse_them() {
 }
 
 #[test]
+fn a_sketch_that_refers_to_the_feature_made_from_it_stays_before_that_feature() {
+    let ir = part_with_history(BRACKET, BRACKET_CLASSES);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
+    let [profile] = picks(&timeline, "Boss", "Sketch1");
+    let [reference] = picks(&timeline, "Sketch1", "Boss");
+    let boss = [profile.1.clone(), profile.0.clone()];
+    super::order::regeneration_order(&mut timeline, &[profile, reference], [&boss[..]]);
+    assert!(member_position(&timeline, "Sketch1") < member_position(&timeline, "Boss"));
+}
+
+#[test]
 fn compatible_configuration_marks_fill_gaps_in_the_active_order() {
     let ir = part_with_history(BRACKET, BRACKET_CLASSES);
     let native = crate::test_support::native::sldprt_native(&ir);
@@ -1796,6 +1808,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
             stored: &stored,
             current: &every_body,
             given_up: &std::collections::BTreeSet::new(),
+            held_wrapped: &[],
         },
         &names,
         &mut losses,
@@ -1843,6 +1856,7 @@ pub(crate) mod restated;
 mod revolve;
 mod rollback;
 mod scene_lights;
+mod sheet_allowance;
 mod short_guide;
 mod sketch_groups;
 mod sketch_kinds;

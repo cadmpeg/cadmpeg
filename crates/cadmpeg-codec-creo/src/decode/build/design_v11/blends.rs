@@ -112,7 +112,7 @@ pub(in crate::decode::build) fn settle(
                     RoundDimensionRadius::Constant(_) if distance.is_some() => {
                         losses.push(CreoLossCode::FeatureChamferDistanceAssumed.note(format!(
                             "Chamfer {} reads its equal stored distances as setbacks on both faces; the dimension scheme is unread", record.id
-                        )));
+                        )).with_entity(record.id.as_str()));
                     }
                     RoundDimensionRadius::Constant(_) | RoundDimensionRadius::NotPresent => {}
                 }
@@ -126,7 +126,7 @@ pub(in crate::decode::build) fn settle(
 fn unresolved_size(feature: &FeatureId) -> LossNote {
     CreoLossCode::FeatureBlendSizeUnresolved.note(format!(
         "Blend {feature} has conflicting, unread, or unsupported stored dimensions; its constant size is unread"
-    ))
+    )).with_entity(feature.as_str())
 }
 
 fn settle_edges(
@@ -154,7 +154,7 @@ fn settle_edges(
             {
                 losses.push(CreoLossCode::FeatureBlendEdgesConflict.note(format!(
                     "Blend {holder} stored edge_refs {stored:?} contradict its before/after face boundaries; the stored input references take precedence"
-                )));
+                )).with_entity(holder.as_str()));
             }
             stored
         }
@@ -163,7 +163,7 @@ fn settle_edges(
             *edges = Edges::Unread;
             losses.push(CreoLossCode::FeatureBlendEdgesUnresolved.note(format!(
                 "Blend {holder} has neither readable input references nor a complete boundary comparison that names replaced edges; its input edges are unread"
-            )));
+            )).with_entity(holder.as_str()));
             return;
         }
     };
@@ -172,14 +172,14 @@ fn settle_edges(
             if inferred {
                 losses.push(CreoLossCode::FeatureBlendEdgesInferred.note(format!(
                     "Blend {holder} assumes replaced edges {ids:?} from removed boundaries on two distinct faces, no inserted use, and no new edge shared by those faces"
-                )));
+                )).with_entity(holder.as_str()));
             }
             selection
         }
         None => {
             losses.push(CreoLossCode::FeatureBlendEdgesUnresolved.note(format!(
                 "Blend {holder} input references {ids:?} do not each resolve to one earlier topology row"
-            )));
+            )).with_entity(holder.as_str()));
             Edges::Unread
         }
     };

@@ -320,7 +320,6 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
     }
     let mut parents = Vec::new();
     parents.extend(0..edges.len());
-    let mut sizes: Vec<_> = edges.iter().map(|_| 1usize).collect();
     for &position in by_id.values() {
         let Some(previous) = predecessors[position].sole() else {
             continue;
@@ -332,17 +331,7 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
         let Some(&other) = by_id.get(&twin_previous) else {
             continue;
         };
-        let mut left = disjoint_set::root(&mut parents, position);
-        let mut right = disjoint_set::root(&mut parents, other);
-        if left != right {
-            if sizes[left] < sizes[right] {
-                std::mem::swap(&mut left, &mut right);
-            }
-            parents[right] = left;
-            if let Some(next_size) = sizes[left].checked_add(sizes[right]) {
-                sizes[left] = next_size;
-            }
-        }
+        disjoint_set::union(&mut parents, position, other);
     }
     let mut group_by_root: Vec<Option<usize>> = edges.iter().map(|_| None).collect();
     let mut groups: Vec<Vec<HalfEdgeId>> = Vec::new();

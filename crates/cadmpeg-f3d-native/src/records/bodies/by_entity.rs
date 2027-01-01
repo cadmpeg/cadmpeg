@@ -3,6 +3,8 @@
 
 use std::collections::HashMap;
 
+use cadmpeg_core::collections::insert_agreeing;
+
 use super::DesignBodyBinding;
 use crate::ids::native_stream;
 
@@ -15,11 +17,12 @@ impl<'a> BodyRows<'a> {
             let Some(stream) = native_stream(binding.id()) else {
                 continue;
             };
-            rows.entry((stream, binding.entity_suffix))
-                .and_modify(|held: &mut Option<&DesignBodyBinding>| {
-                    *held = held.filter(|held| held.brep_body() == binding.brep_body());
-                })
-                .or_insert(Some(binding));
+            insert_agreeing(
+                &mut rows,
+                (stream, binding.entity_suffix),
+                binding,
+                |held, next| held.brep_body() == next.brep_body(),
+            );
         }
         Self(rows)
     }

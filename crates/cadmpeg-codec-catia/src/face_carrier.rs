@@ -29,7 +29,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use crate::display_mesh::TopologyIndex;
 use crate::nurbs::nurbs_surface_parameter_domain;
 use crate::offset_nurbs::OffsetNurbs;
-use crate::surface_distance::{on_nurbs_surface, vertex_rounding};
+use crate::surface_distance::{on_nurbs_surface, vertex_rounding, within};
 use crate::swept_distance::{profile_motion, SweptCarrier};
 
 const SAMPLE_STATIONS: usize = 128;
@@ -296,9 +296,7 @@ impl<'a> FaceCarrier<'a> {
             return Ok(false);
         }
         match &self.0 {
-            Shape::Analytic(solved) => Ok(solved
-                .signed_distance(point)
-                .is_some_and(|distance| distance.abs() <= allowance)),
+            Shape::Analytic(solved) => Ok(within(solved, point, allowance)),
             Shape::Nurbs(nurbs) => {
                 on_nurbs_surface(ctx, nurbs.surface, point, allowance, parameters)
             }

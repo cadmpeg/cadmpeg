@@ -3,6 +3,7 @@
 //! qualifier roles, weak-name topological narrowing, core operation readers,
 //! and negative variable extrusion handling.
 
+use cadmpeg_parasolid::records::fields::NULL_REAL_BYTES;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
@@ -33,8 +34,6 @@ use super::ids::step_feature_id;
 use super::refs::{PartitionTopology, ResolvedRef, TargetKind, TopologyResolver};
 use super::tree::{HistoryEncoding, HistoryNode, HistoryTree};
 use super::value::TypedValue;
-
-const MISSING_TOL_BYTES: [u8; 8] = (-31_415_800_000_000.0_f64).to_be_bytes();
 
 fn put_u16(buf: &mut [u8], at: usize, value: u16) {
     buf[at..at + 2].copy_from_slice(&value.to_be_bytes());
@@ -159,7 +158,7 @@ fn two_face_partition(face_a: u32, face_b: u32, edge_ab: u32, edge_alt: u32) -> 
     // FACE #4
     let mut fa = rec(14, 39, 4, Some(face_a));
     put_u16(&mut fa, 8, 1);
-    fa[10..18].copy_from_slice(&MISSING_TOL_BYTES);
+    fa[10..18].copy_from_slice(&NULL_REAL_BYTES);
     put_u16(&mut fa, 18, 5);
     put_u16(&mut fa, 20, 1);
     put_u16(&mut fa, 22, 6);
@@ -174,7 +173,7 @@ fn two_face_partition(face_a: u32, face_b: u32, edge_ab: u32, edge_alt: u32) -> 
     // FACE #5
     let mut fb = rec(14, 39, 5, Some(face_b));
     put_u16(&mut fb, 8, 1);
-    fb[10..18].copy_from_slice(&MISSING_TOL_BYTES);
+    fb[10..18].copy_from_slice(&NULL_REAL_BYTES);
     put_u16(&mut fb, 18, 1);
     put_u16(&mut fb, 20, 4);
     put_u16(&mut fb, 22, 7);
@@ -247,7 +246,7 @@ fn two_face_partition(face_a: u32, face_b: u32, edge_ab: u32, edge_alt: u32) -> 
     // EDGE #10 (shared between FACE #4 and FACE #5)
     let mut e10 = rec(16, 32, 10, Some(edge_ab));
     put_u16(&mut e10, 8, 1);
-    e10[10..18].copy_from_slice(&MISSING_TOL_BYTES);
+    e10[10..18].copy_from_slice(&NULL_REAL_BYTES);
     put_u16(&mut e10, 18, 8);
     put_u16(&mut e10, 20, 1);
     put_u16(&mut e10, 22, 1);
@@ -260,7 +259,7 @@ fn two_face_partition(face_a: u32, face_b: u32, edge_ab: u32, edge_alt: u32) -> 
     // EDGE #16 (only on FACE #4, shares vertex #15 with EDGE #10)
     let mut e16 = rec(16, 32, 16, Some(edge_alt));
     put_u16(&mut e16, 8, 1);
-    e16[10..18].copy_from_slice(&MISSING_TOL_BYTES);
+    e16[10..18].copy_from_slice(&NULL_REAL_BYTES);
     put_u16(&mut e16, 18, 17);
     put_u16(&mut e16, 20, 1);
     put_u16(&mut e16, 22, 1);
@@ -299,7 +298,7 @@ fn two_face_partition(face_a: u32, face_b: u32, edge_ab: u32, edge_alt: u32) -> 
     put_u16(&mut vtx, 12, 1);
     put_u16(&mut vtx, 14, 1);
     put_u16(&mut vtx, 16, 19);
-    vtx[18..26].copy_from_slice(&MISSING_TOL_BYTES);
+    vtx[18..26].copy_from_slice(&NULL_REAL_BYTES);
     put_u16(&mut vtx, 26, 1);
     stream.extend(vtx);
 
@@ -1060,6 +1059,9 @@ fn collect_native_params_decodes_list_children_instead_of_node_ids() {
         steps: Vec::new(),
         var_defs: Vec::new(),
         suppressed_ids: BTreeSet::new(),
+        suppression_unread: false,
+        ranked: Vec::new(),
+        damaged_steps: BTreeMap::new(),
         damaged_nodes: Vec::new(),
         scan_capped: false,
     };

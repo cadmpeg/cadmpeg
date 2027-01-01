@@ -106,6 +106,7 @@ fn bind_about(
         axis,
         axis_sense: None,
         face_against: None,
+        side_faces: None,
         elsewhere,
     }];
     let resolution = SketchProfileResolution {

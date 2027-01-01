@@ -587,6 +587,7 @@ mod tests {
             frame: Transform::identity(),
             member_root: None,
             origin: None,
+            joint_origin: None,
         };
         ScopeJoint {
             id: jid(name),

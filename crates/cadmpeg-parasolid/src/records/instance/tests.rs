@@ -91,3 +91,27 @@ fn nontransmitted_variable_fields_keep_the_count_and_zero_width_span() {
         assert_eq!(view.position(), bytes.len());
     });
 }
+
+#[test]
+fn a_tag_has_the_width_of_its_reference_and_round_trips() {
+    for (bytes, target, status) in [
+        (&[0, 7, 1][..], 7, true),
+        (&[0xff, 0xff, 0, 1, 0][..], 32_768, false),
+    ] {
+        let mut view = View::over_retained(bytes);
+        let value = FieldValue::read(DataType::Tag, &mut view).unwrap();
+        assert_eq!(view.remaining(), 0);
+        assert_eq!(
+            value,
+            FieldValue::Tag {
+                target: std::num::NonZeroU32::new(target).unwrap(),
+                status,
+            }
+        );
+        assert_eq!(value.data_type(), DataType::Tag);
+        assert_eq!(value.encoded_len(), u64::try_from(bytes.len()).unwrap());
+        let wire = json::to_value(&value).unwrap();
+        assert_eq!(wire["type"], "tag");
+        assert_eq!(json::from_value::<FieldValue>(wire).unwrap(), value);
+    }
+}

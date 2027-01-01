@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::super::reader::{bad, Ptr, Reader, Res, WalkedEntity, V};
+use super::super::reader::{bad, FixedFace, Ptr, Reader, Res, V};
 use super::feature::{
     f64s, feature, framed_tail_from, isblob, isclass, list, next_object_within, objat, ptrs, u32s,
     BLOB_MARK, FRAME_REACH, PMARK,
@@ -256,7 +256,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
 }
 
 /// Reads the two fixed faces of the flat pattern `pattern`, u16 `0` between them, and keeps the
-/// list of the face, where both name one.
+/// face that they name.
 fn fixed_faces(r: &mut Reader<'_>, pattern: &V) -> Res<[Ptr; 2]> {
     let first_at = r.p;
     let first = r.ptr(Some(&["moCompFace_c"]))?;
@@ -266,13 +266,8 @@ fn fixed_faces(r: &mut Reader<'_>, pattern: &V) -> Res<[Ptr; 2]> {
     let second = r.ptr(Some(&["moCompFace_c"]))?;
     let again = r.entity_in(second_at..r.p);
     if let V::Str(name) = pattern.get("name") {
-        let list = match &named {
-            Some(WalkedEntity::Face(list)) if again.is_none() || again == named => {
-                Some(list.clone())
-            }
-            _ => None,
-        };
-        r.flat_faces.push((name.clone(), list));
+        let face = FixedFace::of(named, again.as_ref());
+        r.flat_faces.push((name.clone(), face));
     }
     Ok([first, second])
 }

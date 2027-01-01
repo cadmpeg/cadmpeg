@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
+use super::equations_coordinate::approximately_equal;
 use crate::vecmath::points_agree_within;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,7 +13,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::math::point_grid::PointGrid;
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::numeric::planar::ccw_range;
 use cadmpeg_ir::scalar::{Angle, FinitePoint2, FiniteVector, Length, PositiveLength};
 
@@ -144,8 +145,7 @@ pub(in crate::decode) fn resolved_section_reference_line_geometry(
         else {
             return None;
         };
-        let scale = first.abs().max(second.abs()).max(1.0);
-        ((first - second).abs() <= EPS_PARAMETER_AGREEMENT * scale)
+        approximately_equal(first, second)
             .then(|| section_axis_aligned_reference_line(fixed_coordinate, first))
             .flatten()
     })()
@@ -586,8 +586,10 @@ pub(in crate::decode) fn saved_section_entity_geometry(
             let scale = first_length.max(second_length).max(1.0);
             if first_radius <= EPS_POINT_NONZERO
                 || second_radius <= EPS_POINT_NONZERO
-                || (first_length - 1.0).abs() > EPS_SECTION_FRAME_ORTHONORMAL * scale
-                || (second_length - 1.0).abs() > EPS_SECTION_FRAME_ORTHONORMAL * scale
+                || !Vector3::new(first_axis[0], first_axis[1], 0.0)
+                    .is_unit_within(EPS_SECTION_FRAME_ORTHONORMAL * scale)
+                || !Vector3::new(second_axis[0], second_axis[1], 0.0)
+                    .is_unit_within(EPS_SECTION_FRAME_ORTHONORMAL * scale)
                 || (first_axis[0] * second_axis[0] + first_axis[1] * second_axis[1]).abs()
                     > EPS_SECTION_FRAME_ORTHONORMAL
                 || (first_axis[0] * second_axis[1] - first_axis[1] * second_axis[0] - 1.0).abs()
@@ -609,8 +611,7 @@ pub(in crate::decode) fn saved_section_entity_geometry(
                         let (Some(first), Some(second)) = (first, second) else {
                             return false;
                         };
-                        let scale = first.abs().max(second.abs()).max(1.0);
-                        (first - second).abs() <= EPS_PARAMETER_AGREEMENT * scale
+                        approximately_equal(first, second)
                     });
             let bounds = match conic.parameters {
                 [Some(start), Some(end)]

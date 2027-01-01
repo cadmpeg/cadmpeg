@@ -81,7 +81,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Vectorworks `.vwx`                                            | L2    |
 | 3DXML (`.3dxml`)                                              | L0    |
 | SketchUp `.skp`                                               | L3    |
-| PRC and 3D PDF `.prc` and `.pdf`                              | L0    |
+| PRC and 3D PDF `.prc` and `.pdf`                              | L3    |
 | Autodesk Revit `.rvt` and `.rfa`                              | L3    |
 | Siemens JT `.jt`                                              | L1    |
 | AutoCAD `.dwg`                                                | L3    |
@@ -353,6 +353,7 @@ Connected Parasolid B-rep together with typed feature operations, sketch geometr
 - **Product structure (Partial):**
   - **Component trees and BOM exclusions:** `.sldasm` component trees transfer as product definitions and placed occurrences with external references, which `convert` replaces by the part files beside the assembly; suppressed instances transfer as suppressed occurrences, and instances preserve bill-of-materials exclusion flags. Unchanged assemblies write back byte for byte.
   - **Flexible sub-assemblies:** Component placements solved inside a flexible sub-assembly instance transfer from the active configuration's display data ([`formats/sldprt.md`](formats/sldprt.md#116-display-instance-placements)); flexible instances whose display data omits a component placement are reported as not transferred (`assembly.flexible-placements-not-transferred`).
+  - **Flexible parts:** The native arena `assembly_flexible_parts` states the circular edges, the straight edges, and the planes of the flat faces that a flexible part follows, and its display mesh ([`formats/sldprt.md`](formats/sldprt.md#1110-flexible-parts)). Faces on other surfaces are not read.
   - **Mates and joints:** Mate lists retain typed native records (class, name, suppression, alignment, component occurrences, distance or angle value, dimension flip, and concentric rotation lock). In the active configuration, mates with decoded entities (concentric, coincident, parallel, perpendicular, distance, angle, width, gear, point, and line mates, in-place mates, and mates on assembly planes) transfer as joint features whose connectors are plane, axis, and point constructions on picks of the mated entities ([`formats/sldprt.md`](formats/sldprt.md#118-joints)).
   - **Fallback face-string picking:** For a coincident, concentric, parallel, perpendicular, tangent, distance, or angle mate whose entities do not decode and whose record specifies one face on each of two components, each face is picked by its stored surface string in the component's occurrence; if the string resolves to no face on a decoded body, `assembly.joint-faces-unresolved` is reported.
   - **Untransferred items and limits:** Gear ratios and limit-mate bounds do not transfer (`assembly.mate-value-unread`, `assembly.mate-limits-unread`). Mate lists with undecoded records, mates of other configurations, embedded component documents, and other configurations' component trees are reported as not transferred.
@@ -489,7 +490,7 @@ Incomplete model-space coverage across analytic and spline carrier families bloc
 - **Geometry and topology (Partial):** Transfers model-space ActDatums/VisibGeom planes, finite `MdlRefInfo` lines/circles, placed ND plane/torus/sphere instances, topology-bound cylinders, evaluated linear and rotational sweep carriers, analytic surface intersections, exact surface-chart pcurves, and connected B-rep topology for resolved base sweeps, full-turn revolutions, and uniquely solved analytic vertex components. Unresolved prototype templates stay attached as unknown carriers.
 - **Tessellation (Partial):** Complete `prim_tristripsetwithatt` position arrays transfer as triangle strips.
 - **Design intent (Partial):** Transfers ordered feature states, `AllFeatur` reference graphs, placed and unplaced section sketches with constraints and dimensions, curve-equation programs, helix semantics, and typed linear/rotational sweep, datum, draft, fill, merge, and protrusion/cut families.
-- **Product structure and metadata (Partial):** Model-name headers emit a root product definition (`Assembly` for `ASSEMBLY`, `Part` for parts, unset for `DRAWING`); `NeuAsmSld` assembly rows and legacy component features emit placed child occurrences referencing external `.asm`/`.prt` files (never opened). Drawing `Dwg_Models`, `Dwg_Objects`, `Dwg_Drawing`, and `DwgData` sections emit `DrawingSet`, `Sheet`, and `Template` records with millimetre sheet sizes and report external model references and untransferred views. Container attributes and coverage censuses transfer; materials and display attributes remain open.
+- **Product structure and metadata (Partial):** Model-name headers emit a root product definition (`Assembly` for `ASSEMBLY`, `Part` for parts, unset for `DRAWING`); `NeuAsmSld` assembly rows and legacy component features emit placed child occurrences referencing external `.asm`/`.prt` files (never opened). Drawing `Dwg_Models`, `Dwg_Objects`, `Dwg_Drawing`, and `DwgData` sections emit `DrawingSet`, `Sheet`, and `Template` records with millimetre sheet sizes and report external model references and untransferred views. Container attributes, coverage censuses, and `NeuPrtSld` part and face colors with a resolved owner and side transfer; materials and other display attributes remain open.
 - **Write:** None.
 
 See [`formats/creo_prt.md`](formats/creo_prt.md), [`formats/creo_prt-coverage.md`](formats/creo_prt-coverage.md), and [`formats/creo_prt-open-items.md`](formats/creo_prt-open-items.md).
@@ -686,7 +687,7 @@ Connected neutral B-rep from the container model cache, body and face appearance
 
 ### Write and round trip
 
-- **Native write:** An unedited design replays its retained source image byte for byte. Parameter-expression edits patch the retained `params` record (repacking a container without its stale `cache/`, reporting `solidcraft/cache.model-stale`). Another edit of a `solidcraft/87` source is written by synthesis; in a source of an earlier format, `export:edit.dropped` names it. Synthesis writes `solidcraft/87` (container or plain JSON) from neutral CADIR. Sketch curve ends that lie at one place and that the source does not join get a `coincident` constraint (`solidcraft/writer.sketch-joint-assumed`). It leaves out suppressed occurrences, components that only suppressed occurrences reach, and the `Joint` and `Place` features that use them (`solidcraft/writer.suppressed-*`). The kept history becomes STEP imports (`solidcraft/writer.history-step-fallback`) when a kept feature needs an omitted feature or has an unread target after one, or when an omitted feature can change a kept body. `export.lowering` lists editable, frozen, and omitted features and identifies severed links at freeze boundaries (see [`formats/solidcraft-coverage.md`](formats/solidcraft-coverage.md)).
+- **Native write:** An unedited design replays its retained source image byte for byte. Parameter-expression edits patch the retained `params` record (repacking a container without its stale `cache/`, reporting `solidcraft/cache.model-stale`). Another edit of a `solidcraft/87` source is written by synthesis; in a source of an earlier format, `export:edit.dropped` names it. Synthesis writes `solidcraft/87` (container or plain JSON) from neutral CADIR. Sketch curve ends that lie at one place and that the source does not join get a `coincident` constraint (`solidcraft/writer.sketch-joint-assumed`). A sketch curve that is derived from model geometry is written fixed at its solved place (`solidcraft/writer.sketch-curve-baked`). A revolve whose axis input has no form in the document keeps its resolved axis as a free line (`solidcraft/writer.revolve-axis-baked`). It leaves out suppressed occurrences, components that only suppressed occurrences reach, and the `Joint` and `Place` features that use them (`solidcraft/writer.suppressed-*`). The kept history becomes STEP imports (`solidcraft/writer.history-step-fallback`) when a kept feature needs an omitted feature or has an unread target after one, or when an omitted feature can change a kept body. `export.lowering` lists editable, frozen, and omitted features and identifies severed links at freeze boundaries (see [`formats/solidcraft-coverage.md`](formats/solidcraft-coverage.md)).
 - **Round trip (Verified):** Edited and generated designs re-decode cleanly and are verified against `solidcraft-cli` ([`scripts/verify-solidcraft-cli.py`](../scripts/verify-solidcraft-cli.py), [`formats/solidcraft-profile.json`](formats/solidcraft-profile.json)).
 
 See [`formats/solidcraft.md`](formats/solidcraft.md), [`formats/solidcraft-coverage.md`](formats/solidcraft-coverage.md), and [`formats/solidcraft-open-items.md`](formats/solidcraft-open-items.md).
@@ -1022,7 +1023,7 @@ See [`formats/skp.md`](formats/skp.md) and [`formats/skp-open-items.md`](formats
 
 <!-- generated: dialects prc -->
 
-**Ladder: L0.**
+**Ladder: L3.**
 
 | Dialect       | Read     | Write |
 | ------------- | -------- | ----- |
@@ -1032,13 +1033,21 @@ See [`formats/skp.md`](formats/skp.md) and [`formats/skp-open-items.md`](formats
 
 <!-- /generated: dialects prc -->
 
-Container detection, header and file-structure section framing, embedded 3D PDF PRC stream extraction, and `ModelFileData` bitstream metadata reading establish L0. Ordinary 2D PDFs and non-PRC 3D PDFs (such as U3D-only PDFs) are rejected as `Confidence::No`. Full `FileStructureGlobals` table parsing, schema skipping, and section-level validation block L1; exact B-rep geometry, display tessellation, and product occurrence tree decoding remain pending.
+Container detection, header and file-structure section framing, embedded 3D PDF PRC stream extraction, and `ModelFileData` metadata establish L0. Ordinary 2D PDFs and non-PRC 3D PDFs (such as U3D-only PDFs) are rejected as `Confidence::No`. The decoder reads each section into typed records and maps the product structure, geometry, display meshes, appearance, views, and markups into the neutral model. Connected B-rep transfer from bodies through vertices, with ownership, orientation, trimming, placement, and transforms, establishes L3 for `prc:stream` and `prc:pdf-3d`.
 
 ### Read profile
 
-- **Container and metadata (Partial):** Detects standalone `.prc` streams and `.pdf` documents carrying embedded PRC payloads; parses global `FileHeader` versions, UUIDs, `FileStructureInformation` offset tables, uncompressed auxiliary file blocks, and `FileStructureHeader` records; inflates `ModelFileData` under bounded `DecodeContext` expansion to read internal version and model name metadata; reports unreadable streams, unsupported PDF filters, capped scans, and pending geometry, tessellation, and product-tree sections through typed `prc:*` loss codes.
-- **Geometry, tessellation, and product structure (None):** Exact B-rep (`FileStructureGeometry` / `FileStructureExtraGeometry`), display meshes (`FileStructureTessellation`), and occurrence hierarchies (`FileStructureTree`) report pending losses (`prc:geometry.decode-pending`, `prc:tessellation.decode-pending`, `prc:tree.decode-pending`).
+- **Container and metadata (Partial):** Detects standalone `.prc` streams and `.pdf` documents that carry PRC payloads, with encrypted and filtered streams as section 1 of the format specification states. Reads the file header, file-structure tables, uncompressed file blocks, and model-file data. Attached files are named and not decoded.
+- **Geometry (Partial):** Plain and compressed B-rep bodies, wire bodies, and their analytic, NURBS, and procedural surfaces and curves, in millimetres. A carrier that the reader cannot build is a typed `prc:*` loss.
+- **Topology (Partial):** Bodies, regions, shells, faces, loops, coedges, edges, and vertices with face and coedge senses. A face that the file stores without a loop is bounded by its surface; a face on an unbounded surface without a loop is a loss. A compressed shell whose stored directions leave a shared edge used twice in one direction is resolved by reversing the fewest loops.
+- **Tessellation (Partial):** Plain and compressed triangle meshes and wire meshes. An item that has exact geometry and a mesh is one body with the mesh as its display form.
+- **Product structure (Partial):** Part definitions, occurrences, placements, visibility, names, attributes, and layers.
+- **Appearance (Partial):** Colours, materials, textures, and line styles of items and faces. A style per primitive and a mapped texture are losses.
+- **Views and markups (Partial):** PRC views, 3D PDF views, markups, leaders, and annotation sets.
+- **Design history:** None. PRC stores no feature history.
 - **Write:** None.
+
+Open proof criteria: no evaluation is recorded in [`evaluations.toml`](evaluations.toml); some compressed edge and vertex positions lie off their carriers by more than the stated tolerance ([open items](formats/prc-open-items.md)).
 
 See [`formats/prc.md`](formats/prc.md) and [`formats/prc-open-items.md`](formats/prc-open-items.md).
 

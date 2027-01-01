@@ -43,15 +43,21 @@ pub enum DecodeTransfer {
     #[serde(rename = "container")]
     ContainerOnly {},
     /// The decoder transferred the model and left every design and process arena empty,
-    /// with the recorded B-rep geometry outcome.
+    /// with the recorded geometry outcome.
     Geometry {
-        /// Whether B-rep geometry was transferred into the IR.
+        /// Whether the decoder states that it transferred geometry. Most
+        /// decoders answer with
+        /// [`CadIr::has_transferred_geometry`](crate::CadIr::has_transferred_geometry):
+        /// a geometry carrier, a point cloud, or a tessellation of any kind.
+        /// For a file that holds only display meshes the decoders differ: the
+        /// `SolidCraft`, Solid Edge, SOLIDWORKS, and CATIA decoders state
+        /// `false`.
         geometry_transferred: bool,
     },
     /// The decoder transferred the model and its design, with the recorded
-    /// B-rep geometry outcome. `process` is a separate class (§2.1).
+    /// geometry outcome. `process` is a separate class (§2.1).
     Design {
-        /// Whether B-rep geometry was transferred into the IR.
+        /// As in [`DecodeTransfer::Geometry`].
         geometry_transferred: bool,
     },
 }
@@ -88,7 +94,8 @@ impl DecodeTransfer {
         matches!(self, Self::ContainerOnly {})
     }
 
-    /// Returns whether B-rep geometry was transferred into the IR.
+    /// Returns whether the decoder states that it transferred geometry, as
+    /// [`DecodeTransfer::Geometry`] describes.
     #[must_use]
     pub const fn geometry_transferred(self) -> bool {
         matches!(
@@ -504,7 +511,8 @@ impl DecodeReport {
         self.transfer.depth()
     }
 
-    /// Returns whether B-rep geometry was transferred into the IR.
+    /// Returns whether the decoder states that it transferred geometry, as
+    /// [`DecodeTransfer::Geometry`] describes.
     #[must_use]
     pub const fn geometry_transferred(&self) -> bool {
         self.transfer.geometry_transferred()

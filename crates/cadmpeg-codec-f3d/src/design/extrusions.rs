@@ -11,11 +11,11 @@ use cadmpeg_ir::design::ids::FeatureId;
 
 use crate::design::decode::operands::tracked_curves::TrackedCurve;
 use crate::design::extrude_travel::{self, ExtrudeTravel};
-use crate::design::feature_project::extrude::extrude_profile;
+use crate::design::feature_project::extrude::{extrude_profile, SketchPlacements};
 use crate::design::scope_members::{Operands, ScopeGroups};
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
@@ -44,7 +44,7 @@ pub(crate) struct AbsentProfileCurves {
 }
 
 pub(crate) struct Sources<'a> {
-    pub(crate) timelines: &'a [DesignFeatureTimeline],
+    pub(crate) order: OrderRecords<'a>,
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) faces: &'a [DesignFaceOperand],
     pub(crate) placements: &'a [DesignSketchPlacement],
@@ -57,7 +57,7 @@ pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
     sources: &Sources<'_>,
 ) -> Result<Vec<Extrusion<'a>>, CodecError> {
-    let authored = crate::design::features::ordinals(scopes, sources.timelines).positions;
+    let authored = crate::design::features::ordinals(scopes, sources.order).positions;
     let parameters = unique_index(sources.parameters.iter().map(|parameter| {
         let key = (native_stream(&parameter.id), parameter.record_index);
         (key, parameter)
@@ -77,6 +77,12 @@ pub(crate) fn read<'a>(
     }
     let groups = ScopeGroups::of(sources.groups);
     let faces = Operands::of(sources.faces);
+    let mut placements = SketchPlacements::new();
+    for placement in sources.placements {
+        placements
+            .entry((native_stream(&placement.id), placement.entity_id.as_str()))
+            .or_insert(placement);
+    }
     let mut extrusions = Vec::new();
     for scope in scopes {
         let stream = native_stream(&scope.id);
@@ -90,7 +96,7 @@ pub(crate) fn read<'a>(
         let own_groups = groups.of_scope(scope).iter().copied();
         let parameters = owned.get(&(stream, scope.record_index));
         let travel = extrude_travel::read(scope, own_groups, parameters.map_or(&[], Vec::as_slice));
-        let profile = extrude_profile(ctx, scope, &groups, &faces, sources.placements)?;
+        let profile = extrude_profile(ctx, scope, &groups, &faces, &placements)?;
         if let (Some(travel), Some(profile)) = (travel, profile) {
             extrusions.push(Extrusion {
                 scope,

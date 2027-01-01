@@ -6,7 +6,11 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::feature_project::scope_order::ScopeOrder;
+use crate::design::made::MadeBodies;
 use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
+use crate::design::stored_results::Producer;
+use crate::history::feature_outputs::SourceOutputs;
 use crate::history::BindingBudget;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{AtomicWorkPool, DecodeContext, ForkOptions, WorkBudget};
@@ -35,7 +39,9 @@ use crate::history::binding::MAX_HISTORY_BINDING_WORK;
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::{
     bodies::DesignBodyBounds,
     canvas::DesignCanvasImage,
@@ -46,7 +52,7 @@ use cadmpeg_f3d_native::records::{
         DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionLocusPair,
         DesignDimensionPresentationFrame, DesignDimensionRecipeRecord,
     },
-    entity_header::{DesignEntityHeader, DesignFeatureTimeline},
+    entity_header::DesignEntityHeader,
     feature::{
         scope::DesignParameterScope, surface_ops::DesignSurfaceTrimOperation,
         work_geometry::DesignEdgeTreatmentVertexOperand,
@@ -111,7 +117,7 @@ pub(super) struct DesignNative {
     pub(super) parameters: Vec<crate::design::parameters::Parameter>,
     pub(super) body_history_tails: crate::history::body_history_tail::BodyHistoryTails,
     pub(super) scope_histories: ScopeHistories,
-    pub(super) inactive_outputs: std::collections::BTreeSet<String>,
+    pub(super) made: MadeBodies,
     asm_histories: Vec<AsmHistory>,
     asm_face_boundaries: Vec<AsmFaceBoundary>,
     persistent_references: Vec<PersistentReference>,
@@ -169,7 +175,7 @@ impl DesignNative {
         let Self {
             body_history_tails: _,
             scope_histories: _,
-            inactive_outputs: _,
+            made: _,
             parameters: _,
             asm_histories,
             asm_face_boundaries,
@@ -278,25 +284,31 @@ pub(super) fn decode_non_history_design_intent(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     prereqs: &ProductPrereqs,
-    timelines: &[DesignFeatureTimeline],
     geometry_assets: &[Asset],
 ) -> Result<DesignOutputs, CodecError> {
     let ProjectedImages {
         assets,
         mut losses,
         decals: design_decal_images,
-    } = decode_scope_images(ctx, scan, prereqs, timelines, geometry_assets)?;
+    } = decode_scope_images(ctx, scan, prereqs, geometry_assets)?;
     let mut given_up = Vec::new();
     let configurations =
         crate::design::configurations::decode_configurations(ctx, scan, &mut given_up)?;
     let scopes = &prereqs.design_parameter_scopes;
+    let order = prereqs.order_records();
+    let made = MadeBodies::named(crate::design::stored_results::read(
+        scopes,
+        order,
+        &crate::design::features::ordinals(scopes, order),
+        &BodyRows::new(&prereqs.design_body_bindings),
+    ));
     let parameters = crate::design::parameters::read(
         &crate::design::parameters::Inputs {
             parameters: &prereqs.design_parameters,
             owners: &prereqs.design_parameter_owners,
             companions: &[],
             scopes,
-            ordinals: crate::design::features::ordinals(scopes, timelines),
+            ordinals: crate::design::features::ordinals(scopes, order),
             annotation_frames: &[],
             presentation_frames: &[],
         },
@@ -305,6 +317,7 @@ pub(super) fn decode_non_history_design_intent(
     Ok(DesignOutputs {
         tail_nodes: None,
         native: DesignNative {
+            made,
             parameters,
             design_parameter_scopes: scopes.clone(),
             design_decal_images,
@@ -368,7 +381,6 @@ pub(super) fn decode_scope_images(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     prereqs: &ProductPrereqs,
-    timelines: &[DesignFeatureTimeline],
     geometry_assets: &[Asset],
 ) -> Result<ProjectedImages, CodecError> {
     use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
@@ -391,7 +403,7 @@ pub(super) fn decode_scope_images(
             ctx,
             scan,
             scopes,
-            timeline_scopes: &crate::design::features::scope_ids(scopes, timelines),
+            timeline_scopes: &crate::design::features::scope_ids(scopes, prereqs.order_records()),
             canvas: &canvas,
             decal: &decals,
             geometry_assets,
@@ -453,6 +465,9 @@ struct Histories {
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     /// The BREP streams whose history binding exceeded its work cap.
     unbound: NamedRecords,
+    /// The BREP streams whose history binding stayed in its limits and gave
+    /// no state a topology.
+    topology_unread: NamedRecords,
     archive_keys: cadmpeg_f3d_native::history_records::fast_map::FastMap<
         String,
         cadmpeg_asm::history::ArchiveKey,
@@ -466,6 +481,14 @@ struct HistoryBudget {
 }
 
 impl Histories {
+    fn append(&mut self, later: Self) {
+        self.decoded.extend(later.decoded);
+        self.given_up.extend(later.given_up);
+        self.unbound.append(&later.unbound);
+        self.topology_unread.append(&later.topology_unread);
+        self.archive_keys.extend(later.archive_keys);
+    }
+
     fn read_one(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -485,6 +508,15 @@ impl Histories {
                 .any(|blob| crate::history::brep_source::is_history_of_blob(&history.id, blob))
             {
                 history.compact_record_archive();
+            }
+            if !history.binding_budget_exceeded
+                && !budget.work.exhausted()
+                && history
+                    .states()
+                    .iter()
+                    .all(|state| state.transition.is_none())
+            {
+                self.topology_unread.push(&brep.name);
             }
             self.decoded.push(history);
         }
@@ -531,6 +563,16 @@ fn unbound_histories_loss(streams: &NamedRecords) -> Option<LossNote> {
                 "ASM history stream(s) keep their bulletin boards and history records without historical topology because binding exceeded the local work cap MAX_HISTORY_BINDING_WORK ({MAX_HISTORY_BINDING_WORK} decoded history records)."
             ),
         )
+}
+
+/// The loss of the BREP streams whose history has a state that does not resolve.
+fn unread_topologies_loss(streams: &NamedRecords) -> Option<LossNote> {
+    (!streams.is_empty()).then(|| {
+        F3dLossCode::HistoryTopologyUnread.note_records(
+            streams,
+            "ASM history stream(s) keep their bulletin boards and history records without historical topology because a state does not resolve: a change names a record that the history does not hold, or the records of the state do not give a topology.",
+        )
+    })
 }
 
 const HEAVY_HISTORY_BYTES: u64 = 8 << 20;
@@ -600,9 +642,7 @@ fn decode_histories(
                 .checked_sub(*retained)
                 .ok_or_else(|| CodecError::malformed("F3D history retained budget underflow"))?;
             let (run, _, _) = fork.value;
-            histories.decoded.extend(run.decoded);
-            histories.given_up.extend(run.given_up);
-            histories.archive_keys.extend(run.archive_keys);
+            histories.append(run);
             committed = committed
                 .checked_add(1)
                 .ok_or_else(|| CodecError::malformed("F3D history committed index overflow"))?;
@@ -762,9 +802,7 @@ fn decode_histories(
                 .checked_sub(*retained)
                 .ok_or_else(|| CodecError::malformed("F3D history retained budget underflow"))?;
             let (run, _, _) = fork.value;
-            histories.decoded.extend(run.decoded);
-            histories.given_up.extend(run.given_up);
-            histories.archive_keys.extend(run.archive_keys);
+            histories.append(run);
             committed = committed
                 .checked_add(1)
                 .ok_or_else(|| CodecError::malformed("F3D history committed index overflow"))?;
@@ -984,6 +1022,44 @@ thread_local! {
 pub(crate) fn inject_failure(failure: fn() -> CodecError) {
     INJECTED_FAILURE.with(|slot| slot.set(Some(failure)));
 }
+/// The features of the timelines, with the histories that they read and the
+/// bodies that they make.
+pub(super) struct SettledFeatures<'a> {
+    pub(super) ordinals: ScopeOrder<'a>,
+    pub(super) producers: Vec<Producer<'a>>,
+    pub(super) scope_histories: ScopeHistories,
+    pub(super) outputs: SourceOutputs,
+}
+
+pub(super) fn settle_features<'a>(
+    scopes: &'a [DesignParameterScope],
+    order: OrderRecords<'a>,
+    history_draft: HistoryDraft,
+    histories: &mut [AsmHistory],
+    geometry: &DesignGeometry<'_>,
+) -> Result<SettledFeatures<'a>, CodecError> {
+    let mut ordinals = crate::design::features::ordinals(scopes, order);
+    crate::design::feature_project::linked_items::release_parts(&mut ordinals, scopes, |scope| {
+        history_draft.of(scope)
+    });
+    let stored =
+        crate::design::stored_results::read(scopes, order, &ordinals, &BodyRows::new(order.bodies));
+    let scope_histories = history_draft.settle(&stored.producers);
+    let outputs = crate::history::feature_outputs::bind_source_outputs(
+        &stored,
+        histories,
+        geometry.bodies,
+        &scope_histories,
+        geometry.primary_brep,
+        geometry.body_keys,
+    )?;
+    Ok(SettledFeatures {
+        ordinals,
+        producers: stored.producers,
+        scope_histories,
+        outputs,
+    })
+}
 
 pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecError> {
     #[cfg(test)]
@@ -1107,6 +1183,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         decoded: asm_histories,
         given_up: history_given_up,
         unbound: unbound_histories,
+        topology_unread: histories_without_topology,
         archive_keys: history_archive_keys,
     } = history_res?;
     design.asm_histories = asm_histories;
@@ -1136,7 +1213,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     );
     losses.extend(roles.settle(&mut settled.design_parameters));
     let prereqs = &*settled;
-    let timelines = prereqs.feature_timelines().unwrap_or_default();
+    let order = prereqs.order_records();
     let asm_histories = std::mem::take(&mut design.asm_histories);
     let (
         mut given_up,
@@ -1191,6 +1268,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 let mut given_up = given_up_res?;
                 given_up.extend(history_given_up);
                 losses.extend(unbound_histories_loss(&unbound_histories));
+                losses.extend(unread_topologies_loss(&histories_without_topology));
                 design.persistent_references = persistent_references;
                 design.lost_edge_references = lost_edge_references;
                 design.sketch_relations = sketch_relations;
@@ -1215,7 +1293,6 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                     ctx,
                     scan,
                     prereqs,
-                    timelines,
                     geometry,
                     (&sketch_points, &sketch_curve_identities),
                     (&mut design, histories_ref),
@@ -1343,7 +1420,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                         curves: &design.sketch_curve_identities,
                     };
                 let timeline_scopes =
-                    crate::design::features::scope_ids(&design.design_parameter_scopes, timelines);
+                    crate::design::features::scope_ids(&design.design_parameter_scopes, order);
                 let headers = &prereqs.design_entity_headers;
                 let (dim_res, trims_res, configs_res, tails_res, forms_res) =
                     cadmpeg_f3d_native::scoped::scope(|inner| {
@@ -1539,7 +1616,11 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     crate::history::history_bodies::derived_base_snapshots(
         ctx,
         scan,
-        &mut design.design_parameter_scopes,
+        &mut design
+            .design_parameter_scopes
+            .iter_mut()
+            .filter(|scope| timeline_scopes.contains(&scope.id))
+            .collect::<Vec<_>>(),
         &design.asm_histories,
         &history_archive_keys,
         &prereqs.design_body_bindings,
@@ -1551,13 +1632,13 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     }
     for (stream, count) in crate::design::feature_project::scope_order::unplaced_positions(
         &design.design_parameter_scopes,
-        timelines,
+        order.timelines,
     ) {
         losses.push(F3dLossCode::FeaturePositionOrderAssumed.note(format!(
             "{count} Position scope(s) without ordered references in {stream} take no place in the feature order, because the stream has no timeline (f3d-open-items.md DR-4471)."
         )));
     }
-    let ordinals = crate::design::features::ordinals(&design.design_parameter_scopes, timelines);
+    let ordinals = crate::design::features::ordinals(&design.design_parameter_scopes, order);
     crate::design::features::read(
         &design.design_parameter_scopes,
         &ordinals,
@@ -1658,13 +1739,12 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     );
 
     let scopes_ref = &design.design_parameter_scopes;
-    let body_bindings_ref = &prereqs.design_body_bindings;
     let edge_operands_ref = &design.design_edge_operands;
     let edge_identities_ref = &design.design_edge_identity_operands;
     let boundaries_ref = &design.asm_face_boundaries;
     let sketch_features = crate::design::features::read(
         scopes_ref,
-        &crate::design::features::ordinals(scopes_ref, timelines),
+        &crate::design::features::ordinals(scopes_ref, order),
         &design.design_sketch_placements,
         &mut Vec::new(),
     );
@@ -1713,26 +1793,17 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 &mut pre_group_losses,
             );
             let edge_groups = edge_groups.into_groups();
-            let mut ordinals = crate::design::features::ordinals(scopes_ref, timelines);
-            crate::design::feature_project::linked_items::release_parts(
-                &mut ordinals,
+            let SettledFeatures {
+                ordinals,
+                producers,
+                scope_histories,
+                outputs: bound_outputs,
+            } = settle_features(
                 scopes_ref,
-                |scope| history_draft.of(scope),
-            );
-            let producers = crate::design::stored_results::read(
-                scopes_ref,
-                timelines,
-                &ordinals,
-                &cadmpeg_f3d_native::records::bodies::by_entity::BodyRows::new(body_bindings_ref),
-            );
-            let scope_histories = history_draft.settle(&producers);
-            let bound_outputs = crate::history::feature_outputs::bind_source_outputs(
-                &producers,
+                order,
+                history_draft,
                 asm_histories_mut,
-                geometry.bodies,
-                &scope_histories,
-                geometry.primary_brep,
-                geometry.body_keys,
+                geometry,
             )?;
             let changes = producers
                 .iter()
@@ -1745,10 +1816,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                     let scope = producer.scope;
                     let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
                     let ordinal = *ordinals.positions.get(&(stream, scope.record_index))?;
-                    let bodies = producer
-                        .results
-                        .as_deref()
-                        .or_else(|| bound_outputs.bodies.get(&scope.id).map(Vec::as_slice))?;
+                    let bodies = bound_outputs.made.of(&scope.id).bodies()?;
                     let change = crate::history::body_history_tail::Change {
                         feature: &producer.id,
                         ordinal,
@@ -1861,7 +1929,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         ctx,
         &design.design_parameter_scopes,
         &crate::design::extrusions::Sources {
-            timelines,
+            order,
             groups: &design.design_construction_operand_groups,
             faces: &design.design_face_operands,
             placements: &design.design_sketch_placements,
@@ -2061,6 +2129,8 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &design.design_construction_operand_groups,
         &group_places.profiles,
     );
+    let profile_groups =
+        crate::design::scope_members::ScopeGroups::of(&design.design_construction_operand_groups);
     losses.extend(
         crate::design::profile_select::bind_extrude_profile_selections(
             &mut extrusions,
@@ -2069,7 +2139,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 members: &design.design_extrude_selection_members,
                 sketches: &sketches.planar,
                 curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
-                    groups: &design.design_construction_operand_groups,
+                    groups: &profile_groups,
                     paths: crate::design::profile_select::EntitySelectionPathResolution {
                         profile_curves: &design.design_profile_curve_selections,
                         operands: &entity_operands,
@@ -2138,7 +2208,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         withdrawn: &withdrawn,
         naming_spaces: &prereqs.design_component_naming_spaces,
         scopes: &design.design_parameter_scopes,
-        timelines,
+        order,
         histories: &design.asm_histories,
         scope_histories: &scope_histories,
         linear_tolerance: geometry.tolerances.linear.get(),
@@ -2369,15 +2439,8 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     );
     drop(operand_headers);
     for scope in &mut design.design_parameter_scopes {
-        scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
-        scope.unbound_outputs = bound_outputs.unbound.remove(&scope.id).unwrap_or_default();
+        (scope.output_bodies, scope.unbound_outputs) = bound_outputs.made.of(&scope.id).published();
         scope.history_inferred = scope_histories.is_inferred(&scope.id);
-        if timeline_scopes.contains(&scope.id) {
-            continue;
-        }
-        if let Some(source) = &mut scope.derived_base_source {
-            source.snapshot = None;
-        }
     }
     selected.state(
         &mut design.design_parameter_scopes,
@@ -2533,7 +2596,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         .design_record_headers
         .retain(|header| !phase_one_headers.contains(header.id.as_str()));
     design.scope_histories = scope_histories;
-    design.inactive_outputs = bound_outputs.inactive;
+    design.made = bound_outputs.made;
     Ok(DesignOutputs {
         tail_nodes: Some(tails.nodes),
         native: design,
@@ -2799,7 +2862,6 @@ fn extend_related_design_records(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     prereqs: &ProductPrereqs,
-    timelines: &[DesignFeatureTimeline],
     geometry: &DesignGeometry<'_>,
     (sketch_points, sketch_curve_identities): (
         &[cadmpeg_f3d_native::records::sketch_geometry::SketchPoint],
@@ -3581,7 +3643,7 @@ fn extend_related_design_records(
             primary_brep: geometry.primary_brep,
         },
         asm_histories,
-        timelines,
+        prereqs.feature_timelines().unwrap_or_default(),
         &mut scope_history_losses,
     );
     let owner_sources = owner_sources_res?;
@@ -3709,7 +3771,7 @@ fn extend_related_design_records(
     crate::history::datum_faces::bind_datum_face_history(
         &mut face_operands,
         &design.design_parameter_scopes,
-        timelines,
+        prereqs.order_records(),
         &prereqs.construction_recipes,
         asm_histories,
         &history_draft,
@@ -3785,7 +3847,7 @@ fn extend_related_design_records(
             foot_origins: &foot_origins,
             linear_tolerance: geometry.tolerances.linear.get(),
             naming_spaces: &prereqs.design_component_naming_spaces,
-            timelines,
+            order: prereqs.order_records(),
             headers: &operand_headers,
             recipes: &prereqs.construction_recipes,
             design_types: &prereqs.design_types,
