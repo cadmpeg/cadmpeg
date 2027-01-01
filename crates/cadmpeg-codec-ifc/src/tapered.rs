@@ -10,8 +10,8 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::curves::{decode_profile_2d, prepare_profile_mesh_data, PreparedProfile};
 use crate::geom_math::{
-    axis2_placement_any, cartesian_point_3d, cross, direction_3d, dot, normalize, revolve_turn,
-    scale, sub, RawMesh, Vec2, Vec3, MAX_MESH_TRIANGLES, MAX_MESH_VERTICES,
+    axis2_placement_any, cartesian_point_3d, cross, direction_3d, dot, normalize, push_face,
+    revolve_turn, scale, sub, RawMesh, Vec2, Vec3, MAX_MESH_TRIANGLES, MAX_MESH_VERTICES,
 };
 use crate::parse::{EntityGraph, EntityRecord};
 
@@ -167,13 +167,7 @@ pub(crate) fn decode_extruded_area_solid_tapered(
             ) else {
                 return TaperedOutcome::Invalid("vertex index overflow");
             };
-            if flip {
-                triangles.push([b0, t1, b1]);
-                triangles.push([b0, t0, t1]);
-            } else {
-                triangles.push([b0, b1, t1]);
-                triangles.push([b0, t1, t0]);
-            }
+            push_face(&mut triangles, &[b0, b1, t1, t0], flip);
         }
         let Some(next_cursor) = cursor.checked_add(ring_len) else {
             return TaperedOutcome::Invalid("vertex index overflow");
@@ -389,17 +383,14 @@ pub(crate) fn decode_revolved_area_solid_tapered(
                 ) else {
                     return TaperedOutcome::Invalid("vertex index overflow");
                 };
-                if deg0 {
-                    triangles.push(if flip { [b0, t1, b1] } else { [b0, b1, t1] });
+                let rim: &[u32] = if deg0 {
+                    &[b0, b1, t1]
                 } else if deg1 {
-                    triangles.push(if flip { [b0, t0, t1] } else { [b0, t1, t0] });
-                } else if flip {
-                    triangles.push([b0, t1, b1]);
-                    triangles.push([b0, t0, t1]);
+                    &[b0, t1, t0]
                 } else {
-                    triangles.push([b0, b1, t1]);
-                    triangles.push([b0, t1, t0]);
-                }
+                    &[b0, b1, t1, t0]
+                };
+                push_face(&mut triangles, rim, flip);
             }
         }
         let Some(next_cursor) = cursor.checked_add(ring_len) else {

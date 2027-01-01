@@ -5,7 +5,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{covers_full_turn, FinitePoint3, FiniteVector3};
+use cadmpeg_ir::tessellation::fan_indices;
 use cadmpeg_ir::transform::Transform;
 use std::cell::Cell;
 use std::f64::consts::TAU;
@@ -307,9 +308,15 @@ pub(crate) fn one_based_usize(val: &IfcValue, len: usize) -> Result<usize, &'sta
     Ok(zero)
 }
 
-pub(crate) fn one_based_index(val: &IfcValue, len: usize) -> Result<u32, &'static str> {
-    let zero = one_based_usize(val, len)?;
-    u32::try_from(zero).map_err(|_| "vertex index exceeds u32")
+/// Adds the triangles of one face over its rim, turned over where `flip`.
+pub(crate) fn push_face(triangles: &mut Vec<[u32; 3]>, rim: &[u32], flip: bool) {
+    triangles.extend(fan_indices(rim.iter().copied()).map(|[a, b, c]| {
+        if flip {
+            [a, c, b]
+        } else {
+            [a, b, c]
+        }
+    }));
 }
 
 pub(crate) fn to_finite_point(p: Vec3) -> Option<FinitePoint3> {
@@ -420,7 +427,7 @@ pub(crate) fn strip_closing_duplicate_2d(pts: &mut Vec<Vec2>) {
 /// in radians, and the count of its segments. An angle of one turn or more
 /// closes, so it is one turn.
 pub(crate) fn revolve_turn(signed_angle: f64) -> (bool, f64, usize) {
-    let is_full = signed_angle.abs() >= TAU - FULL_REVOLVE_TOL_RAD;
+    let is_full = covers_full_turn(signed_angle, FULL_REVOLVE_TOL_RAD);
     let total_angle = if is_full {
         TAU.copysign(signed_angle)
     } else {

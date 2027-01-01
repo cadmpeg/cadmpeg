@@ -13,6 +13,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::part21::strings::DirectText;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::tessellation::fan_indices;
 use cadmpeg_ir::transform::Transform;
 
 use crate::annotations::{
@@ -37,8 +38,8 @@ use crate::facet_mesh::{
 pub(crate) use crate::geom_math::RawMesh;
 use crate::geom_math::{
     axis2_placement_any, cartesian_point_3d, cross, direction_3d, dot, fallback_x_for_z, normalize,
-    orthonormal_xy_from_z, revolve_turn, scale, sub, to_finite_point, Vec3, CIRCLE_SEGMENTS,
-    MAX_MESH_TRIANGLES, MAX_MESH_VERTICES,
+    orthonormal_xy_from_z, push_face, revolve_turn, scale, sub, to_finite_point, Vec3,
+    CIRCLE_SEGMENTS, MAX_MESH_TRIANGLES, MAX_MESH_VERTICES,
 };
 use crate::loss::IfcLossCode;
 use crate::parse::{EntityGraph, EntityRecord, IfcValue};
@@ -1106,13 +1107,7 @@ pub(crate) fn decode_extruded_area_solid(
                 .map_err(|_| "vertex index overflow")?;
             let t1 = u32::try_from(idx1.checked_add(n).ok_or("vertex index overflow")?)
                 .map_err(|_| "vertex index overflow")?;
-            if flip {
-                triangles.push([b0, t1, b1]);
-                triangles.push([b0, t0, t1]);
-            } else {
-                triangles.push([b0, b1, t1]);
-                triangles.push([b0, t1, t0]);
-            }
+            push_face(&mut triangles, &[b0, b1, t1, t0], flip);
         }
         cursor = cursor
             .checked_add(ring_len)
@@ -1270,25 +1265,14 @@ fn decode_revolved_area_solid(
                 let b1 = u32::try_from(b1u).map_err(|_| "vertex index overflow")?;
                 let t0 = u32::try_from(t0u).map_err(|_| "vertex index overflow")?;
                 let t1 = u32::try_from(t1u).map_err(|_| "vertex index overflow")?;
-                if deg0 {
-                    if flip {
-                        triangles.push([b0, t1, b1]);
-                    } else {
-                        triangles.push([b0, b1, t1]);
-                    }
+                let rim: &[u32] = if deg0 {
+                    &[b0, b1, t1]
                 } else if deg1 {
-                    if flip {
-                        triangles.push([b0, t0, t1]);
-                    } else {
-                        triangles.push([b0, t1, t0]);
-                    }
-                } else if flip {
-                    triangles.push([b0, t1, b1]);
-                    triangles.push([b0, t0, t1]);
+                    &[b0, t1, t0]
                 } else {
-                    triangles.push([b0, b1, t1]);
-                    triangles.push([b0, t1, t0]);
-                }
+                    &[b0, b1, t1, t0]
+                };
+                push_face(&mut triangles, rim, flip);
             }
         }
         cursor = cursor
@@ -1483,8 +1467,7 @@ fn decode_swept_disk_solid(
                 .map_err(|_| "vertex index overflow")?;
             let t1 = u32::try_from(o1.checked_add(ns).ok_or("index overflow")?)
                 .map_err(|_| "vertex index overflow")?;
-            triangles.push([b0, b1, t1]);
-            triangles.push([b0, t1, t0]);
+            triangles.extend(fan_indices([b0, b1, t1, t0]));
 
             if inner_radius.is_some() {
                 let ib0 = u32::try_from(
@@ -1511,8 +1494,7 @@ fn decode_swept_disk_solid(
                         .ok_or("index overflow")?,
                 )
                 .map_err(|_| "vertex index overflow")?;
-                triangles.push([ib0, it1, ib1]);
-                triangles.push([ib0, it0, it1]);
+                push_face(&mut triangles, &[ib0, ib1, it1, it0], true);
             }
         }
     }
@@ -1535,8 +1517,7 @@ fn decode_swept_disk_solid(
                 .map_err(|_| "vertex index overflow")?;
             let si1 = u32::try_from(segs.checked_add(ns).ok_or("index overflow")?)
                 .map_err(|_| "vertex index overflow")?;
-            triangles.push([so0, si0, si1]);
-            triangles.push([so0, si1, so1]);
+            triangles.extend(fan_indices([so0, si0, si1, so1]));
             // End annulus (+T_{m-1})
             let eo0 = u32::try_from(end_base.checked_add(s).ok_or("index overflow")?)
                 .map_err(|_| "vertex index overflow")?;
@@ -1556,8 +1537,7 @@ fn decode_swept_disk_solid(
                     .ok_or("index overflow")?,
             )
             .map_err(|_| "vertex index overflow")?;
-            triangles.push([eo0, eo1, ei1]);
-            triangles.push([eo0, ei1, ei0]);
+            triangles.extend(fan_indices([eo0, eo1, ei1, ei0]));
         }
     } else {
         let start_center = u32::try_from(vertices.len()).map_err(|_| "vertex index overflow")?;
@@ -1887,8 +1867,7 @@ fn sweep_profile_along_frames(
                     .map_err(|_| "vertex index overflow")?;
                 let t1 = u32::try_from(base1.checked_add(idx1).ok_or("vertex index overflow")?)
                     .map_err(|_| "vertex index overflow")?;
-                triangles.push([b0, b1, t1]);
-                triangles.push([b0, t1, t0]);
+                triangles.extend(fan_indices([b0, b1, t1, t0]));
             }
         }
         cursor = cursor

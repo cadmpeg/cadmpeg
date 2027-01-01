@@ -13,10 +13,9 @@ use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::UsedVertices;
 
 use crate::geom_math::{
-    cartesian_point_3d, cross, cut_ring, dot, ear_clip_holed, normalize, one_based_index,
-    one_based_usize, project_polygon_to_2d, read_point_list_3d, read_vec3_list, signed_area_2d,
-    sub, to_finite_point, to_finite_vector, RawMesh, Vec2, Vec3, MAX_MESH_TRIANGLES,
-    MAX_MESH_VERTICES,
+    cartesian_point_3d, cross, cut_ring, dot, ear_clip_holed, normalize, one_based_usize,
+    project_polygon_to_2d, read_point_list_3d, read_vec3_list, signed_area_2d, sub,
+    to_finite_point, to_finite_vector, RawMesh, Vec2, Vec3, MAX_MESH_TRIANGLES, MAX_MESH_VERTICES,
 };
 use crate::parse::{EntityGraph, EntityRecord, IfcValue};
 
@@ -51,6 +50,13 @@ pub(crate) fn decode_triangulated_face_set(
         _ => None,
     };
 
+    // The first IFC4 release states NormalIndex, a list of triples, where
+    // later releases state PnIndex, a list of integers.
+    let pn_list = item
+        .list_arg(4)
+        .filter(|list| list.iter().all(|entry| entry.as_list().is_none()));
+    let pn = point_index(pn_list, vertex_count)?;
+
     let coord_index = item.list_arg(3).ok_or("missing CoordIndex list")?;
     if coord_index.len() > MAX_MESH_TRIANGLES {
         return Err("triangle count exceeds cap");
@@ -63,15 +69,46 @@ pub(crate) fn decode_triangulated_face_set(
         if triple.len() != 3 {
             return Err("triangle index entry must have 3 indices");
         }
-        let i0 = one_based_index(&triple[0], vertex_count)?;
-        let i1 = one_based_index(&triple[1], vertex_count)?;
-        let i2 = one_based_index(&triple[2], vertex_count)?;
-        triangles.push([i0, i1, i2]);
+        let corner = |value| {
+            let row = point_row(value, pn.as_deref(), vertex_count)?;
+            u32::try_from(row).map_err(|_| "vertex index exceeds u32")
+        };
+        triangles.push([
+            corner(&triple[0])?,
+            corner(&triple[1])?,
+            corner(&triple[2])?,
+        ]);
     }
     if triangles.is_empty() {
         return Err("triangulated face set contains no triangles");
     }
     over_used_points(&vertices, triangles, normals.as_deref())
+}
+
+/// The row of the point list that each entry of a `PnIndex` names, or `None`
+/// where the face set states none.
+fn point_index(
+    list: Option<&[IfcValue]>,
+    points: usize,
+) -> Result<Option<Vec<usize>>, &'static str> {
+    list.filter(|list| !list.is_empty())
+        .map(|list| {
+            list.iter()
+                .map(|entry| one_based_usize(entry, points))
+                .collect()
+        })
+        .transpose()
+}
+
+/// The row of the point list that a face index names, through `pn` where stated.
+fn point_row(value: &IfcValue, pn: Option<&[usize]>, points: usize) -> Result<usize, &'static str> {
+    match pn {
+        Some(table) => {
+            let entry = one_based_usize(value, table.len())?;
+            table.get(entry).copied().ok_or("PnIndex out of range")
+        }
+        None => one_based_usize(value, points),
+    }
 }
 
 /// The mesh of a face set over the points of its list that `triangles` name, in
@@ -132,28 +169,8 @@ pub(crate) fn decode_polygonal_face_set(
         .ok_or("non-finite vertex coordinate")?;
     let raw_count = raw_pts.len();
 
-    // Optional 1-based PnIndex remapping table.
-    let pn_map: Option<Vec<usize>> = match item.list_arg(3) {
-        Some(list) if !list.is_empty() => {
-            let mut map = Vec::with_capacity(list.len());
-            for entry in list {
-                let idx = one_based_usize(entry, raw_count)?;
-                map.push(idx);
-            }
-            Some(map)
-        }
-        _ => None,
-    };
-
-    let map_idx = |val: &IfcValue| -> Result<usize, &'static str> {
-        match &pn_map {
-            Some(table) => {
-                let pn = one_based_usize(val, table.len())?;
-                table.get(pn).copied().ok_or("PnIndex out of range")
-            }
-            None => one_based_usize(val, raw_count),
-        }
-    };
+    let pn = point_index(item.list_arg(3), raw_count)?;
+    let map_idx = |value: &IfcValue| point_row(value, pn.as_deref(), raw_count);
 
     let faces = item.list_arg(2).ok_or("missing Faces list")?;
     let mut triangles = Vec::new();

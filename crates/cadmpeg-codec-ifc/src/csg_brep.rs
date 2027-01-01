@@ -28,6 +28,7 @@ use cadmpeg_ir::scalar::{
     Angle, FinitePoint3, NonNegativeLength, NonZeroLength, OrthonormalFrame3, ParameterInterval,
     PositiveReal,
 };
+use cadmpeg_ir::tessellation::fan_indices;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
@@ -960,20 +961,17 @@ pub(crate) fn mesh_block(
         .map(|&p| tf.apply_point(Point3::new(p[0], p[1], p[2])))
         .collect::<Option<Vec<_>>>()
         .ok_or("non-finite block vertex")?;
-    let triangles = vec![
-        [0, 3, 2],
-        [0, 2, 1],
-        [4, 5, 6],
-        [4, 6, 7],
-        [0, 1, 5],
-        [0, 5, 4],
-        [2, 3, 7],
-        [2, 7, 6],
-        [3, 0, 4],
-        [3, 4, 7],
-        [1, 2, 6],
-        [1, 6, 5],
-    ];
+    let triangles = [
+        [0, 3, 2, 1],
+        [4, 5, 6, 7],
+        [0, 1, 5, 4],
+        [2, 3, 7, 6],
+        [3, 0, 4, 7],
+        [1, 2, 6, 5],
+    ]
+    .into_iter()
+    .flat_map(fan_indices)
+    .collect();
     Ok(RawMesh {
         vertices,
         triangles,
@@ -999,14 +997,9 @@ pub(crate) fn mesh_pyramid(
         .map(|&p| tf.apply_point(Point3::new(p[0], p[1], p[2])))
         .collect::<Option<Vec<_>>>()
         .ok_or("non-finite pyramid vertex")?;
-    let triangles = vec![
-        [0, 3, 2],
-        [0, 2, 1],
-        [0, 1, 4],
-        [1, 2, 4],
-        [2, 3, 4],
-        [3, 0, 4],
-    ];
+    let triangles = fan_indices([0, 3, 2, 1])
+        .chain([[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]])
+        .collect();
     Ok(RawMesh {
         vertices,
         triangles,
@@ -1058,8 +1051,7 @@ pub(crate) fn mesh_cylinder(tf: Transform, h: f64, r: f64) -> Result<RawMesh, &'
             u32::try_from(next.checked_add(segs).ok_or("overflow")?).map_err(|_| "overflow")?;
         triangles.push([bot_c, b1, b0]);
         triangles.push([top_c, t0, t1]);
-        triangles.push([b0, b1, t1]);
-        triangles.push([b0, t1, t0]);
+        triangles.extend(fan_indices([b0, b1, t1, t0]));
     }
     Ok(RawMesh {
         vertices,
@@ -1172,8 +1164,7 @@ pub(crate) fn mesh_sphere(tf: Transform, r: f64) -> Result<RawMesh, &'static str
             let idx01 = ring_idx(st, ns)?;
             let idx11 = ring_idx(next_st, ns)?;
             let idx10 = ring_idx(next_st, sl)?;
-            triangles.push([idx00, idx10, idx11]);
-            triangles.push([idx00, idx11, idx01]);
+            triangles.extend(fan_indices([idx00, idx10, idx11, idx01]));
         }
     }
     for sl in 0..slices {

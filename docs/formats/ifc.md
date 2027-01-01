@@ -120,7 +120,7 @@ projected into CADIR `ProductDefinition` and `Occurrence` records with `UpAxis::
 and reusable `IFCREPRESENTATIONMAP` definitions:
 
 - **`IFCTRIANGULATEDFACESET`:** decodes `IFCCARTESIANPOINTLIST3D`, 1-based
-  `CoordIndex`, and optional per-vertex normals into `TessellationMesh::List`
+  `CoordIndex`, optional 1-based `PnIndex`, and optional per-vertex normals into `TessellationMesh::List`
   or `TessellationMesh::ShadedList`.
 - **`IFCPOLYGONALFACESET`:** decodes `IFCCARTESIANPOINTLIST3D`, optional
   1-based `PnIndex`, `IFCINDEXEDPOLYGONALFACE`, and
