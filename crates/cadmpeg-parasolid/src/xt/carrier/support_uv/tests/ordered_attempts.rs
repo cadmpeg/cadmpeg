@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests of attempts taken in order from forks.
 
-use super::super::{attempt_in_order, attempt_in_order_conflict_aware, BlendGrids, TakeOutcome};
+use super::super::{attempt_in_order_conflict_aware, BlendGrids, TakeOutcome};
 use crate::xt::carrier::blend::BlendSurfaceFrameCache;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::ids::SurfaceId;
-use std::ops::ControlFlow;
 
 const TASKS: usize = 200;
 const GROUP: usize = 3;
@@ -21,29 +20,31 @@ fn attempt(workers: usize, budget: usize) -> (Vec<(usize, bool)>, usize) {
         let budget = WorkBudget::new(budget);
         let mut outcomes = Vec::new();
         let mut taken = 0;
-        attempt_in_order(
+        attempt_in_order_conflict_aware(
             (ctx, workers),
             &tasks,
             &mut BlendGrids::new(),
             || Some(()),
+            (|_| [None, None], |_, _| false),
             |_, (), grids, &task| Some(grids.contains_key(&grid(task))),
             |grids, &task, fork| {
                 if !budget.charge() {
-                    return Ok(ControlFlow::Break(()));
+                    return Ok(TakeOutcome::Break);
                 }
                 let built = grids.contains_key(&grid(task));
-                let found = match fork.filter(|fork| fork.value == built && ctx.commit_fork(fork)) {
-                    Some(fork) => {
-                        taken += 1;
-                        fork.value
-                    }
-                    None => built,
-                };
+                let (found, outcome) =
+                    match fork.filter(|fork| fork.value == built && ctx.commit_fork(fork)) {
+                        Some(fork) => {
+                            taken += 1;
+                            (fork.value, TakeOutcome::Committed)
+                        }
+                        None => (built, TakeOutcome::ReplayedSerial),
+                    };
                 if !found {
                     grids.insert(grid(task), None);
                 }
                 outcomes.push((task, found));
-                Ok(ControlFlow::Continue(()))
+                Ok(outcome)
             },
         )
         .expect("the attempts do not fail");

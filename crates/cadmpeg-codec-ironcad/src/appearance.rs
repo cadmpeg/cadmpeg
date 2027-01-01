@@ -53,6 +53,7 @@ const FACET_INDEX_MASK: u32 = 0x3fff_ffff;
 const FACET_POLY_HEADER_BITS: u32 = 0xc000_0000;
 const FACET_STRIP_TRIANGLE_OP: u32 = 0x11;
 const LEGACY_FACET_TABLE_MARKER: i32 = -3;
+const LEGACY_FACE_TABLE_MARKER: i32 = -2;
 const LEGACY_FACET_TABLE_VERSION: u32 = 7;
 const LEGACY_FACET_TABLE_KIND: u32 = 10;
 const LEGACY_FACET_HEADER_LEN: usize = 36;
@@ -76,6 +77,8 @@ const MAX_TREE_DEPTH: usize = 64;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SmartPaint {
     pub(crate) color: Color,
+    /// The record states a transparency outside 0 to 1; `color` is opaque.
+    pub(crate) transparency_refused: bool,
     pub(crate) shininess: Option<FiniteReal>,
     pub(crate) diffuse_intensity: Option<FiniteReal>,
     pub(crate) specular_intensity: Option<FiniteReal>,
@@ -147,7 +150,13 @@ pub(crate) fn project(
         {
             return Ok(Err(container::unheld(&limit, "the appearances")));
         }
-        bind(unique, &part_appearance_index, result_bodies, ir);
+        bind(
+            unique,
+            &part_appearance_index,
+            result_bodies,
+            ir,
+            &mut losses,
+        );
         admit_facets(ctx, facets, result_bodies, ir, &mut losses);
         Ok(Ok(()))
     })?;
@@ -218,7 +227,22 @@ fn admit_facets(
 
 /// States the appearances `paints` and binds the bodies of each part result to
 /// the one that `of_part` names.
-fn bind(paints: Vec<SmartPaint>, of_part: &[usize], result_bodies: &[Vec<BodyId>], ir: &mut CadIr) {
+fn bind(
+    paints: Vec<SmartPaint>,
+    of_part: &[usize],
+    result_bodies: &[Vec<BodyId>],
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    let refused = paints
+        .iter()
+        .filter(|paint| paint.transparency_refused)
+        .count();
+    if refused != 0 {
+        losses.push(IronCadLossCode::PaintValueRefused.note(format!(
+            "{refused} SmartPaint record(s) state a transparency outside 0 to 1; the color is opaque"
+        )));
+    }
     let appearance_ids: Vec<AppearanceId> = paints
         .into_iter()
         .enumerate()
@@ -552,6 +576,34 @@ fn parse_facet_vertices(vertex_slice: &[u8], n_vertices: usize) -> Option<Vec<Sh
     Some(face_verts)
 }
 
+/// Whether a part's `kind = 10` span holds a face-identifier table and no
+/// display facets (`ironcad.md` §3.4).
+pub(crate) fn is_legacy_facet_table_without_mesh(
+    shape_data: &[u8],
+    span: &std::ops::Range<usize>,
+) -> bool {
+    let Some(record) = shape_data.get(span.clone()) else {
+        return false;
+    };
+    let words = [
+        (4, LEGACY_FACET_TABLE_VERSION),
+        (8, LEGACY_FACET_TABLE_KIND),
+        (12, 0),
+        (16, 0),
+        (20, 1),
+        (24, 0),
+    ];
+    View::i32_le_at(record, 0) == Some(LEGACY_FACE_TABLE_MARKER)
+        && words
+            .into_iter()
+            .all(|(at, word)| View::u32_le_at(record, at) == Some(word))
+        && View::u32_le_at(record, 28)
+            .and_then(|count| usize::try_from(count).ok())
+            .and_then(|count| count.checked_mul(4))
+            .and_then(|ids| ids.checked_add(LEGACY_FACET_HEADER_LEN))
+            == Some(record.len())
+}
+
 /// Parses a legacy display facet mesh stored at a part's `Shape Contents` item
 /// `kind = 10` span in `Shape Data` (`ironcad.md` §3.4).
 pub(crate) fn parse_legacy_facet_mesh(
@@ -822,7 +874,7 @@ pub(crate) fn project_legacy(
                         .map(|(bodies, _)| bodies.clone())
                         .collect();
                     let indices: Vec<usize> = binding_pairs.iter().map(|(_, idx)| *idx).collect();
-                    bind(unique, &indices, &bodies_per_part, ir);
+                    bind(unique, &indices, &bodies_per_part, ir, losses);
                 }
             }
         }
@@ -843,7 +895,7 @@ fn parse_smartpaint_fields(payload: &[u8], at: usize) -> Option<SmartPaint> {
     let g = View::f64_le_at(payload, field(DIFFUSE_RGB_OFFSET)?.checked_add(8)?)?;
     let b = View::f64_le_at(payload, field(DIFFUSE_RGB_OFFSET)?.checked_add(16)?)?;
     let transparency = View::f64_le_at(payload, field(TRANSPARENCY_OFFSET)?)?;
-    let color = Color::new(r, g, b, transparency)?.invert_alpha();
+    let (color, transparency_refused) = Color::with_alpha_or_opaque(r, g, b, 1.0 - transparency)?;
     let shininess = View::f64_le_at(payload, field(SHININESS_OFFSET)?).and_then(FiniteReal::new);
     let diffuse_intensity =
         View::f64_le_at(payload, field(DIFFUSE_INTENSITY_OFFSET)?).and_then(FiniteReal::new);
@@ -852,6 +904,7 @@ fn parse_smartpaint_fields(payload: &[u8], at: usize) -> Option<SmartPaint> {
     let ior = View::f64_le_at(payload, field(IOR_OFFSET)?).and_then(FiniteReal::new);
     Some(SmartPaint {
         color,
+        transparency_refused,
         shininess,
         diffuse_intensity,
         specular_intensity,
@@ -868,6 +921,7 @@ mod tests {
         SMARTPAINT_RECORD_LEN, SPECULAR_INTENSITY_OFFSET, TRANSPARENCY_OFFSET,
     };
     use crate::test_support::node;
+    use cadmpeg_ir::CadIr;
 
     fn smartpaint(rgb: [f64; 3], transparency: f64, shininess: f64, ior: f64) -> Vec<u8> {
         let mut out = vec![0_u8; SMARTPAINT_RECORD_LEN];
@@ -946,6 +1000,29 @@ mod tests {
         out.extend_from_slice(&u32::try_from(poly_block.len()).unwrap().to_le_bytes());
         out.extend_from_slice(&poly_block);
         out
+    }
+
+    #[test]
+    fn a_paint_with_a_bad_transparency_keeps_its_colour() {
+        let mut record = DATA_RECORD_MARKER.to_vec();
+        record.extend_from_slice(&16_u32.to_le_bytes());
+        record.extend_from_slice(&smartpaint([0.9, 0.8, 0.7], 1.2, 150.0, 1.5));
+        let part = [
+            node(&[node(&[node(&[])]), data_record([0.1, 0.2, 0.3])]),
+            record,
+        ]
+        .concat();
+        let root = node(&[part, node(&[])]);
+        let payload = [root, smartpaint([1.0, 0.0, 0.0], 0.0, 10.0, 1.0)].concat();
+        let paints = parse_part_paints(&payload).expect("the tree reads");
+        assert_eq!(paints.len(), 1);
+        assert!((paints[0].color.r.get() - 0.9).abs() < 1e-12);
+        assert!((paints[0].color.a.get() - 1.0).abs() < 1e-12);
+        let mut losses = Vec::new();
+        super::bind(paints, &[], &[], &mut CadIr::empty(), &mut losses);
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "appearance.paint-value-refused"));
     }
 
     #[test]

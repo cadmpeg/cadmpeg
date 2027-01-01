@@ -181,6 +181,7 @@ fn cadir_multi_owner_assembly_and_cycle_failure_via_cli() {
         cadmpeg_core::json!({
             "space": "instance",
             "chain": ["test:model:occurrence#owner_a", "test:model:occurrence#insert_a"],
+            "unstated_placement": "test:model:occurrence#owner_a",
         })
     );
     assert_eq!(

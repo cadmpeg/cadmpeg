@@ -26,6 +26,7 @@ use crate::{
     features, loss::SolidEdgeLossCode, material, partition, parts_lite, psm, settings, sheet_metal,
     variables,
 };
+use cadmpeg_container::compound::ledger::{stream_part, StreamLedger};
 use cadmpeg_container::compound::{
     CompoundEntry, CompoundSnapshot, CompoundStreamEntry, CompoundStreamId,
 };
@@ -430,6 +431,27 @@ pub(crate) fn decode(
             )));
     }
     ir.tolerances = precision::part_tolerances(precisions);
+    // A damaged stream that no reader gave up is given up here.
+    let mut ledger = StreamLedger::default();
+    for entry in snapshot.entries() {
+        let CompoundEntry::Stream(entry) = entry else {
+            continue;
+        };
+        if entry.chain_error().is_none() || unopened.contains(&entry.id()) {
+            continue;
+        }
+        let namespace = cadmpeg_ir::stream_name!("solidedge:");
+        let part = |bytes| stream_part("solidedge", namespace, entry, bytes);
+        ledger.inventory(&snapshot, entry, part, None)?;
+        unopened.push(entry.id());
+    }
+    GivenUpPart::commit_all(
+        ledger.give_ups(ctx, false)?,
+        ctx,
+        &mut ir,
+        &mut fidelity,
+        &mut body.losses,
+    )?;
     body.losses
         .extend(container::deviation_losses(&snapshot, &unopened));
     body.transfer = DecodeTransfer::at(ctx.depth(), ir.has_geometry_besides_display_meshes());

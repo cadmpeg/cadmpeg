@@ -224,16 +224,29 @@ fn a_legacy_cfb_stream_with_a_deviating_chain_costs_a_loss() {
     const FAT: usize = 21 * 512;
     let canonical = legacy_cfb_with_two_streams();
     assert!(legacy_deviations(&canonical).is_empty());
-    for (sector, link, stream) in [
-        (10, 0xffff_ffff_u32, "UG_PART/UG_PART"),
-        (12, 0xffff_ffff, "UG_PART/Extra"),
-    ] {
+    let cut = |sector: usize| {
         let mut bytes = canonical.clone();
-        bytes[FAT + sector * 4..][..4].copy_from_slice(&link.to_le_bytes());
-        let [message] = &legacy_deviations(&bytes)[..] else {
-            panic!("one deviation of {stream}");
-        };
-        assert!(message.starts_with(&format!("{stream}: ")), "{message}");
+        bytes[FAT + sector * 4..][..4].copy_from_slice(&u32::MAX.to_le_bytes());
+        bytes
+    };
+    // The part stream holds its whole size, so it is read and the chain is a
+    // deviation.
+    let [message] = &legacy_deviations(&cut(10))[..] else {
+        panic!("one deviation of UG_PART/UG_PART");
+    };
+    assert!(message.starts_with("UG_PART/UG_PART: "), "{message}");
+    // The other stream stops short of its size, so it is given up and the
+    // give-up states the chain.
+    let broken = decode(cut(12));
+    let losses = &broken.report().losses;
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
+            .count(),
+        1
+    );
+    for bytes in [cut(10), cut(12)] {
         let mut options = cadmpeg_ir::codec::DecodeOptions::default();
         options.strictness.pinned = true;
         assert!(NxCodec.decode(&mut Cursor::new(&bytes), &options).is_err());

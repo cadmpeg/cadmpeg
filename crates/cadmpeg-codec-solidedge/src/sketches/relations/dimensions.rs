@@ -16,7 +16,9 @@ use cadmpeg_ir::design::sketch_measure::{Shape, Straight, Tolerance};
 use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::projected;
-use super::{constraint_id, point_number_selector, MemberOutcome, PointKind, RelationCtx};
+use super::{
+    constraint_id, point_number_selector, HoleDiameter, MemberOutcome, PointKind, RelationCtx,
+};
 use crate::counted_span;
 use crate::dimension::{diameter as diameter_of, parse_jdim_tail};
 use crate::layout::{
@@ -26,6 +28,7 @@ use crate::layout::{
 };
 use crate::proxy::PROXY_CLASS;
 use crate::psm::Object;
+use crate::sketches::HOLE_2D_CLASS;
 use crate::units::MM_PER_M;
 
 mod to_projected;
@@ -459,6 +462,9 @@ pub(super) fn project_member(
     let mut refusal = None;
     for dim in &readings {
         let outcome = project_reading(rctx, object, dim)?;
+        if matches!(&outcome, MemberOutcome::HoleDiameter(hole) if hole.agrees_with_hole()) {
+            return Ok(Some(outcome));
+        }
         if !matches!(outcome, MemberOutcome::Emitted) {
             refusal = refusal.or(Some(outcome));
             continue;
@@ -874,7 +880,14 @@ fn project_radial(
     let radius = match curve {
         PlanarCurve::Circle { radius, .. } | PlanarCurve::Arc { radius, .. } => radius.get(),
         PlanarCurve::Point(_) if diameter => {
-            return Ok(MemberOutcome::Unread("hole diameter operand"));
+            let hole = rctx
+                .cluster
+                .object_of_class(rctx.types, op.entity, HOLE_2D_CLASS);
+            return Ok(match hole {
+                Some(hole) => HoleDiameter::read(rctx, object, &hole, dim.value)
+                    .map_or_else(MemberOutcome::Unread, MemberOutcome::HoleDiameter),
+                None => MemberOutcome::Unread("hole diameter operand"),
+            });
         }
         _ => return Ok(MemberOutcome::Unread("unsupported operand type")),
     };

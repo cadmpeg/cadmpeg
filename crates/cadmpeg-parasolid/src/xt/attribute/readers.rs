@@ -20,6 +20,7 @@ use crate::records::node_type;
 use crate::records::PrimaryRecords;
 use crate::stream;
 use crate::stream::{DescriptionKind, TransmitForm, NODE_SEQUENCE_TERMINATOR};
+use crate::xmt::past_escape;
 use crate::xmt::{NonNullXmt, XmtTarget};
 
 use super::attribute_action::AttributeAction;
@@ -373,11 +374,9 @@ fn scanned_field_names_from(bytes: &[u8], start: usize) -> Vec<FieldNamesRecord>
 
 /// Read one counted type-99 field-name record whose tag starts at `offset`.
 pub fn field_names_record_at(bytes: &[u8], offset: usize) -> Option<FieldNamesRecord> {
-    let mut at = offset.checked_add(2)?;
-    (bytes.get(offset..at) == Some(&[0, 0x63])).then_some(())?;
-    if bytes.get(at) == Some(&0xff) {
-        at = at.checked_add(1)?;
-    }
+    let tag_end = offset.checked_add(2)?;
+    (bytes.get(offset..tag_end) == Some(&[0, 0x63])).then_some(())?;
+    let mut at = past_escape(bytes, tag_end)?;
     let count = usize::try_from(View::u32_be_at(bytes, at)?).ok()?;
     at = at.checked_add(4)?;
     let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
@@ -484,11 +483,9 @@ struct Entity51Header {
 }
 
 fn entity_51_header_at(bytes: &[u8], offset: usize) -> Option<Entity51Header> {
-    let mut at = offset.checked_add(2)?;
-    (bytes.get(offset..at) == Some(&[0x00, 0x51])).then_some(())?;
-    if bytes.get(at) == Some(&0xff) {
-        at = at.checked_add(1)?;
-    }
+    let tag_end = offset.checked_add(2)?;
+    (bytes.get(offset..tag_end) == Some(&[0x00, 0x51])).then_some(())?;
+    let mut at = past_escape(bytes, tag_end)?;
     let flags = View::u32_be_at(bytes, at)?;
     at = at.checked_add(4)?;
     let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
@@ -652,11 +649,9 @@ pub(super) fn attribute_identifiers(
     let mut index = BTreeMap::new();
     for offset in 0..bytes.len() {
         let candidate = (|| {
-            let mut at = offset.checked_add(2)?;
-            (bytes.get(offset..at) == Some(&[0x00, 0x4f])).then_some(())?;
-            if bytes.get(at) == Some(&0xff) {
-                at = at.checked_add(1)?;
-            }
+            let tag_end = offset.checked_add(2)?;
+            (bytes.get(offset..tag_end) == Some(&[0x00, 0x4f])).then_some(())?;
+            let mut at = past_escape(bytes, tag_end)?;
             let name_len = usize::try_from(View::u32_be_at(bytes, at)?).ok()?;
             at = at.checked_add(4)?;
             let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
@@ -752,11 +747,9 @@ fn definition_prefix_at(
     offset: usize,
     identifiers: &BTreeMap<u32, Option<AttributeIdentifier<'_>>>,
 ) -> Option<Result<DefinitionPrefix, NonNullXmt>> {
-    let mut at = offset.checked_add(2)?;
-    (bytes.get(offset..at) == Some(&[0x00, 0x50])).then_some(())?;
-    if bytes.get(at) == Some(&0xff) {
-        at = at.checked_add(1)?;
-    }
+    let tag_end = offset.checked_add(2)?;
+    (bytes.get(offset..tag_end) == Some(&[0x00, 0x50])).then_some(())?;
+    let mut at = past_escape(bytes, tag_end)?;
     let field_count = View::u32_be_at(bytes, at)?;
     at = at.checked_add(4)?;
     let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
@@ -864,10 +857,7 @@ pub(crate) fn tag_values_start(bytes: &[u8], offset: usize) -> bool {
 /// The count of the counted record at `offset` and the offset after its
 /// non-null identity.
 fn counted_payload_at(bytes: &[u8], offset: usize) -> Option<(usize, usize)> {
-    let mut at = offset.checked_add(2)?;
-    if bytes.get(at) == Some(&0xff) {
-        at = at.checked_add(1)?;
-    }
+    let mut at = past_escape(bytes, offset.checked_add(2)?)?;
     let count = usize::try_from(View::u32_be_at(bytes, at)?).ok()?;
     at = at.checked_add(4)?;
     NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
