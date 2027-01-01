@@ -647,3 +647,102 @@ fn an_edge_with_an_identity_of_its_own_keeps_the_two_faces_that_bound_it() {
     assert_eq!(reader.edge_faces_in(10..20), None);
     assert_eq!(reader.edge_faces_in(20..30), None);
 }
+
+/// A reference from byte 0 on to a component of class `component`, with the copy `class` of the
+/// `points`, each of three f64, that an entity of another document has.
+fn read_copy(component: &str, class: &str, points: &[[f64; 3]]) -> Option<WalkedProjection> {
+    const COPY: usize = 64;
+    const POINT: usize = 24;
+    let mut bytes = vec![0; COPY];
+    bytes.extend(
+        points
+            .iter()
+            .flatten()
+            .flat_map(|value| value.to_le_bytes()),
+    );
+    let end = bytes.len();
+    let object = |class: &str, at, body| Trace {
+        class: class.into(),
+        body,
+        at,
+    };
+    crate::test_support::carchive::read_with(&bytes, None, |reader| {
+        reader.open.push(("sgExtEnt_c".into(), 2));
+        reader.trace.push(object("moSketchExtRef_w", 4, 6));
+        reader.trace.push(object(component, 6, 8));
+        reader
+            .trace
+            .push(object("moContextChainComponent_c", 8, 10));
+        reader.trace.push(object(class, 60, COPY));
+        if class != POINT_COPY_CLASS {
+            let starts = (0..points.len()).map(|index| COPY + index * POINT);
+            let starts = starts.map(|at| object(POINT_COPY_CLASS, at - 2, at));
+            reader.trace.extend(starts);
+        }
+        reader.ends.insert(4, end);
+        for (at, own, instance) in [(8, false, "Frame-1"), (20, true, "Plate-1")] {
+            reader.contexts.push(WalkedContext {
+                at,
+                own,
+                path: std::sync::Arc::new(ComponentPath {
+                    assembly: "Rig.SLDASM".to_owned(),
+                    instances: vec![instance.to_owned()],
+                    configuration: None,
+                }),
+            });
+        }
+        let curve = WalkedEntity::SketchCurve {
+            sketch: 7,
+            handle: "sgLineHandle".to_owned(),
+            slot: 3,
+        };
+        reader.sketch_curves.insert(6, curve);
+        let pointer = Ptr::Obj {
+            class: "moSketchExtRef_w".into(),
+            value: V::None,
+        };
+        reader.note_projection(4, &pointer);
+        reader.projections.pop()
+    })
+}
+
+#[test]
+fn a_reference_to_another_document_keeps_its_path_and_its_copy() {
+    let [start, end, center] = [[0.01, 0.0, 0.0], [0.0, 0.01, 0.0], [0.0; 3]];
+    for (class, points, held) in [
+        (
+            "moPointBackedUpData_c",
+            &[start][..],
+            HeldCopy::Point(start),
+        ),
+        (
+            "moLineBackedUpData_c",
+            &[start, end],
+            HeldCopy::Line([start, end]),
+        ),
+        (
+            "moArcBackedUpData_c",
+            &[start, end, center],
+            HeldCopy::Arc {
+                ends: [start, end],
+                center,
+            },
+        ),
+    ] {
+        let projection = read_copy(SKETCH_ENTITY_CLASS, class, points).expect("a projection");
+        // The number of the sketch is that of the other document and names no sketch of this one.
+        assert_eq!(projection.entity, None, "{class}");
+        let copied = projection.copied.expect("an entity of another document");
+        assert_eq!(copied.held, Some(held), "{class}");
+        assert_eq!(copied.component.class, SKETCH_ENTITY_CLASS);
+        assert_eq!(copied.component.lists, [[7, 3]]);
+        let instance = |path: &Option<std::sync::Arc<ComponentPath>>| {
+            path.as_ref().map(|path| path.instances.concat())
+        };
+        let ForeignEntity { target, own } = &copied.component.place;
+        assert_eq!(instance(target).as_deref(), Some("Frame-1"));
+        assert_eq!(instance(own).as_deref(), Some("Plate-1"));
+    }
+    let short = read_copy(SKETCH_ENTITY_CLASS, "moLineBackedUpData_c", &[start]);
+    assert_eq!(short.and_then(|read| read.copied?.held), None);
+}

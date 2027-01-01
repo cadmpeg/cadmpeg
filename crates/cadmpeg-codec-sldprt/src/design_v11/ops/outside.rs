@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The rows of the sketch relation tables that name entities outside their sketch.
 
+use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId};
@@ -9,26 +10,31 @@ use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, Derivation, DerivationMode, Operand, Planar, PlanarCurve, SketchConstraint,
     SketchEntity, SketchOffset, SketchRelation, SketchSpace,
 };
-use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, Selection};
+use cadmpeg_ir::design::selection::{
+    Anchor, OrderedSelection, PickTarget, Picked, Selection, Witness,
+};
 use cadmpeg_ir::design::stated_relation::Statement;
 use cadmpeg_ir::eval::sketch_offset::EndFrames;
 use cadmpeg_ir::eval::{nurbs_pcurve_contains_point, SpanBasis};
+use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FinitePoint2;
-use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, Length};
 
 use super::super::swept::Context;
 use super::agreement::{agrees, Reach};
 use super::picks::TEMPORARY_AXIS_CLASS;
 use super::sizes::{Value, LENGTH};
 use super::{Out, Reader};
-use crate::carchive::reader::{WalkedEntity, WalkedProjection};
+use crate::carchive::reader::{HeldCopy, WalkedCopy, WalkedEntity, WalkedProjection};
 use crate::design_read::relations::{ArrayKind, RowRelations};
 use crate::resolved_features::relation_table::{
     EQUAL_CURVATURE, EQUAL_TANGENT, INTERSECTION, OFFSET_EDGE, SKETCH_OFFSET,
 };
+use crate::stored::NATIVE_TO_IR;
 
 /// The end of the id of the second relation of a coradial row.
 const EQUAL_TAIL: &str = "equal";
@@ -46,6 +52,9 @@ pub(super) const USE_EDGE: u32 = 32;
 
 /// The end of the id of the second relation of a point at an intersection.
 const SECOND_CURVE_TAIL: &str = "second";
+
+/// The largest distance of a copied point from the plane of its sketch, in metres.
+const EPS_COPY_HEIGHT: f64 = 1.0e-9;
 
 /// An operand of a row: an entity of its sketch, or what the row names outside it.
 #[derive(Debug, Clone)]
@@ -194,7 +203,7 @@ pub(in crate::design_v11) fn rows(
 
 /// The operand that `place` states. `None` where the design has no name for what lies outside.
 pub(super) fn place_operand(
-    reader: &Reader<'_>,
+    reader: &mut Reader<'_>,
     place: &Place,
     read: &RowRelations,
     at: &Anchor,
@@ -520,6 +529,34 @@ fn piece_of(piece: &PcurveNurbs, whole: &PcurveNurbs) -> bool {
     })
 }
 
+/// The geometry that `held` states in the sketch of `frame`.
+fn witness(frame: &FrameValue, held: &HeldCopy) -> Option<Witness> {
+    let place = |[u, v, w]: [f64; 3]| {
+        if w.abs() > EPS_COPY_HEIGHT {
+            return None;
+        }
+        let [u, v] = [u, v].map(|value| value * NATIVE_TO_IR);
+        FinitePoint3::new(frame.model_point(Point2::new(u, v)))
+    };
+    let mut witness = Witness::default();
+    match *held {
+        HeldCopy::Point(point) => witness.point = Some(place(point)?),
+        HeldCopy::Line([start, end]) => witness.endpoints = Some([place(start)?, place(end)?]),
+        HeldCopy::Arc {
+            ends: [start, end],
+            center,
+        } => {
+            let [start, end, center] = [place(start)?, place(end)?, place(center)?];
+            let radius = start.get().vector_from(center.get()).norm();
+            let (axis, across) = (*frame.z_axis.as_raw(), *frame.x_axis.as_raw());
+            let circle = CircleCurve::try_new(center.get(), axis, across, radius).ok()?;
+            witness.curves = vec![InlineCurve::Circle(circle)];
+            witness.endpoints = (start != end).then_some([start, end]);
+        }
+    }
+    Some(witness)
+}
+
 impl Reader<'_> {
     /// The offset of the second operand from the first, which is the older curve. The distance is
     /// the one that `measure` gives, bound to the dimension `size` where that has its value.
@@ -563,10 +600,13 @@ impl Reader<'_> {
 
     /// The pick of what a record projected from outside its sketch names.
     pub(super) fn projected(
-        &self,
+        &mut self,
         projection: &WalkedProjection,
         read: &RowRelations,
     ) -> Option<Picked> {
+        if let Some(copied) = &projection.copied {
+            return self.copied(copied);
+        }
         let entity = projection.entity.as_ref()?;
         match entity {
             WalkedEntity::SketchPoint { sketch, slot, .. } => self
@@ -602,6 +642,19 @@ impl Reader<'_> {
         }
     }
 
+    /// The entity of another document that a reference of this sketch names, with the copy of its
+    /// geometry that the reference keeps.
+    fn copied(&mut self, copied: &WalkedCopy) -> Option<Picked> {
+        let context = self.context;
+        let frame = context.sketch_of.get(&self.feature.id);
+        let frame = frame.and_then(|sketch| context.frames.get(sketch));
+        let witness = frame
+            .zip(copied.held.as_ref())
+            .and_then(|(frame, held)| witness(frame, held));
+        let picked = self.foreign_copy(&copied.component, witness.is_some())?;
+        Some(Picked { witness, ..picked })
+    }
+
     /// The entity of the record at `slot` of the records of `kind` of the sketch `source`.
     fn sketch_record(
         &self,
@@ -624,7 +677,8 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::scalar::{Angle, PositiveLength, UnitVector2};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::{Angle, FiniteVector3, PositiveLength, UnitVector2};
     use cadmpeg_test_support::ids::mint;
 
     fn entity(name: &str) -> SketchEntityId {
@@ -638,6 +692,48 @@ mod tests {
     fn model() -> Operand<Planar> {
         let pick = Picked::new(PickTarget::Native { within: None });
         Operand::Model(Box::new(Selection::one(Anchor::Input, pick)))
+    }
+
+    #[test]
+    fn a_copy_lies_in_the_frame_of_its_sketch() {
+        let at = |x, y, z| Point3::new(x, y, z);
+        let frame = FrameValue::from_normal_and_u_axis(
+            FinitePoint3::new(at(5.0, 0.0, 0.0)).unwrap(),
+            FiniteVector3::new(Vector3::new(0.0, -1.0, 0.0)).unwrap(),
+            FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        )
+        .unwrap();
+        let near = |a: FinitePoint3, b: Point3| a.get().vector_from(b).norm() < 1.0e-9;
+        let [start, end] = [[0.002, 0.0, 0.0], [0.0, 0.002, 0.0]];
+
+        let point = witness(&frame, &HeldCopy::Point(end)).unwrap();
+        assert!(near(point.point.unwrap(), at(5.0, 0.0, 2.0)));
+        assert!(point.endpoints.is_none() && point.curves.is_empty());
+
+        let line = witness(&frame, &HeldCopy::Line([start, end])).unwrap();
+        let [first, last] = line.endpoints.unwrap();
+        assert!(near(first, at(7.0, 0.0, 0.0)) && near(last, at(5.0, 0.0, 2.0)));
+
+        let center = [0.0; 3];
+        let arc = |ends| witness(&frame, &HeldCopy::Arc { ends, center }).unwrap();
+        for (held, open) in [(arc([start, end]), true), (arc([start, start]), false)] {
+            let [InlineCurve::Circle(circle)] = held.curves.as_slice() else {
+                panic!("a circle: {:?}", held.curves)
+            };
+            assert!((circle.radius().get() - 2.0).abs() < 1.0e-9);
+            // The arc runs from its first end to its second about the normal of the sketch.
+            assert!(
+                circle
+                    .frame()
+                    .axis()
+                    .as_raw()
+                    .dot(Vector3::new(0.0, -1.0, 0.0))
+                    > 0.999
+            );
+            assert_eq!(held.endpoints.is_some(), open);
+        }
+        // A point off the plane of the sketch is not in its frame.
+        assert!(witness(&frame, &HeldCopy::Point([0.0, 0.0, 0.01])).is_none());
     }
 
     #[test]

@@ -965,6 +965,29 @@ pub(crate) struct WalkedProjection {
     /// Whether the record names the temporary axis of the entity.
     pub(crate) axis: bool,
     pub(crate) entity: Option<WalkedEntity>,
+    /// The entity of another document that the record names.
+    pub(crate) copied: Option<WalkedCopy>,
+}
+
+/// An entity of another document, and the copy of its geometry that the reference keeps.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedCopy {
+    /// The class of the component, and the identities that it holds.
+    pub(crate) component: ForeignVertex,
+    pub(crate) held: Option<HeldCopy>,
+}
+
+/// The copy of an entity, in metres, in the frame of the sketch that refers to it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum HeldCopy {
+    Point([f64; 3]),
+    Line([[f64; 3]; 2]),
+    /// An arc that runs counter-clockwise about the sketch normal from the first end to the
+    /// second, or a circle where the ends are one point.
+    Arc {
+        ends: [[f64; 3]; 2],
+        center: [f64; 3],
+    },
 }
 
 /// The most identifiers of one body.
@@ -1198,6 +1221,9 @@ const HANDLE_RUN: [u8; 12] = [
     0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
 ];
 const HELD_LINE_REACH: usize = 64;
+/// The end of the names of the classes that hold a copy of the geometry of an entity.
+const COPY_SUFFIX: &str = "BackedUpData_c";
+const POINT_COPY_CLASS: &str = "moPointBackedUpData_c";
 
 const REFERENCE_CLASSES: &[&str] = &["moFaceRef_c", "moEdgeRef_c", "moVertexRef_c"];
 /// The identities of a curve of a sketch that others trim; the first word is its chain
@@ -3476,6 +3502,7 @@ impl<'b> Reader<'b> {
                 slot,
                 held: None,
             };
+            self.sketch_curves.insert(at, point.clone());
             self.entities.insert(at, Some(point));
         }
     }
@@ -3503,11 +3530,86 @@ impl<'b> Reader<'b> {
             .pointed_at(reference_at, pointer)
             .and_then(|at| self.trace.iter().rev().find(|object| object.at == at));
         let axis = reference.is_some_and(|object| &*object.class == "moTempAxisRef_w");
-        let entity = reference.map(|object| object.body).and_then(|at| {
-            let curve = || self.sketch_curves.get(&at).cloned();
-            self.component(at).or_else(curve)
+        let copied = reference.and_then(|reference| self.copied(reference));
+        let entity = reference
+            .filter(|_| copied.is_none())
+            .map(|object| object.body)
+            .and_then(|at| {
+                let curve = || self.sketch_curves.get(&at).cloned();
+                self.component(at).or_else(curve)
+            });
+        self.projections.push(WalkedProjection {
+            at,
+            axis,
+            entity,
+            copied,
         });
-        self.projections.push(WalkedProjection { at, axis, entity });
+    }
+
+    /// The entity of another document that `reference` names through a context component.
+    fn copied(&self, reference: &Trace) -> Option<WalkedCopy> {
+        let span = reference.at..*self.ends.get(&reference.at)?;
+        let place = |own| {
+            let mut contexts = self.contexts.iter();
+            contexts
+                .find(|context| span.contains(&context.at) && context.own == own)
+                .map(|context| context.path.clone())
+        };
+        let target = Some(place(false)?);
+        let component = self.trace.iter().rev();
+        let component = component
+            .take_while(|object| object.at >= reference.at)
+            .find(|object| object.at == reference.body)?;
+        let lists = match self.sketch_curves.get(&component.at) {
+            Some(WalkedEntity::SketchCurve { sketch, slot, .. }) => {
+                vec![vec![*sketch, u32::from(*slot)]]
+            }
+            Some(WalkedEntity::SketchPoint { sketch, slot, .. }) => {
+                let slot = slot.map(u32::from);
+                vec![std::iter::once(*sketch).chain(slot).collect()]
+            }
+            _ => self.lists_in(span.clone()).unwrap_or_default(),
+        };
+        Some(WalkedCopy {
+            component: ForeignVertex {
+                class: component.class.to_string(),
+                lists,
+                place: ForeignEntity {
+                    target,
+                    own: place(true),
+                },
+            },
+            held: self.held_copy(span),
+        })
+    }
+
+    /// The copy of the geometry of an entity that the reference in `span` keeps.
+    fn held_copy(&self, span: std::ops::Range<usize>) -> Option<HeldCopy> {
+        let first = self
+            .trace
+            .iter()
+            .rposition(|object| object.at == span.start)?;
+        let mut objects = self.trace.get(first..)?.iter();
+        let copy = objects.find(|object| object.class.ends_with(COPY_SUFFIX))?;
+        let position = |object: &Trace| {
+            let second = object.body.checked_add(size_of::<f64>())?;
+            let third = second.checked_add(size_of::<f64>())?;
+            let value = |at| self.pf64(at).ok().filter(|value| value.is_finite());
+            Some([value(object.body)?, value(second)?, value(third)?])
+        };
+        let mut points = objects
+            .filter(|object| &*object.class == POINT_COPY_CLASS)
+            .map(position);
+        let mut point = || points.next().flatten();
+        match &*copy.class {
+            POINT_COPY_CLASS => position(copy).map(HeldCopy::Point),
+            "moLineBackedUpData_c" => Some(HeldCopy::Line([point()?, point()?])),
+            "moArcBackedUpData_c" => Some(HeldCopy::Arc {
+                ends: [point()?, point()?],
+                center: point()?,
+            }),
+            _ => None,
+        }
     }
 
     /// Keep the line `slot` of the sketch `sketch` that the component being read names, where its
