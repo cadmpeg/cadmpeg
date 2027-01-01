@@ -526,6 +526,8 @@ const DIRECTED_LEAD: [u8; 2] = [3, 0];
 const DIRECTED_PLANE_REST: usize = 16;
 /// The zero bytes that can stand before that u16 after the direction's line.
 const DIRECTED_LINE_ZEROS: usize = 8;
+/// The bytes that can stand before that u16 in place of the zero bytes: a flag at +1.
+const DIRECTED_LINE_FLAGGED: [u8; 6] = [0, 1, 0, 0, 0, 0];
 const END_TYPE_LAST: u32 = 9;
 
 /// Whether an end spec's header and its two end types stand at `at`: u16 `0`, the direction
@@ -547,6 +549,10 @@ fn header_at(r: &Reader<'_>, at: usize) -> bool {
 fn directed_header(r: &Reader<'_>, at: usize) -> Option<usize> {
     std::iter::once(DIRECTED_PLANE_REST)
         .chain(0..=r.zero_run(at, DIRECTED_LINE_ZEROS))
+        .chain(
+            r.eq(at, &DIRECTED_LINE_FLAGGED)
+                .then_some(DIRECTED_LINE_FLAGGED.len()),
+        )
         .filter_map(|lead| at.checked_add(lead))
         .find(|&lead| {
             r.eq(lead, &DIRECTED_LEAD)
@@ -1231,7 +1237,7 @@ pub(crate) fn id_list_box_end(r: &Reader<'_>, values: &[V]) -> Res<Option<V>> {
 mod tests {
     use super::{end_references, end_target, endspec};
     use crate::carchive::reader::{Stop, Trace, WalkedEndTarget, WalkedEntity, V};
-    use crate::test_support::carchive::{read_with, read_with_classes};
+    use crate::test_support::carchive::{declaration, read_with, read_with_classes};
     use cadmpeg_test_support::bytes::push_fields;
     use std::collections::HashMap;
 
@@ -1240,6 +1246,44 @@ mod tests {
     /// The from-end specification that follows the end, and ten bytes in all.
     const NEXT: &str = "02 80 11*8";
     const TAIL: &str = "01 00 00 f64:0.25 00*48 u32:1 00*8";
+
+    /// An up-to-surface end that opens with a direction on a line: the reference, the handle block
+    /// of its line, the line's range, point and unit direction, the bytes `rest` and u16 `3`.
+    fn line_directed(rest: &str) -> (Vec<u8>, usize) {
+        let mut bytes = declaration("moDirectionSpec_c");
+        push_fields(
+            &mut bytes,
+            "01 00*6 00*22 01 00*8 00*17 i32:-12345 i32:-12345 i32:-12345 00*4 u32:17000 00*12 \
+             ff*4 f64:0 f64:0.7 f64:0.3 f64:0.1 f64:-0.2 f64:-1 f64:0 f64:0",
+        );
+        push_fields(&mut bytes, rest);
+        push_fields(&mut bytes, "u16:3");
+        let header = bytes.len();
+        push_fields(&mut bytes, "00*2 u32:1 00*4 u32:1 00*2 u32:1 00*4 00*10");
+        (bytes, header)
+    }
+
+    #[test]
+    fn a_directed_end_reads_its_header_with_and_without_the_flag_after_its_line() {
+        for (rest, direction) in [
+            ("00*6", Some([-1.0, 0.0, 0.0])),
+            ("00 01 00*4", Some([-1.0, 0.0, 0.0])),
+            ("00 02 00*4", None),
+            ("01 00*5", None),
+        ] {
+            let (bytes, header) = line_directed(rest);
+            let spec = read_with(&bytes, Some(17000), |reader| {
+                // A rest of neither form reads as a plain end or stops.
+                let read = endspec(reader).is_ok();
+                reader.end_specs.pop().filter(|_| read)
+            });
+            let read = spec.as_ref().and_then(|spec| spec.direction);
+            assert_eq!(read, direction, "{rest}");
+            if direction.is_some() {
+                assert_eq!(spec.map(|spec| spec.header), Some(header), "{rest}");
+            }
+        }
+    }
 
     /// A point reference, its handle block and its point.
     fn vertex(x: f64) -> String {
