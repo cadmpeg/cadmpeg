@@ -41,8 +41,7 @@ use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use super::{
     boundary_use_carrier, carrier_pieces_contain, chosen_regions, distance, edge_piece,
     full_circle, oriented_loops, parallel_vectors, refined_samples, ring_bounds, sides_of_middle,
-    unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, NetOutline, PlaneFrame,
-    Sampled, Step, SIDE_OFFSET,
+    Aabb2, HistoricalTopologyIndex, NetOutline, PlaneFrame, Sampled, Step, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
 use crate::design::geometry::elliptical_arcs::EllipticalArcs;
@@ -767,12 +766,12 @@ struct Change {
 }
 
 impl Change {
-    /// The change between the state `previous` and the state `state` of an
-    /// Extrude, and the topology before it.
+    /// The change between the states of an Extrude, the later one first, and
+    /// the topology before it.
     fn of_step(
         frame: &PlaneFrame,
         resolution: ScopedExtrudeProfileResolution<'_>,
-        (state, previous): (i64, i64),
+        states: (i64, i64),
         travel: &ExtrudeTravel,
     ) -> Option<(Self, Arc<AsmHistoricalTopology>)> {
         let adds = match travel.operation {
@@ -780,9 +779,8 @@ impl Change {
             DesignExtrudeOperation::Join | DesignExtrudeOperation::NewBody => true,
             DesignExtrudeOperation::Intersect => return None,
         };
-        let histories = resolution.histories;
-        let (before, after) = unique_state_pair_with_envelopes(histories, previous, state)?;
-        let step = Step::of(histories, (state, previous))?;
+        let step = Step::of(resolution.histories, states)?;
+        let (before, after) = step.pair_with_envelopes()?;
         let delta = &step.transition.topology;
         let tolerance = resolution.linear_tolerance;
         let change = Self::of(frame, [&before, &after], delta, adds, tolerance)?;
