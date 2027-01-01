@@ -11,11 +11,15 @@ pub mod tokens;
 pub(crate) mod variable_blend;
 
 #[cfg(test)]
+use crate::brep::AsmBrep;
+#[cfg(test)]
 use crate::sab::{Record, Token};
 #[cfg(test)]
 use crate::stream_error::{StreamError, StreamFailure};
 #[cfg(test)]
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+#[cfg(test)]
+use cadmpeg_ir::Exactness;
 
 #[cfg(test)]
 pub(crate) fn with_service_context<T>(
@@ -25,6 +29,27 @@ pub(crate) fn with_service_context<T>(
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())?;
     Ok(use_context(&ctx))
+}
+
+/// Whether the annotations of `brep` give the record `id` a provenance, its
+/// exactness, and whether they mark its geometry derived.
+#[cfg(test)]
+pub(crate) fn annotated_origin(brep: &AsmBrep, id: &str) -> (bool, Exactness, bool) {
+    let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::new();
+    crate::brep::annotations::annotate(&mut annotations, &brep.annotation_records, |stream| {
+        cadmpeg_ir::StreamName::try_from(stream.to_owned()).expect("stream name")
+    })
+    .expect("the annotations are admitted");
+    let annotations = annotations.build();
+    let note = annotations.exactness().get(id);
+    (
+        annotations.provenance.contains_key(id),
+        note.map_or(
+            Exactness::ByteExact,
+            cadmpeg_ir::annotations::ExactnessNote::entity,
+        ),
+        note.is_some_and(|note| note.fields().contains_key("geometry")),
+    )
 }
 
 /// A quarter circle that the record states only as a parameter line on a

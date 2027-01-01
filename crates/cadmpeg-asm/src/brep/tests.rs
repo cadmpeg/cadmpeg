@@ -24,7 +24,6 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{EdgeId, FaceId, LoopId, RegionId, ShellId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Loop, Shell};
-use cadmpeg_ir::Exactness;
 use std::collections::HashMap;
 
 const FORMAT: IdFormat = crate::asm_format!("f3d");
@@ -680,82 +679,12 @@ fn null_curve_apex_edge_is_a_point_edge_of_a_solid() {
         let rim = edge_by_record(&brep, 13).curve().expect("rim curve");
         assert_eq!(brep.curves.len(), 2);
         assert_eq!(
-            origin(&brep, carrier.as_str()),
-            (false, Exactness::Derived, false)
+            crate::test_support::annotated_origin(&brep, carrier.as_str()),
+            (false, cadmpeg_ir::Exactness::Derived, false)
         );
         assert_eq!(
-            origin(&brep, rim.as_str()),
-            (true, Exactness::ByteExact, false)
-        );
-    })
-    .expect("fixture is within the service input limit");
-}
-
-/// Whether the annotations of `brep` give the record `id` a provenance, its
-/// exactness, and whether they mark its geometry derived.
-fn origin(brep: &AsmBrep, id: &str) -> (bool, Exactness, bool) {
-    let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::new();
-    super::annotations::annotate(&mut annotations, &brep.annotation_records, |stream| {
-        cadmpeg_ir::StreamName::try_from(stream.to_owned()).expect("stream name")
-    })
-    .expect("the annotations are admitted");
-    let annotations = annotations.build();
-    let note = annotations.exactness().get(id);
-    (
-        annotations.provenance.contains_key(id),
-        note.map_or(
-            Exactness::ByteExact,
-            cadmpeg_ir::annotations::ExactnessNote::entity,
-        ),
-        note.is_some_and(|note| note.fields().contains_key("geometry")),
-    )
-}
-
-/// `cadir-v11.md` §3.2: a record that the source does not store has no
-/// provenance and is derived as a whole. A stored record keeps its provenance,
-/// also when the decoder computes its geometry.
-#[test]
-fn the_reversed_copy_of_a_computed_curve_has_no_source_record() {
-    const CURVE: &str = "f3d:brep:entity#17";
-    const REVERSED: &str = "f3d:brep:entity#17:reversed";
-
-    let source = String::from_utf8(CONE_WITH_POINT_APEX_SAT.to_vec())
-        .expect("ASCII fixture")
-        .replace("$15 0 $15 6.283185307179586", "$15 0 $15 1")
-        .replace(
-            "$16 1 $16 0 $12 $-1 forward",
-            "$16 -1 $16 0 $12 $17 reversed",
-        );
-    let source = source.as_bytes();
-    crate::test_support::with_service_context(source, |ctx| {
-        let parsed = crate::sat::parse(ctx, source).expect("synthetic SAT stream");
-        let header = parsed.header.as_kernel_header();
-        let decoded = |records: &[Record]| {
-            let brep = super::decode_with_header(
-                ctx,
-                records,
-                source,
-                Some(&header),
-                "stream",
-                FORMAT,
-                DecodePurpose::Model,
-            )
-            .expect("synthetic cone decodes");
-            let curves: Vec<_> = brep.curves.iter().map(|curve| curve.id.as_str()).collect();
-            assert_eq!(curves, [REVERSED, CURVE]);
-            brep
-        };
-
-        let stored = decoded(&parsed.records);
-        assert_eq!(origin(&stored, CURVE), (true, Exactness::ByteExact, false));
-
-        let mut records = parsed.records.clone();
-        records[17] = crate::test_support::cacheless_par_int_cur_record(17);
-        let computed = decoded(&records);
-        assert_eq!(origin(&computed, CURVE), (true, Exactness::ByteExact, true));
-        assert_eq!(
-            origin(&computed, REVERSED),
-            (false, Exactness::Derived, false)
+            crate::test_support::annotated_origin(&brep, rim.as_str()),
+            (true, cadmpeg_ir::Exactness::ByteExact, false)
         );
     })
     .expect("fixture is within the service input limit");

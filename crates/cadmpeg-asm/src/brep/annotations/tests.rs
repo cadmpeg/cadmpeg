@@ -243,6 +243,68 @@ fn a_computed_range_and_a_computed_shape_state_derived_fields() {
     );
 }
 
+/// `cadir-v11.md` §3.2: a record that the source does not store has no
+/// provenance and is derived as a whole. A stored record keeps its provenance,
+/// also when the decoder computes its geometry.
+#[test]
+fn the_reversed_copy_of_a_computed_curve_has_no_source_record() {
+    use crate::brep::DecodePurpose;
+    use crate::test_support::{
+        annotated_origin, cacheless_par_int_cur_record, with_service_context,
+    };
+    use cadmpeg_ir::Exactness;
+
+    const CURVE: &str = "f3d:brep:entity#17";
+    const REVERSED: &str = "f3d:brep:entity#17:reversed";
+
+    let source = String::from_utf8(crate::brep::tests::CONE_WITH_POINT_APEX_SAT.to_vec())
+        .expect("ASCII fixture")
+        .replace("$15 0 $15 6.283185307179586", "$15 0 $15 1")
+        .replace(
+            "$16 1 $16 0 $12 $-1 forward",
+            "$16 -1 $16 0 $12 $17 reversed",
+        );
+    let source = source.as_bytes();
+    with_service_context(source, |ctx| {
+        let parsed = crate::sat::parse(ctx, source).expect("synthetic SAT stream");
+        let header = parsed.header.as_kernel_header();
+        let decoded = |records: &[Record]| {
+            let brep = crate::brep::decode_with_header(
+                ctx,
+                records,
+                source,
+                Some(&header),
+                "stream",
+                crate::asm_format!("f3d"),
+                DecodePurpose::Model,
+            )
+            .expect("synthetic cone decodes");
+            let curves: Vec<_> = brep.curves.iter().map(|curve| curve.id.as_str()).collect();
+            assert_eq!(curves, [REVERSED, CURVE]);
+            brep
+        };
+
+        let stored = decoded(&parsed.records);
+        assert_eq!(
+            annotated_origin(&stored, CURVE),
+            (true, Exactness::ByteExact, false)
+        );
+
+        let mut records = parsed.records.clone();
+        records[17] = cacheless_par_int_cur_record(17);
+        let computed = decoded(&records);
+        assert_eq!(
+            annotated_origin(&computed, CURVE),
+            (true, Exactness::ByteExact, true)
+        );
+        assert_eq!(
+            annotated_origin(&computed, REVERSED),
+            (false, Exactness::Derived, false)
+        );
+    })
+    .expect("fixture is within the service input limit");
+}
+
 #[test]
 fn an_inspection_builds_and_charges_only_the_annotations_of_unknown_records() {
     use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
