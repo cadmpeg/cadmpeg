@@ -430,6 +430,11 @@ impl Document {
             &self.ir.design.features,
         );
         index.body_tails = self.body_tails.clone();
+        index.mirrors = super::super::component_mirror::Items::new(
+            &self.records,
+            &self.definitions,
+            &self.occurrences,
+        );
         let mut read = Read::new(&index, &self.sketches, &ids, scope);
         if !self.ir.design.containers.is_empty() {
             read.order = Some(super::super::read::FeatureOrder::new(
@@ -483,7 +488,10 @@ impl Document {
             &mut features,
             &[],
             &BTreeMap::new(),
-            &self.records,
+            (
+                &self.records,
+                &super::super::component_mirror::Items::default(),
+            ),
             places,
             spanned,
         );
