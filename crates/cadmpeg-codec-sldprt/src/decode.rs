@@ -411,6 +411,7 @@ fn decode_scan_with_workers(
     }
     if ctx.wants(Product::ModelingHistory) {
         design_losses(ctx, &ir, &read, &mut report, Some(&native))?;
+        name_timeline_features(&ir, &mut report.losses);
     }
     let decoded = decode_result(
         ctx,
@@ -422,6 +423,20 @@ fn decode_scan_with_workers(
         retention,
     )?;
     Ok((decoded, read))
+}
+
+/// Makes a loss about a history record that the timeline holds as a feature name that feature.
+/// A record without a feature keeps its own id.
+fn name_timeline_features(ir: &CadIr, losses: &mut [cadmpeg_ir::report::loss::LossNote]) {
+    let features = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| Some((feature.native_ref.as_ref()?.as_str(), feature.id.as_str())))
+        .collect::<HashMap<_, _>>();
+    for loss in losses {
+        loss.map_subjects(|id| features.get(id).copied().unwrap_or(id).to_owned());
+    }
 }
 
 struct BuiltIr {

@@ -12,7 +12,9 @@
 //! severity from the code so the two cannot drift apart across sites, and it
 //! leaves only the per-instance message to the caller.
 //!
+use std::collections::HashSet;
 use std::fmt::Display;
+use std::hash::Hash;
 
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::report::{
@@ -739,14 +741,16 @@ impl SldprtLossCode {
         self.note(format!("{record}: {text}")).with_entity(record)
     }
 
-    /// One note about each of `records`.
-    pub(crate) fn notes_about<'a, R: Display + 'a, I: IntoIterator<Item = &'a R>>(
+    /// One note about each of `records`, however often `records` holds it.
+    pub(crate) fn notes_about<'a, R: Display + Eq + Hash + 'a, I: IntoIterator<Item = &'a R>>(
         self,
         records: I,
         text: &'a str,
     ) -> impl Iterator<Item = LossNote> + use<'a, R, I> {
+        let mut noted = HashSet::new();
         records
             .into_iter()
+            .filter(move |record| noted.insert(*record))
             .map(move |record| self.note_about(record, text))
     }
 }
@@ -769,6 +773,15 @@ mod tests {
     use cadmpeg_ir::report::Severity;
 
     use super::SldprtLossCode;
+
+    #[test]
+    fn a_record_that_a_list_holds_twice_gets_one_note() {
+        let entities: Vec<_> = SldprtLossCode::DesignInContextCopyUnread
+            .notes_about(&["a", "b", "a"], "text")
+            .map(|note| note.entity)
+            .collect();
+        assert_eq!(entities, [Some("a".to_owned()), Some("b".to_owned())]);
+    }
 
     #[test]
     fn code_strings_are_pinned() {
