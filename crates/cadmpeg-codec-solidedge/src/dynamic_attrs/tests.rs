@@ -653,3 +653,54 @@ fn skips_inconsistent_part_phy_props_and_accounts_without_root() {
     let mut ir = CadIr::empty();
     assert!(run_project(&bytes, &[], &mut ir).is_none());
 }
+
+#[test]
+fn an_object_that_two_streams_name_differently_stays_unnamed() {
+    let tt = build_typetable(base_classes());
+    let (c0, sm0) = build_cluster_and_map(0, &[]);
+    let (meta, sm1) = build_cluster_and_map(
+        1,
+        &[
+            (0x2000, 0, typelib_body("partattr.tlb")),
+            (0x2001, 1, table_body(&[(GUID_NAME_UTF16, 0x2002)])),
+            (0x2002, 2, def_body(0, &[TAG_UTF16])),
+        ],
+    );
+    let named = |cid: u32, name: &str| {
+        let payload = attr_values_payload(&[Some(&utf16_nul(name))]);
+        build_cluster_and_map(cid, &[(cid << 12, 3, attr_obj_body(10, 0, &payload))])
+    };
+    let (uncl, sm2) = named(2, "First");
+    let (refa, sm3) = named(3, "Second");
+    let (phys, sm4) = named(4, "First");
+    let ct = build_clustertable(&[
+        ("PSMcluster0", &[0]),
+        (METADATA_STREAM, &[1]),
+        (UNCLUSTERED_STREAM, &[2]),
+        (REF_ATTR_STREAM, &[3]),
+        (PHYS_ATTR_STREAM, &[4]),
+    ]);
+    let bytes = build_cfb(&[
+        ("PSMtypetable", tt),
+        ("PSMclustertable", ct),
+        ("PSMcluster0", c0),
+        ("PSMspacemap/0x00000000", sm0),
+        (METADATA_STREAM, meta),
+        ("PSMspacemap/0x00002000", sm1),
+        (UNCLUSTERED_STREAM, uncl),
+        ("PSMspacemap/0x00004000", sm2),
+        (REF_ATTR_STREAM, refa),
+        ("PSMspacemap/0x00006000", sm3),
+        (PHYS_ATTR_STREAM, phys),
+        ("PSMspacemap/0x00008000", sm4),
+    ]);
+    let mut ir = CadIr::empty();
+    ir.design.features.push(Feature::new(
+        feature_id(10),
+        FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Extrude)),
+    ));
+
+    run_with_empty_root(&bytes, &[], &mut ir);
+
+    assert_eq!(ir.design.features[0].name, None);
+}

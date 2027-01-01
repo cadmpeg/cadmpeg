@@ -653,6 +653,7 @@ fn a_triangulated_face_set_selects_its_points_through_pn_index() {
     };
     let points: Vec<[f64; 3]> = mesh
         .vertices()
+        .into_iter()
         .map(|point| [point.get().x, point.get().y, point.get().z])
         .collect();
     assert_eq!(
