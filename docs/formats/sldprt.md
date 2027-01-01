@@ -5205,6 +5205,10 @@ A flexible sub-assembly also has records whose paths start in its own document. 
 
 A choice that differs from the component's own state is an override of the root occurrence, with the path below it and `visible` (CADIR §8.1). When one reference does not lead to an object of its class, a list with more than one component has no state, or two `Contents/CMgr` sections differ, no choice is transferred. One `assembly.nested-visibility-not-transferred` loss counts the choices that are not transferred.
 
+### 11.12 Components that the assembly cuts
+
+A feature of an assembly can cut its components. `Attachments/Config-<N>_caBodyPartition_<key>` holds the bodies that one component has after these cuts in configuration `N`, as a Parasolid partition (§3) in the frame of the part document. `<key>` is sixteen hexadecimal digits. No record that names the component of a key is known, so the reader places none of these bodies: the component keeps the bodies of its part document, and the reader reports `assembly.cut-components-not-placed`.
+
 ## 12. Codec digests
 
 The `SourceFidelity.codec_digests` of a SLDPRT decode (CADIR §3.1, Rule B) holds the SHA-256 digests below. Each digest covers the canonical JSON of the records its row names, as the decode states them; `sldprt_pmi_local_sha256` covers their compact JSON. Each covers values computed with floating-point functions.
