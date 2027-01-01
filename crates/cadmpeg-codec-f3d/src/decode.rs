@@ -4969,13 +4969,18 @@ fn file_definition(
             .iter()
             .filter(|definition| !definition.is_root())
             .map(|definition| &definition.id)
-            .filter(|definition| !placed.contains(definition))
+            .filter(|definition| held.contains(definition) && !placed.contains(definition))
             .filter(own)
             .collect();
     }
     let mut top = top.into_iter();
     match (top.next(), top.next()) {
         (Some(definition), None) => Some(definition.clone()),
+        (None, _) => model
+            .product_definitions
+            .iter()
+            .find(|definition| definition.is_root())
+            .map(|definition| definition.id.clone()),
         _ => None,
     }
 }
