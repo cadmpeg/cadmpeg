@@ -1107,7 +1107,7 @@ mod tests {
     }
 
     /// f3d.md: the axis of the edge meets the start face at the face point, and
-    /// the carrier position lies elsewhere.
+    /// the carrier position lies beside that axis, or on it away from the face.
     #[test]
     fn a_face_point_on_the_axis_of_an_edge_places_the_hole_away_from_the_carrier() {
         const EDGE: [f64; 3] = [3.0, 1.5, 2.6];
@@ -1116,7 +1116,7 @@ mod tests {
             &[(5, EDGE), (17, B)],
             &[(17, A), (5, EDGE), (17, B)],
         ] {
-            for position in [A, [2.9, 1.5, 7.0]] {
+            for position in [A, [2.9, 1.5, 7.0], [3.0, 1.5, 7.0]] {
                 let hole = carrier(19, position, points);
                 assert_eq!(entry_points(&hole), Some(vec![B]), "{points:?}");
                 for location in &hole.locations {
