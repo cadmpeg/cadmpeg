@@ -3126,7 +3126,7 @@ impl<'a> Read<'a> {
             return None;
         }
         let along = if plane.is_some() {
-            super::datum::work_plane(datum, &self.tolerances)?.normal
+            super::datum::component_plane(datum, &self.tolerances)?.normal
         } else {
             crate::design::datum::axis::direction(datum)?
         };
@@ -3257,7 +3257,7 @@ impl<'a> Read<'a> {
             .entity(scope, record)
             .filter(|selection| selection.secondary().is_none())?;
         if let Some(plane) = self.work_plane(scope, selection) {
-            return super::datum::work_plane(plane, &self.tolerances);
+            return super::datum::component_plane(plane, &self.tolerances);
         }
         let OriginEntity::Plane(ordinal) = self.origin_entity(scope, selection.primary_identity)?
         else {

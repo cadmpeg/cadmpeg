@@ -1021,6 +1021,7 @@ fn decode_header_chunk(
                         work_plane_construction: None,
                         input_selections: None,
                         work_plane_entity: None,
+                        work_plane_component_transform: None,
                     });
                 }
             }

@@ -577,6 +577,11 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(deserialize_work_plane_entity, u32, "work_plane_entity");
 cadmpeg_core::named_optional_field!(
+    deserialize_work_plane_component_transform,
+    SketchPlacementMatrix,
+    "work_plane_component_transform"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_work_plane_input_selections,
     Vec<DesignWorkPlaneInput>,
     "work_plane_input_selections"
@@ -2119,6 +2124,12 @@ struct WorkPlaneFrameWire {
     #[serde(default, deserialize_with = "deserialize_work_plane_entity")]
     #[serde(rename = "work_plane_entity")]
     entity: Option<u32>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_work_plane_component_transform"
+    )]
+    #[serde(rename = "work_plane_component_transform")]
+    component_transform: Option<SketchPlacementMatrix>,
 }
 
 fn frame_from_wire<R, T>(
@@ -2150,8 +2161,10 @@ where
     D: serde::Deserializer<'de>,
 {
     cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: WorkPlaneFrameWire| {
-        let extras_absent =
-            wire.construction.is_none() && wire.input_selections.is_none() && wire.entity.is_none();
+        let extras_absent = wire.construction.is_none()
+            && wire.input_selections.is_none()
+            && wire.entity.is_none()
+            && wire.component_transform.is_none();
         frame_from_wire(
             "work_plane",
             (wire.transform, wire.transform_offset),
@@ -2169,6 +2182,7 @@ where
                     work_plane_construction: wire.construction,
                     input_selections: wire.input_selections,
                     work_plane_entity: wire.entity,
+                    work_plane_component_transform: wire.component_transform,
                 }
             },
         )
@@ -2564,6 +2578,10 @@ pub struct DesignWorkPlaneTransform {
     /// Record of the constructed plane entity that references the scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_plane_entity: Option<u32>,
+    /// The frame of the constructed plane entity, in the component that owns
+    /// the `WorkPlane`, where it is another frame than `work_plane_transform`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_plane_component_transform: Option<SketchPlacementMatrix>,
 }
 
 /// One input that a `WorkPlane` scope's reference table names.
@@ -4994,6 +5012,16 @@ impl DesignParameterScope {
             .map(|frame| frame.work_plane_transform)
     }
 
+    /// The frame of the plane in the component that owns the `WorkPlane`.
+    /// [`Self::work_plane_transform`] is in the component of its inputs.
+    pub fn work_plane_component_transform(&self) -> Option<SketchPlacementMatrix> {
+        self.work_plane_frame().map(|frame| {
+            frame
+                .work_plane_component_transform
+                .unwrap_or(frame.work_plane_transform)
+        })
+    }
+
     pub fn work_plane_reference(&self) -> Option<u32> {
         self.work_plane_frame()
             .and_then(|frame| frame.reference.as_ref().map(|r| r.work_plane_reference))
@@ -5036,6 +5064,7 @@ impl DesignParameterScope {
             work_plane_construction: None,
             input_selections: None,
             work_plane_entity,
+            work_plane_component_transform: None,
         }));
     }
 

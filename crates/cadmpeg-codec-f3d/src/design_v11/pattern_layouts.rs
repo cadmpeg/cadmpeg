@@ -851,7 +851,7 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
     let placement = elsewhere.and_then(plane_placement);
     let (pick, resolved) = match plane {
         Some(plane) => {
-            let resolved = super::datum::work_plane(plane, &source.read.tolerances)
+            let resolved = super::datum::component_plane(plane, &source.read.tolerances)
                 .and_then(|plane| placed(plane, placement));
             if resolved.is_some()
                 && stored.plane_scope_record_index.is_none()
