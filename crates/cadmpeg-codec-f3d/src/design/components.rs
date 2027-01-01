@@ -2508,9 +2508,9 @@ impl ComponentInserts {
             });
             if construction.is_none() {
                 inserts.assumed_containers.push(&scope.id);
-                if matches!(
+                if !matches!(
                     scope.canonical_name_frame_length(),
-                    Some(256 | 257 | 261 | 267 | 271 | 275 | 385 | 389 | 399)
+                    Some(272 | 276 | 400 | 404)
                 ) {
                     inserts.frame_assumptions.push(F3dLossCode::ComponentInsertLegacyFrameAssumed.note(format!(
                         "{} uses its legacy scope-local insertion frame as its unresolved occurrence frame, with the current pose assumed equal to the insertion frame (DR-792).", scope.id

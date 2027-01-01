@@ -8025,10 +8025,6 @@ pub(crate) mod component_insert_matrix_scope_400_prefix {
 pub(crate) mod component_insert_matrix_scope_404_prefix {
     /// Offset of `occurrence_identity` (`u64`, little-endian). Spec §3.1.
     pub(crate) const OCCURRENCE_IDENTITY: usize = 29;
-    /// Offset of `zero_after_identity` (`bytes[4]`). Spec §3.1.
-    pub(crate) const ZERO_AFTER_IDENTITY: usize = 37;
-    /// Offset of `relation_reference` (`bytes[5]`). Spec §3.1.
-    pub(crate) const RELATION_REFERENCE: usize = 41;
     /// Offset of `transform` (`f64[16]`, little-endian). Spec §3.1.
     #[cfg(test)]
     pub(crate) const TRANSFORM: usize = 54;
