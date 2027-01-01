@@ -84,7 +84,7 @@ pub(super) fn report(
                 })
                 .collect::<NamedRecords>();
             format!(
-                " {} of them are derived base scope(s) that name the owner of a derived base feature and have no part in it: {results}.",
+                " {} of them are derived base scope(s) that name the owner of a derived base feature and are outside the group of that feature: {results}.",
                 beside.len()
             )
         };
@@ -434,31 +434,52 @@ mod tests {
             .unwrap();
             scope
         };
-        let mut repeated = scope(10, (1, 2));
-        repeated.derived_base_owner =
-            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                "record_index": located(OWNER), "repeat_offset": 0
-            }))
-            .unwrap();
+        let member = |record: u32, states: (i64, i64)| {
+            let mut scope = scope(record, states);
+            scope.derived_base_owner =
+                cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                    "record_index": located(OWNER), "repeat_offset": 0
+                }))
+                .unwrap();
+            scope
+        };
+        let mut other_stream = run(16, OWNER);
+        other_stream.id = other_stream.id.replace(STREAM, "f3d:Other/BulkStream.dat");
         let scopes = vec![
-            repeated,
+            member(10, (1, 2)),
             pair(11, OWNER),
             run(12, OWNER),
             pair(13, OWNER + 1),
             run(14, OWNER + 2),
+            member(15, (2, 3)),
+            other_stream,
         ];
         let records = Records {
             design_parameter_scopes: scopes.clone(),
             ..Default::default()
         };
-        // The scopes with a feature, and the ones that the decode reports.
-        for (stated, reported) in [
-            (&[10][..], &[(11, "[111]"), (12, "[112, 113]")][..]),
-            (&[10, 11], &[(12, "[112, 113]")]),
-            (&[10, 11, 12], &[]),
-            (&[11, 13], &[]),
-            (&[], &[]),
+        // The scopes with a feature, the ones that the decode lists as features,
+        // and the ones that it reports.
+        for (stated, listed, reported) in [
+            (&[10][..], &[][..], &[(11, "[111]"), (12, "[112, 113]")][..]),
+            (&[10], &[11], &[(11, "[111]"), (12, "[112, 113]")]),
+            (&[10, 11], &[], &[(12, "[112, 113]")]),
+            (&[10, 11, 12], &[], &[]),
+            (&[11, 13], &[], &[]),
+            (&[], &[], &[]),
         ] {
+            let stored = scopes
+                .iter()
+                .filter(|scope| listed.contains(&scope.record_index))
+                .map(|scope| Feature {
+                    scope,
+                    id: crate::record_ids::neutral_feature_id(scope),
+                    ordinal: 0,
+                    name: "Derived Base Feature".into(),
+                    suppressed: false,
+                    sketch: None,
+                })
+                .collect::<Vec<_>>();
             let mut design = Design::default();
             for scope in scopes
                 .iter()
@@ -474,11 +495,11 @@ mod tests {
             }
             let mut losses = Vec::new();
             let none = BTreeSet::new();
-            report(&records, &[], &design, &none, [None; 2], &mut losses);
-            let Some(((first, _), _)) = reported.split_first() else {
+            report(&records, &stored, &design, &none, [None; 2], &mut losses);
+            if reported.is_empty() {
                 assert!(losses.is_empty(), "{stated:?}: {losses:#?}");
                 continue;
-            };
+            }
             let [loss] = &losses[..] else {
                 panic!("{stated:?}: one loss: {losses:#?}");
             };
@@ -487,7 +508,6 @@ mod tests {
                 .iter()
                 .map(|(record, _)| format!("{STREAM}:design-parameter-scope#{record}"))
                 .collect::<Vec<_>>();
-            assert!(ids[0].ends_with(&first.to_string()));
             assert!(loss.message.starts_with(&format!("{} ", reported.len())));
             assert!(loss
                 .message
