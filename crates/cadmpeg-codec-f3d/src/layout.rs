@@ -7958,7 +7958,7 @@ pub(crate) mod remove_instance_state_run {
 /// Spec §3.1. Record length 76 B.
 ///
 /// ```text
-/// Offsets are relative to the end of the item kind, for a tail without a custom label. A label of L code units moves each later offset by 2L. The decoder assumes this form (DR-4344).
+/// Offsets are relative to the end of the item kind, for a tail without a custom label. A label of L code units moves each later offset by 2L. The decoder assumes this form (DR-4344). In a `Base Feature` scope that a paste object owns, an eleven-byte reference to the object stands at offset 74 in place of the null closing slot, and the size is 86.
 /// ```
 pub(crate) mod unslotted_item_tail {
     /// Record length in bytes. Spec §3.1.

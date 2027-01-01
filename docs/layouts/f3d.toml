@@ -33945,7 +33945,7 @@ kind = "byte"
 section = "3.1"
 anchor = "the 76-byte form is the plain 77-byte form without the zero byte of the null reference slot"
 size = 76
-note = "Offsets are relative to the end of the item kind, for a tail without a custom label. A label of L code units moves each later offset by 2L. The decoder assumes this form (DR-4344)."
+note = "Offsets are relative to the end of the item kind, for a tail without a custom label. A label of L code units moves each later offset by 2L. The decoder assumes this form (DR-4344). In a `Base Feature` scope that a paste object owns, an eleven-byte reference to the object stands at offset 74 in place of the null closing slot, and the size is 86."
 
 [[record.field]]
 name = "ordinal"
