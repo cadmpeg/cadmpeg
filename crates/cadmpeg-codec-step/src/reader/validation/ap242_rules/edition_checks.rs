@@ -1295,7 +1295,7 @@ pub(super) fn check_configuration_control_and_effectivity(
         input,
         exchange,
         1.0,
-        &std::collections::BTreeMap::new(),
+        &crate::reader::product::placement::UsagePlacements::default(),
     );
     if decoded.records.is_empty() {
         out.emit(

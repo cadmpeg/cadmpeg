@@ -3071,29 +3071,20 @@ mapped-item link through an occurrence-owned `SHAPE_REPRESENTATION`,
 §F.2.3 defines the context-dependent link through
 `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` and the
 `representation_relationship_with_transformation` between the child and
-parent representations. Neither alternative has precedence over the other.
-CADIR decision: a neutral occurrence admits exactly one resolved
-`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` placement. If more than one resolved
-relationship targets the same usage, the placement is ambiguous even when the
-transforms are equal. The decoder admits no neutral occurrence for that usage,
-retains the `NEXT_ASSEMBLY_USAGE_OCCURRENCE` and every ambiguous
-`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` as named opaque source records. The
-usage gives up with `record.undecoded`, and the give-up names each ambiguous
-relationship. The decoder never
-substitutes an identity transform or selects a relation from Part 21 record
-order or numeric entity identifiers. A missing or otherwise unresolved sole
-relationship remains an unresolved placement.
-CADIR decision: when one usage has one or more resolved context-dependent
-placements and one or more resolved occurrence-owned mapped placements, the
-placement is ambiguous even when all transforms are equal. The decoder admits
-no neutral occurrence for that usage, retains the usage and every direct
-context-dependent placement relation and occurrence-owned
-`SHAPE_DEFINITION_REPRESENTATION` relation that supplied a qualifying mapped
-candidate as named opaque source records. The usage gives up with
-`record.undecoded`, and the give-up names each ambiguous relation. The
-decoder never gives one assembly mechanism
-precedence over the other or selects a mechanism from Part 21 record order or
-numeric entity identifiers.
+parent representations. The standard gives neither alternative precedence.
+CADIR decision: the placement of a usage follows the
+[order of the placement statements](#order-of-the-placement-statements). The
+two alternatives share its first rank. If more than one resolved statement of
+that rank names the same usage, the placement is ambiguous even when the
+transforms are equal: several relationships between the products' own
+representations, several occurrence-owned mapped items, or one of each. The
+decoder admits no neutral occurrence for that usage, and retains the
+`NEXT_ASSEMBLY_USAGE_OCCURRENCE` and every
+`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` and occurrence-owned
+`SHAPE_DEFINITION_REPRESENTATION` that competes for it as named opaque source
+records. The usage gives up with `record.undecoded`, and the give-up names each
+of them. The decoder never substitutes an identity transform or selects a
+statement from Part 21 record order or numeric entity identifiers.
 ISO 10303-43 §4.4.18 defines `representation_map.mapped_representation` as
 the representation mapped by a `MAPPED_ITEM`. ISO 10303-41 §23.4.7 defines
 `SHAPE_DEFINITION_REPRESENTATION` as the association of a shape representation
@@ -3457,25 +3448,23 @@ join to it, in either direction:
 - **Several definitions:** a group with more than one representation that a
   `SHAPE_DEFINITION_REPRESENTATION` names leaves the endpoint unresolved. This
   covers a path through another product, and a child and a parent in one group.
-- **Transformation:** an untransformed link and a transformation between the
-  same two representations contradict each other. A
-  `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` that joins two members of
-  the group, directly or over other representations, leaves the endpoint
-  unresolved. One that joins the child and the parent beside the occurrence
-  relationship does the same. The relationship that places another usage states
-  no relation between the members. A group does not extend over a transformation
-  or over a plain `REPRESENTATION_RELATIONSHIP`.
+- **Transformation:** a `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` that
+  joins two members of the group, directly or over other representations, states
+  a second relation of their frames beside the untransformed links, and leaves
+  the endpoint unresolved. One that joins the child and the parent beside the
+  occurrence relationship does the same. The reader does not compare the
+  transformation with the links, so a unit transformation, which agrees with
+  them, has the same result. The relationship of a usage places a component,
+  and counts as such a transformation only where it joins two members of one
+  group. A group does not extend over a transformation or over a plain
+  `REPRESENTATION_RELATIONSHIP`.
 
-An endpoint stands for a definition representation only for a usage that has no
-other placement of its own: a resolved relationship between the
-representations that the `SHAPE_DEFINITION_REPRESENTATION` records name, or a
-`MAPPED_ITEM` in the representation of the usage, precedes it. Several resolved
-relationships that reach the product definitions through such endpoints place
-nothing. An occurrence without a placement charges
-`product.nauo-placement-unresolved`.
-
-If neither order, or both orders, identifies the child and parent
-representations, the occurrence placement is unresolved.
+If neither order of the endpoints identifies the child and parent
+representations, the relationship states no placement. The same holds where both
+orders do, except for a usage that relates a product definition to itself: there
+CADIR takes `rep_1` as the component, as ISO/TS 10303-1345 does, and charges
+`product.occurrence-placement-inferred` where the opposite order gives another
+placement.
 
 An `ADVANCED_BREP_SHAPE_REPRESENTATION` contains at least one
 `MANIFOLD_SOLID_BREP` or `MAPPED_ITEM`. Manifold solid B-reps, mapped items,
@@ -3485,6 +3474,40 @@ and `AXIS2_PLACEMENT_3D` records form its item set. Its solid shells contain
 not satisfy the required solid-or-mapped-item member. Solid and non-solid geometry can
 belong to separate representations joined by a
 `SHAPE_REPRESENTATION_RELATIONSHIP`.
+
+### Order of the placement statements
+
+Several records can state a placement for one
+`NEXT_ASSEMBLY_USAGE_OCCURRENCE`. CADIR decision: the strongest rank that holds
+exactly one statement places the usage.
+
+| Rank | Statement | Loss when it places the usage |
+| --- | --- | --- |
+| 1 | Relationship between the two products' own representations, or a `MAPPED_ITEM` in the representation of the usage | none |
+| 2 | Relationship through a linked representation, in one context | none |
+| 3 | Relationship through a linked representation, in two contexts | `product.occurrence-placement-inferred` |
+| 4 | `MAPPED_ITEM` in the representation of the assembly | `product.occurrence-placement-inferred` |
+
+- **Several statements of one rank:** at rank 1 the usage is ambiguous, and no
+  lower rank places it. At another rank they state nothing, also when they are
+  equal, and the next rank decides. Equal mapped items of the assembly are one
+  statement.
+- **Another placement:** each statement of another rank that differs from the
+  placement charges `product.occurrence-placement-contradicted`, which names it.
+  A `MAPPED_ITEM` of the assembly names no usage, so its difference from rank 1
+  charges nothing. Two placements are equal where their translations agree
+  within 0.001 mm and the images of the axes within 1e-6: a direction with six
+  decimals has this rounding, and it moves a point one metre from the origin by
+  0.001 mm.
+- **No placement of its own:** a record that names the usage and for which no
+  placement resolves states nothing. Where another statement places the usage,
+  it charges `product.occurrence-placement-unread`, which names the record.
+- **No statement:** the occurrence has no placement and charges
+  `product.nauo-placement-unresolved`, which names the records that state none.
+
+The document and the configuration-control record take the same answer. A usage
+that has no occurrence, because its definition is its own component or no root
+definition reaches it, keeps its placement in the record.
 
 ### Tessellated representations
 
@@ -4849,11 +4872,12 @@ and risk consequences into the `step` native `configuration_control` arena.
   `configuration.missing-target` on overlapping intervals, removed effectivity
   references, or unknown revision targets without silently choosing the latest
   revision.
-- The placement of a managed occurrence is the placement that the product
-  structure resolves for the same `NEXT_ASSEMBLY_USAGE_OCCURRENCE`. A usage
-  without a resolved placement states none. The writer relates the shape
-  representation of the component view, as `rep_1`, to the one of the assembly
-  view, as `rep_2`. It writes no placement for an occurrence without one, and
+- The placement of a managed occurrence is the placement that the
+  [order of the placement statements](#order-of-the-placement-statements) gives
+  the same `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, also where the document has no
+  occurrence of it. An ambiguous usage and one without a placement state none.
+  The writer relates the shape representation of the component view, as `rep_1`,
+  to the one of the assembly view, as `rep_2`. It writes no placement for an occurrence without one, and
   none for a placement that is not a proper rigid motion, which it charges
   `occurrence.placement-not-rigid`.
 - Occurrence-scoped edits update only the target occurrence transform without

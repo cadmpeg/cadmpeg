@@ -617,7 +617,7 @@ fn decode_exchange_mode(
             input,
             exchange,
             geometry.value.length_unit_record.factor_to_mm,
-            &product.value.placements_by_usage,
+            &product.value.placements,
         );
         session.body.losses.append(&mut config_control.losses);
         session.typed_records.append(config_control.claims);

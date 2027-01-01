@@ -724,6 +724,21 @@ fn translations(record: &StepConfigurationControlRecord, name: &str) -> Vec<Opti
         .collect()
 }
 
+/// The placements of the managed copies of a usage. A managed copy keeps the
+/// identifier that the usage has in the source, and the usage that the writer
+/// adds for a neutral occurrence has the occurrence identity.
+fn placements_of_source_usage(
+    record: &StepConfigurationControlRecord,
+    id: &str,
+) -> Vec<Option<[f64; 16]>> {
+    record
+        .occurrences
+        .iter()
+        .filter(|occurrence| occurrence.occurrence_id == id)
+        .map(|occurrence| occurrence.transform)
+        .collect()
+}
+
 /// The component lists its origin at (3, 0, 0), and the assembly lists the
 /// targets (10, 0, 0) and (0, 20, 0). The second relation runs from the
 /// assembly to the component.
@@ -762,18 +777,61 @@ fn a_managed_occurrence_without_a_placement_states_none() {
     assert_eq!(translations(&record, "first"), [None]);
     assert_eq!(translations(&record, "second"), [Some([-3.0, 20.0, 0.0])]);
 
-    // '1' is the identifier of the usage in the source, which the managed copy
-    // keeps. The usage of the neutral occurrence has the occurrence identity.
     let reopened = round_trip_config(&bytes, StepSchema::Ap242Edition3);
-    assert_eq!(
-        reopened
-            .occurrences
-            .iter()
-            .filter(|occurrence| occurrence.occurrence_id == "1")
-            .map(|occurrence| occurrence.transform)
-            .collect::<Vec<_>>(),
-        [None]
-    );
+    assert_eq!(placements_of_source_usage(&reopened, "1"), [None]);
+}
+
+/// The usage "first" makes the component a part of itself, in which the
+/// component stands at (10, 0, 0) - (3, 0, 0). No root definition reaches the
+/// usage, and the document has no occurrence of it.
+#[test]
+fn a_managed_occurrence_of_a_product_in_itself_keeps_its_placement() {
+    let bytes = controlled_assembly(&[
+        ("'1','first','',#12,#32,$", "'1','first','',#32,#32,$"),
+        (
+            "REPRESENTATION_RELATIONSHIP('','',#35,#15) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#42)",
+            "REPRESENTATION_RELATIONSHIP('','',#35,#35) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#42)",
+        ),
+    ]);
+    let expected = Some([7.0, 0.0, 0.0]);
+    let (record, losses) = decode_config(&bytes);
+    assert_eq!(translations(&record, "first"), [expected]);
+    assert!(losses.contains(&StepLossCode::OccurrencePlacementInferred.kind()));
+
+    let reopened = round_trip_config(&bytes, StepSchema::Ap242Edition3);
+    assert_eq!(translations(&reopened, "first"), [expected]);
+}
+
+/// Two products that use each other have no root definition, so the document
+/// has no occurrence of them.
+#[test]
+fn a_managed_occurrence_that_no_root_reaches_keeps_its_placement() {
+    let bytes = controlled_assembly(&[
+        ("'2','second','',#12,#32,$", "'2','second','',#32,#12,$"),
+        (
+            "REPRESENTATION_RELATIONSHIP('','',#35,#15) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#52)",
+            "REPRESENTATION_RELATIONSHIP('','',#15,#35) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#52)",
+        ),
+    ]);
+    let (record, _) = decode_config(&bytes);
+    let reopened = round_trip_config(&bytes, StepSchema::Ap242Edition3);
+    for record in [record, reopened] {
+        assert_eq!(translations(&record, "first"), [Some([7.0, 0.0, 0.0])]);
+        assert_eq!(translations(&record, "second"), [Some([-3.0, 20.0, 0.0])]);
+    }
+}
+
+/// Two relations of the usage compete, so neither is its placement.
+#[test]
+fn a_managed_occurrence_with_competing_placements_states_none() {
+    let bytes = controlled_assembly(&[(
+        "#44=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#43,#41);",
+        "#44=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#43,#41);
+#45=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#43,#41);",
+    )]);
+    let (record, _) = decode_config(&bytes);
+    assert_eq!(translations(&record, "first"), [None]);
+    assert_eq!(translations(&record, "second"), [Some([-3.0, 20.0, 0.0])]);
 }
 
 /// `AXIS2_PLACEMENT_3D` states no scale.
@@ -798,4 +856,7 @@ fn a_scaled_managed_occurrence_is_reported_by_the_writer() {
             .collect::<Vec<_>>(),
         [StepLossCode::OccurrencePlacementNotRigid.kind()]
     );
+
+    let reopened = round_trip_config(&bytes, StepSchema::Ap242Edition3);
+    assert_eq!(placements_of_source_usage(&reopened, "1"), [None]);
 }

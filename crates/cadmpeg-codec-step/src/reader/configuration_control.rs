@@ -11,7 +11,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::transform::Transform;
 
 use crate::configuration_control::{
     canonicalize_record, config_control_identity, sha256_hex, validate_configuration_control,
@@ -31,6 +30,7 @@ use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
 use super::claims::Claims;
+use super::product::placement::UsagePlacements;
 use super::{RecordExt, ValueExt};
 
 pub(super) struct ConfigurationControlDecodeOutput {
@@ -647,7 +647,7 @@ fn collect_occurrences(
     exchange: &Exchange,
     record: &mut StepConfigurationControlRecord,
     view_key_by_ref: &BTreeMap<u64, (String, String, String, String)>,
-    placements_by_usage: &BTreeMap<u64, Transform>,
+    placements: &UsagePlacements,
 ) {
     let mut nauo_ids: Vec<u64> = exchange
         .entities("NEXT_ASSEMBLY_USAGE_OCCURRENCE")
@@ -674,7 +674,7 @@ fn collect_occurrences(
             .unwrap_or_default();
         let ref_des = partial_str(exchange, raw, "NEXT_ASSEMBLY_USAGE_OCCURRENCE", 5);
         let physical_item_id = parse_kv_map(&desc).remove("physical_item");
-        let transform = placements_by_usage.get(&id).map(|placement| {
+        let transform = placements.transform(id).map(|placement| {
             let mut rows = [0.0; 16];
             for (slot, value) in rows.iter_mut().zip(placement.rows().into_iter().flatten()) {
                 *slot = value;
@@ -1530,7 +1530,7 @@ pub(super) fn decode(
     input: &[u8],
     exchange: &Exchange,
     unit_scale: f64,
-    placements_by_usage: &BTreeMap<u64, Transform>,
+    placements: &UsagePlacements,
 ) -> ConfigurationControlDecodeOutput {
     let mut record = StepConfigurationControlRecord {
         id: config_control_identity("document"),
@@ -1580,7 +1580,7 @@ pub(super) fn decode(
         &view_key_by_ref,
         &mut found_explicit_config,
     );
-    collect_occurrences(exchange, &mut record, &view_key_by_ref, placements_by_usage);
+    collect_occurrences(exchange, &mut record, &view_key_by_ref, placements);
     collect_documents_and_inspections(
         exchange,
         &mut record,

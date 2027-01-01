@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The order of the placement statements in `docs/formats/step.md`.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use cadmpeg_ir::report::loss::LossKind;
+
+use crate::loss::StepLossCode;
+use crate::test_support::exchange::decode_patched;
+
+/// The child definition has the representation #23 and the root #22, both in
+/// the context #21. The usage #12 has the `PRODUCT_DEFINITION_SHAPE` #13, and
+/// #34 is the origin.
+const ASSEMBLY: &str = include_str!("../../../../tests/fixtures/ap242_assembly.p21");
+
+const CONTRADICTED: StepLossCode = StepLossCode::OccurrencePlacementContradicted;
+const INFERRED: StepLossCode = StepLossCode::OccurrencePlacementInferred;
+const UNREAD: StepLossCode = StepLossCode::OccurrencePlacementUnread;
+const UNRESOLVED: StepLossCode = StepLossCode::NauoPlacementUnresolved;
+
+#[derive(Clone, Copy, Debug)]
+enum Source {
+    Direct,
+    UsageItem,
+    Link,
+    LinkAcrossContexts,
+    AssemblyItem,
+    /// A relation from a representation that no link joins to a definition.
+    LeadsNowhere,
+}
+use Source::{AssemblyItem, Direct, LeadsNowhere, Link, LinkAcrossContexts, UsageItem};
+
+/// The records of `source` from number `id`, which state the translation `x`,
+/// and the item that they add to the representation of the root.
+fn records(source: Source, id: u32, x: f64) -> (String, Option<u32>) {
+    let [target, own, link, operator, relation, last] =
+        [id + 1, id + 2, id + 3, id + 4, id + 5, id + 6];
+    let mut text = format!(
+        "#{id}=CARTESIAN_POINT('',({x:?},0.,0.));
+#{target}=AXIS2_PLACEMENT_3D('',#{id},#32,#33);\n"
+    );
+    let mut end = own;
+    match source {
+        Direct => end = 23,
+        LeadsNowhere => writeln!(text, "#{own}=SHAPE_REPRESENTATION('',(),#21);").unwrap(),
+        Link | LinkAcrossContexts => {
+            let context = if matches!(source, Link) { 21 } else { 39 };
+            writeln!(
+                text,
+                "#{own}=SHAPE_REPRESENTATION('',(),#{context});
+#{link}=SHAPE_REPRESENTATION_RELATIONSHIP('','',#23,#{own});"
+            )
+            .unwrap();
+        }
+        UsageItem | AssemblyItem => {
+            writeln!(
+                text,
+                "#{own}=REPRESENTATION_MAP(#34,#23);
+#{link}=MAPPED_ITEM('',#{own},#{target});"
+            )
+            .unwrap();
+            if matches!(source, AssemblyItem) {
+                return (text, Some(link));
+            }
+            writeln!(
+                text,
+                "#{relation}=SHAPE_REPRESENTATION('',(#{link}),#21);
+#{last}=SHAPE_DEFINITION_REPRESENTATION(#13,#{relation});"
+            )
+            .unwrap();
+            return (text, None);
+        }
+    }
+    writeln!(
+        text,
+        "#{operator}=ITEM_DEFINED_TRANSFORMATION('','',#34,#{target});
+#{relation}=(REPRESENTATION_RELATIONSHIP('','',#{end},#22) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{operator}) SHAPE_REPRESENTATION_RELATIONSHIP());
+#{last}=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{relation},#13);"
+    )
+    .unwrap();
+    (text, None)
+}
+
+#[derive(Debug, PartialEq)]
+enum Placement {
+    At(f64),
+    Unplaced,
+    NoOccurrence,
+}
+use Placement::{At, NoOccurrence, Unplaced};
+
+/// The placement of the usage and the losses about it, in the order of their
+/// codes.
+fn answer(text: &str, root_items: &[u32]) -> (Placement, BTreeSet<LossKind>) {
+    let root_items = root_items
+        .iter()
+        .map(|item| format!("#{item}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let result = decode_patched(
+        ASSEMBLY,
+        &[
+            (
+                "#38=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#37,#13);",
+                "#39=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#20)) REPRESENTATION_CONTEXT('other','3D'));",
+            ),
+            (
+                "#36=ITEM_DEFINED_TRANSFORMATION('','',#34,#35);
+#37=(REPRESENTATION_RELATIONSHIP('','',#23,#22) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());\n",
+                "",
+            ),
+            (
+                "'root shape',()",
+                &format!("'root shape',({root_items})"),
+            ),
+        ],
+        text,
+    );
+    let placement = result
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.name.as_deref() == Some("Placed child"))
+        .map_or(NoOccurrence, |occurrence| {
+            occurrence
+                .transform
+                .map_or(Unplaced, |transform| At(transform.rows()[0][3]))
+        });
+    let about_placement = [CONTRADICTED, INFERRED, UNREAD, UNRESOLVED]
+        .map(StepLossCode::kind)
+        .into_iter()
+        .chain([cadmpeg_ir::unknown::part::record_undecoded_kind()])
+        .collect::<BTreeSet<_>>();
+    let charged = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.clone())
+        .filter(|code| about_placement.contains(code))
+        .collect();
+    (placement, charged)
+}
+
+/// Asserts the answer for `stated` in both orders of the records, which are
+/// also both orders of the record numbers.
+#[track_caller]
+fn assert_answer(stated: &[(Source, f64)], placement: &Placement, losses: &[StepLossCode]) {
+    let mut expected = losses
+        .iter()
+        .map(|code| code.kind())
+        .collect::<BTreeSet<_>>();
+    if *placement == NoOccurrence {
+        expected.insert(cadmpeg_ir::unknown::part::record_undecoded_kind());
+    }
+    let mut ordered = stated.to_vec();
+    for _ in 0..2 {
+        let mut text = String::new();
+        let mut root_items = Vec::new();
+        for (id, &(source, x)) in (100..).step_by(10).zip(&ordered) {
+            let (records, item) = records(source, id, x);
+            text.push_str(&records);
+            root_items.extend(item);
+        }
+        let (found, charged) = answer(&text, &root_items);
+        assert_eq!(found, *placement, "{ordered:?}");
+        assert_eq!(charged, expected, "{ordered:?}");
+        ordered.reverse();
+    }
+}
+
+/// Each pair of sources: the placement, then the losses where both state 25,
+/// and where the second states 40.
+#[test]
+fn every_pair_of_sources_has_the_answer_of_the_stronger_one() {
+    let pairs: [(Source, Source, Placement, &[_], &[_]); 15] = [
+        (Direct, Direct, NoOccurrence, &[], &[]),
+        (Direct, UsageItem, NoOccurrence, &[], &[]),
+        (UsageItem, UsageItem, NoOccurrence, &[], &[]),
+        (Direct, Link, At(25.0), &[], &[CONTRADICTED]),
+        (Direct, LinkAcrossContexts, At(25.0), &[], &[CONTRADICTED]),
+        (Direct, AssemblyItem, At(25.0), &[], &[]),
+        (UsageItem, Link, At(25.0), &[], &[CONTRADICTED]),
+        (
+            UsageItem,
+            LinkAcrossContexts,
+            At(25.0),
+            &[],
+            &[CONTRADICTED],
+        ),
+        (UsageItem, AssemblyItem, At(25.0), &[], &[]),
+        (Link, Link, Unplaced, &[UNRESOLVED], &[UNRESOLVED]),
+        (Link, LinkAcrossContexts, At(25.0), &[], &[CONTRADICTED]),
+        (Link, AssemblyItem, At(25.0), &[], &[CONTRADICTED]),
+        (
+            LinkAcrossContexts,
+            LinkAcrossContexts,
+            Unplaced,
+            &[UNRESOLVED],
+            &[UNRESOLVED],
+        ),
+        (
+            LinkAcrossContexts,
+            AssemblyItem,
+            At(25.0),
+            &[INFERRED],
+            &[INFERRED, CONTRADICTED],
+        ),
+        (
+            LeadsNowhere,
+            LeadsNowhere,
+            Unplaced,
+            &[UNRESOLVED],
+            &[UNRESOLVED],
+        ),
+    ];
+    for (first, second, placement, agreeing, contradicting) in &pairs {
+        assert_answer(&[(*first, 25.0), (*second, 25.0)], placement, agreeing);
+        assert_answer(&[(*first, 25.0), (*second, 40.0)], placement, contradicting);
+    }
+    assert_answer(
+        &[(AssemblyItem, 25.0), (AssemblyItem, 25.0)],
+        &At(25.0),
+        &[INFERRED],
+    );
+    assert_answer(
+        &[(AssemblyItem, 25.0), (AssemblyItem, 40.0)],
+        &Unplaced,
+        &[UNRESOLVED],
+    );
+}
+
+#[test]
+fn a_relation_that_leads_nowhere_is_named_beside_the_source_that_places_the_usage() {
+    for (source, losses) in [
+        (Direct, &[UNREAD][..]),
+        (UsageItem, &[UNREAD]),
+        (Link, &[UNREAD]),
+        (LinkAcrossContexts, &[INFERRED, UNREAD]),
+        (AssemblyItem, &[INFERRED, UNREAD]),
+    ] {
+        assert_answer(&[(source, 25.0), (LeadsNowhere, 40.0)], &At(25.0), losses);
+    }
+}
+
+/// A rank with several statements states nothing, and the next rank places the
+/// usage. The statements that differ from the placement are still named.
+#[test]
+fn a_rank_with_several_statements_leaves_the_usage_to_the_next_rank() {
+    let links = [(Link, 25.0), (Link, 40.0)];
+    for (next, x, losses) in [
+        (LinkAcrossContexts, 60.0, &[INFERRED, CONTRADICTED][..]),
+        (AssemblyItem, 25.0, &[INFERRED, CONTRADICTED]),
+        (AssemblyItem, 60.0, &[INFERRED, CONTRADICTED]),
+    ] {
+        assert_answer(&[links[0], links[1], (next, x)], &At(x), losses);
+    }
+    assert_answer(
+        &[(Link, 25.0), (Link, 25.0), (AssemblyItem, 25.0)],
+        &At(25.0),
+        &[INFERRED],
+    );
+}
+
+/// Six decimals of a direction move a point one metre away by 0.001 mm.
+#[test]
+fn placements_that_differ_by_rounding_are_no_contradiction() {
+    assert_answer(&[(Direct, 25.0), (Link, 25.0005)], &At(25.0), &[]);
+    assert_answer(
+        &[(Direct, 25.0), (Link, 25.002)],
+        &At(25.0),
+        &[CONTRADICTED],
+    );
+}
+
+/// A representation that a plain relationship joins to itself has no second
+/// path to another member of its group.
+#[test]
+fn a_self_link_is_no_cycle() {
+    let (text, _) = records(Link, 100, 25.0);
+    for member in [23, 102] {
+        let text =
+            format!("{text}#110=SHAPE_REPRESENTATION_RELATIONSHIP('','',#{member},#{member});");
+        assert_eq!(answer(&text, &[]), (At(25.0), BTreeSet::new()), "#{member}");
+    }
+}
+
+/// The relation of a second usage joins the child's own representation #23 and
+/// #102, which the plain link puts in one frame.
+#[test]
+fn the_relation_of_another_usage_between_two_linked_representations_is_a_transformation() {
+    let (text, _) = records(Link, 100, 25.0);
+    let text = format!(
+        "{text}#110=NEXT_ASSEMBLY_USAGE_OCCURRENCE('occ-2','Second child','',#6,#10,$);
+#111=PRODUCT_DEFINITION_SHAPE('','',#110);
+#112=ITEM_DEFINED_TRANSFORMATION('','',#34,#35);
+#113=(REPRESENTATION_RELATIONSHIP('','',#102,#23) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#112) SHAPE_REPRESENTATION_RELATIONSHIP());
+#114=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#113,#111);"
+    );
+    assert_eq!(
+        answer(&text, &[]),
+        (Unplaced, BTreeSet::from([UNRESOLVED.kind()]))
+    );
+}
