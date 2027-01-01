@@ -713,7 +713,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
     nodes: &[Node],
     parameters: &[crate::design_read::parameters::Parameter],
     lanes: &[FeatureInputLane],
-) -> Result<(), cadmpeg_core::CodecError> {
+) -> Result<RelationPointNotes, cadmpeg_core::CodecError> {
     let mut sketches_by_feature = HashMap::<&str, _>::new();
     for node in nodes {
         let Some(sketch) = node.sketch() else {
@@ -888,7 +888,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
         entities.push(entity);
     }
 
-    Ok(())
+    Ok(RelationPointNotes::default())
 }
 
 pub(crate) fn project_relation_point_dimensioned_circles(

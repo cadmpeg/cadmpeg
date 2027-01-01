@@ -270,6 +270,22 @@ fn square_face_to_smaller_square_resolves_face_and_preserves_section_order() {
     let witness = first_picks.as_slice()[0].witness.as_ref().unwrap();
     assert!(matches!(witness.surface, Some(InlineSurface::Plane(_))));
     assert_eq!(witness.curves.len(), 4);
+    let cube = cube_topology_with_slots();
+    let face = cube
+        .faces
+        .iter()
+        .find(|face| face.id.as_str() == "f3d:brep:entity#11")
+        .unwrap();
+    let surface = cube
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == face.surface)
+        .unwrap();
+    assert_eq!(
+        witness.direction,
+        cadmpeg_ir::design::selection::Witness::of_face(face, &surface.geometry).direction
+    );
+    assert!(witness.direction.is_some());
 
     let SectionForm::Profile(second) = &loft.sections[1].form else {
         panic!("expected profile")

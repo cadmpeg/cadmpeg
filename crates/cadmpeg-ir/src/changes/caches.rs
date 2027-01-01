@@ -29,7 +29,7 @@ use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::parameter::{FitDeviations, ParameterDefinition, ParameterValue, Tolerance};
 use crate::design::refs::Member;
 use crate::design::scope::DesignScope;
-use crate::design::selection::{OccurrencePath, PathStep, StepRef};
+use crate::design::selection::OccurrencePath;
 use crate::design::units::ValueKind;
 use crate::ids::OccurrenceId;
 use crate::queries::history::{
@@ -221,7 +221,7 @@ impl CadIr {
         entries: &ParameterOverrides,
     ) -> Option<Value> {
         let record = records.parameter(parameter)?;
-        let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence.clone()))]);
+        let path = std::iter::once(occurrence.clone()).collect::<OccurrencePath>();
         if self.places(&path, Some(scope), &record.scope).ok()? {
             let cache = self
                 .reached_cache(records, record, &path, Some(entries), Some(scope))

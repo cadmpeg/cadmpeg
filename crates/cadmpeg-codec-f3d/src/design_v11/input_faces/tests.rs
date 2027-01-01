@@ -491,6 +491,24 @@ mod validated {
 }
 
 #[test]
+fn a_retained_plane_witness_points_out_of_its_face() {
+    let (mut input, body) = state(1);
+    let plane = PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 1.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    input.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane));
+    input.faces[0].sense = Sense::Reversed;
+    let mut pick = super::super::read::named(PickTarget::Native { within: None }, 8);
+    pick.resolved = Some(vec![EntityRef::Face(input.faces[0].id.clone())]);
+    retain_resolved_witness(&mut pick, &input, std::slice::from_ref(&body));
+    let direction = pick.witness.and_then(|witness| witness.direction).unwrap();
+    assert_eq!(direction.get(), Vector3::new(0.0, 0.0, -1.0));
+}
+
+#[test]
 fn transformed_plane_surface_retains_flattened_witness() {
     let (mut input, body) = state(1);
     let plane = PlaneSurface::try_new(

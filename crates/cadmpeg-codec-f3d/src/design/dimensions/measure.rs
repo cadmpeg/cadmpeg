@@ -6,14 +6,13 @@
 
 use crate::design::solved_relation::shapes_meet;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
-use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
+use cadmpeg_ir::design::sketch_measure::{direction_allowance, Shape, Straight};
 use cadmpeg_ir::math::Vector3;
 
 const EPS_EQUAL_LENGTH: f64 = 1.0e-9;
 const EPS_EQUAL_ANGLE: f64 = 1.0e-9;
 const EPS_PARALLEL_LINES: f64 = 1.0e-9;
 const EPS_LINE_LENGTH: f64 = 1.0e-12;
-const EPS_ANGLE_OF_ENDS: f64 = 1.0e-4;
 
 pub(in crate::design) fn length_tolerance(size: f64, linear_tolerance: f64) -> f64 {
     linear_tolerance.max(EPS_EQUAL_LENGTH * (1.0 + size))
@@ -117,11 +116,7 @@ pub(super) fn angle_tolerance(
         .into_iter()
         .flatten()
         .fold(f64::INFINITY, f64::min);
-    let of_ends = if linear_tolerance.is_finite() && shorter > EPS_LINE_LENGTH {
-        (linear_tolerance / shorter).min(EPS_ANGLE_OF_ENDS)
-    } else {
-        0.0
-    };
+    let of_ends = direction_allowance(linear_tolerance, 2.0 / shorter);
     (EPS_EQUAL_ANGLE * (1.0 + expected.abs())).max(of_ends)
 }
 

@@ -437,3 +437,116 @@ fn a_native_carrier_stays_where_no_sketch_takes_its_circle() {
     project(lane, parameter, &mut entities, &mut []);
     assert!(entities.contains(&carrier));
 }
+
+fn unframed_sketch(id: SketchId) -> crate::design_read::sketches::Sketch {
+    crate::design_read::sketches::Sketch {
+        placement: crate::design_read::sketches::SketchPlacement::Unresolved {},
+        ..front_sketch(id)
+    }
+}
+
+/// The codes charged where the marker circles of `sketch` are projected onto
+/// `entities`.
+fn circle_codes(
+    sketch: crate::design_read::sketches::Sketch,
+    entities: &mut Vec<SketchEntity>,
+) -> Vec<cadmpeg_ir::report::loss::LossKind> {
+    let (lane, parameter, _) = dimensioned_circle(construction_record(1));
+    let node = feature_node(
+        FeatureId::mint("synthetic:test:id#feature").unwrap(),
+        None,
+        FEATURE,
+        Role::Sketch(Some(sketch.id.clone())),
+    );
+    let notes = super::super::project_marker_dimensioned_circles(
+        entities,
+        &mut [sketch],
+        &[node],
+        &[parameter],
+        &[lane],
+    )
+    .unwrap();
+    notes.into_notes().map(|note| note.code).collect()
+}
+
+/// Points that the fit of the markers reads with the two axes exchanged.
+fn exchanged_points(sketch: &SketchId) -> Vec<SketchEntity> {
+    [("center", 2.0, 1.0), ("rim", 2.0, 4.0)]
+        .map(|(marker, u, v)| {
+            let id = format!("synthetic:test:id#{marker}");
+            point_entity(id, sketch, Point2::new(u, v)).with_native_ref(Some(marker.into()))
+        })
+        .to_vec()
+}
+
+#[test]
+fn a_sketch_without_a_frame_contradicts_no_fitted_circle() {
+    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let mut entities = exchanged_points(&sketch);
+    let codes = circle_codes(unframed_sketch(sketch), &mut entities);
+    assert_eq!(entities.len(), 3);
+    assert_eq!(codes, []);
+}
+
+#[test]
+fn a_circle_of_a_sketch_without_a_frame_says_that_its_place_is_assumed() {
+    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let mut entities = Vec::new();
+    let codes = circle_codes(unframed_sketch(sketch), &mut entities);
+    assert_eq!(entities.len(), 1);
+    assert_eq!(
+        codes,
+        [crate::loss::SldprtLossCode::SketchRelationPointPlaceUnsettled.kind()]
+    );
+}
+
+#[test]
+fn a_fitted_dimension_relation_circle_against_the_sketch_frame_is_charged() {
+    let (mut lane, mut parameter, _) = dimensioned_circle(construction_record(1));
+    parameter.native_ref = Some("scalar".into());
+    lane.relation_instances = vec![FeatureInputRelationInstance {
+        id: "relation".into(),
+        parent: lane.id.clone(),
+        ordinal: 0,
+        offset: 0,
+        family: FeatureInputRelationFamily::CircleDiameter,
+        class_ref: "class".into(),
+        feature_ref: FEATURE.into(),
+        scalars: crate::records::relation_scalars::RelationScalars::from_refs(
+            vec!["scalar".into()],
+            None,
+            None,
+        )
+        .unwrap(),
+        operands: vec![FeatureInputOperand {
+            offset: 0,
+            reference_ref: "reference".into(),
+            kind: FeatureInputOperandKind::Native(NativeOperandTag::try_from(0x829a).unwrap()),
+            entity_index: 0,
+            entity_ref: Some("center".into()),
+        }],
+    }];
+    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let mut entities = exchanged_points(&sketch);
+    let node = feature_node(
+        FeatureId::mint("synthetic:test:id#feature").unwrap(),
+        None,
+        FEATURE,
+        Role::Sketch(Some(sketch.clone())),
+    );
+    let notes = super::super::project_dimensioned_sketch_geometry(
+        &mut entities,
+        &[front_sketch(sketch)],
+        &[],
+        &[node],
+        &[parameter],
+        &[lane],
+    )
+    .unwrap();
+    assert_eq!(entities.len(), 3);
+    let codes = notes.into_notes().map(|note| note.code).collect::<Vec<_>>();
+    assert_eq!(
+        codes,
+        [crate::loss::SldprtLossCode::SketchRelationPointPlaceUnsettled.kind()]
+    );
+}

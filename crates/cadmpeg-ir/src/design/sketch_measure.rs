@@ -36,6 +36,29 @@ pub trait Tolerance {
     /// directions: an error of the ends of a segment turns its direction by at
     /// most that many times the error.
     fn angle(&self, spread: f64) -> f64;
+
+    /// [`Self::angle`] for the directions of two segments, of the spreads
+    /// `first` and `second`.
+    fn angle_between(&self, first: f64, second: f64) -> f64 {
+        self.angle(first + second)
+    }
+}
+
+/// The largest angle, in radians, that the ends of a segment leave of its
+/// direction.
+const DIRECTION_ALLOWANCE_LIMIT: f64 = 1.0e-4;
+
+/// The angle by which a segment of `spread` 2 / length turns when its ends are
+/// `within` of their places, at most the limit. A segment no longer than
+/// `within` has no direction, and an unbounded line has an exact one: 0.
+#[must_use]
+pub fn direction_allowance(within: f64, spread: f64) -> f64 {
+    let turn = within * spread;
+    if turn < 2.0 {
+        turn.min(DIRECTION_ALLOWANCE_LIMIT)
+    } else {
+        0.0
+    }
 }
 
 impl Tolerance for Tolerances {
@@ -171,12 +194,16 @@ impl Straight {
     }
 
     fn swung(self, within: f64, away: f64) -> f64 {
-        within * (1.0 + self.spread() * away)
+        within + direction_allowance(within, self.spread()) * away
     }
 
     fn on(self, point: Vector3, tolerance: &impl Tolerance) -> Residual {
         let within = tolerance.length(Shape::Point(point).reach());
-        Residual::new(self.distance(point), self.swung(within, self.beyond(point)))
+        let beyond = self.beyond(point);
+        if self.length.is_some_and(|length| length <= within) {
+            return Residual::new(self.distance(point).portable_hypot(beyond), within);
+        }
+        Residual::new(self.distance(point), self.swung(within, beyond))
     }
 
     fn touches(
@@ -247,7 +274,8 @@ impl Straight {
         let mut range = [f64::INFINITY, f64::NEG_INFINITY];
         for (end, line) in self.ends_across(other) {
             let distance = line.distance(end);
-            let slack = tolerance.length(distance) * line.spread() * line.beyond(end);
+            let within = tolerance.length(distance);
+            let slack = direction_allowance(within, line.spread()) * line.beyond(end);
             range = [
                 range[0].min(distance - slack),
                 range[1].max(distance + slack),
@@ -265,14 +293,14 @@ impl Straight {
     }
 
     fn parallel(self, other: Self, tolerance: &impl Tolerance) -> Residual {
-        let spread = self.spread() + other.spread();
-        Residual::new(self.sine(other).portable_asin(), tolerance.angle(spread))
+        let allowance = tolerance.angle_between(self.spread(), other.spread());
+        Residual::new(self.sine(other).portable_asin(), allowance)
     }
 
     fn perpendicular(self, other: Self, tolerance: &impl Tolerance) -> Residual {
-        let spread = self.spread() + other.spread();
         let cosine = self.direction.dot(other.direction).abs().min(1.0);
-        Residual::new(cosine.portable_asin(), tolerance.angle(spread))
+        let allowance = tolerance.angle_between(self.spread(), other.spread());
+        Residual::new(cosine.portable_asin(), allowance)
     }
 
     fn level(self, across: fn(Vector3) -> f64, tolerance: &impl Tolerance) -> Residual {
@@ -292,7 +320,7 @@ impl Straight {
                 difference.min(TAU - difference)
             })
             .fold(f64::INFINITY, f64::min);
-        Residual::new(off, tolerance.angle(self.spread() + other.spread()))
+        Residual::new(off, tolerance.angle_between(self.spread(), other.spread()))
     }
 }
 

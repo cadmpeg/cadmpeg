@@ -571,14 +571,16 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         crate::resolved_features::component_paths::project_dissected_sketches(
             &mut nodes, histories,
         );
-        crate::resolved_features::dimensions::project_dimensioned_sketch_geometry(
-            &mut read.sketch_entities,
-            &read.sketches,
-            &surfaces,
-            &nodes,
-            &parameters,
-            scoped_lanes,
-        )?;
+        relation_points.extend(
+            crate::resolved_features::dimensions::project_dimensioned_sketch_geometry(
+                &mut read.sketch_entities,
+                &read.sketches,
+                &surfaces,
+                &nodes,
+                &parameters,
+                scoped_lanes,
+            )?,
+        );
         relation_points.extend(
             crate::resolved_features::dimensions::project_marker_dimensioned_circles(
                 &mut read.sketch_entities,

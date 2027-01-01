@@ -3561,14 +3561,15 @@ fn build_ir(
             &mut read.nodes,
             &histories,
         );
-        crate::resolved_features::dimensions::project_dimensioned_sketch_geometry(
-            &mut read.sketch_entities,
-            &read.sketches,
-            &brep.surfaces,
-            &read.nodes,
-            &read.parameters,
-            sketch_lanes,
-        )?;
+        let dimension_notes =
+            crate::resolved_features::dimensions::project_dimensioned_sketch_geometry(
+                &mut read.sketch_entities,
+                &read.sketches,
+                &brep.surfaces,
+                &read.nodes,
+                &read.parameters,
+                sketch_lanes,
+            )?;
         let circle_notes =
             crate::resolved_features::dimensions::project_marker_dimensioned_circles(
                 &mut read.sketch_entities,
@@ -3585,6 +3586,7 @@ fn build_ir(
                 sketch_lanes,
                 &solid_edges,
             );
+        relation_points.extend(dimension_notes);
         relation_points.extend(circle_notes);
         crate::resolved_features::dimensions::project_relation_point_dimensioned_circles(
             &mut read.sketch_entities,

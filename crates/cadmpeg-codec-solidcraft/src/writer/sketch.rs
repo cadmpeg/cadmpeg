@@ -446,8 +446,10 @@ const PARALLEL_LINE_SIN_TOLERANCE: f64 = 1.0e-6;
 struct LineAgreement;
 
 impl Tolerance for LineAgreement {
+    /// A stored distance is compared with the distances of the ends as they
+    /// are.
     fn length(&self, _: f64) -> f64 {
-        DISTANCE_GAP_AGREEMENT_MM
+        0.0
     }
 
     fn angle(&self, _: f64) -> f64 {

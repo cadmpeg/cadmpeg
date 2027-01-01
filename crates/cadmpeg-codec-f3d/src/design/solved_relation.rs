@@ -10,7 +10,9 @@ use crate::design::sketches::{
 };
 use cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind;
 use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve, SketchRelation};
-use cadmpeg_ir::design::sketch_measure::{Residual, Shape, Straight, Tolerance};
+use cadmpeg_ir::design::sketch_measure::{
+    direction_allowance, Residual, Shape, Straight, Tolerance,
+};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
@@ -30,10 +32,15 @@ impl Tolerance for Positions {
     /// A segment holds a direction while its ends keep their positions.
     fn angle(&self, spread: f64) -> f64 {
         if spread > 0.0 {
-            length_tolerance(2.0 / spread, self.0) * spread / 2.0
+            direction_allowance(length_tolerance(2.0 / spread, self.0), spread)
         } else {
             0.0
         }
+    }
+
+    /// The shorter segment gives the allowance.
+    fn angle_between(&self, first: f64, second: f64) -> f64 {
+        self.angle(first.max(second))
     }
 }
 
@@ -148,6 +155,19 @@ pub(super) fn tangent(first: &SketchEntity, second: &SketchEntity, linear_tolera
     if first.id() == second.id() {
         return false;
     }
+    let shape = |entity: &SketchEntity| entity.geometry.curve().and_then(Shape::of_planar);
+    let Some(residual) = shape(first)
+        .zip(shape(second))
+        .and_then(|(first, second)| first.tangent(second, &Positions(linear_tolerance)))
+        .filter(|residual| residual.holds())
+    else {
+        return false;
+    };
+    // The shared measure decides the touch. The contact locates its point.
+    let round = |geometry: &SketchGeometry| {
+        round(geometry)
+            .map(|(center, radius, contact)| (center, radius, contact.max(residual.off())))
+    };
     match (&first.geometry, &second.geometry) {
         (SketchGeometry::Curve(PlanarCurve::Line { start, end }), circle)
         | (circle, SketchGeometry::Curve(PlanarCurve::Line { start, end })) => round(circle)
