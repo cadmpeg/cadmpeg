@@ -7499,12 +7499,32 @@ fn stale_ring_group_profile(
     )>,
     CodecError,
 > {
+    stale_ring_reading(feature_id, scoped, |isolated| {
+        absent_curves::from_revolve_rings(group, operand, path, isolated, curves)
+    })
+}
+
+/// The profile that `read` gives for stored rings whose Sketch lost curves, and
+/// the losses of this reading.
+fn stale_ring_reading(
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
+    scoped: ScopedExtrudeProfileResolution<'_>,
+    read: impl FnOnce(
+        ScopedExtrudeProfileResolution<'_>,
+    ) -> Result<Option<absent_curves::StaleProfile>, CodecError>,
+) -> Result<
+    Option<(
+        crate::design::profiles::PlanarProfileRef,
+        Vec<cadmpeg_ir::report::loss::LossNote>,
+    )>,
+    CodecError,
+> {
     let work = scoped.profile_work.with_isolated_flags();
     let isolated = ScopedExtrudeProfileResolution {
         profile_work: &work,
         ..scoped
     };
-    let stale = absent_curves::from_revolve_rings(group, operand, path, isolated, curves)?;
+    let stale = read(isolated)?;
     if work.skipped() {
         scoped.profile_work.note_skips_of(&work);
         scoped.profile_work.finish_selection();
@@ -7516,9 +7536,11 @@ fn stale_ring_group_profile(
     work.finish_selection();
     let mut losses = work.coincident_losses(before, &format!("Feature {feature_id}"));
     losses.push(
-        crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(format!(
-            "Feature {feature_id} takes its profile from its stored rings {reading}."
-        )),
+        crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale
+            .note(format!(
+                "Feature {feature_id} takes its profile from its stored rings {reading}."
+            ))
+            .with_entity(feature_id.as_str()),
     );
     Ok(Some((selected, losses)))
 }
@@ -8707,6 +8729,11 @@ fn bind_planar_selection_operand(
         if let Some((own, assumed)) = own {
             bound.losses.extend(assumed);
             selected = Some(own);
+        } else if let Some((shown, assumed)) = stale_ring_reading(feature, scoped, |isolated| {
+            absent_curves::from_operand_rings(stream, operand, &resolution.paths, isolated)
+        })? {
+            bound.losses.extend(assumed);
+            selected = Some(shown);
         }
     }
     match selected {

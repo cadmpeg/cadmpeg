@@ -40,6 +40,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub(super) mod construction_curves;
+mod later_chains;
 mod later_curves;
 
 /// The entries of the curves inside the area of `region` that do not lie
@@ -928,24 +929,55 @@ pub(super) fn from_rings(
     let Some(held) = HeldCurves::of(&stored, &selection.paths, curves) else {
         return Ok(None);
     };
-    if let Some(profile) = beside_held_pieces(&stored, &held, resolution)? {
+    without_lost_curves(&stored, &held, selection.paths.curve_identities, resolution)
+}
+
+/// The profile of `stored` whose rings close without the lost curves, or with
+/// later curves in the places of these curves or in the gaps that they left.
+fn without_lost_curves(
+    stored: &StoredProfile<'_>,
+    held: &HeldCurves<'_>,
+    curves: &[SketchCurveIdentity],
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<StaleProfile>, CodecError> {
+    if let Some(profile) = beside_held_pieces(stored, held, resolution)? {
         return Ok(Some(profile));
     }
     let work = resolution.profile_work.with_isolated_flags();
-    let profile = later_curves::profile(
-        &stored,
-        &held,
-        selection.paths.curve_identities,
-        ScopedExtrudeProfileResolution {
-            profile_work: &work,
-            ..resolution
-        },
-    )?;
+    let isolated = ScopedExtrudeProfileResolution {
+        profile_work: &work,
+        ..resolution
+    };
+    let mut profile = later_curves::profile(stored, held, curves, isolated)?;
+    if profile.is_none() {
+        profile = later_chains::profile(stored, held, curves, isolated)?;
+    }
     resolution.profile_work.note_skips_of(&work);
     if profile.is_some() && work.assumed().holds(ProfileNotes::COINCIDENT) {
         resolution.profile_work.note(ProfileNotes::COINCIDENT);
     }
     Ok(profile)
+}
+
+/// The profile of the counted rings of `operand`, by the rules of
+/// [`from_rings`].
+pub(super) fn from_operand_rings(
+    stream: &str,
+    operand: &DesignSketchProfileOperand,
+    path: &EntitySelectionPathResolution<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<StaleProfile>, CodecError> {
+    let curves = SketchCurveIndex::for_slice(path.curve_identities);
+    let Some(stored) = operand
+        .planar_region_selection()
+        .and_then(|selection| StoredProfile::of_operand(stream, operand, selection))
+    else {
+        return Ok(None);
+    };
+    let Some(held) = HeldCurves::of(&stored, path, &curves) else {
+        return Ok(None);
+    };
+    without_lost_curves(&stored, &held, path.curve_identities, resolution)
 }
 
 /// The profile of the stored rings of the only profile group of a Revolve that

@@ -8,7 +8,7 @@ use super::super::{
 use super::coincident_losses::{line, profile_group, sketch_of, OWNER, STREAM};
 use super::typed_regions::union_groups::grouped_selection;
 use crate::design::decode::operands::sketch_profiles::parse_sketch_profile;
-use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::SketchGeometry;
 use crate::history::swept_selections::{bind_operand_regions, OperandSources};
 use crate::loss::F3dLossCode;
@@ -237,9 +237,9 @@ fn a_sweep_with_a_changed_curve_is_read_with_its_loss() {
     );
 }
 
-/// The number of boundary pieces of the one region that a Sweep takes from a
-/// counted operand with the ring `curves`, and its losses, which all name the
-/// Sweep.
+/// The number of boundary curves or pieces of the one region that a Sweep takes
+/// from a counted operand with the ring `curves`, and its losses, which all name
+/// the Sweep.
 fn operand_section(shapes: Vec<SketchGeometry>, curves: &[u64]) -> (Option<usize>, Vec<String>) {
     let (placements, sketches, sketch_entities, identities) = sketch_of(shapes);
     let (archive, _, headers, entities) = fixture_with_member_ring(curves, [0, 1, 1]);
@@ -278,15 +278,14 @@ fn operand_section(shapes: Vec<SketchGeometry>, curves: &[u64]) -> (Option<usize
         let PlanarProfileRef::SketchRegions { regions, .. } = profile else {
             panic!("regions of the Sketch: {profile:?}");
         };
-        let [SketchProfileRegion::Trimmed {
-            outer_boundary,
-            hole_boundaries,
-        }] = regions.as_slice()
-        else {
-            panic!("one trimmed region: {regions:?}");
+        let [region] = regions.as_slice() else {
+            panic!("one region: {regions:?}");
         };
-        assert!(hole_boundaries.is_empty());
-        outer_boundary.len()
+        let rings = region.rings(&sketches[0]).unwrap();
+        let [ring] = rings.as_slice() else {
+            panic!("a region without a hole: {region:?}");
+        };
+        ring.curves().count()
     });
     let feature = neutral_feature_id(&scope);
     let codes = bound
@@ -329,5 +328,22 @@ fn a_counted_sweep_profile_that_closes_no_ring_has_a_loss_that_names_the_sweep()
     assert_eq!(
         operand_section(shapes, &[1, 2]),
         (None, vec![unresolved.to_string()])
+    );
+}
+
+/// The ring names the curve 99, which the Sketch does not hold. The other four
+/// curves close it.
+#[test]
+fn a_counted_sweep_profile_that_closes_without_a_lost_curve_is_read_with_a_loss() {
+    let shapes = vec![
+        line((0.0, 0.0), (2.0, 0.0)),
+        line((2.0, 0.0), (2.0, 1.0)),
+        line((2.0, 1.0), (0.0, 1.0)),
+        line((0.0, 1.0), (0.0, 0.0)),
+    ];
+    let stale = F3dLossCode::FeatureProfileRegionIdentitiesStale.kind();
+    assert_eq!(
+        operand_section(shapes, &[1, 2, 3, 4, 99]),
+        (Some(4), vec![stale.to_string()])
     );
 }
