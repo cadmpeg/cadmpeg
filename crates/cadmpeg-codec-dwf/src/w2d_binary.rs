@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::tessellation::{strip_indices, StripSwap};
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::View;
@@ -712,25 +713,11 @@ fn emit_binary_polytriangle(pts: &[[i32; 2]], state: &mut W2dState) -> Result<()
             .ok_or_else(|| "non-finite transformed polytriangle vertex".to_owned())?;
         positions.push(pt);
     }
-    let mut triangles = Vec::new();
-    let tri_count = pts
-        .len()
-        .checked_sub(2)
-        .ok_or_else(|| "polytriangle triangle count underflow".to_owned())?;
-    for i in 0..tri_count {
-        let a = u32::try_from(i).map_err(|_| "polytriangle index overflow".to_owned())?;
-        let b = a
-            .checked_add(1)
-            .ok_or_else(|| "polytriangle index overflow".to_owned())?;
-        let c = a
-            .checked_add(2)
-            .ok_or_else(|| "polytriangle index overflow".to_owned())?;
-        triangles.push(if i.is_multiple_of(2) {
-            [a, b, c]
-        } else {
-            [a, c, b]
-        });
+    if pts.len() < 2 {
+        return Err("polytriangle triangle count underflow".to_owned());
     }
+    let count = u32::try_from(pts.len()).map_err(|_| "polytriangle index overflow".to_owned())?;
+    let triangles = strip_indices(0..count, StripSwap::Trailing).collect();
     let style = state.style;
     let node_id = state.current_node_id.clone();
     let layer = state.current_layer_mut();

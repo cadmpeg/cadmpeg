@@ -12,6 +12,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::{SpliceError, TextRewrite};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
@@ -475,7 +476,8 @@ pub(crate) fn expression_text(
     match expression {
         Expression::Neutral(neutral) => {
             let wire = print(&neutral.0)?;
-            Ok(substitute(&wire.text, &wire.refs, index))
+            substitute(&wire.text, &wire.refs, index)
+                .map_err(|error| ExprError::Malformed(error.to_string()))
         }
         Expression::Source { tokens, .. } => Ok(tokens
             .iter()
@@ -487,55 +489,39 @@ pub(crate) fn expression_text(
     }
 }
 
-fn substitute(text: &str, refs: &[ParameterRef], design_index: &DesignIndex<'_>) -> String {
-    let mut out = String::new();
+fn substitute(
+    text: &str,
+    refs: &[ParameterRef],
+    design_index: &DesignIndex<'_>,
+) -> Result<String, SpliceError> {
+    let mut out = TextRewrite::new(text);
     let mut index = 0_usize;
-    while index < text.len() {
-        if text.as_bytes()[index] == b'"' {
-            let end = quoted_end(text, index);
-            out.push_str(&text[index..end]);
-            index = end;
-            continue;
-        }
-        let rest = &text[index..];
-        let special = rest.find(['$', '"']).unwrap_or(rest.len());
-        if special > 0 {
-            let Some(end) = index.checked_add(special) else {
-                break;
-            };
-            out.push_str(&text[index..end]);
-            index = end;
-            continue;
-        }
-        let Some(after_dollar) = index.checked_add(1_usize) else {
+    while let Some(found) = text[index..].find(['$', '"']) {
+        let Some(at) = index.checked_add(found) else {
             break;
         };
-        let tail = &text[after_dollar..];
-        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
-        if digits == 0 {
-            out.push('$');
-            index = after_dollar;
+        if text.as_bytes()[at] == b'"' {
+            index = quoted_end(text, at);
             continue;
         }
-        let number = &tail[..digits];
-        match number
-            .parse::<usize>()
-            .ok()
-            .and_then(|at| refs.get(at))
-            .map(|reference| reference_label(design_index, reference))
-        {
-            Some(name) => out.push_str(&name),
-            None => {
-                out.push('$');
-                out.push_str(number);
-            }
-        }
-        let Some(next) = after_dollar.checked_add(digits) else {
+        let Some(number) = at.checked_add(1) else {
             break;
         };
-        index = next;
+        let digits = text[number..]
+            .bytes()
+            .take_while(u8::is_ascii_digit)
+            .count();
+        let Some(end) = number.checked_add(digits) else {
+            break;
+        };
+        index = end;
+        let reference = text[number..index].parse::<usize>().ok();
+        if let Some(reference) = reference.and_then(|position| refs.get(position)) {
+            out.replace(at..index)?
+                .push_str(&reference_label(design_index, reference));
+        }
     }
-    out
+    Ok(out.finish().unwrap_or_else(|| text.to_owned()))
 }
 
 fn quoted_end(text: &str, open: usize) -> usize {
@@ -741,7 +727,7 @@ mod tests {
         let text = r#"if($0 > 0[mm], "$0", "ok")"#;
         let ir = CadIr::empty();
         assert_eq!(
-            substitute(text, &[reference], &DesignIndex::new(&ir)),
+            substitute(text, &[reference], &DesignIndex::new(&ir)).unwrap(),
             r#"if(test:query:parameter#w > 0[mm], "$0", "ok")"#
         );
     }

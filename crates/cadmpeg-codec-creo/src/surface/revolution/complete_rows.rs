@@ -288,9 +288,14 @@ pub(in crate::surface) fn inline_body(kind: SurfaceKind, body: &[u8]) -> Option<
 }
 
 pub(crate) fn extent_assumed_note(id: u32, offset: usize) -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::CreoLossCode::RevolvedRowExtentAssumed.note(format!(
+    crate::loss::CreoLossCode::RevolvedRowExtentAssumed
+        .note(format!(
         "Surface {id} at byte {offset} assumes its shortened outline preserves its stored carrier"
     ))
+        .with_entity(crate::identity::text(
+            &crate::identity::VISIBGEOM_SURFACE,
+            id,
+        ))
 }
 
 pub(crate) fn extent_assumed(record: &SurfaceParameterRecord) -> bool {

@@ -6,6 +6,7 @@
 
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_container::compression::inflate_zlib_member_owned;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::CadIr;
@@ -141,13 +142,9 @@ pub(crate) fn parse_header(stream: View<'_>) -> Result<(HsfHeader, View<'_>), Hs
     }
 
     let mut pos = WRAPPER_LEN;
-    let ver_end = pos
-        .checked_add(VERSION_LINE.len())
-        .ok_or(HsfError::ShortHeader)?;
-    if bytes.get(pos..ver_end) != Some(VERSION_LINE) {
+    if take_at(bytes, &mut pos, VERSION_LINE.len()) != Some(VERSION_LINE) {
         return Err(HsfError::UnsupportedVersionLine);
     }
-    pos = ver_end;
 
     if bytes.get(pos).copied() != Some(OPCODE_FILE_INFO) {
         return Err(HsfError::UnexpectedOpcode("file-info"));

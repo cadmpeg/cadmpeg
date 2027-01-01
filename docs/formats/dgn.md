@@ -82,6 +82,10 @@ Each VAX D-float occupies four little-endian 16-bit words `(w0, w1, w2, w3)`:
 
 Element type `5` carries the color table. Element types `2, 3, 4, 6, 7, 11, 12, 14–19, 21–28, 33–37, 87, 88, 94–97, 106, 107` carry graphic or cell geometry. Element types `8`, `9`, `10`, and `66` carry control and application records.
 
+`dgn/container.noncanonical` carries strict floor Warning (CADIR §3.2) in both
+forms: the reader recovers from a container deviation or a damaged element
+stream.
+
 ## V8 (OLE2/CFB)
 
 A V8 DGN file is a Microsoft Compound File Binary (CFB v3/v4) container with signature `D0 CF 11 E0 A1 B1 1A E1`.

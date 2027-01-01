@@ -3,6 +3,7 @@
 #![warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
 use super::probe::{ParseError, ParseErrorKind};
+use crate::bytes::take_front;
 use crate::bytes::{
     assemble_f32_be, assemble_f32_le, assemble_f64_be, assemble_f64_le, assemble_u16_be,
     assemble_u16_le, assemble_u24_be, assemble_u24_le, assemble_u32_be, assemble_u32_le,
@@ -274,13 +275,10 @@ impl<'a> View<'a> {
 
     /// Takes `count` bytes, advancing only on success.
     ///
-    /// The unread slice is the upper bound: `split_at_checked` refuses a count
-    /// the unread bytes cannot serve, so no separate end test stands beside
-    /// it, and the cursor moves only when the split holds.
+    /// The unread slice is the upper bound, so no separate end test stands
+    /// beside it.
     pub fn take(&mut self, count: usize) -> Option<&'a [u8]> {
-        let (bytes, unread) = self.unread.split_at_checked(count)?;
-        self.unread = unread;
-        Some(bytes)
+        take_front(&mut self.unread, count)
     }
 
     /// Takes a fixed-size byte array, advancing only on success.

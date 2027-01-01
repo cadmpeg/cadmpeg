@@ -463,6 +463,12 @@ pub(crate) fn decode(
         }
     }
 
+    if ctx.replaced_text() {
+        losses.push(DwgLossCode::TextReplaced.note(
+            "file metadata or a section name holds UTF-16 text with an unpaired surrogate, stated as U+FFFD",
+        ));
+    }
+
     ir.source = Some(SourceMeta::classified(
         dialect::layers(opened.header.version, declared),
         attributes,

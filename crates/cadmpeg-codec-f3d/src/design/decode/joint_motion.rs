@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -581,7 +582,7 @@ fn state_values(activation: Option<DesignJointActivation>) -> Option<(Option<boo
 
 fn take_unnamed(records: &mut [EntryRecord]) -> (Vec<u32>, Vec<u32>) {
     let mut parented: HashSet<u32> = HashSet::new();
-    let mut copies: HashMap<u32, (StoredValues, bool)> = HashMap::new();
+    let mut copies: HashMap<u32, Option<StoredValues>> = HashMap::new();
     for record in records.iter() {
         let EntrySource::Grammar {
             joint: Some(joint),
@@ -598,10 +599,7 @@ fn take_unnamed(records: &mut [EntryRecord]) -> (Vec<u32>, Vec<u32>) {
         }
         let codes = record.entries.iter().map(|entry| entry.code.value);
         let values: StoredValues = (codes.collect(), state_values(activation));
-        copies
-            .entry(joint)
-            .and_modify(|(first, agree)| *agree &= *first == values)
-            .or_insert((values, true));
+        insert_consistent(&mut copies, joint, values);
     }
     let mut unnamed = Vec::new();
     let mut outside = Vec::new();
@@ -617,8 +615,7 @@ fn take_unnamed(records: &mut [EntryRecord]) -> (Vec<u32>, Vec<u32>) {
             continue;
         };
         let replaced = joint.is_some_and(|named| parented.contains(&named));
-        *joint =
-            joint.filter(|named| !replaced && copies.get(named).is_some_and(|(_, agree)| *agree));
+        *joint = joint.filter(|named| !replaced && copies.get(named).is_some_and(Option::is_some));
         if *external {
             let stated = record.entries.iter().any(|entry| {
                 entry.locked.value || entry.word.value.is_some() || entry.word.maximum.is_some()

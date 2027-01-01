@@ -75,7 +75,7 @@ fn zero_identifier_block_is_the_document_name() {
 
     let mut two = document_identity_segment("A.CATPart");
     two.extend_from_slice(&document_identity_segment("B.CATProduct"));
-    assert!(super::document_name(&two).is_none());
+    assert_eq!(super::document_name(&two).as_deref(), Some("A.CATPart"));
     assert!(super::external_references(&two).is_empty());
 
     let empty = document_identity_segment("");
@@ -157,4 +157,31 @@ fn multiple_document_identity_blocks_report_ambiguity() {
         "{:?}",
         decoded.report().losses
     );
+}
+
+#[test]
+fn document_identity_blocks_keep_the_first_stated_name() {
+    use crate::test_support::test_container::document_identity_segment;
+
+    let decode = |names: [&str; 2]| {
+        let mut blocks = document_identity_segment(names[0]);
+        blocks.extend_from_slice(&document_identity_segment(names[1]));
+        CatiaCodec
+            .decode(
+                &mut Cursor::new(outer_body_catpart(&blocks)),
+                &cadmpeg_ir::codec::DecodeOptions::default(),
+            )
+            .expect("decode")
+    };
+    let stated = |names| {
+        let decoded = decode(names);
+        let ambiguous = decoded.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::CatiaLossCode::SourceDocumentNameAmbiguous.kind()
+        });
+        let source = decoded.ir().source.as_ref().expect("source");
+        (source.attributes.get("document_name").cloned(), ambiguous)
+    };
+    let first = Some("A.CATPart".to_owned());
+    assert_eq!(stated(["A.CATPart", "B.CATProduct"]), (first.clone(), true));
+    assert_eq!(stated(["A.CATPart", "A.CATPart"]), (first, false));
 }

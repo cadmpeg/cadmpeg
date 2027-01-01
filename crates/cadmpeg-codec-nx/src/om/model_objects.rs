@@ -7,6 +7,7 @@
 //! `DatumAxis`/`DatumPlane` records).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::find;
@@ -596,7 +597,7 @@ fn read_unit_direction(bytes: &[u8], at: &mut usize) -> Option<UnitVector3> {
     let dy = read_om_scalar(bytes, at)?;
     let dz = read_om_scalar(bytes, at)?;
     let vec = Vector3::new(dx, dy, dz);
-    if (vec.dot(vec).sqrt() - 1.0).abs() > ORTHONORMAL_TOLERANCE {
+    if !vec.is_unit_within(ORTHONORMAL_TOLERANCE) {
         return None;
     }
     UnitVector3::normalized(vec)
@@ -871,7 +872,7 @@ fn parse_model_ellipse(
     if semi_major <= 0.0 || semi_minor <= 0.0 || end_angle <= start_angle {
         return None;
     }
-    if (sin_rot.portable_hypot(cos_rot) - 1.0).abs() > ORTHONORMAL_TOLERANCE {
+    if !Vector3::new(sin_rot, cos_rot, 0.0).is_unit_within(ORTHONORMAL_TOLERANCE) {
         return None;
     }
     // Verify start and end points against the parametric ellipse equation.
@@ -1353,7 +1354,7 @@ fn project_ellipse(
         return None;
     }
     let major = UnitVector2::new([mu / mnorm, mv / mnorm])?;
-    let range = if (sweep - std::f64::consts::TAU).abs() <= FULL_CIRCLE_SWEEP_TOLERANCE {
+    let range = if cadmpeg_ir::scalar::is_full_turn(sweep, FULL_CIRCLE_SWEEP_TOLERANCE) {
         None
     } else if normal_dot > 0.0 {
         Some([
@@ -1411,7 +1412,7 @@ fn project_arc(
         return None;
     }
     let center = project_point(arc.center_world, origin, [u, v, w], plane_tol)?;
-    if (sweep - std::f64::consts::TAU).abs() <= FULL_CIRCLE_SWEEP_TOLERANCE {
+    if cadmpeg_ir::scalar::is_full_turn(sweep, FULL_CIRCLE_SWEEP_TOLERANCE) {
         return Some(PlanarCurve::Circle { center, radius });
     }
     let project_angle = |theta: f64| {
@@ -1635,11 +1636,9 @@ fn section_chains(table: &ModelObjectTable<'_>, index: usize) -> Option<Vec<usiz
     for _ in 0..4 {
         read_om_scalar(bytes, &mut at)?;
     }
-    let tag_end = at.checked_add(2)?;
-    if bytes.get(at..tag_end) != Some(&[0x01, 0x01]) {
+    if take_at(bytes, &mut at, 2)? != [0x01, 0x01] {
         return None;
     }
-    at = tag_end;
     let len = read_list_len(bytes, &mut at).filter(|len| *len < 64)?;
     Some(
         (0..len)
@@ -1654,9 +1653,7 @@ fn read_chain_refs(bytes: &[u8], at: &mut usize, chain: usize) -> Option<[Option
     for slot in &mut refs {
         *slot = read_model_ref(bytes, at, chain)?.index();
     }
-    let tag_end = at.checked_add(2)?;
-    (bytes.get(*at..tag_end)? == [0x03, 0x00]).then_some(())?;
-    *at = tag_end;
+    (take_at(bytes, at, 2)? == [0x03, 0x00]).then_some(())?;
     Some(refs)
 }
 

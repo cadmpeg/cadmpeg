@@ -33,7 +33,7 @@ use super::selections::{self, Home, Homes, Place, Reach};
 use super::tree::{BooleanTools, Evidence, Item, Set, SetKind, Tree};
 use super::{is_inactive_bypass, sketches, Records, StaleRecords};
 use crate::classes;
-use crate::ids::neutral_history_id;
+use crate::ids::neutral_container_id;
 use crate::loss::CatiaLossCode;
 use crate::native::member_feature_id;
 use crate::native::named_records::NamedRecords;
@@ -253,7 +253,7 @@ impl Nested {
             ordered_sets(set, &mut bodies);
         }
         for set in bodies {
-            let body = design_container_id(&set.container.id)?;
+            let body = neutral_container_id(&set.container.id)?;
             let mut passed = BTreeSet::new();
             for item in &set.members {
                 let user = member_feature_id(tree.graph_offset, item.entity_id())?;
@@ -380,7 +380,7 @@ fn set_homes(
     homes: &mut BTreeMap<FeatureId, Home>,
     stateless: Option<&mut BTreeSet<FeatureId>>,
 ) -> Result<(), CodecError> {
-    let id = design_container_id(&set.container.id)?;
+    let id = neutral_container_id(&set.container.id)?;
     let home = match set.kind {
         SetKind::Body => Home::Body(id),
         SetKind::Group | SetKind::KindUnread => Home::Unordered(Some(id)),
@@ -498,7 +498,7 @@ struct Statements<'c, 'l, 'n> {
 
 impl Statements<'_, '_, '_> {
     fn set(&mut self, graph_offset: u64, set: &Set<'_>) -> Result<ContainerId, CodecError> {
-        let id = design_container_id(&set.container.id)?;
+        let id = neutral_container_id(&set.container.id)?;
         let kind = match set.kind {
             SetKind::Group => Some(UnorderedKind::Group),
             SetKind::KindUnread => {
@@ -668,7 +668,7 @@ impl Statements<'_, '_, '_> {
             (Some(Ok(tool)), Place::Body { .. }) => {
                 return Ok(Some(ToolBody {
                     object_record: tool.object_record.clone(),
-                    container: design_container_id(&tool.id)?,
+                    container: neutral_container_id(&tool.id)?,
                 }))
             }
             (Some(Err(_)), _) if self.selects_tool(id) => return Ok(None),
@@ -950,9 +950,4 @@ fn feature(
         native_ref: native_ref.and_then(native_record_id),
         ..Feature::new(id, FeatureDefinition::new(stated.operation))
     })
-}
-
-fn design_container_id(native_id: &str) -> Result<ContainerId, CodecError> {
-    neutral_history_id(native_id, &cadmpeg_ir::identity_component!("container"))
-        .map(ContainerId::from)
 }

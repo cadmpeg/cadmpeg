@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
@@ -16,7 +17,7 @@ use cadmpeg_ir::pmi::{
     Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm, TextStyle,
 };
 use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength};
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+use cadmpeg_ir::tessellation::{fan_indices, Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Color, Edge, EdgeCarrier, EdgeEnds, Point, Region, Shell, Vertex,
 };
@@ -80,6 +81,8 @@ pub(crate) struct ProxyGraphicsSummary {
     pub(crate) texts_emitted: usize,
     pub(crate) rays_seen: usize,
     pub(crate) malformed: bool,
+    /// A UTF-16 text chunk holds an unpaired surrogate.
+    pub(crate) replaced_text: bool,
     /// Faces with triangles outside their outline.
     pub(crate) off_outline: usize,
     pub(crate) unsupported_opcodes: BTreeMap<u32, usize>,
@@ -296,19 +299,15 @@ pub(crate) fn decode_proxy_graphics(
             emit.summary.malformed = true;
             break;
         };
-        if chunk_size < 8 {
-            emit.summary.malformed = true;
-            break;
-        }
-        let Some(chunk_end) = offset.checked_add(chunk_size) else {
+        let Some(payload_len) = chunk_size.checked_sub(8) else {
             emit.summary.malformed = true;
             break;
         };
-        let Some(payload_start) = offset.checked_add(8) else {
+        let Some(mut chunk_end) = offset.checked_add(8) else {
             emit.summary.malformed = true;
             break;
         };
-        let Some(payload) = preview.get(payload_start..chunk_end) else {
+        let Some(payload) = take_at(preview, &mut chunk_end, payload_len) else {
             emit.summary.malformed = true;
             break;
         };
@@ -442,9 +441,13 @@ pub(crate) fn decode_proxy_graphics(
             10 | 11 | 36 | 38 => {
                 let is_utf16 = matches!(opcode, 36 | 38);
                 let is_v2 = matches!(opcode, 11 | 38);
-                if let Some((text, pos, normal, dir, height)) =
-                    decode_text_chunk(payload, is_utf16, is_v2, codepage)
-                {
+                if let Some((text, pos, normal, dir, height)) = decode_text_chunk(
+                    payload,
+                    is_utf16,
+                    is_v2,
+                    codepage,
+                    &mut emit.summary.replaced_text,
+                ) {
                     let world_pos = xform_pt(&cur_xform, pos, emit.unit_scale);
                     let world_dir = normalize(xform_vec(&cur_xform, dir));
                     let world_normal = normalize(xform_vec(&cur_xform, normal));
@@ -1168,8 +1171,7 @@ fn emit_grid_mesh(
             ) else {
                 return;
             };
-            triangles.push([i0, i1, i2]);
-            triangles.push([i0, i2, i3]);
+            triangles.extend(fan_indices([i0, i1, i2, i3]));
         }
     }
     push_tessellation(emit, vertices, triangles, color, ir);
@@ -1258,11 +1260,7 @@ fn emit_shell_mesh(
             emit.summary.malformed = true;
             break;
         };
-        let Some(face_end) = pos.checked_add(n) else {
-            emit.summary.malformed = true;
-            break;
-        };
-        let Some(outer_slice) = face_list.get(pos..face_end) else {
+        let Some(outer_slice) = take_at(&face_list, &mut pos, n) else {
             emit.summary.malformed = true;
             break;
         };
@@ -1274,7 +1272,6 @@ fn emit_shell_mesh(
                 }
             }
         }
-        pos = face_end;
         let mut holes: Vec<Vec<u32>> = Vec::new();
         let mut truncated = false;
         while let Some(&raw_hole) = face_list.get(pos) {
@@ -1292,12 +1289,7 @@ fn emit_shell_mesh(
                 break;
             };
             pos = next_pos;
-            let Some(hole_end) = pos.checked_add(hlen) else {
-                emit.summary.malformed = true;
-                truncated = true;
-                break;
-            };
-            let Some(hole_slice) = face_list.get(pos..hole_end) else {
+            let Some(hole_slice) = take_at(&face_list, &mut pos, hlen) else {
                 emit.summary.malformed = true;
                 truncated = true;
                 break;
@@ -1310,7 +1302,6 @@ fn emit_shell_mesh(
                     }
                 }
             }
-            pos = hole_end;
             if hole.len() >= 3 {
                 holes.push(hole);
             }
@@ -1637,6 +1628,7 @@ fn decode_text_chunk(
     is_utf16: bool,
     is_v2: bool,
     codepage: u16,
+    replaced_text: &mut bool,
 ) -> Option<DecodedTextChunk> {
     let pos = read_pt3(payload, 0)?;
     let normal = read_pt3(payload, 24)?;
@@ -1658,7 +1650,9 @@ fn decode_text_chunk(
         if !saw_nul {
             return None;
         }
-        let s = cadmpeg_core::decode::utf16le_lossy_text(tail.get(..end)?, units, true).ok()?;
+        let raw = tail.get(..end)?;
+        *replaced_text |= cadmpeg_core::decode::utf16le_text(raw, units, true).is_err();
+        let s = cadmpeg_core::decode::utf16le_lossy_text(raw, units, true).ok()?;
         let padded = end.checked_add(2)?.checked_add(3)? & !3;
         off = off.checked_add(padded)?;
         s

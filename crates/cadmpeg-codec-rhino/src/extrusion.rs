@@ -934,8 +934,7 @@ fn read_v5_mesh_cache(
 }
 
 fn require_unit(value: Vector3, offset: usize, name: &str) -> Result<(), GeometryError> {
-    let length = value.norm();
-    if (length - 1.0).abs() <= UNIT_TOLERANCE {
+    if value.is_unit_within(UNIT_TOLERANCE) {
         Ok(())
     } else {
         Err(error(offset, format!("{name} is not unit")))

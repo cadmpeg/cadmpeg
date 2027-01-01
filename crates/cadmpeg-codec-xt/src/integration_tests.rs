@@ -1124,6 +1124,27 @@ fn off_contract_support_pcurve_is_cleared_and_reported() {
 }
 
 #[test]
+fn a_hidden_body_without_a_name_is_reported_by_the_writer() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    ir.geometry.bodies[0].name = None;
+    for face in &mut ir.geometry.faces {
+        face.name = None;
+    }
+    ir.model.product_definitions.clear();
+    ir.model.occurrences.clear();
+    let omits_names = |ir: &cadmpeg_ir::CadIr| {
+        let (_, report) = write(ir).expect("the cube writes");
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "writer.names-omitted")
+    };
+    assert!(!omits_names(&ir));
+    ir.geometry.bodies[0].visible = Some(false);
+    assert!(omits_names(&ir));
+}
+
+#[test]
 fn neutral_binary_user_fields_report_user_fields_loss_once() {
     let mut stream = cadmpeg_parasolid::test_support::transmit::transmit_header_of(
         b": TRANSMIT FILE (partition) uf",

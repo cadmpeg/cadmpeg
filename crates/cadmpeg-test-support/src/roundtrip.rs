@@ -60,8 +60,9 @@ use cadmpeg_ir::report::export::{ExportReport, WritePath};
 ///
 /// Panics when the decode or the encode fails, when the encoder took any path
 /// other than [`WritePath::VerbatimReplay`], when the replayed bytes differ
-/// from `fixture`, or when the report carries `export:source.carried` and the
-/// decode marks no retained record `untyped`, or the reverse.
+/// from `fixture`, when the report names a value that the replay did not write,
+/// or when the report carries `export:source.carried` and the decode marks no
+/// retained record `untyped`, or the reverse.
 pub fn verbatim_replay_holds<C>(codec: &C, label: &str, fixture: &[u8]) -> ExportReport
 where
     C: Codec + Encoder,
@@ -94,6 +95,24 @@ where
         written == fixture,
         "{label}: verbatim replay produced different bytes: {}",
         describe_byte_difference("fixture", fixture, &written)
+    );
+    let lost = report
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.code.namespace() == "export"
+                && [
+                    "value.unwritable",
+                    "evaluation.missing",
+                    "evaluation.stale",
+                    "product.omitted",
+                ]
+                .contains(&loss.code.local_code())
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        lost.is_empty(),
+        "{label}: the output is the source file, but the report names lost values: {lost:?}"
     );
     assert_eq!(
         reports_carried_source(&report),

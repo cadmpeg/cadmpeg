@@ -35,6 +35,7 @@ use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
+use cadmpeg_ir::topology::owners::surfaces_of_loops;
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Color, Edge, Face, Loop, Point, Region, Sense, Shell,
@@ -6024,11 +6025,13 @@ fn transform_pcurves(
     charts: &HashMap<cadmpeg_ir::ids::SurfaceId, Transform2>,
 ) -> Result<Vec<cadmpeg_ir::ids::PcurveId>, ReferenceFailure> {
     let mut placed = Vec::new();
-    let loops: HashMap<_, _> = ir.geometry.faces[before.arena_len::<Face>()..]
-        .iter()
-        .filter_map(|face| Some((charts.get(&face.surface)?, face)))
-        .flat_map(|(chart, face)| face.loops.stated().map(move |id| (id.clone(), *chart)))
-        .collect();
+    let loops: HashMap<_, _> = surfaces_of_loops(
+        &ir.geometry.faces[before.arena_len::<Face>()..],
+        &ir.geometry.loops[before.arena_len::<Loop>()..],
+    )
+    .into_iter()
+    .filter_map(|(id, surface)| Some((id, *charts.get(surface)?)))
+    .collect();
     let coedges = ir.geometry.coedges[before.arena_len::<Coedge>()..]
         .iter()
         .filter_map(|coedge| Some((*loops.get(&coedge.owner_loop)?, &coedge.pcurves)))

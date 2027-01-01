@@ -4,6 +4,7 @@
 use crate::native::body_membership_property;
 use crate::native::property;
 use crate::type_names::{is_datum, is_primitive, is_sketch};
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -1878,14 +1879,7 @@ fn external_link_indices(
                 aliases.push(format!("{prefix}.{old}"));
             }
             for alias in aliases {
-                legacy
-                    .entry(alias)
-                    .and_modify(|previous| {
-                        if *previous != Some(index) {
-                            *previous = None;
-                        }
-                    })
-                    .or_insert(Some(index));
+                insert_consistent(&mut legacy, alias, index);
             }
         }
     }

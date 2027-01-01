@@ -23,6 +23,7 @@
 //! Each stays in its shape property's native record and the side entry
 //! that property names, whose entry record holds the B-rep bytes.
 
+use cadmpeg_core::collections::insert_agreeing;
 use std::collections::HashMap as SelectionMap;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::OnceLock;
@@ -2361,14 +2362,9 @@ fn uniform_current_appearances<'a>(
             continue;
         };
         let state = state_by_payload[key];
-        uniform
-            .entry((state, kind))
-            .and_modify(|existing| {
-                if existing.is_some_and(|first| !same_appearance_value(first, appearance)) {
-                    *existing = None;
-                }
-            })
-            .or_insert(Some(appearance));
+        insert_agreeing(&mut uniform, (state, kind), appearance, |&first, &next| {
+            same_appearance_value(first, next)
+        });
     }
     uniform
 }

@@ -9,6 +9,14 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
 
+/// Whether the distance of `point` from a surface with a closed form is at most
+/// `allowance`. False where the distance is not known.
+pub(crate) fn within(solved: &SolvedSurfaceGeometry, point: Point3, allowance: f64) -> bool {
+    solved
+        .signed_distance(point)
+        .is_some_and(|distance| distance.abs() <= allowance)
+}
+
 pub(crate) fn on_surface(
     ctx: &DecodeContext<'_>,
     solved: &SolvedSurfaceGeometry,
@@ -19,9 +27,7 @@ pub(crate) fn on_surface(
     if let SolvedSurfaceGeometry::Nurbs(nurbs) = solved {
         return on_nurbs_surface(ctx, nurbs, point, allowance, parameters);
     }
-    Ok(solved
-        .signed_distance(point)
-        .is_some_and(|distance| distance.abs() <= allowance))
+    Ok(within(solved, point, allowance))
 }
 
 pub(crate) fn on_nurbs_surface(

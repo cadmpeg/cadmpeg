@@ -12,6 +12,7 @@
 #![deny(clippy::disallowed_methods)]
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::xmt::past_escape;
 use cadmpeg_core::decode::View;
 
 use crate::pointer;
@@ -54,8 +55,8 @@ pub(crate) fn identity_starts(
 ) -> impl Iterator<Item = usize> {
     let direct = pos.checked_add(2);
     let escaped = direct
-        .filter(|at| stream.get(*at) == Some(&0xff))
-        .and_then(|at| at.checked_add(1));
+        .and_then(|at| past_escape(stream, at))
+        .filter(|at| Some(*at) != direct);
     if escaped_first {
         [escaped, direct]
     } else {

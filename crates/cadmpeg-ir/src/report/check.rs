@@ -293,14 +293,13 @@ impl fmt::Display for RuleName {
 
 impl<'de> Deserialize<'de> for RuleName {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let name = String::deserialize(deserializer)?;
-        if is_rule_name(name.as_bytes()) {
-            Ok(Self(Cow::Owned(name)))
-        } else {
-            Err(serde::de::Error::custom(format_args!(
-                "`{name}` is not a rule name"
-            )))
-        }
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |name: String| {
+            if is_rule_name(name.as_bytes()) {
+                Ok(Self(Cow::Owned(name)))
+            } else {
+                Err(format!("`{name}` is not a rule name"))
+            }
+        })
     }
 }
 
