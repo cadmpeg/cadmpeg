@@ -83,7 +83,7 @@ impl NamedOwner {
     }
 }
 
-/// The owner that `scope` names. `None` only where it names none.
+/// The owner that `scope` names. A number above `u32` names no record.
 pub fn named_owner(scope: &DesignParameterScope) -> Option<NamedOwner> {
     if let Some(owner) = &scope.derived_base_owner {
         return Some(NamedOwner::Grouped(owner.record_index.value));
@@ -313,7 +313,6 @@ pub struct DerivedBaseGroup<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct LeftOut {
     pub record_index: u32,
-    pub result_body: u64,
     pub reason: LeftOutReason,
 }
 
@@ -352,7 +351,6 @@ impl DerivedBaseGroup<'_> {
             };
             left_out.push(LeftOut {
                 record_index: scope.record_index,
-                result_body: source.result_body.value,
                 reason,
             });
             false

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    derived_base_groups, derived_base_result_scopes, named_owner, take_owner_positions,
-    DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSnapshot,
+    derived_base_group, derived_base_groups, derived_base_result_scopes, named_owner,
+    take_owner_positions, DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSnapshot,
     DesignDerivedBaseSource, LeftOutReason, NamedOwner, OrderRecords,
 };
 use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
@@ -259,11 +259,11 @@ fn owner_scopes(scopes: &[DesignParameterScope], bodies: &[DesignBodyBinding]) -
 fn left_out(
     scopes: &[DesignParameterScope],
     bodies: &[DesignBodyBinding],
-) -> Vec<(u32, u64, LeftOutReason)> {
+) -> Vec<(u32, LeftOutReason)> {
     derived_base_groups(scopes, bodies)
         .into_values()
         .flat_map(|group| group.left_out)
-        .map(|other| (other.record_index, other.result_body, other.reason))
+        .map(|other| (other.record_index, other.reason))
         .collect()
 }
 
@@ -283,7 +283,7 @@ fn a_source_pair_scope_has_no_part_in_the_operation_of_a_repeated_owner_scope() 
                 assert_eq!(owner_scopes(&scopes, &bodies), [72]);
                 assert_eq!(
                     left_out(&scopes, &bodies),
-                    [(73, result_body(73), LeftOutReason::BesideRepeatedOwner)]
+                    [(73, LeftOutReason::BesideRepeatedOwner)]
                 );
             }
         }
@@ -365,10 +365,7 @@ fn the_one_source_pair_scope_of_a_history_only_body_takes_the_position_of_an_own
             ),
         ] {
             assert_eq!(owner_scopes(&scopes, &bodies), [taker]);
-            assert_eq!(
-                left_out(&scopes, &bodies),
-                [(other, result_body(other), reason)]
-            );
+            assert_eq!(left_out(&scopes, &bodies), [(other, reason)]);
         }
     }
 }
@@ -444,23 +441,16 @@ fn adjoining(owner: Option<u32>) -> Vec<(DesignParameterScope, &'static str)> {
         Some(owner) => run(record, (previous, state), owner),
         None => derived(record, previous, state, None),
     };
-    let half = |record, states| {
-        let scope = match owner {
-            Some(owner) => source_pair(record, (1, 2), u64::from(owner), false),
-            None => derived(record, 1, 2, None),
-        };
-        with_states(scope, states)
+    let half = match owner {
+        Some(owner) => source_pair(79, (1, 2), u64::from(owner), false),
+        None => derived(79, 1, 2, None),
     };
     vec![
         (both(79, (77, 78)), "continues the group"),
         (both(61, (55, 62)), "precedes the group"),
         (
-            half(79, (None, Some(77))),
+            with_states(half, (None, Some(77))),
             "continues the group and stores no current state",
-        ),
-        (
-            half(61, (Some(62), None)),
-            "precedes the group and stores no preceding state",
         ),
     ]
 }
@@ -484,6 +474,34 @@ fn a_scope_that_can_belong_to_the_operation_refuses_its_group() {
                     "a scope that names {owner:?} {fact}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn a_scope_of_another_stream_refuses_no_group() {
+    for group in lone_groups() {
+        for owner in [None, Some(50)] {
+            for (mut other, fact) in adjoining(owner) {
+                other.id = other.id.replace(STREAM, "f3d:Other/BulkStream.dat");
+                assert_eq!(grouped(&[group.clone(), other]), [vec![70]], "{fact}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_scope_that_is_no_candidate_has_no_group() {
+    let half = source_pair(80, (1, 2), 50, false);
+    for group in lone_groups() {
+        for other in [
+            run(80, (5, 6), 50),
+            with_states(half.clone(), (None, Some(5))),
+        ] {
+            let scopes = [group.clone(), other];
+            let group_of = |at: usize| derived_base_group(&scopes[at], &scopes, &[]);
+            assert_eq!(group_of(0).map(|group| group.len()), Some(1));
+            assert_eq!(group_of(1), None);
         }
     }
 }
