@@ -50,6 +50,10 @@ fn relinked_history(source: &str, design_id: &str) -> AsmHistory {
 /// The one body of the state 9 and that of the state 2, each with the Design
 /// entity that made it.
 fn history_of(source: &str, bodies: [(i64, &str); 2]) -> AsmHistory {
+    history_with(source, bodies, false)
+}
+
+fn history_with(source: &str, bodies: [(i64, &str); 2], length_assumed: bool) -> AsmHistory {
     let id = history_id(source);
     let states = [(9, Some(2), bodies[0]), (2, None, bodies[1])].map(
         |(state_id, previous, (body, design_id))| {
@@ -64,7 +68,7 @@ fn history_of(source: &str, bodies: [(i64, &str); 2]) -> AsmHistory {
                         body,
                         design_id: design_id.into(),
                         design_reference: 8,
-                        length_assumed: false,
+                        length_assumed,
                     }]
                     .into(),
                     ..AsmHistoricalTopology::default()
@@ -395,6 +399,34 @@ fn an_operand_reads_no_state_that_another_scope_commits() {
     let held = in_components(&histories, Some((9, 2)));
     assert_eq!(held.resolved_body_slot, None);
     assert_eq!(held.resolved_brep_source, None);
+}
+
+/// The body link of the second history stores another length than that of its
+/// Design id.
+#[test]
+fn a_link_with_an_assumed_length_keeps_its_body_and_charges_the_length() {
+    let assumed = |bodies| {
+        [
+            linked_history(FIRST, "1018"),
+            history_with(SECOND, bodies, true),
+        ]
+    };
+    let same = assumed([(SLOT, "2036"); 2]);
+    let other = assumed([(SLOT + 1, "2036"), (SLOT, "4711")]);
+    for (histories, slot) in [(same, SLOT), (other, SLOT + 1)] {
+        let (operands, losses) = bound_in_components(
+            &histories,
+            Some((9, 2)),
+            [Some(FIRST), Some(FIRST), Some(SECOND)],
+        );
+        for operand in &operands {
+            assert_eq!(operand.resolved_body_slot, Some(slot));
+            assert_eq!(operand.resolved_brep_source.as_deref(), Some(SECOND));
+        }
+        let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
+        let length = F3dLossCode::BodyLinkLengthAssumed.kind();
+        assert_eq!(codes, [&length, &length]);
+    }
 }
 
 /// The scope 300 can commit the state 9 of the second history, and its history

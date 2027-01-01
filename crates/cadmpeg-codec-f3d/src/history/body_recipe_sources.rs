@@ -4,7 +4,8 @@
 
 use super::binding_histories::scope_index;
 use super::body_recipe_operands::{
-    body_recipe_operand_state_indexes, recipe_identity, recipes_by_id, LastBodyLinks,
+    body_link_length_assumed, body_recipe_operand_state_indexes, recipe_identity, recipes_by_id,
+    LastBodyLinks, LinkedBody,
 };
 use super::brep_source::historical_brep_source;
 use super::{finalized_documents, projection_was_finalized};
@@ -117,11 +118,11 @@ pub(crate) fn bind(
                 committer => committer,
             };
             if committer != Committer::Scope {
-                let slot = links
+                let linked = links
                     .get_or_init(|| LastBodyLinks::new(histories))
-                    .select_in(history, operand, &recipes)
-                    .filter(|linked| !linked.length_assumed)
-                    .map(|linked| linked.body);
+                    .select_in(history, operand, &recipes);
+                let slot = linked.map(|linked| linked.body);
+                losses.extend(length_assumed(operand, linked));
                 losses.extend(
                     (committer == Committer::Unknown)
                         .then(|| state_assumed(operand, source, slot))
@@ -132,20 +133,32 @@ pub(crate) fn bind(
                 {
                     select_linked(operand, slot);
                     if let Some(identity) = recipe_identity(operand, &recipes) {
-                        linked_slots.insert(identity, slot);
+                        linked_slots.insert(identity, linked);
                     }
                 }
             }
-        } else if let Some(slot) = recipe_identity(operand, &recipes)
+        } else if let Some(linked) = recipe_identity(operand, &recipes)
             .and_then(|identity| linked_slots.get(&identity).copied())
         {
-            select_linked(operand, slot);
+            losses.extend(length_assumed(operand, linked));
+            select_linked(operand, linked.map(|linked| linked.body));
         }
         if operand.resolved_body_slot.is_some() || operand.resolved_face_slot.is_some() {
             operand.resolved_brep_source = source.map(str::to_owned);
         }
     }
     losses
+}
+
+/// The loss of an operand that the body link `linked` decides, where the stored
+/// length of that link is not the length of its Design id.
+fn length_assumed(
+    operand: &DesignBodyRecipeOperand,
+    linked: Option<LinkedBody>,
+) -> Option<LossNote> {
+    linked?
+        .length_assumed
+        .then(|| body_link_length_assumed(&operand.id))
 }
 
 /// The loss of an operand whose state another scope can commit, where its Design
