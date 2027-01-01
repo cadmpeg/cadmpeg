@@ -5,13 +5,13 @@
 
 use crate::design::scope_histories::ScopeHistories;
 use std::collections::hash_map::Entry;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{changed_faces, sole};
 use crate::container::ContainerScan;
@@ -244,17 +244,36 @@ impl<'a> Inputs<'a> {
         let changed = changed_faces(history, current, previous)?;
         let (before, after) = history.topology(previous).zip(history.topology(current))?;
         let points = FacePoints::new(&after);
+        let along = |point: Point3| point.vector_from(start).dot(sweep);
         let [mut ahead, mut behind] = [false; 2];
         for slot in changed.iter().filter(|slot| !before.faces.contains(slot)) {
             for point in points.stated(*slot) {
-                let along = point.vector_from(start).dot(sweep);
-                ahead |= along > self.linear_tolerance;
-                behind |= along < -self.linear_tolerance;
+                ahead |= along(point) > self.linear_tolerance;
+                behind |= along(point) < -self.linear_tolerance;
             }
         }
+        // A face that the cut shortens can have a new slot too, and then lies
+        // behind the start plane without a wall of the cut there.
+        let takes_ahead = || {
+            let reach = |points: &FacePoints<'_>, slot: i64| {
+                let stated = points.stated(slot);
+                stated.into_iter().map(along).fold(0.0, f64::max)
+            };
+            let old_points = FacePoints::new(&before);
+            let kept = after.faces.iter().copied().collect::<HashSet<_>>();
+            let changed = changed.iter().copied().collect::<HashSet<_>>();
+            before.faces.iter().any(|slot| {
+                let left = match (kept.contains(slot), changed.contains(slot)) {
+                    (true, false) => return false,
+                    (true, true) => reach(&points, *slot),
+                    (false, _) => 0.0,
+                };
+                reach(&old_points, *slot) > left + self.linear_tolerance
+            })
+        };
         match (ahead, behind) {
             (true, false) => Some(DesignExtrudeCapSide::WithSketch),
-            (false, true) => Some(DesignExtrudeCapSide::AgainstSketch),
+            (false, true) if !takes_ahead() => Some(DesignExtrudeCapSide::AgainstSketch),
             _ => None,
         }
     }

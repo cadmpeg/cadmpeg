@@ -313,11 +313,26 @@ const UP: [f64; 3] = [0.0, 0.0, 1.0];
 /// A cut through all along the Sketch normal from a block whose top is in the
 /// Sketch plane. It inserts one face at each of `heights`.
 fn cut_through(normal: [f64; 3], heights: &[f64]) -> Option<DesignExtrudeOpposedNormal> {
+    cut_beside(normal, heights, None)
+}
+
+/// As [`cut_through`], where a face lies 2 above the Sketch plane before the
+/// cut, which the cut can keep.
+fn cut_beside(
+    normal: [f64; 3],
+    heights: &[f64],
+    keeps_above: Option<bool>,
+) -> Option<DesignExtrudeOpposedNormal> {
     let square = vec![(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
     let face = |slot: i64, z: f64| (slot, z, vec![square.clone()]);
-    let before = vec![face(10, 0.0)];
+    let above = keeps_above.map(|_| face(11, 2.0));
+    let before = [Some(face(10, 0.0)), above]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
     let after = before
         .iter()
+        .filter(|(slot, ..)| *slot != 11 || keeps_above == Some(true))
         .cloned()
         .chain((INSERTED..).zip(heights).map(|(slot, z)| face(slot, *z)))
         .collect::<Vec<_>>();
@@ -355,4 +370,17 @@ fn the_walls_of_a_through_all_cut_show_its_side() {
     assert_eq!(side(DOWN, &[0.0, -8.0]), Some(Some(AgainstSketch)));
     assert_eq!(side(DOWN, &[0.0, 8.0]), Some(Some(WithSketch)));
     assert_eq!(side(DOWN, &[8.0, -8.0]), Some(None));
+}
+
+/// The cut takes the part of the block above the Sketch plane away. The face at
+/// -8 is an older one that it shortens.
+#[test]
+fn a_cut_that_takes_material_ahead_of_its_sketch_keeps_its_side() {
+    use DesignExtrudeCapSide::AgainstSketch;
+
+    let side =
+        |normal, keeps| cut_beside(normal, &[0.0, -8.0], Some(keeps)).map(|opposed| opposed.caps);
+    assert_eq!(side(UP, false), None);
+    assert_eq!(side(DOWN, false), Some(None));
+    assert_eq!(side(UP, true), Some(Some(AgainstSketch)));
 }
