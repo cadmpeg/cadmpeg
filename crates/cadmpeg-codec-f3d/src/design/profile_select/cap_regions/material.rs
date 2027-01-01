@@ -2086,7 +2086,11 @@ enum Idle {
     /// these regions alone off its ring.
     Claimed,
     /// They pick the regions around which they run.
-    BySides,
+    BySides {
+        /// Whether exterior rings name each curve that is on these regions alone,
+        /// so that an edit can have taken it off its ring.
+        is_claimed: bool,
+    },
 }
 
 impl Idle {
@@ -2097,9 +2101,7 @@ impl Idle {
         selected: &[Picked],
         resolution: ScopedExtrudeProfileResolution<'_>,
     ) -> Self {
-        if !rules_out(names, outlines, idle, selected, resolution.linear_tolerance) {
-            return Self::BySides;
-        }
+        let is_ruled_out = rules_out(names, outlines, idle, selected, resolution.linear_tolerance);
         let picked = selected.iter().map(|picked| picked.region);
         let claim = names.claim(
             &curves_around(sampled, idle.iter().copied()),
@@ -2107,9 +2109,11 @@ impl Idle {
             resolution,
         );
         match claim {
-            Claim::None => Self::RuledOut,
-            Claim::Outline => Self::Claimed,
-            Claim::Inner => Self::BySides,
+            Claim::None if is_ruled_out => Self::RuledOut,
+            Claim::Outline if is_ruled_out => Self::Claimed,
+            _ => Self::BySides {
+                is_claimed: claim == Claim::Outline,
+            },
         }
     }
 }
@@ -2174,9 +2178,10 @@ fn is_half(sides: &[Asked<'_>], counts: impl Fn(&Asked<'_>) -> bool) -> bool {
 /// against it.
 ///
 /// A region that no side counts for goes out when more than half of its outline
-/// counts against the pick, or when a curve that can be later than the rings
-/// divides it from a region that is not picked. At the pick the two were one
-/// area, or the rings would name the curve.
+/// counts against the pick, where a side with the area across counts too when no
+/// region that can be picked lies there. It also goes out when a curve that can
+/// be later than the rings divides it from a region that is not picked: at the
+/// pick the two were one area, or the rings would name the curve.
 ///
 /// Rings that give the area to one side of a curve alone, with a picked region
 /// on each side, contradict the pick.
@@ -2238,8 +2243,12 @@ fn picked_by_sides(
                 && side.around.iter().any(|other| *other != region)
                 && !side.is_across(region, possible)
         };
+        let counts_against = |side: &Asked<'_>| {
+            is_against(region, side, &taken, possible)
+                || (side.named == Some(Named::Across) && !side.is_across(region, possible))
+        };
         lacks_side(region, possible)
-            || is_half(sides, |side| is_against(region, side, &taken, possible))
+            || is_half(sides, counts_against)
             || (sides.iter().all(|side| side.named.is_some()) && sides.iter().any(is_divided_later))
     });
     let contradicts = |region: &usize| {
@@ -2346,7 +2355,7 @@ fn changed_regions_with(
                 return Ok(None);
             };
             is_claimed = around.is_empty();
-            if is_claimed && decided != Idle::Claimed {
+            if is_claimed && decided == (Idle::BySides { is_claimed: false }) {
                 return Ok(None);
             }
             taken = around.len();

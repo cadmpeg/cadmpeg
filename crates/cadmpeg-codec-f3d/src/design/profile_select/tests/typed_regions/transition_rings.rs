@@ -1048,6 +1048,40 @@ fn cut_beside_air(form: Form, left: &[Segment], members: &[Member]) -> Bound {
     )
 }
 
+/// The ring also names the outer side of the left part, with the area beyond it.
+/// The long sides can have another number of pieces now than the ring counts.
+#[test]
+fn a_part_over_air_is_left_out_when_the_rings_give_the_area_to_its_other_sides() {
+    let segments = [
+        RECTANGLE[0],
+        RECTANGLE[1],
+        RECTANGLE[2],
+        (LEFT, (0.0, 0.0), (0.0, 10.0)),
+        (DIVIDER, (8.0, 10.0), (8.0, 0.0)),
+        SECOND,
+    ];
+    for pieces in [3, 4] {
+        let members = [
+            (BOTTOM, [2, pieces]),
+            (UNLISTED, [1, 1]),
+            (TOP, [2, pieces]),
+            (DIVIDER, [1, 1]),
+            (LEFT, [1, 1]),
+        ];
+        for form in [Form::Counted, Form::Group] {
+            let bound = bind_with_work(
+                &ProfileGeometryWork::new(),
+                form,
+                &segments,
+                &[],
+                &[(0, false, &members)],
+                (None, After::CutBesideAir),
+            );
+            assert_middle_part_without_a_ring_curve(&bound);
+        }
+    }
+}
+
 #[test]
 fn a_part_over_air_is_left_out_when_the_rings_omit_an_older_side_of_it() {
     const LATER: u64 = LOST + 6;
