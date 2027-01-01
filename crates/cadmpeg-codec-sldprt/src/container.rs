@@ -1808,10 +1808,11 @@ impl<'a> ActiveParasolidSite<'a> {
 /// features of the assembly cut them (spec §11.12).
 pub(crate) fn is_cut_component_section(name: &str) -> bool {
     name.replace('\\', "/")
+        .to_ascii_lowercase()
         .rsplit('/')
         .next()
-        .and_then(|leaf| leaf.split_once("_caBodyPartition_"))
-        .is_some_and(|(configuration, _)| configuration.starts_with("Config-"))
+        .and_then(|leaf| leaf.split_once(COMPONENT_BODY_INFIX))
+        .is_some_and(|(configuration, _)| configuration.starts_with("config-"))
 }
 
 pub(crate) fn is_stock_bodies_section(name: &str) -> bool {

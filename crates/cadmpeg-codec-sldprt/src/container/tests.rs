@@ -1333,6 +1333,7 @@ fn the_bodies_of_a_component_that_the_assembly_cuts_have_a_section_name() {
     for name in [
         "Attachments/Config-0_caBodyPartition_000000015B8ED660",
         "Attachments\\Config-12_caBodyPartition_00000009C7D40CC0",
+        "ATTACHMENTS/CONFIG-0_CABODYPARTITION_000000015B8ED660",
     ] {
         assert!(container::is_cut_component_section(name), "{name}");
     }
