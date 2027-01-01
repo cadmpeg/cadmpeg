@@ -3481,7 +3481,7 @@ Several records can state a placement for one
 `NEXT_ASSEMBLY_USAGE_OCCURRENCE`. CADIR decision: the strongest rank that holds
 exactly one statement places the usage.
 
-| Rank | Statement | Loss when it places the usage |
+| Rank | Statement | Loss that the rank charges when it places the usage |
 | --- | --- | --- |
 | 1 | Relationship between the two products' own representations, or a `MAPPED_ITEM` in the representation of the usage | none |
 | 2 | Relationship through a linked representation, in one context | none |

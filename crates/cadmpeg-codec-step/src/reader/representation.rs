@@ -246,12 +246,9 @@ impl RepresentationLinks {
                 groups.extend(members.into_iter().map(|member| (member, start)));
             }
         }
-        let plain = related.iter().flat_map(|(&end, others)| {
-            others
-                .range(end..)
-                .filter(move |&&other| other != end)
-                .map(move |&other| (end, other))
-        });
+        let plain = related
+            .iter()
+            .flat_map(|(&end, others)| others.range(end..).map(move |&other| (end, other)));
         let transformed = exchange
             .entities("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")
             .filter_map(|(id, record)| {
@@ -266,8 +263,7 @@ impl RepresentationLinks {
                 let inside_a_group = groups
                     .get(&first)
                     .is_some_and(|group| groups.get(&second) == Some(group));
-                (first != second && (inside_a_group || !occurrence_relations.contains(&id)))
-                    .then_some((first, second))
+                (inside_a_group || !occurrence_relations.contains(&id)).then_some((first, second))
             });
         let mut cycles = Cycles::of(&plain.chain(transformed).collect::<Vec<_>>());
 

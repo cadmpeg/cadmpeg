@@ -303,3 +303,16 @@ fn the_relation_of_another_usage_between_two_linked_representations_is_a_transfo
         (Unplaced, BTreeSet::from([UNRESOLVED.kind()]))
     );
 }
+
+/// The mapped item of the assembly does not tell which of two usages of the
+/// child it places.
+#[test]
+fn an_assembly_item_places_no_usage_of_a_component_that_the_assembly_uses_twice() {
+    let (text, item) = records(AssemblyItem, 100, 25.0);
+    let text =
+        format!("{text}#110=NEXT_ASSEMBLY_USAGE_OCCURRENCE('occ-2','Second child','',#6,#10,$);");
+    assert_eq!(
+        answer(&text, item.as_slice()),
+        (Unplaced, BTreeSet::from([UNRESOLVED.kind()]))
+    );
+}
