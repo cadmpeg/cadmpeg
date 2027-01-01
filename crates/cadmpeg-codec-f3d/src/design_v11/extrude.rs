@@ -906,10 +906,15 @@ fn to_group(
     let limited = other_component::FaceLimit::Side(side);
     other_component::state(group, limited, &mut target, native_options, source);
     let offset = offset.and_then(|offset| {
-        let turn = facing(group, source).map(|(outward, normal)| (outward.dot(normal) * sense.sign).signum());
-        match turn.and_then(|turn| offset.length(turn)) {
-            Some(distance) => {
-                if !sense.settled {
+        let turn = facing(group, source)
+            .map(|(outward, normal)| ((outward.dot(normal) * sense.sign).signum(), sense.settled))
+            .or_else(|| {
+                let turn = target_side::turn_from_profile_face(group, offset.value, source)?;
+                Some((turn, true))
+            });
+        match turn.and_then(|(turn, settled)| Some((offset.length(turn)?, settled))) {
+            Some((distance, settled)) => {
+                if !settled {
                     losses.push(F3dLossCode::FeatureExtrudeTargetOffsetAssumed.note(format!(
                         "feature {}: the offset of a target face of the extent is read along the outward normal of the face, and the places of the start and the targets do not settle the direction that its sign is relative to (DR-461).",
                         source.feature
