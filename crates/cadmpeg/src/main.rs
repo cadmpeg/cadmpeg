@@ -50,9 +50,13 @@ use crate::transcoder::{
 /// any of its arenas to the system within seconds.
 ///
 /// jemalloc fixes its page size when it is built and refuses to start under
-/// a larger one, and some aarch64 Linux kernels use 16 or 64 KiB pages, so
-/// only x86-64, whose pages are 4 KiB, uses it.
-#[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
+/// a larger one. x86-64 pages are 4 KiB. aarch64 Linux kernels use pages of 4,
+/// 16 or 64 KiB, so `.cargo/config.toml` builds it there for 64 KiB.
+#[cfg(all(
+    target_os = "linux",
+    target_env = "gnu",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
