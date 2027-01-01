@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    edge_at, face_operand, group, names, noted_with, picks, place_last_parameter, referring, scope,
-    state, Document, Stated, STREAM,
+    edge_at, face_operand, group, names, noted_with, place_last_parameter, referring, scope, state,
+    Document, Stated, STREAM,
 };
 use crate::loss::F3dLossCode;
 use cadmpeg_core::serde_erase::json;
@@ -402,7 +402,7 @@ fn one_fixed_radius_rounds_the_edge_group_and_the_edges_of_its_face_group() {
     assert!(stated.complete(), "{:?}", stated.losses);
     let held = fillet(&stated);
     let (edges, faces) = (section(&held.sets[0]), section(&held.sets[1]));
-    assert_eq!(names(edges.0), [101]);
+    assert_eq!(seeds(edges.0), [101]);
     assert_eq!(seeds(faces.0), [111]);
     let Picks::Rule { terms, .. } = &faces.0.picks else {
         panic!("expected a rule")
@@ -413,6 +413,7 @@ fn one_fixed_radius_rounds_the_edge_group_and_the_edges_of_its_face_group() {
             kind: NameKind::Edge
         }
     );
+    assert_eq!(terms[0].propagation, Some(Propagation::Off));
     assert_eq!(edges.1.size, Some(radius(5.0)));
     assert_eq!(faces.1.size, Some(radius(5.0)));
 
@@ -448,7 +449,7 @@ fn fixed_radii_are_not_paired_with_groups_by_their_order() {
             let (edges, section) = section(set);
             let edges = match &edges.picks {
                 Picks::Unread => Vec::new(),
-                _ => names(edges),
+                _ => seeds(edges),
             };
             (edges, section.size.clone())
         })
@@ -562,8 +563,11 @@ fn the_picks_of_a_group_carry_their_edges_and_the_edges_that_it_selects_together
     };
     let alone = stated(vec![7]);
     let (edges, _) = section(&fillet(&alone).sets[0]);
+    let Picks::Rule { terms, .. } = &edges.picks else {
+        panic!("expected a rule")
+    };
     assert_eq!(
-        picks(edges)[0].witness.as_ref().unwrap().point,
+        terms[0].seeds.as_slice()[0].witness.as_ref().unwrap().point,
         Some(interior(7))
     );
 

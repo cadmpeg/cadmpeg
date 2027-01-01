@@ -415,9 +415,7 @@ pub(crate) fn project(
         .map(|sources| states::between::joins(sources, &timeline.features));
     let base_flanges = crate::resolved_features::base_flanges::read(histories, lanes);
     let edge_flanges = crate::resolved_features::edge_flanges::read(histories, lanes);
-    let hems = crate::resolved_features::hems::read(histories, lanes, &|lane| {
-        witnessed.exact_profiles.known_tags(lane)
-    });
+    let hems = crate::resolved_features::hems::read(histories, lanes, witnessed.exact_profiles);
     let corner_reliefs = crate::resolved_features::corner_reliefs::read(histories, lanes);
     let conversions = crate::resolved_features::conversions::read(histories, lanes);
     if !listed
@@ -623,6 +621,7 @@ pub(crate) fn project(
         sheet: sheet_metal::Inputs {
             base_flanges: &base_flanges,
             edge_flanges: &edge_flanges,
+            hems: &hems,
             rules: &sheet_metal_rules,
             conversions: &conversions,
             overridden: &overridden,
@@ -776,6 +775,8 @@ pub(crate) fn project(
         &brep,
         &hem::Inputs {
             hems: &hems,
+            edges: &typed.hem_edges,
+            names: &names,
             histories,
             parameters: &parameters,
             entries: &entries,

@@ -16,9 +16,11 @@ use crate::layout::compact_sweep_prologue as compact_sweep;
 use crate::layout::direction_pair_revolve_scope_frame as direction_pair_revolve;
 use crate::layout::loft_rail_list_trailer as loft_trailer;
 use crate::layout::loft_scope_body_head as loft_body;
+use crate::layout::loft_scope_body_short_end as loft_short_end;
 use crate::layout::marked_symmetric_revolve_prologue as marked_symmetric;
 use crate::layout::marked_to_object_revolve_prologue as marked_to_object;
 use crate::layout::marker_one_revolve_prologue as revolve;
+use crate::layout::one_flag_loft_operation_prefix as one_flag_loft;
 use crate::layout::referenced_angle_revolve_prologue as referenced_revolve;
 use crate::layout::short_six_lane_sweep_controls as short_sweep;
 use crate::layout::six_lane_sweep_controls as six_lane_sweep;
@@ -26,6 +28,7 @@ use crate::layout::standard_loft_operation_prefix as standard_loft;
 use crate::layout::standard_sweep_prologue as standard_sweep;
 use crate::layout::three_flag_compact_loft_operation_prefix as three_flag_compact_loft;
 use crate::layout::three_flag_standard_loft_operation_prefix as three_flag_standard_loft;
+use crate::layout::two_flag_loft_operation_prefix as two_flag_loft;
 use crate::layout::two_lane_sweep_controls as two_lane_sweep;
 use crate::layout::two_sided_revolve_prologue as two_sided_revolve;
 use crate::layout::typed_unmarked_u32_one_revolve_scope_frame as typed_unmarked_u32_one;
@@ -801,7 +804,7 @@ pub(super) fn marker_one_revolve_assumed_length(
     }
 }
 
-pub(super) fn three_flag_loft_settings_loss(
+pub(super) fn loft_settings_loss(
     bytes: &[u8],
     scope: &DesignParameterScope,
     construction: &path_features::DesignLoftConstruction,
@@ -809,16 +812,24 @@ pub(super) fn three_flag_loft_settings_loss(
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let operation_offset = usize::try_from(construction.operation_offset).ok()?;
     let (form, flags) = match operation_offset.checked_sub(start)? {
-        three_flag_compact_loft::OPERATION => ("compact", three_flag_compact_loft::FLAGS),
-        three_flag_standard_loft::OPERATION => ("standard", three_flag_standard_loft::FLAGS),
+        three_flag_compact_loft::OPERATION => {
+            ("three-flag compact", three_flag_compact_loft::FLAGS)
+        }
+        three_flag_standard_loft::OPERATION => {
+            ("three-flag standard", three_flag_standard_loft::FLAGS)
+        }
+        two_flag_loft::OPERATION => ("two-flag standard", two_flag_loft::FLAGS),
+        one_flag_loft::OPERATION => ("one-flag standard", one_flag_loft::FLAG),
         _ => return None,
     };
-    let flags_at = start.checked_add(flags)?;
-    let [first, second, third] = bytes.get(flags_at..flags_at.checked_add(3)?)? else {
-        return None;
-    };
+    let stored = bytes
+        .get(start.checked_add(flags)?..operation_offset)?
+        .iter()
+        .map(|flag| format!("{flag:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ");
     Some(crate::loss::F3dLossCode::FeatureLoftSettingsAssumed.note(format!(
-        "Loft scope {} stores the three-flag {form} prefix with flag bytes {first:02x} {second:02x} {third:02x} at prefix offset {flags}; the Loft settings these flags select are unresolved (DR-294), and a Loft projected from the scope uses closed false, ruled false, and linearize false.",
+        "Loft scope {} stores the {form} prefix with flag bytes {stored} at prefix offset {flags}; the Loft settings these flags select are unresolved (DR-294), and a Loft projected from the scope uses closed false, ruled false, and linearize false.",
         scope.id
     )))
 }
@@ -895,6 +906,17 @@ struct LoftBody {
     last_condition: Option<path_features::DesignLoftEndCondition>,
 }
 
+/// The parts of an end condition that a container generation stores.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoftEndForm {
+    /// A head of three words, two references, and the condition word between them.
+    Condition,
+    /// A head of three words and two references.
+    Head,
+    /// One word and two references.
+    Word,
+}
+
 struct LoftEnd {
     condition: Option<path_features::DesignLoftEndCondition>,
 }
@@ -903,7 +925,7 @@ fn loft_end_condition(
     bytes: &[u8],
     scope: &DesignParameterScope,
     at: &mut usize,
-    stated: bool,
+    form: LoftEndForm,
 ) -> Option<LoftEnd> {
     let mut listed = true;
     let mut owner = |at: &mut usize| -> Option<Option<u32>> {
@@ -918,10 +940,20 @@ fn loft_end_condition(
         listed &= target.is_some();
         Some(target)
     };
-    let alignment = View::u32_le_at(bytes, at.checked_add(loft_body::THIRD_WORD)?)?;
-    *at = at.checked_add(loft_body::LEN)?;
+    let alignment = match form {
+        LoftEndForm::Word => None,
+        LoftEndForm::Condition | LoftEndForm::Head => Some(View::u32_le_at(
+            bytes,
+            at.checked_add(loft_body::THIRD_WORD)?,
+        )?),
+    };
+    *at = at.checked_add(if form == LoftEndForm::Word {
+        loft_short_end::LEN
+    } else {
+        loft_body::LEN
+    })?;
     let angle_owner = owner(at)?;
-    let word = if stated {
+    let word = if form == LoftEndForm::Condition {
         let value = View::u32_le_at(bytes, *at)?;
         let offset = u64::try_from(*at).ok()?;
         *at = (*at).checked_add(4)?;
@@ -931,19 +963,27 @@ fn loft_end_condition(
     };
     let weight_owner = owner(at)?;
     Some(LoftEnd {
-        condition: word.filter(|_| listed).map(|(value, offset)| {
-            path_features::DesignLoftEndCondition {
-                alignment,
-                value,
-                offset,
-                angle_owner,
-                weight_owner,
-            }
-        }),
+        condition: word
+            .zip(alignment)
+            .filter(|_| listed)
+            .map(
+                |((value, offset), alignment)| path_features::DesignLoftEndCondition {
+                    alignment,
+                    value,
+                    offset,
+                    angle_owner,
+                    weight_owner,
+                },
+            ),
     })
 }
 
-fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> Option<LoftBody> {
+fn loft_scope_body(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    body: usize,
+    short_ends: bool,
+) -> Option<LoftBody> {
     let counted = |at: &mut usize| -> Option<Vec<u32>> {
         let count = usize::try_from(View::u32_le_at(bytes, *at)?).ok()?;
         if count > scope.reference_members().len() {
@@ -957,9 +997,9 @@ fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> O
         }
         Some(targets)
     };
-    let reading = |stated: bool| -> Option<LoftBody> {
+    let reading = |form: LoftEndForm| -> Option<LoftBody> {
         let mut at = body;
-        let last_condition = loft_end_condition(bytes, scope, &mut at, stated)?.condition;
+        let last_condition = loft_end_condition(bytes, scope, &mut at, form)?.condition;
         let rails = counted(&mut at)?;
         let trailer = at;
         at = at.checked_add(loft_trailer::LEN)?;
@@ -976,12 +1016,15 @@ fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> O
             sections,
             rails,
             trailer,
-            first_condition: loft_end_condition(bytes, scope, &mut at, stated)
+            first_condition: loft_end_condition(bytes, scope, &mut at, form)
                 .and_then(|end| end.condition),
             last_condition,
         })
     };
-    match (reading(true), reading(false)) {
+    if short_ends {
+        return reading(LoftEndForm::Word);
+    }
+    match (reading(LoftEndForm::Condition), reading(LoftEndForm::Head)) {
         (Some(lists), None) | (None, Some(lists)) => Some(lists),
         _ => None,
     }
@@ -1171,6 +1214,17 @@ pub(super) fn exact_path_feature_construction(
                 .flatten();
             let standard_three = prologue_end == Some(at(three_flag_standard_loft::FLAGS)?)
                 && bytes.get(at(three_flag_standard_loft::NULL_REFERENCE)?) == Some(&0);
+            let early = |flags: usize, operation: usize, null_reference: usize| {
+                let body = null_reference.checked_add(1)?;
+                (prologue_end == Some(at(flags)?)
+                    && bytes
+                        .get(at(flags)?..at(operation)?)?
+                        .iter()
+                        .all(|&flag| flag <= 1)
+                    && bytes.get(at(null_reference)?) == Some(&0)
+                    && loft_scope_body(scope_body, scope, at(body)?, true).is_some())
+                .then_some((operation, None::<u64>, body, false))
+            };
             let standard_candidate = match standard {
                 Some(target) => {
                     let reference_len = if target.is_some() {
@@ -1202,12 +1256,24 @@ pub(super) fn exact_path_feature_construction(
                     const { three_flag_standard_loft::NULL_REFERENCE + 1 },
                     false,
                 )),
+                early(
+                    two_flag_loft::FLAGS,
+                    two_flag_loft::OPERATION,
+                    two_flag_loft::NULL_REFERENCE,
+                ),
+                early(
+                    one_flag_loft::FLAG,
+                    one_flag_loft::OPERATION,
+                    one_flag_loft::NULL_REFERENCE,
+                ),
             ];
             let mut found = None;
             for (offset, reference_target, body, states_flags) in candidates.into_iter().flatten() {
                 let body_at = at(body)?;
                 let op_at = at(offset)?;
-                let read = loft_scope_body(bytes, scope, body_at);
+                let short_ends =
+                    matches!(offset, one_flag_loft::OPERATION | two_flag_loft::OPERATION);
+                let read = loft_scope_body(bytes, scope, body_at, short_ends);
                 let trailer = read.as_ref().map(|read| read.trailer);
                 let (section_records, rail_groups) = read
                     .map(|read| (read.sections, read.rails))
@@ -1219,7 +1285,7 @@ pub(super) fn exact_path_feature_construction(
                         offset: u64::try_from(pos).ok()?,
                     })
                 };
-                let bounded = loft_scope_body(scope_body, scope, body_at)
+                let bounded = loft_scope_body(scope_body, scope, body_at, short_ends)
                     .filter(|bounded| Some(bounded.trailer) == trailer);
                 let body_trailer = bounded.as_ref().map(|bounded| bounded.trailer);
                 let flags = trailer
