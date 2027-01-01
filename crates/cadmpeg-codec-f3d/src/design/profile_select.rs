@@ -2207,7 +2207,10 @@ fn bind_one_extrude_profile_selection_indexed(
             let native =
                 PlanarProfileRef::sketch_selection(sketch.id.clone(), vec![scope.id.clone()])
                     .unwrap_or_else(|_| PlanarProfileRef::Native(scope.id.clone()));
-            unread_regions = Some(std::mem::replace(profile, ProfileRef::Planar(native)));
+            unread_regions = Some((
+                std::mem::replace(profile, ProfileRef::Planar(native)),
+                *inferred,
+            ));
             *inferred = was_inferred;
             transition_loss = None;
             absent_curves_read = false;
@@ -2321,7 +2324,7 @@ fn bind_one_extrude_profile_selection_indexed(
                     {
                         let selected = ProfileRef::Planar(selected);
                         if unstated(&selected) {
-                            unread_regions = Some(selected);
+                            unread_regions = Some((selected, true));
                         } else {
                             resolution
                                 .profile_work
@@ -2657,9 +2660,9 @@ fn bind_one_extrude_profile_selection_indexed(
             )
         });
         let has_unstated = unread_regions.is_some();
-        if let Some(regions) = unread_regions {
+        if let Some((regions, regions_inferred)) = unread_regions {
             *profile = regions;
-            *inferred = true;
+            *inferred = regions_inferred;
         }
         let reason = native_profile_reason(
             profile,
