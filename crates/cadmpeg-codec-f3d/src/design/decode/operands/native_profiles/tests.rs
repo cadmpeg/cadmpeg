@@ -351,9 +351,13 @@ fn a_surface_along_its_sketch_curves_has_no_unresolved_region() {
     let picks = |targets: &[&str]| {
         let picks = targets
             .iter()
-            .map(|target| match *target {
+            .enumerate()
+            .map(|(index, target)| match *target {
                 "curve" => cadmpeg_core::json!({
-                    "target": {"kind": "sketch_entity", "value": "f3d:model:sketch-entity#4"}
+                    "target": {
+                        "kind": "sketch_entity",
+                        "value": format!("f3d:model:sketch-entity#{index}")
+                    }
                 }),
                 _ => pick(110, None),
             })
