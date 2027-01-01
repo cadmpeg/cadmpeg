@@ -1299,7 +1299,8 @@ pub struct DesignParameterScope {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub history_inferred: bool,
     /// The one kind of the bodies with faces that the history transition of a
-    /// new-body `Loft` or `Sweep` without a stored form inserts.
+    /// new-body `Loft` or `Sweep` without a stored form or without an output
+    /// body inserts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inserted_body_kind: Option<cadmpeg_ir::topology::BodyKind>,
     /// The product definition that owns the feature.

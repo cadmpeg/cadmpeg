@@ -74,13 +74,13 @@ pub(crate) fn state_inserted_body_kinds(
     scope_histories: &ScopeHistories,
 ) {
     for scope in scopes {
-        scope.inserted_body_kind = makes_bodies_of_unstated_form(scope)
+        scope.inserted_body_kind = needs_inserted_form(scope)
             .then(|| inserted_body_kind(scope, histories, scope_histories))
             .flatten();
     }
 }
 
-fn makes_bodies_of_unstated_form(scope: &DesignParameterScope) -> bool {
+fn needs_inserted_form(scope: &DesignParameterScope) -> bool {
     let (operation, solid) = match scope.payload() {
         DesignScopePayload::Loft(Some(loft)) => (loft.operation, loft.solid_flag),
         DesignScopePayload::Sweep(Some(DesignSweepScope {
@@ -89,7 +89,8 @@ fn makes_bodies_of_unstated_form(scope: &DesignParameterScope) -> bool {
         })) => (sweep.operation, sweep.solid_flag),
         _ => return false,
     };
-    operation == DesignExtrudeOperation::NewBody && solid.and_then(DesignStoredFlag::set).is_none()
+    operation == DesignExtrudeOperation::NewBody
+        && (scope.output_bodies.is_empty() || solid.and_then(DesignStoredFlag::set).is_none())
 }
 
 fn inserted_body_kind(
