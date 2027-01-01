@@ -582,7 +582,7 @@ fn nested_archive(places: usize) -> cadmpeg_ir::CadIr {
         ProductDefinitionId::mint("f3d:role-r/reference-0/occurrence-0@model:component#nested")
             .unwrap();
     for id in &NESTED_OCCURRENCES[..places] {
-        let occurrence = OccurrenceId::mint(id).unwrap();
+        let occurrence = OccurrenceId::mint(*id).unwrap();
         ir.model.product_definitions[1]
             .occurrences
             .push(occurrence.clone());
