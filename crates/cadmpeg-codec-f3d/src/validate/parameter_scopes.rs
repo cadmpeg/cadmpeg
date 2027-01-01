@@ -1996,9 +1996,9 @@ pub(super) fn validate_parameter_scopes(
         check(
             "extrude_target_words",
             scope.extrude_target_words().is_none_or(|words| {
-                scope
-                    .extrude_prologue()
-                    .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
+                scope.extrude_prologue().is_some_and(|prologue| {
+                    extrude_target_words_admitted(words, prologue, scope.has_typed_references())
+                })
             }),
         );
         check(
