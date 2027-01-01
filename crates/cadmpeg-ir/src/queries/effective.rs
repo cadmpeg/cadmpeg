@@ -1476,11 +1476,13 @@ impl<'a> PathResolver<'a> {
     }
 
     /// The arrangements in force for the occurrences of `scope` below the last
-    /// of `levels`, in `configuration`: per kind, where its scope is its parent's
-    /// prototype, the one a `nested` entry of an arrangement in force above
-    /// names for the parent instance, the outermost entry first, else the one
-    /// its parent occurrence uses for the prototype; else the one in force
-    /// in the configuration that applies to it (§4, §5.1, §5.11).
+    /// of `levels`, in `configuration`. Where its scope is its parent's
+    /// prototype: per kind, the one a `nested` entry of an arrangement in force
+    /// above names for the parent instance, the outermost entry first, else the
+    /// one its parent occurrence uses for the prototype, else the one in force
+    /// in the configuration that applies to it. Where the scope spans its
+    /// parent's prototype, those of the parent, which stands in the same
+    /// instance of the scope's definition (§4, §5.1, §5.11).
     fn arranged_for(
         &self,
         levels: &[Level<'a>],
@@ -1491,6 +1493,13 @@ impl<'a> PathResolver<'a> {
         let Some(scope) = scope else {
             return (Vec::new(), None);
         };
+        let spanned = levels.last().filter(|parent| {
+            parent.prototype != &scope.definition
+                && (parent.scope).is_some_and(|held| held.definition == scope.definition)
+        });
+        if let Some(parent) = spanned {
+            return (parent.arrangements.clone(), None);
+        }
         let mut in_force = self.arranged_below(levels, ids, scope);
         let active = self
             .design
