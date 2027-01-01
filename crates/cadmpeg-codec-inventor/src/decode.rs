@@ -1366,6 +1366,7 @@ fn decode_container<'a>(
         }
     }
     let mut referenced_companion_models = Vec::new();
+    let mut settled_companion_models = 0;
     let (
         drawing_segment_count,
         drawing_sheet_count,
@@ -1375,12 +1376,13 @@ fn decode_container<'a>(
         document_kind,
         DocumentKind::Drawing | DocumentKind::Presentation
     ) {
-        referenced_companion_models = collect_companion_referenced_models(
-            &container.reference_models,
-            external_references,
-            &database_references,
-            &drawing_inventory.records,
-        );
+        (referenced_companion_models, settled_companion_models) =
+            collect_companion_referenced_models(
+                &container.reference_models,
+                external_references,
+                &database_references,
+                &drawing_inventory.records,
+            );
         let drawing_segments = container
             .rse
             .segments
@@ -1521,6 +1523,21 @@ fn decode_container<'a>(
                 }
             }
             _ => {}
+        }
+        let assumed = &referenced_companion_models[settled_companion_models..];
+        if !assumed.is_empty() {
+            losses.push(InventorLossCode::ReferenceNameAssumed.note(format!(
+                "{} model file name(s) in the reference streams have no stored length or no \
+                 known encoding; the most likely text is used: {}.",
+                assumed.len(),
+                assumed.join(", ")
+            )));
+        }
+        if container.reference_models.too_long {
+            losses.push(InventorLossCode::ReferenceNameUnread.note(
+                "Text without a stored length in the reference streams ends as a model file name \
+                 and is longer than a path; it gives no external model.",
+            ));
         }
     }
     if !ctx.container_only()
@@ -4206,43 +4223,49 @@ impl MetadataProjection {
     }
 }
 
+/// The external models of a drawing or a presentation, each once, and how many
+/// of them, from the first, do not rest on an assumed name.
 fn collect_companion_referenced_models(
-    reference_models: &[String],
+    reference_models: &crate::container::ReferenceModels,
     external_references: &[ExternalReferenceRecord],
     database_references: &[DatabaseReferenceRecord],
     drawing_records: &[crate::drawing::Record],
-) -> Vec<String> {
+) -> (Vec<String>, usize) {
     let mut seen = std::collections::BTreeSet::new();
     let mut models = Vec::new();
-    let mut push = |candidate: &str| {
+    let mut push = |models: &mut Vec<String>, candidate: &str| {
         let trimmed = candidate.trim();
-        if !trimmed.is_empty() && seen.insert(trimmed.to_ascii_lowercase()) {
+        if !trimmed.is_empty() && seen.insert(trimmed.to_lowercase()) {
             models.push(trimmed.to_owned());
         }
     };
     for reference in external_references {
         if !reference.path().is_empty() {
-            push(reference.path());
+            push(&mut models, reference.path());
         } else if !reference.display_name().is_empty() {
-            push(reference.display_name());
+            push(&mut models, reference.display_name());
         }
     }
     for reference in database_references {
         if !reference.path.is_empty() {
-            push(&reference.path);
+            push(&mut models, &reference.path);
         } else if !reference.name.is_empty() {
-            push(&reference.name);
+            push(&mut models, &reference.name);
         }
     }
     for record in drawing_records {
         if let crate::drawing::Fields::ModelReference { path, .. } = &record.fields {
-            push(path);
+            push(&mut models, path);
         }
     }
-    for path in reference_models {
-        push(path);
+    for path in &reference_models.stated {
+        push(&mut models, path);
     }
-    models
+    let settled = models.len();
+    for path in &reference_models.assumed {
+        push(&mut models, path);
+    }
+    (models, settled)
 }
 
 fn path_basename(path: &str) -> &str {

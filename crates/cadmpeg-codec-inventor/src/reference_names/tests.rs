@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::{read, ModelName};
+
+fn names(bytes: &[u8]) -> Vec<ModelName> {
+    let mut names = Vec::new();
+    read(bytes, |name| {
+        names.push(name);
+        Ok(())
+    })
+    .expect("the scan refuses nothing");
+    names
+}
+
+fn stated(name: &str) -> ModelName {
+    ModelName::Stated(name.to_owned())
+}
+
+fn assumed(name: &str) -> ModelName {
+    ModelName::Assumed(name.to_owned())
+}
+
+fn wide(text: &str) -> Vec<u8> {
+    text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+}
+
+/// `text` after its u16 count of UTF-16 code units.
+fn short_counted(text: &str) -> Vec<u8> {
+    let count = u16::try_from(text.encode_utf16().count()).expect("test text fits u16");
+    [count.to_le_bytes().to_vec(), wide(text)].concat()
+}
+
+/// `text` after its u32 count of UTF-16 code units.
+fn long_counted(text: &str) -> Vec<u8> {
+    let count = u32::try_from(text.encode_utf16().count()).expect("test text fits u32");
+    [count.to_le_bytes().to_vec(), wide(text)].concat()
+}
+
+const NAMES: [&str; 9] = [
+    r"C:\Vault\Chassis\bracket.ipt",
+    "Gehäuse.ipt",
+    r"C:\Vault\Entwürfe\Zubehör\Gehäuse für Ölkühler, groß.iam",
+    r"C:\Проекты\Корпус насоса.ipt",
+    r"\\сервер\чертежи\Сборка.IAM",
+    r"D:\部品\筐体.ipt",
+    "部品.ipn",
+    "gear-𝛼-🔩.idw",
+    r"C:\R&D\Bolt+Nut #4, [M8] = 50%.ipt",
+];
+
+#[test]
+fn a_counted_name_is_stated_whole_beside_binary_data() {
+    // 1.0 as a double, a word that is two CJK letters, and values below 32.
+    let sides: [&[u8]; 4] = [
+        &[],
+        &[0, 0, 0, 0, 0, 0, 0xf0, 0x3f],
+        &[0x12, 0x34, 0x56, 0x78],
+        &[1, 3, 1, 0, 0, 0],
+    ];
+    for name in NAMES {
+        for before in sides {
+            for after in sides {
+                for text in [short_counted(name), long_counted(name)] {
+                    for shift in 0..2 {
+                        let stream = [&vec![0; shift], before, &text, after].concat();
+                        assert_eq!(
+                            names(&stream),
+                            [stated(name)],
+                            "{name} between {before:x?} and {after:x?} at {shift}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_count_that_includes_the_final_nul_states_the_name() {
+    let stream = [
+        9_u16.to_le_bytes().to_vec(),
+        wide("Öse1.ipt"),
+        vec![0, 0, 0xf0, 0x3f],
+    ]
+    .concat();
+    assert_eq!(names(&stream), [stated("Öse1.ipt")]);
+}
+
+#[test]
+fn counted_texts_that_touch_are_separate_names() {
+    let long = r"C:\Vault\Entwürfe\Zubehör\Gehäuse.ipt";
+    assert!(long.encode_utf16().count() >= 32);
+    let stream = [
+        short_counted(long),
+        short_counted("Korpus-Ł.iam"),
+        short_counted(long.replace("Geh", "geh").as_str()),
+    ]
+    .concat();
+    assert_eq!(
+        names(&stream),
+        [
+            stated(long),
+            stated("Korpus-Ł.iam"),
+            stated(r"C:\Vault\Entwürfe\Zubehör\gehäuse.ipt"),
+        ]
+    );
+}
+
+#[test]
+fn a_counted_text_that_only_holds_an_extension_gives_no_name() {
+    for text in [
+        "Gehäuse.ipt:1",
+        "Gehäuse.ipt – Kopie.txt",
+        "Gehäuse.ipts",
+        ".ipt",
+        "Gehäuse",
+    ] {
+        assert_eq!(names(&short_counted(text)), [], "{text}");
+        assert_eq!(names(&long_counted(text)), [], "{text}");
+    }
+}
+
+#[test]
+fn a_name_without_a_count_is_assumed_whole_between_nul_units() {
+    for name in NAMES {
+        let stream = [vec![0; 4], wide(name), vec![0; 2]].concat();
+        assert_eq!(names(&stream), [assumed(name)]);
+        assert_eq!(names(&wide(name)), [assumed(name)]);
+    }
+}
+
+#[test]
+fn a_drive_starts_a_name_without_a_count_after_binary_data() {
+    let stream = [
+        &[0x12, 0x34, 0x56, 0x78][..],
+        &wide(r"C:\Entwürfe\Gehäuse.ipt"),
+        &[0xf0, 0x3f],
+    ]
+    .concat();
+    assert_eq!(names(&stream), [assumed(r"C:\Entwürfe\Gehäuse.ipt")]);
+}
+
+#[test]
+fn an_ascii_name_without_a_count_ends_at_other_units() {
+    // U+0001 and U+3FF0 on each side: no text starts there.
+    let odd = [1, 0, 0xf0, 0x3f];
+    let stream = [
+        &odd[..],
+        &wide(" part (2).ipt "),
+        &odd,
+        &wide("b.IAM"),
+        &odd,
+    ]
+    .concat();
+    assert_eq!(names(&stream), [assumed("part (2).ipt"), assumed("b.IAM")]);
+}
+
+#[test]
+fn eight_bit_text_is_utf_8_or_windows_1252() {
+    let counted = |bytes: &[u8]| {
+        let count = u32::try_from(bytes.len()).expect("test text fits u32");
+        [&count.to_le_bytes()[..], bytes].concat()
+    };
+    let utf8 = r"C:\Entwürfe\Корпус.ipt";
+    assert_eq!(names(&counted(utf8.as_bytes())), [stated(utf8)]);
+    assert_eq!(names(utf8.as_bytes()), [assumed(utf8)]);
+    // 0xE4 is no UTF-8 text here, and is the letter ä in Windows-1252.
+    let western = b"C:\\V\\Geh\xe4use.ipt";
+    assert_eq!(names(&counted(western)), [assumed(r"C:\V\Gehäuse.ipt")]);
+    assert_eq!(names(western), [assumed(r"C:\V\Gehäuse.ipt")]);
+}
+
+#[test]
+fn text_longer_than_a_path_gives_no_name() {
+    // The longest Windows path has 32,767 UTF-16 code units.
+    let longest = format!("{}.ipt", "a".repeat(32_763));
+    assert_eq!(names(&wide(&longest)), [assumed(&longest)]);
+    assert_eq!(names(&short_counted(&longest)), [stated(&longest)]);
+    let stream = [wide(&format!("a{longest}")), vec![0; 2], wide("b.ipt")].concat();
+    assert_eq!(names(&stream), [ModelName::TooLong, assumed("b.ipt")]);
+}
+
+#[test]
+fn broken_surrogates_and_reserved_characters_are_no_part_of_a_name() {
+    let stream = [
+        &[0x35, 0xd8][..],
+        &wide("a.ipt"),
+        &[0xfc, 0xdd],
+        &wide("\"<b.ipt>|c.ipt"),
+    ]
+    .concat();
+    assert_eq!(
+        names(&stream),
+        [assumed("a.ipt"), assumed("b.ipt"), assumed("c.ipt")]
+    );
+}

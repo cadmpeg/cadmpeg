@@ -18,6 +18,7 @@ use crate::property_set::{
     PropertySetState,
 };
 use crate::protein::{parse as parse_protein, ProteinState};
+use crate::reference_names::{self, ModelName};
 use crate::rse::{database_band, DocumentKind, RseInventory, SegmentMetaState};
 
 use crate::streams::stream_part;
@@ -146,15 +147,25 @@ fn has_companion_corroboration(path: &str) -> bool {
         || has_presentation_path_marker(path)
 }
 
+/// The model file names in the reference streams of a drawing or a
+/// presentation, each once in its list.
+#[derive(Debug, Default)]
+pub(crate) struct ReferenceModels {
+    pub(crate) stated: Vec<String>,
+    /// The names in text without a length.
+    pub(crate) assumed: Vec<String>,
+    /// Text without a length ends as a model file name and is longer than a
+    /// path.
+    pub(crate) too_long: bool,
+}
+
 pub(crate) struct InventorContainer<'a> {
     pub(crate) snapshot: CompoundSnapshot<'a>,
     pub(crate) rse: RseInventory<'a>,
     pub(crate) property_sets: Vec<PropertySetDescriptor<'a>>,
     pub(crate) protein: ProteinState<'a>,
     pub(crate) ufrx: UfrxState<'a>,
-    /// The model file names that the reference streams of a drawing or a
-    /// presentation state, each once.
-    pub(crate) reference_models: Vec<String>,
+    pub(crate) reference_models: ReferenceModels,
     pub(crate) streams: StreamLedger<'a>,
 }
 
@@ -186,7 +197,7 @@ impl<'a> InventorContainer<'a> {
             property_sets,
             protein,
             ufrx,
-            reference_models: Vec::new(),
+            reference_models: ReferenceModels::default(),
             streams,
         };
         if matches!(
@@ -288,7 +299,8 @@ impl<'a> InventorContainer<'a> {
     /// from the reference streams (`RSeStorage/RefdFiles/*`, and `RefdFiles`,
     /// `ModelReferences` and `References` streams).
     fn read_reference_models(&mut self, ctx: &DecodeContext<'a>) -> Result<(), CodecError> {
-        let mut seen = BTreeSet::new();
+        let mut seen_stated = BTreeSet::new();
+        let mut seen_assumed = BTreeSet::new();
         for entry in self.snapshot.entries() {
             let CompoundEntry::Stream(stream) = entry else {
                 continue;
@@ -298,22 +310,37 @@ impl<'a> InventorContainer<'a> {
             {
                 continue;
             }
-            let names = self.streams.read(
+            let models = self.streams.read(
                 ctx,
                 &self.snapshot,
                 stream,
                 stream_part(stream, "compound-stream"),
                 |view| {
-                    let mut names = Vec::new();
-                    for name in model_filenames(view.window()) {
-                        if seen.insert(name.to_ascii_lowercase()) {
-                            names.push(ctx.retain_text(&name, "retain Inventor reference name")?);
+                    let mut models = ReferenceModels::default();
+                    reference_names::read(view.window(), |name| {
+                        let (name, seen, names) = match &name {
+                            ModelName::Stated(name) => (name, &mut seen_stated, &mut models.stated),
+                            ModelName::Assumed(name) => {
+                                (name, &mut seen_assumed, &mut models.assumed)
+                            }
+                            ModelName::TooLong => {
+                                models.too_long = true;
+                                return Ok(());
+                            }
+                        };
+                        if seen.insert(name.to_lowercase()) {
+                            names.push(ctx.retain_text(name, "retain Inventor reference name")?);
                         }
-                    }
-                    Ok(names)
+                        Ok(())
+                    })?;
+                    Ok(models)
                 },
             )?;
-            self.reference_models.extend(names.into_iter().flatten());
+            if let Ok(models) = models {
+                self.reference_models.stated.extend(models.stated);
+                self.reference_models.assumed.extend(models.assumed);
+                self.reference_models.too_long |= models.too_long;
+            }
         }
         Ok(())
     }
@@ -353,52 +380,6 @@ fn is_model_reference_stream(path: &str) -> bool {
     leaf.eq_ignore_ascii_case("RefdFiles")
         || leaf.eq_ignore_ascii_case("ModelReferences")
         || leaf.eq_ignore_ascii_case("References")
-}
-
-fn is_valid_path_char(ch: char) -> bool {
-    ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | '\\' | ':' | ' ' | '(' | ')')
-}
-
-/// The model file names in the UTF-16LE text of `bytes` at each alignment,
-/// then those in its ASCII text.
-fn model_filenames(bytes: &[u8]) -> impl Iterator<Item = String> + '_ {
-    let ascii = |byte: &u8| Some(char::from(*byte)).filter(|ch| is_valid_path_char(*ch));
-    let unit = move |[low, high]: &[u8; 2]| ascii(low).filter(|_| *high == 0);
-    [0_usize, 1]
-        .into_iter()
-        .flat_map(move |alignment| {
-            let (pairs, _) = bytes.get(alignment..).unwrap_or(&[]).as_chunks::<2>();
-            pairs
-                .split(move |pair| unit(pair).is_none())
-                .filter_map(move |run| model_filename(run, unit))
-        })
-        .chain(
-            bytes
-                .split(move |byte| ascii(byte).is_none())
-                .filter_map(move |run| model_filename(run, ascii)),
-        )
-}
-
-/// The text of `run` without outer spaces, if it is a model file name.
-fn model_filename<T>(run: &[T], read: impl Fn(&T) -> Option<char>) -> Option<String> {
-    let inner = |item: &T| read(item).is_some_and(|ch| ch != ' ');
-    let start = run.iter().position(inner)?;
-    let last = run.iter().rposition(inner)?;
-    let (stem, extension) = run.get(start..=last)?.split_last_chunk::<4>()?;
-    let extension = extension.iter().filter_map(&read).collect::<String>();
-    if stem.is_empty()
-        || ![".ipt", ".iam", ".ipn", ".idw"]
-            .iter()
-            .any(|known| extension.eq_ignore_ascii_case(known))
-    {
-        return None;
-    }
-    Some(
-        stem.iter()
-            .filter_map(read)
-            .chain(extension.chars())
-            .collect(),
-    )
 }
 
 pub(crate) fn deviation_losses(

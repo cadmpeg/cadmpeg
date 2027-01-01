@@ -283,6 +283,80 @@ fn a_long_reference_stream_states_the_models_after_its_first_bytes() {
     );
 }
 
+/// `text` in UTF-16LE after its u16 count of code units.
+fn counted_text(text: &str) -> Vec<u8> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let count = u16::try_from(units.len()).expect("test text fits u16");
+    std::iter::once(count)
+        .chain(units)
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+fn loss_count(decoded: &cadmpeg_ir::codec::DecodeResult, code: InventorLossCode) -> usize {
+    let losses = &decoded.report().losses;
+    losses
+        .iter()
+        .filter(|loss| loss.code == code.kind())
+        .count()
+}
+
+#[test]
+fn counted_reference_names_keep_letters_outside_ascii() {
+    let names = [
+        r"C:\Vault\Entwürfe\Gehäuse für Ölkühler.ipt",
+        "Gehäuse.ipt",
+        r"C:\Проекты\Корпус насоса.iam",
+        r"D:\部品\筐体.ipt",
+        "gear-𝛼.ipt",
+        "bracket.ipt",
+    ];
+    let mut refs = Vec::new();
+    for name in names {
+        refs.extend_from_slice(&1.0_f64.to_le_bytes());
+        refs.extend(counted_text(name));
+        refs.extend_from_slice(&[0x12, 0x34]);
+    }
+    refs.extend(counted_text("Gehäuse.ipt:1"));
+    let decoded = InventorCodec
+        .decode(
+            &mut std::io::Cursor::new(&idw_with_reference_stream(31, refs)),
+            &DecodeOptions::default(),
+        )
+        .expect("idw decode");
+    assert_eq!(external_paths(&decoded), names);
+    assert_eq!(
+        loss_count(&decoded, InventorLossCode::ReferenceNameAssumed),
+        0
+    );
+    validate_neutral_and_native(decoded);
+}
+
+#[test]
+fn reference_names_without_a_length_are_reported() {
+    let mut refs = utf16le_bytes(&["Gehäuse.ipt", "Корпус.iam", "bracket.ipt"]);
+    refs.extend(utf16le_bytes(&[&format!("{}.ipt", "a".repeat(40_000))]));
+    refs.extend(counted_text("bracket.ipt"));
+    let decoded = InventorCodec
+        .decode(
+            &mut std::io::Cursor::new(&idw_with_reference_stream(31, refs)),
+            &DecodeOptions::default(),
+        )
+        .expect("idw decode");
+    assert_eq!(
+        external_paths(&decoded),
+        ["bracket.ipt", "Gehäuse.ipt", "Корпус.iam"]
+    );
+    assert_eq!(
+        loss_count(&decoded, InventorLossCode::ReferenceNameAssumed),
+        1
+    );
+    assert_eq!(
+        loss_count(&decoded, InventorLossCode::ReferenceNameUnread),
+        1
+    );
+}
+
 #[test]
 fn a_reference_stream_that_does_not_open_is_given_up_by_name() {
     let mut bytes = synthetic_idw_bytes(31);

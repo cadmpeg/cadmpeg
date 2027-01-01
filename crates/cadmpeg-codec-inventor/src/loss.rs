@@ -410,6 +410,12 @@ pub(crate) enum InventorLossCode {
     /// External assembly or part models referenced by an Inventor `.ipn`
     /// presentation are not loaded from disk.
     PresentationModelsExternal,
+    /// A model file name in a reference stream has no stored length, or its
+    /// encoding is not known. Its most likely reading is an external model.
+    ReferenceNameAssumed,
+    /// Text without a stored length in a reference stream ends as a model file
+    /// name and is longer than a path. It gives no external model.
+    ReferenceNameUnread,
     PmiTargetUnresolved,
     PmiToleranceUnresolved,
     PmiRecordMalformed,
@@ -830,6 +836,8 @@ impl InventorLossCode {
             Self::DrawingModelsExternal => "drawing.models-external",
             Self::PresentationTweaksNotTransferred => "presentation.tweaks-not-transferred",
             Self::PresentationModelsExternal => "presentation.models-external",
+            Self::ReferenceNameAssumed => "reference.name-assumed",
+            Self::ReferenceNameUnread => "reference.name-unread",
             Self::PmiTargetUnresolved => "pmi.target-unresolved",
             Self::PmiToleranceUnresolved => "pmi.tolerance-unresolved",
             Self::PmiRecordMalformed => "pmi.record-malformed",
@@ -910,6 +918,7 @@ impl InventorLossCode {
             | Self::KernelRecordNameUnresolved
             | Self::ContainerNoncanonical
             | Self::PropertySetCodePageAssumed
+            | Self::ReferenceNameAssumed
             | Self::RseRecordSelectorAssumed => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::KernelHeaderToleranceUnresolved => LossTaxonomy::GeometryNotTransferred,
             Self::FeatureOperationGraphOpen
@@ -1149,6 +1158,7 @@ impl InventorLossCode {
             Self::AssemblyComponentExternal
             | Self::DrawingModelsExternal
             | Self::PresentationModelsExternal
+            | Self::ReferenceNameUnread
             | Self::AssemblyVisibilityNestedNative
             | Self::AssemblyVisibilityUnread
             | Self::AssemblyDesignViewUnmatched
@@ -1540,6 +1550,8 @@ mod tests {
                 "drawing.models-external",
                 "presentation.tweaks-not-transferred",
                 "presentation.models-external",
+                "reference.name-assumed",
+                "reference.name-unread",
                 "pmi.target-unresolved",
                 "pmi.tolerance-unresolved",
                 "pmi.record-malformed",

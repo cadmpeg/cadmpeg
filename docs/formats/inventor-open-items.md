@@ -658,6 +658,14 @@ A 34-property Cut with both sheet Booleans false and a distance extent can omit 
 
 **Need.** Presentation tweak, trail, camera, and storyboard records require exact layouts and graph joins before semantic animation or exploded-view transfer.
 
+### EN-03. Reference streams
+
+**Question.** Which record layouts do the `RSeStorage/RefdFiles/RefdFile_<n>` streams, and the `RefdFiles`, `ModelReferences`, and `References` streams, of a drawing or a presentation have, and which record field names a model file?
+
+**Known.** A part document can hold `RefdFile_<n>` streams. Different streams of one document have different layouts. In one layout, `value:u32`, a u16 count of 38, and a UTF-16LE identifier in braces start the stream. In another layout, 6 bytes of ASCII text, `value:u32`, and a u32 count of 38 come before the identifier. A third layout is ASM text. The records hold feature names and occurrence labels (`<file name>:<n>`) as u16-counted UTF-16LE text between u32 values and doubles. A label does not state the path of its file. The decoder reads no record of these streams. In a drawing or a presentation it finds model file names by their text count (inventor.md section 15). It is not established that a drawing or a presentation stores these texts as a part does, or that a name occurs there without a count.
+
+**Need.** Save a drawing and a presentation of one part. Then change only the file name of the part, with letters outside ASCII and with more than 31 characters, and compare the streams. A record layout with a file-name field replaces the search and its two losses.
+
 ## 6. Drawing documents
 
 ### DI-01. Untyped drawing record classes
