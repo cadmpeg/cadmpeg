@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{complete, replaced_edges, ReplacedEdges};
+use super::{complete, complete_by_members, replaced_edges, ReplacedEdges};
 use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
 use crate::design::edge_resolve::{first_side_pair_note, treated_pieces_note};
+use crate::loss::F3dLossCode;
 use crate::test_support::history::{
     edge_sample, face_edge_transition, history_scope, operand_group_wire, recipe_operand_reference,
     single_loop_faces,
@@ -278,6 +279,19 @@ fn completed_of(
     operands: &[DesignEdgeOperand],
     identities: &[DesignEdgeIdentityOperand],
 ) -> (Vec<GroupEdges>, Vec<LossNote>) {
+    let replaced = shown
+        .map(|shown| (SCOPE_ID.to_owned(), shown))
+        .into_iter()
+        .collect::<HashMap<_, _>>();
+    let mut losses = Vec::new();
+    let edges = treated(sets, |treatments| {
+        complete(treatments, operands, identities, &replaced, &mut losses);
+    });
+    (edges, losses)
+}
+
+/// The edges of `sets`, the sets of one fillet, after `read`.
+fn treated(sets: &[Set<'_>], read: impl FnOnce(&mut [Treatment<'_>])) -> Vec<GroupEdges> {
     let scope = scope();
     let groups = (43..)
         .zip(sets)
@@ -300,20 +314,110 @@ fn completed_of(
             })
             .collect(),
     };
-    let replaced = shown
-        .map(|shown| (SCOPE_ID.to_owned(), shown))
-        .into_iter()
-        .collect::<HashMap<_, _>>();
+    read(std::slice::from_mut(&mut treatment));
+    treatment.sets.into_iter().map(|set| set.edges).collect()
+}
+
+/// The sets of a fillet whose members `lost` have no reference, after the
+/// completion by their members.
+fn completed_by_members(sets: &[Set<'_>], lost: &[u32]) -> (Vec<GroupEdges>, Vec<LossNote>) {
+    let operands = sets
+        .iter()
+        .flat_map(|(members, ..)| *members)
+        .filter(|(record, _)| *record != WITHOUT_OPERAND)
+        .map(|(record, edges)| member(*record, edges))
+        .collect::<Vec<_>>();
     let mut losses = Vec::new();
-    complete(
-        std::slice::from_mut(&mut treatment),
-        operands,
-        identities,
-        &replaced,
-        &mut losses,
-    );
-    let edges = treatment.sets.into_iter().map(|set| set.edges).collect();
+    let edges = treated(sets, |treatments| {
+        let lost = |_: &DesignConstructionOperandGroup, record: u32| lost.contains(&record);
+        complete_by_members(treatments, &operands, &[], lost, &mut losses);
+    });
     (edges, losses)
+}
+
+/// A member that no edge operand reads.
+const WITHOUT_OPERAND: u32 = 62;
+
+#[test]
+fn a_member_that_lost_its_reference_selects_no_edge() {
+    for record in [58, WITHOUT_OPERAND] {
+        let members: [(u32, &[i64]); 3] = [(50, &[17]), (54, &[18]), (record, &[])];
+        let set = || (&members[..], GroupEdges::Unread, 3.0);
+        let (edges, losses) = completed_by_members(&[set()], &[record]);
+        assert_eq!(edges, [GroupEdges::state(1, [17, 18]).assumed()]);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}")
+        };
+        assert_eq!(loss.code, F3dLossCode::FeatureSelectionReferenceLost.kind());
+        assert!(loss.message.contains(&record.to_string()));
+
+        let (edges, losses) = completed_by_members(&[set()], &[]);
+        assert_eq!(edges, [GroupEdges::Unread]);
+        assert!(losses.is_empty());
+    }
+}
+
+#[test]
+fn a_set_without_a_member_that_has_an_edge_stays_open() {
+    let members: [(u32, &[i64]); 1] = [(58, &[])];
+    let set = (&members[..], GroupEdges::Unread, 3.0);
+    assert_eq!(completed_by_members(&[set], &[58]).0, [GroupEdges::Unread]);
+}
+
+#[test]
+fn candidates_that_other_members_state_leave_at_most_one_edge_to_a_member() {
+    let cases: [(&[(u32, &[i64])], Option<&[i64]>); 5] = [
+        // The other members state each candidate.
+        (&[(50, &[17]), (54, &[18]), (58, &TIED)], Some(&TIED)),
+        // Two members name one edge, and one candidate is left.
+        (&[(50, &[17]), (54, &[17]), (58, &TIED)], Some(&TIED)),
+        // The edge that one member takes leaves one to the next.
+        (
+            &[(50, &[17]), (54, &[18, 19]), (58, &TIED)],
+            Some(&[17, 18, 19]),
+        ),
+        // Two candidates are left.
+        (&[(50, &[19]), (58, &TIED)], None),
+        // The step keeps the candidate that is left.
+        (&[(50, &[17]), (58, &[17, 20])], None),
+    ];
+    for (members, expected) in cases {
+        let set = (members, GroupEdges::Unread, 3.0);
+        let (edges, losses) = completed_by_members(&[set], &[]);
+        let Some(expected) = expected else {
+            assert_eq!(edges, [GroupEdges::Unread], "{members:?}");
+            assert!(losses.is_empty());
+            continue;
+        };
+        let [GroupEdges::State {
+            slots, unresolved, ..
+        }] = edges.as_slice()
+        else {
+            panic!("a stated set: {edges:?}")
+        };
+        assert!(unresolved.is_empty());
+        assert_eq!(
+            slots.iter().collect::<BTreeSet<_>>(),
+            expected.iter().collect::<BTreeSet<_>>(),
+            "{members:?}"
+        );
+        assert_eq!(losses.len(), 1);
+    }
+}
+
+#[test]
+fn an_edge_of_another_set_leaves_a_set_open() {
+    let members: [(u32, &[i64]); 2] = [(50, &[17]), (54, &TIED)];
+    let other: [(u32, &[i64]); 1] = [(58, &[18])];
+    let stated = GroupEdges::state(1, [18]);
+    let (edges, _) = completed_by_members(
+        &[
+            (&members, GroupEdges::Unread, 3.0),
+            (&other, stated.clone(), 3.0),
+        ],
+        &[],
+    );
+    assert_eq!(edges, [GroupEdges::Unread, stated]);
 }
 
 #[test]
