@@ -726,6 +726,38 @@ fn decodes_shape_with_user_fields_and_reports_unverified_delta() {
         .all(|loss| !Shapr3dLossCode::BodyUnreadable.matches(loss)
             && !Shapr3dLossCode::BodyPartial.matches(loss)));
 
+    // A stop is stated at a byte of the stored stream, user-field words included.
+    let cut = &uf_stream[..uf_stream.len() - 16];
+    let stored = cadmpeg_parasolid::records::PrimaryRecords::read(cut)
+        .unwrap()
+        .unwrap()
+        .unread_losses();
+    assert!(stored.stop_offset.is_some());
+    let cut_db = sqlite_db_with_tables(&[TableData {
+        name: "Shapes",
+        sql: "CREATE TABLE Shapes(ShapeID BLOB, ShapeData BLOB, Hidden BOOL, ShapeName BLOB)",
+        without_rowid: false,
+        rows: vec![(
+            1,
+            vec![
+                Field::Blob(b"\x05"),
+                Field::Blob(cut),
+                Field::Int(0),
+                Field::Text("UF"),
+            ],
+        )],
+    }]);
+    let cut_archive = zip_archive(&[("workspace", &cut_db)], true);
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&cut_archive), &DecodeOptions::default())
+        .unwrap();
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| Shapr3dLossCode::BodyPartial.matches(loss)
+            && loss.message.ends_with(&stored.stop_clause())));
+
     let delta_db = sqlite_db_with_tables(&[TableData {
         name: "BodyRevisionPartitions",
         sql: "CREATE TABLE BodyRevisionPartitions(PartitionID INTEGER PRIMARY KEY, Block BLOB, Deltas BLOB)",
