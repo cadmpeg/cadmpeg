@@ -231,6 +231,8 @@ fn elided_native(native: &cadmpeg_ir::Native) -> serde_json::Value {
 /// write order, plus length and digest of each decompressed payload.
 ///
 /// Digests cover decompressed payloads; ZIP bytes depend on the deflate library.
+/// The fidelity states no content digest, so the writer patches the document and
+/// does not copy its source file.
 ///
 /// # Panics
 ///
@@ -252,13 +254,12 @@ fn encode_from_cached(
     bytes: &[u8],
 ) -> Result<(cadmpeg_ir::report::export::ExportReport, Vec<u8>), String> {
     let decoded = crate::test_support::cached_full_decode(bytes)?;
+    let mut fidelity = decoded.source_fidelity().clone();
+    fidelity.content_digest = None;
     let mut produced = Vec::new();
-    let report = Encoder::plan(
-        &FcstdCodec,
-        EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity())),
-    )
-    .and_then(|plan| plan.write_to(&mut produced))
-    .map_err(|error| error.to_string())?;
+    let report = Encoder::plan(&FcstdCodec, EncodeInput::new(decoded.ir(), Some(&fidelity)))
+        .and_then(|plan| plan.write_to(&mut produced))
+        .map_err(|error| error.to_string())?;
     Ok((report, produced))
 }
 

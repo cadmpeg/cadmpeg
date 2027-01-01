@@ -64,6 +64,7 @@ cadmpeg_core::named_optional_field!(
     DesignWorkPointInput,
     "vertex_input"
 );
+cadmpeg_core::named_optional_field!(deserialize_vertex_record, u32, "vertex_record");
 cadmpeg_core::named_optional_field!(deserialize_location_plane, DesignHolePlane, "plane");
 cadmpeg_core::named_optional_field!(deserialize_location_edge, DesignHoleEdge, "edge");
 cadmpeg_core::named_optional_field!(deserialize_edge_fraction, Located<FiniteReal>, "fraction");
@@ -147,6 +148,13 @@ pub struct DesignHoleLocation {
         deserialize_with = "deserialize_vertex_input"
     )]
     pub vertex_input: Option<DesignWorkPointInput>,
+    /// Design record that the tracked identity of `vertex_input` names.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_vertex_record"
+    )]
+    pub vertex_record: Option<u32>,
     /// Reconstructed construction plane that the sole input of a
     /// `refType` 17 record selects.
     #[serde(

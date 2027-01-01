@@ -12,6 +12,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -49,7 +50,7 @@ pub(crate) struct TimelineRun {
 
 pub(crate) fn authored_scope_ordinals_per_stream<'a>(
     scopes: &'a [DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
+    records: OrderRecords<'_>,
 ) -> Result<HashMap<(&'a str, u32), u64>, CodecError> {
     let mut streams = HashMap::<&str, Vec<&DesignParameterScope>>::new();
     for scope in scopes {
@@ -64,8 +65,7 @@ pub(crate) fn authored_scope_ordinals_per_stream<'a>(
     }
     let mut out = HashMap::new();
     for stream_scopes in streams.into_values() {
-        for (key, ordinal) in
-            authored_scope_ordinals_for_stream(&stream_scopes, timelines)?.positions
+        for (key, ordinal) in authored_scope_ordinals_for_stream(&stream_scopes, records)?.positions
         {
             if out.insert(key, ordinal).is_some() {
                 return Err(CodecError::Malformed(
@@ -113,7 +113,7 @@ fn without_unlisted_positions<'a>(
 
 pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     scopes: &[&'a DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
+    records: OrderRecords<'_>,
 ) -> Result<ScopeOrder<'a>, CodecError> {
     let mut out = HashMap::new();
     let mut datum_envelopes = HashMap::new();
@@ -157,7 +157,8 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     }
 
     let mut stream_timelines = Vec::new();
-    for timeline in timelines
+    for timeline in records
+        .timelines
         .iter()
         .filter(|timeline| native_stream(timeline.id()).unwrap_or(ids::DEFAULT_STREAM) == stream)
     {
@@ -279,6 +280,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     cadmpeg_f3d_native::records::feature::derived_base::take_owner_positions(
         stream,
         scopes,
+        records.bodies,
         &item_ordinals,
         &mut out,
     );

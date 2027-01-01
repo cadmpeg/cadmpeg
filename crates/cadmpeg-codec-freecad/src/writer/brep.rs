@@ -18,6 +18,7 @@ use cadmpeg_lower::edge_recovery::recover_edge_curves;
 use cadmpeg_lower::placed_bodies::placed_bodies;
 use cadmpeg_lower::solved_form_pcurves::with_redrawn_pcurves;
 
+use super::reached::Reached;
 use crate::loss::FreecadLossCode;
 
 const EMPTY: &[u8] = b"CASCADE Topology V3, (c) Open Cascade\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 1\nCo\n\n0101000\n*\n+1 0\n";
@@ -95,7 +96,9 @@ pub fn plan_brep_file(
              finite range"
         )));
     }
-    let (shaped, _) = with_redrawn_pcurves(EvaluationAdmission::Write(ctx), baked.document)?;
+    let admission = EvaluationAdmission::Write(ctx);
+    let (mut shaped, _) = with_redrawn_pcurves(admission, baked.document)?;
+    losses.extend(Reached::of(admission, &shaped)?.state(&mut shaped));
     let written =
         super::topology::placed_bodies(&super::topology::Source::new(ctx, &shaped), &placed)?;
     let bytes = match written {

@@ -202,6 +202,10 @@ pub(crate) enum SldprtLossCode {
     /// The archive walk reads a length, angle, scaler or integer parameter
     /// that the scan of the named scalars does not take.
     FeatureInputParameterWithoutScalar => ("feature.input-parameter-without-scalar", Warning, FeatureHistoryRetained),
+    /// The archive walk reads a parameter that belongs to no feature: the
+    /// unnamed second size of a circle that another dimension of its sketch
+    /// sizes.
+    FeatureInputParameterUnowned => ("feature.input-parameter-unowned", Info, DecodeDiagnostic),
     FeatureInputClassMapUnreconciled => ("feature.input-class-map-unreconciled", Warning, FeatureHistoryRetained),
     FeatureInputMapCountUnstated => ("feature.input-map-count-unstated", Warning, FeatureHistoryRetained),
     /// The file states no `swVersion` that selects the object layouts of a
@@ -928,6 +932,7 @@ mod tests {
                 "feature.input-support-face-retained",
                 "feature.input-archive-walk-stopped",
                 "feature.input-parameter-without-scalar",
+                "feature.input-parameter-unowned",
                 "feature.input-class-map-unreconciled",
                 "feature.input-map-count-unstated",
                 "feature.input-archive-version-unstated",
