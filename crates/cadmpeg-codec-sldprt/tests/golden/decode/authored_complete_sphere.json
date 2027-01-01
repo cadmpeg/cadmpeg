@@ -94,8 +94,8 @@
           "sense": "forward"
         },
         {
-          "edge": "sldprt:brep:edge#sphere-seam-face:0",
-          "id": "sldprt:brep:coedge#sphere-seam-face:0",
+          "edge": "sldprt:brep:edge#sphere-seam-face:5",
+          "id": "sldprt:brep:coedge#sphere-seam-face:5",
           "owner_loop": "sldprt:brep:loop#6",
           "pcurves": [
             {
@@ -103,10 +103,10 @@
                 0.0,
                 3.141592653589793
               ],
-              "pcurve": "sldprt:brep:pcurve#sphere-seam-face:0"
+              "pcurve": "sldprt:brep:pcurve#sphere-seam-face:5"
             }
           ],
-          "radial_next": "sldprt:brep:coedge#sphere-seam-face:0",
+          "radial_next": "sldprt:brep:coedge#sphere-seam-face:5",
           "sense": "forward"
         }
       ],
@@ -198,7 +198,7 @@
               }
             }
           },
-          "id": "sldprt:brep:curve#sphere-seam-face:0"
+          "id": "sldprt:brep:curve#sphere-seam-face:5"
         }
       ],
       "edges": [
@@ -234,13 +234,13 @@
         },
         {
           "carrier": {
-            "curve": "sldprt:brep:curve#sphere-seam-face:0"
+            "curve": "sldprt:brep:curve#sphere-seam-face:5"
           },
           "ends": {
             "end": "sldprt:brep:vertex#15",
             "start": "sldprt:brep:vertex#15"
           },
-          "id": "sldprt:brep:edge#sphere-seam-face:0"
+          "id": "sldprt:brep:edge#sphere-seam-face:5"
         }
       ],
       "faces": [
@@ -263,7 +263,7 @@
             "coedges": [
               "sldprt:brep:coedge#44",
               "sldprt:brep:coedge#45",
-              "sldprt:brep:coedge#sphere-seam-face:0",
+              "sldprt:brep:coedge#sphere-seam-face:5",
               "sldprt:brep:coedge#46"
             ],
             "kind": "ring",
@@ -286,7 +286,7 @@
               "v": 1.5707963267948966
             }
           },
-          "id": "sldprt:brep:pcurve#sphere-seam-face:0",
+          "id": "sldprt:brep:pcurve#sphere-seam-face:5",
           "metadata": {
             "form": {
               "parameter_range": [
@@ -674,22 +674,22 @@
   "source_fidelity": {
     "annotations": {
       "exactness": {
-        "sldprt:brep:coedge#sphere-seam-face:0": {
+        "sldprt:brep:coedge#sphere-seam-face:5": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:brep:curve#sphere-seam-face:0": {
+        "sldprt:brep:curve#sphere-seam-face:5": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:brep:edge#sphere-seam-face:0": {
+        "sldprt:brep:edge#sphere-seam-face:5": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:brep:pcurve#sphere-seam-face:0": {
+        "sldprt:brep:pcurve#sphere-seam-face:5": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
@@ -737,7 +737,7 @@
           "stream": "Contents/Config-0-Partition",
           "tag": "FIN"
         },
-        "sldprt:brep:coedge#sphere-seam-face:0": {
+        "sldprt:brep:coedge#sphere-seam-face:5": {
           "offset": 0,
           "stream": "Contents/Config-0-Partition",
           "tag": "derived_sphere_seam"
@@ -757,7 +757,7 @@
           "stream": "Contents/Config-0-Partition",
           "tag": "compact_curve"
         },
-        "sldprt:brep:curve#sphere-seam-face:0": {
+        "sldprt:brep:curve#sphere-seam-face:5": {
           "offset": 0,
           "stream": "Contents/Config-0-Partition",
           "tag": "derived_sphere_seam"
@@ -777,7 +777,7 @@
           "stream": "Contents/Config-0-Partition",
           "tag": "EDGE"
         },
-        "sldprt:brep:edge#sphere-seam-face:0": {
+        "sldprt:brep:edge#sphere-seam-face:5": {
           "offset": 0,
           "stream": "Contents/Config-0-Partition",
           "tag": "derived_sphere_seam"
@@ -792,7 +792,7 @@
           "stream": "Contents/Config-0-Partition",
           "tag": "LOOP"
         },
-        "sldprt:brep:pcurve#sphere-seam-face:0": {
+        "sldprt:brep:pcurve#sphere-seam-face:5": {
           "offset": 0,
           "stream": "Contents/Config-0-Partition",
           "tag": "derived_sphere_seam"

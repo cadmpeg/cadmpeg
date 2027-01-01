@@ -190,3 +190,36 @@ fn an_edge_that_two_sphere_faces_share_collapses_once() {
     brep.faces.push(face);
     assert_eq!(degenerate_points(&brep), [pole]);
 }
+
+#[test]
+fn a_seam_keeps_its_id_when_another_face_precedes_its_face() {
+    let seam_ids = |brep: &ProjectedBrep| {
+        synthesize_sphere_seams(
+            BrepArenas::of(brep),
+            SphereSeamInputs {
+                policy: &DerivedPassPolicy,
+                scope_role: XtScopeRole::Stream(0),
+                edge_key_prefix: "sphere-seam:",
+                face_key_prefix: "sphere-seam-face:",
+                label: "derived_sphere_seam",
+            },
+        )
+        .unwrap()
+        .steps
+        .into_iter()
+        .filter_map(|step| match step {
+            SeamStep::Curve(curve) => Some(curve.id),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
+    let pole = Point3::new(0.0, 0.0, 2.0);
+    let mut brep = three_circles_and_one_bare_edge([pole, EQUATOR[0], EQUATOR[1], pole]);
+    let alone = seam_ids(&brep);
+    assert_eq!(alone.len(), 1);
+    let mut other = brep.faces[0].clone();
+    other.id = FaceId::mint("test:pole:face#2").unwrap();
+    other.loops = FaceLoops::Unspecified { loops: Vec::new() };
+    brep.faces.insert(0, other);
+    assert_eq!(seam_ids(&brep), alone);
+}

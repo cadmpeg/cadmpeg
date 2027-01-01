@@ -193,6 +193,11 @@ fn spindle_torus_selects_outer_and_inner_sheets_for_both_major_signs() {
             let brep = spindle_torus_brep(major, &[point]);
             assert_eq!(brep.faces.len(), 1);
             assert_eq!(brep.procedural_surfaces.len(), 1);
+            let key = |id: &str| id.rsplit_once('#').map(|(_, key)| key.to_owned());
+            assert_eq!(
+                key(brep.procedural_surfaces[0].id.as_str()),
+                key(brep.surfaces[0].id.as_str())
+            );
             assert!(matches!(
                 brep.procedural_surfaces[0].definition(),
                 ProceduralSurfaceDefinition::DegenerateTorus { select_outer }

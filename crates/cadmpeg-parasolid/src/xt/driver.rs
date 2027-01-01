@@ -3913,7 +3913,9 @@ impl XtDecode {
             ctx,
             &mut self.ir,
             Some(pre_cleared),
-            |_, ordinal| cadmpeg_ir::ids::ProceduralSurfaceId::compose(torus_sheet_ns, ordinal),
+            |surface, _| {
+                cadmpeg_ir::ids::ProceduralSurfaceId::compose(torus_sheet_ns, surface.key())
+            },
             on_loss,
         )
     }

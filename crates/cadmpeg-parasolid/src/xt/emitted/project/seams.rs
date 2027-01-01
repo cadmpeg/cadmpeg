@@ -674,7 +674,7 @@ pub(crate) fn sphere_poles(
 }
 
 struct PoleSeam {
-    face_index: usize,
+    face: FaceId,
     loop_id: LoopId,
     ring: Vec<CoedgeId>,
     after_pole: usize,
@@ -890,7 +890,7 @@ pub fn synthesize_sphere_seams(
         curves,
     } = SeamLookup::new(surfaces, loops, coedges, &edges_local, &curves_local);
     let mut candidates = Vec::new();
-    for (face_index, face) in faces.iter().enumerate() {
+    for face in faces {
         let Some(surface) = surfaces.get(&face.surface) else {
             continue;
         };
@@ -1008,7 +1008,7 @@ pub fn synthesize_sphere_seams(
             continue;
         };
         candidates.push(PoleSeam {
-            face_index,
+            face: face.id.clone(),
             loop_id: lp.id.clone(),
             ring: lp.coedges().to_vec(),
             after_pole: arriving + 1,
@@ -1019,7 +1019,7 @@ pub fn synthesize_sphere_seams(
         });
     }
     for PoleSeam {
-        face_index,
+        face,
         loop_id,
         mut ring,
         after_pole,
@@ -1033,7 +1033,7 @@ pub fn synthesize_sphere_seams(
         else {
             continue;
         };
-        let key = format!("{}{face_index}", inputs.face_key_prefix);
+        let key = format!("{}{}", inputs.face_key_prefix, face.key());
         let curve_id: CurveId = mint(
             inputs.policy,
             inputs.scope_role,
