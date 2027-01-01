@@ -34,6 +34,7 @@ use crate::scalar::{
     )
 )]
 #[derive(cadmpeg_derive::Nodes)]
+#[nodes(Q: Serialize + crate::design::dimension::DimensionStructName, P: Serialize)]
 pub enum RadialDimension<Q, P = ParameterId> {
     /// The size on the radius.
     Radius(Dimension<Q, P>),
@@ -56,6 +57,7 @@ pub enum RadialDimension<Q, P = ParameterId> {
     )
 )]
 #[derive(cadmpeg_derive::Nodes)]
+#[nodes(Q: Serialize + crate::design::dimension::DimensionStructName)]
 pub enum Span<Q> {
     /// From `start` to `end`. `end` is measured along the direction and
     /// `start` against it.
@@ -170,6 +172,7 @@ impl<Q> Span<Q> {
     )
 )]
 #[derive(cadmpeg_derive::Nodes)]
+#[nodes(Q: Serialize + crate::design::dimension::DimensionStructName)]
 pub enum Limit<Q> {
     /// At the operation's origin.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -254,6 +257,7 @@ impl<Q> Span<Q> {
     )
 )]
 #[derive(cadmpeg_derive::Nodes)]
+#[nodes(Q: Serialize + crate::design::dimension::DimensionStructName)]
 pub enum Law<Q> {
     /// A constant.
     Constant(Dimension<Q>),
@@ -607,6 +611,7 @@ pub struct LinearRun {
     )
 )]
 #[derive(cadmpeg_derive::Nodes)]
+#[nodes(Q: Serialize + crate::design::dimension::DimensionStructName)]
 pub struct PatternRun<Q> {
     /// How the run spaces its instances.
     pub spacing: Spacing<Q>,
@@ -660,6 +665,7 @@ impl<Q> PatternRun<Q> {
     )
 )]
 #[derive(cadmpeg_derive::Nodes)]
+#[nodes(Q: Serialize + crate::design::dimension::DimensionStructName)]
 pub enum RunSides<Q> {
     /// Along the run's direction from the seed.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -705,6 +711,7 @@ pub enum RunSides<Q> {
     )
 )]
 #[derive(cadmpeg_derive::Nodes)]
+#[nodes(Q: Serialize + crate::design::dimension::DimensionStructName)]
 pub enum Spacing<Q> {
     /// Count and spacing between neighbours.
     Pitch {
@@ -815,6 +822,7 @@ pub enum Spacing<Q> {
     )
 )]
 #[derive(cadmpeg_derive::Nodes)]
+#[nodes(Q: Serialize + crate::design::dimension::DimensionStructName)]
 pub enum UpToFill<Q> {
     /// A number of instances.
     Count(Dimension<u32>),
@@ -1406,6 +1414,7 @@ pub enum AxisLimits {
     )
 )]
 #[derive(cadmpeg_derive::Nodes)]
+#[nodes(Q: Serialize + crate::design::dimension::DimensionStructName)]
 pub struct Bounds<Q> {
     /// The lower bound.
     #[serde(

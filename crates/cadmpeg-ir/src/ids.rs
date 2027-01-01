@@ -1751,20 +1751,6 @@ impl From<IdentityError> for cadmpeg_core::CodecError {
 
 macro_rules! id_wrapper_common {
     ($name:ident) => {
-        impl $crate::nodes::Nodes for $name {
-            fn fields<Visitor: $crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-                visit.identity(&mut self.0);
-            }
-
-            fn look_fields<Looker: $crate::nodes::Look>(&self, look: &mut Looker) {
-                look.identity(&self.0);
-            }
-
-            fn key(&self) -> Option<&str> {
-                Some(self.as_str())
-            }
-        }
-
         impl $name {
             /// Borrow the underlying id string.
             #[must_use]
@@ -1798,6 +1784,20 @@ macro_rules! id_type {
         pub struct $name($crate::ids::Identity);
 
         $crate::ids::id_wrapper_common!($name);
+
+        impl $crate::nodes::Nodes for $name {
+            fn fields<Visitor: $crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+                visit.identity(&mut self.0);
+            }
+
+            fn look_fields<Looker: $crate::nodes::Look>(&self, look: &mut Looker) {
+                look.identity(&self.0);
+            }
+
+            fn key(&self) -> Option<&str> {
+                Some(self.as_str())
+            }
+        }
 
         rewrite_identity_wrapper!($name, $kind);
 
@@ -1882,6 +1882,20 @@ macro_rules! local_id_type {
         pub struct $name(#[serde(deserialize_with = "crate::ids::deserialize_local_id")] String);
 
         $crate::ids::id_wrapper_common!($name);
+
+        impl $crate::nodes::Nodes for $name {
+            fn fields<Visitor: $crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+                visit.id(self.as_str());
+            }
+
+            fn look_fields<Looker: $crate::nodes::Look>(&self, look: &mut Looker) {
+                look.id(self.as_str());
+            }
+
+            fn key(&self) -> Option<&str> {
+                Some(self.as_str())
+            }
+        }
 
         rewrite_local_wrapper!($name);
 

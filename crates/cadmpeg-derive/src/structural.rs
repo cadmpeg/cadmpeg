@@ -8,7 +8,7 @@
 //! part of the value and is not compared. Each type parameter is bounded by
 //! the trait.
 
-use proc_macro::{Delimiter, TokenStream, TokenTree};
+use proc_macro::{Delimiter, Spacing, TokenStream, TokenTree};
 
 use super::attrs::{outer_attrs, outer_serde_attrs, split, unwrapped};
 use super::tagged::{closing_angle, default_at};
@@ -48,30 +48,42 @@ pub(super) fn derive_nodes(input: TokenStream) -> Result<String, String> {
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .collect();
-    for path in associated_types(input.clone(), &parameters)
+    let (predicates, paths) = explicit_bounds(input.clone())?;
+    for path in associated_types(input, &parameters)
         .into_iter()
-        .chain(explicit_zero_bounds(input)?)
+        .chain(paths)
     {
         item.clause.push_str(&path);
         item.clause.push_str(": ");
         item.clause.push_str(ZERO);
         item.clause.push(',');
     }
+    for predicate in predicates {
+        item.clause.push_str(&predicate);
+        item.clause.push(',');
+    }
     Ok(expand_nodes(&item, ZERO))
 }
 
-fn explicit_zero_bounds(input: TokenStream) -> Result<Vec<String>, String> {
+/// The parts of `#[nodes(..)]`: whole predicates, such as `Q: Serialize`,
+/// and paths that only need `Nodes`.
+fn explicit_bounds(input: TokenStream) -> Result<(Vec<String>, Vec<String>), String> {
     let tokens: Vec<_> = input.into_iter().collect();
-    let mut bounds = Vec::new();
+    let (mut predicates, mut paths) = (Vec::new(), Vec::new());
     for (_, arguments) in outer_attrs(&tokens, &mut 0, "nodes", "Nodes")? {
         let arguments: Vec<_> = arguments.into_iter().collect();
-        bounds.extend(
-            split(&arguments, true)
-                .into_iter()
-                .map(|part| part.iter().cloned().collect::<TokenStream>().to_string()),
-        );
+        for part in split(&arguments, true) {
+            let predicate = matches!(part.get(1), Some(TokenTree::Punct(colon))
+                if colon.as_char() == ':' && colon.spacing() == Spacing::Alone);
+            let text = part.iter().cloned().collect::<TokenStream>().to_string();
+            if predicate {
+                predicates.push(text);
+            } else {
+                paths.push(text);
+            }
+        }
     }
-    Ok(bounds)
+    Ok((predicates, paths))
 }
 
 fn associated_types(input: TokenStream, parameters: &[&str]) -> std::collections::BTreeSet<String> {

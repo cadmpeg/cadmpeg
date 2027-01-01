@@ -45,6 +45,7 @@ mod tests;
     )
 )]
 #[derive(cadmpeg_derive::Nodes)]
+#[nodes(Q: Serialize + crate::design::dimension::DimensionStructName)]
 pub struct Stations<Q> {
     /// The stations, each a position on the chain and the value there.
     pub points: Vec<ValueStation<Q>>,
@@ -81,6 +82,7 @@ pub struct Stations<Q> {
     )
 )]
 #[derive(cadmpeg_derive::Nodes)]
+#[nodes(Q: Serialize + crate::design::dimension::DimensionStructName)]
 pub struct ValueStation<Q> {
     /// Where the station lies.
     pub at: StationAt,
