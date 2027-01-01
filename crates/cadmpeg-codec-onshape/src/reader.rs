@@ -43,9 +43,6 @@ const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_MET
 
 type Mapping<T> = Result<T, String>;
 
-/// Onshape states lengths in metres.
-pub(crate) const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
-
 fn text<'a>(row: &'a Value, key: &str) -> Mapping<&'a str> {
     row.get(key)
         .and_then(Value::as_str)

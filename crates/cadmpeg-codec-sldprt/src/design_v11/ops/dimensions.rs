@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, DefiningRole, DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure,
     SketchConstraint, SketchEntity, SketchRelation,
 };
-use cadmpeg_ir::design::stated_relation::Statement;
+use cadmpeg_ir::design::stated_relation::{ascending, Statement};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 
