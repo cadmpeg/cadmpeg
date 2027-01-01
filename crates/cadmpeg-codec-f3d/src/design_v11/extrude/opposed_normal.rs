@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The direction of an extrusion whose stored profile normal points against
-//! its sketch.
+//! its sketch, or whose walls lie against it.
 
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -21,17 +21,34 @@ pub(super) fn direction(
     let Some(opposed) = stored.extrude_opposed_normal else {
         return Some(stated);
     };
+    let through_all = stored
+        .extrude_prologue
+        .is_some_and(|prologue| prologue.extent() == Some(DesignExtrudeExtent::OneSidedThroughAll));
     let caps = opposed
         .caps
         .filter(|_| source.read.profile_in_own_component(source.scope));
     match caps {
         Some(DesignExtrudeCapSide::WithSketch) => Some(stated),
+        Some(DesignExtrudeCapSide::AgainstSketch) if through_all => {
+            losses.push(F3dLossCode::FeatureExtrudeDirectionByCapsAssumed.note(format!(
+                "Extrude {} runs through all to the side of its sketch on which the walls that it makes lie. Its stored direction along the sketch normal gives the other side (DR-4697).",
+                source.feature
+            )).with_entity(source.feature.as_str()));
+            Some(!stated)
+        }
         Some(DesignExtrudeCapSide::AgainstSketch) => {
             losses.push(F3dLossCode::FeatureExtrudeDirectionByCapsAssumed.note(format!(
                 "Extrude {} runs to the side of its sketch on which its stored caps lie. The profile normal of its scope is opposite to the sketch normal, and its distance along the sketch normal gives the other side (DR-4697).",
                 source.feature
             )).with_entity(source.feature.as_str()));
             Some(!stated)
+        }
+        None if through_all && opposed.caps.is_some() => {
+            losses.push(F3dLossCode::FeatureExtrudeOpposedNormalAssumed.note(format!(
+                "Extrude {} is read along the present normal of its sketch. The side of the walls that it makes is not used, because the sketch is not known to belong to the component of the extrusion (DR-4697).",
+                source.feature
+            )).with_entity(source.feature.as_str()));
+            Some(stated)
         }
         None => {
             let charged = stored

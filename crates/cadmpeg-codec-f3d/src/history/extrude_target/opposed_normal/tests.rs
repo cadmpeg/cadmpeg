@@ -5,7 +5,7 @@ use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::scope_histories::ScopeHistories;
 use crate::history::extrude_target::tests::{add_plane, state};
 use crate::test_support::extrusion::{distance, extrusion, prologue, travel};
-use crate::test_support::history::history_scope;
+use crate::test_support::history::{history_scope, plane_faces};
 use crate::test_support::sketch_container::{sketch_container, ContainerVersion, HALF_TURN};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalFaceSense, AsmHistoricalTopology};
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeStart;
@@ -306,4 +306,53 @@ fn a_face_that_was_there_or_a_face_on_each_side_decides_nothing() {
     assert_eq!(side(&[block[0], block[1]], Some(10)), None);
     let below = (INSERTED + 1, -8.0, false);
     assert_eq!(side(&[block[0], block[1], boss, below], Some(10)), None);
+}
+
+const UP: [f64; 3] = [0.0, 0.0, 1.0];
+
+/// A cut through all along the Sketch normal from a block whose top is in the
+/// Sketch plane. It inserts one face at each of `heights`.
+fn cut_through(normal: [f64; 3], heights: &[f64]) -> Option<DesignExtrudeOpposedNormal> {
+    let square = vec![(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+    let face = |slot: i64, z: f64| (slot, z, vec![square.clone()]);
+    let before = vec![face(10, 0.0)];
+    let after = before
+        .iter()
+        .cloned()
+        .chain((INSERTED..).zip(heights).map(|(slot, z)| face(slot, *z)))
+        .collect::<Vec<_>>();
+    let history = crate::test_support::history::history(
+        "f3d:history".into(),
+        0,
+        None,
+        false,
+        vec![
+            state(2, plane_faces(&after)),
+            state(1, plane_faces(&before)),
+        ],
+    );
+    let travel = travel(
+        DesignExtrudeOperation::Cut,
+        TravelSides::One(TravelEnd::ThroughAll),
+    );
+    opposed_in(
+        DesignExtrudeExtent::OneSidedThroughAll,
+        normal,
+        travel,
+        history,
+    )
+}
+
+#[test]
+fn the_walls_of_a_through_all_cut_show_its_side() {
+    use DesignExtrudeCapSide::{AgainstSketch, WithSketch};
+
+    let side = |normal, heights: &[f64]| cut_through(normal, heights).map(|opposed| opposed.caps);
+    assert_eq!(side(UP, &[0.0, -8.0]), Some(Some(AgainstSketch)));
+    assert_eq!(side(UP, &[0.0, 8.0]), None);
+    assert_eq!(side(UP, &[8.0, -8.0]), None);
+    assert_eq!(side(UP, &[0.0]), None);
+    assert_eq!(side(DOWN, &[0.0, -8.0]), Some(Some(AgainstSketch)));
+    assert_eq!(side(DOWN, &[0.0, 8.0]), Some(Some(WithSketch)));
+    assert_eq!(side(DOWN, &[8.0, -8.0]), Some(None));
 }
