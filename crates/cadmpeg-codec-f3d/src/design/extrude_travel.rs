@@ -162,6 +162,8 @@ pub(crate) struct LimitGroups<'a> {
     /// new body with a distance is its profile (DR-322), and no group that does
     /// not close can be the start group.
     pub(crate) start_absent: bool,
+    /// The control prefix of the second side.
+    pub(crate) second_prefix: u16,
 }
 
 pub(crate) fn profile_and_bodies_read<'a>(
@@ -281,6 +283,9 @@ impl<'a> LimitGroups<'a> {
             start,
             ends,
             start_absent,
+            second_prefix: scope
+                .extrude_side_controls()
+                .map_or(0, |controls| controls.second_prefix),
         }
     }
 
@@ -521,8 +526,9 @@ impl<'a, P> StoredSides<'a, P> {
             }
             Some(Form::TwoSidedDistance) => Self::two_distances(numbers, stored),
             // The second side goes through all against the profile normal, so a
-            // distance on its side is where the travel starts.
-            Some(Form::TwoSidedDistanceThroughAll) if sign < 0.0 => {
+            // distance on its side is where the travel starts. With a control
+            // prefix it goes through all against the first side.
+            Some(Form::TwoSidedDistanceThroughAll) if sign < 0.0 && limits.second_prefix == 0 => {
                 let start = StoredEnd::Distance {
                     number: numbers.along.as_ref(),
                     sign: 1.0,

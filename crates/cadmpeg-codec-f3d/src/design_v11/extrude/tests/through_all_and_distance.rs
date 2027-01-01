@@ -2,6 +2,7 @@
 //! A first side through all and a second side of a stored distance.
 
 use super::*;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeSideControls;
 
 const FORM: Form = Form {
     extent: DesignExtrudeExtent::TwoSidedThroughAllDistance,
@@ -41,6 +42,30 @@ fn a_negative_first_distance_starts_the_through_all_side() {
         limits(&stated),
         (&Limit::Amount(parameter(0)), &Limit::ThroughAll)
     );
+}
+
+/// With a control prefix the second side goes through all against the first side,
+/// wherever this one ends.
+#[test]
+fn a_control_prefix_keeps_the_through_all_side_opposite_the_first_distance() {
+    for (along, turned, amount) in [(-6.0, true, negated(0)), (6.0, false, parameter(0))] {
+        let form = to(DesignExtrudeExtent::TwoSidedDistanceThroughAll);
+        let mut document = length(document(form), "AlongDistance", along);
+        document.records.design_parameter_scopes[0]
+            .extrude_mut()
+            .unwrap()
+            .extrude_side_controls = Some(DesignExtrudeSideControls {
+            second_prefix: 1,
+            ..DesignExtrudeSideControls::default()
+        });
+        let stated = document.stated();
+        assert_eq!(reversed(&stated), Some(turned));
+        assert_eq!(
+            limits(&stated),
+            (&Limit::ThroughAll, &Limit::Amount(amount)),
+            "{along}"
+        );
+    }
 }
 
 #[test]
