@@ -1342,6 +1342,7 @@ modules = [
     "src/om/name_field.rs",
     "src/om/named_target.rs",
     "src/om/number_token.rs",
+    "src/om/object_fields.rs",
     "src/om/operation_chain.rs",
     "src/om/operation_record.rs",
     "src/om/parameter_name.rs",

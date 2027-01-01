@@ -134,6 +134,7 @@ use pattern::{
     PatternValue, PatternWide, PatternWideValues,
 };
 pub(crate) mod number_token;
+mod object_fields;
 pub(crate) mod scalar;
 pub(crate) mod swp104_state;
 use scalar::{
