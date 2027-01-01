@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bodies that a `Combine`, Remove, `MeshTessellate`, `SurfaceStitch`,
-//! `Extrude`, solid primitive, Coil, or `Pipe` scope names as consumed.
+//! `Extrude`, `Loft`, `Revolve`, `Sweep`, solid primitive, Coil, or `Pipe` scope
+//! names as consumed.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_f3d_native::bytes::zeros_in;
@@ -34,7 +35,10 @@ pub(crate) const MESH_TESSELLATE_TYPE_GUID: &str = "86133A9B-B604-4283-B9BA-C5D3
 pub(crate) const SURFACE_STITCH_TYPE_GUID: &str = "16722593-7399-4963-9EB3-656FE1949577";
 pub(crate) const EXTRUDE_TYPE_GUID: &str = "DD405BC2-D673-44F0-8833-5CB2A1C186C7";
 const EXTRUDE_TYPE_VERSION: u32 = 8;
-const RUN_CONSUMER_TYPE_GUIDS: [&str; 6] = [
+const RUN_CONSUMER_TYPE_GUIDS: [&str; 9] = [
+    "B6678572-C095-4DD1-9348-614677DD0B4A",
+    "E3849A15-2FC6-42A0-AF3A-2F1D7273B406",
+    "FCBB1707-4450-46B3-9E65-0F61682EA8CA",
     "F193B033-8CB7-4CC9-B18E-D1E06A07D72E",
     "6AA4C36C-52A2-48D2-A062-69FE123B84D1",
     "04A353F2-AA37-4163-9D4D-A07A7AA9AFA5",
