@@ -42,8 +42,8 @@ use crate::test_support::smbh_revision_fixture::{
     push_revision_surface_tail, push_solved_revision_surface_tail, synthetic_revision_surface_smbh,
 };
 use crate::test_support::smbh_surfaces_fixture::{
-    synthetic_cyl_spl_sur_smbh, synthetic_versioned_cyl_spl_sur_smbh,
-    synthetic_versioned_cyl_spl_sur_with_trailing_token_smbh,
+    synthetic_circular_cyl_spl_sur_smbh, synthetic_cyl_spl_sur_smbh,
+    synthetic_versioned_cyl_spl_sur_smbh, synthetic_versioned_cyl_spl_sur_with_trailing_token_smbh,
 };
 use crate::test_support::tokens_fixture::{
     push_native_enum, push_tagged_i64, t_dbl, t_ident, t_long, t_pos, t_u16_string, t_vec,
@@ -802,6 +802,43 @@ fn decode_retains_generated_translational_extrusion_and_fit_contract() {
         panic!("expected NURBS directrix")
     };
     assert_eq!(directrix.control_points().len(), 3);
+}
+
+#[test]
+fn only_an_extrusion_that_reduces_to_a_cylinder_has_a_derived_geometry() {
+    for (smbh, reduces) in [
+        (synthetic_circular_cyl_spl_sur_smbh(), true),
+        (synthetic_cyl_spl_sur_smbh(), false),
+    ] {
+        let result = decode_smbh(&smbh, "an extrusion");
+        let extrusion = &result.ir().geometry.procedural_surfaces[0];
+        assert!(matches!(
+            extrusion.definition(),
+            ProceduralSurfaceDefinition::Extrusion(_)
+        ));
+        let index = extrusion.id.as_str().rsplit('#').next().unwrap();
+        let surface = result
+            .ir()
+            .geometry
+            .surfaces
+            .iter()
+            .find(|surface| surface.id.as_str().ends_with(&format!("entity#{index}")))
+            .expect("the surface of the extrusion");
+        match surface.geometry.solved() {
+            Some(SolvedSurfaceGeometry::Cylinder(cylinder)) if reduces => {
+                assert!((cylinder.radius().get() - 5.0).abs() < 1.0e-12);
+            }
+            Some(SolvedSurfaceGeometry::Nurbs(_)) if !reduces => {}
+            other => panic!("{other:?}"),
+        }
+        let geometry = result
+            .source_fidelity()
+            .annotations
+            .exactness()
+            .get(surface.id.as_str())
+            .and_then(|note| note.fields().get("geometry").copied());
+        assert_eq!(geometry, reduces.then_some(cadmpeg_ir::Exactness::Derived));
+    }
 }
 
 #[test]

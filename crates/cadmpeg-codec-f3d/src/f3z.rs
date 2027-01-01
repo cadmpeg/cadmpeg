@@ -455,8 +455,9 @@ fn finalize_result(
         mut histories,
         mut joints,
         linear_tolerances,
+        replaced,
     } = stated;
-    let members = member_keys::MemberKeys::new(&ir.model, &instance_scopes);
+    let members = member_keys::MemberKeys::new(&ir.model, &instance_scopes, &replaced);
     let mut scopes = match ir.native.own(token) {
         Some(namespace) => {
             cadmpeg_f3d_native::native::load_design_parameter_scopes(ctx, namespace)?

@@ -273,6 +273,7 @@ fn run_travel(
             confirmed: None,
         },
     )]);
+    let timelines = [authored_timeline(STREAM, &order.map(u64::from))];
     let inputs = Inputs {
         sketches: &[sketch],
         groups: &[group],
@@ -280,7 +281,7 @@ fn run_travel(
         withdrawn,
         naming_spaces: &[naming_space(20, TARGET, "a"), naming_space(30, OWN, "b")],
         scopes: &scopes,
-        timelines: &[authored_timeline(STREAM, &order.map(u64::from))],
+        order: crate::design::test_support::order_of(&timelines),
         histories,
         scope_histories: &scope_histories,
         linear_tolerance: 1.0e-8,

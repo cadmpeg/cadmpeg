@@ -312,6 +312,22 @@ fn decode_scan_with_workers(
 
     let streams = active_body_streams(&scan);
     let mut fallback_losses = Vec::new();
+    let cut = scan
+        .sections()
+        .filter(|section| {
+            section
+                .name()
+                .is_some_and(container::is_cut_component_section)
+        })
+        .map(container::Section::site_key)
+        .collect::<BTreeSet<_>>()
+        .len();
+    if cut > 0 {
+        fallback_losses.push(SldprtLossCode::AssemblyCutComponentsNotPlaced.note(format!(
+            "features of the assembly change {cut} component(s), and the file does not state \
+             which; each keeps the shape of its part file."
+        )));
+    }
     let (decoded, overlapped) = if streams.is_empty() && placed_virtual.is_empty() {
         (None, None)
     } else {
@@ -383,20 +399,17 @@ fn decode_scan_with_workers(
     retention.give_up(given_up);
     let mut report = match report {
         Some(report) => report,
-        None => {
-            let mut report = build_container_report(
-                ctx,
-                &scan,
-                &classification,
-                container::notes(&scan),
-                ir.model.tessellations.len(),
-                parasolid_owner_unread,
-                site_given_up,
-            )?;
-            report.losses.append(&mut fallback_losses);
-            report
-        }
+        None => build_container_report(
+            ctx,
+            &scan,
+            &classification,
+            container::notes(&scan),
+            ir.model.tessellations.len(),
+            parasolid_owner_unread,
+            site_given_up,
+        )?,
     };
+    report.losses.append(&mut fallback_losses);
     report.losses.append(&mut pmi_losses);
     append_tessellation_losses(&ir, &mut report);
     append_mesh_body_losses(&ir, &native, &mut report);
@@ -411,6 +424,7 @@ fn decode_scan_with_workers(
     }
     if ctx.wants(Product::ModelingHistory) {
         design_losses(ctx, &ir, &read, &mut report, Some(&native))?;
+        name_timeline_features(&ir, &mut report.losses);
     }
     let decoded = decode_result(
         ctx,
@@ -422,6 +436,20 @@ fn decode_scan_with_workers(
         retention,
     )?;
     Ok((decoded, read))
+}
+
+/// Makes a loss about a history record that the timeline holds as a feature name that feature.
+/// A record without a feature keeps its own id.
+fn name_timeline_features(ir: &CadIr, losses: &mut [cadmpeg_ir::report::loss::LossNote]) {
+    let features = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| Some((feature.native_ref.as_ref()?.as_str(), feature.id.as_str())))
+        .collect::<HashMap<_, _>>();
+    for loss in losses {
+        loss.map_subjects(|id| features.get(id).copied().unwrap_or(id).to_owned());
+    }
 }
 
 struct BuiltIr {
@@ -3706,6 +3734,7 @@ fn build_ir(
             &mut pmi_losses,
         )?);
     *admitted_entities = brep_entities;
+    let mut sweep_assumptions = crate::resolved_features::sweeps::SweepAssumptions::default();
     if modeling {
         read.sweep_paths = crate::resolved_features::sweeps::sweeps(
             &read.nodes,
@@ -3716,7 +3745,7 @@ fn build_ir(
                 entities: &mut read.sketch_entities,
                 spatial_entities: &mut read.spatial_sketch_entities,
             },
-            &mut pmi_losses,
+            &mut sweep_assumptions,
             &|lane| exact_profiles.known_tags(lane),
         );
     }
@@ -3750,6 +3779,7 @@ fn build_ir(
                     read: &mut read,
                     histories: &histories,
                     exact: &exact_profiles,
+                    sweep_assumptions: &mut sweep_assumptions,
                 },
                 crate::resolved_features::lane_cache::CachedLanes {
                     lanes: &all_lanes,
@@ -3778,6 +3808,7 @@ fn build_ir(
             &mut pmi_losses,
         );
     }
+    pmi_losses.extend(sweep_assumptions.into_notes());
     let face_identities = topology
         .as_ref()
         .map_or(&[][..], |topology| &topology.face_identities);

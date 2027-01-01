@@ -69,12 +69,19 @@ pub(super) fn unique_feature_profile_definition<'a>(
     transforms: &'a [crate::placement::FeatureSectionTransform],
     feature_id: u32,
 ) -> Option<&'a crate::feature::definitions::FeatureDefinition> {
+    let places_chain = |transform: &crate::placement::FeatureSectionTransform| {
+        unique_feature_definition_for_transform(definitions, transform)
+            .is_some_and(crate::feature::definitions::FeatureDefinition::is_curve_chain)
+    };
     let mut feature_transforms = transforms
         .iter()
-        .filter(|transform| transform.feature_id == Some(feature_id));
+        .filter(|transform| transform.feature_id == Some(feature_id) && !places_chain(transform));
     match (feature_transforms.next(), feature_transforms.next()) {
         (Some(transform), None) => unique_feature_definition_for_transform(definitions, transform),
-        (None, None) => unique_owned_feature_definition(definitions, feature_id),
+        (None, None) => exactly_one(definitions.iter().filter(|definition| {
+            definition.identity.owner_feature_id() == Some(feature_id)
+                && !definition.is_curve_chain()
+        })),
         _ => None,
     }
 }

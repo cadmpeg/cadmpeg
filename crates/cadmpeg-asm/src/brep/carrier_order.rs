@@ -172,6 +172,7 @@ impl CarrierReader<'_, '_> {
             stats.count_dropped_fields(construction);
             if let Some(geometry) = analytic_procedural_surface(construction.definition()) {
                 carriers.surface_geo.insert(index, geometry);
+                carriers.computed_shapes.insert(index);
             }
         }
         let known = carriers.surface_geo.contains_key(&index);
@@ -306,7 +307,10 @@ impl CarrierReader<'_, '_> {
                 };
                 (decoded.curve, Some(source))
             }
-            Some(StoredCurve::Isoline(curve)) => (curve, None),
+            Some(StoredCurve::Isoline(curve)) => {
+                carriers.computed_shapes.insert(index);
+                (curve, None)
+            }
         };
         if reversed {
             solved.reverse_parameterization();
