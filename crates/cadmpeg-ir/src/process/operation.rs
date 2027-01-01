@@ -506,7 +506,6 @@ pub enum GeometrySource {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Nodes)]
 pub struct ProfileGeometry {
     /// An index into the setup's workpieces. `None` uses the definition's frame.
     #[serde(
@@ -520,6 +519,18 @@ pub struct ProfileGeometry {
     /// The profile's curves.
     pub curves: Vec<ProfileCurve>,
 }
+
+walks!(shown [] ProfileGeometry, this, visit => {
+    let Self {
+        workpiece,
+        plane,
+        curves,
+    } = this;
+    visit.workpiece(*workpiece, false);
+    step!(visit, "workpiece", workpiece);
+    step!(visit, "plane", plane);
+    step!(visit, "curves", curves);
+});
 
 /// A solved curve of an operation's profile.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]

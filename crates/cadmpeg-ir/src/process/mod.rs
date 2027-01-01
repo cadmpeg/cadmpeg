@@ -84,7 +84,6 @@ pub struct Choice<T> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Nodes)]
 pub struct WorkpieceSelection {
     /// An index into the `workpieces` of the operation's setup. `None` is a
     /// selection of design entities that no workpiece places, read in the
@@ -112,8 +111,6 @@ pub struct WorkpieceSelection {
     schemars(bound = "K: JsonSchema, K::Value: JsonSchema")
 )]
 #[serde(deny_unknown_fields, bound(serialize = "K: Clone", deserialize = ""))]
-#[derive(cadmpeg_derive::Nodes)]
-#[nodes(Construction<K>)]
 pub struct ProcessConstruction<K: ConstructionKind> {
     /// An index into the `workpieces` of the operation's setup. `None` reads
     /// design entities in the definition's frame.
@@ -126,6 +123,30 @@ pub struct ProcessConstruction<K: ConstructionKind> {
     /// The construction.
     pub construction: Construction<K>,
 }
+
+walks!(shown [] WorkpieceSelection, this, visit => {
+    let Self {
+        workpiece,
+        selection,
+    } = this;
+    visit.workpiece(*workpiece, true);
+    step!(visit, "workpiece", workpiece);
+    step!(visit, "selection", selection);
+});
+
+walks!(
+    shown [K: ConstructionKind + 'static] ProcessConstruction<K>,
+    this,
+    visit => {
+        let Self {
+            workpiece,
+            construction,
+        } = this;
+        visit.workpiece(*workpiece, false);
+        step!(visit, "workpiece", workpiece);
+        step!(visit, "construction", construction);
+    }
+);
 
 walks!([T: crate::nodes::Nodes] Choice<T>, this, visit => {
     let Self { value, parameters } = this;

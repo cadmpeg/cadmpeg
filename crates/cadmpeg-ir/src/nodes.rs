@@ -7,7 +7,7 @@
 //! the numbers, the identities, or a record of one type.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Display;
+use std::fmt::{Display, Write as _};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -64,6 +64,7 @@ pub(crate) trait Visit: Sized {
     }
 
     /// The hooks of [`Look`] that a walk written once for both forms calls.
+    fn workpiece(&mut self, _: Option<u32>, _selection: bool) {}
     fn dimension(&mut self, _: &'static str, _: &'static str, _: &dyn Fn() -> Option<Value>) {}
     fn enter(&mut self, _: &dyn Display) {}
     fn leave(&mut self) {}
@@ -105,6 +106,10 @@ pub(crate) trait Look: Sized {
     ) {
     }
 
+    /// The workpiece that a process record reads its picks on. `selection`
+    /// where the picks are a selection of the workpiece's entities.
+    fn workpiece(&mut self, _: Option<u32>, _selection: bool) {}
+
     /// A dimension: what its literal measures, the arm, and the arm's value.
     fn dimension(&mut self, _: &'static str, _: &'static str, _: &dyn Fn() -> Option<Value>) {}
 
@@ -142,6 +147,21 @@ pub(crate) trait Nodes: 'static {
     /// The text of the value as a map key.
     fn key(&self) -> Option<&str> {
         None
+    }
+}
+
+/// A variant's name in `snake_case`, as serde writes it in a path.
+pub(crate) struct Snake(pub(crate) &'static str);
+
+impl Display for Snake {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (at, letter) in self.0.char_indices() {
+            if at > 0 && letter.is_ascii_uppercase() {
+                f.write_char('_')?;
+            }
+            f.write_char(letter.to_ascii_lowercase())?;
+        }
+        Ok(())
     }
 }
 

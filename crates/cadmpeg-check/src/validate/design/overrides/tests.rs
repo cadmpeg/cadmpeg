@@ -152,9 +152,7 @@ fn the_place_names_fields_tags_and_indices() {
     let messages = d16_messages(&overridden(offset_plane(&literal(12.0), &json!([]))));
     assert_eq!(messages.len(), 1, "{messages:#?}");
     assert!(
-        messages[0].contains(
-            "at operation.datum.value.element.plane.value.inputs.0.value.length.value than"
-        ),
+        messages[0].contains("at operation.datum.element.plane.inputs.0.value.length than"),
         "{messages:#?}"
     );
 }
@@ -169,15 +167,13 @@ fn a_map_entry_is_placed_under_its_key() {
     let messages = d16_messages(&overridden_from(plane(3, 1.0), plane(4, 1.0)));
     assert_eq!(messages.len(), 1, "{messages:#?}");
     assert!(
-        messages[0]
-            .contains("at operation.datum.value.native_options.test:count.integer.value than"),
+        messages[0].contains("at operation.datum.native_options.test:count.integer than"),
         "{messages:#?}"
     );
     let messages = d16_messages(&overridden_from(plane(3, 1.0), plane(3, 2.0)));
     assert_eq!(messages.len(), 1, "{messages:#?}");
     assert!(
-        messages[0]
-            .contains("at operation.datum.value.native_options.test:depth.length.value than"),
+        messages[0].contains("at operation.datum.native_options.test:depth.length than"),
         "{messages:#?}"
     );
 }

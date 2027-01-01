@@ -23,6 +23,7 @@ use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::design::walk::Walk;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
+use cadmpeg_ir::queries::process::contents::walk_records;
 use cadmpeg_ir::report::check::Finding;
 
 pub(super) fn check_dimensions(
@@ -135,7 +136,7 @@ fn other_bindings(index: &DesignRecords<'_>) -> Result<Vec<String>, CodecError> 
         let process = cadmpeg_ir::queries::process::ProcessRecords::new(std::sync::Arc::new(
             DesignRecords::new(ir),
         ));
-        for walked in crate::validate::process::walk::walk_records(&process)? {
+        for walked in walk_records(&process) {
             for (_, reference) in walked.found.references {
                 if let cadmpeg_ir::design::dimension::ParamRef::Design(reference) = reference {
                     if let cadmpeg_ir::design::dimension::RefTarget::Parameter(id) =

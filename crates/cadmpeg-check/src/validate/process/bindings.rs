@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::graph::keyed_cycles;
 
-use super::walk::Walked;
 use cadmpeg_ir::design::dimension::{ParamRef, ParameterRef, RefTarget};
+use cadmpeg_ir::queries::process::contents::Walked;
 use cadmpeg_ir::queries::process::ProcessRecords;
 use cadmpeg_ir::report::check::Finding;
 

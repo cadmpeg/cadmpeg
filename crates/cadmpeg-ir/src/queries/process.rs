@@ -5,6 +5,8 @@
 //! Every lookup keeps the first record of an identity; a repeated identity is
 //! reported by the identity rules and does not stop the others.
 
+pub mod contents;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 

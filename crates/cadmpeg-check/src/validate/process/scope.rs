@@ -7,7 +7,6 @@
 
 use std::collections::BTreeSet;
 
-use super::walk::Walked;
 use crate::validate::design::evaluations::{check_position, check_resulting_position};
 use crate::validate::design::index::DesignIndex;
 use crate::validate::design::matching::Matchers;
@@ -15,6 +14,7 @@ use crate::validate::design::selections::{self, ProcessPick};
 use cadmpeg_ir::design::dimension::{ParamRef, ParameterRef};
 use cadmpeg_ir::design::selection::{Anchor, OccurrencePath, PickContext};
 use cadmpeg_ir::queries::design::{MemberKey, PositionKey};
+use cadmpeg_ir::queries::process::contents::{enclosing, Walked};
 use cadmpeg_ir::queries::process::{OwnerKey, ProcessRecords};
 use cadmpeg_ir::report::check::Finding;
 
@@ -231,7 +231,7 @@ fn check_record<'w, 'a>(
         check_path(records, scope, path, moved, id, findings);
     }
     if let Some(definition) = records.design.definitions.get(scope) {
-        let enclosing = super::walk::enclosing(&record.found.workpieces);
+        let enclosing = enclosing(&record.found.workpieces);
         for (at, anchor, pick) in record.found.anchored_picks() {
             if pick.context.is_some() {
                 continue;

@@ -455,25 +455,27 @@ walks!([] NativeOption, this, visit => {
     while let Some((way, option)) = pending.pop() {
         visit.resume(way);
         match option {
-            NativeOption::Bool(value) => value.go(visit),
-            NativeOption::Integer(value) => value.go(visit),
-            NativeOption::Real(value) => value.go(visit),
-            NativeOption::Length(value) => value.go(visit),
-            NativeOption::Angle(value) => value.go(visit),
-            NativeOption::Area(value) => value.go(visit),
-            NativeOption::Text(value) => value.go(visit),
-            NativeOption::Blank(value) => value.go(visit),
-            NativeOption::Selection(value) => value.go(visit),
-            NativeOption::OrderedSelection(value) => value.go(visit),
-            NativeOption::Point(value) => value.go(visit),
-            NativeOption::Vector(value) => value.go(visit),
-            NativeOption::Frame(value) => value.go(visit),
+            NativeOption::Bool(value) => step!(visit, "bool", value),
+            NativeOption::Integer(value) => step!(visit, "integer", value),
+            NativeOption::Real(value) => step!(visit, "real", value),
+            NativeOption::Length(value) => step!(visit, "length", value),
+            NativeOption::Angle(value) => step!(visit, "angle", value),
+            NativeOption::Area(value) => step!(visit, "area", value),
+            NativeOption::Text(value) => step!(visit, "text", value),
+            NativeOption::Blank(value) => step!(visit, "blank", value),
+            NativeOption::Selection(value) => step!(visit, "selection", value),
+            NativeOption::OrderedSelection(value) => step!(visit, "ordered_selection", value),
+            NativeOption::Point(value) => step!(visit, "point", value),
+            NativeOption::Vector(value) => step!(visit, "vector", value),
+            NativeOption::Frame(value) => step!(visit, "frame", value),
             NativeOption::List(values) => {
+                visit.enter(&"list");
                 for (index, value) in values.into_iter().enumerate() {
                     visit.enter(&index);
                     pending.push((visit.mark(), value));
                     visit.leave();
                 }
+                visit.leave();
             }
         }
     }

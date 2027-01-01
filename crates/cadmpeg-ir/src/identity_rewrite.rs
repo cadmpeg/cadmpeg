@@ -380,7 +380,7 @@ macro_rules! rewrite_enum {
         walks!(shown [$($generic: crate::nodes::Nodes $(+ $bound)?),*] $type, this, visit => {
             match this {
                 $(Self::$variant $(($($tuple),*))? $({$($field),*})? => {
-                    visit.enter(&stringify!($variant));
+                    visit.enter(&crate::nodes::Snake(stringify!($variant)));
                     $($($tuple.go(visit);)*)?
                     $($(step!(visit, stringify!($field), $field);)*)?
                     visit.leave();

@@ -494,6 +494,18 @@ impl{declared} {TRAIT} for {name}{arguments} {clause} {{
     )
 }
 
+/// `name` in `snake_case`, as serde writes a variant in a path.
+fn snake(name: &str) -> String {
+    let mut out = String::new();
+    for (at, letter) in name.trim_start_matches("r#").char_indices() {
+        if at > 0 && letter.is_ascii_uppercase() {
+            out.push('_');
+        }
+        out.push(letter.to_ascii_lowercase());
+    }
+    out
+}
+
 fn expand_nodes(item: &Item, trait_name: &str) -> String {
     let Item {
         name,
@@ -513,7 +525,7 @@ fn expand_nodes(item: &Item, trait_name: &str) -> String {
         let enter = |name: &str| format!("::cadmpeg_ir::nodes::Look::enter(__visit, &{name:?});");
         let leave = "::cadmpeg_ir::nodes::Look::leave(__visit);";
         if let (true, Some(variant)) = (read, variant) {
-            calls.push_str(&enter(variant));
+            calls.push_str(&enter(&snake(variant)));
         }
         for (at, binding) in bindings.iter().enumerate() {
             let name = names.get(at).filter(|_| read);

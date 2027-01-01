@@ -16,7 +16,6 @@ mod order;
 mod references;
 mod scope;
 mod unread;
-pub(in crate::validate) mod walk;
 
 use std::sync::Arc;
 
@@ -28,6 +27,7 @@ use super::design::matching::Matchers;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::queries::design::DesignRecords;
+use cadmpeg_ir::queries::process::contents::walk_records;
 use cadmpeg_ir::queries::process::ProcessRecords;
 use cadmpeg_ir::report::check::{Check, Finding};
 
@@ -62,7 +62,7 @@ pub(super) fn check_design_and_process_with<'a>(
         None
     } else {
         records = ProcessRecords::new(Arc::clone(&design));
-        walked = walk::walk_records(&records)?;
+        walked = walk_records(&records);
         Some((&records, walked.as_slice()))
     };
     let index = super::design::check_design(ctx, design, ids, matchers, findings)?;
