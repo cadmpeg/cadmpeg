@@ -44,6 +44,10 @@ pub(crate) enum SldprtLossCode {
     MetadataDefaultValueUnsupported => ("metadata.default-value-unsupported", Warning, AttributesNotTransferred),
     MetadataSummaryUnsupported => ("metadata.summary-unsupported", Warning, AttributesNotTransferred),
     MetadataMassPropertiesNotCompared => ("metadata.mass-properties-not-compared", Warning, AttributesNotTransferred),
+    /// A stored preview image has a header that does not read.
+    MetadataPreviewUnreadable => ("metadata.preview-unreadable", Warning, AttributesNotTransferred),
+    /// A stored string holds a code unit that does not decode.
+    MetadataTextReplaced => ("metadata.text-replaced", Warning, AttributesNotTransferred),
     MetadataConfigurationPropertyOwnerAmbiguous => ("metadata.configuration-property-owner-ambiguous", Warning, AttributesNotTransferred),
     MetadataConfigurationPropertyCarrierUnsupported => ("metadata.configuration-property-carrier-unsupported", Warning, AttributesNotTransferred),
     MetadataConfigurationPropertyAliasAmbiguous => ("metadata.configuration-property-alias-ambiguous", Warning, AttributesNotTransferred),
@@ -699,6 +703,8 @@ pub(crate) enum SldprtLossCode {
     DrawingModelsExternal => ("drawing.models-external", Info, AssemblyComponentsExternal),
     /// A `.slddrw` drawing sheet states no readable width and height.
     DrawingSheetSizeUnread => ("drawing.sheet-size-unread", Warning, DecodeDiagnostic),
+    /// A sheet preview image section holds no PNG.
+    DrawingSheetImageUnreadable => ("drawing.sheet-image-unreadable", Warning, DecodeDiagnostic),
 }
 }
 
@@ -791,6 +797,8 @@ mod tests {
                 "metadata.default-value-unsupported",
                 "metadata.summary-unsupported",
                 "metadata.mass-properties-not-compared",
+                "metadata.preview-unreadable",
+                "metadata.text-replaced",
                 "metadata.configuration-property-owner-ambiguous",
                 "metadata.configuration-property-carrier-unsupported",
                 "metadata.configuration-property-alias-ambiguous",
@@ -1252,6 +1260,7 @@ mod tests {
                 "drawing.views-not-transferred",
                 "drawing.models-external",
                 "drawing.sheet-size-unread",
+                "drawing.sheet-image-unreadable",
             ]
         );
     }

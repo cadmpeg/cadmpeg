@@ -680,13 +680,15 @@ pub fn parse_jt9_tri_strip_shape_node_body(body: &[u8]) -> Option<ParsedJtTriStr
     let normal_quantization_factor = family[jt_family::NORMAL_QUANTIZATION_FACTOR];
     let texture_quantization_bits = family[jt_family::TEXTURE_QUANTIZATION_BITS];
     let color_quantization_bits = family[jt_family::COLOR_QUANTIZATION_BITS];
-    let vertex_version = match vertex_version {
-        1 => JtVertexVersion::One,
-        2 => JtVertexVersion::Two(assemble_u64_le(
+    let bindings = if vertex_version == 2 {
+        Some(assemble_u64_le(
             View::over_retained(family.get(jt_family::LEN..)?).array::<8>()?,
-        )),
-        _ => return None,
+        ))
+    } else {
+        None
     };
+    let vertex_version =
+        JtVertexVersion::from_wire(vertex_version, bindings, Ok, "JT vertex version").ok()?;
     if vertex_quantization_bits > 24
         || normal_quantization_factor > 13
         || texture_quantization_bits > 24
@@ -1121,11 +1123,8 @@ pub fn parse_jt9_material_body(body: &[u8]) -> Option<ParsedJt9Material> {
     } else {
         None
     };
-    let version = match (version, reflectivity) {
-        (1, None) => JtMaterialVersion::One,
-        (2, Some(value)) => JtMaterialVersion::Two(value),
-        _ => return None,
-    };
+    let version =
+        JtMaterialVersion::from_wire(version, reflectivity, Ok, "JT material version").ok()?;
     Some((
         state_flags,
         field_inhibit_flags,

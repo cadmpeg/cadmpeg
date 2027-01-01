@@ -1373,11 +1373,10 @@ fn apply_mirror_plane(
     scope: &mut cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     plane: &HistoricalMirrorPlane,
 ) {
-    let norm = (plane.normal.x * plane.normal.x
-        + plane.normal.y * plane.normal.y
-        + plane.normal.z * plane.normal.z)
-        .sqrt();
-    if !norm.is_finite() || (norm - 1.0).abs() > EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9 {
+    if !plane
+        .normal
+        .is_unit_within(EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9)
+    {
         return;
     }
     let (Some(origin), Some(normal)) = (
@@ -1951,11 +1950,10 @@ pub(super) fn historical_loop_plane(
         )?;
         let curve = rows.curves.sole(coedge.edge)?.carrier?;
         let axis = rows.axes.sole(curve)?;
-        let norm = (axis.direction.x * axis.direction.x
-            + axis.direction.y * axis.direction.y
-            + axis.direction.z * axis.direction.z)
-            .sqrt();
-        if !norm.is_finite() || (norm - 1.0).abs() > EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9 {
+        if !axis
+            .direction
+            .is_unit_within(EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9)
+        {
             return None;
         }
 

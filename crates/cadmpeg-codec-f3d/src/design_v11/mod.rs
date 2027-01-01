@@ -1032,6 +1032,14 @@ pub(crate) fn project(
         losses,
     );
     ir.design.sheet_metal_rules = sheet_metal::rules(ctx, records, &definitions, losses)?;
+    losses.extend(
+        cadmpeg_ir::design::ops::sheet_metal::refuse_k_factors_outside_sheet(
+            &mut ir.design.sheet_metal_rules,
+            &ir.design.parameters,
+        )
+        .into_iter()
+        .map(|refused| F3dLossCode::SheetMetalRuleControlsNative.note(refused)),
+    );
     thread::unowned(&ir.design.features, scope_records, losses);
     native_values::project(&mut ir.design.features, &ir.design.parameters, losses);
     let reported = incomplete

@@ -24,6 +24,7 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum FreecadLossCode {
     TemplateNotTransferred,
     WriterRecordOmitted,
+    WriterPlacementAssumed,
     WriterHistoryOmitted,
     WriterHistoryFrozen,
     WriterIntervalAssumed,
@@ -145,6 +146,7 @@ impl FreecadLossCode {
         match self {
             Self::DrawingViewAxisNotTransferred => "drawing.view-axis-not-transferred",
             Self::WriterRecordOmitted => "writer.record-omitted",
+            Self::WriterPlacementAssumed => "writer.placement-assumed",
             Self::WriterHistoryOmitted => "writer.history-omitted",
             Self::WriterHistoryFrozen => "writer.history-frozen",
             Self::WriterIntervalAssumed => "writer.interval-assumed",
@@ -302,6 +304,7 @@ impl FreecadLossCode {
             | Self::FeatureSheetMetalNotTransferred
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
             Self::WriterRecordOmitted
+            | Self::WriterPlacementAssumed
             | Self::WriterHistoryOmitted
             | Self::WriterHistoryFrozen
             | Self::WriterIntervalAssumed
@@ -410,6 +413,7 @@ impl FreecadLossCode {
                 LossTaxonomy::ParametricRecordOmitted
             }
             Self::WriterRecordOmitted
+            | Self::WriterPlacementAssumed
             | Self::WriterIntervalAssumed
             | Self::WriterLineLengthAssumed => LossTaxonomy::RecordNotTyped,
             Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
@@ -564,6 +568,7 @@ mod tests {
             [
                 "drawing.template-not-transferred",
                 "writer.record-omitted",
+                "writer.placement-assumed",
                 "writer.history-omitted",
                 "writer.history-frozen",
                 "writer.interval-assumed",

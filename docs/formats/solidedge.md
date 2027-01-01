@@ -565,10 +565,11 @@ Older type declarations use `PartObject`, `GrouFeatureObject`,
 `CLSID_JMConstruction` and `CLSID_JMKeyPointExtent` layouts under
 `feature.legacy-operands-assumed`.
 `ProfileSet Object`, `Profile Object`, `Profile2d Object`, `Line Object`, `Circle Object`,
-`Arc Object`, `Hole2d Object`, `ReferenceAxisObject` and
-`Rectangular Pattern Object` use `CLSID_JProfileSet`, `CLSID_JProfile`, `CLSID_JProfile2d`,
+`Arc Object`, `Hole2d Object`, `Point Object`, `BspCurve Object`,
+`ReferenceAxisObject` and `Rectangular Pattern Object` use `CLSID_JProfileSet`, `CLSID_JProfile`, `CLSID_JProfile2d`,
 `CLSID_JLine2d`, `CLSID_JCircle2d`, `CLSID_JArc2d`,
-`CLSID_JHole2d`, `CLSID_JMRefAxis` and `CLSID_JPattern2d` layouts under
+`CLSID_JHole2d`, `CLSID_JPoint2d`, `CLSID_JBspCurve2d`, `CLSID_JMRefAxis` and
+`CLSID_JPattern2d` layouts under
 that assumption. The decoder charges the code when an object of one of
 these classes is in the features, assembly patterns or drawing dimensions
 that it reads, with or without a `PartObject` declaration.
@@ -1012,7 +1013,7 @@ less by whole turns, so that it is below the end angle.
 
 For `CLSID_JLine2d`, `CLSID_JCircle2d` and `CLSID_JArc2d`, the role word
 `0x80000016` marks construction geometry and `0x80000018` marks a construction
-centerline.
+centerline. Any other role word marks neither.
 
 A member of class `Elliptical Arc Object` or `CLSID_JEllipArc2d` is an arc of
 an ellipse, in an object of 71 bytes. Lengths are in the profile frame:
@@ -1258,8 +1259,9 @@ read.
 A profile member list holds curve objects alongside keypoint, constraint and
 dimension objects. Each keypoint selector names a point of a curve in its
 stored coordinates: `0x1` selects the stored start, `0x2` selects the stored
-end, `0x4` selects the centre (or the point itself for `CLSID_JHole2d`), and
-`0x20` selects the midpoint of a line, arc or bounded elliptical arc. For a
+end, `0x4` selects the centre (or the point itself for `CLSID_JHole2d`),
+`0x20` selects the midpoint of a line, arc or bounded elliptical arc, and
+`0x40` selects a `CLSID_JPoint2d` itself. For a
 clockwise arc or elliptical arc (direction `0`, §5.2), `0x1` maps to the
 canonical counterclockwise end and `0x2` maps to the canonical start.
 
@@ -1403,7 +1405,7 @@ the other keypoint selectors. The point number of a hole position is an
 assumption from the point indices of the dimension operands below. The decoder
 also assumes these point numbers:
 
-- `0` with `0x4` for a `CLSID_JPoint2d` member
+- `0` with `0x4` or `0x40` for a `CLSID_JPoint2d` member
 - the numbers of a circular arc for an elliptical arc
 - `0` with `0x1` for the start and `1` with `0x2` for the end of a spline
 
@@ -1450,6 +1452,7 @@ number and not by a selector. The number gives this selector:
 | line | start (`0x1`) | end (`0x2`) | midpoint (`0x20`) |
 | arc | centre (`0x4`) | stored start (`0x1`) | stored end (`0x2`) |
 | circle, `CLSID_JHole2d` | centre (`0x4`) | | |
+| `CLSID_JPoint2d` | the point (`0x40`) | | |
 
 A shared-point or alignment record of 26 or 30 bytes stores:
 

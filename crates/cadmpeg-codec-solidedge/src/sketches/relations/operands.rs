@@ -9,13 +9,12 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use super::geometric::{COLINEAR_CLASS, CONCENTRIC_CLASS};
 use super::projected;
-use super::{aligned_to_x, point_selector, RelationCtx, SEL_CENTER};
+use super::{aligned_to_x, point_selector, RelationCtx, SEL_CENTER, SEL_POINT};
 use crate::layout::{
     align_2d, keypoint_2d, numbered_align_2d, numbered_point_on_2d, numbered_point_on_2d_padded,
     numbered_points_2d, numbered_points_2d_padded, orientation_2d, pair_relation_2d,
     plain_orientation_2d, plain_orientation_2d_marked, plain_pair_2d, point_on_2d,
 };
-use crate::sketches::HOLE_2D_CLASS;
 
 const UNEXPECTED_LENGTH: &str = "unexpected record length";
 const UNEXPECTED_LAYOUT: &str = "unexpected record layout";
@@ -84,12 +83,10 @@ fn stated_operands(rctx: &RelationCtx<'_, '_>, ids: &[u32]) -> Operands<()> {
 /// of the topology proxy `member`.
 fn numbered_selector(rctx: &RelationCtx<'_, '_>, member: u32, number: u32) -> Operands<u32> {
     let selector = match rctx.sketch.curves.get(&member) {
-        Some((_, PlanarCurve::Point(_))) => (number == 0
-            && rctx
-                .cluster
-                .object_of_class(rctx.types, member, HOLE_2D_CLASS)
-                .is_some())
-        .then_some(SEL_CENTER),
+        Some((_, PlanarCurve::Point(_))) => {
+            let sketch_point = rctx.sketch.points.contains(&member);
+            (number == 0).then_some(if sketch_point { SEL_POINT } else { SEL_CENTER })
+        }
         Some((_, curve)) => point_selector(curve, number),
         None => {
             projected::embedded_curve(rctx, member).and_then(|curve| point_selector(&curve, number))
