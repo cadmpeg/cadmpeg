@@ -365,6 +365,7 @@ fn bind_datum_vertex(
                     ),
                     input_selections: None,
                     work_plane_entity: None,
+                    work_plane_component_transform: None,
                 },
             );
         }

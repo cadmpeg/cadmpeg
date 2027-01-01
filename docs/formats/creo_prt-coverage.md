@@ -624,8 +624,11 @@ that gate.
   constant sizes in millimetres. Quarter and half literals, half low-byte
   replacements, and packed dimension owners are read. Conflicting stored sizes
   stay unread with `creo/feature.blend-size-unresolved`. Equal chamfer setbacks
-  retain the dimension-scheme assumption. Unequal sets and distance-angle
-  schemes remain unresolved.
+  retain the dimension-scheme assumption. Two distances, and a distance with an
+  angle, transfer as literal two-value sizes. The placed planes beside each
+  input edge select the reference face with
+  `creo/feature.chamfer-reference-inferred`; otherwise the face stays unread
+  with `creo/feature.chamfer-reference-unread` (DE-40).
 - A generated round-table entry with no surface row of its own and no
   transferred carrier emits `creo/geometry.round-carrier-owner-unresolved`.
 - A round with a complete placed set of generated cylinder carriers transfers
@@ -909,6 +912,10 @@ that gate.
   `creo/feature.reference-names-differ`. A list that breaks off before its stored
   count emits `creo/reference.list-incomplete`. A section step without a feature
   identifier stays unnamed.
+- A class-`916` or class-`917` feature of form `4` transfers as a sweep of its
+  section along the sketch curves that its reference list names. The role of the
+  curves, the constant section, and the solid result are assumptions with their
+  own loss codes. The orientation of the section along the path is unread.
 - Positional `MdlRefInfo` conics require exactly one complete twelve-slot
   local-system prefix immediately before the trailing compound record;
   incomplete or competing frame boundaries remain unresolved.

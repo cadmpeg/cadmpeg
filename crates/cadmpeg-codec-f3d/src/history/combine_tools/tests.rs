@@ -16,7 +16,7 @@ use cadmpeg_f3d_native::records::feature::combine::{
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use cadmpeg_f3d_native::records::identity::RecordedValue;
+use cadmpeg_f3d_native::records::identity::{RecordedValue, ReferenceRun};
 use cadmpeg_f3d_native::records::recipes::{
     ConstructionRecipe, ConstructionRecipeDesign, ConstructionRecipeKind,
     ConstructionRecipeSelector, DesignComponentBodyContext, DesignComponentNamingSpace,
@@ -498,6 +498,89 @@ fn a_tool_of_a_component_that_is_placed_several_times_is_charged() {
     ];
     assert!(charged(links, &others, 1).is_empty());
     assert!(charged(&[], &twice, 2).is_empty());
+}
+
+const TOOL_GROUP: u32 = 200;
+const TARGET_GROUP: u32 = 104;
+
+/// The tool and the target of a `Split`. The tool has the context `tool` and the
+/// target the context `target`.
+fn split(tool: &str, target: &str, links: Links<'_>) -> [DesignBodyRecipeOperand; 2] {
+    let mut scope = DesignParameterScope::try_empty(
+        &format!("{STREAM}:design-parameter-scope#100"),
+        DesignFeatureKind::Split,
+        100,
+    )
+    .unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = Some(2);
+            draft.previous_history_state_id = Some(1);
+            draft.reference_members =
+                ReferenceRun::unlocated(vec![TOOL_GROUP, TOOL, TARGET_GROUP, TARGET]);
+            draft.frame_length = 200;
+            draft.paired_byte_offset = 200;
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let mut operands = [operand(TOOL, 1, tool, 1), operand(TARGET, 3, target, 1)];
+    for (operand, group_record_index) in operands.iter_mut().zip([TOOL_GROUP, TARGET_GROUP]) {
+        operand.owner = DesignOperandOwner::Group {
+            group_record_index,
+            group_member_ordinal: 0,
+        };
+    }
+    bind_combine_tools(
+        &mut operands,
+        &[recipe(TARGET, "301", 7), recipe(TOOL, "1092", 7)],
+        &[scope],
+        sources(&components()),
+        &[
+            history("a", &[(2, &[(1, "301", 7)]), (1, &[(1, "301", 7)])]),
+            history("b", &[(7, links), (6, links)]),
+        ],
+        &mut Vec::new(),
+    );
+    operands
+}
+
+#[test]
+fn a_split_tool_of_another_component_selects_the_body_whose_last_link_its_recipe_stores() {
+    let [tool, target] = split(CONTEXTS[1], CONTEXTS[0], &[(5, "1092", 7), (6, "1092", 8)]);
+    assert_eq!(tool.component_body, Some(in_b(5, false)));
+    assert_eq!(tool.resolved_body_slot, None);
+    assert!(tool.resolved_body_face_slots.is_empty());
+    assert_eq!(target.component_body, None);
+    assert_eq!(target.resolved_body_slot, Some(1));
+}
+
+#[test]
+fn a_split_tool_without_one_linked_body_elsewhere_selects_no_body_of_the_target() {
+    let two: Links<'_> = &[(5, "1092", 7), (6, "1092", 7)];
+    let other: Links<'_> = &[(5, "1092", 8)];
+    for links in [two, other] {
+        let [tool, target] = split(CONTEXTS[1], CONTEXTS[0], links);
+        assert_eq!(tool.component_body, None);
+        assert_eq!(tool.resolved_body_slot, None);
+        assert!(tool.resolved_body_face_slots.is_empty());
+        assert_eq!(target.resolved_body_slot, Some(1));
+    }
+}
+
+#[test]
+fn a_split_tool_that_is_not_shown_to_be_elsewhere_keeps_its_reading() {
+    let one: Links<'_> = &[(5, "1092", 7)];
+    let unknown = "33333333-3333-3333-3333-333333333333";
+    for (tool, target, links) in [
+        (CONTEXTS[1], CONTEXTS[1], one),
+        (CONTEXTS[1], unknown, one),
+        (unknown, CONTEXTS[0], one),
+    ] {
+        let [tool, _] = split(tool, target, links);
+        assert_eq!(tool.component_body, None);
+        assert_eq!(tool.resolved_body_slot, Some(1));
+    }
 }
 
 const SECOND_TOOL: u32 = 401;

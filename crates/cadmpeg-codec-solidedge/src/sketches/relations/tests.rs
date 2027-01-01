@@ -65,6 +65,12 @@ const CLASSES: &[&str] = &[
     "LinkCns",
     "CLSID_JLinkCns2d",
     "TopologyProxyObject",
+    "CLSID_JExtRefObject",
+    "CLSID_JReverseSite",
+    "CLSID_JInterPartNode",
+    "Line Object",
+    "Circle Object",
+    "Arc Object",
     "Point Object",
     "BspCurve Object",
 ];
@@ -1099,6 +1105,7 @@ mod point_fix;
 mod projected;
 mod projected_dimensions;
 mod projected_links;
+mod projected_splines;
 mod shorter_projected;
 mod shorter_records;
 mod sketch_dimensions;

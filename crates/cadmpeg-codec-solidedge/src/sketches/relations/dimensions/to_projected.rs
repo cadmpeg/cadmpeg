@@ -15,8 +15,8 @@ use cadmpeg_ir::scalar::Length;
 use super::super::origin_proxy::{self, ProjectedCurve2d, RefPlaneLine};
 use super::super::{constraint_id, projected, MemberOutcome, PointPlan, RelationCtx, SEL_MIDPOINT};
 use super::{
-    axis_between, saved_line, OperandEntry, ParsedDim, EPS_DIM_MM, KIND_TO_REFERENCE,
-    NOT_AN_OPERAND, NOT_A_LINE, NO_POINT,
+    axis_between, saved_line, AngleSide, OperandEntry, ParsedDim, ANGLE_OPERAND, EPS_DIM_MM,
+    KIND_TO_REFERENCE, NOT_AN_OPERAND, NOT_A_LINE, NO_POINT,
 };
 use crate::units::MM_PER_M;
 
@@ -57,9 +57,9 @@ impl Target {
         }
         let held = projected::resolve(rctx, proxy)?;
         let straight = saved_line(&held.curve);
-        let line = match curve? {
+        let line = match curve.as_ref()? {
             ProjectedCurve2d::Line { start, end } => {
-                RefPlaneLine::between(start, end, held.operand)
+                RefPlaneLine::between(*start, *end, held.operand)
             }
             _ => None,
         };
@@ -73,21 +73,24 @@ impl Target {
     }
 }
 
-/// The line of the proxy `entity` for an angle, its operand, and whether the
-/// proxy has the tag of an older save.
+/// The line of the proxy `entity` for an angle.
 pub(super) fn whole_line(
     rctx: &RelationCtx<'_, '_>,
     entity: u32,
-) -> Result<(Straight, Operand<Planar>, bool), MemberOutcome> {
+) -> Result<AngleSide, MemberOutcome> {
     let Some(target) = Target::resolve(rctx, entity) else {
         return Err(MemberOutcome::Unread(
             rctx.missing_operand_reason(&[entity]),
         ));
     };
     let (Some(straight), Some(line)) = (target.straight, target.line) else {
-        return Err(MemberOutcome::Unread("unsupported operand type"));
+        return Err(MemberOutcome::Unread(ANGLE_OPERAND));
     };
-    Ok((straight, line.operand, target.older_tag))
+    Ok(AngleSide {
+        line: straight,
+        operand: line.operand,
+        older_tag: target.older_tag,
+    })
 }
 
 /// The part of the sketch curve that a dimension measures.
@@ -198,6 +201,7 @@ fn measure(rctx: &RelationCtx<'_, '_>, dim: &ParsedDim) -> Result<Reading, Membe
     };
 
     let saved = saved_line(curve);
+    let whole_only = target.curve.is_none();
     let point = target.curve.and_then(|curve| {
         origin_proxy::point_operand(&rctx.sketch.frame, curve, proxy_op.selector)
     });
@@ -210,7 +214,7 @@ fn measure(rctx: &RelationCtx<'_, '_>, dim: &ParsedDim) -> Result<Reading, Membe
     let lines = line.is_some() && saved.is_some();
     // A zero selector names the whole curve, so it leaves no point to compare.
     let curve_known = selected.is_some() || curve_op.selector == 0;
-    let point_known = point.is_some() || proxy_op.selector == 0 || target.curve.is_none();
+    let point_known = point.is_some() || proxy_op.selector == 0 || whole_only;
     let refused = |known: bool, compared: bool| {
         if known && compared {
             MemberOutcome::Disagrees(DISAGREES)
@@ -308,6 +312,7 @@ pub(super) fn project_distance(
     };
     let curve = Operand::Entity(curve);
     let (ProjectedPart::Whole(projected) | ProjectedPart::Point(projected)) = projected;
+    projected::count_spline(rctx, &projected)?;
     let (a, b) = if projected_first {
         (projected, curve)
     } else {

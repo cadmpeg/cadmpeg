@@ -112,12 +112,22 @@ fn two_object_state_frames_read_seven_and_eight_byte_tails() {
         Some(true)
     );
 
+    // With unequal ordinals, the seven-byte parse still ends in `00`, which
+    // states no save.
+    let mut unequal = eight_failed;
+    let tail_len = unequal.len();
+    unequal[tail_len - 1] = 0x2b;
+    assert_eq!(read(&unequal), Some(OperationState(0x05)));
+
     // Ambiguous overlapping seven- and eight-byte tails (both unequal ordinals)
     // must be refused.
-    let mut ambiguous = eight_failed;
-    let tail_len = ambiguous.len();
-    ambiguous[tail_len - 1] = 0x2b;
+    let mut ambiguous = unequal;
+    ambiguous[tail_len - 3] = 0x01;
     assert_eq!(read(&ambiguous), None);
+
+    // `7f` and `80 7f` are the saves 126 and 127, no equal pair.
+    let wide = [&ambiguous[..tail_len - 2], &[0x7f, 0x80, 0x7f]].concat();
+    assert_eq!(read(&wide), None);
 
     // A non-zero separator between the two objects must be refused.
     let mut bad_sep = seven;

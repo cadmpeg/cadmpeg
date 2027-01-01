@@ -22,7 +22,7 @@ use super::super::operation::{
     HolePlacement, Operand, Operation, Profile, Revolve, Travel,
 };
 
-const FEATURE_KEYS: [CoverageKey; 76] = [
+const FEATURE_KEYS: [CoverageKey; 77] = [
     key::TRANSFERRED_CHAMFER_FEATURE_COUNT,
     key::TRANSFERRED_DRAFT_FEATURE_COUNT,
     key::TRANSFERRED_EXPLICITLY_UNRESOLVED_DRAFT_FEATURE_COUNT,
@@ -40,6 +40,7 @@ const FEATURE_KEYS: [CoverageKey; 76] = [
     key::TRANSFERRED_INCOMPLETE_HOLE_FEATURE_COUNT,
     key::TRANSFERRED_INCOMPLETE_HOLE_TERMINATION_FEATURE_COUNT,
     key::TRANSFERRED_INCOMPLETE_KNIT_SURFACE_FEATURE_COUNT,
+    key::TRANSFERRED_INCOMPLETE_PATH_SWEEP_FEATURE_COUNT,
     key::TRANSFERRED_INCOMPLETE_PATTERN_FEATURE_COUNT,
     key::TRANSFERRED_INCOMPLETE_REVOLVE_EXTENT_FEATURE_COUNT,
     key::TRANSFERRED_INCOMPLETE_REVOLVE_FEATURE_COUNT,
@@ -109,6 +110,7 @@ const FEATURE_LOSSES: [(CreoLossCode, &str, &[CoverageKey]); 7] = [
         &[
             key::TRANSFERRED_INCOMPLETE_EXTRUDE_FEATURE_COUNT,
             key::TRANSFERRED_INCOMPLETE_REVOLVE_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_PATH_SWEEP_FEATURE_COUNT,
         ],
     ),
     (
@@ -413,6 +415,10 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                 revolve_incomplete(revolve),
             );
         }
+        // The orientation of the section along the path is unread in each sweep.
+        Operation::Sweep(_) => {
+            tally.count(key::TRANSFERRED_INCOMPLETE_PATH_SWEEP_FEATURE_COUNT);
+        }
         Operation::Hole(hole) => {
             tally.operation(
                 key::TRANSFERRED_HOLE_FEATURE_COUNT,
@@ -515,13 +521,13 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                     ),
                     (
                         key::TRANSFERRED_UNRESOLVED_CHAMFER_SPEC_FEATURE_COUNT,
-                        chamfer.distance.is_none(),
+                        chamfer.size.is_none(),
                     ),
                 ],
             );
             tally.mark_incomplete(
                 key::TRANSFERRED_INCOMPLETE_CHAMFER_FEATURE_COUNT,
-                edge_dressup_incomplete(&chamfer.edges, chamfer.distance),
+                chamfer.is_incomplete(),
             );
         }
         Operation::Draft { neutral } => tally.operation(

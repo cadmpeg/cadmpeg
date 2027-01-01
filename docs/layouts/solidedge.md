@@ -914,6 +914,20 @@ Unstated regions:
 
 - `0..8` (8 B): The object frame (§3.1).
 
+## `embedded_spline_2d`
+
+Spec §5.5 · layout: byte offsets · size: 51 B
+
+Offsets start at the marker, which has no fixed offset in the proxy.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/origin_proxy.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 19 | `marker` | `bytes[19]` | little | spec | `02 00 43 83 94 E1 D3 CD 11 8A EA 08 00 36 01 B4 4A 00 00` · value `[2, 0, 67, 131, 148, 225, 211, 205, 17, 138, 234, 8, 0, 54, 1, 180, 74, 0, 0]` |
+| 19 | 32 | `body` | `bytes[32]` | little | spec | The spline body of §5.2 follows this marker. |
+
 ## `sketch_dim_header`
 
 Spec §5.5 · layout: byte offsets · size: 18 B
@@ -1034,7 +1048,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 8 | 4 | `reference_line` | `u32` | little | spec | Read at the count offsets 144, 124, 112, 92 and 88. |
+| 8 | 4 | `reference_line` | `u32` | little | spec | Read at the count offsets 144, 124, 112, 100, 92 and 88. An angle with one operand reads only when the word is zero. |
 | 16 | 8 | `value` | `f64` | little | spec | The value starts 16 bytes after the |
 
 Unstated regions:
@@ -1232,6 +1246,24 @@ Unstated regions:
 
 - `0..12` (12 B): §6.4 states no field before the axis marker.
 - `61..69` (8 B): §6.4 states no field between the direction and the length.
+
+## `ref_axis_source`
+
+Spec §6.4 · layout: byte offsets · size: 48 B
+
+Offsets are from the start of the block. The start varies with the length of the axis object.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/axis_source.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `class_id` | `bytes[16]` | little | spec | \| 0 \| class identifier `D0 81 00 D6 01 12 CE 11 8E 3B 08 00 36 01 EC 31` \| · value `[208, 129, 0, 214, 1, 18, 206, 17, 142, 59, 8, 0, 54, 1, 236, 49]` |
+| 16 | 4 | `opening` | `u32` | little | spec | \| 16 \| `u32` `16` \| · value `16` |
+| 20 | 4 | `mark` | `u32` | little | spec | \| 20 \| `u32` `0x80000000` \| · value `2147483648` |
+| 24 | 4 | `source` | `u32` | little | spec | \| 24 \| `u32` identifier of the source object \| |
+| 28 | 16 | `end_id` | `bytes[16]` | little | spec | \| 28 \| identifier `C0 FD 6A A1 C5 AE CD 11 8B A4 08 00 36 24 FC 01` \| · value `[192, 253, 106, 161, 197, 174, 205, 17, 139, 164, 8, 0, 54, 36, 252, 1]` |
+| 44 | 4 | `closing` | `u32` | little | spec | \| 44 \| `u32` `16` \| · value `16` |
 
 ## `pattern_group`
 
@@ -2708,14 +2740,32 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 18 | 4 | `pole_count` | `u32` | little | spec | The `u32` at object offset 18 is the pole count `n`. |
-| 26 | 8 | `first_pole_x` | `f64` | little | spec | The poles follow from offset 26 as `n` pairs of `f64` x and y in the profile frame. |
-| 34 | 8 | `first_pole_y` | `f64` | little | spec | The poles follow from offset 26 as `n` pairs of `f64` x and y in the profile frame. |
+| 10 | 32 | `body` | `bytes[32]` | little | spec | The spline body starts at object offset 10. |
 
 Unstated regions:
 
-- `0..18` (18 B): §5.2 states no field before the pole count.
-- `22..26` (4 B): §5.2 states no field between the pole count and the first pole.
+- `0..10` (10 B): §5.2 states no field before the spline body.
+
+## `spline_body_2d`
+
+Spec §5.2 · layout: byte offsets · size: 32 B
+
+Offsets start at the spline body. The poles, one byte, the knot count, the multiplicities and the knots follow from `first_pole_x`.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/spline_record.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first_word` | `u32` | little | spec | \| 0 \| `u32` `1` or `2`, not part of the curve \| |
+| 4 | 4 | `flags` | `u32` | little | spec | \| 4 \| `u32` flag word, not part of the curve \| |
+| 8 | 4 | `pole_count` | `u32` | little | spec | \| 8 \| `u32` pole count `n` \| |
+| 16 | 8 | `first_pole_x` | `f64` | little | spec | \| 16 \| `n` pairs of `f64` x and y in the profile frame \| |
+| 24 | 8 | `first_pole_y` | `f64` | little | spec | \| 16 \| `n` pairs of `f64` x and y in the profile frame \| |
+
+Unstated regions:
+
+- `12..16` (4 B): §5.2 states no field between the pole count and the first pole.
 
 ## `part_copy`
 

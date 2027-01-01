@@ -5506,6 +5506,12 @@ entry stores its fields under the labels `id`, `type`, `feat_id`, `feat_name`,
 positional. The class numbers differ between files. After its attributes an
 entry stores its search keys, either as `f8 <count>` and that number of
 identifiers or as identifiers alone, then an optional `f1 f7 <array-class>`.
+A key of an entry whose `own-ref-id` has the form `f5 <high> <low>` can have
+this form too, or be a plain identifier. A key of another entry never has it.
+The search keys of an entry of type `3` are the identifiers of sketch curves of
+the named feature. In the entity table of that feature, an entry of class `533`
+names each curve. Its body opens with the identifier of the section entity that
+draws the curve, then `f6`.
 `e3` separates two entries. A list ends at its stored count. A list that breaks
 off before its count keeps the entries that closed and reports
 `reference.list-incomplete`. An entry that follows a class reference
@@ -5899,9 +5905,26 @@ constant-radius rule applies to the set of these elements.
 distance elements with bit-identical positive values state one constant
 distance. The decoder reads that distance as the setback on both faces.
 This is an assumption about the unread dimension scheme, charged as
-`feature.chamfer-distance-assumed` (DE-40). Another dimension kind, an
-unread value, or unequal stored distances leaves the constant size unread
-and charges `feature.blend-size-unresolved`.
+`feature.chamfer-distance-assumed` (DE-40).
+Two distance elements with different values state two setbacks. A distance
+element followed by one `dim_type` `21` element below 180 states a setback and
+the angle between the same face and the chamfer face. Slot order is value
+order. No field that names the face of the first value is read (DE-40). The
+decoder compares both assignments with the placed planes: for each input edge,
+the two planes beside it and the chamfer plane give two setbacks and an angle.
+The removed boundaries of the feature's `contours` array or the edge's
+topology row name the two faces; if they differ, the faces are unread.
+When exactly one assignment agrees at every input edge, its faces are the
+reference faces. This is an assumption, charged as
+`feature.chamfer-reference-inferred`. When a plane is unread, both
+assignments agree at an edge, or one face would carry the first value at one
+edge and the second at another, the two values transfer in slot order without a
+reference face, charged as `feature.chamfer-reference-unread`. The same holds
+when the chamfer plane crosses or contains one of the input edges: a chamfer
+that closes a pocket also replaces edges that it does not cut. When every
+input edge is measured and none agrees with either assignment, the size stays
+unread. Any other set of elements leaves the size unread. Both cases charge
+`feature.blend-size-unresolved`.
 A round reads only its owned `dim_type` `3` elements and ignores its elements
 of another kind. An unread value or unequal radii leaves its constant radius
 unread and charges `feature.blend-size-unresolved`.
@@ -6125,6 +6148,38 @@ have made a body.
 
 In a class-916 or class-917 positional feature row, feature form `1` selects a
 linear section sweep and feature form `2` selects a rotational section sweep.
+Feature form `4` selects a sweep of one section along a path when every row of
+the feature states it and no linear or rotational recipe is stored. The DEPDB
+and `MdlStatus` name record of such a sweep has the recipe name `featvarswp`
+for both classes. A name record with another recipe name or another class leaves
+the operation native. Without a name record the form alone is assumed to state
+the sweep, with `creo/feature.sweep-form-assumed`.
+
+The section of a path sweep is the one section definition that the feature owns.
+A definition with the label `data(subft_crvedge_chn)` and with no segment table
+and no trim-entity table stores the curve chain of the sweep and is not a
+section. The section is assumed to stay constant along the path, with
+`creo/feature.sweep-section-constant-assumed`: `featvarswp` does not separate a
+constant section from a variable one (`SP-38`).
+
+The path of a path sweep is assumed to be the sketch curves that the one entry of
+type `3` with search keys in its reference list names, with
+`creo/feature.sweep-path-inferred`. The entry names another feature, which owns
+one section definition, and each curve has one class-`533` entry in the entity
+table of that feature. The path is the section entities of these curves, in the
+order in which their segment rows share end points; the rows of lines, arcs, and
+bounded curves state both. When there is more than one
+curve and a curve states no end points, the path is the sketch if its complete
+segment table draws no other curve that is not construction. The path is unread
+when the sketch draws such a curve, when a curve names a point or no segment
+row, or when the curves do not make one open or closed path. An unread path
+reports `creo/feature.sweep-path-unresolved`.
+
+A path sweep whose one generated-entity table holds an entry of class `204` and
+an entry of class `203` has a cap at both ends. It is assumed to make a solid,
+with `creo/feature.sweep-solid-inferred`. Otherwise its body form is unread. The
+orientation of the section along the path is unread.
+
 The linear row's positional `param_choice_ptr` body begins after
 `83 df f6 e3`. Its first three integer words are `blend_choice`,
 `depth_choice`, and `angle_choice`. With zero blend and angle words, the depth

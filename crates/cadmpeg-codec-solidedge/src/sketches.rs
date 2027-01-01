@@ -25,7 +25,6 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -55,15 +54,17 @@ pub(crate) mod member_chain;
 mod pattern_profile;
 mod profile_sets;
 pub(crate) use profile_sets::parse as profile_set_members;
-mod relations;
+pub(crate) mod relations;
 pub(crate) use relations::{constraint_id, HoleDiameter};
+mod spline_record;
+use spline_record::spline_body;
 
 const PART_CLASS: &str = "CLSID_JMPart";
 const PROFILE_CLASS: &str = "CLSID_JProfile";
 /// The class of the profile of a pattern (§5.3).
 const PATTERN_PROFILE_CLASS: &str = "CLSID_JPatternProfile";
 const PROFILE_2D_CLASS: &str = "CLSID_JProfile2d";
-const LINE_CLASS: &str = "CLSID_JLine2d";
+pub(crate) const LINE_CLASS: &str = "CLSID_JLine2d";
 const CIRCLE_CLASS: &str = "CLSID_JCircle2d";
 const ARC_CLASS: &str = "CLSID_JArc2d";
 const ELLIPTICAL_ARC_CLASS: &str = "Elliptical Arc Object";
@@ -147,18 +148,14 @@ const LOFT_GUIDE_FIRST: usize = sweep_list_header::LEN - sweep_list_header::COUN
 const EPS_AXIS_UNIT: f64 = 1e-6;
 const EPS_AXIS_ORTHO: f64 = 1e-6;
 const REAL: usize = 8;
-const POLE_LEN: usize = 2 * REAL;
 /// A member identifier that names no object (§5.1).
 const NO_MEMBER: u32 = 0xFFFF_FFFF;
 /// A member identifier that marks construction geometry in the first member
 /// table (§5.1).
 const CONSTRUCTION_SENTINEL: u32 = 0xFFFF_FFFD;
 const WORD: usize = 4;
-const KNOT_ENTRY_LEN: usize = WORD + REAL;
 const NORMAL_OFFSET: usize = profile::NORMAL - profile::ORIGIN;
 const X_AXIS_OFFSET: usize = profile::X_AXIS - profile::ORIGIN;
-/// Bytes from the last pole of a spline to its knot count (§5.2).
-const SPLINE_KNOT_COUNT: usize = 1;
 
 fn profile_offsets(function: &str) -> &'static [usize] {
     match function {
@@ -569,6 +566,43 @@ pub(crate) fn written_in_sketch(ir: &CadIr, sketch: &SketchId, pairs: &[(u32, u3
     written.into_values().copied().collect()
 }
 
+/// The resolved frame of `sketch`.
+pub(crate) fn placed_frame<'a>(ir: &'a CadIr, sketch: &SketchId) -> Option<&'a FrameValue> {
+    let row = ir.design.sketches.iter().find(|row| &row.id == sketch)?;
+    match &row.plane {
+        SketchPlane::Placed(plane) => plane.resolved.as_ref(),
+        SketchPlane::Block => None,
+    }
+}
+
+/// The entity of the curve object `member` in `sketch`, and its curve. A
+/// sketch of several profiles can state one curve for each profile, and then
+/// the entity of `profile` comes first.
+pub(crate) fn member_curve<'a>(
+    ir: &'a CadIr,
+    sketch: &SketchId,
+    profile: Option<u32>,
+    member: u32,
+) -> Option<(&'a SketchEntityId, &'a PlanarCurve)> {
+    let row = ir.design.sketches.iter().find(|row| &row.id == sketch)?;
+    let keys: Vec<SketchEntityId> = profile
+        .into_iter()
+        .chain(sketch_profile_ids(row))
+        .map(|profile| entity_id(profile, member, true))
+        .chain([entity_id(0, member, false)])
+        .collect();
+    ir.design
+        .sketch_entities
+        .iter()
+        .filter(|entity| &entity.sketch == sketch)
+        .filter_map(|entity| {
+            let rank = keys.iter().position(|key| key == &entity.id)?;
+            Some((rank, &entity.id, entity.definition.solved_curve()?))
+        })
+        .min_by_key(|&(rank, _, _)| rank)
+        .map(|(_, id, curve)| (id, curve))
+}
+
 fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
     let [x, y, z] = View::f64s_le_at(bytes, at)?;
     Some(Vector3::new(x, y, z))
@@ -724,68 +758,8 @@ fn direction_assumed(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> bool 
         .is_some_and(|direction| !matches!(direction, CLOCKWISE | COUNTERCLOCKWISE))
 }
 
-/// A spline: its poles, then its distinct knots with their multiplicities
-/// (§5.2).
 fn spline(bytes: &[u8]) -> Option<PlanarCurve> {
-    let (pole_rows, poles_end) = crate::counted_rows(
-        bytes,
-        bsp_curve_2d::POLE_COUNT,
-        bsp_curve_2d::FIRST_POLE_X,
-        POLE_LEN,
-    )?;
-    let pole_count = pole_rows.chunks_exact(POLE_LEN).len();
-    let mut poles = Vec::new();
-    for index in 0_usize..pole_count {
-        let offset = index
-            .checked_mul(POLE_LEN)
-            .and_then(|step| bsp_curve_2d::FIRST_POLE_X.checked_add(step))?;
-        poles.push(point(bytes, offset)?);
-    }
-    let knot_count_at = poles_end.checked_add(SPLINE_KNOT_COUNT)?;
-    let multiplicities_at = knot_count_at.checked_add(WORD)?;
-    let (knot_rows, _) = crate::counted_span(bytes, knot_count_at, KNOT_ENTRY_LEN)?;
-    let knot_count = knot_rows.chunks_exact(KNOT_ENTRY_LEN).len();
-    let values_at = knot_count
-        .checked_mul(WORD)
-        .and_then(|len| multiplicities_at.checked_add(len))?;
-    let mut knots = Vec::new();
-    let mut order = 0_usize;
-    let mut max_knots = 0_usize;
-    let mut total_knots = 0_usize;
-    let mut previous = None;
-    for index in 0_usize..knot_count {
-        let mult_at = index
-            .checked_mul(WORD)
-            .and_then(|step| multiplicities_at.checked_add(step))?;
-        let multiplicity = usize::try_from(View::u32_le_at(bytes, mult_at)?).ok()?;
-        if multiplicity == 0 || multiplicity > pole_count {
-            return None;
-        }
-        if index == 0 {
-            order = multiplicity;
-            max_knots = pole_count.checked_add(order)?;
-        }
-        total_knots = total_knots.checked_add(multiplicity)?;
-        if total_knots > max_knots {
-            return None;
-        }
-        let value_at = index
-            .checked_mul(REAL)
-            .and_then(|step| values_at.checked_add(step))?;
-        let value = View::f64_le_at(bytes, value_at)?;
-        if previous.is_some_and(|previous| value <= previous) {
-            return None;
-        }
-        previous = Some(value);
-        knots.extend(std::iter::repeat_n(value, multiplicity));
-    }
-    if total_knots != max_knots {
-        return None;
-    }
-    let degree = u32::try_from(order.checked_sub(1)?).ok()?;
-    PcurveNurbs::from_lanes(degree, knots, poles, None, false)
-        .ok()
-        .map(PlanarCurve::Nurbs)
+    spline_body(bytes.get(bsp_curve_2d::BODY..)?).map(PlanarCurve::Nurbs)
 }
 
 enum Member {
@@ -1744,12 +1718,22 @@ fn insert_shared_sketch_features(ir: &mut CadIr, shared_owners: Vec<SharedSketch
     }
 }
 
+/// The members of the sketches that no relation states and that a step can
+/// state.
+pub(crate) struct StepMembers {
+    /// The diameter dimensions of hole positions, which the hole steps state.
+    pub(crate) hole_diameters: Vec<HoleDiameter>,
+    /// The topology proxies that a sketch lists, which the axis of a step can
+    /// name.
+    pub(crate) unused_proxies: Vec<u32>,
+}
+
 /// State the profile of each listed feature as a design sketch, grouping
 /// `CLSID_JProfile` members of the same `CLSID_JProfileSet` into one sketch
 /// when their stored frames agree (§5.1). A profile that does not read adds
 /// `sketch.unread`; unread constraints and dimensions add
-/// `sketch.relations-unread` notes keyed by class and reason. Returns the
-/// diameter dimensions of hole positions, which the hole steps can state.
+/// `sketch.relations-unread` notes keyed by class and reason. Gives the members
+/// that only a step can state.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
@@ -1757,7 +1741,7 @@ pub(crate) fn project(
     listed: &[Listed],
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<HoleDiameter>, CodecError> {
+) -> Result<StepMembers, CodecError> {
     let feature_indices = crate::feature_list::feature_indices(&ir.design.features);
     let profile_sets = profile_sets::index(cluster, types);
     let mut claimed = BTreeMap::<u32, u32>::new();
@@ -2118,6 +2102,22 @@ pub(crate) fn project(
             )),
         );
     }
+    if projected.external_projections > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchExternalProjectionUnchecked.note(format!(
+                "{} sketch curve(s) are projections of an element of another document, whose \
+                 geometry is not read; the saved curves are not compared with their sources",
+                projected.external_projections
+            )),
+        );
+    }
+    if projected.polynomial_operands > 0 {
+        losses.push(SolidEdgeLossCode::SketchPolynomialAssumed.note(format!(
+            "{} sketch relations use a projected spline read as polynomial; no weight field is \
+             known",
+            projected.polynomial_operands
+        )));
+    }
     for ((class, reason), count) in projected.unread {
         losses.push(relations_unread(&class, reason, count));
     }
@@ -2132,7 +2132,29 @@ pub(crate) fn project(
     ir.design.sketches.extend(sketches);
     ir.design.sketch_entities.extend(entities);
     ir.design.sketch_constraints.extend(projected.constraints);
-    Ok(projected.hole_diameters)
+    Ok(StepMembers {
+        hole_diameters: projected.hole_diameters,
+        unused_proxies: projected.unused_proxies,
+    })
+}
+
+/// Counts the listed `proxies` that no relation of a sketch and no axis of a
+/// read step names. `axes` are the proxies that such an axis names (§5.5).
+pub(crate) fn note_unread_proxies(
+    proxies: &[u32],
+    axes: &BTreeSet<u32>,
+    losses: &mut Vec<LossNote>,
+) {
+    let unread = proxies
+        .iter()
+        .filter(|&proxy| !axes.contains(proxy))
+        .count();
+    if unread > 0 {
+        losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
+            "{unread} profile member(s) of class {PROXY_CLASS} are not read: {}",
+            relations::UNSUPPORTED_CLASS
+        )));
+    }
 }
 
 pub(crate) fn name_untyped_profiles(

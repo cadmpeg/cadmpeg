@@ -133,11 +133,28 @@ fn paste(document: &mut Document) {
     document.definitions.push(holder);
 }
 
+fn assert_uncharged(stated: &Stated) {
+    assert_eq!(height(stated), None);
+    assert!(!noted_with(stated, OMITTED, PLACEMENT));
+    assert!(!noted_with(stated, OMITTED, "profile"));
+}
+
 #[test]
-fn a_profile_whose_component_stands_as_at_the_pick_states_nothing() {
+fn a_profile_whose_component_stands_as_at_the_pick_states_the_component_alone() {
     let mut document = of_root_sketch(10.0);
-    assert!(silent(&document.stated()));
+    let stated = document.stated();
+    assert!(reaches_root(&stated, &["1"]), "{:?}", context(&stated));
+    assert_uncharged(&stated);
     paste(&mut document);
+    let stated = document.stated();
+    assert!(reaches_root(&stated, &["2", "1"]), "{:?}", context(&stated));
+    assert_uncharged(&stated);
+}
+
+#[test]
+fn a_profile_whose_component_has_the_frame_of_the_feature_states_nothing() {
+    let mut document = of_root_sketch(0.0);
+    places(&mut document, place(&["1"], 0.0), place(&[], 0.0));
     assert!(silent(&document.stated()));
 }
 
@@ -161,14 +178,19 @@ fn a_component_pasted_into_another_one_since_the_pick_is_named_where_it_is() {
 }
 
 #[test]
-fn a_profile_in_a_child_component_that_moved_states_the_occurrence() {
+fn a_profile_in_a_child_component_states_the_occurrence() {
     let mut document = of_root_sketch(10.0);
     document.component = None;
     for held in document.sketch_components.values_mut() {
         *held = component("n");
     }
     places(&mut document, place(&[], 0.0), place(&["1"], 1.0));
-    assert!(silent(&document.stated()));
+    let stated = document.stated();
+    let Some(PickContext::Occurrence(held)) = context(&stated) else {
+        panic!("an occurrence: {:?}", context(&stated))
+    };
+    assert_eq!(*held, path(&["1"]));
+    assert_uncharged(&stated);
 
     document.occurrences[0].transform = raised(30.0);
     let stated = document.stated();
@@ -306,7 +328,8 @@ fn a_profile_of_an_archive_member_states_the_placement_whether_or_not_it_moved()
 #[test]
 fn a_member_that_states_its_component_follows_the_rules_of_the_root_document() {
     let stands = of_member(10.0).stating_component().stated();
-    assert!(silent(&stands), "{:?}", stands.losses);
+    assert!(reaches_root(&stands, &["1"]), "{:?}", context(&stands));
+    assert_uncharged(&stands);
     let moved = of_member(30.0).stating_component().stated();
     assert_eq!(height(&moved), Some(-10.0));
     assert!(reaches_root(&moved, &["1"]), "{:?}", context(&moved));

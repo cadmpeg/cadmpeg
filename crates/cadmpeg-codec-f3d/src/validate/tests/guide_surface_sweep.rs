@@ -90,6 +90,7 @@ fn guide_surface_sweep_accepts_body_group_for_join_cut_and_intersect() {
                 chain_selection: None,
                 solid_flag: None,
                 profile_scaling: None,
+                guide_faces: None,
             }),
             ..Default::default()
         });
@@ -205,6 +206,7 @@ fn sweep_profile_mismatch_emits_native_links_finding() {
             chain_selection: None,
             solid_flag: None,
             profile_scaling: None,
+            guide_faces: None,
         }),
         ..Default::default()
     });
