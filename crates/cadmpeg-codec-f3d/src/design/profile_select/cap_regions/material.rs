@@ -1791,14 +1791,14 @@ fn curves_around<'a>(
 }
 
 /// What the step does over the points of a region that are read.
-struct Reading {
+struct RegionReading {
     /// Whether each point beside the sides of the region and its sample point
     /// are read.
     is_whole: bool,
     read: Vec<(Point2, Over)>,
 }
 
-impl Reading {
+impl RegionReading {
     fn changes(&self) -> bool {
         self.read
             .iter()
@@ -1813,7 +1813,7 @@ impl Reading {
 }
 
 /// The lowest and the highest height that changes over each point.
-fn changed_columns(readings: &[Reading]) -> Option<Vec<Span>> {
+fn changed_columns(readings: &[RegionReading]) -> Option<Vec<Span>> {
     readings
         .iter()
         .flat_map(|reading| &reading.read)
@@ -1839,7 +1839,7 @@ fn reach_of(columns: &[Span]) -> Option<Span> {
 fn read_at_edges(
     change: &Change,
     outlines: &[Outline<'_>],
-    readings: &mut [Reading],
+    readings: &mut [RegionReading],
     tolerance: f64,
 ) -> Option<()> {
     let reach = reach_of(&changed_columns(readings)?);
@@ -1923,7 +1923,7 @@ fn picked(
                     .map(|over| (point, over)),
             );
         }
-        readings.push(Reading {
+        readings.push(RegionReading {
             is_whole: read.len() == asked,
             read,
         });
@@ -1938,7 +1938,7 @@ fn picked(
     let mut idle = Vec::new();
     for (region, reading) in readings.into_iter().enumerate() {
         let left = reading.leaves(change, reach, tolerance);
-        let Reading { is_whole, read } = reading;
+        let RegionReading { is_whole, read } = reading;
         let fits = read
             .iter()
             .all(|(_, over)| change.fits_picked(over, reach, tolerance));
