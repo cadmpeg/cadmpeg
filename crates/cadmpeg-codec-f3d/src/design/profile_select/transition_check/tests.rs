@@ -492,6 +492,34 @@ fn a_region_that_fills_a_stored_hole_needs_a_ring_that_picks_it() {
 }
 
 #[test]
+fn a_region_that_fills_a_stored_hole_is_left_out_beside_the_area_around_it() {
+    let entry = |index: usize, reversed| (index, vec![circle(index)], Some(reversed));
+    for (beside, left) in [(region(3, &[0]), Some(1)), (disc(1), None)] {
+        let case = format!("{beside:?}");
+        let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![beside, disc(0)]).unwrap();
+        let mut rings = Stored {
+            absent: true,
+            ..Stored::default()
+        };
+        let mut own = StoredRegion {
+            exteriors: Vec::new(),
+            holes: Vec::new(),
+        };
+        rings.take_loop(Some(&mut own), true, [entry(3, false)]);
+        rings.take_loop(Some(&mut own), false, [entry(0, true)]);
+        // The ring of a further region names the hole with the area outside it.
+        rings.take_loop(None, true, [entry(6, false), entry(0, true)]);
+        rings.take_holes(&[own]);
+        let found = match check(&shown, rings) {
+            Checked::Assumed(profile) => Some(region_count(&profile)),
+            Checked::Refused => None,
+            _ => panic!("the regions without the hole: {case}"),
+        };
+        assert_eq!(found, left, "{case}");
+    }
+}
+
+#[test]
 fn a_shown_part_lies_in_the_area_and_beside_its_outline() {
     let ring = || region(3, &[0]);
     for (shown, area, is_part) in [
