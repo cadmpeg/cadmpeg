@@ -769,8 +769,12 @@ fn relation(
             b,
             along,
             doubled,
+            sides,
             value,
         } => {
+            if sides.is_some() {
+                return Err("a distance to a stated side of a circle has no constraint");
+            }
             if *doubled == Some(true) {
                 return Err("a doubled distance has no constraint");
             }

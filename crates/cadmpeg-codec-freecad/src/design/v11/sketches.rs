@@ -1135,6 +1135,7 @@ fn typed(
                     b: view.end(&id, true)?,
                     along: Some(DistanceAxis::Aligned),
                     doubled: None,
+                    sides: None,
                     value: length,
                 }
             } else if view.is_arc(&id) {
@@ -1151,6 +1152,7 @@ fn typed(
             b: at(1)?,
             along: Some(DistanceAxis::Aligned),
             doubled: None,
+            sides: None,
             value: bind(parameter)?,
         },
         (7 | 8, [_] | [_, _]) => {
@@ -1175,6 +1177,7 @@ fn typed(
                     DistanceAxis::Vertical
                 }),
                 doubled: None,
+                sides: None,
                 value: bind(parameter)?,
             }
         }
