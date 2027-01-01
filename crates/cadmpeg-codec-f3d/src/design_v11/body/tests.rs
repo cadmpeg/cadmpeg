@@ -1715,14 +1715,3 @@ fn a_scope_with_no_reference_records_still_reports_an_unstated_operation() {
     };
     assert!(loss.message.contains(feature_id.as_str()));
 }
-
-#[test]
-fn outputs_are_rejects_empty_output_bodies() {
-    let document = Document::new([scope_at(DesignScopePayload::Loft(None), SCOPE)]);
-    let scope = &document.records.design_parameter_scopes[0];
-    assert!(scope.output_bodies.is_empty());
-    document.with_read(|read, _, _| {
-        assert!(!read.outputs_are(scope, cadmpeg_ir::topology::BodyKind::Solid));
-        assert!(!read.outputs_are(scope, cadmpeg_ir::topology::BodyKind::Sheet));
-    });
-}

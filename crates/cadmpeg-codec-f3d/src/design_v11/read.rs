@@ -1070,16 +1070,6 @@ impl<'a> Read<'a> {
             .is_some_and(|key| self.index.partly_captured.contains(&key))
     }
 
-    pub(super) fn outputs_are(&self, scope: &DesignParameterScope, kind: BodyKind) -> bool {
-        BodyForm::of_kinds(scope.output_bodies.iter().map(|output| {
-            self.index
-                .bodies
-                .get(output)
-                .map_or(BodyKind::General, |body| body.kind)
-        })) == BodyForm::of_kinds(Some(kind))
-            && !scope.output_bodies.is_empty()
-    }
-
     pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
         if scope.output_bodies.is_empty() {
             return BodyForm::of_kinds(scope.inserted_body_kind);
