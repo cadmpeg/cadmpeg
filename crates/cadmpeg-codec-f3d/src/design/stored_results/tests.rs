@@ -19,8 +19,8 @@ fn results(scope: &DesignParameterScope, bindings: &[DesignBodyBinding]) -> Opti
     let timelines = synthetic_feature_timelines(scopes);
     let mut producers = read(
         scopes,
-        &timelines,
-        &ordinals(scopes, &timelines),
+        crate::design::test_support::order_of(&timelines),
+        &ordinals(scopes, crate::design::test_support::order_of(&timelines)),
         &BodyRows::new(bindings),
     )
     .producers;
@@ -74,8 +74,8 @@ fn a_scope_outside_the_timeline_is_no_producer() {
     let binding = component_body(20, "f3d:model:body#1", 3);
     let producers = read(
         &scopes,
-        &timelines,
-        &ordinals(&scopes, &timelines),
+        crate::design::test_support::order_of(&timelines),
+        &ordinals(&scopes, crate::design::test_support::order_of(&timelines)),
         &BodyRows::new(std::slice::from_ref(&binding)),
     )
     .producers;
@@ -154,12 +154,17 @@ fn a_released_scope_is_no_producer_and_keeps_the_bodies_that_its_record_names() 
         (["x", "y"], vec![(20, None), (22, Some(named.clone()))]),
         (["x", "x"], vec![(20, None)]),
     ] {
-        let mut order = ordinals(&scopes, &timelines);
+        let mut order = ordinals(&scopes, crate::design::test_support::order_of(&timelines));
         release_parts(&mut order, &scopes, |id| {
             let at = scopes.iter().position(|scope| scope.id == id)?;
             Some(histories[at])
         });
-        let stored = read(&scopes, &timelines, &order, &BodyRows::new(&bindings));
+        let stored = read(
+            &scopes,
+            crate::design::test_support::order_of(&timelines),
+            &order,
+            &BodyRows::new(&bindings),
+        );
         let producers = stored.producers.iter();
         assert_eq!(
             producers
@@ -192,12 +197,17 @@ fn a_release_joins_a_derived_base_group_in_the_scope_that_keeps_its_position() {
         component_body(89, "f3d:model:body#1", 3),
         component_body(90, "f3d:model:body#2", 3),
     ];
-    let mut order = ordinals(&scopes, &timelines);
+    let mut order = ordinals(&scopes, crate::design::test_support::order_of(&timelines));
     release_parts(&mut order, &scopes, |id| {
         let at = scopes.iter().position(|scope| scope.id == id)?;
         Some(["x", "y", "z", "y"][at])
     });
-    let stored = read(&scopes, &timelines, &order, &BodyRows::new(&bindings));
+    let stored = read(
+        &scopes,
+        crate::design::test_support::order_of(&timelines),
+        &order,
+        &BodyRows::new(&bindings),
+    );
     let grouped = stored
         .producers
         .iter()
