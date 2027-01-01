@@ -1345,3 +1345,85 @@ fn a_closed_box_with_a_face_that_is_left_out_is_a_sheet() {
     assert_eq!(topo.faces.len(), 6);
     assert_eq!(topo.bodies[0].kind, BodyKind::Sheet);
 }
+
+/// A rolling ball of radius 2 on the two surfaces that follow `supports`,
+/// each on the side that `sense` states.
+fn blend_on(mut supports: Vec<Surface>, curves: Vec<Curve>, sense: bool) -> PlainGeomTables {
+    let spine = polyline_spline([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [3.0, 0.0, 0.0]]);
+    let mut all_curves = vec![spine];
+    all_curves.extend(curves);
+    supports.push(Surface::Blend02 {
+        content: Default::default(),
+        transform: None,
+        uv: UvParameterization::default(),
+        bound_surface_0: Some(1),
+        bound_curve_0: None,
+        bound_surface_1: Some(1),
+        bound_curve_1: None,
+        center_curve: Some(1),
+        center_curve_sense: true,
+        bound_surface_0_sense: sense,
+        bound_surface_1_sense: sense,
+        radius_0: 2.0,
+        radius_1: 2.0,
+        cliff_surface_0: None,
+        cliff_surface_1: None,
+        param_type: 0,
+    });
+    PlainGeomTables {
+        curves: all_curves,
+        surfaces: supports,
+        ..PlainGeomTables::default()
+    }
+}
+
+#[test]
+fn a_blend_takes_the_side_of_a_support_from_its_declared_parameters() {
+    // A mirrored support has the opposite normal, so the other flag states
+    // the same side.
+    for (u_coeff_a, sense, radius, reversed) in [
+        (1.0, true, 20.0, false),
+        (-1.0, false, 20.0, false),
+        (1.0, false, -20.0, true),
+        (-1.0, true, -20.0, true),
+    ] {
+        let support = Surface::Cylinder {
+            content: Default::default(),
+            transform: None,
+            uv: UvParameterization {
+                u_coeff_a,
+                ..uv([0.0, 0.0], [TAU, 1.0])
+            },
+            radius: 5.0,
+        };
+        let (topo, _) = lower_one_face(blend_on(vec![support], Vec::new(), sense));
+        assert_eq!(
+            face_blend(&topo),
+            Some((radius, [Some(reversed), Some(reversed)])),
+            "{u_coeff_a} {sense}"
+        );
+    }
+}
+
+#[test]
+fn a_blend_on_a_ruled_support_reports_what_its_side_rests_on() {
+    for (second, known) in [(1.0, true), (-1.0, false)] {
+        let curves = vec![circle_at(2.0, 1.0, 0.0), circle_at(1.0, second, 0.0)];
+        // The curves of the ruled surface follow the spine of the blend.
+        let support = Surface::Ruled {
+            content: Default::default(),
+            transform: None,
+            uv: uv([0.0, 0.0], [1.0, TAU]),
+            first_curve: Some(2),
+            second_curve: Some(3),
+        };
+        let (_, losses) = lower_one_face(blend_on(vec![support], curves, true));
+        let reports = |code: PrcLossCode| losses.iter().any(|n| code.matches(n));
+        assert!(reports(PrcLossCode::GeometryParameterizationAssumed));
+        assert_eq!(
+            reports(PrcLossCode::GeometryFaceOrientationUnstated),
+            !known,
+            "{losses:?}"
+        );
+    }
+}

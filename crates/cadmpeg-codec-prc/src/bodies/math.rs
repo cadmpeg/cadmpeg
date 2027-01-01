@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Affine transform, frame, and parameterization helpers for PRC body lowering.
 
+use std::collections::BTreeSet;
 use std::f64::consts::FRAC_PI_2;
 
 use cadmpeg_ir::math::Point2;
@@ -410,39 +411,57 @@ pub(crate) fn surface_side_is_assumed(
     curves: &[CurveInput],
     index: usize,
 ) -> bool {
-    let mut surface = surfaces.get(index);
-    for _ in 0..=MAX_SURFACE_DEPTH {
-        match surface.map(|surface| &surface.kind) {
-            Some(SurfaceInputKind::Offset { base, .. }) => {
-                if carrier_reverses_normal(surfaces, curves, *base) != Some(false) {
-                    return true;
+    // A blend takes its side from its supports, which may refer back to it.
+    let mut pending = vec![index];
+    let mut seen = BTreeSet::new();
+    while let Some(index) = pending.pop() {
+        if !seen.insert(index) {
+            continue;
+        }
+        let mut surface = surfaces.get(index);
+        for _ in 0..=MAX_SURFACE_DEPTH {
+            match surface.map(|surface| &surface.kind) {
+                Some(SurfaceInputKind::Offset { base, .. }) => {
+                    if carrier_reverses_normal(surfaces, curves, *base) != Some(false) {
+                        return true;
+                    }
+                    surface = surfaces.get(*base);
                 }
-                surface = surfaces.get(*base);
-            }
-            Some(SurfaceInputKind::Transformed {
-                base,
-                nonlinear: false,
-                ..
-            }) => {
-                surface = surfaces.get(*base);
-                if surface.is_some_and(|under| mirrors(implicit_uv_map(under.uv_param))) {
-                    return true;
+                Some(SurfaceInputKind::Transformed {
+                    base,
+                    nonlinear: false,
+                    ..
+                }) => {
+                    surface = surfaces.get(*base);
+                    if surface.is_some_and(|under| mirrors(implicit_uv_map(under.uv_param))) {
+                        return true;
+                    }
                 }
+                _ => break,
             }
-            _ => break,
+        }
+        let assumed = match surface.map(|surface| &surface.kind) {
+            Some(SurfaceInputKind::Extrusion { base_curve, .. }) => {
+                curve_chain(curves, *base_curve).any(turns_parameter)
+            }
+            // Either curve may come first.
+            Some(SurfaceInputKind::Ruled { .. } | SurfaceInputKind::FromCurves { .. }) => true,
+            Some(SurfaceInputKind::Revolution { base_curve, .. }) => {
+                curve_chain(curves, *base_curve)
+                    .skip(1)
+                    .any(turns_parameter)
+            }
+            Some(SurfaceInputKind::RollingBall { supports, .. }) => {
+                pending.extend(supports.iter().flatten().map(|support| support.surface));
+                false
+            }
+            _ => false,
+        };
+        if assumed {
+            return true;
         }
     }
-    match surface.map(|surface| &surface.kind) {
-        Some(SurfaceInputKind::Extrusion { base_curve, .. }) => {
-            curve_chain(curves, *base_curve).any(turns_parameter)
-        }
-        // Either curve may come first.
-        Some(SurfaceInputKind::Ruled { .. } | SurfaceInputKind::FromCurves { .. }) => true,
-        Some(SurfaceInputKind::Revolution { base_curve, .. }) => curve_chain(curves, *base_curve)
-            .skip(1)
-            .any(turns_parameter),
-        _ => false,
-    }
+    false
 }
 
 /// The map from the declared PRC parameters of surface `index` to the

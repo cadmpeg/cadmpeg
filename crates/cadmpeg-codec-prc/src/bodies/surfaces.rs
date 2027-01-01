@@ -731,7 +731,23 @@ impl SurfaceLowerer<'_> {
                 radius,
                 supports,
             } => {
+                // A support states its side against its PRC normal and CADIR
+                // against the normal of its carrier. The radius takes the sign
+                // of the first support.
+                let turned = supports.map(|support| {
+                    support.and_then(|support| {
+                        carrier_reverses_normal(self.surfaces_in, curves.curves_in, support.surface)
+                    })
+                });
+                for (side, (support, turned)) in supports.iter().zip(turned).enumerate() {
+                    if support.is_some() && turned.is_none() {
+                        self.losses.push(BodyLoss::OrientationUnstated(format!(
+                            "blend surface #{idx}: support {side} is ruled between curves that run opposite ways; the side of its normal is not known"
+                        )));
+                    }
+                }
                 let radius = match radius {
+                    BallRadius::Stated(radius) if turned[0] == Some(true) => Some(-*radius),
                     BallRadius::Stated(radius) => Some(*radius),
                     BallRadius::Through(origin) => {
                         ball_radius(ctx, curves.curves_in, *spine, *origin)?
@@ -740,13 +756,13 @@ impl SurfaceLowerer<'_> {
                 .and_then(|radius| BlendRadiusLaw::constant(radius * s).ok());
                 let spine_id = curves.lower_curve(ctx, *spine, 0)?;
                 let mut lowered = [None, None];
-                for (slot, support) in lowered.iter_mut().zip(supports) {
+                for ((slot, support), turned) in lowered.iter_mut().zip(supports).zip(turned) {
                     if let Some(support) = support {
                         *slot = self
                             .lower_surface(ctx, support.surface, curves, index_sum(depth, 1)?)?
                             .map(|surface| BlendSupport {
                                 surface,
-                                reversed: support.reversed,
+                                reversed: support.reversed != (turned == Some(true)),
                             });
                     }
                 }
