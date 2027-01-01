@@ -310,6 +310,11 @@ fn component_insert_construction_as(
                         u64_at(29)?,
                     )
                 }
+                (271, _) if prologue_end == at(component_identity_scope::OCCURRENCE_IDENTITY) => (
+                    SketchPlacementMatrix::IDENTITY,
+                    None,
+                    exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
+                ),
                 (271 | 272 | 275 | 276, _) => {
                     if matches!(frame_length, 271 | 275) {
                         carrier_form = InsertCarrierForm::LegacyTypedPlacement;
