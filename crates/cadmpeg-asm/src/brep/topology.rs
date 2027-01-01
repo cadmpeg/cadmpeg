@@ -10,13 +10,15 @@ use super::carrier_order::{
 use super::carriers::CarrierDecodes;
 use super::dense::{
     DenseEmit, IdCache, ReachableBits, RecordKind, RecordTableView, VisitedMarks,
-    FLAG_HAS_SUBTYPE_OPEN, R_COEDGE, R_CURVE, R_CURVE_FORWARD_USE, R_CURVE_REVERSED_USE, R_EDGE,
-    R_EMITTED_SHELL, R_FACE, R_INWARD_NORMAL, R_LOOP, R_UNDECODED_CARRIER,
+    FLAG_HAS_BSPLINE_MARKER, FLAG_HAS_SUBTYPE_OPEN, R_COEDGE, R_CURVE, R_CURVE_FORWARD_USE,
+    R_CURVE_REVERSED_USE, R_EDGE, R_EMITTED_SHELL, R_FACE, R_INWARD_NORMAL, R_LOOP,
+    R_UNDECODED_CARRIER,
 };
 use super::entity::{self, RecordGraph as _};
 use super::records::{MeshSurfaceSentinel, WireMembers, WireSide, WireTopology};
 use crate::ids::IdFormat;
 use crate::nurbs;
+use crate::nurbs::core::SurfaceCacheFit;
 use crate::nurbs::support_chart::SupportChart;
 use crate::sab::{Record, Token};
 use cadmpeg_core::graph::follow;
@@ -171,6 +173,24 @@ pub(super) fn keep_faces_and_carriers_dense(
                     carriers
                         .procedural_surface_defs
                         .insert(surf_ref, procedural);
+                }
+            }
+            if first_use
+                && !carriers.surface_geo.contains_key(&surf_ref)
+                && (surf_flags & (FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER)) != 0
+            {
+                let fit = SurfaceCacheFit::OnCache;
+                let solved = reader
+                    .decodes
+                    .surface_cache(ctx, &surf_rec.tokens, fit)
+                    .map(cadmpeg_core::error::readable)
+                    .transpose()?
+                    .flatten();
+                if let Some(solved) = solved {
+                    carriers.surface_geo.insert(
+                        surf_ref,
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(solved)),
+                    );
                 }
             }
             carriers

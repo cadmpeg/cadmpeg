@@ -626,6 +626,10 @@ impl<'a> State<'a> {
                     // The chord in place of the edge moves the outline of the
                     // face within the box of the edge alone.
                     let envelope = self.edge_envelopes.get(&edge).copied().flatten()?;
+                    if envelope.low == envelope.high {
+                        // An edge at one point, as at the apex of a cone.
+                        continue;
+                    }
                     let (bounds, _) = self.envelope_box(envelope)?;
                     boxes = boxes.union(bounds);
                     has_chords = true;

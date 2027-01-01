@@ -642,6 +642,48 @@ fn a_subset_resolves_a_subtype_ref_against_the_stream_table() {
 }
 
 #[test]
+fn a_history_decode_keeps_the_shape_that_a_spline_surface_stores() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .expect("test decode context");
+    let width = RefWidth::Eight;
+    let surface_on = |spline: &[u8]| {
+        let mut bytes = spline.to_vec();
+        push_solid_on_surface(&mut bytes, width, 0);
+        let records = crate::test_support::sab::frame(&bytes, 0, bytes.len(), width).unwrap();
+        let table = nurbs::toks::SubtypeTable::from_records(&records);
+        let format = crate::asm_format!("f3d");
+        let brep =
+            crate::brep::decode_history_with_subtypes(&ctx, &records, &bytes, format, &table)
+                .expect("history decode");
+        let [surface] = brep.surfaces.as_slice() else {
+            panic!("{} surfaces", brep.surfaces.len());
+        };
+        surface.geometry.clone()
+    };
+
+    let mut stored = Vec::new();
+    push_bilinear_sum_spline(&mut stored, width, 0.125);
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(shape)) = surface_on(&stored) else {
+        panic!("a stored shape");
+    };
+    // The record states centimetres.
+    let corner = shape.pole(1, 1).map(cadmpeg_ir::scalar::FinitePoint3::get);
+    assert_eq!(corner, Some(cadmpeg_ir::math::Point3::new(10.0, 10.0, 0.0)));
+
+    let mut stub = Vec::new();
+    push_stub_spline(&mut stub);
+    assert!(matches!(
+        surface_on(&stub),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None })
+    ));
+}
+
+#[test]
 fn history_pcurve_use_has_no_invented_parameter_interval() {
     let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
     let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(

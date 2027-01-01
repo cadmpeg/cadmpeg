@@ -163,7 +163,7 @@ pub(super) fn extremes(torus: &TorusSurface, sense: Sense, sides: &[Side]) -> Op
         major: torus.major_radius().get(),
         minor: torus.minor_radius().get().abs(),
     };
-    if chart.minor >= chart.major || sides.len() != 4 {
+    if sides.len() != 4 {
         return None;
     }
     let (about, around): (Vec<_>, Vec<_>) =
@@ -187,7 +187,12 @@ pub(super) fn extremes(torus: &TorusSurface, sense: Sense, sides: &[Side]) -> Op
             && (first.abs() - half).abs() <= ANGLE_TOLERANCE
             && (second.abs() - half).abs() <= ANGLE_TOLERANCE
     };
-    let is_patch = agree(turn, upper_at[0])
+    // A tube wider than its center circle crosses the axis, and the angles are
+    // those of the sheet before the axis.
+    let farthest = (wrapped(tube).abs() + half[1]).min(PI);
+    let is_off_axis = chart.major + chart.minor * farthest.cos() > LENGTH_TOLERANCE;
+    let is_patch = is_off_axis
+        && agree(turn, upper_at[0])
         && agree(tube, end_at[1])
         && agree(half[0], upper.half_sweep)
         && agree(half[1], end.half_sweep)
