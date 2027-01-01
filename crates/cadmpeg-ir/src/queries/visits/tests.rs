@@ -13,7 +13,8 @@ use crate::design::ops::body::{TransformStep, Transformation};
 use crate::design::refs::{EntityRef, Evaluated};
 use crate::design::selection::Ordered;
 use crate::design::selection::{Members, Picks, Selection, UnresolvedPick, UnresolvedPickReason};
-use crate::ids::BodyId;
+use crate::design::selection::{OccurrencePath, PathStep, StepRef};
+use crate::ids::{BodyId, OccurrenceId};
 use crate::process::Choice;
 use crate::references::InstanceTarget;
 use crate::scalar::FinitePoint3;
@@ -228,4 +229,20 @@ fn a_lost_entity_is_not_a_use_inside_a_state_a_target_or_a_witness() {
     assert!(!names_deleted(&entity, &producer, &none));
     let sketch = Picked::new(PickTarget::Feature(feature(1)));
     assert!(names_deleted(&sketch, &none, &set(&[feature(1).as_str()])));
+}
+
+#[test]
+fn a_deleted_occurrence_of_a_target_path_is_a_use() {
+    let occurrence: OccurrenceId = id("occurrence", 1);
+    let target = InstanceTarget {
+        entity: body_id(1),
+        path: Some(OccurrencePath(vec![PathStep {
+            occurrence: StepRef::Occurrence(occurrence.clone()),
+            configuration: None,
+        }])),
+        state: None,
+    };
+    let path_only = set(&[occurrence.as_str()]);
+    assert!(names_deleted(&target, &path_only, &BTreeSet::new()));
+    assert!(names_deleted(&target, &BTreeSet::new(), &path_only));
 }

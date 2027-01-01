@@ -112,6 +112,35 @@ fn pinned_input_and_current_reads_follow_different_history_prefixes() {
     }
 }
 
+#[test]
+fn a_model_wide_measure_loses_its_cache_with_the_current_geometry() {
+    let mut document = timeline();
+    let uncached = Measure::new(MeasureKind::Volume, MeasureTarget::Model);
+    let cached = Measure {
+        cached: Some(crate::test_support::changes::real(2.0)),
+        ..uncached.clone()
+    };
+    document
+        .design
+        .parameters
+        .push(length(6, neutral("@0", &[], &[cached]), None));
+
+    document
+        .set_feature_definition(&feature(2), unresolved(2).definition)
+        .unwrap();
+
+    let parameter = document
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| parameter.id == parameter_id(6))
+        .unwrap();
+    assert_eq!(
+        parameter.definition,
+        length(6, neutral("@0", &[], &[uncached]), None).definition
+    );
+}
+
 /// A state in the inner of two containers holds the members before it, the
 /// members before each container above, and those that a rollback leaves.
 #[test]
