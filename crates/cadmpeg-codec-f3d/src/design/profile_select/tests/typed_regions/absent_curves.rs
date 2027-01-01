@@ -972,6 +972,43 @@ fn bind_line_beside_holes(
     })
 }
 
+#[test]
+fn a_hole_of_an_outline_that_is_stored_several_times_is_one_hole() {
+    let hole: [Stored; 4] = HOLE.map(|id| (id, true, [1, 1]));
+    let left = [&LEFT_PART[..], &hole[..]].concat();
+    let right = right_part((DIVIDER, true, [1, 1]));
+    let bound = bind(Case {
+        segments: &[&RECTANGLE[..], &square(HOLE, (4.0, 4.0), 2.0)[..]].concat(),
+        loops: &[
+            (true, &OUTLINE),
+            (false, &hole),
+            (true, &OUTLINE),
+            (false, &hole),
+        ],
+        parts: &[&left, &right],
+        tracked: Vec::new(),
+        profile: &[],
+        ..Case::default()
+    });
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile else {
+        panic!("no regions: {:?}", bound.losses);
+    };
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = regions.as_slice()
+    else {
+        panic!("not one trimmed region");
+    };
+    assert_eq!(outer_boundary.as_slice().len(), 4);
+    let [hole] = hole_boundaries.as_slice() else {
+        panic!("not one hole");
+    };
+    assert_eq!(hole.as_slice().len(), 4);
+    let assumed = F3dLossCode::FeatureProfilePartsOutlineAssumed.kind();
+    assert!(bound.losses.iter().any(|loss| loss.code == assumed));
+}
+
 /// The line runs from the inside of the hole to the bottom of the outline. The
 /// ring of the part lists its piece between the two once.
 #[test]
