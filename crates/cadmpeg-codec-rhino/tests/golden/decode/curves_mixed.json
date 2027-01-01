@@ -102,7 +102,7 @@
                   {
                     "point": {
                       "x": 2.0,
-                      "y": 1.9999999999999996,
+                      "y": 2.0,
                       "z": 0.0
                     },
                     "weight": 0.7071067811865476
@@ -710,6 +710,11 @@
           "fields": {},
           "kind": "entity"
         },
+        "rhino:object:body#record-000001-offset-314": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
         "rhino:object:curve#record-000003-offset-840": {
           "entity": "derived",
           "fields": {},
@@ -739,12 +744,32 @@
           "fields": {},
           "kind": "entity"
         },
+        "rhino:object:region#record-000001-offset-314": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
         "rhino:object:shell#record-000000-offset-177": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
+        "rhino:object:shell#record-000001-offset-314": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
         "rhino:object:vertex#record-000000-offset-177": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:vertex#record-000001-offset-314.0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:vertex#record-000001-offset-314.1": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
