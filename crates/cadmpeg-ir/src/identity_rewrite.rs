@@ -18,7 +18,7 @@ macro_rules! walks {
         #[allow(unused_variables)]
         fn fields<Visitor: crate::nodes::Visit>(&mut self, $visit: &mut Visitor) {
             #[allow(unused_imports)]
-            use crate::nodes::Visit as _;
+            use crate::nodes::{Go as _, Visit as _};
             let $this = self;
             $body
         }
@@ -26,7 +26,7 @@ macro_rules! walks {
         #[allow(unused_variables)]
         fn look_fields<Looker: crate::nodes::Look>(&self, $visit: &mut Looker) {
             #[allow(unused_imports)]
-            use crate::nodes::Look as _;
+            use crate::nodes::{Go as _, Look as _};
             let $this = self;
             $body
         }
