@@ -14791,6 +14791,26 @@ Unstated regions:
 
 - `0..25` (25 B): Indexed header and inherited prefix.
 
+## `torus_typed_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 234 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/torus.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 25 | 4 | `operation` | `u32` | little | spec | typed torus prefix has operation offset 25 and marker offset 29 |
+| 29 | 1 | `marker` | `u8` | little | spec | typed torus prefix has operation offset 25 and marker offset 29 · value `1` |
+| 30 | 51 | `major_diameter_owner` | `bytes[51]` | little | spec | at offsets 30, 81, 132, and 183 |
+| 81 | 51 | `placement` | `bytes[51]` | little | spec | at offsets 30, 81, 132, and 183 |
+| 132 | 51 | `minor_diameter_owner` | `bytes[51]` | little | spec | at offsets 30, 81, 132, and 183 |
+| 183 | 51 | `result` | `bytes[51]` | little | spec | at offsets 30, 81, 132, and 183 |
+
+Unstated regions:
+
+- `0..25` (25 B): Indexed header and inherited prefix.
+
 ## `torus_shifted_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 70 B

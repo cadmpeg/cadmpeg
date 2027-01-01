@@ -11186,6 +11186,26 @@ pub(crate) mod torus_compact_prefix {
     pub(crate) const RESULT: usize = 63;
 }
 
+/// Byte offsets for the `torus_typed_prefix` record.
+///
+/// Spec §3.1. Record length 234 B.
+pub(crate) mod torus_typed_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 234;
+    /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const OPERATION: usize = 25;
+    /// Offset of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER: usize = 29;
+    /// Offset of `major_diameter_owner` (`bytes[51]`). Spec §3.1.
+    pub(crate) const MAJOR_DIAMETER_OWNER: usize = 30;
+    /// Offset of `placement` (`bytes[51]`). Spec §3.1.
+    pub(crate) const PLACEMENT: usize = 81;
+    /// Offset of `minor_diameter_owner` (`bytes[51]`). Spec §3.1.
+    pub(crate) const MINOR_DIAMETER_OWNER: usize = 132;
+    /// Offset of `result` (`bytes[51]`). Spec §3.1.
+    pub(crate) const RESULT: usize = 183;
+}
+
 /// Byte offsets for the `torus_shifted_prefix` record.
 ///
 /// Spec §3.1. Record length 70 B.
