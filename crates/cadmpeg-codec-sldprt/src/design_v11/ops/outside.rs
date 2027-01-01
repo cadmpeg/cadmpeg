@@ -20,9 +20,9 @@ use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::geometry::InlineCurve;
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint2;
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, Length};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, Length, UnitVector3};
 
 use super::super::swept::Context;
 use super::agreement::{agrees, Reach};
@@ -529,14 +529,14 @@ fn piece_of(piece: &PcurveNurbs, whole: &PcurveNurbs) -> bool {
     })
 }
 
-/// The geometry that `held` states in the sketch of `frame`.
-fn witness(frame: &FrameValue, held: &HeldCopy) -> Option<Witness> {
+/// The geometry that `held` states in a sketch whose frame is `frame`.
+fn witness(frame: Option<&FrameValue>, held: &HeldCopy) -> Option<Witness> {
     let place = |[u, v, w]: [f64; 3]| {
         if w.abs() > EPS_COPY_HEIGHT {
             return None;
         }
         let [u, v] = [u, v].map(|value| value * NATIVE_TO_IR);
-        FinitePoint3::new(frame.model_point(Point2::new(u, v)))
+        FinitePoint3::new(frame?.model_point(Point2::new(u, v)))
     };
     let mut witness = Witness::default();
     match *held {
@@ -548,10 +548,17 @@ fn witness(frame: &FrameValue, held: &HeldCopy) -> Option<Witness> {
         } => {
             let [start, end, center] = [place(start)?, place(end)?, place(center)?];
             let radius = start.get().vector_from(center.get()).norm();
+            let frame = frame?;
             let (axis, across) = (*frame.z_axis.as_raw(), *frame.x_axis.as_raw());
             let circle = CircleCurve::try_new(center.get(), axis, across, radius).ok()?;
             witness.curves = vec![InlineCurve::Circle(circle)];
             witness.endpoints = (start != end).then_some([start, end]);
+        }
+        HeldCopy::Axis { point, direction } => {
+            let [x, y, z] = point.map(|value| value * NATIVE_TO_IR);
+            witness.point = Some(FinitePoint3::new(Point3::new(x, y, z))?);
+            let [x, y, z] = direction;
+            witness.direction = Some(UnitVector3::normalized(Vector3::new(x, y, z))?);
         }
     }
     Some(witness)
@@ -648,9 +655,8 @@ impl Reader<'_> {
         let context = self.context;
         let frame = context.sketch_of.get(&self.feature.id);
         let frame = frame.and_then(|sketch| context.frames.get(sketch));
-        let witness = frame
-            .zip(copied.held.as_ref())
-            .and_then(|(frame, held)| witness(frame, held));
+        let held = copied.held.as_ref();
+        let witness = held.and_then(|held| witness(frame, held));
         let picked = self.foreign_copy(&copied.component, witness.is_some())?;
         Some(Picked { witness, ..picked })
     }
@@ -677,7 +683,6 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::{Angle, FiniteVector3, PositiveLength, UnitVector2};
     use cadmpeg_test_support::ids::mint;
 
@@ -706,16 +711,16 @@ mod tests {
         let near = |a: FinitePoint3, b: Point3| a.get().vector_from(b).norm() < 1.0e-9;
         let [start, end] = [[0.002, 0.0, 0.0], [0.0, 0.002, 0.0]];
 
-        let point = witness(&frame, &HeldCopy::Point(end)).unwrap();
+        let point = witness(Some(&frame), &HeldCopy::Point(end)).unwrap();
         assert!(near(point.point.unwrap(), at(5.0, 0.0, 2.0)));
         assert!(point.endpoints.is_none() && point.curves.is_empty());
 
-        let line = witness(&frame, &HeldCopy::Line([start, end])).unwrap();
+        let line = witness(Some(&frame), &HeldCopy::Line([start, end])).unwrap();
         let [first, last] = line.endpoints.unwrap();
         assert!(near(first, at(7.0, 0.0, 0.0)) && near(last, at(5.0, 0.0, 2.0)));
 
         let center = [0.0; 3];
-        let arc = |ends| witness(&frame, &HeldCopy::Arc { ends, center }).unwrap();
+        let arc = |ends| witness(Some(&frame), &HeldCopy::Arc { ends, center }).unwrap();
         for (held, open) in [(arc([start, end]), true), (arc([start, start]), false)] {
             let [InlineCurve::Circle(circle)] = held.curves.as_slice() else {
                 panic!("a circle: {:?}", held.curves)
@@ -732,8 +737,19 @@ mod tests {
             );
             assert_eq!(held.endpoints.is_some(), open);
         }
+        // A temporary axis is in the frame of the part.
+        let axis = HeldCopy::Axis {
+            point: [0.001, 0.002, 0.003],
+            direction: [0.0, 1.0, 0.0],
+        };
+        for frame in [Some(&frame), None] {
+            let axis = witness(frame, &axis).unwrap();
+            assert!(near(axis.point.unwrap(), at(1.0, 2.0, 3.0)));
+            let along = *axis.direction.unwrap().as_raw();
+            assert!(along.dot(Vector3::new(0.0, 1.0, 0.0)) > 0.999);
+        }
         // A point off the plane of the sketch is not in its frame.
-        assert!(witness(&frame, &HeldCopy::Point([0.0, 0.0, 0.01])).is_none());
+        assert!(witness(Some(&frame), &HeldCopy::Point([0.0, 0.0, 0.01])).is_none());
     }
 
     #[test]

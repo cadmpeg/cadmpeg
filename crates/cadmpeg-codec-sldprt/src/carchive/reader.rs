@@ -977,7 +977,8 @@ pub(crate) struct WalkedCopy {
     pub(crate) held: Option<HeldCopy>,
 }
 
-/// The copy of an entity, in metres, in the frame of the sketch that refers to it.
+/// The copy of an entity, in metres. A point, a line and an arc are in the frame of the sketch
+/// that refers to them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum HeldCopy {
     Point([f64; 3]),
@@ -987,6 +988,11 @@ pub(crate) enum HeldCopy {
     Arc {
         ends: [[f64; 3]; 2],
         center: [f64; 3],
+    },
+    /// A temporary axis, in the frame of the part.
+    Axis {
+        point: [f64; 3],
+        direction: [f64; 3],
     },
 }
 
@@ -1625,6 +1631,8 @@ pub(crate) struct Reader<'b> {
     component_paths: LayeredMap<usize, Arc<ComponentPath>>,
     external_features: LayeredMap<usize, [Option<String>; 2]>,
     pub(crate) contexts: Vec<WalkedContext>,
+    /// Where the seven values of each temporary axis start.
+    axes: Vec<usize>,
     pub(crate) names: LayeredMap<usize, String>,
     pub(crate) marks: Vec<MarkOwner>,
     /// Whether a jump took map indices for objects that no rule read.
@@ -1906,6 +1914,7 @@ snapshot_fields! {
         starts,
         start_types,
         contexts,
+        axes,
         marks,
         hole_scopes,
         made_bodies,
@@ -2030,6 +2039,7 @@ impl<'b> Reader<'b> {
             external_features: LayeredMap::default(),
             start_types: Vec::new(),
             contexts: Vec::new(),
+            axes: Vec::new(),
             fr_ids: LayeredMap::default(),
             active_face_refs: Vec::new(),
             names: LayeredMap::default(),
@@ -3546,6 +3556,11 @@ impl<'b> Reader<'b> {
         });
     }
 
+    /// Keep that the values of a temporary axis start here.
+    pub(crate) fn note_axis(&mut self) {
+        self.axes.push(self.p);
+    }
+
     /// The entity of another document that `reference` names through a context component.
     fn copied(&self, reference: &Trace) -> Option<WalkedCopy> {
         let span = reference.at..*self.ends.get(&reference.at)?;
@@ -3585,18 +3600,28 @@ impl<'b> Reader<'b> {
 
     /// The copy of the geometry of an entity that the reference in `span` keeps.
     fn held_copy(&self, span: std::ops::Range<usize>) -> Option<HeldCopy> {
+        let triple = |at: usize| {
+            let second = at.checked_add(size_of::<f64>())?;
+            let third = second.checked_add(size_of::<f64>())?;
+            let value = |at| self.pf64(at).ok().filter(|value| value.is_finite());
+            Some([value(at)?, value(second)?, value(third)?])
+        };
+        if let Some(at) = self.axes.iter().rev().find(|at| span.contains(at)) {
+            // One f64 stands before the point.
+            let point = at.checked_add(size_of::<f64>())?;
+            let direction = point.checked_add(size_of::<[f64; 3]>())?;
+            return Some(HeldCopy::Axis {
+                point: triple(point)?,
+                direction: triple(direction)?,
+            });
+        }
         let first = self
             .trace
             .iter()
             .rposition(|object| object.at == span.start)?;
         let mut objects = self.trace.get(first..)?.iter();
         let copy = objects.find(|object| object.class.ends_with(COPY_SUFFIX))?;
-        let position = |object: &Trace| {
-            let second = object.body.checked_add(size_of::<f64>())?;
-            let third = second.checked_add(size_of::<f64>())?;
-            let value = |at| self.pf64(at).ok().filter(|value| value.is_finite());
-            Some([value(object.body)?, value(second)?, value(third)?])
-        };
+        let position = |object: &Trace| triple(object.body);
         let mut points = objects
             .filter(|object| &*object.class == POINT_COPY_CLASS)
             .map(position);

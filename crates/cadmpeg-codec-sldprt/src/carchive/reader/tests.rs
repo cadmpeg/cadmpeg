@@ -746,3 +746,21 @@ fn a_reference_to_another_document_keeps_its_path_and_its_copy() {
     let short = read_copy(SKETCH_ENTITY_CLASS, "moLineBackedUpData_c", &[start]);
     assert_eq!(short.and_then(|read| read.copied?.held), None);
 }
+
+#[test]
+fn a_temporary_axis_of_another_document_keeps_its_point_and_direction() {
+    let (point, direction) = ([0.01, 0.02, 0.03], [0.0, 0.0, -1.0]);
+    let values = [[0.005; 1].as_slice(), &point, &direction].concat();
+    let bytes: Vec<u8> = values
+        .iter()
+        .flat_map(|value: &f64| value.to_le_bytes())
+        .collect();
+    crate::test_support::carchive::read_with(&bytes, None, |reader| {
+        assert_eq!(reader.held_copy(0..bytes.len()), None);
+        reader.note_axis();
+        let axis = Some(HeldCopy::Axis { point, direction });
+        assert_eq!(reader.held_copy(0..bytes.len()), axis);
+        // The values belong to the reference that they stand in.
+        assert_eq!(reader.held_copy(1..bytes.len()), None);
+    });
+}
