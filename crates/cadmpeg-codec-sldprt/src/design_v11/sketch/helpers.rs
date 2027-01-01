@@ -311,6 +311,14 @@ pub(in crate::design_v11) fn leave_out(
         } else {
             named.extend(mentioned);
         }
+        // An operand can pick an entity of another sketch.
+        let mut picked = Referenced {
+            entities: &mut named,
+            sketches: HashSet::new(),
+        };
+        if constraint.walk(ctx, &mut picked).is_err() {
+            return left;
+        }
     }
     let mut whole = HashMap::<String, Vec<&'static str>>::new();
     let mut open = HashSet::new();
@@ -860,6 +868,33 @@ mod tests {
         assert_eq!(left.records, [entity_id("helper-a")]);
         let kept = entity_ids(&design);
         assert_eq!(kept, ["kept", "helper-b", "b1", "b2"].map(entity_id));
+    }
+
+    #[test]
+    fn a_helper_that_a_relation_of_another_sketch_picks_stays() {
+        let helpers = Helpers {
+            records: vec![entity_id("picked"), entity_id("unused")],
+            point_types: Vec::new(),
+            curves: HashSet::new(),
+            selector_zero: HashSet::new(),
+            derived: Vec::new(),
+            relations: Vec::new(),
+        };
+        let pick = Picked::new(PickTarget::SketchEntity(entity_id("picked")));
+        let picks = Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named);
+        let relation = SketchConstraint::new(
+            relation_id("outside"),
+            mint("synthetic:test:sketch#later"),
+            SketchRelation::Coincident {
+                a: Operand::Model(Box::new(Selection::new(Anchor::Input, picks))),
+                b: Operand::Entity(entity_id("kept")),
+            },
+        );
+        let points = ["kept", "picked", "unused"].map(|key| point(key, Vec::new()));
+        let mut design = design_of(points.to_vec(), vec![relation]);
+        let left = leave_out(&mut design, &helpers);
+        assert_eq!(left.records, [entity_id("unused")]);
+        assert_eq!(entity_ids(&design), ["kept", "picked"].map(entity_id));
     }
 
     fn distance(a: &str, b: &str) -> SketchConstraint<Planar> {
