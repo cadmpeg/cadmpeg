@@ -131,19 +131,18 @@ fn insert_joins_its_member_whichever_head_its_scope_stores() {
             panic!("one top-level occurrence for the head {head:?}");
         };
         assert_eq!(occurrence.transform.unwrap().rows()[0][3], 10.0);
-        let placed = result
-            .ir()
-            .design
-            .features
+        let native = cadmpeg_f3d_native::native::F3dNative::load_inner(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            result.ir().native.namespace_any("f3d").unwrap(),
+        )
+        .unwrap();
+        let placements = native
+            .design_parameter_scopes
             .iter()
-            .filter_map(|feature| match &feature.definition.operation {
-                cadmpeg_ir::design::feature::FeatureOperation::Place(place) => {
-                    Some(&place.occurrence)
-                }
-                _ => None,
-            })
+            .filter_map(|scope| scope.component_insert_placement())
+            .map(|placement| (placement.carrier_record_index, placement.matrix.is_some()))
             .collect::<Vec<_>>();
-        assert_eq!(placed, [&occurrence.id], "{head:?}");
+        assert_eq!(placements, [(Some(PLACED_CARRIER), true)], "{head:?}");
         assert!(!charged(
             &result,
             F3dLossCode::FeatureComponentInsertMembershipAssumed
