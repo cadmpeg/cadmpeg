@@ -14,7 +14,7 @@ use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PointId, VertexId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::ParameterInterval;
-use cadmpeg_ir::scalar::{is_full_turn, FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{covers_full_turn, is_full_turn, FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
     Sense, Vertex,
@@ -332,7 +332,7 @@ impl RoundSurface {
                 };
                 if !arc_angle.is_finite()
                     || arc_angle <= ARC_ANGLE_TOLERANCE
-                    || arc_angle >= TAU - ARC_ANGLE_TOLERANCE
+                    || covers_full_turn(arc_angle, ARC_ANGLE_TOLERANCE)
                 {
                     return None;
                 }
@@ -1294,7 +1294,7 @@ impl<'ov> SeamState<'ov> {
                 let ta = circle_param(&circle, p_a);
                 let tb = circle_param(&circle, p_b);
                 let span = (tb - ta).rem_euclid(TAU);
-                if span <= angle_tol || span >= TAU - angle_tol {
+                if span <= angle_tol || covers_full_turn(span, angle_tol) {
                     continue;
                 }
                 (ta, ta + span)

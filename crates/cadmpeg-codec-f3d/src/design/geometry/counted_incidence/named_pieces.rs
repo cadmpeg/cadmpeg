@@ -23,6 +23,7 @@ use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::boxes_overlap;
 use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
+use cadmpeg_ir::scalar::covers_full_turn;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::f64::consts::TAU;
 
@@ -375,7 +376,7 @@ fn joining_middles(
                 .enumerate()
                 .any(|(other, (_, segment))| other != index && segment.distance(*end) <= tolerance)
         });
-        let closed = pieces.periodic && high - low >= TAU - FULL_CIRCLE_SPAN_TOLERANCE;
+        let closed = pieces.periodic && covers_full_turn(high - low, FULL_CIRCLE_SPAN_TOLERANCE);
         if joins || closed {
             middles.push(line_or_arc_point(geometry, f64::midpoint(low, high))?);
         }
@@ -794,7 +795,8 @@ fn ring_edges<'a>(
             ) else {
                 return Ok(RingEdges::Unread);
             };
-            let closed = partition.periodic && high - low >= TAU - FULL_CIRCLE_SPAN_TOLERANCE;
+            let closed =
+                partition.periodic && covers_full_turn(high - low, FULL_CIRCLE_SPAN_TOLERANCE);
             if !closed && near(from, to, tolerance) {
                 if against.is_none() {
                     continue;

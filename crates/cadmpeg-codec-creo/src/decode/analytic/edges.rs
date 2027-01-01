@@ -15,7 +15,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::scalar::{parameter_fraction, reflect_parameter};
+use cadmpeg_ir::scalar::{covers_full_turn, parameter_fraction, reflect_parameter};
 use cadmpeg_ir::topology::Sense;
 
 use super::super::surfaces::intersection_resolve::{
@@ -851,7 +851,7 @@ pub(in crate::decode) fn circle_interval_in_cylinder_frames(
         (0..3)
             .all(|i| (center_delta[i] - n[i] * center_height).abs() <= tolerance)
             .then_some(())?;
-        let full_turn = angular[1] - angular[0] >= std::f64::consts::TAU - tolerances.angle_eps;
+        let full_turn = covers_full_turn(angular[1] - angular[0], tolerances.angle_eps);
         let angular_tolerance = (tolerance / radius).max(tolerances.angle_eps);
         let coordinate = |point: [f64; 3]| -> Option<[f64; 2]> {
             let relative = std::array::from_fn(|i| point[i] - origin[i]);

@@ -5,6 +5,7 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::covers_full_turn;
 use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::{Angle, Dimension, Length, Limit, Object, Point3, ProfileRun, Span, EPS_FULL_TURN};
@@ -19,7 +20,7 @@ pub(super) fn extrusion_ends(span: Option<&Span<Length>>) -> Option<usize> {
 
 pub(super) fn revolution_ends(span: Option<&Span<Angle>>) -> Option<usize> {
     let angle = amount(span?)?.get().abs();
-    Some(if angle >= std::f64::consts::TAU - EPS_FULL_TURN {
+    Some(if covers_full_turn(angle, EPS_FULL_TURN) {
         0
     } else {
         2

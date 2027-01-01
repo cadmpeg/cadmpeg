@@ -153,7 +153,7 @@ fn merge_pi_adjacent_circle_pieces(
             return None;
         }
         let span = (left[1] - left[0]) + (right[1] - right[0]);
-        if span <= tolerance || span >= TAU - tolerance {
+        if span <= tolerance || covers_full_turn(span, tolerance) {
             return None;
         }
         let merged = [left[0], left[0] + span];

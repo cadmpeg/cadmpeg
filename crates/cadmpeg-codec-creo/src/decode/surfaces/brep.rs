@@ -6,6 +6,7 @@
 use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::points_agree_within;
 use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_ir::scalar::covers_full_turn;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::disjoint_set;
@@ -2636,7 +2637,7 @@ fn proved_chord_arc_loop(
     let span = end_angle - start_angle;
     if !span.is_finite()
         || span <= EPS_PARAMETER_AGREE
-        || span >= std::f64::consts::TAU - EPS_PARAMETER_AGREE
+        || covers_full_turn(span, EPS_PARAMETER_AGREE)
     {
         return None;
     }

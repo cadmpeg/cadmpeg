@@ -7,6 +7,7 @@ use super::{
 };
 use crate::math::portable::Portable;
 use crate::math::Point2;
+use crate::scalar::covers_full_turn;
 use crate::scalar::interpolate;
 use crate::scalar::FinitePoint2;
 use crate::scalar::PositiveLength;
@@ -213,7 +214,7 @@ impl PlanarSegment {
         } = self
         {
             let radius = radius.get();
-            if is_full_turn(end_angle - start_angle) {
+            if covers_full_turn(end_angle - start_angle, EPS_FULL_TURN) {
                 return [
                     Point2::new(center.u - radius, center.v - radius),
                     Point2::new(center.u + radius, center.v + radius),
@@ -400,7 +401,7 @@ impl PlanarSegment {
         if gap(point, *center) >= radius.get() {
             return chord_ray_winding(point, start, end);
         }
-        if is_full_turn(sweep) {
+        if covers_full_turn(sweep, EPS_FULL_TURN) {
             return chord_ray_winding(point, start, end) + turn;
         }
         if start.v <= point.v && point.v < end.v {
@@ -513,19 +514,16 @@ pub fn spans_cover(spans: &mut [[f64; 2]], [from, to]: [f64; 2], slack: f64) -> 
     reach >= to - slack
 }
 
-fn is_full_turn(sweep: f64) -> bool {
-    sweep.abs() >= TAU - EPS_FULL_TURN
-}
-
 fn passes_angle(angle: f64, start: f64, end: f64) -> bool {
-    is_full_turn(end - start) || directed_angle_parameter(angle, start, end).is_some()
+    covers_full_turn(end - start, EPS_FULL_TURN)
+        || directed_angle_parameter(angle, start, end).is_some()
 }
 
 /// Whether `angle` lies in the sweep from `start` to `end`, or within `slack`
 /// of either end. An `end` below `start` is a clockwise sweep.
 pub fn angle_in_sweep(angle: f64, start: f64, end: f64, slack: f64) -> bool {
     let sweep = (end - start).abs();
-    if sweep >= TAU - slack {
+    if covers_full_turn(sweep, slack) {
         return true;
     }
     let from_start = if end >= start {

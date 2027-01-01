@@ -28,6 +28,7 @@ use cadmpeg_ir::geometry::section::{
 };
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::is_full_turn;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::Sense;
 
@@ -965,7 +966,7 @@ fn conic_arc_from_endpoints(
     }
     let delta_neg = delta_pos - std::f64::consts::TAU;
     let mut way = WayRound::Stated;
-    let delta = if (delta_pos - std::f64::consts::TAU).abs() < EPS_CLOSED_LOOP {
+    let delta = if is_full_turn(delta_pos, EPS_CLOSED_LOOP) {
         if let Some(mid) = mid_hint {
             let tm = angle_of(mid)?;
             let dm = f64::rem_euclid(tm - theta0, std::f64::consts::TAU);

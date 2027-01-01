@@ -20,7 +20,7 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FinitePoint2, UnitVector3};
+use cadmpeg_ir::scalar::{covers_full_turn, Angle, FinitePoint2, UnitVector3};
 
 use super::changed_faces;
 use crate::design::decode::operands::sketch_profiles::SketchlessProfile;
@@ -702,7 +702,7 @@ fn curve(piece: &PlanarSegment) -> Option<DesignExtrudeCapCurve> {
             let center = FinitePoint2::new(center)?;
             let first = start_angle.min(end_angle);
             let sweep = start_angle.max(end_angle) - first;
-            let curve = if sweep >= TAU - EPS_FULL_TURN {
+            let curve = if covers_full_turn(sweep, EPS_FULL_TURN) {
                 PlanarCurve::Circle { center, radius }
             } else {
                 let start = f64::rem_euclid(first, TAU);

@@ -6,6 +6,7 @@ use crate::container::ContainerScan;
 use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::uniqueness::UniqueById;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
+use cadmpeg_ir::scalar::covers_full_turn;
 use cadmpeg_ir::{
     document::CadIr,
     geometry::{SolvedSurfaceGeometry, SurfaceGeometry},
@@ -157,9 +158,9 @@ pub(in crate::decode) fn circle_parameter_range(
         return CircleInterval::Unrelated;
     }
     if frames.iter().flatten().all(|frame| {
-        frame.parameter_bounds().is_some_and(|bounds| {
-            bounds[0][1] - bounds[0][0] >= std::f64::consts::TAU - EPS_INTERVAL_ANGLE
-        })
+        frame
+            .parameter_bounds()
+            .is_some_and(|bounds| covers_full_turn(bounds[0][1] - bounds[0][0], EPS_INTERVAL_ANGLE))
     }) {
         return CircleInterval::Unrelated;
     }

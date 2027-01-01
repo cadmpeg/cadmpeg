@@ -23,7 +23,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::scalar::{DirectionAboveEpsilon, FinitePoint2, UnitVector3};
+use cadmpeg_ir::scalar::{covers_full_turn, DirectionAboveEpsilon, FinitePoint2, UnitVector3};
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 
@@ -150,7 +150,7 @@ impl SectionArc {
         } else {
             [angles[1], angles[0]]
         };
-        let turn = (angles[1] - angles[0]).abs() >= TAU - Self::ROUNDING;
+        let turn = covers_full_turn(angles[1] - angles[0], Self::ROUNDING);
         let width = if turn {
             TAU
         } else {

@@ -2669,7 +2669,7 @@ fn wrap_arc_interval(start: f64, end: f64) -> Result<ParameterInterval, String> 
 
 fn angle_in_range(target: f64, start: f64, end: f64) -> bool {
     let span = end - start;
-    if span >= TAU - FULL_CIRCLE_RAD_TOL {
+    if covers_full_turn(span, FULL_CIRCLE_RAD_TOL) {
         return true;
     }
     let delta = f64::rem_euclid(target - start, TAU);

@@ -6,6 +6,7 @@
 use crate::design::sketches::{neutral_curve, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::scalar::covers_full_turn;
 
 use crate::design::trimmed_regions::TrimmedRegions;
 use crate::loss::named_records::NamedRecords;
@@ -5190,8 +5191,7 @@ pub(super) fn segment_roundoff_touch_point(
             if (point_distance(point, *center) - r).abs() > eps {
                 return None;
             }
-            let full_turn = (*end_angle - *start_angle).abs()
-                >= std::f64::consts::TAU - FULL_CIRCLE_SPAN_TOLERANCE;
+            let full_turn = covers_full_turn(*end_angle - *start_angle, FULL_CIRCLE_SPAN_TOLERANCE);
             if !full_turn {
                 let angle = (point.v - center.v).atan2(point.u - center.u);
                 directed_angle_parameter(angle, *start_angle, *end_angle)?;
@@ -6465,8 +6465,7 @@ fn profile_boundary(
     let full_circle = matches!(
         pieces[..],
         [CertifiedPiece::Exact(PlanarSegment::Arc { start_angle, end_angle, .. })]
-            if (end_angle - start_angle).abs()
-                >= std::f64::consts::TAU - FULL_CIRCLE_SPAN_TOLERANCE
+            if covers_full_turn(end_angle - start_angle, FULL_CIRCLE_SPAN_TOLERANCE)
     );
     let closed = full_circle
         || pieces
