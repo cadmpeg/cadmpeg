@@ -1019,12 +1019,10 @@ impl Corners {
             let apart = |fwd: bool| {
                 let [first, last] = if fwd { ends } else { [ends[1], ends[0]] };
                 let gap = |candidates: [Option<[f64; 3]>; 2], end: Option<[f64; 3]>| {
-                    let end = end?;
-                    candidates
-                        .into_iter()
-                        .flatten()
-                        .map(|candidate| vec_dist(candidate, end))
-                        .min_by(f64::total_cmp)
+                    // One end without a position leaves the side unknown: the
+                    // curves may meet at that end.
+                    let (end, [a, b]) = (end?, candidates);
+                    Some(vec_dist(a?, end).min(vec_dist(b?, end)))
                 };
                 match (gap(from, first), gap(to, last)) {
                     (None, None) => None,
@@ -2334,53 +2332,164 @@ mod tests {
         assert_eq!(chained_senses(&ends, &[true; 3]), vec![true, false, true]);
     }
 
+    /// One plane face per loop. A curve is a line between two of `vertices`,
+    /// or stores no end.
+    fn plane_loops(
+        vertices: &[[f64; 3]],
+        lines: &[Option<(usize, usize)>],
+        loops: &[&[usize]],
+    ) -> CompressedBrep {
+        let mut brep = arch_patch();
+        let open = brep.curves[0].clone();
+        brep.vertices = vertices.to_vec();
+        brep.curves = lines
+            .iter()
+            .map(|line| match *line {
+                Some((start, end)) => CompressedCurve {
+                    kind: CompressedCurveKind::Line,
+                    ends: CompressedCurveEnds::Vertices { start, end },
+                },
+                None => open.clone(),
+            })
+            .collect();
+        brep.faces = loops
+            .iter()
+            .map(|curves| CompressedFace {
+                kind: CompressedFaceKind::AnaPlane {
+                    nx: 0.0,
+                    ny: 0.0,
+                    positive_z: true,
+                },
+                loops: vec![CompressedLoop {
+                    orientation_with_surface: true,
+                    curves: curves.to_vec(),
+                }],
+                ..brep.faces[0].clone()
+            })
+            .collect();
+        brep
+    }
+
+    fn traced_senses(brep: &CompressedBrep, face: usize) -> Vec<bool> {
+        let mut senses = traversal_senses(&brep.faces, &brep.curves);
+        Corners::trace(brep, &mut senses);
+        senses[face][0].clone()
+    }
+
     #[test]
     fn adjacent_curves_without_ends_meet_at_their_shared_vertex() {
         // The first two faces store curve 0 from vertex 0 to vertex 1 and curve
         // 1 from vertex 0 to vertex 2. The third face refers to both, so it
         // goes along curve 0 to vertex 0 and on along curve 1. Vertex 1 is
         // nearer to vertex 2 than vertex 0 is.
-        let mut brep = arch_patch();
-        brep.vertices = vec![
-            [0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [4.0, 1.0, 0.0],
-            [-1.0, 1.0, 0.0],
-            [4.0, -1.0, 0.0],
-        ];
-        let line = |start, end| CompressedCurve {
-            kind: CompressedCurveKind::Line,
-            ends: CompressedCurveEnds::Vertices { start, end },
-        };
-        let open = brep.curves[0].clone();
-        brep.curves = vec![
-            open.clone(),
-            open.clone(),
-            line(1, 3),
-            line(3, 0),
-            line(2, 4),
-            line(4, 0),
-            open.clone(),
-            open,
-        ];
-        let face = |curves: &[usize]| CompressedFace {
-            kind: CompressedFaceKind::AnaPlane {
-                nx: 0.0,
-                ny: 0.0,
-                positive_z: true,
-            },
-            loops: vec![CompressedLoop {
-                orientation_with_surface: true,
-                curves: curves.to_vec(),
-            }],
-            ..brep.faces[0].clone()
-        };
-        brep.faces = vec![face(&[0, 2, 3]), face(&[1, 4, 5]), face(&[0, 1, 6, 7])];
-        let mut senses = traversal_senses(&brep.faces, &brep.curves);
+        let brep = plane_loops(
+            &[
+                [0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [4.0, 1.0, 0.0],
+                [-1.0, 1.0, 0.0],
+                [4.0, -1.0, 0.0],
+            ],
+            &[
+                None,
+                None,
+                Some((1, 3)),
+                Some((3, 0)),
+                Some((2, 4)),
+                Some((4, 0)),
+                None,
+                None,
+            ],
+            &[&[0, 2, 3], &[1, 4, 5], &[0, 1, 6, 7]],
+        );
 
-        Corners::trace(&brep, &mut senses);
+        assert_eq!(traced_senses(&brep, 2)[..2], [false, true]);
+    }
 
-        assert_eq!(senses[2][0][..2], [false, true]);
+    #[test]
+    fn a_neighbour_with_one_placed_end_gives_no_direction() {
+        // The first three faces place both ends of curve 3 and only the end of
+        // curves 0 and 6. The last face refers to all three and goes along each
+        // from its end to its start.
+        let brep = plane_loops(
+            &[
+                [5.0, 4.0, 1.0],
+                [9.0, 0.0, 5.0],
+                [9.0, 1.0, 6.0],
+                [2.0, 9.0, 10.0],
+                [1.0, 5.0, 9.0],
+                [8.0, 9.0, 9.0],
+            ],
+            &[
+                None,
+                Some((0, 3)),
+                None,
+                None,
+                Some((1, 4)),
+                Some((4, 2)),
+                None,
+                Some((2, 5)),
+                None,
+            ],
+            &[&[0, 1, 2], &[3, 4, 5], &[6, 7, 8], &[0, 3, 6]],
+        );
+
+        assert_eq!(traced_senses(&brep, 3), [false, false, false]);
+    }
+
+    #[test]
+    fn a_curve_without_ends_does_not_join_the_next_one_before_it_has_a_direction() {
+        // Curve 1 is stored from vertex 0 to an end that names no vertex. The
+        // last face goes along curve 0 to vertex 0 and on along curve 1, whose
+        // direction is not yet known when curve 0 gets its own.
+        let brep = plane_loops(
+            &[
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 1.0, 0.0],
+            ],
+            &[
+                None,
+                None,
+                Some((1, 3)),
+                Some((3, 0)),
+                Some((2, 0)),
+                None,
+                None,
+            ],
+            &[&[0, 2, 3], &[4, 1, 5], &[0, 1, 6]],
+        );
+
+        assert_eq!(traced_senses(&brep, 2)[..2], [false, true]);
+    }
+
+    #[test]
+    fn a_curve_without_ends_meets_either_end_of_the_previous_one() {
+        // Curve 0 is stored from an end that names no vertex to vertex 0, and
+        // curve 1 from vertex 0 to vertex 2. The last face starts with curve 1
+        // and ends with curve 0, both from start to end.
+        let brep = plane_loops(
+            &[
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 2.0, 0.0],
+            ],
+            &[
+                None,
+                None,
+                Some((0, 3)),
+                None,
+                Some((2, 4)),
+                Some((4, 0)),
+                None,
+            ],
+            &[&[0, 2, 3], &[1, 4, 5], &[1, 6, 0]],
+        );
+
+        assert_eq!(traced_senses(&brep, 2), [true, true, true]);
     }
 
     #[test]
