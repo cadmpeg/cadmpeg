@@ -449,3 +449,37 @@ fn sketch_relation_residual_resolves_frame_operand_itself() {
         &tolerances()
     )));
 }
+
+/// Positions within a micrometre, with the direction of a segment as its ends
+/// leave it.
+struct Ends;
+
+impl Tolerance for Ends {
+    fn length(&self, _: f64) -> f64 {
+        1.0e-6
+    }
+
+    fn angle(&self, spread: f64) -> f64 {
+        1.0e-6 * spread
+    }
+}
+
+#[test]
+fn a_direction_is_known_beyond_its_ends_within_one_limit() {
+    let holds_at = |length: f64, off: f64| {
+        holds(Shape::point([10.0, off]).meets(segment([0.0, 0.0], [length, 0.0]), &Ends))
+    };
+    // 2e-6 / 1 mm is below the limit of 1e-4 rad.
+    assert!(holds_at(1.0, 1.5e-5));
+    assert!(!holds_at(1.0, 3.0e-5));
+    // 2e-6 / 0.01 mm is 2e-4 rad, above the limit.
+    assert!(holds_at(0.01, 0.5e-3));
+    assert!(!holds_at(0.01, 1.5e-3));
+}
+
+#[test]
+fn a_segment_shorter_than_the_tolerance_takes_no_point_beyond_its_ends() {
+    let short = segment([0.0, 0.0], [5.0e-7, 0.0]);
+    assert!(holds(Shape::point([1.0e-6, 0.0]).meets(short, &Ends)));
+    assert!(!holds(Shape::point([10.0, 0.0]).meets(short, &Ends)));
+}

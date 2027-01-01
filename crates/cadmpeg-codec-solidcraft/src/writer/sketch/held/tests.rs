@@ -496,3 +496,24 @@ fn a_sketch_without_a_derived_curve_has_no_mark_and_no_report() {
     let curves = written["curves"].as_array().unwrap();
     assert!(curves.iter().all(|curve| curve["fixed"].is_null()));
 }
+
+#[test]
+fn a_distance_of_lines_that_lie_far_along_each_other_is_not_widened() {
+    let written = |value: f64| {
+        let mut ir = sketch(vec![
+            line([0.0, 0.0], [1.0, 0.0]),
+            line([101.0, 1.0], [102.0, 1.0]),
+        ]);
+        design::push_constraint(
+            &mut ir,
+            "Sketch",
+            "gap",
+            distance("Sketch-0", "Sketch-1", value),
+        );
+        let (written, losses) = write(&ir).unwrap();
+        let omitted = charged(&losses, SolidcraftLossCode::WriterSketchRelationOmitted);
+        (written["constraints"].as_array().unwrap().len(), omitted)
+    };
+    assert_eq!(written(1.0), (1, 0));
+    assert_eq!(written(1.015), (0, 1));
+}

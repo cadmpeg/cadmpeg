@@ -13,12 +13,16 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use crate::design::dimensions::{
     concentric_circle_separation, counted_role_relation_at_tolerance, line_angle_matches,
     reflected_geometry_matches_at_tolerance, spatial_state_zero_group_relation,
+    state_zero_group_relation,
 };
 use crate::design::sketches::{
     SketchConstraintDefinition, SketchEntity, SketchGeometry, SpatialSketchConstraintDefinition,
     SpatialSketchEntity, SpatialSketchGeometry,
 };
+use crate::design::solved_relation::solved_holds;
 use cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind;
+use cadmpeg_ir::design::ops::sketch::{Operand, Planar, SketchRelation};
+use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 const TEST_TOL: f64 = 1.0e-5;
@@ -476,4 +480,59 @@ fn lines_of_lengths_within_the_linear_tolerance_are_equal() {
             second: lines[1].id().clone(),
         })
     );
+}
+
+#[test]
+fn circles_and_lines_within_the_linear_tolerance_are_coradial_and_collinear() {
+    let circles = [("inner", 2.0), ("outer", 2.000_01)].map(|(name, radius)| {
+        entity(
+            name,
+            SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap()).unwrap(),
+        )
+    });
+    assert_eq!(
+        state_zero_group_relation(&[&circles[0], &circles[1]], 0, 1.0e-4),
+        Some(SketchConstraintDefinition::Coradial {
+            first: circles[0].id().clone(),
+            second: circles[1].id().clone(),
+        })
+    );
+    let lines = [("first", 0.0, 0.0), ("second", 6.0, 1.0e-5)].map(|(name, u, v)| {
+        entity(
+            name,
+            SketchGeometry::line(Point2::new(u, v), Point2::new(u + 5.0, v)).unwrap(),
+        )
+    });
+    assert_eq!(
+        state_zero_group_relation(&[&lines[0], &lines[1]], 0, 1.0e-4),
+        Some(SketchConstraintDefinition::Collinear {
+            first: lines[0].id().clone(),
+            second: lines[1].id().clone(),
+        })
+    );
+}
+
+#[test]
+fn short_lines_are_not_parallel_beyond_the_limit_of_a_direction() {
+    let lines = [("first", 0.0), ("second", 5.0e-4_f64)].map(|(name, angle)| {
+        entity(
+            name,
+            SketchGeometry::line(
+                Point2::new(0.0, 0.0),
+                Point2::new(0.1 * angle.cos(), 0.1 * angle.sin()),
+            )
+            .unwrap(),
+        )
+    });
+    let relation = SketchRelation::<Planar>::Parallel {
+        a: Operand::Entity(lines[0].id().clone()),
+        b: Operand::Entity(lines[1].id().clone()),
+    };
+    let shape = |operand: &Operand<Planar>| {
+        let line = lines
+            .iter()
+            .find(|line| *operand == Operand::Entity(line.id().clone()))?;
+        line.geometry.curve().and_then(Shape::of_planar)
+    };
+    assert!(!solved_holds(&relation, shape, 1.0e-4));
 }
