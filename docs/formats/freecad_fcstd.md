@@ -3823,9 +3823,9 @@ The `SourceFidelity.codec_digests` of a `Full` FCStd decode (CADIR §3.1, Rule B
 | --- | --- |
 | `fcstd_uncarried_local_sha256` | Every neutral record, the source metadata, and every native record outside the `entries`, `extensions`, `objects`, and `properties` arenas, without `scope`. |
 
-The digest shows no edit of a record in those four arenas, so a document that agrees with it can be edited. Only an unedited document (CADIR §3.1, Rule B) is written as its source file.
+The digest shows no edit of a record in those four arenas, so a document that agrees with it can still have been edited. Only an unedited document (CADIR §3.1, Rule B) is written as its source file.
 
-A design decode that keeps the native records also retains the framing of the archive as `fcstd:file:archive-framing#0`: the ZIP records, the bytes between them, and each member that no `entries` record holds as the archive stores it, in file order. The writer puts the source file together from the framing and the `entries` records along the `physical_ledger` spans. It writes that file only where its SHA-256 is `decode_digest`, and patches otherwise.
+A design decode that keeps the native records also retains the framing of the archive as `fcstd:file:archive-framing#0`: the ZIP records, the bytes between them, and each member that no other record holds as the archive stores it, in file order. The stream of that record is `archive-framing`. An `entries` record holds a member that the decoder reads, and the retained record of a given-up part holds the stored bytes of a given-up member. The writer puts the source file together from the framing and these records along the `physical_ledger` spans. It writes that file only where the spans divide it without a gap or an overlap, each member is used once, the framing is used up, and the SHA-256 of the file is `decode_digest`. It patches otherwise.
 
 ## 14. Given-up parts and strict floors
 

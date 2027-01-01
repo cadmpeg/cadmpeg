@@ -1500,10 +1500,15 @@ impl CodecBackend for FcstdCodec {
                 let members = archived
                     .iter()
                     .map(|entry| (entry.name(), entry.stored()))
+                    .chain(
+                        scan.unreadable
+                            .iter()
+                            .map(|entry| (entry.name.as_str(), entry.stored)),
+                    )
                     .collect();
-                if let Some((id, framing)) = framing::record(&scan.ledger, root.window(), &members)
+                if let Some((id, framing)) =
+                    framing::record(ctx, &scan.ledger, root.window(), members)?
                 {
-                    ctx.retain_bytes(framing.byte_len(), "retain FCStd archive framing")?;
                     source_fidelity.insert_retained_record(id, framing)?;
                 }
                 native.set_arena(ctx, "gui_documents", &gui_graph.documents)?;

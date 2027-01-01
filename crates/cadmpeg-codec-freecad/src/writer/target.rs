@@ -7,7 +7,7 @@
 //!
 //! [`Encoder::plan`]: cadmpeg_ir::codec::write::Encoder::plan
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::dialect::DialectId;
@@ -31,7 +31,9 @@ use super::parametric::edits::ParameterEdits;
 use super::{recover, write, Omissions, WriteOutcome};
 use crate::dialect::FcstdDialect;
 use crate::framing::{self, ARCHIVE_FRAMING_ID};
-use crate::native::{ArchiveSpan, DocumentFacts, EntryEncoding, EntryFacts, StoredEntry};
+use crate::native::{
+    ArchiveSpan, ArchiveSpanRole, DocumentFacts, EntryEncoding, EntryFacts, StoredEntry,
+};
 use crate::persistence::Vocabulary;
 
 /// What resolving a [`cadmpeg_ir::codec::write::target::TargetRequest`] against the source decided.
@@ -213,8 +215,8 @@ pub(crate) fn plan(
 }
 
 /// The source file, where the target is its dialect, nobody edited the
-/// document, and the retained framing and entry records give back a file with
-/// the digest of the source (§3.4, Paths item 1).
+/// document, and the retained framing and the records that hold the members
+/// give back a file with the digest of the source (§3.4, Paths item 1).
 fn replay(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -233,11 +235,23 @@ fn replay(
     let (mut ledger, _) = super::read_arena::<ArchiveSpan>(ctx, namespace, "physical_ledger")?;
     ledger.sort_by_key(|span| span.span.start());
     let (entries, _) = read_entries(ctx, namespace)?;
-    let members = entries
+    let given_up = fidelity
+        .retained_records()
+        .values()
+        .filter(|record| record.stream().is_empty())
+        .filter_map(|record| Some((record.offset(), record.data()?)))
+        .collect::<HashMap<_, _>>();
+    let members = ledger
         .iter()
-        .map(|entry| (entry.name(), entry.data()))
+        .filter_map(|span| {
+            let ArchiveSpanRole::CompressedPayload(name) = &span.role else {
+                return None;
+            };
+            Some((name.as_str(), *given_up.get(&span.span.start())?))
+        })
+        .chain(entries.iter().map(|entry| (entry.name(), entry.data())))
         .collect();
-    let Some(archive) = framing::join(&ledger, framing, &members)
+    let Some(archive) = framing::join(ctx, &ledger, framing, members)?
         .filter(|archive| Sha256Digest::digest(archive) == fidelity.decode_digest)
     else {
         return Ok(None);

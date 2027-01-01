@@ -4,7 +4,10 @@
 
 use std::io::Cursor;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::test_support::{charged_at, desktop_decode_context};
+use cadmpeg_core::decode::{
+    DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, ResourceLimits,
+};
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, ContentDigest, DecodeOptions, DecodeResult};
 use cadmpeg_ir::hash::sha256_hex;
@@ -16,8 +19,9 @@ use cadmpeg_test_support::roundtrip::verbatim_replay_holds;
 use cadmpeg_test_support::zip_fixture::{self, RawEntry};
 
 use crate::framing::ARCHIVE_FRAMING_ID;
+use crate::native::{ArchiveSpan, ArchiveSpanRole, ByteSpan};
 use crate::test_support::test_archive::{archive_entries, entry_payloads, streaming_archive};
-use crate::test_support::{cached_full_decode, corpus_fixtures};
+use crate::test_support::{cached_full_decode, corpus_fixtures, native_arena};
 use crate::FcstdCodec;
 
 const END_OFFSET: &[u8] = include_bytes!(concat!(
@@ -191,7 +195,7 @@ fn a_source_that_cannot_be_put_together_is_patched_with_its_losses() {
             fidelity
                 .insert_retained_record(
                     ARCHIVE_FRAMING_ID.to_owned().try_into().expect("record id"),
-                    cadmpeg_ir::RetainedSourceRecord::whole("fcstd", bytes),
+                    cadmpeg_ir::RetainedSourceRecord::whole("archive-framing", bytes),
                 )
                 .expect("a new record id");
         }
@@ -214,6 +218,114 @@ fn a_source_that_cannot_be_put_together_is_patched_with_its_losses() {
         assert!(names_the_unread_operands(&report));
         assert_eq!(entry_payloads(&bytes), entry_payloads(END_OFFSET));
     }
+}
+
+/// A document that states a member again and again is patched, not put
+/// together: the file would be longer than the bytes that the document holds.
+#[test]
+fn a_ledger_that_repeats_a_member_is_patched_with_its_losses() {
+    let decoded = decode(END_OFFSET);
+    let mut ledger = native_arena::<ArchiveSpan>(decoded.ir(), "physical_ledger");
+    let member = ledger
+        .iter()
+        .find(|span| matches!(&span.role, ArchiveSpanRole::CompressedPayload(_)))
+        .expect("a member")
+        .clone();
+    let len = member.span.end() - member.span.start();
+    let mut end = u64::try_from(END_OFFSET.len()).expect("length");
+    for index in 0..4 {
+        ledger.push(ArchiveSpan {
+            id: crate::native::native_id("archive-span", format!("again-{index}")),
+            span: ByteSpan::try_new(end, end + len).expect("a nonempty span"),
+            role: member.role.clone(),
+        });
+        end += len;
+    }
+    let ctx = desktop_decode_context();
+    let mut ir = decoded.ir().clone();
+    ir.native
+        .namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"))
+        .set_arena(&ctx, "physical_ledger", &ledger)
+        .expect("the ledger is stated");
+    let mut fidelity = decoded.source_fidelity().clone();
+    fidelity.content_digest =
+        Some(cadmpeg_ir::document_digest::content_digest(&ctx, &ir).expect("content digest"));
+
+    let joined = |ir, fidelity| {
+        charged_at(
+            ResourceDimension::RetainedBytes,
+            "join FCStd source file",
+            || write(EncodeInput::new(ir, Some(fidelity))),
+        )
+    };
+    let (_, whole) = joined(decoded.ir(), decoded.source_fidelity());
+    assert_eq!(whole, u64::try_from(END_OFFSET.len()).expect("length"));
+    let ((report, bytes), repeated) = joined(&ir, &fidelity);
+    assert_eq!(repeated, 0);
+    assert!(matches!(report.write_path(), WritePath::Patched { .. }));
+    assert!(names_the_unread_operands(&report));
+    assert_eq!(entry_payloads(&bytes), entry_payloads(END_OFFSET));
+}
+
+#[test]
+fn a_replay_past_a_ceiling_of_the_caller_is_a_resource_limit() {
+    let decoded = decode(END_OFFSET);
+    let mut limits = ResourceLimits::desktop();
+    limits.max_input_bytes = u64::try_from(END_OFFSET.len()).expect("length") - 1;
+    let refused = FcstdCodec
+        .plan(EncodeInput::of_decode(&decoded).with_limits(limits))
+        .and_then(|plan| plan.write_to(&mut Vec::new()));
+    assert!(
+        matches!(
+            refused,
+            Err(cadmpeg_ir::codec::write::EncodeError::ResourceLimit(_))
+        ),
+        "{refused:?}"
+    );
+}
+
+/// A session starts with room for 16 MiB of retained bytes, and its input
+/// raises that.
+#[test]
+fn a_source_file_above_the_base_allowance_is_written_as_it_is() {
+    let notes = vec![7; 17 << 20];
+    let source = zip_fixture::archive(&[
+        RawEntry::stored("Document.xml", EMPTY_DOCUMENT.as_bytes()),
+        RawEntry::stored("notes.bin", &notes),
+    ]);
+    let policy = DecodePolicy::default();
+    let arena = DecodeArena::new();
+    let (ctx, root) = DecodeContext::from_root_bytes(&source, &arena, &policy).expect("root");
+    let decoded = FcstdCodec
+        .decode_with_context(&ctx, root, &Strictness::default(), ContentDigest::Omit)
+        .expect("decode");
+    let (report, bytes) = write(EncodeInput::of_decode(&decoded));
+    assert!(matches!(
+        report.write_path(),
+        WritePath::VerbatimReplay { .. }
+    ));
+    assert_eq!(sha256_hex(&bytes), sha256_hex(&source));
+}
+
+/// The record of a given-up member holds its bytes, so the framing does not.
+#[test]
+fn the_framing_leaves_a_given_up_member_to_its_record() {
+    const BZIP2: u16 = 12;
+    const PAYLOAD: &[u8] = b"BZh9 no stream of this method";
+    let source = zip_fixture::archive(&[
+        RawEntry::stored("Document.xml", EMPTY_DOCUMENT.as_bytes()),
+        RawEntry::compressed("thumbnails/Thumbnail.png", BZIP2, PAYLOAD, b"thumbnail"),
+    ]);
+    let decoded = decode(&source);
+    let holders = decoded
+        .source_fidelity()
+        .retained_records()
+        .values()
+        .filter_map(|record| record.data())
+        .filter(|bytes| bytes.windows(PAYLOAD.len()).any(|part| part == PAYLOAD))
+        .count();
+    assert_eq!(holders, 1);
+    verbatim_replay_holds(&FcstdCodec, "a given-up member", &source);
 }
 
 #[test]
