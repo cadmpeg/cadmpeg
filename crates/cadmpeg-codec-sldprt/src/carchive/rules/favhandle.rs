@@ -169,6 +169,26 @@ fn object_list_at(r: &Reader<'_>, at: usize) -> bool {
         && at.checked_add(4).is_some_and(|p| objat(r, p))
 }
 
+/// The zero bytes between a flag word without a view and the `CString` behind it: six, or ten from
+/// `swVersion` 20000.
+fn plain_string_lead(r: &Reader<'_>) -> Option<usize> {
+    const LEAD: usize = 6;
+    const LATER_LEAD: usize = LEAD + FAV_FLAG_WORD;
+    let string_at = |lead: usize| {
+        r.zeros(r.p, lead)
+            && r.p
+                .checked_add(lead)
+                .is_some_and(|at| r.eq(at, &STRING_MARKER))
+    };
+    if string_at(LEAD) {
+        Some(LEAD)
+    } else if ver_or(r, 0) >= FAV_LED_FLAG_VERSION && string_at(LATER_LEAD) {
+        Some(LATER_LEAD)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     if let Some(handle) = short_favhandle(r)? {
         return Ok(handle);
@@ -391,14 +411,9 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
             }
         }
     }
-    if fl & 0x10080 == 0
-        && r.zeros(r.p, 6)
-        && r.p
-            .checked_add(6)
-            .is_some_and(|at| r.eq(at, &STRING_MARKER))
-    {
+    if let Some(lead) = (fl & 0x10080 == 0).then(|| plain_string_lead(r)).flatten() {
         let q = r.p;
-        r.skip(6);
+        r.skip(lead);
         s.push(V::from(r.cstring()?));
         if r.p.checked_add(28).is_some_and(|at| objat(r, at)) {
             r.skip(28);
@@ -773,6 +788,13 @@ mod tests {
             let read = after_strings(20_000, circular, &led);
             assert_eq!(read.ok().filter(|&at| at == 93), end, "{axis}");
         }
+        // A zero flag word and a string that the next object follows.
+        let led = format!("00*4 u32:0 00*6 {EMPTY} 00*28");
+        let plain = format!("u32:0 00*6 {EMPTY} 00*28");
+        assert_eq!(after_strings(20_000, "moDisplayDim_c", &led), Ok(46));
+        assert_eq!(after_strings(20_000, "moDisplayDim_c", &plain), Ok(42));
+        assert_eq!(after_strings(19_000, "moDisplayDim_c", &plain), Ok(42));
+        assert_ne!(after_strings(19_000, "moDisplayDim_c", &led), Ok(46));
         // A zero flag word and the reverse flags of a linear pattern, before its first direction.
         for flags in ["00*4", "01 00 00 00", "01 01 00 00"] {
             let led = format!("00*4 u32:0 00*50 {flags} 00*2");
