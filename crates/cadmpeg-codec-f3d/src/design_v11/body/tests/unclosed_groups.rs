@@ -62,6 +62,7 @@ fn sweep(
             value_offsets: Vec::new(),
             orientation: None,
             profile_scaling: None,
+            guide_faces: None,
             chain_selection: None,
             solid_flag: None,
         }),

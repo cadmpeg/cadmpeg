@@ -163,6 +163,7 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                             solid_flag,
                             orientation,
                             profile_scaling,
+                            guide_faces,
                             ..
                         }),
                     ..
@@ -244,7 +245,15 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                             })
                     })
                 });
+                let guide_faces_hold = guide_faces.is_none_or(|record| {
+                    unclosed.contains(&record)
+                        || groups.iter().any(|group| {
+                            group.record_index == record
+                                && group.role() == DesignOperandRole::ROLE_0X5
+                        })
+                });
                 (guide_surface_groups || guideless_groups)
+                    && guide_faces_hold
                     && sweep_flag_holds(scope, *operation_offset, *solid_flag)
                     && chain_selection.is_none_or(|flag| {
                         flag.set().is_some()

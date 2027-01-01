@@ -472,6 +472,11 @@ pub(super) static EARLY_PRESENT: EarlyDistance = EarlyDistance {
 };
 
 impl EarlyDistance {
+    /// Whether the prologue has one distance and names one body record.
+    pub(super) fn is_shortest(&self, reference_count: usize) -> bool {
+        reference_count == self.reference_count
+    }
+
     pub(super) fn complete(
         &self,
         start: usize,
@@ -479,11 +484,19 @@ impl EarlyDistance {
         operation: DesignExtrudeOperation,
         direction_reversed: bool,
         solid_operation: bool,
+        against_reference_offset: Option<u64>,
     ) -> Option<DesignExtrudePrologue> {
-        if reference_count != self.reference_count {
+        let offset = |field: usize| start.checked_add(field).map(u64_from_index);
+        let slots = offset(
+            self.operation
+                .checked_add(super::early_lanes::REFERENCE_SLOTS)?,
+        )?;
+        let longer = reference_count.checked_sub(self.reference_count)?;
+        if !super::early_lanes::lengthen_by(longer, against_reference_offset.is_some())
+            || against_reference_offset.is_some_and(|reference| reference != slots)
+        {
             return None;
         }
-        let offset = |field: usize| start.checked_add(field).map(u64_from_index);
         Some(DesignExtrudePrologue::LegacyDistance {
             prefix_zero_offset: match self.prefix_zero {
                 Some(prefix_zero) => Some(offset(prefix_zero)?),
@@ -496,6 +509,7 @@ impl EarlyDistance {
             direction_reversed_offset: offset(self.operation.checked_add(8)?)?,
             solid_operation,
             solid_operation_offset: offset(self.operation.checked_add(9)?)?,
+            against_reference_offset,
         })
     }
 }
@@ -653,6 +667,7 @@ pub(crate) fn frame_stores(
             prologue.operation(),
             prologue.direction_reversed(),
             prologue.solid_operation(),
+            prologue.against_reference_offset(),
         )
     });
     let compact = [false, true].into_iter().map(|second_taper| {

@@ -619,7 +619,10 @@ const EPS_LINE_PARAMETER_ACROSS: f64 = 1.0e-9;
 
 const PERIOD_LIFTS: [f64; 3] = [0.0, -TAU, TAU];
 
-pub(super) fn finite_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
+/// The ascending parameter interval on which `geometry` itself is defined, and
+/// `None` for a carrier without ends.
+#[must_use]
+pub fn finite_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     let domain = match geometry {
         PcurveGeometry::Nurbs { nurbs } => {
             cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(

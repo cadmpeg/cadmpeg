@@ -1299,7 +1299,8 @@ pub struct DesignParameterScope {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub history_inferred: bool,
     /// The one kind of the bodies with faces that the history transition of a
-    /// new-body `Loft` or `Sweep` without a stored form inserts.
+    /// new-body `Loft` or `Sweep` without a stored form or without an output
+    /// body inserts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inserted_body_kind: Option<cadmpeg_ir::topology::BodyKind>,
     /// The product definition that owns the feature.
@@ -2311,6 +2312,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
             extrude.extrude_prologue.is_none()
                 && extrude.extrude_side_controls.is_none()
                 && extrude.extrude_target_words.is_none()
+                && !extrude.extrude_first_target_absent
                 && extrude.extrude_walls.is_none()
                 && extrude.fixed_extrude_parameters.is_none()
                 && extrude.extrude_profile.is_none()
@@ -2378,6 +2380,10 @@ pub struct DesignExtrudeScope {
         deserialize_with = "deserialize_extrude_target_words"
     )]
     pub extrude_target_words: Option<DesignExtrudeTargetWords>,
+    /// Whether the first side ends at a target and names no target group, and
+    /// the one termination group belongs to the second side.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extrude_first_target_absent: bool,
     /// Thin-wall block of a current reference-aware Extrude.
     #[serde(
         default,
@@ -4751,6 +4757,11 @@ impl DesignParameterScope {
             .and_then(|extrude| extrude.extrude_target_words)
     }
 
+    pub fn extrude_first_target_absent(&self) -> bool {
+        self.extrude()
+            .is_some_and(|extrude| extrude.extrude_first_target_absent)
+    }
+
     pub fn extrude_limit_faces(&self) -> &[DesignExtrudeLimitFace] {
         self.extrude()
             .map_or(&[], |extrude| extrude.extrude_limit_faces.as_slice())
@@ -4977,6 +4988,15 @@ impl DesignParameterScope {
                 .as_ref()
                 .is_some_and(|sweep| sweep.construction.is_some()),
             _ => false,
+        }
+    }
+
+    /// The record of the group of guide faces that a short six-lane `Sweep`
+    /// scope names.
+    pub fn sweep_guide_faces(&self) -> Option<u32> {
+        match &self.payload {
+            DesignScopePayload::Sweep(Some(sweep)) => sweep.construction.as_ref()?.guide_faces,
+            _ => None,
         }
     }
 

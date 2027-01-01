@@ -788,6 +788,8 @@ cadmpeg_core::named_optional_field!(deserialize_inside<T>, T, "inside");
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "schema")]
+    use super::{BlankText, JsonSchema};
 
     #[cfg(feature = "schema")]
     #[test]
