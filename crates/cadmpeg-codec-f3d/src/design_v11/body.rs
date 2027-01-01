@@ -170,10 +170,12 @@ impl<'a> Source<'a> {
     }
 
     pub(super) fn assume(&mut self, code: F3dLossCode, text: impl std::fmt::Display) {
-        self.assumed.push(
-            code.note(format!("feature {}: {text}.", self.feature))
-                .with_entity(self.feature.as_str()),
-        );
+        self.assumed.push(self.assumption(code, text));
+    }
+
+    pub(super) fn assumption(&self, code: F3dLossCode, text: impl std::fmt::Display) -> LossNote {
+        code.note(format!("feature {}: {text}.", self.feature))
+            .with_entity(self.feature.as_str())
     }
 
     pub(super) fn owner_vector(
@@ -842,6 +844,7 @@ fn project_feature<'s>(
 
     let operation = operation(ctx, &mut source, &mut losses)?;
     let silent = losses.is_empty() && source.unread.is_empty() && source.unstated.is_empty();
+    stored::left_out(&mut source, &mut losses);
     if !scope.unclosed_construction_operand_groups.is_empty() {
         let records = scope
             .unclosed_construction_operand_groups

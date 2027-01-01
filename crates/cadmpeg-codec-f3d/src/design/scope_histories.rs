@@ -168,8 +168,8 @@ mod tests {
         let timelines = [timeline_in("f3d:Design/BulkStream.dat", &[50, 60])];
         let producers = stored_results::read(
             &scopes,
-            &timelines,
-            &ordinals(&scopes, &timelines),
+            crate::design::test_support::order_of(&timelines),
+            &ordinals(&scopes, crate::design::test_support::order_of(&timelines)),
             &BodyRows::new(&[]),
         )
         .producers;
