@@ -102,7 +102,7 @@ fn decode_strip_with_notes(
     let carriers = BTreeMap::new();
     let mut notes = LaneRefusals::new();
     let face = source.decode(
-        &ir,
+        &TopologyRecords::new(&ir.geometry),
         5,
         Member {
             body: (0, 0),

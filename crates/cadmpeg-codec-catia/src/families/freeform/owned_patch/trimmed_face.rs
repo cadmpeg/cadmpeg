@@ -151,9 +151,9 @@ where
             .then_some(target)
     }
 
-    fn carrier<'a>(
+    fn carrier<'a, 'm: 'a>(
         &'a self,
-        model: &'a TopologyRecords<'a>,
+        model: &TopologyRecords<'m>,
         support: usize,
         carriers: &BTreeMap<usize, usize>,
         refusal: &mut LaneRefusals,
@@ -162,9 +162,9 @@ where
         self.carrier_inner(model, support, carriers, refusal, &mut visiting)
     }
 
-    fn carrier_inner<'a>(
+    fn carrier_inner<'a, 'm: 'a>(
         &'a self,
-        model: &'a TopologyRecords<'a>,
+        model: &TopologyRecords<'m>,
         support: usize,
         carriers: &BTreeMap<usize, usize>,
         refusal: &mut LaneRefusals,
@@ -178,9 +178,9 @@ where
         result
     }
 
-    fn resolve_carrier<'a>(
+    fn resolve_carrier<'a, 'm: 'a>(
         &'a self,
-        model: &'a TopologyRecords<'a>,
+        model: &TopologyRecords<'m>,
         support: usize,
         carriers: &BTreeMap<usize, usize>,
         refusal: &mut LaneRefusals,
@@ -379,9 +379,9 @@ where
     }
 
     /// The carrier that a class-`30` record states as its result.
-    fn offset_result<'a>(
+    fn offset_result<'a, 'm: 'a>(
         &'a self,
-        model: &'a TopologyRecords<'a>,
+        model: &TopologyRecords<'m>,
         support: usize,
         bridge: &OffsetRecord,
         carriers: &BTreeMap<usize, usize>,
@@ -488,9 +488,9 @@ where
         }
     }
 
-    fn directrix_or_profile_curve(
-        &self,
-        model: &TopologyRecords<'_>,
+    fn directrix_or_profile_curve<'a, 'm: 'a>(
+        &'a self,
+        model: &TopologyRecords<'m>,
         directrix_idx: usize,
         owner_idx: usize,
         state: &mut CarrierState<'_>,
@@ -671,9 +671,9 @@ where
         Some((curve, true))
     }
 
-    fn affine_surface_copy<'a>(
+    fn affine_surface_copy<'a, 'm: 'a>(
         &'a self,
-        model: &'a TopologyRecords<'a>,
+        model: &TopologyRecords<'m>,
         support: usize,
         bytes: &[u8],
         carriers: &BTreeMap<usize, usize>,
@@ -712,14 +712,14 @@ where
         Carrier::extended_rolling_ball(&jet)
     }
 
-    fn offset_extrusion(
-        &self,
-        model: &TopologyRecords<'_>,
+    fn offset_extrusion<'a, 'm: 'a>(
+        &'a self,
+        model: &TopologyRecords<'m>,
         result: usize,
         chart: &Extrusion,
         trim_bounds: Option<[[f64; 2]; 2]>,
         state: &mut CarrierState<'_>,
-    ) -> Option<Carrier<'_>> {
+    ) -> Option<Carrier<'a>> {
         let record = |index: usize, class| {
             let record = self.records.get(index)?;
             (record.family() == Family::B && record.class() == class).then_some(record)
@@ -915,9 +915,9 @@ where
         }
     }
 
-    fn tensor<'a>(
+    fn tensor<'a, 'm: 'a>(
         &'a self,
-        model: &'a TopologyRecords<'a>,
+        model: &TopologyRecords<'m>,
         record: &ConsolidatedRecord,
         carriers: &BTreeMap<usize, usize>,
     ) -> Option<Carrier<'a>> {
@@ -926,9 +926,9 @@ where
         ))
     }
 
-    fn tensor_geometry<'a>(
+    fn tensor_geometry<'a, 'm: 'a>(
         &'a self,
-        model: &'a TopologyRecords<'a>,
+        model: &TopologyRecords<'m>,
         record: &ConsolidatedRecord,
         carriers: &BTreeMap<usize, usize>,
     ) -> Option<&'a NurbsSurface> {
@@ -1340,15 +1340,15 @@ where
         })
     }
 
-    fn extrusion_ring_carrier(
-        &self,
-        model: &TopologyRecords<'_>,
+    fn extrusion_ring_carrier<'a, 'm: 'a>(
+        &'a self,
+        model: &TopologyRecords<'m>,
         support: usize,
         owner: usize,
         current: [[f64; 2]; 2],
         carriers: &BTreeMap<usize, usize>,
         refusal: &mut LaneRefusals,
-    ) -> Option<Carrier<'_>> {
+    ) -> Option<Carrier<'a>> {
         let ring = self.records.get(owner)?;
         let bytes = payload(self.bytes, ring)?;
         let (refs, mut at) = leading_count(bytes)?;
@@ -1392,9 +1392,9 @@ where
         self.offset_extrusion(model, result, &chart, Some(bounds), &mut state)
     }
 
-    pub(super) fn decode<'a>(
+    pub(super) fn decode<'a, 'm: 'a>(
         &'a self,
-        model: &'a TopologyRecords<'a>,
+        model: &TopologyRecords<'m>,
         face: usize,
         member: Member,
         carriers: &BTreeMap<usize, usize>,

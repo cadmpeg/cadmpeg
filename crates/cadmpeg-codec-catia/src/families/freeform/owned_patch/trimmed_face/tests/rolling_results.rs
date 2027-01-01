@@ -75,7 +75,12 @@ fn with_carrier<T>(
         carriers.insert(records[1].byte_offset(), 0);
     }
     let mut refusal = LaneRefusals::new();
-    let carrier = source.carrier(&ir, index, &carriers, &mut refusal)?;
+    let carrier = source.carrier(
+        &TopologyRecords::new(&ir.geometry),
+        index,
+        &carriers,
+        &mut refusal,
+    )?;
     Some(run(carrier, refusal.take_notes()))
 }
 fn result_stream(bounds: [[f64; 2]; 2]) -> Vec<u8> {

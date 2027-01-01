@@ -853,19 +853,17 @@ fn prove_loft<'a, T>(
     sections: [u32; 2],
     joined: bool,
     faces: impl IntoIterator<Item = (&'a Face, T)>,
-    mut check_face: impl FnMut(&'a Topology, &'a SurfaceGeometry, T, &mut LoftState) -> Option<()>,
+    mut check_face: impl FnMut(&'a SurfaceGeometry, T, &mut LoftState) -> Option<()>,
     finish: impl FnOnce(&LoftState) -> bool,
 ) -> Option<()> {
     if sections[0] == sections[1] {
         return None;
     }
     let mut state = LoftState::new(sections, joined);
+    let surfaces = TopologyRecords::new(geometry);
     for (face, entry) in faces {
-        let surface = geometry
-            .surfaces
-            .iter()
-            .find(|surface| surface.id == face.surface)?;
-        check_face(geometry, &surface.geometry, entry, &mut state)?;
+        let surface = surfaces.surfaces(face.surface.as_str())?;
+        check_face(&surface.geometry, entry, &mut state)?;
     }
     (state.caps_named() && finish(&state)).then_some(())
 }
@@ -888,7 +886,7 @@ fn loft_in(
         selected
             .iter()
             .map(|named| (named.face, (named.family, named.values.as_slice()))),
-        |geometry, surface, (family, values), state| match (family, values) {
+        |surface, (family, values), state| match (family, values) {
             ("INV_NMX_GEN_TAG", [0, section, 260]) => state.cap(surface, *section).then_some(()),
             ("INV_NMX_ORDERED_GEN_TAG", values) => {
                 let tag = side_tag(values)?;
@@ -1415,7 +1413,7 @@ fn legacy_loft_in(
         owned
             .iter()
             .map(|named| (named.face, (named.cap, named.tail.as_slice()))),
-        |_, surface, (cap, tail), state| {
+        |surface, (cap, tail), state| {
             if cap {
                 let [0, section, 260] = *tail else {
                     return None;

@@ -2376,6 +2376,7 @@ impl Lowerer<'_> {
             v
         };
         let mut tris = Vec::new();
+        let mut cutter = RingCutter::default();
         for i in 0..m_steps {
             let Some(i1) = i.checked_add(1).and_then(|v| v.checked_rem(mesh_m)) else {
                 break;
@@ -3093,11 +3094,12 @@ impl RingCutter {
     /// Appends to `triangles` the two triangles of the quad `ring`, whose
     /// entries are positions in `points`. Both lie inside its outline where
     /// the outline does not cross itself.
-    fn cut(&mut self, points: &[Point3], ring: [u32; 4], triangles: &mut Vec<[u32; 3]>) {
+    fn cut(&mut self, points: &[[f64; 3]], ring: [u32; 4], triangles: &mut Vec<[u32; 3]>) {
         self.corners.clear();
         self.corners.extend(
             ring.iter()
-                .filter_map(|&at| points.get(usize::try_from(at).ok()?).copied()),
+                .filter_map(|&at| points.get(usize::try_from(at).ok()?))
+                .map(|&[x, y, z]| Point3::new(x, y, z)),
         );
         if self.corners.len() != ring.len() {
             return;

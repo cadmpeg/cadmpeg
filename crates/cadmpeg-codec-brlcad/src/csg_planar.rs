@@ -18,8 +18,8 @@ use cadmpeg_ir::CadIr;
 
 use crate::csg::{ParsedArb8, ParsedArbn};
 use crate::csg_geom::{
-    frame_from_axis, pt3, v_add, v_cross, v_dist, v_dot, v_len, v_neg, v_norm, v_scale, v_sub,
-    vec3, BrepBuilder, MIN_GEOM_EPS,
+    frame_from_axis, pt3, v_add, v_cross, v_dot, v_len, v_neg, v_norm, v_scale, v_sub, vec3,
+    BrepBuilder, MIN_GEOM_EPS,
 };
 
 /// Maximum clip planes allowed in `ID_ARBN` half-space intersection.

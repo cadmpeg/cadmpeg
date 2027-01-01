@@ -137,10 +137,6 @@ pub(crate) fn v_norm(a: [f64; 3]) -> Option<[f64; 3]> {
     Some(v_scale(a, 1.0 / len))
 }
 
-pub(crate) fn v_dist(a: [f64; 3], b: [f64; 3]) -> f64 {
-    v_len(v_sub(a, b))
-}
-
 pub(crate) fn pt3(p: [f64; 3]) -> Point3 {
     Point3::new(p[0], p[1], p[2])
 }

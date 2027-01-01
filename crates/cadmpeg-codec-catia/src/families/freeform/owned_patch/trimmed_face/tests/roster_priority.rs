@@ -69,7 +69,12 @@ fn wide_roster_does_not_override_a_companion_station_or_expand_the_trim() {
     let carriers = BTreeMap::new();
     let mut refusal = LaneRefusals::new();
     let carrier = source
-        .carrier(&ir, 10, &carriers, &mut refusal)
+        .carrier(
+            &TopologyRecords::new(&ir.geometry),
+            10,
+            &carriers,
+            &mut refusal,
+        )
         .expect("fixture plane");
     let trim = source
         .trim(0, &[0x0b, 0x17], &mut 0, &carrier, &mut refusal, None)

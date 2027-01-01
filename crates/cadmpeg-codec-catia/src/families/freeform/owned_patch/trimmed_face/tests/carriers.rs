@@ -62,7 +62,12 @@ fn with_carrier<T>(
     let ir = CadIr::empty();
     let carriers = BTreeMap::new();
     let mut refusal = LaneRefusals::new();
-    let carrier = source.carrier(&ir, index, &carriers, &mut refusal);
+    let carrier = source.carrier(
+        &TopologyRecords::new(&ir.geometry),
+        index,
+        &carriers,
+        &mut refusal,
+    );
     let referenced = source.referenced_tensors.borrow();
     check(carrier, &mut refusal, &referenced)
 }
@@ -293,7 +298,14 @@ fn cyclic_extrusion_and_surface_copy_returns_none_without_overflow() {
     let ir = CadIr::empty();
     let carriers = BTreeMap::new();
     let mut refusal = LaneRefusals::new();
-    assert!(source.carrier(&ir, 0, &carriers, &mut refusal).is_none());
+    assert!(source
+        .carrier(
+            &TopologyRecords::new(&ir.geometry),
+            0,
+            &carriers,
+            &mut refusal
+        )
+        .is_none());
 }
 
 #[test]
@@ -351,7 +363,7 @@ fn affine_surface_copy_accepts_unequal_orthogonal_scales_and_reflections_and_rej
         let carriers = BTreeMap::new();
         let mut refusal = LaneRefusals::new();
         let copy = source.affine_surface_copy(
-            &ir,
+            &TopologyRecords::new(&ir.geometry),
             1,
             payload(bytes, &records[1]).expect("copy payload"),
             &carriers,
@@ -705,7 +717,7 @@ fn extrusion_ring_carrier_accepts_b_family_08_and_wide_18_counts() {
         let ir = CadIr::empty();
         let mut refusal = LaneRefusals::new();
         let carrier = source.extrusion_ring_carrier(
-            &ir,
+            &TopologyRecords::new(&ir.geometry),
             0,
             7,
             [[1.0, 3.0], [0.0, 2.0]],
@@ -1015,7 +1027,12 @@ fn rolling_extended_and_prev_contiguous_checks_on_sheet_route() {
     };
     let ir = CadIr::empty();
     let mut refusal = LaneRefusals::new();
-    let carrier = source.carrier(&ir, 2, &BTreeMap::new(), &mut refusal);
+    let carrier = source.carrier(
+        &TopologyRecords::new(&ir.geometry),
+        2,
+        &BTreeMap::new(),
+        &mut refusal,
+    );
     assert!(matches!(carrier, Some(Carrier::Cylinder(_))));
     assert!(
         refusal.take_notes().iter().any(|n| n.code == assumed),

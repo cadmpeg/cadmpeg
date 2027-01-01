@@ -175,7 +175,14 @@ fn owned_sheet_reports_actual_rolling_ball_rail_movement() {
         body: (0, 10),
         forward: true,
     };
-    let mut patch = fit(&source, 0, 20, member, &boundary).expect("fit the rolling-ball face");
+    let mut patch = fit(
+        &TopologyRecords::new(&source.geometry),
+        0,
+        20,
+        member,
+        &boundary,
+    )
+    .expect("fit the rolling-ball face");
     patch.surface_fit = carrier.surface_fit();
 
     let notes = transfer_fit_patches(vec![patch], 1);

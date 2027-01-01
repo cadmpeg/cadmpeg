@@ -65,7 +65,14 @@ fn with_carrier<T>(bytes: &[u8], run: impl FnOnce(Carrier<'_>) -> T) -> Option<T
     let ir = CadIr::empty();
     let carriers = BTreeMap::new();
     let mut refusal = LaneRefusals::new();
-    source.carrier(&ir, 7, &carriers, &mut refusal).map(run)
+    source
+        .carrier(
+            &TopologyRecords::new(&ir.geometry),
+            7,
+            &carriers,
+            &mut refusal,
+        )
+        .map(run)
 }
 
 #[test]

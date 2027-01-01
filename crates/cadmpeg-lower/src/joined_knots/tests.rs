@@ -12,7 +12,7 @@ fn direction<'a>(
     degree: usize,
     periodic: bool,
     tolerance: f64,
-) -> Direction<'a, impl Fn(usize, usize) -> (Point3, f64) + 'a> {
+) -> Direction<'a, impl Fn(usize, usize) -> Option<(Point3, f64)> + 'a> {
     Direction {
         knots,
         degree,
@@ -20,7 +20,7 @@ fn direction<'a>(
         rows: poles.len(),
         across: 1,
         tolerance,
-        pole: |row: usize, _: usize| poles[row],
+        pole: |row: usize, _: usize| poles.get(row).copied(),
     }
 }
 

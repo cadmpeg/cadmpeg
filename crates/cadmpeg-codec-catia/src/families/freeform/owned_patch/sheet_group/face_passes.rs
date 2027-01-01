@@ -9,7 +9,6 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{btree_map::Entry, BTreeMap};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
 
 use super::super::roster::Member;
