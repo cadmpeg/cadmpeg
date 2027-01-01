@@ -36,6 +36,7 @@ mod build;
 mod current_bodies;
 pub(crate) mod design_v11;
 pub(crate) mod emit;
+mod part_info;
 pub(crate) mod report;
 mod selection;
 mod xt_host;
@@ -116,6 +117,7 @@ fn decode_scan(
         return decoded(
             ctx,
             token,
+            &scan.container,
             decode_digest,
             Read {
                 ir,
@@ -142,6 +144,7 @@ fn decode_scan(
             return decoded(
                 ctx,
                 token,
+                &scan.container,
                 decode_digest,
                 Read {
                     ir,
@@ -172,6 +175,7 @@ fn decode_scan(
     decoded(
         ctx,
         token,
+        &scan.container,
         decode_digest,
         Read {
             ir,
@@ -197,6 +201,7 @@ struct Read {
 fn decoded(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
+    container: &container::Container<'_>,
     decode_digest: Sha256Digest,
     read: Read,
     admitted_entities: &mut u64,
@@ -212,6 +217,7 @@ fn decoded(
     let mut annotations = if ctx.depth() >= DecodeDepth::Geometry {
         let (definition, minted) = design_v11::root_definition(ctx, &mut ir)?;
         *admitted_entities += u64::from(minted);
+        part_info::attach(ctx, &mut ir, &definition, container, &mut body.losses)?;
         let mut builder = AnnotationBuilder::resume(annotations);
         if ctx.depth() >= DecodeDepth::Design {
             design_v11::project(ctx, token, &mut ir, &definition, &history, &mut body.losses)?;

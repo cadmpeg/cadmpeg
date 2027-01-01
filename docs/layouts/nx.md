@@ -84,6 +84,27 @@ Parsed by:
 | 17 | 8 | `footer_offset` | `u64` | little | spec | 0x11..0x18 FOOTER offset:u64 LE (points into the FOOTER region near EOF) |
 | 25 | 6 | `header_marker` | `bytes[6]` | little | spec | 0x19..0x1e ASCII "HEADER" · value `"HEADER"` |
 
+## `part_header_record`
+
+Spec §2 · layout: byte offsets · size: 542 B
+
+Relative to the word count. The checksum of the HEADER region follows the record.
+
+Parsed by:
+- `crates/cadmpeg-codec-nx/src/container/part_header.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `word_count` | `u16` | little | spec | The record has 270 words. · value `270` |
+| 32 | 2 | `status` | `u16` | little | spec | +32 status:u16 |
+| 34 | 2 | `description_length` | `u16` | little | spec | +34 description_length:u16 |
+| 36 | 132 | `description` | `bytes[132]` | little | spec | +36 description:bytes[132] |
+
+Unstated regions:
+
+- `2..32` (30 B): Bytes +2..+32. The spec states nothing for these bytes.
+- `168..542` (374 B): Bytes +168..+542. The spec states nothing for these bytes.
+
 ## `directory_entry`
 
 Spec §2 · layout: byte offsets · size: 4 B

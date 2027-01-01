@@ -159,6 +159,9 @@ cadmpeg_ir::loss_codes! {
     /// one is not known.
     ViewSectionAbsentAssumed => ("view.section-absent-assumed", Warning, DecodeDiagnostic),
     ViewLengthUnitAssumed => ("view.length-unit-assumed", Warning, DecodeDiagnostic),
+    /// The description of the part has a length or a letter without a reading.
+    DescriptionUnread => ("metadata.description-unread", Warning, MetadataNotTransferred),
+    DescriptionEncodingAssumed => ("metadata.description-encoding-assumed", Warning, DecodeDiagnostic),
     StoredStateUnread => ("history.stored-state-unread", Warning, FeatureHistoryRetained),
     }
 }
@@ -461,6 +464,8 @@ mod tests {
                 "view.projection-assumed",
                 "view.section-absent-assumed",
                 "view.length-unit-assumed",
+                "metadata.description-unread",
+                "metadata.description-encoding-assumed",
                 "history.stored-state-unread",
             ]
         );

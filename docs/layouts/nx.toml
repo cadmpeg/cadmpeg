@@ -135,6 +135,55 @@ anchor = "0x19..0x1e ASCII \"HEADER\""
 value = "HEADER"
 
 [[record]]
+name = "part_header_record"
+parsed_by = "crates/cadmpeg-codec-nx/src/container/part_header.rs"
+kind = "byte"
+section = "2"
+anchor = "The record has 270 words."
+size = 542
+endianness = "little"
+note = "Relative to the word count. The checksum of the HEADER region follows the record."
+
+[[record.field]]
+name = "word_count"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "The record has 270 words."
+value = 270
+
+[[record.gap]]
+offset = 2
+size = 30
+note = "Bytes +2..+32. The spec states nothing for these bytes."
+
+[[record.field]]
+name = "status"
+offset = 32
+type = "u16"
+source = "spec"
+anchor = "+32 status:u16"
+
+[[record.field]]
+name = "description_length"
+offset = 34
+type = "u16"
+source = "spec"
+anchor = "+34 description_length:u16"
+
+[[record.field]]
+name = "description"
+offset = 36
+type = "bytes[132]"
+source = "spec"
+anchor = "+36 description:bytes[132]"
+
+[[record.gap]]
+offset = 168
+size = 374
+note = "Bytes +168..+542. The spec states nothing for these bytes."
+
+[[record]]
 name = "directory_entry"
 kind = "byte"
 section = "2"

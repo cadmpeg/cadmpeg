@@ -16,7 +16,9 @@ use cadmpeg_core::container::ContainerRole;
 mod extref_entries;
 pub(crate) mod extref_handles;
 pub(crate) mod extref_slot;
+pub(crate) mod part_header;
 use extref_handles::ExtrefHandles;
+use part_header::PartHeader;
 pub(crate) mod entry_ref;
 pub(crate) mod membership;
 use entry_ref::EntryRef;
@@ -778,6 +780,20 @@ impl<'a> Container<'a> {
                 .into_iter()
                 .map(move |record| (entry, record))
         })
+    }
+
+    /// What the counted record behind the HEADER directory states. `None` for a
+    /// file without that record, or with one of another length.
+    pub(crate) fn part_header(&self) -> Option<PartHeader> {
+        let ContainerLayout::Modern {
+            header_checksum: Some(_),
+            ..
+        } = self.layout
+        else {
+            return None;
+        };
+        let (_, start) = header_directory(&self.data).ok()?;
+        PartHeader::read(self.data.get(start..)?)
     }
 
     /// Whether the external references name a part other than the part that

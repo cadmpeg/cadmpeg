@@ -851,6 +851,14 @@ journal rows and the audit rows.
 **Need.** Save one part again in each of several releases, and compare the number of each
 new entry with the release and with the message of its chain.
 
+### OM-6585. Other words of the header record
+
+**Question.** What do the other words of the record behind the HEADER directory state, and which name does each status have?
+
+**Known.** `siemens_nx.md` §2 "The record has 270 words." gives the status and the description. The word at `+22` holds marks. `2` and `4` are on in each part, and `8`, `0x0010`, `0x0080`, `0x0100`, `0x0800`, `0x4000`, and `0x8000` are on in some parts. The status takes the values 0, 1, and 2. The 134 bytes at `+168` have the size of a second length and text, and are zero. The record does not state the encoding of the description.
+
+**Need.** Save a part with each status that the program offers, and compare the word. Save a part with a description in letters behind ASCII on machines with two code pages, and compare the bytes.
+
 ## 3. Assembly and material data
 
 ### AM-01. Fast-load structure stream

@@ -36,6 +36,28 @@ pub(crate) mod splmsstr_header {
     pub(crate) const HEADER_MARKER: usize = 25;
 }
 
+/// Byte offsets for the `part_header_record` record.
+///
+/// Spec §2. Record length 542 B.
+///
+/// ```text
+/// Relative to the word count. The checksum of the HEADER region follows the record.
+/// ```
+pub(crate) mod part_header_record {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 542;
+    /// Offset of `word_count` (`u16`, little-endian). Spec §2.
+    pub(crate) const WORD_COUNT: usize = 0;
+    /// Stated value of `word_count` (`u16`). Spec §2.
+    pub(crate) const WORD_COUNT_VALUE: u16 = 0x010e;
+    /// Offset of `status` (`u16`, little-endian). Spec §2.
+    pub(crate) const STATUS: usize = 32;
+    /// Offset of `description_length` (`u16`, little-endian). Spec §2.
+    pub(crate) const DESCRIPTION_LENGTH: usize = 34;
+    /// Offset of `description` (`bytes[132]`). Spec §2.
+    pub(crate) const DESCRIPTION: usize = 36;
+}
+
 /// Byte offsets for the `directory_entry` record.
 ///
 /// Spec §2. Record length 4 B.

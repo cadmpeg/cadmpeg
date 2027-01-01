@@ -59,6 +59,19 @@ last entry:
 word_count:u16 LE  word_count x word:u16 LE  checksum:u32 LE
 ```
 
+The record has 270 words. These fields are known, with offsets from the word count:
+
+```text
++32   status:u16                0 where the part has none
++34   description_length:u16    0 through 132
++36   description:bytes[132]    one byte for each letter, then zeros
+```
+
+The description transfers to the root product definition. A status other than zero
+transfers as its attribute `status`. The record states no encoding: a description with a byte from `80` on is read as Windows-1252 and charges
+`metadata.description-encoding-assumed`. A length above 132, a control character, or a byte
+that Windows-1252 does not assign charges `metadata.description-unread`.
+
 Zero bytes fill the space from the HEADER checksum to the first file content. In
 a file whose first content leaves no room for the record and the checksum, the
 HEADER directory has none. The checksums do not cover the file contents, nor the
