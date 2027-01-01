@@ -161,7 +161,7 @@ fn bind_changed_namesake(
     Some(F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
         "Extrude start {} selects preceding face {face}, the only face that repeats every name of the first prefix operand of its recipe and that the Extrude changes: no complete face boundary and no plane at the stored distance confirm the selection (DR-335).",
         operand.id
-    )))
+    )).about(&operand.id))
 }
 
 #[cfg(test)]
