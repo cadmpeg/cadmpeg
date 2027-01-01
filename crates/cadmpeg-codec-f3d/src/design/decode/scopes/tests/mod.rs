@@ -30,6 +30,7 @@ mod one_sided_solid_flag;
 mod path_pattern_settings;
 mod point_direction_work_axes;
 mod surfaces;
+mod two_sided_shifted_extrude;
 mod typed_boolean_revolve;
 mod zero_body_frames;
 

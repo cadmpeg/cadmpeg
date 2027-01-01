@@ -520,6 +520,16 @@ impl<'a, P> StoredSides<'a, P> {
                 between(by_distance, StoredEnd::Origin, along(), Sides::One)
             }
             Some(Form::TwoSidedDistance) => Self::two_distances(numbers, stored),
+            // The second side goes through all against the profile normal, so a
+            // distance on its side is where the travel starts.
+            Some(Form::TwoSidedDistanceThroughAll) if sign < 0.0 => {
+                let start = StoredEnd::Distance {
+                    number: numbers.along.as_ref(),
+                    sign: 1.0,
+                    side: 0,
+                };
+                between(by_distance, start, through, Sides::Same)
+            }
             Some(Form::TwoSidedDistanceThroughAll) => {
                 between(by_distance, through, along(), Sides::Two)
             }

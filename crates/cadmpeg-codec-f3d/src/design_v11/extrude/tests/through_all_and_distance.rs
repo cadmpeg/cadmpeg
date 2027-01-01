@@ -32,6 +32,18 @@ fn the_distance_ends_the_second_side_against_the_profile_normal() {
 }
 
 #[test]
+fn a_negative_first_distance_starts_the_through_all_side() {
+    let form = to(DesignExtrudeExtent::TwoSidedDistanceThroughAll);
+    let stated = length(document(form), "AlongDistance", -6.0).stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    assert_eq!(reversed(&stated), Some(true));
+    assert_eq!(
+        limits(&stated),
+        (&Limit::Amount(parameter(0)), &Limit::ThroughAll)
+    );
+}
+
+#[test]
 fn an_absent_second_distance_leaves_the_through_all_side() {
     let stated = document(FORM).stated();
     assert!(!stated.marked && stated.lost("a distance of the extent"));

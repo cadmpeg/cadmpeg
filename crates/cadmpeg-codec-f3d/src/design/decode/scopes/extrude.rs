@@ -1541,12 +1541,35 @@ fn two_sided_shifted_extents(
         }
     }
     let side_extents @ [first, second] = general?;
+    if slots_end_before_through_all(bytes, shifted, reference_members) == Some(true) {
+        return None;
+    }
     (zeros_in(bytes, at(150)?..at(first)?)
         && zeros_in(bytes, at(170)?..at(second)?)
         && [139, 159, 182]
             .into_iter()
             .all(|offset| member(offset) == Some(true)))
     .then_some(side_extents)
+}
+
+/// Whether the side extents behind the seven slots of a two-sided form are a
+/// through-all side and a side of a distance or through all. Such a frame is a
+/// slotted frame of the current layout, and the words at the offsets of the
+/// two-sided distance form are the counts of its group lists.
+fn slots_end_before_through_all(
+    bytes: &[u8],
+    shifted: &Shifted,
+    reference_members: &[u32],
+) -> Option<bool> {
+    let slots = shifted
+        .operation_offset()?
+        .checked_add(extrude_fields::LEN)?;
+    let first = member_slots_end(bytes, slots, reference_members)?;
+    let second = first.checked_add(extrude_extent_pair::SECOND_SIDE_EXTENT)?;
+    Some(matches!(
+        u32_pair_at(bytes, [first, second])?,
+        [1, 4] | [4, 1 | 4]
+    ))
 }
 
 fn exact_class_338_two_sided_distance_extrude_prologue(

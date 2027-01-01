@@ -136,6 +136,22 @@ fn a_through_all_side_and_a_distance_run_from_the_profile_plane_or_start_at_the_
 }
 
 #[test]
+fn a_distance_on_the_through_all_side_is_where_that_side_starts() {
+    let form = || to(DesignExtrudeExtent::TwoSidedDistanceThroughAll);
+    let ahead = stated(form(), &[("AlongDistance", "mm", 0.6)], &[]);
+    assert_eq!(ahead.reversed, Some(false));
+    assert_eq!(ahead.start, TravelStart::ProfilePlane);
+    assert_eq!(
+        ahead.sides,
+        TravelSides::Two(distance(6.0), TravelEnd::ThroughAll)
+    );
+    let behind = stated(form(), &[("AlongDistance", "mm", -0.6)], &[]);
+    assert_eq!(behind.reversed, Some(true));
+    assert_eq!(behind.start, TravelStart::Offset(-6.0));
+    assert_eq!(behind.sides, TravelSides::One(TravelEnd::ThroughAll));
+}
+
+#[test]
 fn two_distances_of_opposite_sign_leave_one_side_between_them() {
     let travel = stated(
         to(DesignExtrudeExtent::TwoSidedDistance),
