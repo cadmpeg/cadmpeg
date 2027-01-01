@@ -42,6 +42,8 @@ use cadmpeg_ir::transform::Transform;
 use super::trace::{Outlines, MAX_TRACE_STEPS_PER_ITEM};
 use crate::support::Support;
 
+mod corners;
+
 const ORIGIN: Point3 = Point3 {
     x: 0.0,
     y: 0.0,

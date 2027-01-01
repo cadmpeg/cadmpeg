@@ -939,7 +939,7 @@ pub(crate) mod hole_prop_data {
 
 /// Byte offsets for the `hole_2d` record.
 ///
-/// Spec §7.2. Record length 48 B.
+/// Spec §7.2. Record length 74 B.
 pub(crate) mod hole_2d {
     /// Offset of `x` (`f64`, little-endian). Spec §7.2.
     pub(crate) const X: usize = 8;
@@ -947,6 +947,9 @@ pub(crate) mod hole_2d {
     pub(crate) const Y: usize = 16;
     /// Offset of `bore_diameter` (`f64`, little-endian). Spec §7.2.
     pub(crate) const BORE_DIAMETER: usize = 40;
+    /// Offset of `radius` (`f64`, little-endian). Spec §7.2.
+    #[cfg(test)]
+    pub(crate) const RADIUS: usize = 66;
 }
 
 /// Byte offsets for the `hole_thread` record.

@@ -565,10 +565,11 @@ Older type declarations use `PartObject`, `GrouFeatureObject`,
 `CLSID_JMConstruction` and `CLSID_JMKeyPointExtent` layouts under
 `feature.legacy-operands-assumed`.
 `ProfileSet Object`, `Profile Object`, `Profile2d Object`, `Line Object`, `Circle Object`,
-`Arc Object`, `Hole2d Object`, `ReferenceAxisObject` and
-`Rectangular Pattern Object` use `CLSID_JProfileSet`, `CLSID_JProfile`, `CLSID_JProfile2d`,
+`Arc Object`, `Hole2d Object`, `Point Object`, `BspCurve Object`,
+`ReferenceAxisObject` and `Rectangular Pattern Object` use `CLSID_JProfileSet`, `CLSID_JProfile`, `CLSID_JProfile2d`,
 `CLSID_JLine2d`, `CLSID_JCircle2d`, `CLSID_JArc2d`,
-`CLSID_JHole2d`, `CLSID_JMRefAxis` and `CLSID_JPattern2d` layouts under
+`CLSID_JHole2d`, `CLSID_JPoint2d`, `CLSID_JBspCurve2d`, `CLSID_JMRefAxis` and
+`CLSID_JPattern2d` layouts under
 that assumption. The decoder charges the code when an object of one of
 these classes is in the features, assembly patterns or drawing dimensions
 that it reads, with or without a `PartObject` declaration.
@@ -1012,7 +1013,7 @@ less by whole turns, so that it is below the end angle.
 
 For `CLSID_JLine2d`, `CLSID_JCircle2d` and `CLSID_JArc2d`, the role word
 `0x80000016` marks construction geometry and `0x80000018` marks a construction
-centerline.
+centerline. Any other role word marks neither.
 
 A member of class `Elliptical Arc Object` or `CLSID_JEllipArc2d` is an arc of
 an ellipse, in an object of 71 bytes. Lengths are in the profile frame:
@@ -1258,8 +1259,9 @@ read.
 A profile member list holds curve objects alongside keypoint, constraint and
 dimension objects. Each keypoint selector names a point of a curve in its
 stored coordinates: `0x1` selects the stored start, `0x2` selects the stored
-end, `0x4` selects the centre (or the point itself for `CLSID_JHole2d`), and
-`0x20` selects the midpoint of a line, arc or bounded elliptical arc. For a
+end, `0x4` selects the centre (or the point itself for `CLSID_JHole2d`),
+`0x20` selects the midpoint of a line, arc or bounded elliptical arc, and
+`0x40` selects a `CLSID_JPoint2d` itself. For a
 clockwise arc or elliptical arc (direction `0`, §5.2), `0x1` maps to the
 canonical counterclockwise end and `0x2` maps to the canonical start.
 
@@ -1403,7 +1405,7 @@ the other keypoint selectors. The point number of a hole position is an
 assumption from the point indices of the dimension operands below. The decoder
 also assumes these point numbers:
 
-- `0` with `0x4` for a `CLSID_JPoint2d` member
+- `0` with `0x4` or `0x40` for a `CLSID_JPoint2d` member
 - the numbers of a circular arc for an elliptical arc
 - `0` with `0x1` for the start and `1` with `0x2` for the end of a spline
 
@@ -1450,6 +1452,7 @@ number and not by a selector. The number gives this selector:
 | line | start (`0x1`) | end (`0x2`) | midpoint (`0x20`) |
 | arc | centre (`0x4`) | stored start (`0x1`) | stored end (`0x2`) |
 | circle, `CLSID_JHole2d` | centre (`0x4`) | | |
+| `CLSID_JPoint2d` | the point (`0x40`) | | |
 
 A shared-point or alignment record of 26 or 30 bytes stores:
 
@@ -1670,6 +1673,29 @@ decides the reading, and the bit decides only without such a circle. The
 trailing set value of a driven dimension can be zero and then states no
 diameter. Another trailing value that is not positive keeps the dimension
 unread.
+
+A diameter dimension with one operand can name a hole position (§7.2). The
+header value is then the radius of the hole position, and its bore diameter
+takes the place of the diameter of the circle in the rules above. The sketch
+states a hole position as a point, which has no diameter. The hole step that
+uses the hole position states the size as its bore diameter. A formula record that
+gives the dimension its value repeats the variable that the hole diameter slot
+of the step names. The decoder adds no constraint and no loss for the dimension
+when all these conditions hold:
+
+- A listed `JMHoleFunction` step uses a profile that holds the hole position. The
+  dimension can be in another profile: one profile of an older save can hold the
+  dimensions of the hole positions of several steps.
+- The step states a bore diameter, as a literal or as a parameter with a value.
+- The diameter of the dimension agrees with that bore diameter and with the bore
+  diameter of the hole position, within 1e-6 m.
+
+In all other cases the dimension stays unread in `sketch.relations-unread`. The
+reason tells that no hole step uses the hole position, that the step states no bore
+diameter, or that the values do not agree. A driven dimension can keep an old
+value that agrees with no field of the hole position. It stays unread for the
+last reason. The record form of the dimension does not change this rule, and
+the dimension does not charge `sketch.dimension-driving-assumed`.
 
 A record of an older save stores `n` at one of these offsets:
 
@@ -2622,7 +2648,9 @@ charges `feature.dressup-unread`.
 Each `CLSID_JHole2d` member of the profile is one hole position. Its `f64`
 values at object offsets 8 and 16 are the position x and y in the profile
 frame (§5.1). When present, the `f64` at object offset 40 is the bore diameter
-cut in the solid, in metres.
+cut in the solid, in metres, and the `f64` at object offset 66 is the radius of
+that bore. A diameter dimension of a hole position repeats the bore diameter
+(§5.5).
 
 For a start away from the profile plane, each position construction keeps its
 sketch point in stored order with a `Whole` `Projection` input. A second input

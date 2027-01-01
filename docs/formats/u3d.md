@@ -99,7 +99,7 @@ When `meta_data_size > 0`, the Meta Data section starts with `pair_count: u32` f
 | `0xFFFFFF45` | Shading Modifier | Per-`shading_id` shader list mapping attached to a modifier chain for binding materials to whole meshes or per-face `TessellationTriangleGroup` partitions. |
 | `0xFFFFFF51`–`0xFFFFFF52`, `0xFFFFFF56` | Light, View, Motion Resources | Light, View, and Motion resource blocks. |
 | `0xFFFFFF53` | Lit Texture Shader | Shader attributes, alpha test/blend settings, shader channels, material reference, and texture layer references lowered onto CADIR `Appearance::textures` when backed by embedded PNG/JPEG assets. |
-| `0xFFFFFF54` | Material Resource | Ambient, diffuse, specular, emissive RGB triples, reflectivity, and opacity lowered to CADIR `Appearance` records. |
+| `0xFFFFFF54` | Material Resource | Ambient, diffuse, specular, emissive RGB triples, reflectivity, and opacity lowered to CADIR `Appearance` records. A value outside 0 to 1 is moved to the range and reported (`u3d/material.value-clamped`). |
 | `0xFFFFFF55` | Texture Declaration | ECMA-363 §9.8.5 texture metadata (name, dimensions, image type, continuation descriptors with compression code `1`=24-bit JPEG, `2`=PNG, `3`=8-bit JPEG, `4`=TIFF, channel masks, byte count, and external URL flag). |
 | `0xFFFFFF5C` | Texture Continuation | ECMA-363 §9.8.6 embedded image payload bytes validated by magic signature and stored as CADIR `Asset` records (external URLs, TIFF, missing continuations, and corrupt signatures emit `u3d/shading.resources-pending`). |
 

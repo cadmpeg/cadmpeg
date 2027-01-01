@@ -58,46 +58,6 @@ pub(crate) fn decode(
     decode_over_routes(ctx, token, root, families::ROUTES, &mut refusal)
 }
 
-type MapId<'a> = dyn FnMut(&str) -> Result<String, CodecError> + 'a;
-
-struct EntityIds<'a, 'b, 'c> {
-    ctx: &'a DecodeContext<'b>,
-    map: &'a mut MapId<'c>,
-}
-
-impl cadmpeg_ir::arenas::home::EntityRewrite for EntityIds<'_, '_, '_> {
-    type Error = CodecError;
-
-    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, Self::Error> {
-        cadmpeg_ir::schema::rewrite::identities(self.ctx, entity, &mut self.map)
-    }
-}
-
-/// Passes each id of the records and annotations of `output` through `map`.
-fn map_ids(
-    ctx: &DecodeContext<'_>,
-    output: &mut families::FamilyOutput,
-    map: &mut MapId<'_>,
-) -> Result<(), CodecError> {
-    let geometry = std::mem::take(&mut output.ir.geometry);
-    let model = std::mem::take(&mut output.ir.model);
-    let mut entities = EntityIds { ctx, map };
-    output
-        .ir
-        .geometry
-        .extend_rewritten(geometry, &mut entities)?;
-    output.ir.model.extend_rewritten(model, &mut entities)?;
-    let unknowns = std::mem::take(&mut output.unknowns);
-    output.unknowns = cadmpeg_ir::schema::rewrite::identities(ctx, unknowns, &mut *map)?;
-    output
-        .annotations
-        .map_ids(map)?
-        .map_err(CodecError::malformed)
-}
-
 fn merge_standard_with_wire(
     ctx: &DecodeContext<'_>,
     mut standard: families::FamilyOutput,
@@ -106,10 +66,11 @@ fn merge_standard_with_wire(
     let vertices = standard.ir.geometry.vertices.len();
     let points = standard.ir.geometry.points.len();
     let mut occupied = BTreeSet::new();
-    map_ids(ctx, &mut standard, &mut |id| {
+    families::map_ids(ctx, &mut standard, &mut |id| {
         occupied.insert(id.to_owned());
         Ok(id.to_owned())
-    })?;
+    })?
+    .map_err(CodecError::malformed)?;
     let mut ids = std::collections::BTreeMap::new();
     fallback.ir.geometry.curves.retain(|curve| {
         if let Some(existing) = standard
@@ -132,7 +93,7 @@ fn merge_standard_with_wire(
     let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::resume(fallback.annotations);
     annotations.retain_exactness(|id| !shared_curves.contains(id));
     fallback.annotations = annotations.build();
-    map_ids(ctx, &mut fallback, &mut |id| {
+    families::map_ids(ctx, &mut fallback, &mut |id| {
         if let Some(target) = ids.get(id) {
             return Ok(target.clone());
         }
@@ -150,33 +111,14 @@ fn merge_standard_with_wire(
         occupied.insert(target.clone());
         ids.insert(id.to_owned(), target.clone());
         Ok(target)
-    })?;
-    for loss in &mut fallback.report.losses {
-        cadmpeg_ir::unknown::part::rescope_give_up(loss, |id| {
-            Ok(ids.get(id).map_or_else(|| id.to_owned(), String::clone))
-        })?;
-    }
-    standard.ir.geometry.append(fallback.ir.geometry);
-    standard.ir.model.append(fallback.ir.model);
-    standard
-        .annotations
-        .append(fallback.annotations)
+    })?
+    .map_err(CodecError::malformed)?;
+    let renamed = |id: &str| ids.get(id).cloned().unwrap_or_else(|| id.to_owned());
+    families::join(ctx, &mut standard, &mut fallback, &renamed, Some)?
         .map_err(CodecError::malformed)?;
-    standard.report.losses.extend(fallback.report.losses);
     standard.report.notes.extend(fallback.report.notes);
-
     standard.report.transfer = fallback.report.transfer;
     standard.unknowns.extend(fallback.unknowns);
-    for mut part in fallback.given_up {
-        part.rename_released(ctx, |id| {
-            ids.get(id).cloned().unwrap_or_else(|| id.to_owned())
-        })?;
-        standard.given_up.push(part);
-    }
-    standard.admitted_model_entities = standard
-        .admitted_model_entities
-        .checked_add(fallback.admitted_model_entities)
-        .ok_or_else(|| CodecError::malformed("admitted model entity count overflow"))?;
     if vertices > 0 || points > 0 {
         standard.report.losses.push(
             CatiaLossCode::TopologyStandardPointsUnlinked
@@ -1593,6 +1535,16 @@ fn decode_result(
         }
     }
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
+    if let Some(summary) = &scan.summary {
+        if !summary.disagreeing.is_empty() {
+            let properties: Vec<&str> = summary.disagreeing.iter().map(String::as_str).collect();
+            body.losses
+                .push(CatiaLossCode::SourceSummaryAmbiguous.note(format!(
+                    "CATPropertySets records disagree on {}; the first stated value was kept",
+                    properties.join(", ")
+                )));
+        }
+    }
     for &note in &scan.scan_notes {
         match note {
             crate::container::ScanNote::PreviewUnreadable => {
@@ -1601,14 +1553,9 @@ fn decode_result(
                     "the outer CATPreview stream holds non-zero bytes whose JPEG could not be read",
                 ));
             }
-            crate::container::ScanNote::SummaryAmbiguous => {
-                body.losses.push(CatiaLossCode::SourceSummaryAmbiguous.note(
-                    "outer CATPropertySets streams store conflicting document summaries; none was kept",
-                ));
-            }
             crate::container::ScanNote::DocumentNameAmbiguous => {
                 body.losses.push(CatiaLossCode::SourceDocumentNameAmbiguous.note(
-                    "multiple CATStorageProperty identity blocks disagree on the document name; none was kept",
+                    "CATStorageProperty identity blocks disagree on the document name; the first stated name was kept",
                 ));
             }
             crate::container::ScanNote::NestedStoreBounded => {

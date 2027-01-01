@@ -10,6 +10,7 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum IfcLossCode {
     HeaderNoncanonical,
     SyntaxSkipped,
+    EntityRepeated,
     SchemaUnknown,
     DataScanCapped,
     GeometryPending,
@@ -23,6 +24,7 @@ pub(crate) enum IfcLossCode {
     PropertyUnsupported,
     MaterialUnsupported,
     StyleUnsupported,
+    MaterialValueClamped,
 }
 }
 
@@ -34,6 +36,7 @@ impl IfcLossCode {
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
             Self::SyntaxSkipped => ("syntax.skipped", LossTaxonomy::DecodeDiagnostic),
+            Self::EntityRepeated => ("entity.repeated", LossTaxonomy::DecodeDiagnostic),
             Self::SchemaUnknown => ("schema.unknown", LossTaxonomy::DecodeDiagnostic),
             Self::DataScanCapped => ("data.scan-capped", LossTaxonomy::DecodeDiagnostic),
             Self::GeometryPending => (
@@ -62,6 +65,10 @@ impl IfcLossCode {
                 ("material.unsupported", LossTaxonomy::MetadataNotTransferred)
             }
             Self::StyleUnsupported => ("style.unsupported", LossTaxonomy::MetadataNotTransferred),
+            Self::MaterialValueClamped => (
+                "material.value-clamped",
+                LossTaxonomy::MaterialNotTransferred,
+            ),
         }
     }
 
@@ -88,6 +95,7 @@ mod tests {
         let expected = [
             (IfcLossCode::HeaderNoncanonical, "header.noncanonical"),
             (IfcLossCode::SyntaxSkipped, "syntax.skipped"),
+            (IfcLossCode::EntityRepeated, "entity.repeated"),
             (IfcLossCode::SchemaUnknown, "schema.unknown"),
             (IfcLossCode::DataScanCapped, "data.scan-capped"),
             (IfcLossCode::GeometryPending, "geometry.decode-pending"),
@@ -101,6 +109,7 @@ mod tests {
             (IfcLossCode::PropertyUnsupported, "property.unsupported"),
             (IfcLossCode::MaterialUnsupported, "material.unsupported"),
             (IfcLossCode::StyleUnsupported, "style.unsupported"),
+            (IfcLossCode::MaterialValueClamped, "material.value-clamped"),
         ];
         assert_eq!(IfcLossCode::ALL.len(), expected.len());
         let mut seen = BTreeSet::new();

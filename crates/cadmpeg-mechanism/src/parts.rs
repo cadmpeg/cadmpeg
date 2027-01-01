@@ -22,7 +22,7 @@ use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::physics::PhysicsTarget;
 use cadmpeg_ir::queries::joint_sides::{Attached, JointSides};
-use cadmpeg_ir::queries::placed::{placed_instances, EnumerationFailure};
+use cadmpeg_ir::queries::placed::{placed_instances, EnumerationFailure, Visited};
 use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -42,6 +42,8 @@ pub(crate) struct Component {
     pub(crate) unmeasured: bool,
     /// Whether neither the component nor one that holds it is hidden.
     pub(crate) shown: bool,
+    /// Whether the source fixes the component in the one that holds it.
+    grounded: Option<bool>,
 }
 
 /// A placed instance of a body.
@@ -77,6 +79,13 @@ pub(crate) struct Assembly {
     pub(crate) grounded: BTreeSet<usize>,
     /// Parts that the source holds together, each with the part it follows.
     pub(crate) tied: Vec<[usize; 2]>,
+    /// Components that state no placement and stand at the origin of their
+    /// owner.
+    pub(crate) at_origin: BTreeSet<OccurrenceId>,
+    /// Components that the current state holds out of the product.
+    pub(crate) absent: BTreeSet<OccurrenceId>,
+    /// Why the current state does not resolve in full.
+    pub(crate) unresolved: Vec<String>,
     /// Named components with more than one placement.
     pub(crate) repeated: BTreeSet<OccurrenceId>,
     /// Joints of a component that state no motion between two frames.
@@ -90,9 +99,22 @@ impl Assembly {
         let meshed = meshed(ir);
         let mut assembly = Self::default();
         let mut order = Vec::new();
-        let instances = placed_instances(ir, &mut |placed| {
-            let chain: Chain = placed.chain.iter().map(|step| step.id.clone()).collect();
-            let shown = placed.chain.iter().all(|step| step.visible != Some(false));
+        let instances = placed_instances(ir, &mut |visited| {
+            let placed = match visited {
+                Visited::Placed(placed) => placed,
+                Visited::Absent { chain, .. } => {
+                    let last = chain.last().map(|last| (*last).clone());
+                    assembly.absent.extend(last);
+                    return;
+                }
+                Visited::Unresolved { error, .. } => {
+                    assembly.unresolved.push(error.to_string());
+                    return;
+                }
+            };
+            let chain: Chain = placed.chain.iter().copied().cloned().collect();
+            let unstated = placed.placement.unstated();
+            assembly.at_origin.extend(unstated.cloned());
             if meshed.contains(placed.definition) {
                 assembly.meshed.insert(placed.definition.clone());
             }
@@ -102,9 +124,10 @@ impl Assembly {
                 Component {
                     chain,
                     definition: placed.definition.clone(),
-                    placement: placed.placement,
+                    placement: placed.placement.or_from_origins(),
                     unmeasured: !placed.held || meshed.contains(placed.definition),
-                    shown,
+                    shown: placed.visible,
+                    grounded: placed.grounded,
                 },
             );
         })?;
@@ -144,7 +167,7 @@ impl Assembly {
             let body = PlacedBody {
                 body: instance.body.clone(),
                 chain,
-                placement: instance.placement,
+                placement: instance.placement.or_from_origins(),
             };
             match part.filter(|_| !rigid.contains(instance.body)) {
                 Some(part) => assembly.parts[part].bodies.push(body),
@@ -232,6 +255,12 @@ impl Assembly {
 }
 
 impl Component {
+    /// The occurrence that places the component; `None` for the root
+    /// definition.
+    pub(crate) fn occurrence(&self) -> Option<&OccurrenceId> {
+        self.chain.last()
+    }
+
     fn target(&self) -> PhysicsTarget {
         match self.chain.last() {
             Some(occurrence) => PhysicsTarget::Occurrence {
@@ -400,16 +429,13 @@ impl Relations {
                 _ => {}
             }
         }
-        for scope in &ir.design.scopes {
-            for (occurrence, state) in &scope.occurrences {
-                let states = match state.grounded {
-                    Some(true) => &mut relations.grounded,
-                    Some(false) => &mut relations.loose,
-                    None => continue,
-                };
-                let placed = chains.get(occurrence).into_iter().flatten();
-                states.extend(placed.map(|chain| (*chain).clone()));
-            }
+        for component in components.values() {
+            let states = match component.grounded {
+                Some(true) => &mut relations.grounded,
+                Some(false) => &mut relations.loose,
+                None => continue,
+            };
+            states.insert(component.chain.clone());
         }
         let grounded = relations.grounded.iter();
         relations.holders = grounded

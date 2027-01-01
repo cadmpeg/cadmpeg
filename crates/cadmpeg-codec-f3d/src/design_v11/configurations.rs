@@ -94,6 +94,10 @@ pub(crate) fn rows(
                 parameters: &records.design_parameters,
                 owners: &records.design_parameter_owners,
                 scopes: &records.design_parameter_scopes,
+                operations: crate::design::features::operations(
+                    &records.design_parameter_scopes,
+                    records.order_records(),
+                ),
                 document: Some(&prefix),
             },
             parameters: &stated_parameters,

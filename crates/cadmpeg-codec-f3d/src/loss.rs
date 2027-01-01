@@ -552,6 +552,8 @@ pub(crate) enum F3dLossCode {
     MaterialTextureAmbiguous => ("material.texture-ambiguous", Warning, MaterialNotTransferred),
     MaterialGuidAmbiguous => ("material.guid-ambiguous", Warning, MaterialNotTransferred),
     MaterialTransparencyInvalid => ("material.transparency-invalid", Warning, MaterialNotTransferred),
+    /// A stored colour alpha is outside 0 to 1; the colour is kept opaque.
+    MaterialAlphaRefused => ("material.alpha-refused", Warning, MaterialNotTransferred),
     FaceAppearanceAmbiguous => ("material.face-appearance-ambiguous", Warning, AppearanceReduced),
     FaceAppearanceUnresolved => ("material.face-appearance-unresolved", Warning, AppearanceReduced),
     FaceAppearanceUnread => ("material.face-appearance-unread", Warning, AppearanceReduced),
@@ -1656,6 +1658,7 @@ mod tests {
                 "material.texture-ambiguous",
                 "material.guid-ambiguous",
                 "material.transparency-invalid",
+                "material.alpha-refused",
                 "material.face-appearance-ambiguous",
                 "material.face-appearance-unresolved",
                 "material.face-appearance-unread",

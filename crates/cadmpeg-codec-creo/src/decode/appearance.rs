@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -417,12 +418,9 @@ fn element_rows(
             )));
             break;
         };
-        owners
-            .entry(row.owner)
-            .and_modify(|value: &mut Option<Element>| {
-                *value = value.filter(|previous| previous.indices == row.indices);
-            })
-            .or_insert(Some(row));
+        insert_agreeing(&mut owners, row.owner, row, |previous, next| {
+            previous.indices == next.indices
+        });
     }
     owners
 }

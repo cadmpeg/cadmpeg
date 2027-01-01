@@ -52,6 +52,7 @@ pub(crate) fn ordinals<'a>(
                 order.positions.extend(found.positions);
                 order.datum_envelopes.extend(found.datum_envelopes);
                 order.leaders.extend(found.leaders);
+                order.operations.extend(found.operations);
                 order.items.extend(found.items);
             }
             Err(error) => order.unread_streams.push((stream_name, error.to_string())),
@@ -59,6 +60,28 @@ pub(crate) fn ordinals<'a>(
     }
     order.unread_streams.sort_unstable();
     order
+}
+
+/// The linked scopes that state the operation of a timeline item, by the
+/// stream and the record of the item (f3d.md, Linked-scope table).
+pub(crate) type Operations<'a> = HashMap<(&'a str, u32), &'a DesignParameterScope>;
+
+pub(crate) fn operations<'a>(
+    scopes: &'a [DesignParameterScope],
+    records: OrderRecords<'_>,
+) -> Operations<'a> {
+    if scopes.iter().all(|scope| scope.linked_scopes.is_empty()) {
+        return Operations::new();
+    }
+    let items = ordinals(scopes, records).operations;
+    scopes
+        .iter()
+        .filter_map(|scope| {
+            let stream = native_stream(&scope.id)?;
+            let item = items.get(&(stream, scope.record_index))?;
+            Some(((stream, *item), scope))
+        })
+        .collect()
 }
 
 pub(crate) fn read<'a>(
@@ -75,7 +98,8 @@ pub(crate) fn read<'a>(
             losses.push(note);
         }
     }
-    let leaders = leaders(scopes, ordinals);
+    let leaders = item_scopes(scopes, &ordinals.leaders);
+    let operations = item_scopes(scopes, &ordinals.operations);
     scopes
         .iter()
         .filter_map(|scope| {
@@ -84,6 +108,26 @@ pub(crate) fn read<'a>(
             let placement = (scope.kind() == DesignFeatureKind::Sketch)
                 .then(|| exact_scope_placement(scope, placements))
                 .flatten();
+            if let Some(item) = operations.get(scope.id.as_str()) {
+                if let Some(flags) = item.tail_flags {
+                    losses.extend(tail_flag_assumption_notes(
+                        &DesignScopeTailFlags {
+                            no_result: false,
+                            ..flags
+                        },
+                        &format!("scope {}", item.id),
+                        false,
+                    ));
+                }
+                return Some(Feature {
+                    scope,
+                    id: neutral_feature_id(scope),
+                    ordinal,
+                    name: name(item, losses),
+                    suppressed: suppressed(item, &mut Vec::new()),
+                    sketch: None,
+                });
+            }
             if let Some(item) = leaders.get(scope.id.as_str()) {
                 return Some(Feature {
                     scope,
@@ -113,11 +157,12 @@ pub(crate) fn read<'a>(
         .collect()
 }
 
-fn leaders<'a>(
+/// The scope of the item that `items` names for each scope.
+fn item_scopes<'a>(
     scopes: &'a [DesignParameterScope],
-    ordinals: &ScopeOrder<'_>,
+    items: &HashMap<(&str, u32), u32>,
 ) -> HashMap<&'a str, &'a DesignParameterScope> {
-    if ordinals.leaders.is_empty() {
+    if items.is_empty() {
         return HashMap::new();
     }
     let by_record = scopes
@@ -128,7 +173,7 @@ fn leaders<'a>(
         .iter()
         .filter_map(|scope| {
             let stream = native_stream(&scope.id)?;
-            let item = ordinals.leaders.get(&(stream, scope.record_index))?;
+            let item = items.get(&(stream, scope.record_index))?;
             Some((scope.id.as_str(), *by_record.get(&(stream, *item))?))
         })
         .collect()
@@ -138,7 +183,7 @@ pub(crate) fn linked_features(
     scopes: &[DesignParameterScope],
     ordinals: &ScopeOrder<'_>,
 ) -> BTreeMap<FeatureId, BTreeSet<FeatureId>> {
-    let leaders = leaders(scopes, ordinals);
+    let leaders = item_scopes(scopes, &ordinals.leaders);
     let mut linked = BTreeMap::<_, BTreeSet<_>>::new();
     for scope in scopes {
         if let Some(item) = leaders.get(scope.id.as_str()) {

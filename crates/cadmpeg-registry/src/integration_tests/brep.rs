@@ -2,6 +2,7 @@
 //! Standalone `BRep` files decoded by `cadmpeg-brep` and written through the
 //! shape writer of `cadmpeg-codec-freecad`.
 
+use std::collections::BTreeSet;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -12,6 +13,7 @@ use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{CadIr, DecodeOptions};
+use cadmpeg_test_support::product_state::{self, documents, Extent, StatedProduct};
 
 use crate::{build_encoder, DetectionOutcome, Format, InputCatalog};
 
@@ -45,6 +47,23 @@ fn write(ir: &CadIr) -> Vec<u8> {
     bytes
 }
 
+fn read(bytes: &[u8]) -> CadIr {
+    let arena = DecodeArena::new();
+    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default())
+        .expect("admit B-rep file");
+    let catalog = InputCatalog::with_builtins();
+    let DetectionOutcome::Detected { codec, .. } =
+        catalog.detect(&ctx, root).expect("detect B-rep file")
+    else {
+        panic!("the file is not detected")
+    };
+    codec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("read B-rep file")
+        .into_parts()
+        .0
+}
+
 /// The curves and the surfaces that a file states, in one order. The order of
 /// the records in a file follows the ids of the document, which state no order.
 fn carriers(file: &[u8]) -> Vec<&str> {
@@ -58,20 +77,7 @@ fn carriers(file: &[u8]) -> Vec<&str> {
 #[test]
 fn a_solid_survives_the_file() {
     let bytes = write(&cube(5.0));
-    let arena = DecodeArena::new();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-        .expect("admit B-rep file");
-    let catalog = InputCatalog::with_builtins();
-    let DetectionOutcome::Detected { codec, .. } =
-        catalog.detect(&ctx, root).expect("detect B-rep file")
-    else {
-        panic!("the file is not detected")
-    };
-    let ir = codec
-        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
-        .expect("read B-rep file")
-        .into_parts()
-        .0;
+    let ir = read(&bytes);
     assert_eq!(ir.source.as_ref().expect("source").format(), "brep");
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
@@ -122,20 +128,7 @@ fn placed_instances_write_a_compound() {
     let text = std::str::from_utf8(&bytes).expect("utf-8");
     assert!(text.contains("Locations 2\n"), "{text}");
 
-    let arena = DecodeArena::new();
-    let (ctx, root_view) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-        .expect("admit B-rep compound");
-    let catalog = InputCatalog::with_builtins();
-    let DetectionOutcome::Detected { codec, .. } =
-        catalog.detect(&ctx, root_view).expect("detect compound")
-    else {
-        panic!("compound is not detected")
-    };
-    let decoded = codec
-        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
-        .expect("read B-rep compound")
-        .into_parts()
-        .0;
+    let decoded = read(&bytes);
     // One body per root shape: a compound of solids is a solid with one region
     // for each of them (`freecad_fcstd.md` §7).
     let [body] = decoded.geometry.bodies.as_slice() else {
@@ -164,4 +157,63 @@ fn placed_instances_write_a_compound() {
     corners.sort_by(|a, b| a.partial_cmp(b).expect("finite corner"));
     expected.sort_by(|a, b| a.partial_cmp(b).expect("finite corner"));
     assert_eq!(corners, expected);
+}
+
+/// The corners of the boxes that a file of `ir` holds.
+fn written_corners(ir: &CadIr) -> BTreeSet<[i64; 3]> {
+    let read = read(&write(ir));
+    let points = read.geometry.points.iter();
+    points
+        .map(|point| {
+            let at = point.position().get();
+            Extent::of([[at.x, at.y, at.z]], true).low
+        })
+        .collect()
+}
+
+fn corners(boxes: &[Extent]) -> BTreeSet<[i64; 3]> {
+    let corners = boxes.iter().flat_map(|held| {
+        (0..8).map(|corner| {
+            std::array::from_fn(|axis| [held.low, held.high][(corner >> axis) & 1][axis])
+        })
+    });
+    corners.collect()
+}
+
+#[test]
+fn a_file_shows_the_product_that_the_document_states() {
+    let placed = |stated: &StatedProduct| {
+        let mut current = stated.current.iter();
+        current.all(|held| held.visible && held.placement.is_some())
+    };
+    for stated in documents().into_iter().filter(placed) {
+        assert_eq!(
+            written_corners(&stated.ir),
+            corners(&product_state::extents(&stated.current)),
+            "{}",
+            stated.name
+        );
+    }
+}
+
+/// The sub-assembly `arm-1` states no placement, and the file takes the
+/// origin of the root for it.
+#[test]
+fn an_instance_without_a_placement_stands_at_the_origin_of_its_owner_with_a_loss() {
+    let stated = documents()
+        .into_iter()
+        .find(|stated| stated.name == "an unstated placement")
+        .expect("the document");
+    let short = Extent::of([[0.0; 3], [10.0, 20.0, 10.0]], true);
+    let tall = Extent::of([[40.0, 0.0, 0.0], [50.0, 20.0, 20.0]], true);
+    assert_eq!(written_corners(&stated.ir), corners(&[short, tall]));
+    let plan = build_encoder(Format::Brep)
+        .plan(EncodeInput::new(&stated.ir, None))
+        .expect("plan");
+    let mut codes = plan
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.to_string());
+    assert!(codes.any(|code| code == "fcstd/writer.placement-assumed"));
 }

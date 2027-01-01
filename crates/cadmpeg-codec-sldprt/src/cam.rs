@@ -3,6 +3,7 @@
 mod records;
 
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Magnification;
 
 use crate::container::ContainerScan;
 use crate::loss::SldprtLossCode;
@@ -184,8 +185,10 @@ fn transfer_member(
 
     let stock = match records::stock_offsets(&declarations) {
         Some(offsets) => {
-            let dimensions =
-                offsets.map(|value| Length::new(value * 1000.).map(Dimension::Literal));
+            let dimensions = offsets.map(|value| {
+                Length::new(value * Magnification::MILLIMETERS_PER_METER.get())
+                    .map(Dimension::Literal)
+            });
             if dimensions.iter().any(Option::is_none) {
                 notes.push(SldprtLossCode::CamStockValueUnsupported.note(format!(
                     "CAM stock offsets in metres {offsets:?} exceed the model's length range"

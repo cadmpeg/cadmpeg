@@ -64,27 +64,81 @@ fn only_used_vertices_are_numbered_in_first_use_order_per_face() {
 
 #[test]
 fn cylinder_mesh_options_include_cylinder_radius() {
-    use cadmpeg_ir::geometry::analytic::CylinderSurface;
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-    use cadmpeg_ir::index::ModelIndex;
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::PositiveLength;
-    use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3};
-    use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds, LoopBoundary, LoopRing};
+    assert_radius_reaches_the_chord(wide_cylinder());
+}
 
-    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let cyl = CylinderSurface::new(
+#[test]
+fn placed_cylinder_mesh_options_include_cylinder_radius() {
+    use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry};
+
+    let placed = PlacedSurface::try_new(
+        Box::new(wide_cylinder()),
+        cadmpeg_ir::transform::Transform::identity(),
+    )
+    .unwrap();
+    assert_radius_reaches_the_chord(SolvedSurfaceGeometry::Transformed(placed));
+}
+
+#[test]
+fn placed_cone_mesh_options_include_the_radius_at_the_face() {
+    use cadmpeg_ir::geometry::analytic::ConeSurface;
+    use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    // The apex lies 1000 below the face after the placement, so only the
+    // heights of the face give the cone its width.
+    let cone = ConeSurface::try_new(
+        Point3::new(0.0, 0.0, -500.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        0.0,
+        1.0,
+        std::f64::consts::FRAC_PI_4,
+    )
+    .unwrap();
+    let placement = cadmpeg_ir::transform::Transform::affine([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, -500.0],
+    ])
+    .unwrap();
+    let placed =
+        PlacedSurface::try_new(Box::new(SolvedSurfaceGeometry::Cone(cone)), placement).unwrap();
+    // The apex and the face points alone give a chord of less than 3.
+    assert_chord_exceeds(SolvedSurfaceGeometry::Transformed(placed), 5.0);
+}
+
+/// A cylinder of radius 1000.
+fn wide_cylinder() -> cadmpeg_ir::geometry::SolvedSurfaceGeometry {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, PositiveLength};
+
+    cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(CylinderSurface::new(
         FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
         OrthonormalFrame3::new(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
         PositiveLength::new(1000.0).unwrap(),
-    );
+    ))
+}
+
+fn assert_radius_reaches_the_chord(surface: cadmpeg_ir::geometry::SolvedSurfaceGeometry) {
+    assert_chord_exceeds(surface, 1.0);
+}
+
+fn assert_chord_exceeds(surface: cadmpeg_ir::geometry::SolvedSurfaceGeometry, chord: f64) {
+    use cadmpeg_ir::geometry::SurfaceGeometry;
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds, LoopBoundary, LoopRing};
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let body = ir.geometry.bodies[0].clone();
     let face = ir.geometry.faces[0].clone();
     let loop_id = face.loops.stated().next().unwrap().clone();
     let surface_id = face.surface.clone();
     ir.geometry.surfaces.retain(|s| s.id == surface_id);
-    ir.geometry.surfaces[0].geometry =
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cyl));
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(surface);
     let v0 = ir.geometry.vertices[0].clone();
     let v1 = ir.geometry.vertices[1].clone();
     let p0 = v0.point.clone();
@@ -121,17 +175,60 @@ fn cylinder_mesh_options_include_cylinder_radius() {
     let index = ModelIndex::build(&ir);
     let options = cadmpeg_tessellate::display_options(&index, &body.id);
     assert!(
-        options.chord > 1.0,
-        "expected chord reflecting cylinder radius 1000, got {}",
+        options.chord > chord,
+        "expected chord reflecting radius 1000, got {}",
         options.chord
     );
 }
 
 #[test]
 fn uncached_axis_revolution_mesh_options_include_profile_radius() {
-    use cadmpeg_ir::geometry::analytic::CircleCurve;
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
+
+    assert_profile_radius_reaches_the_chord(|profile| {
+        ProceduralSurfaceDefinition::AxisRevolution(
+            AxisRevolutionSurfaceConstruction::try_new(
+                profile,
+                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap(),
+        )
+    });
+}
+
+#[test]
+fn uncached_revolution_mesh_options_include_profile_radius() {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction;
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+
+    assert_profile_radius_reaches_the_chord(|profile| {
+        let origin = FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)).unwrap();
+        let axis = UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)).unwrap();
+        ProceduralSurfaceDefinition::Revolution(
+            RevolutionSurfaceConstruction::try_new(
+                profile,
+                (origin, axis),
+                [0.0, std::f64::consts::TAU],
+                None,
+                None,
+                false,
+                None,
+            )
+            .unwrap(),
+        )
+    });
+}
+
+fn assert_profile_radius_reaches_the_chord(
+    definition: impl FnOnce(
+        cadmpeg_ir::ids::CurveId,
+    )
+        -> cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition,
+) {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SurfaceGeometry,
     };
@@ -158,15 +255,9 @@ fn uncached_axis_revolution_mesh_options_include_profile_radius() {
         profile_id.clone(),
         CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
     ));
-    let rev = AxisRevolutionSurfaceConstruction::try_new(
-        profile_id,
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-    )
-    .unwrap();
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         proc_id.clone(),
-        ProceduralSurfaceDefinition::AxisRevolution(rev),
+        definition(profile_id),
         None,
     ));
     ir.geometry.surfaces.retain(|s| s.id == surface_id);

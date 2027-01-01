@@ -9,6 +9,8 @@ use cadmpeg_test_support::detection::confidence;
 
 use crate::UrdfCodec;
 
+mod product_state;
+
 const MODEL: &[u8] = b"<?xml version=\"1.0\"?>\n<robot name=\"arm\"><link name=\"a\"/>\
     <link name=\"b\"/><joint name=\"c\" type=\"fixed\"/></robot>";
 

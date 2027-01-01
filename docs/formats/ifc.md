@@ -289,6 +289,9 @@ and reusable `IFCREPRESENTATIONMAP` definitions:
   styles take precedence over type-level styles and
   `IFCMATERIALDEFINITIONREPRESENTATION` material styles.
 
+  The decoder moves a colour channel or a transparency outside 0 to 1 to the
+  range and reports `ifc/material.value-clamped`.
+
 ## 8. `.ifczip` archive handling
 
 - Archive entries are validated against `MemberPath::Unsafe` before opening.
