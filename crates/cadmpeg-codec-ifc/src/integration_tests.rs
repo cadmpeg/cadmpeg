@@ -152,6 +152,31 @@ fn decodes_header_escapes_units_spatial_and_inventory_attributes() {
 }
 
 #[test]
+fn a_repeated_instance_number_names_each_statement_that_is_left_out() {
+    let source = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+        #1=IFCPERSON($,'first',$,$,$,$,$,$);\n\
+        #1=IFCPERSON($,'second',$,$,$,$,$,$);\n\
+        ENDSEC;\nEND-ISO-10303-21;\n";
+    let decoded = IfcCodec
+        .decode(
+            &mut Cursor::new(source.as_bytes()),
+            &DecodeOptions::default(),
+        )
+        .expect("decode");
+    let start = source.rfind("#1=").expect("second statement");
+    let end = source
+        .rfind("ENDSEC")
+        .map_or(0, |at| source[..at].rfind(';').map_or(0, |at| at + 1));
+    let note = decoded
+        .report()
+        .losses
+        .iter()
+        .find(|loss| IfcLossCode::EntityRepeated.matches(loss))
+        .expect("repeat loss");
+    assert!(note.message.contains(&format!("#1 (bytes {start}..{end})")));
+}
+
+#[test]
 fn emits_noncanonical_syntax_and_unknown_schema_losses() {
     let codec = IfcCodec;
     let missing_hdr = b"ISO-10303-21;\n\

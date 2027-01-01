@@ -87,21 +87,29 @@ pub(crate) fn decode_node(node_type: i64, bytes: &[u8]) -> Result<HistoryNode, S
     }
 }
 
+/// The children of the root: the one array of `[children]` or
+/// `[name, children]`, and otherwise the first array that names any node.
 fn decode_root_children(arr: &[MsgPackValue]) -> Result<Vec<i64>, String> {
-    if let Some(first_arr) = arr.first().and_then(MsgPackValue::as_array) {
-        return node_ids(first_arr.iter().map(MsgPackValue::as_i64));
+    let read = |items: &[MsgPackValue]| node_ids(items.iter().map(MsgPackValue::as_i64));
+    let slot = match arr {
+        [only] => Some(only),
+        [name, children] if name.as_str().is_some() => Some(children),
+        _ => None,
+    };
+    if let Some(children) = slot.and_then(MsgPackValue::as_array) {
+        return read(children);
     }
-    if arr.first().and_then(MsgPackValue::as_str).is_some() {
-        if let Some(second_arr) = arr.get(1).and_then(MsgPackValue::as_array) {
-            return node_ids(second_arr.iter().map(MsgPackValue::as_i64));
+    let mut empty_or_unread = None;
+    for children in arr.iter().filter_map(MsgPackValue::as_array) {
+        match read(children) {
+            Ok(ids) if !ids.is_empty() => return Ok(ids),
+            other => {
+                empty_or_unread.get_or_insert(other);
+            }
         }
     }
-    for item in arr {
-        if let Some(child_arr) = item.as_array() {
-            return node_ids(child_arr.iter().map(MsgPackValue::as_i64));
-        }
-    }
-    Err("MessagePack root node contains no child array".to_owned())
+    empty_or_unread
+        .unwrap_or_else(|| Err("MessagePack root node contains no child array".to_owned()))
 }
 
 fn decode_step_node(arr: &[MsgPackValue]) -> Result<HistoryNode, String> {

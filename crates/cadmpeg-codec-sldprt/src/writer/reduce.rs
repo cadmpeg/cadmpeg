@@ -6,6 +6,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -699,15 +700,12 @@ fn dangling_references(geometry: &cadmpeg_ir::brep::Topology) -> Vec<(&str, Stri
         .map(|row| row.id.as_str())
         .collect::<HashSet<_>>();
     let records = TopologyRecords::new(geometry);
-    let loop_faces = geometry
+    let faces = geometry
         .faces
         .iter()
-        .flat_map(|face| {
-            face.loops
-                .stated()
-                .map(move |loop_| (loop_.as_str(), face.id.as_str()))
-        })
-        .collect::<HashMap<_, _>>();
+        .map(|face| (&face.id, face.id.as_str()))
+        .collect();
+    let loop_faces = loops_from_faces(&faces, &geometry.loops);
     let mut dangling = Vec::new();
     for face in &geometry.faces {
         if !surfaces.contains(face.surface.as_str()) {
@@ -735,7 +733,7 @@ fn dangling_references(geometry: &cadmpeg_ir::brep::Topology) -> Vec<(&str, Stri
         }
     }
     for coedge in &geometry.coedges {
-        let Some(&face) = loop_faces.get(coedge.owner_loop.as_str()) else {
+        let Some(&face) = loop_faces.get(&coedge.owner_loop) else {
             continue;
         };
         let Some(edge) = records.edges(coedge.edge.as_str()) else {

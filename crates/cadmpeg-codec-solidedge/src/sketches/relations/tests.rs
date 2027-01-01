@@ -65,6 +65,8 @@ const CLASSES: &[&str] = &[
     "LinkCns",
     "CLSID_JLinkCns2d",
     "TopologyProxyObject",
+    "Point Object",
+    "BspCurve Object",
 ];
 
 fn form(name: &str) -> u16 {

@@ -896,8 +896,12 @@ fn lift(
         let Ok(range) = ParameterInterval::new([low, high]) else {
             continue;
         };
+        let corners = candidate.geometry.breaks_between(low, high);
         if forward_geom && start_param < end_param {
-            if let Some(found) = fitted_lift(sides, target, range, along, &hints()?, at_raw)? {
+            let corners: Vec<f64> = corners.collect();
+            if let Some(found) =
+                fitted_lift(sides, target, (range, &corners), along, &hints()?, at_raw)?
+            {
                 return Ok(Some(Lift::Curve(found)));
             }
         } else if allow_reversed {
@@ -910,10 +914,19 @@ fn lift(
                 let fraction = (parameter - low) / (high - low);
                 at_raw(p_first + (p_last - p_first) * fraction)
             };
+            let mut corners: Vec<f64> = corners
+                .map(|corner| low + (corner - p_first) / (p_last - p_first) * (high - low))
+                .collect();
+            corners.sort_by(f64::total_cmp);
             let endpoint_miss = if forward_geom { along } else { against };
-            if let Some(found) =
-                fitted_lift(sides, target, range, endpoint_miss, &hints()?, at_mapped)?
-            {
+            if let Some(found) = fitted_lift(
+                sides,
+                target,
+                (range, &corners),
+                endpoint_miss,
+                &hints()?,
+                at_mapped,
+            )? {
                 return Ok(Some(Lift::Curve(found)));
             }
         }
@@ -959,7 +972,7 @@ fn lift_on_resolved(
 }
 
 fn collinear_curve(
-    range: ParameterInterval,
+    (range, corners): (ParameterInterval, &[f64]),
     at: &impl Fn(f64) -> Result<Option<Point3>, ResourceLimit>,
 ) -> Result<Option<cadmpeg_ir::geometry::nurbs::NurbsCurve>, ResourceLimit> {
     const LINEAR_TOL_MM: f64 = 1.0e-8;
@@ -968,8 +981,9 @@ fn collinear_curve(
         return Ok(None);
     };
     let chord = end.vector_from(start);
-    for step in 1..LIFT_STEPS {
-        let fraction = f64::from(step) / f64::from(LIFT_STEPS);
+    let samples = (1..LIFT_STEPS).map(|step| f64::from(step) / f64::from(LIFT_STEPS));
+    let corners = corners.iter().map(|corner| (corner - low) / (high - low));
+    for fraction in samples.chain(corners) {
         let Some(point) = at(low + (high - low) * fraction)? else {
             return Ok(None);
         };
@@ -990,20 +1004,34 @@ fn collinear_curve(
 fn fitted_lift(
     sides: &Sides<'_, '_, '_, '_>,
     target: &Target<'_>,
-    range: ParameterInterval,
+    (range, corners): (ParameterInterval, &[f64]),
     miss: f64,
     hints: &[Option<Hint<'_>>],
     at: impl Fn(f64) -> Result<Option<Point3>, ResourceLimit>,
 ) -> Result<Option<Completed>, CodecError> {
-    let linear = collinear_curve(range, &at)?;
+    // A corner where the sides give no point is left out.
+    let mut measured = Vec::with_capacity(corners.len());
+    for &corner in corners {
+        if at(corner)?.is_some() {
+            measured.push(corner);
+        }
+    }
+    let corners = measured.as_slice();
+    let linear = collinear_curve((range, corners), &at)?;
     let is_linear = linear.is_some();
-    let fit_curve = || {
+    let fit_from = |seeds: &[f64]| {
         fit_refusable_edge(
             range.endpoints(),
-            &[],
+            seeds,
             |parameter| Ok::<_, ResourceLimit>(at(parameter)?.map(<[f64; 3]>::from)),
             fit::FIT_TARGET_MM,
         )
+    };
+    // Next to a corner a span can have no point where the fit from the range
+    // alone has one.
+    let fit_curve = || match fit_from(corners)? {
+        None if !corners.is_empty() => fit_from(&[]),
+        found => Ok(found),
     };
     let Some(mut geometry) = (match linear {
         Some(curve) => Some(SolvedCurveGeometry::Nurbs(curve)),
@@ -1012,14 +1040,23 @@ fn fitted_lift(
         return Ok(None);
     };
     let [low, high] = range.endpoints();
+    // Each station, with whether it is a corner.
+    let mut stations: Vec<(f64, bool)> = (0..LIFT_STEPS)
+        .map(|step| ((f64::from(step) + 0.5) / f64::from(LIFT_STEPS), false))
+        .chain(
+            corners
+                .iter()
+                .map(|corner| ((corner - low) / (high - low), true)),
+        )
+        .collect();
+    stations.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut near = Vec::new();
     let mut check_midpoints =
         |geometry: &SolvedCurveGeometry| -> Result<Option<(f64, f64)>, ResourceLimit> {
             let mut max_distance = miss;
             let mut max_lift_error = 0.0_f64;
             near.clear();
-            for step in 0..LIFT_STEPS {
-                let fraction = (f64::from(step) + 0.5) / f64::from(LIFT_STEPS);
+            for &(fraction, corner) in &stations {
                 let parameter = low + (high - low) * fraction;
                 let point = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
                     sides.ctx, geometry, parameter,
@@ -1027,11 +1064,12 @@ fn fitted_lift(
                 let (Some(point), Some(lifted)) = (point, at(parameter)?) else {
                     return Ok(None);
                 };
-                let Some(gap) = hinted_distance(sides, hints, fraction, point.get(), &mut near)?
-                else {
-                    return Ok(None);
-                };
                 let lift_error = point.get().distance(lifted);
+                let gap = match hinted_distance(sides, hints, fraction, point.get(), &mut near)? {
+                    Some(gap) => gap,
+                    None if corner => 0.0,
+                    None => return Ok(None),
+                };
                 max_distance = max_distance.max(gap).max(lift_error);
                 max_lift_error = max_lift_error.max(lift_error);
             }

@@ -12,7 +12,7 @@ use cadmpeg_ir::physics::material_data::{MaterialData, MaterialFamily, MaterialP
 use cadmpeg_ir::physics::CUBIC_MM_PER_CUBIC_M;
 use serde_json::{Map, Value};
 
-const MM_PER_M: f64 = 1.0e3;
+const MM_PER_M: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 
 /// A field name of a card with its neutral name.
 type Field = (&'static str, &'static str);

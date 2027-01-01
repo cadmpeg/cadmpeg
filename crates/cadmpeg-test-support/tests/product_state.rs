@@ -16,13 +16,16 @@ use cadmpeg_ir::design::nested_override::RepresentationRef;
 use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::queries::placed::{placed_instances, Visited};
 use cadmpeg_ir::queries::presence::{Absence, Presence};
+use cadmpeg_ir::queries::{CurrentDefinition, CurrentOccurrence, Placement, Shows};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::product_state::{
-    body, configuration, definition, documents, ordered, pairs, shown, Instance, State,
+    body, configuration, definition, documents, occurrence, occurrence_path, ordered, pairs, shown,
+    Instance, State, StatedProduct,
 };
 
 /// An instance as the resolvers state it.
@@ -247,6 +250,259 @@ fn the_effective_resolvers_state_the_current_product() {
                 instance.absence.is_some(),
                 "{at}"
             );
+        }
+    }
+}
+
+/// An instance as a walk of the product visits it.
+#[derive(Debug, PartialEq)]
+struct Seen {
+    path: Vec<OccurrenceId>,
+    prototype: ProductDefinitionId,
+    placement: Option<Transform>,
+    visible: bool,
+    absence: Option<Absence>,
+    /// Empty for an absent instance, which a walk does not go into.
+    bodies: Vec<BodyId>,
+}
+
+fn ids(instance: &Instance) -> Vec<OccurrenceId> {
+    instance.path.iter().map(|key| occurrence(key)).collect()
+}
+
+/// The instances that a walk visits: all but those inside an absent one.
+fn visited(instances: &[Instance]) -> Vec<Seen> {
+    let absent: Vec<_> = instances
+        .iter()
+        .filter(|instance| instance.absence.is_some())
+        .map(|instance| instance.path)
+        .collect();
+    let inside_absent = |path: &[&str]| {
+        absent
+            .iter()
+            .any(|above| above.len() < path.len() && path.starts_with(above))
+    };
+    instances
+        .iter()
+        .filter(|instance| !inside_absent(instance.path))
+        .map(|instance| Seen {
+            path: ids(instance),
+            prototype: definition(instance.prototype),
+            placement: instance.placement,
+            visible: instance.visible,
+            absence: instance.absence,
+            bodies: match instance.absence {
+                Some(_) => Vec::new(),
+                None => instance.bodies.iter().map(|key| body(key)).collect(),
+            },
+        })
+        .collect()
+}
+
+/// The occurrences of a definition, the last first.
+fn inside<'ir>(held: &CurrentDefinition<'ir>) -> Vec<CurrentOccurrence<'ir>> {
+    held.occurrences.iter().rev().copied().collect()
+}
+
+fn walked(ir: &CadIr) -> Vec<Seen> {
+    let products = ir.current_products();
+    assert_eq!(products.unresolved, []);
+    let root = products
+        .tops
+        .iter()
+        .map(|&top| &products.definitions[top])
+        .find(|top| top.stored.is_root())
+        .expect("the root definition");
+    let identity = Some(Transform::identity());
+    let mut pending: Vec<_> = inside(root)
+        .into_iter()
+        .map(|child| (Vec::new(), identity, true, child))
+        .collect();
+    let mut seen = Vec::new();
+    while let Some((mut path, above, shown, held)) = pending.pop() {
+        path.push(held.stored.id.clone());
+        let placement = match (above, held.placement) {
+            (Some(above), Placement::At(at)) => Some(composed(&[above, at])),
+            _ => None,
+        };
+        let visible = shown && held.visible != Some(false);
+        let (absence, bodies) = match held.shows {
+            Shows::Nothing(absence) => (Some(absence), Vec::new()),
+            Shows::Definition(entry) => {
+                let entry = &products.definitions[entry];
+                assert_eq!(&entry.stored.id, held.prototype);
+                pending.extend(
+                    inside(entry)
+                        .into_iter()
+                        .map(|child| (path.clone(), placement, visible, child)),
+                );
+                (None, entry.bodies.to_vec())
+            }
+            Shows::Unheld | Shows::Cyclic => panic!("{path:?} shows a definition"),
+        };
+        seen.push(Seen {
+            path,
+            prototype: held.prototype.clone(),
+            placement,
+            visible,
+            absence,
+            bodies,
+        });
+    }
+    seen
+}
+
+#[test]
+fn a_walk_of_the_current_products_meets_the_product_the_document_states() {
+    for stated in documents() {
+        let expected = visited(&stated.current);
+        assert_eq!(walked(&stated.ir), expected, "{}", stated.name);
+    }
+}
+
+#[test]
+fn the_placed_instances_are_the_product_the_document_states() {
+    for stated in documents() {
+        let mut seen = Vec::new();
+        let instances = placed_instances(&stated.ir, &mut |visited| match visited {
+            Visited::Placed(placed) if placed.chain.is_empty() => {}
+            Visited::Placed(placed) => seen.push(Seen {
+                path: placed.chain.iter().map(|id| (*id).clone()).collect(),
+                prototype: placed.definition.clone(),
+                placement: match placed.placement.unstated() {
+                    None => Some(placed.placement.or_from_origins()),
+                    Some(_) => None,
+                },
+                visible: placed.visible,
+                absence: None,
+                bodies: Vec::new(),
+            }),
+            Visited::Absent { chain, absence } => {
+                let path: Vec<_> = chain.iter().map(|id| (*id).clone()).collect();
+                let mut of_document = stated.current.iter();
+                let stated = of_document.find(|instance| ids(instance) == path);
+                assert_eq!(stated.expect("an instance").absence, Some(absence));
+            }
+            Visited::Unresolved { error, .. } => panic!("{error}"),
+        })
+        .expect("the instances resolve");
+        for held in &mut seen {
+            let own = instances
+                .iter()
+                .filter(|instance| instance.chain.iter().copied().eq(held.path.iter()));
+            held.bodies = own.map(|instance| instance.body.clone()).collect();
+        }
+        let mut expected = visited(&stated.current);
+        expected.retain(|instance| instance.absence.is_none());
+        assert_eq!(seen, expected, "{}", stated.name);
+        let shown: usize = expected.iter().map(|instance| instance.bodies.len()).sum();
+        assert_eq!(instances.len(), shown, "{}", stated.name);
+    }
+}
+
+fn stated_product(name: &str) -> StatedProduct {
+    let mut documents = documents().into_iter();
+    documents
+        .find(|stated| stated.name == name)
+        .expect("the document")
+}
+
+#[test]
+fn an_instance_without_a_placement_names_the_occurrence_that_states_none() {
+    let stated = stated_product("an unstated placement");
+    let instances = placed_instances(&stated.ir, &mut |_| {}).expect("the instances resolve");
+    let found: Vec<_> = instances
+        .iter()
+        .map(|instance| {
+            let last = (*instance.chain.last().expect("a placed body")).clone();
+            let unstated = instance.placement.unstated().cloned();
+            let [x, ..] = instance.placement.or_from_origins().affine_rows();
+            (last, unstated, x[3])
+        })
+        .collect();
+    let arm = Some(occurrence("arm-1"));
+    assert_eq!(
+        found,
+        [
+            (occurrence("arm.short"), arm.clone(), 0.0),
+            (occurrence("arm.tall"), arm, 40.0),
+            (occurrence("short-1"), None, 0.0),
+        ]
+    );
+}
+
+/// A caller can name an instance that is out of the product.
+#[test]
+fn an_instance_that_a_path_names_shows_what_the_document_states() {
+    for stated in documents() {
+        for instance in &stated.current {
+            let at = format!("{} {:?}", stated.name, instance.path);
+            let ids = ids(instance);
+            let (last, above) = ids.split_last().expect("a path");
+            let path = stated
+                .ir
+                .path_from_root(above, last)
+                .unwrap_or_else(|| panic!("one path: {at}"));
+            assert!(path.iter().copied().eq(&ids), "{at}");
+            let held = stated.ir.current_instance(&path).expect("an instance");
+            assert_eq!(held.prototype, &definition(instance.prototype), "{at}");
+            let steps: Option<Vec<_>> = held
+                .placements
+                .iter()
+                .map(|placement| match placement {
+                    Placement::At(at) => Some(*at),
+                    Placement::Unstated => None,
+                })
+                .collect();
+            assert_eq!(
+                steps.map(|steps| composed(&steps)),
+                instance.placement,
+                "{at}"
+            );
+            let entry = &held.products.definitions[held.entry.expect("an entry")];
+            let bodies: Vec<_> = instance.bodies.iter().map(|key| body(key)).collect();
+            assert_eq!(entry.bodies, bodies, "{at}");
+        }
+    }
+}
+
+#[test]
+fn an_occurrence_with_two_paths_from_the_root_has_no_path() {
+    let stated = stated_product("a nested override");
+    let tall = occurrence("arm.tall");
+    assert_eq!(stated.ir.path_from_root(&[], &tall), None);
+    let path = stated.ir.path_from_root(&[occurrence("arm-2")], &tall);
+    assert_eq!(path, Some(vec![&occurrence("arm-2"), &tall]));
+}
+
+/// The configuration `open` puts `alt` in place of the sub-assembly `arm`,
+/// whose parts are then no parts of the product (§5.11).
+#[test]
+fn a_part_of_a_replaced_sub_assembly_is_gone_with_the_statements_for_it() {
+    let stated = stated_product("a swapped sub-assembly");
+    let ir = &stated.ir;
+    let gone = occurrence_path(&["rig-1", "arm-1", "arm.tall"]);
+    let [open, closed] = ["open", "closed"].map(configuration);
+    let levels = |asked| ir.resolved_occurrences(&gone, asked).expect("resolves");
+    assert!(levels(None).is_none());
+    assert!(levels(Some(&open)).is_none());
+    assert_eq!(levels(Some(&closed)).expect("the part").len(), 3);
+    assert_eq!(ir.effective_transform(&gone), Ok(None));
+    let target = InstanceTarget {
+        path: Some(gone.clone()),
+        ..InstanceTarget::new(AppearanceTarget::Definition(definition("tall")))
+    };
+    assert_eq!(ir.effective_suppression(&target), Ok(true));
+    let walked = gone.occurrence_ids().expect("occurrence steps");
+    assert!(ir.current_products().at(&walked).is_none());
+    assert!(ir.current_instance(&walked).is_none());
+    for (asked, entries) in [(&open, 0), (&closed, 1)] {
+        let states = ir
+            .configured_occurrence_states(&definition("root"), asked)
+            .expect("resolves");
+        for holder in ["rig-1", "arm-1"] {
+            let nested = &states[&occurrence(holder)].nested;
+            assert_eq!(nested.len(), entries, "{holder} in {asked:?}");
         }
     }
 }
