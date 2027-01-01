@@ -2594,6 +2594,13 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             occurrences: products.occurrences,
         },
     ));
+    crate::design::operand_losses::OperandOwners {
+        scopes: &design.design_parameter_scopes,
+        timeline_scopes: &timeline_scopes,
+        groups: &design.design_construction_operand_groups,
+        faces: &design.design_face_operands,
+    }
+    .state_features(&mut losses);
     let phase_one_headers = prereqs
         .design_record_headers
         .iter()
