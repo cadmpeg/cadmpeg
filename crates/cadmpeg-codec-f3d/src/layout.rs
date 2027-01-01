@@ -3467,6 +3467,42 @@ pub(crate) mod timeline_owned_base_feature_typed_body_entry {
     pub(crate) const REFERENCE_FIELD: usize = 49;
 }
 
+/// Byte offsets for the `timeline_owned_base_feature_face_body_prefix` record.
+///
+/// Spec §3.1. Record length 21 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed header. The property block starts at its presence byte.
+/// ```
+pub(crate) mod timeline_owned_base_feature_face_body_prefix {
+    /// Offset of `zero_run_9` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_9: usize = 11;
+    /// Offset of `property_presence` (`u8`). Spec §3.1.
+    pub(crate) const PROPERTY_PRESENCE: usize = 20;
+}
+
+/// Byte offsets for the `timeline_owned_base_feature_face_body_tail` record.
+///
+/// Spec §3.1. Record length 52 B.
+///
+/// ```text
+/// Offsets are relative to the first byte after the property block, with compact local references. An inline-type reference width shifts the following fields.
+/// ```
+pub(crate) mod timeline_owned_base_feature_face_body_tail {
+    /// Offset of `count_marker` (`u8`). Spec §3.1.
+    pub(crate) const COUNT_MARKER: usize = 5;
+    /// Stated value of `count_marker` (`u8`). Spec §3.1.
+    pub(crate) const COUNT_MARKER_VALUE: u8 = 1;
+    /// Offset of `body_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const BODY_COUNT: usize = 6;
+    /// Stated value of `body_count` (`u32`). Spec §3.1.
+    pub(crate) const BODY_COUNT_VALUE: u32 = 0x0000_0001;
+    /// Offset of `parameter_body_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const PARAMETER_BODY_REFERENCE: usize = 10;
+    /// Stated value of `node_count` (`u32`). Spec §3.1.
+    pub(crate) const NODE_COUNT_VALUE: u32 = 0x0000_0001;
+}
+
 /// Byte offsets for the `timeline_owned_paste_source_pairs` record.
 ///
 /// Spec §3.1. Record length 9 B.

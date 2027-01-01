@@ -4337,6 +4337,42 @@ Parsed by:
 | 13 | 36 | `guid` | `bytes[36]` | little | spec | The GUID at offset 13 is the Body presentation type |
 | 49 | 6 | `reference_field` | `bytes[6]` | little | spec | The six-byte field at offset 49 |
 
+## `timeline_owned_base_feature_face_body_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 21 B
+
+Offsets are relative to the primary indexed header. The property block starts at its presence byte.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/base_feature/owned_body_runs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs |
+| 20 | 1 | `property_presence` | `u8` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs · value `1` |
+
+## `timeline_owned_base_feature_face_body_tail`
+
+Spec §3.1 · layout: byte offsets · size: 52 B
+
+Offsets are relative to the first byte after the property block, with compact local references. An inline-type reference width shifts the following fields.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/base_feature/owned_body_runs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 5 | `zero_run_5` | `bytes[5]` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs |
+| 5 | 1 | `count_marker` | `u8` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs · value `1` |
+| 6 | 4 | `body_count` | `u32` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs · value `1` |
+| 10 | 11 | `parameter_body_reference` | `bytes[11]` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs |
+| 21 | 1 | `null_byte` | `u8` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs · value `0` |
+| 22 | 11 | `result_reference` | `bytes[11]` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs |
+| 33 | 4 | `zero_run_4` | `bytes[4]` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs |
+| 37 | 4 | `node_count` | `u32` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs · value `1` |
+| 41 | 11 | `node_reference` | `bytes[11]` | little | spec | The scope of a body-to-component object whose one body is based on faces stores no body runs |
+
 ## `timeline_owned_paste_source_pairs`
 
 Spec §3.1 · layout: byte offsets · size: 9 B
