@@ -201,6 +201,7 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
         None => {
             let rounds = treatment_sets::rounds(stored, source);
             assume_weights(&rounds, source);
+            assume_superseded_groups(&rounds, source);
             let count = rounds.len();
             let mut sets = Vec::new();
             let chains = tangent_chains(stored, &rounds, source);
@@ -263,6 +264,30 @@ fn lost_groups(source: &mut Source<'_>) {
             F3dLossCode::FeatureEdgeGroupMembersLost,
             format!(
                 "Fillet group {ordinal} selects no edge: every member is a lost edge reference"
+            ),
+        );
+    }
+}
+
+/// Charges the groups with members that no set of `rounds` treats.
+fn assume_superseded_groups(rounds: &[Round<'_>], source: &mut Source<'_>) {
+    let treated = |group: &DesignConstructionOperandGroup| {
+        rounds
+            .iter()
+            .filter_map(|round| round.group)
+            .any(|held| held.record_index == group.record_index)
+    };
+    let superseded = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| !group.members().is_empty() && !treated(group))
+        .count();
+    if superseded > 0 {
+        source.assume(
+            F3dLossCode::FeatureFilletGroupUnlistedAssumed,
+            format_args!(
+                "{superseded} groups of the reference table are superseded picks: the set list does not name them"
             ),
         );
     }
@@ -621,6 +646,15 @@ fn assume_bevels<'a>(stored: &DesignChamferScope, sets: &[BevelSet<'a>], source:
             "one size is the size of face groups and of a group whose role is not the edge role, which is read as the edge group",
         );
     }
+    if sets
+        .iter()
+        .any(|set| set.group.is_some() && set.chain.is_none())
+    {
+        source.assume(
+            F3dLossCode::ChamferTangentChainAssumed,
+            "no tangent-chain flag is read for a group: its edges, or the edges of its faces, are read as every edge that its set bevels, and its propagation as off (DR-460)",
+        );
+    }
     for set in stored.sets.iter().flat_map(|list| &list.sets) {
         let not_faces = |group: &&DesignConstructionOperandGroup| {
             set.group_record_index.is_none()
@@ -679,7 +713,7 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         entry_count,
         unlisted: _,
     } = set;
-    let edges = edges(group, chain, source);
+    let edges = edges(group, Some(chain.unwrap_or(false)), source);
     let size = match bevel {
         Bevel::Distance(distance) => distance.length(source).map(ChamferSize::Distance),
         Bevel::Distances(distances) => {

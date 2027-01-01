@@ -398,6 +398,7 @@ fn a_fixed_scope_tail_has_a_stated_length() {
         }
     }
     assert!(valid("Hole", 109) && !valid("Extrude", 109));
+    assert!(valid("Base Feature", 86) && !valid("Extrude", 86));
     assert!(valid("Assemble", 99) && !valid("Extrude", 99));
 }
 

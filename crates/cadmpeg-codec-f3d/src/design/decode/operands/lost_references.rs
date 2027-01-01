@@ -74,6 +74,14 @@ impl LostReferences {
     pub(crate) fn of_stream(&self, stream: &str) -> Option<&BTreeMap<u32, BTreeSet<String>>> {
         self.0.get(stream)
     }
+
+    /// Whether the selection `record` of `stream` has no entity: the design lost
+    /// its reference and uses no cached geometry for it.
+    pub(crate) fn selects_nothing(&self, stream: &str, record: u32) -> bool {
+        self.of_stream(stream)
+            .and_then(|selections| selections.get(&record))
+            .is_some_and(|markers| markers.iter().all(|marker| marker.ends_with(LOST_SUFFIX)))
+    }
 }
 
 fn lost_selections<'a>(bytes: &'a [u8], records: &IndexedRecordOffsets) -> Selections<&'a str> {

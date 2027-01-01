@@ -264,6 +264,14 @@ pub(super) fn project<'a>(
         deleted: &sketches.deleted,
         slots: &stated.row_relations.slots,
         stored: &sketches.stored,
+        frames: stated
+            .sketches
+            .iter()
+            .filter_map(|sketch| {
+                let frame = sketch::curves::frame(sketch.placement)?;
+                Some((sketch.id.clone(), frame))
+            })
+            .collect(),
         surfaces: &scope.geometry.surfaces,
         faces: &scope.geometry.faces,
         last_body: scope

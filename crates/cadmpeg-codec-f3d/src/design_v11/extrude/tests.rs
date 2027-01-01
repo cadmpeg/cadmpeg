@@ -1767,6 +1767,7 @@ mod absent_limits;
 mod curve_selection_plane;
 mod cut_taper;
 mod direction_to_target;
+mod early_two_sided;
 mod face_extend;
 mod mixed_profile_walls;
 mod opaque_walls;

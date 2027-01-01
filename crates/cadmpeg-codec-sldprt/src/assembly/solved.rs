@@ -19,7 +19,7 @@ use super::{instance_name, placement, same_placement, Model, Walk};
 pub(super) const DISPLAY_SECTION: &str = "Contents/DisplayLists";
 const INSTANCE_CLASSES: [&[u8]; 2] = [b"uoTempSubAssemblySHDData_c", b"uoTempAssemblySHDData_c"];
 
-type InstancePath = Vec<String>;
+pub(super) type InstancePath = Vec<String>;
 
 #[derive(Debug, Default)]
 pub(super) struct DisplayPlacements {
@@ -84,7 +84,7 @@ fn instance_record(
     Ok(record_placement(payload, end).map(|pose| (path, pose)))
 }
 
-fn instance_path(text: &str) -> Option<InstancePath> {
+pub(super) fn instance_path(text: &str) -> Option<InstancePath> {
     text.split('/')
         .map(|segment| {
             let (name, assembly) = segment.rsplit_once('@')?;

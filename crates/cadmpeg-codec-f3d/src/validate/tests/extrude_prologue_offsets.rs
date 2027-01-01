@@ -135,6 +135,65 @@ fn scope_frame_rejects_an_opposed_normal_at_another_offset() {
     }
 }
 
+fn early_scope(
+    reference_count_offset: u64,
+    against_reference_offset: Option<u64>,
+) -> DesignParameterScope {
+    let mut scope = plain_one_sided_scope(28);
+    scope
+        .try_edit(|draft| {
+            let frame = reference_count_offset + 200;
+            draft.frame_length = frame;
+            draft.paired_byte_offset = frame;
+            draft.reference_count_offset = reference_count_offset;
+            draft.reference_members = ReferenceRun::from_columns(
+                vec![11, 22, 33],
+                [5, 16, 27]
+                    .map(|entry| reference_count_offset + entry)
+                    .to_vec(),
+                "reference_members",
+            )
+            .unwrap();
+            draft.kind_offset = reference_count_offset + 45;
+            draft.feature_ordinal_offset = reference_count_offset + 122;
+            draft.payload = DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+                extrude_prologue: Some(DesignExtrudePrologue::LegacyDistance {
+                    prefix_zero_offset: None,
+                    operation: DesignExtrudeOperation::Join,
+                    operation_offset: 21,
+                    extent_kind_offset: 25,
+                    direction_reversed: false,
+                    direction_reversed_offset: 29,
+                    solid_operation: true,
+                    solid_operation_offset: 30,
+                    against_reference_offset,
+                }),
+                ..DesignExtrudeScope::default()
+            }));
+        })
+        .unwrap();
+    scope
+}
+
+#[test]
+fn an_early_extrude_frame_grows_by_a_second_distance_and_by_whole_body_references() {
+    for (reference_count, against, invalid) in [
+        (208, None, false),
+        (219, None, false),
+        (218, Some(57), false),
+        (229, Some(57), false),
+        (218, None, true),
+        (208, Some(57), true),
+        (218, Some(58), true),
+    ] {
+        assert_eq!(
+            has_invalid_frame(early_scope(reference_count, against)),
+            invalid,
+            "{reference_count} {against:?}"
+        );
+    }
+}
+
 fn extent_conflicts(parameters: &[&str], direction_reversed: bool) -> bool {
     let mut scope = plain_one_sided_scope(28);
     let extrude = scope.extrude_mut().expect("an Extrude scope");

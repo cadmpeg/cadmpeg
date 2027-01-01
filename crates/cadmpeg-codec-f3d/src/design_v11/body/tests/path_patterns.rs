@@ -332,6 +332,48 @@ fn a_path_pattern_from_a_start_point_of_a_curved_path_settles_its_step() {
     }
 }
 
+/// The settings hold no start fraction. The first distance tells whether the
+/// pattern starts at the path start.
+#[test]
+fn a_path_pattern_without_a_start_fraction_starts_where_its_first_distance_tells() {
+    for (distance, first, total, at_start) in [
+        (12.0, 1.2, false, true),
+        (60.0, 1.5, true, true),
+        (12.0, 0.45, false, false),
+        (60.0, 1.3125, true, false),
+    ] {
+        let stated = start_document(Start {
+            distance,
+            first: Some(first),
+            fraction: None,
+            total: Some(total),
+            ..ONE_SIDED
+        })
+        .stated();
+        assert_eq!(stated.lost(START_POINT), !at_start);
+        assert!(!stated.noted(F3dLossCode::FeaturePathPatternStartPlacementAssumed));
+        let FeatureOperation::Pattern(pattern) = &stated.operation else {
+            panic!("expected a pattern")
+        };
+        let PatternLayout::Path { run, .. } = &pattern.layout else {
+            panic!("expected a path layout")
+        };
+        let spans = match &run.spacing {
+            Spacing::Span {
+                count: Some(Dimension::Parameter(_)),
+                span: Some(Dimension::Parameter(_)),
+            } => Some(true),
+            Spacing::Pitch {
+                count: Some(Dimension::Parameter(_)),
+                pitch: Some(Dimension::Parameter(_)),
+            } => Some(false),
+            _ => None,
+        };
+        assert_eq!(spans, at_start.then_some(total));
+        assert_eq!(run.sides, at_start.then_some(RunSides::One));
+    }
+}
+
 /// With distance type `1` the first distance of one instance is divided by zero
 /// and has no finite value.
 #[test]

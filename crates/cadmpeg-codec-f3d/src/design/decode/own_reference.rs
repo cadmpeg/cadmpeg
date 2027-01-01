@@ -22,6 +22,8 @@ const FROM_LAST_REFERENCE: usize = 8;
 /// The own reference, the discriminator, the zero entry count and the length
 /// of the family name.
 const FROM_OWN_REFERENCE_TO_NAME: usize = 16;
+/// The same fields of a grouped prefix, whose names have no discriminator.
+const FROM_GROUPED_OWN_REFERENCE_TO_NAME: usize = 12;
 
 /// The end of the operands of a recipe prefix.
 struct ClosingTable {
@@ -32,14 +34,21 @@ struct ClosingTable {
 /// Offset of the own Design reference of the recipe whose family name starts
 /// at `name_at`. The recipe record starts at or after `floor`.
 pub(super) fn offset(bytes: &[u8], floor: usize, name_at: usize) -> Option<usize> {
+    let prefix = || bytes.get(floor..name_at.checked_sub(size_of::<u32>())?);
     let before_table = || {
-        let prefix = bytes.get(floor..name_at.checked_sub(size_of::<u32>())?)?;
-        closing_table(prefix)?
+        closing_table(prefix()?)?
             .at
             .checked_sub(FROM_LAST_REFERENCE)?
             .checked_add(floor)
     };
-    before_table().or_else(|| name_at.checked_sub(FROM_OWN_REFERENCE_TO_NAME))
+    let grouped = || prefix().is_some_and(super::dimension_frames::ends_with_plain_grouped_prefix);
+    before_table().or_else(|| {
+        name_at.checked_sub(if grouped() {
+            FROM_GROUPED_OWN_REFERENCE_TO_NAME
+        } else {
+            FROM_OWN_REFERENCE_TO_NAME
+        })
+    })
 }
 
 /// Whether a closing table with entries follows the operands of the recipe
