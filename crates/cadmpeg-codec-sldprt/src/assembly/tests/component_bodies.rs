@@ -88,7 +88,8 @@ fn decode_beside(
     let decoded = crate::SldprtCodec
         .decode(&mut std::io::Cursor::new(source), &DecodeOptions::default())
         .expect("decode");
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(decoded.ir()).expect("validate the model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     decoded
 }
