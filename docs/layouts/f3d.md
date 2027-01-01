@@ -12640,6 +12640,25 @@ Unstated regions:
 - `650..654` (4 B): The specification states no field in this range.
 - `703..707` (4 B): The specification states no field in this range.
 
+## `derived_base_zero_body_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 25 B
+
+Offsets are relative to the primary indexed header of a derived base scope.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/derived_base.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | Byte 19 of a zero-body frame is zero, and a zero u32 follows the marker at offset 21 |
+| 20 | 1 | `zero_body_marker` | `u8` | little | spec | A zero-body derived base frame stores `u8 1` at offset 20 · value `1` |
+| 21 | 4 | `zero_count` | `u32` | little | spec | Byte 19 of a zero-body frame is zero, and a zero u32 follows the marker at offset 21 |
+
+Unstated regions:
+
+- `0..11` (11 B): Indexed record header.
+
 ## `derived_base_feature_scope_491`
 
 Spec §3.1 · layout: byte offsets · size: 491 B
@@ -14874,6 +14893,26 @@ Parsed by:
 | 41 | 11 | `placement` | `bytes[11]` | little | spec | at offsets 30, 41, 52, and 63 |
 | 52 | 11 | `minor_diameter_owner` | `bytes[11]` | little | spec | at offsets 30, 41, 52, and 63 |
 | 63 | 11 | `result` | `bytes[11]` | little | spec | at offsets 30, 41, 52, and 63 |
+
+Unstated regions:
+
+- `0..25` (25 B): Indexed header and inherited prefix.
+
+## `torus_typed_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 234 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/torus.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 25 | 4 | `operation` | `u32` | little | spec | typed torus prefix has operation offset 25 and marker offset 29 |
+| 29 | 1 | `marker` | `u8` | little | spec | typed torus prefix has operation offset 25 and marker offset 29 · value `1` |
+| 30 | 51 | `major_diameter_owner` | `bytes[51]` | little | spec | at offsets 30, 81, 132, and 183 |
+| 81 | 51 | `placement` | `bytes[51]` | little | spec | at offsets 30, 81, 132, and 183 |
+| 132 | 51 | `minor_diameter_owner` | `bytes[51]` | little | spec | at offsets 30, 81, 132, and 183 |
+| 183 | 51 | `result` | `bytes[51]` | little | spec | at offsets 30, 81, 132, and 183 |
 
 Unstated regions:
 
