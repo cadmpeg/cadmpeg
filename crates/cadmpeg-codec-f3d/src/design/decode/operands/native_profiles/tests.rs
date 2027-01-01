@@ -345,3 +345,43 @@ fn a_face_profile_that_no_state_holds_has_one_reason() {
     charge_unheld_profiles(&features, &mut losses);
     assert_eq!(losses.len(), count);
 }
+
+#[test]
+fn a_surface_along_its_sketch_curves_has_no_unresolved_region() {
+    let picks = |targets: &[&str]| {
+        let picks = targets
+            .iter()
+            .map(|target| match *target {
+                "curve" => cadmpeg_core::json!({
+                    "target": {"kind": "sketch_entity", "value": "f3d:model:sketch-entity#4"}
+                }),
+                _ => pick(110, None),
+            })
+            .collect::<Vec<_>>();
+        cadmpeg_core::json!({"kind": "named", "value": picks})
+    };
+    let shaped = |number: u32, body: &str, targets: &[&str]| {
+        let mut feature = json::to_value(extrude(number, &picks(targets))).unwrap();
+        feature["definition"]["operation"]["value"]["output"]["body"]["kind"] = body.into();
+        json::from_value::<Feature>(feature).unwrap()
+    };
+    let features = [
+        shaped(1, "sheet", &["curve", "curve"]),
+        shaped(2, "sheet", &["curve", "record"]),
+        shaped(3, "solid", &["curve"]),
+    ];
+    let mut losses = features
+        .iter()
+        .map(|feature| {
+            F3dLossCode::FeatureProfileRegionUnresolved
+                .note(format!("Feature {}: a reason.", feature.id))
+                .with_entity(feature.id.as_str())
+        })
+        .collect::<Vec<_>>();
+    charge_unheld_profiles(&features, &mut losses);
+    let charged = losses.iter().map(|loss| loss.entity.as_deref().unwrap());
+    assert_eq!(
+        charged.collect::<Vec<_>>(),
+        [features[1].id.as_str(), features[2].id.as_str()]
+    );
+}
