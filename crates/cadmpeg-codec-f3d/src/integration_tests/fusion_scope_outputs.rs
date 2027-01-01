@@ -21,6 +21,10 @@ use crate::test_support::zip_fixture::with_member;
 
 const DESIGN: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
 
+/// A save whose Base Feature `PASTE` copies three bodies and names the copies.
+const COPY_PASTE: &[u8] = include_bytes!("../../../../corpus/f3d/copy_paste_three_bodies.f3d");
+const PASTE: u32 = 614;
+
 const REVERSE_NORMAL: &[u8] =
     include_bytes!("../../../../corpus/f3d/reverse_normal_two_plus_one.f3d");
 /// A scope of `REVERSE_NORMAL` that changes two bodies, and a sketch.
@@ -128,10 +132,8 @@ fn a_feature_with_an_output_outside_its_component_keeps_its_state_under_a_suppre
 
 #[test]
 fn a_base_feature_that_names_its_bodies_has_its_owner_without_the_modeling_history() {
-    const PASTE: u32 = 614;
-    let bytes = include_bytes!("../../../../corpus/f3d/copy_paste_three_bodies.f3d");
     let slice = decode_full_with_options(
-        bytes,
+        COPY_PASTE,
         &DecodeOptions {
             demand: DecodeDemand::everything().without(Product::ModelingHistory),
             ..DecodeOptions::default()
@@ -149,8 +151,50 @@ fn a_base_feature_that_names_its_bodies_has_its_owner_without_the_modeling_histo
         paste.product_owner,
         Some(DesignScopeOwner::Component(_))
     ));
-    let full = f3d_native(decode_full(bytes).ir());
+    let full = f3d_native(decode_full(COPY_PASTE).ir());
     assert_eq!(paste.product_owner, scope(&full, PASTE).product_owner);
+}
+
+/// The edited save names a body of another component as the second copy, and
+/// its scope refers to a record that is no owner collection. No component then
+/// holds all the named bodies, and the feature has no owner.
+#[test]
+fn a_named_copy_in_another_component_leaves_the_operation_of_its_feature_as_it_is() {
+    let edited = with_member(COPY_PASTE, DESIGN, |design| {
+        let second = |body: u64| {
+            let (body, third) = (body.to_le_bytes(), 710_u64.to_le_bytes());
+            [&[1][..], &body, &[0; 6], &[1], &third].concat()
+        };
+        let owner = |record: u64| [&PASTE.to_le_bytes()[..], &[0; 8], &reference(record)].concat();
+        let design = edited(design, &second(705), &second(451));
+        edited(&design, &owner(573), &owner(574))
+    });
+    let (whole, result) = (decode_full(COPY_PASTE), decode_full(&edited));
+    let native = f3d_native(result.ir());
+    let paste = scope(&native, PASTE);
+    let named = paste.base_feature_construction().expect("a paste");
+    assert!(named.body_entity_suffixes().any(|suffix| suffix == 451));
+    assert!(paste.output_bodies.is_empty());
+    let id = crate::record_ids::neutral_feature_id(paste);
+    let losses = &result.report().losses;
+    assert!(losses.iter().any(|loss| {
+        loss.code == F3dLossCode::ScopeOutputOwnerMismatch.kind()
+            && loss.message.contains(id.as_str())
+    }));
+    assert!(losses.iter().any(|loss| {
+        loss.code == F3dLossCode::ScopeOwnerUnresolved.kind() && loss.message.contains(&paste.id)
+    }));
+    let feature = |ir: &cadmpeg_ir::CadIr| {
+        let mut features = ir.design.features.iter();
+        features
+            .find(|feature| feature.id == id)
+            .cloned()
+            .expect("the feature")
+    };
+    let (whole, pasted) = (feature(whole.ir()), feature(result.ir()));
+    assert_eq!(pasted.definition, whole.definition);
+    assert!(whole.component.is_some());
+    assert_eq!(pasted.component, None);
 }
 
 /// The edited part of the archive names neither a persistent identity of the

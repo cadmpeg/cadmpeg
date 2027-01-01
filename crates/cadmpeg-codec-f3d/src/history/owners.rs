@@ -558,7 +558,9 @@ fn read(
             .is_some_and(|operation| operation.link.is_some());
         let follows_outputs = !component_context::is_joint(scope);
         let owner = feature.owner.as_ref().filter(|_| follows_outputs);
-        if let Some(owned_bodies) = owner.and_then(bodies_of) {
+        if let Some((owner, owned_bodies)) =
+            owner.and_then(|owner| Some((owner, bodies_of(owner)?)))
+        {
             let trimmed = !feature.stated
                 || linked
                     && feature
@@ -627,16 +629,8 @@ fn read(
                     feature.id, outside
                 )));
             } else if outside != 0 {
-                let kept = match sources.made.of(&scope.id) {
-                    Made::Named(_) => {
-                        "its record names its bodies, and the feature still takes them from the record"
-                    }
-                    Made::NamedInHistory(_) | Made::Changed { .. } | Made::Unread => {
-                        "the decoder leaves them out of the output bodies of its native scope"
-                    }
-                };
                 losses.push(F3dLossCode::ScopeOutputOwnerMismatch.note(format!(
-                    "Feature {} has {} output body link(s) outside its product definition; {kept}.",
+                    "Feature {} has {} output body link(s) outside the product definition {owner}; the output bodies of its native scope do not include them.",
                     feature.id, outside
                 )));
                 feature.outputs = retained;
