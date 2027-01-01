@@ -7438,6 +7438,27 @@ fn own_ring_group_profile(
     )>,
     CodecError,
 > {
+    own_ring_reading(feature_id, scoped, |isolated, coincident| {
+        own_rings::of_revolve(group, operand, path, isolated, coincident)
+    })
+}
+
+/// The first reading of stored rings by themselves that `read` gives, and the
+/// losses of this reading.
+fn own_ring_reading(
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
+    scoped: ScopedExtrudeProfileResolution<'_>,
+    read: impl Fn(
+        ScopedExtrudeProfileResolution<'_>,
+        own_rings::Coincident,
+    ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError>,
+) -> Result<
+    Option<(
+        crate::design::profiles::PlanarProfileRef,
+        Vec<cadmpeg_ir::report::loss::LossNote>,
+    )>,
+    CodecError,
+> {
     for coincident in std::iter::once(own_rings::Coincident::Assumed)
         .chain(own_rings::Coincident::OF_EDITED_SKETCH)
     {
@@ -7446,7 +7467,7 @@ fn own_ring_group_profile(
             profile_work: &work,
             ..scoped
         };
-        let own = own_rings::of_revolve(group, operand, path, isolated, coincident)?;
+        let own = read(isolated, coincident)?;
         if work.skipped() {
             scoped.profile_work.note_skips_of(&work);
             scoped.profile_work.finish_selection();
@@ -8613,6 +8634,7 @@ struct PlanarSelectionOperand<'a> {
     /// The owner of the selection that a loss names: a feature where the scope
     /// is known.
     owner: String,
+    scope: Option<&'a DesignParameterScope>,
     operand: &'a DesignSketchProfileOperand,
 }
 
@@ -8620,7 +8642,7 @@ impl<'a> PlanarSelectionOperand<'a> {
     fn new(
         stream: &'a str,
         description: String,
-        scope: Option<&DesignParameterScope>,
+        scope: Option<&'a DesignParameterScope>,
         operand: &'a DesignSketchProfileOperand,
     ) -> Self {
         let owner = scope.map_or_else(
@@ -8631,6 +8653,7 @@ impl<'a> PlanarSelectionOperand<'a> {
             stream,
             description,
             owner,
+            scope,
             operand,
         }
     }
@@ -8649,6 +8672,7 @@ fn bind_planar_selection_operand(
         stream,
         description,
         owner,
+        scope,
         operand,
     } = item;
     if operand.planar_region_selection().is_none() {
@@ -8669,17 +8693,30 @@ fn bind_planar_selection_operand(
     let selection = scoped
         .profile_work
         .open_selection(owner.clone(), &coincident);
-    let selected = planar_selection_regions(stream, operand, sketch, resolution, scoped)?;
+    let mut selected = planar_selection_regions(stream, operand, sketch, resolution, scoped)?;
     drop(selection);
     bound.losses.extend(coincident.into_inner());
+    let feature = scope.map(crate::record_ids::neutral_feature_id);
+    let is_sweep = scope.is_some_and(|scope| {
+        scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Sweep
+    });
+    if let Some(feature) = feature.as_ref().filter(|_| is_sweep && selected.is_none()) {
+        let own = own_ring_reading(feature, scoped, |isolated, coincident| {
+            own_rings::resolve_operand(stream, operand, &resolution.paths, isolated, coincident)
+        })?;
+        if let Some((own, assumed)) = own {
+            bound.losses.extend(assumed);
+            selected = Some(own);
+        }
+    }
     match selected {
         Some(selected) => {
             bound
                 .profiles
                 .insert(((*stream).to_owned(), operand.record_index), selected);
         }
-        None => bound.losses.push(
-            crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+        None => {
+            let loss = crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
                 "{description} keeps its profile as a native pick within its Sketch: {}.",
                 unresolved_region_reason(
                     stream,
@@ -8688,8 +8725,12 @@ fn bind_planar_selection_operand(
                     resolution.paths.curve_identities,
                     resolution.paths.sketch_entities,
                 )
-            )),
-        ),
+            ));
+            bound.losses.push(match &feature {
+                Some(feature) => loss.with_entity(feature.as_str()),
+                None => loss,
+            });
+        }
     }
     Ok(())
 }
