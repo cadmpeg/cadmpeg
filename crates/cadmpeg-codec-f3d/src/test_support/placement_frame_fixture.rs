@@ -18,6 +18,8 @@ const CONSTRUCTION: u32 = 2402;
 #[derive(Clone, Copy)]
 pub(crate) enum Owner {
     JointOrigin,
+    /// A `JointOrigin` whose carrier stores the scalar-owner count `0`.
+    JointOriginWithoutValues,
     CoordinateSystem,
 }
 
@@ -33,14 +35,16 @@ pub(crate) struct Placement {
 impl Placement {
     fn name(self) -> &'static str {
         match self.owner {
-            Owner::JointOrigin => "JointOrigin",
+            Owner::JointOrigin | Owner::JointOriginWithoutValues => "JointOrigin",
             Owner::CoordinateSystem => "CoordinateSystem",
         }
     }
 
     fn scope_type(self) -> (&'static str, u32) {
         match self.owner {
-            Owner::JointOrigin => ("02E8AA49-08B8-439C-A8C7-221BE20143D8", 2),
+            Owner::JointOrigin | Owner::JointOriginWithoutValues => {
+                ("02E8AA49-08B8-439C-A8C7-221BE20143D8", 2)
+            }
             Owner::CoordinateSystem => ("4AE62DA3-1846-4C99-8B7F-41F09A397353", 0),
         }
     }
@@ -48,6 +52,7 @@ impl Placement {
     fn owners(self) -> u32 {
         match self.owner {
             Owner::JointOrigin => 4,
+            Owner::JointOriginWithoutValues => 0,
             Owner::CoordinateSystem => 6,
         }
     }

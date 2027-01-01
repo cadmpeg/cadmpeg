@@ -12,7 +12,7 @@ use crate::report::{FaceMeasures, MeasureReport, RegionRule};
 use crate::select::Selection;
 use crate::session::{findings, MeasureOptions};
 use crate::test_support::builders::{
-    assert_measured, assert_tight_box, measure, service_context, Builder, Frame,
+    assert_measured, assert_tight_box, measure, service_context, Builder, Circle, Frame,
     TEST_ABSOLUTE_FLOOR,
 };
 use crate::value::{Quantity, Reading, Unavailable};
@@ -353,4 +353,76 @@ fn a_torus_face_sweeps_the_angle_its_meridians_bound() {
     let report = measure(&builder.finish(BodyKind::Solid), &faces());
     let (angle, full, _) = sweep(only_face(&report).measures());
     assert!(full && angle == TAU, "{angle}");
+}
+
+/// The hole runs within the membership step beside both long sides of the outer
+/// loop, and its parameter polyline is stored one period away from them.
+#[test]
+fn a_hole_stored_one_period_away_stays_clear_of_the_membership_point() {
+    let (u0, u1, v0, v1) = (0.0, 2.0, -0.5, 0.5);
+    let (h0, h1, k0, k1) = (u0 + 1.0e-3, u1 - 1.0e-3, v0 + 5.0e-7, v1 - 5.0e-7);
+    let at = |u: f64, v: f64| {
+        let reach = MAJOR + MINOR * v.cos();
+        [reach * u.cos(), reach * u.sin(), MINOR * v.sin()]
+    };
+    let mut builder = Builder::new();
+    // The four arcs of the rectangle [u0, u1] x [v0, v1] of the torus, as
+    // bottom, right, top and left, each along its own parameter.
+    let mut arcs = |[u0, u1, v0, v1]: [f64; 4]| {
+        let corners =
+            [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)].map(|corner| builder.vertex(corner));
+        let [low_left, low_right, high_right, high_left] = &corners;
+        let parallel = |v: f64| Circle {
+            frame: Frame::z_up([0.0, 0.0, MINOR * v.sin()]),
+            radius: MAJOR + MINOR * v.cos(),
+        };
+        let meridian = |u: f64| Circle {
+            frame: Frame {
+                origin: [MAJOR * u.cos(), MAJOR * u.sin(), 0.0],
+                axis: [u.sin(), -u.cos(), 0.0],
+                reference: [u.cos(), u.sin(), 0.0],
+            },
+            radius: MINOR,
+        };
+        [
+            builder.arc(parallel(v0), [u0, u1], low_left, low_right),
+            builder.arc(meridian(u1), [v0, v1], low_right, high_right),
+            builder.arc(parallel(v1), [u0, u1], high_left, high_right),
+            builder.arc(meridian(u0), [v0, v1], low_left, high_left),
+        ]
+    };
+    let [bottom, right, top, left] = arcs([u0, u1, v0, v1]);
+    let [inner_bottom, inner_right, inner_top, inner_left] = arcs([h0, h1, k0, k1]);
+    let outer = vec![
+        (bottom, Sense::Forward),
+        (right, Sense::Forward),
+        (top, Sense::Reversed),
+        (left, Sense::Reversed),
+    ];
+    let hole = vec![
+        (inner_left, Sense::Forward),
+        (inner_top, Sense::Forward),
+        (inner_right, Sense::Reversed),
+        (inner_bottom, Sense::Reversed),
+    ];
+    let torus = builder.torus(Frame::z_up([0.0; 3]), MAJOR, MINOR);
+    let face = builder.face(&torus, Sense::Forward, &[outer, hole], false);
+    builder.line_pcurve(&face, [0, 0], [u0, v0], [1.0, 0.0], [0.0, u1 - u0]);
+    builder.line_pcurve(&face, [0, 1], [u1, v0], [0.0, 1.0], [0.0, v1 - v0]);
+    builder.line_pcurve(&face, [0, 2], [u1, v1], [-1.0, 0.0], [0.0, u1 - u0]);
+    builder.line_pcurve(&face, [0, 3], [u0, v1], [0.0, -1.0], [0.0, v1 - v0]);
+    builder.line_pcurve(&face, [1, 0], [h0 + TAU, k0], [0.0, 1.0], [0.0, k1 - k0]);
+    builder.line_pcurve(&face, [1, 1], [h0 + TAU, k1], [1.0, 0.0], [0.0, h1 - h0]);
+    builder.line_pcurve(&face, [1, 2], [h1 + TAU, k1], [0.0, -1.0], [0.0, k1 - k0]);
+    builder.line_pcurve(&face, [1, 3], [h1 + TAU, k0], [-1.0, 0.0], [0.0, h1 - h0]);
+    let ir = builder.finish(BodyKind::Sheet);
+    let report = measure(&ir, &faces());
+    let area = |[u0, u1, v0, v1]: [f64; 4]| {
+        (u1 - u0) * MINOR * (MAJOR * (v1 - v0) + MINOR * (v1.sin() - v0.sin()))
+    };
+    assert_measured(
+        only_face(&report).measures().area(),
+        area([u0, u1, v0, v1]) - area([h0, h1, k0, k1]),
+        MAJOR * MAJOR,
+    );
 }

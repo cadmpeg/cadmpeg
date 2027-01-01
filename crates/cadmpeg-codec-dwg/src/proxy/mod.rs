@@ -326,6 +326,8 @@ pub(crate) fn apply_proxies(
     let mut unsupported_totals: BTreeMap<u32, usize> = BTreeMap::new();
     let mut unresolved_color_books = 0_usize;
     let mut malformed_graphics = 0_usize;
+    let mut replaced_graphics = 0_usize;
+    let mut off_outline = 0_usize;
 
     for rec in &db.objects {
         if let Some(owner) = rec.common.owner() {
@@ -415,11 +417,19 @@ pub(crate) fn apply_proxies(
                     },
                     ir,
                 );
+                if sum.replaced_text {
+                    replaced_graphics = replaced_graphics.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("replaced proxy text count overflow".to_owned())
+                    })?;
+                }
                 if sum.malformed {
                     malformed_graphics = malformed_graphics.checked_add(1).ok_or_else(|| {
                         CodecError::Malformed("malformed proxy count overflow".to_owned())
                     })?;
                 }
+                off_outline = off_outline
+                    .checked_add(sum.off_outline)
+                    .ok_or_else(|| CodecError::Malformed("proxy face count overflow".to_owned()))?;
                 for (op, cnt) in &sum.unsupported_opcodes {
                     let entry = unsupported_totals.entry(*op).or_insert(0);
                     *entry = entry.checked_add(*cnt).ok_or_else(|| {
@@ -546,10 +556,18 @@ pub(crate) fn apply_proxies(
     if !records.is_empty() {
         crate::looks::push_native_arena(token, ir, "proxies", records)?;
     }
+    if replaced_graphics > 0 {
+        losses.push(DwgLossCode::TextReplaced.note(format!(
+            "{replaced_graphics} proxy graphics stream(s) hold UTF-16 text with an unpaired surrogate, stated as U+FFFD"
+        )));
+    }
     if malformed_graphics > 0 {
         losses.push(DwgLossCode::ProxyGraphicsMalformed.note(format!(
             "{malformed_graphics} proxy graphics stream(s) were malformed or truncated"
         )));
+    }
+    if let Some(message) = cadmpeg_tessellate::outside_outline(off_outline) {
+        losses.push(DwgLossCode::MeshFaceCutApproximated.note(message));
     }
     if !unsupported_totals.is_empty() {
         let summary = unsupported_totals

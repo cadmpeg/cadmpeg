@@ -4,21 +4,18 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::f64::consts::TAU;
-
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::transform::Transform;
 
 use crate::curves::{decode_profile_2d, prepare_profile_mesh_data, PreparedProfile};
 use crate::geom_math::{
-    axis2_placement_any, cartesian_point_3d, cross, direction_3d, dot, normalize, scale, sub,
-    RawMesh, Vec2, Vec3, CIRCLE_SEGMENTS, MAX_MESH_TRIANGLES, MAX_MESH_VERTICES,
+    axis2_placement_any, cartesian_point_3d, cross, direction_3d, dot, normalize, revolve_turn,
+    scale, sub, RawMesh, Vec2, Vec3, MAX_MESH_TRIANGLES, MAX_MESH_VERTICES,
 };
 use crate::parse::{EntityGraph, EntityRecord};
 
 const MIN_REVOLVE_ANGLE_RAD: f64 = 1e-9;
-const FULL_REVOLVE_TOL_RAD: f64 = 1e-6;
 const COINCIDENT_POINT_SQ_3D: f64 = 1e-18;
 const PROFILE_MATCH_SQ_2D: f64 = 1e-12;
 
@@ -57,11 +54,11 @@ pub(crate) fn decode_extruded_area_solid_tapered(
         Ok(p) => p,
         Err(e) => return TaperedOutcome::Invalid(e),
     };
-    let start_prep = match prepare_profile_mesh_data(start_prof) {
+    let start_prep = match prepare_profile_mesh_data(start_prof, &graph.off_outline) {
         Ok(p) => p,
         Err(e) => return TaperedOutcome::Invalid(e),
     };
-    let mut end_prep = match prepare_profile_mesh_data(end_prof) {
+    let mut end_prep = match prepare_profile_mesh_data(end_prof, &graph.off_outline) {
         Ok(p) => p,
         Err(e) => return TaperedOutcome::Invalid(e),
     };
@@ -222,11 +219,11 @@ pub(crate) fn decode_revolved_area_solid_tapered(
         Ok(p) => p,
         Err(e) => return TaperedOutcome::Invalid(e),
     };
-    let start_prep = match prepare_profile_mesh_data(start_prof) {
+    let start_prep = match prepare_profile_mesh_data(start_prof, &graph.off_outline) {
         Ok(p) => p,
         Err(e) => return TaperedOutcome::Invalid(e),
     };
-    let mut end_prep = match prepare_profile_mesh_data(end_prof) {
+    let mut end_prep = match prepare_profile_mesh_data(end_prof, &graph.off_outline) {
         Ok(p) => p,
         Err(e) => return TaperedOutcome::Invalid(e),
     };
@@ -279,21 +276,8 @@ pub(crate) fn decode_revolved_area_solid_tapered(
             let dy = a[1] - b[1];
             dx * dx + dy * dy <= PROFILE_MATCH_SQ_2D
         });
-    let is_full_closed = signed_angle.abs() >= TAU - FULL_REVOLVE_TOL_RAD && profiles_equal;
-    let total_angle = if signed_angle.abs() >= TAU - FULL_REVOLVE_TOL_RAD {
-        if signed_angle >= 0.0 {
-            TAU
-        } else {
-            -TAU
-        }
-    } else {
-        signed_angle
-    };
-    let steps_f = (total_angle.abs() / TAU * f64::from(CIRCLE_SEGMENTS)).ceil();
-    let max_steps = usize::try_from(CIRCLE_SEGMENTS).unwrap_or(32);
-    let steps = cadmpeg_core::convert::truncate_f64_to_usize(steps_f)
-        .unwrap_or(max_steps)
-        .clamp(3, max_steps);
+    let (is_full, total_angle, steps) = revolve_turn(signed_angle);
+    let is_full_closed = is_full && profiles_equal;
     let Some(ring_count) = (if is_full_closed {
         Some(steps)
     } else {

@@ -27,6 +27,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::edge_resolve::group_edges::unstated_slots;
 use crate::design::scope_histories::ScopeHistories;
 use std::collections::HashSet;
 
@@ -444,18 +445,14 @@ pub(crate) fn side_is_stated(prologue: Option<DesignExtrudePrologue>, scope: u64
 }
 
 fn member_order(members: &[Option<i64>], faces: &[i64]) -> Option<Vec<i64>> {
-    let mut rest: Vec<i64> = faces
-        .iter()
-        .copied()
-        .filter(|face| !members.contains(&Some(*face)))
-        .collect();
+    let open = members.iter().filter(|member| member.is_none()).count();
+    let mut rest = unstated_slots(members, faces, open)?;
     rest.sort_unstable();
     let mut rest = rest.into_iter();
-    let ordered = members
+    members
         .iter()
         .map(|member| member.or_else(|| rest.next()))
-        .collect::<Option<Vec<_>>>()?;
-    rest.next().is_none().then_some(ordered)
+        .collect()
 }
 
 enum Carrier<'a> {

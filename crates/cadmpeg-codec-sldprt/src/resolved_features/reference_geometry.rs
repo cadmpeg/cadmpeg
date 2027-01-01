@@ -27,6 +27,7 @@ use crate::records::{
     FeatureInputName,
 };
 use crate::resolved_features::scalars::NamedLane;
+use crate::word::{short_class_index, tag_at, LONG_TAG_LEN};
 use cadmpeg_core::decode::{unique_index, View};
 use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
 use cadmpeg_core::CodecError;
@@ -546,15 +547,11 @@ fn behind_class_token(payload: &[u8], at: usize) -> bool {
         && View::u16_le_at(payload, token_at).is_some_and(is_class_token)
 }
 
-/// Whether the bytes before `at` are the tag of a class whose index does not fit a class token: u16
-/// `0x7fff` and the index as a u32 with its highest bit set.
+/// Whether the bytes before `at` are the tag of a class whose index does not fit a class token.
 fn behind_large_class_tag(payload: &[u8], at: usize) -> bool {
-    const LARGE_TAG: u16 = 0x7fff;
-    let Some((tag_at, index_at)) = at.checked_sub(6).zip(at.checked_sub(4)) else {
-        return false;
-    };
-    View::u16_le_at(payload, tag_at) == Some(LARGE_TAG)
-        && View::u32_le_at(payload, index_at).is_some_and(|index| index >> 31 == 1)
+    at.checked_sub(LONG_TAG_LEN)
+        .and_then(|start| tag_at(payload, start))
+        .is_some_and(|tag| tag.class && tag.end == at)
 }
 
 fn plane_data_head_at(payload: &[u8], at: usize) -> Option<(Point3, Vector3)> {
@@ -2505,6 +2502,8 @@ const PLANE_DATA_TOKEN_ZEROS: usize = 6;
 /// on (`sldprt.md` §2).
 const FACE_PLANE_DATA_CLASS: &str = "moFaceRefPlnData_c";
 
+const ABSOLUTE_PLANE_DATA_CLASS: &str = "moAbsoluteRefPlnData_c";
+
 /// The classes that the archive walk of a lane names by map index, and
 /// where the walk stopped (`sldprt.md` §2.3).
 #[derive(Clone, Copy, Debug, Default)]
@@ -2537,48 +2536,89 @@ pub(super) fn profile_face_plane_frame(
     [start, end]: [usize; 2],
     classes: WalkedClasses<'_>,
 ) -> Option<FacePlane> {
-    const DECLARATION: &[u8] = b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c";
-    const START_OFFSET: usize = PLANE_DATA_TOKEN_ZEROS + 2;
-    let object = payload.get(start..end)?;
-    let class_index = classes.tags.and_then(|tags| {
-        tags.iter()
-            .filter(|(_, class)| class.as_str() == FACE_PLANE_DATA_CLASS)
-            .map(|(index, _)| *index)
-            .min()
-    });
-    let declared = memchr::memmem::find_iter(object, DECLARATION)
-        .filter_map(|offset| start.checked_add(offset)?.checked_add(DECLARATION.len()));
-    let mut named = declared.collect::<Vec<_>>();
-    let mut unnamed = Vec::new();
-    for body in start.checked_add(START_OFFSET)?..end {
-        if !behind_class_token(payload, body) {
-            continue;
-        }
-        let token_at = body.checked_sub(2)?;
-        let index = View::u16_le_at(payload, token_at)? & 0x7fff;
-        if class_index == Some(index) {
-            named.push(body);
-        } else if class_index.is_none()
-            && classes
-                .stop
-                .is_some_and(|stop| body >= stop.at && u32::from(index) >= stop.counter)
-        {
-            unnamed.push(body);
-        }
-    }
-    let read = |bodies: &[usize]| {
-        bodies
-            .iter()
-            .filter_map(|&body| face_plane_data_frame(&payload[body..end]))
-            .collect::<Vec<_>>()
-    };
-    let named = read(&named);
+    let named = plane_data_frames(
+        payload,
+        &named_plane_data(payload, [start, end], classes, FACE_PLANE_DATA_CLASS)?,
+        end,
+    );
     let class_assumed = named.is_empty();
-    let frames = if class_assumed { read(&unnamed) } else { named };
+    let frames = if class_assumed {
+        let unnamed_class = walked_class_index(classes, FACE_PLANE_DATA_CLASS).is_none();
+        let stop = classes.stop.filter(|_| unnamed_class);
+        let unnamed = class_token_bodies(payload, [start, end])
+            .filter(|&(body, index)| {
+                stop.is_some_and(|stop| body >= stop.at && u32::from(index) >= stop.counter)
+            })
+            .map(|(body, _)| body)
+            .collect::<Vec<_>>();
+        plane_data_frames(payload, &unnamed, end)
+    } else {
+        named
+    };
     Some(FacePlane {
         frame: unanimous(frames)?,
         class_assumed,
     })
+}
+
+/// The frame that the `moAbsoluteRefPlnData_c` objects of the profile object `[start, end)` store.
+pub(super) fn profile_absolute_plane_frame(
+    payload: &[u8],
+    [start, end]: [usize; 2],
+    classes: WalkedClasses<'_>,
+) -> Option<PlaneFrame> {
+    let bodies = named_plane_data(payload, [start, end], classes, ABSOLUTE_PLANE_DATA_CLASS)?;
+    unanimous(plane_data_frames(payload, &bodies, end))
+}
+
+fn walked_class_index(classes: WalkedClasses<'_>, class: &str) -> Option<u16> {
+    let tags = classes.tags?.iter();
+    tags.filter(|(_, name)| name.as_str() == class)
+        .map(|(index, _)| *index)
+        .min()
+}
+
+/// The bodies behind a class token in `[start, end)`, each with the class index of its token.
+fn class_token_bodies(
+    payload: &[u8],
+    [start, end]: [usize; 2],
+) -> impl Iterator<Item = (usize, u16)> + '_ {
+    const START_OFFSET: usize = PLANE_DATA_TOKEN_ZEROS + 2;
+    let first = start.checked_add(START_OFFSET).unwrap_or(end);
+    (first..end)
+        .filter(|&body| behind_class_token(payload, body))
+        .filter_map(|body| {
+            let token = View::u16_le_at(payload, body.checked_sub(2)?)?;
+            Some((body, short_class_index(token)?))
+        })
+}
+
+/// The bodies of the objects of `class` in `[start, end)`: behind the declaration of the class, or
+/// behind a token of the index that the archive walk gives it.
+fn named_plane_data(
+    payload: &[u8],
+    [start, end]: [usize; 2],
+    classes: WalkedClasses<'_>,
+    class: &str,
+) -> Option<Vec<usize>> {
+    let object = payload.get(start..end)?;
+    let mut declaration = CLASS_MARKER.to_vec();
+    declaration.extend(u16::try_from(class.len()).ok()?.to_le_bytes());
+    declaration.extend(class.as_bytes());
+    let declared = memchr::memmem::find_iter(object, &declaration)
+        .filter_map(|offset| start.checked_add(offset)?.checked_add(declaration.len()));
+    let class_index = walked_class_index(classes, class);
+    let tokens = class_token_bodies(payload, [start, end])
+        .filter(|(_, index)| class_index == Some(*index))
+        .map(|(body, _)| body);
+    Some(declared.chain(tokens).collect())
+}
+
+fn plane_data_frames(payload: &[u8], bodies: &[usize], end: usize) -> Vec<PlaneFrame> {
+    let bodies = bodies.iter();
+    bodies
+        .filter_map(|&body| face_plane_data_frame(payload.get(body..end)?))
+        .collect()
 }
 
 /// The frame of a `moFaceRefPlnData_c` body (`sldprt.md` §2): flag byte `1`

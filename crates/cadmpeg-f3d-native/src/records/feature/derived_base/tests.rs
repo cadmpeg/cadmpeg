@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    derived_base_groups, derived_base_owner, derived_base_result_scopes, partly_captured_owners,
-    take_owner_positions, DesignDerivedBaseOwner, DesignDerivedBaseSnapshot,
-    DesignDerivedBaseSource,
+    derived_base_groups, derived_base_owner, derived_base_result_scopes, take_owner_positions,
+    DesignDerivedBaseOwner, DesignDerivedBaseSnapshot, DesignDerivedBaseSource, LeftOutReason,
+    OrderRecords,
 };
+use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
 use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
@@ -62,9 +63,15 @@ fn derived(
 }
 
 fn grouped(scopes: &[DesignParameterScope]) -> Vec<Vec<u32>> {
-    let mut groups = derived_base_groups(scopes)
+    let mut groups = derived_base_groups(scopes, &[])
         .into_values()
-        .map(|group| group.iter().map(|scope| scope.record_index).collect())
+        .map(|group| {
+            group
+                .scopes
+                .iter()
+                .map(|scope| scope.record_index)
+                .collect()
+        })
         .collect::<Vec<Vec<u32>>>();
     groups.sort();
     groups
@@ -109,7 +116,11 @@ fn a_derive_operation_of_several_scopes_results_in_the_state_of_its_last_scope()
         derived(10, 2, 3, Some(5)),
     ];
     let results = |items: &[u64]| {
-        derived_base_result_scopes(&scopes, &[timeline(items)])
+        let order = OrderRecords {
+            timelines: &[timeline(items)],
+            bodies: &[],
+        };
+        derived_base_result_scopes(&scopes, order)
             .into_iter()
             .map(|((stream, first), last)| {
                 assert_eq!(stream, STREAM);
@@ -157,6 +168,11 @@ fn a_derived_base_group_beside_an_unreadable_sibling_does_not_hold() {
     );
 }
 
+/// The result body of the source-pair scope at a record.
+fn result_body(record_index: u32) -> u64 {
+    u64::from(record_index) + 100
+}
+
 fn source_pair(
     record_index: u32,
     (previous, state): (i64, i64),
@@ -167,7 +183,7 @@ fn source_pair(
     let mut scope = derived(record_index, previous, state, None);
     scope.derived_base_source = Some(DesignDerivedBaseSource {
         parameter_body: located(1),
-        result_body: located(7),
+        result_body: located(result_body(record_index)),
         owner_record: located(owner),
         source_body: located(2),
         result_repeat_offset: 0,
@@ -176,14 +192,48 @@ fn source_pair(
     scope
 }
 
-fn positions(scopes: &[DesignParameterScope], items: &[(u64, u64)]) -> Vec<(u32, u64)> {
-    let mut ordinals = std::collections::HashMap::new();
+/// A Design body map with one row for each result body of these scopes.
+fn body_map(rows: &[(u32, bool)]) -> Vec<DesignBodyBinding> {
+    rows.iter()
+        .map(|&(record, history_only)| {
+            DesignBodyBinding::try_from(DesignBodyBindingWire {
+                component_owner: None,
+                component_owner_unresolved: false,
+                history_only,
+                selector_ordinal: false,
+                consumers: Vec::new(),
+                id: format!("{STREAM}:design-body-binding#{record}"),
+                stream: "Design/BulkStream.dat".to_owned(),
+                pair_count: 1,
+                pair_ordinal: 0,
+                asm_body_key: 7,
+                asm_body_key_offset: u64::from(record),
+                entity_suffix: result_body(record),
+                entity_suffix_offset: u64::from(record) + 8,
+                blob_name: "BREP.body".to_owned(),
+                blob_name_offset: u64::from(record) + 20,
+                body: None,
+            })
+            .unwrap()
+        })
+        .collect()
+}
+
+fn positions_beside(
+    placed: &[(u32, u64)],
+    scopes: &[DesignParameterScope],
+    bodies: &[DesignBodyBinding],
+) -> Vec<(u32, u64)> {
+    let mut ordinals = placed
+        .iter()
+        .map(|&(record, ordinal)| ((STREAM, record), ordinal))
+        .collect::<std::collections::HashMap<_, _>>();
     take_owner_positions(
         STREAM,
         &scopes.iter().collect::<Vec<_>>(),
-        &items
-            .iter()
-            .copied()
+        bodies,
+        &[(50, 0)]
+            .into_iter()
             .collect::<std::collections::HashMap<_, _>>(),
         &mut ordinals,
     );
@@ -195,41 +245,147 @@ fn positions(scopes: &[DesignParameterScope], items: &[(u64, u64)]) -> Vec<(u32,
     taken
 }
 
+/// The scopes that take the position of the owner 50.
+fn owner_scopes(scopes: &[DesignParameterScope], bodies: &[DesignBodyBinding]) -> Vec<u32> {
+    positions_beside(&[], scopes, bodies)
+        .into_iter()
+        .map(|(record, ordinal)| {
+            assert_eq!(ordinal, 0);
+            record
+        })
+        .collect()
+}
+
+fn left_out(
+    scopes: &[DesignParameterScope],
+    bodies: &[DesignBodyBinding],
+) -> Vec<(u32, u64, LeftOutReason)> {
+    derived_base_groups(scopes, bodies)
+        .into_values()
+        .flat_map(|group| group.left_out)
+        .map(|other| (other.record_index, other.result_body, other.reason))
+        .collect()
+}
+
 #[test]
-fn current_source_pair_scopes_of_one_owner_take_no_position() {
+fn a_source_pair_scope_has_no_part_in_the_operation_of_a_repeated_owner_scope() {
+    for bodies in [
+        body_map(&[]),
+        body_map(&[(73, false)]),
+        body_map(&[(73, true)]),
+    ] {
+        for captured in [false, true] {
+            for (previous, state) in [(8, 9), (2, 9)] {
+                let scopes = [
+                    derived(72, 2, 8, Some(50)),
+                    source_pair(73, (previous, state), 50, captured),
+                ];
+                assert_eq!(owner_scopes(&scopes, &bodies), [72]);
+                assert_eq!(
+                    left_out(&scopes, &bodies),
+                    [(73, result_body(73), LeftOutReason::BesideRepeatedOwner)]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_snapshot_moves_no_position_beside_the_body_map() {
+    const RECORDS: [u32; 3] = [72, 73, 74];
+    let sets = || (0..8_u32).map(|set| RECORDS.map(|record| set >> (record - RECORDS[0]) & 1 == 1));
+    for states in [[(2, 8), (8, 9), (9, 10)], [(2, 8), (2, 60), (2, 155)]] {
+        for (repeated, own) in sets().flat_map(|set| sets().map(move |own| (set, own))) {
+            let placed = RECORDS
+                .into_iter()
+                .zip(own)
+                .filter(|(_, own)| *own)
+                .map(|(record, _)| (record, u64::from(record)))
+                .collect::<Vec<_>>();
+            for held in sets() {
+                let bodies = body_map(&[0, 1, 2].map(|at| (RECORDS[at], held[at])));
+                let taken = |captured: [bool; 3]| {
+                    let scopes = [0, 1, 2].map(|at| {
+                        if repeated[at] {
+                            let (previous, state) = states[at];
+                            derived(RECORDS[at], previous, state, Some(50))
+                        } else {
+                            source_pair(RECORDS[at], states[at], 50, captured[at])
+                        }
+                    });
+                    positions_beside(&placed, &scopes, &bodies)
+                };
+                let before = taken([false; 3]);
+                for captured in sets() {
+                    assert_eq!(
+                        taken(captured),
+                        before,
+                        "repeated owner {repeated:?}, own position {own:?}, history only {held:?}, captured {captured:?}, {states:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn source_pair_scopes_of_one_owner_take_no_position_without_one_history_only_body() {
     for states in [[(2, 155), (2, 60)], [(2, 2), (2, 60)], [(2, 8), (8, 9)]] {
         let scopes = [
             source_pair(72, states[0], 50, false),
             source_pair(73, states[1], 50, false),
         ];
-        assert!(positions(&scopes, &[(50, 0)]).is_empty(), "{states:?}");
-        assert!(partly_captured_owners(&scopes).is_empty(), "{states:?}");
+        for bodies in [
+            body_map(&[(72, false), (73, false)]),
+            body_map(&[(72, true), (73, true)]),
+            body_map(&[(72, false)]),
+            body_map(&[]),
+        ] {
+            assert!(owner_scopes(&scopes, &bodies).is_empty(), "{states:?}");
+        }
     }
 }
 
 #[test]
-fn the_one_captured_source_pair_scope_takes_the_position_of_an_owner_of_several() {
+fn the_one_source_pair_scope_of_a_history_only_body_takes_the_position_of_an_owner_of_several() {
+    let scopes = [
+        source_pair(72, (2, 60), 50, false),
+        source_pair(73, (2, 155), 50, false),
+    ];
+    for (taker, other) in [(72, 73), (73, 72)] {
+        for (bodies, reason) in [
+            (
+                body_map(&[(taker, true), (other, false)]),
+                LeftOutReason::BodyNotOnlyInHistory,
+            ),
+            (body_map(&[(taker, true)]), LeftOutReason::BodyHoldNotKnown),
+            (
+                body_map(&[(taker, true), (other, true), (other, false)]),
+                LeftOutReason::BodyHoldNotKnown,
+            ),
+        ] {
+            assert_eq!(owner_scopes(&scopes, &bodies), [taker]);
+            assert_eq!(
+                left_out(&scopes, &bodies),
+                [(other, result_body(other), reason)]
+            );
+        }
+    }
+}
+
+#[test]
+fn a_snapshot_stands_for_the_row_that_a_document_omits() {
     for captured in [72, 73] {
-        let mut scopes = [
+        let scopes = [
             source_pair(72, (2, 60), 50, captured == 72),
             source_pair(73, (2, 155), 50, captured == 73),
         ];
-        assert_eq!(positions(&scopes, &[(50, 0)]), [(captured, 0)]);
-        assert_eq!(
-            partly_captured_owners(&scopes),
-            [(STREAM, 50)].into_iter().collect()
-        );
-        for scope in &mut scopes {
-            scope.derived_base_source.as_mut().unwrap().snapshot =
-                Some(DesignDerivedBaseSnapshot { body_slot: 1 });
-        }
-        assert!(positions(&scopes, &[(50, 0)]).is_empty());
-        assert!(partly_captured_owners(&scopes).is_empty());
+        assert_eq!(owner_scopes(&scopes, &[]), [captured]);
     }
 }
 
 #[test]
-fn a_current_source_pair_scope_without_both_states_names_no_owner() {
+fn a_source_pair_scope_without_both_states_names_no_owner() {
     for states in [(None, None), (None, Some(2))] {
         for captured in [false, true] {
             let mut scope = source_pair(72, (2, 8), 50, captured);
@@ -240,13 +396,8 @@ fn a_current_source_pair_scope_without_both_states_names_no_owner() {
                 })
                 .unwrap();
             scope.derived_base_source = source;
-            let owner = captured.then_some(50);
-            assert_eq!(derived_base_owner(&scope), owner, "{states:?}");
-            assert_eq!(
-                positions(&[scope], &[(50, 1)]).len(),
-                usize::from(captured),
-                "{states:?}"
-            );
+            assert_eq!(derived_base_owner(&scope), None, "{states:?}");
+            assert!(owner_scopes(&[scope], &body_map(&[(72, true)])).is_empty());
         }
     }
 }

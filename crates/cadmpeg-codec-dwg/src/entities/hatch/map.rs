@@ -245,7 +245,7 @@ fn map_hatch_edge(
             ) else {
                 return Ok(None);
             };
-            if (t1 - t0) <= 0.0 || ((t1 - t0) - TAU).abs() <= FULL_TURN_TOL_RAD {
+            if (t1 - t0) <= 0.0 || cadmpeg_ir::scalar::is_full_turn(t1 - t0, FULL_TURN_TOL_RAD) {
                 Ok(push_closed_circle_edge(ctx.ir, key, eo, circle, assoc))
             } else {
                 let eval = |t: f64| -> [f64; 3] {
@@ -309,7 +309,8 @@ fn map_hatch_edge(
                 return Ok(None);
             };
             let span = f64::rem_euclid(*end_param - *start_param, TAU);
-            let range = if span == 0.0 || (span - TAU).abs() <= FULL_TURN_TOL_RAD {
+            let range = if span == 0.0 || cadmpeg_ir::scalar::is_full_turn(span, FULL_TURN_TOL_RAD)
+            {
                 None
             } else {
                 let t0 = if *ccw {

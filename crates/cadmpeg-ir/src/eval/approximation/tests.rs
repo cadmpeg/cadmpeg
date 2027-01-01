@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    chart_ending_on_edge_vertices, sample, trims_meet_vertices, Approximator, Axis, FitBudget,
-    SEED_PATCHES,
+    chart_ending_on_edge_vertices, missed_trims, sample, Approximator, Axis, CurveEdges, Evaluate,
+    FitBudget, FitEvaluation, TrimMiss, SEED_PATCHES,
 };
+use crate::document::CadIr;
 use crate::eval::admission::EvaluationAdmission;
 use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use crate::geometry::nurbs::NurbsCurve;
@@ -20,10 +21,35 @@ use crate::index::{ModelIndex, StandardIndex};
 use crate::math::{Point2, Point3};
 use crate::scalar::DirectedParameterRange;
 use crate::scalar::FinitePoint2;
-use crate::topology::PcurveUse;
+use crate::topology::{Face, PcurveUse};
 use crate::transform::Transform2;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+
+/// Whether every stated trim on `faces` meets its edge.
+fn trims_meet_vertices(
+    ir: &CadIr,
+    index: &ModelIndex<'_>,
+    faces: &[&Face],
+    ranges: [[f64; 2]; 2],
+    residual: f64,
+    evaluation: &FitEvaluation<'_>,
+    evaluate: &mut Evaluate<'_>,
+) -> bool {
+    missed_trims(
+        index,
+        &CurveEdges {
+            edges: &ir.geometry.edges,
+            by_curve: std::sync::OnceLock::new(),
+        },
+        faces,
+        ranges,
+        residual,
+        evaluation,
+        evaluate,
+    )
+    .is_some_and(|missed| missed.is_empty())
+}
 
 #[test]
 fn chart_snapping_moves_only_an_end_pole_within_the_fit_tolerance() {
@@ -441,6 +467,71 @@ fn a_trim_must_reach_both_vertices_of_its_edge() {
             ),
             meets,
             "{range:?}"
+        );
+    }
+}
+
+#[test]
+fn a_trim_must_follow_its_edge_in_the_middle_and_in_order() {
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    for (degree, knots, uv, label, least) in [
+        (
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            &[(0.0, 0.0), (5.0, 2.0), (10.0, 0.0)][..],
+            "bulge",
+            0.9,
+        ),
+        (
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            &[(0.0, 0.0), (12.0, 0.0), (-2.0, 0.0), (10.0, 0.0)][..],
+            "fold",
+            0.5,
+        ),
+    ] {
+        let mut ir = crate::examples::unit_cube().unwrap();
+        let pcurve = PcurveId::mint("test:model:pcurve#bad").unwrap();
+        ir.geometry.pcurves.push(Pcurve {
+            id: pcurve.clone(),
+            geometry: nurbs_pcurve(degree, knots, uv),
+            metadata: PcurveMetadata::default(),
+        });
+        let edge = ir.geometry.edges[0].id.clone();
+        let coedge = ir
+            .geometry
+            .coedges
+            .iter_mut()
+            .find(|coedge| coedge.edge == edge)
+            .unwrap();
+        coedge.pcurves = vec![PcurveUse {
+            parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+            ..PcurveUse::new(pcurve)
+        }];
+        let owner = coedge.owner_loop.clone();
+        let index = ModelIndex::new_model_only(&ir);
+        let owner = index.loops(owner.as_str(), StandardIndex).unwrap();
+        let face = index.faces(owner.face.as_str(), StandardIndex).unwrap();
+        let missed = missed_trims(
+            &index,
+            &CurveEdges {
+                edges: &ir.geometry.edges,
+                by_curve: std::sync::OnceLock::new(),
+            },
+            &[face],
+            [[0.0, 10.0], [-5.0, 10.0]],
+            RESIDUAL,
+            &Approximator::new(&ir, &context).evaluation,
+            &mut |u, v| Some(Point3::new(u, v, 0.0)),
+        )
+        .expect("a miss between the ends does not refuse the surface");
+        assert!(
+            matches!(
+                missed.as_slice(),
+                [(_, _, TrimMiss::Between(deviation))] if *deviation > least
+            ),
+            "{label}: {missed:?}"
         );
     }
 }
@@ -1384,5 +1475,508 @@ fn certified_projection_sets_samples_ran_out_when_budget_refuses() {
     assert!(
         budget.samples_ran_out,
         "certified::fit returned None on exhausted sample budget without setting samples_ran_out"
+    );
+}
+
+#[test]
+fn surface_fit_at_far_angle_matches_origin_within_tolerance() {
+    use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use crate::math::portable::Portable;
+
+    let radius = 10.0_f64;
+    let span = 1.0_f64;
+    let fit_at = |start: f64, doc_tol: f64| {
+        let tol = doc_tol * super::TOLERANCE_FRACTION;
+        let mut cyl = |u: f64, v: f64| {
+            Some(Point3::new(
+                radius * u.portable_cos(),
+                radius * u.portable_sin(),
+                v,
+            ))
+        };
+        let mut budget = FitBudget::new(usize::MAX, usize::MAX);
+        let grid = sample(
+            [
+                Axis::new([start, start + span], &[], SEED_PATCHES).unwrap(),
+                Axis::new([0.0, 10.0], &[], SEED_PATCHES).unwrap(),
+            ],
+            false,
+            tol,
+            &mut budget,
+            &mut cyl,
+        )
+        .expect("cylinder fits");
+        let [u_knots, v_knots] = grid.knots;
+        let surface = NurbsSurface::new(
+            NurbsSurfaceAxis::new(3, u_knots, false),
+            NurbsSurfaceAxis::new(3, v_knots, false),
+            NurbsPoleGrid::Polynomial { rows: grid.rows },
+            false,
+        )
+        .unwrap();
+        let mut max_err = 0.0_f64;
+        for i in 0..=80 {
+            let u = start + span * (f64::from(i) + 0.37) / 81.0;
+            let v = 10.0 * (f64::from(i % 20) + 0.41) / 20.0;
+            let actual = crate::eval::decode::nurbs_surface_point(
+                EvaluationAdmission::Standard,
+                &surface,
+                u,
+                v,
+            )
+            .unwrap()
+            .get();
+            let expected = cyl(u, v).unwrap();
+            max_err = max_err.max(actual.distance(expected));
+        }
+        (max_err, tol)
+    };
+    for doc_tol in [1.0e-5, 1.0e-7] {
+        let (far_err, tol) = fit_at(-27298.0, doc_tol);
+        let (near_err, _) = fit_at(0.0, doc_tol);
+        assert!(
+            far_err <= tol,
+            "far angle error {far_err} exceeded tol {tol} (doc_tol {doc_tol})"
+        );
+        assert!(
+            near_err <= tol,
+            "near angle error {near_err} exceeded tol {tol} (doc_tol {doc_tol})"
+        );
+    }
+}
+
+#[test]
+fn two_faces_on_one_procedural_surface_with_one_bad_trim_keeps_the_surface() {
+    use crate::geometry::analytic::LineCurve;
+    use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use crate::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+    use crate::geometry::{ProceduralSurface, SurfaceGeometry};
+    use crate::ids::{CoedgeId, LoopId, ProceduralSurfaceId};
+    use crate::math::Vector3;
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let face_index = ir
+        .geometry
+        .faces
+        .iter()
+        .position(|face| {
+            let Some(loop_id) = face.loops.stated().next() else {
+                return false;
+            };
+            let Some(lp) = ir.geometry.loops.iter().find(|l| &l.id == loop_id) else {
+                return false;
+            };
+            lp.coedges().iter().all(|cid| {
+                let Some(c) = ir.geometry.coedges.iter().find(|c| &c.id == cid) else {
+                    return false;
+                };
+                let Some(e) = ir.geometry.edges.iter().find(|e| e.id == c.edge) else {
+                    return false;
+                };
+                e.vertices().all(|vid| {
+                    let Some(v) = ir.geometry.vertices.iter().find(|v| &v.id == vid) else {
+                        return false;
+                    };
+                    ir.geometry
+                        .points
+                        .iter()
+                        .find(|p| p.id == v.point)
+                        .is_some_and(|p| p.position().get().z == 0.0)
+                })
+            })
+        })
+        .expect("unit cube has a z=0 face");
+    let shared_surface = ir.geometry.faces[face_index].surface.clone();
+    let directrix = CurveId::mint("test:model:curve#directrix").unwrap();
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        )),
+    ));
+    let construction = ProceduralSurfaceId::mint("test:model:construction#plane").unwrap();
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        ProceduralSurfaceDefinition::Extrusion(
+            ExtrusionSurfaceConstruction::try_new(
+                directrix,
+                None,
+                Vector3::new(0.0, 1.0, 0.0),
+                None,
+                None,
+            )
+            .unwrap(),
+        ),
+        None,
+    ));
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .find(|s| s.id == shared_surface)
+        .unwrap()
+        .geometry = SurfaceGeometry::Procedural {
+        construction,
+        cache: None,
+    };
+    let point_of_vertex = |vid: &crate::ids::VertexId| {
+        let v = ir.geometry.vertices.iter().find(|v| &v.id == vid).unwrap();
+        ir.geometry
+            .points
+            .iter()
+            .find(|p| p.id == v.point)
+            .unwrap()
+            .position()
+            .get()
+    };
+    let face0_loop = ir.geometry.faces[face_index]
+        .loops
+        .stated()
+        .next()
+        .unwrap()
+        .clone();
+    let face0_coedges: Vec<_> = ir
+        .geometry
+        .loops
+        .iter()
+        .find(|l| l.id == face0_loop)
+        .unwrap()
+        .coedges()
+        .to_vec();
+    let mut face0_first = None;
+    let mut face0_first_pcurve = None;
+    for (idx, cid) in face0_coedges.iter().enumerate() {
+        let coedge = ir
+            .geometry
+            .coedges
+            .iter()
+            .find(|c| &c.id == cid)
+            .unwrap()
+            .clone();
+        let edge = ir
+            .geometry
+            .edges
+            .iter()
+            .find(|e| e.id == coedge.edge)
+            .unwrap();
+        let ends = edge.ends.as_ref().unwrap();
+        let p0 = point_of_vertex(&ends.start);
+        let p1 = point_of_vertex(&ends.end);
+        let dir = p1.vector_from(p0);
+        let len = dir.norm();
+        let pid = PcurveId::mint(format!("test:model:pcurve#side{idx}")).unwrap();
+        let line_geom = PcurveGeometry::Line(
+            LinePcurve::try_new(
+                Point2::new(p0.x, p0.y),
+                Point2::new(dir.x / len, dir.y / len),
+            )
+            .unwrap(),
+        );
+        ir.geometry.pcurves.push(Pcurve {
+            id: pid.clone(),
+            geometry: line_geom,
+            metadata: PcurveMetadata::default(),
+        });
+        let range = if idx == 0 {
+            face0_first = Some(coedge.clone());
+            face0_first_pcurve = Some(pid.clone());
+            [0.0, 1.0e-9]
+        } else {
+            [0.0, len]
+        };
+        ir.geometry
+            .coedges
+            .iter_mut()
+            .find(|c| &c.id == cid)
+            .unwrap()
+            .pcurves = vec![PcurveUse {
+            parameter_range: Some(DirectedParameterRange::new(range).unwrap()),
+            ..PcurveUse::new(pid)
+        }];
+    }
+    // Attach face 1 to the same procedural surface with a valid trim on side 0.
+    let face0_coedge = face0_first.unwrap();
+    let edge0 = ir
+        .geometry
+        .edges
+        .iter()
+        .find(|e| e.id == face0_coedge.edge)
+        .unwrap();
+    let ends0 = edge0.ends.as_ref().unwrap();
+    let len0 = point_of_vertex(&ends0.end).distance(point_of_vertex(&ends0.start));
+    let mut face1 = ir.geometry.faces[face_index].clone();
+    face1.id = crate::ids::FaceId::mint("test:model:face#extra").unwrap();
+    let loop1_id = LoopId::mint("test:model:loop#extra").unwrap();
+    let coedge1_id = CoedgeId::mint("test:model:coedge#extra").unwrap();
+    let mut loop1 = ir
+        .geometry
+        .loops
+        .iter()
+        .find(|l| l.id == face0_loop)
+        .unwrap()
+        .clone();
+    loop1.id = loop1_id.clone();
+    loop1.face = face1.id.clone();
+    loop1
+        .replace_ring(vec![coedge1_id.clone()], Vec::new())
+        .unwrap();
+    let mut coedge1 = face0_coedge;
+    coedge1.id = coedge1_id;
+    coedge1.owner_loop = loop1_id.clone();
+    coedge1.pcurves = vec![PcurveUse {
+        parameter_range: Some(DirectedParameterRange::new([0.0, len0]).unwrap()),
+        ..PcurveUse::new(face0_first_pcurve.unwrap())
+    }];
+    face1.loops = crate::topology::FaceLoops::unspecified(vec![loop1_id]);
+    ir.geometry.faces.push(face1);
+    ir.geometry.loops.push(loop1);
+    ir.geometry.coedges.push(coedge1);
+
+    let face0 = ir.geometry.faces[face_index].id.clone();
+    let extra = "test:model:face#extra";
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut approximator = Approximator::new(&ir, &context);
+    assert!(
+        approximator.surface(shared_surface.as_str()).is_some(),
+        "the face whose trims meet keeps the shared procedural surface fitted"
+    );
+    let missed =
+        |face: &str, side: &str| approximator.trim_miss(shared_surface.as_str(), face, side);
+    assert_eq!(
+        missed(face0.as_str(), "test:model:pcurve#side0"),
+        Some(TrimMiss::Ends)
+    );
+    assert_eq!(missed(face0.as_str(), "test:model:pcurve#side1"), None);
+    assert_eq!(missed(extra, "test:model:pcurve#side0"), None);
+
+    // With a bad trim on each face, no face shows that the fit is right.
+    ir.geometry.coedges.last_mut().unwrap().pcurves[0].parameter_range =
+        Some(DirectedParameterRange::new([0.0, 1.0e-9]).unwrap());
+    let mut approximator = Approximator::new(&ir, &context);
+    assert!(approximator.surface(shared_surface.as_str()).is_none());
+}
+
+mod trims;
+
+#[test]
+fn curve_domain_uses_closed_traversal_range_for_circle_and_ellipse() {
+    use crate::geometry::analytic::{CircleCurve, EllipseCurve};
+    use crate::math::Vector3;
+    use std::f64::consts::TAU;
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let circle_id = CurveId::mint("test:model:curve#circle").unwrap();
+    let ellipse_id = CurveId::mint("test:model:curve#ellipse").unwrap();
+    ir.geometry.curves.push(Curve::new(
+        circle_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .unwrap(),
+        )),
+    ));
+    ir.geometry.curves.push(Curve::new(
+        ellipse_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
+            EllipseCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+                3.0,
+            )
+            .unwrap(),
+        )),
+    ));
+    let index = ModelIndex::new_model_only(&ir);
+    let edges = super::CurveEdges {
+        edges: &ir.geometry.edges,
+        by_curve: std::sync::OnceLock::new(),
+    };
+    assert_eq!(
+        super::curve_domain(&index, &edges, &circle_id),
+        Some([0.0, TAU])
+    );
+    assert_eq!(
+        super::curve_domain(&index, &edges, &ellipse_id),
+        Some([0.0, TAU])
+    );
+}
+
+#[test]
+fn curve_domain_prefers_edge_arc_over_full_circle_turn() {
+    use crate::geometry::analytic::CircleCurve;
+    use crate::math::Vector3;
+    use crate::topology::EdgeCarrier;
+    use std::f64::consts::FRAC_PI_2;
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let arc_id = CurveId::mint("test:model:curve#arc").unwrap();
+    ir.geometry.curves.push(Curve::new(
+        arc_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .unwrap(),
+        )),
+    ));
+    let arc_range = [3.0 * FRAC_PI_2, 5.0 * FRAC_PI_2];
+    let mut edge = ir.geometry.edges[0].clone();
+    edge.id = crate::ids::EdgeId::mint("test:model:edge#arc").unwrap();
+    edge.carrier = EdgeCarrier::new(Some(arc_id.clone()), Some(arc_range)).unwrap();
+    ir.geometry.edges.push(edge);
+    let index = ModelIndex::new_model_only(&ir);
+    let edges = super::CurveEdges {
+        edges: &ir.geometry.edges,
+        by_curve: std::sync::OnceLock::new(),
+    };
+    assert_eq!(
+        super::curve_domain(&index, &edges, &arc_id),
+        Some(arc_range)
+    );
+}
+
+#[test]
+fn non_proportional_trim_on_circular_edge_passes_trims_meet_vertices() {
+    use crate::geometry::analytic::CircleCurve;
+    use crate::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+    use crate::math::portable::Portable;
+    use crate::math::Vector3;
+    use crate::scalar::FinitePoint3;
+    use crate::topology::EdgeCarrier;
+    use std::f64::consts::FRAC_PI_2;
+
+    // Quarter-circle edge of radius 10 in the z=0 plane (chord sagitta ~0.012 mm > 1e-4).
+    let radius = 10.0_f64;
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let arc_id = CurveId::mint("test:model:curve#quarter").unwrap();
+    ir.geometry.curves.push(Curve::new(
+        arc_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                radius,
+            )
+            .unwrap(),
+        )),
+    ));
+    let face0_loop = ir.geometry.faces[0].loops.stated().next().unwrap().clone();
+    let coedge_idx = ir
+        .geometry
+        .coedges
+        .iter()
+        .position(|c| c.owner_loop == face0_loop)
+        .unwrap();
+    let edge_id = ir.geometry.coedges[coedge_idx].edge.clone();
+    let edge = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|e| e.id == edge_id)
+        .unwrap();
+    edge.carrier = EdgeCarrier::new(Some(arc_id), Some([0.0, FRAC_PI_2])).unwrap();
+    let ends = edge.ends.as_ref().unwrap().clone();
+    let start_point_id = ir
+        .geometry
+        .vertices
+        .iter()
+        .find(|v| v.id == ends.start)
+        .unwrap()
+        .point
+        .clone();
+    let end_point_id = ir
+        .geometry
+        .vertices
+        .iter()
+        .find(|v| v.id == ends.end)
+        .unwrap()
+        .point
+        .clone();
+    ir.geometry
+        .points
+        .iter_mut()
+        .find(|p| p.id == start_point_id)
+        .unwrap()
+        .set_position(FinitePoint3::new(Point3::new(radius, 0.0, 0.0)).unwrap());
+    ir.geometry
+        .points
+        .iter_mut()
+        .find(|p| p.id == end_point_id)
+        .unwrap()
+        .set_position(FinitePoint3::new(Point3::new(0.0, radius, 0.0)).unwrap());
+    // Non-proportional quadratic B-spline pcurve in cylinder (u = angle, v = z):
+    // u(t) = FRAC_PI_2 * t^2 (control points 0, 0, FRAC_PI_2).
+    let pcurve_id = PcurveId::mint("test:model:pcurve#nonprop").unwrap();
+    let nurbs = PcurveNurbs::new(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        PcurveNurbsPoles::Polynomial {
+            points: vec![
+                FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                FinitePoint2::new(Point2::new(FRAC_PI_2, 0.0)).unwrap(),
+            ],
+        },
+        false,
+    )
+    .unwrap();
+    ir.geometry.pcurves.push(Pcurve {
+        id: pcurve_id.clone(),
+        geometry: PcurveGeometry::Nurbs { nurbs },
+        metadata: PcurveMetadata::default(),
+    });
+    // Keep only the single coedge on face 0's loop so the check exercises the circular trim.
+    let coedge_id = ir.geometry.coedges[coedge_idx].id.clone();
+    ir.geometry.coedges[coedge_idx].pcurves = vec![PcurveUse {
+        parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+        ..PcurveUse::new(pcurve_id)
+    }];
+    ir.geometry
+        .loops
+        .iter_mut()
+        .find(|l| l.id == face0_loop)
+        .unwrap()
+        .replace_ring(vec![coedge_id], Vec::new())
+        .unwrap();
+    let index = ModelIndex::new_model_only(&ir);
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let evaluation = super::FitEvaluation {
+        context: &context,
+        work: WorkBudget::new(1 << 20),
+        exact_curve_work: WorkBudget::new(1 << 20),
+        strict_curve_work: WorkBudget::new(1 << 20),
+        refusal: std::cell::Cell::new(None),
+        ahead: None,
+    };
+    let mut cyl_eval = |u: f64, v: f64| {
+        Some(Point3::new(
+            radius * u.portable_cos(),
+            radius * u.portable_sin(),
+            v,
+        ))
+    };
+    let face_ref = &ir.geometry.faces[0];
+    assert!(
+        trims_meet_vertices(
+            &ir,
+            &index,
+            &[face_ref],
+            [[0.0, FRAC_PI_2], [-1.0, 1.0]],
+            1.0e-4,
+            &evaluation,
+            &mut cyl_eval,
+        ),
+        "valid non-proportional trim on radius-10 circular edge must pass"
     );
 }

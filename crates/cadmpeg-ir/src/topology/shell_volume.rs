@@ -42,7 +42,7 @@ impl ShellVolume {
         let origin = *self.origin.get_or_insert(first[0]);
         let apex = match inside {
             Some(point) => point,
-            None => mean_point(first)?,
+            None => mean_and_spread(first)?.0,
         }
         .vector_from(origin);
         for ring in rings.iter().map(Ring::as_ref) {
@@ -181,20 +181,74 @@ pub fn mean_chart_point(points: &[Point2]) -> Option<Point2> {
     ))
 }
 
-fn mean_point(points: &[Point3]) -> Option<Point3> {
-    let share = f64_from_index(points.len())?.recip();
-    let sum = |axis: fn(&Point3) -> f64| points.iter().map(axis).sum::<f64>();
-    Some(Point3::new(
-        sum(|point| point.x) * share,
-        sum(|point| point.y) * share,
-        sum(|point| point.z) * share,
-    ))
+/// The mean of `points` and the distance from it to the farthest of them.
+/// A vertex that joins several edge ends lies at this mean. `None` without a
+/// point.
+#[must_use]
+pub fn mean_and_spread(points: &[Point3]) -> Option<(Point3, f64)> {
+    let count = f64_from_index(points.len()).filter(|count| *count > 0.0)?;
+    let share = count.recip();
+    // Large coordinates overflow their sum although their mean is finite, so
+    // that case takes the shares before the sum.
+    let axis = |coordinate: fn(&Point3) -> f64| {
+        let values = points.iter().map(coordinate);
+        let total = values.clone().sum::<f64>();
+        let mean = if total.is_finite() {
+            total * share
+        } else {
+            values.clone().map(|value| value * share).sum()
+        };
+        if !mean.is_finite() {
+            return mean;
+        }
+        // A mean lies between its values. Rounding must not move it off
+        // values that are all equal.
+        mean.max(values.clone().fold(f64::INFINITY, f64::min))
+            .min(values.fold(f64::NEG_INFINITY, f64::max))
+    };
+    let mean = Point3::new(
+        axis(|point| point.x),
+        axis(|point| point.y),
+        axis(|point| point.z),
+    );
+    let spread = points
+        .iter()
+        .map(|point| point.distance(mean))
+        .fold(0.0, f64::max);
+    Some((mean, spread))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{mean_chart_point, turn_about, ShellVolume};
+    use super::{mean_and_spread, mean_chart_point, turn_about, ShellVolume};
     use crate::math::{Point2, Point3};
+
+    #[test]
+    fn equal_ends_join_at_their_point_without_a_spread() {
+        for coordinate in [0.1, 0.7, 12.3, -45.6] {
+            let end = Point3::new(coordinate, -coordinate, 3.0 * coordinate);
+            for count in 1..=7 {
+                assert_eq!(mean_and_spread(&vec![end; count]), Some((end, 0.0)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_joined_vertex_lies_at_the_mean_of_its_ends() {
+        let ends = [Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)];
+        assert_eq!(
+            mean_and_spread(&ends),
+            Some((Point3::new(1.0, 0.0, 0.0), 1.0))
+        );
+        assert_eq!(mean_and_spread(&[]), None);
+    }
+
+    #[test]
+    fn the_mean_of_large_ends_stays_finite() {
+        let end = Point3::new(1e308, -1e308, 0.0);
+        let mean = mean_and_spread(&[end, end]).map(|(mean, _)| mean);
+        assert_eq!(mean, Some(end));
+    }
 
     fn square() -> Vec<Point3> {
         [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]

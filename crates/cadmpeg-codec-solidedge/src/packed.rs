@@ -8,6 +8,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_container::compression::{inflate_zlib_exact_owned, ExactZlibError};
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 
@@ -104,13 +105,7 @@ pub(crate) fn decode_packed(
         let Ok(packed_usize) = usize::try_from(packed_len) else {
             return Ok(Err(PackedError::Truncated));
         };
-        let Some(block_end) = pos.checked_add(packed_usize) else {
-            return Ok(Err(PackedError::Truncated));
-        };
-        if block_end > total {
-            return Ok(Err(PackedError::Truncated));
-        }
-        let Some(block_slice) = source.window().get(pos..block_end) else {
+        let Some(block_slice) = take_at(source.window(), &mut pos, packed_usize) else {
             return Ok(Err(PackedError::Truncated));
         };
         let block_view = View::over_retained(block_slice);
@@ -131,7 +126,6 @@ pub(crate) fn decode_packed(
             }
         };
         out.append(&mut chunk);
-        pos = block_end;
     }
 }
 

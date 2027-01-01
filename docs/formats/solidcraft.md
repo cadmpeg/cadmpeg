@@ -208,10 +208,21 @@ vanishes at both ends, and each span is a cubic Bézier piece. With
 `control`, the spline is the clamped uniform B-spline of `degree` over
 `pts`. A line marked `infinite` has no ends: it passes through its two
 points, and the decoder keeps such a point only where another curve or a
-constraint refers to it. A curve marked `construction`, `centerline`, or
+constraint refers to it. A curve marked `fixed` is locked in place, and so is
+a point whose `fixed` is true. A curve marked `construction`, `centerline`, or
 `infinite` bounds no profile. The distance from `c` to `a` is the radius of an
 `arc`. CADIR decision: an arc whose `b` is more than 1e-5 mm off that circle has
 no sketch entity.
+
+Writer decision: the record states no derivation of a sketch curve from model
+geometry. The writer writes a derived curve that has a solved curve (a
+projection, a copy, an intersection, a silhouette, or an offset) as an ordinary
+curve at its solved place, with `fixed` on the curve and on each of its points.
+A derived point becomes a `fixed` point. `solidcraft/writer.sketch-curve-baked`
+names the sketch, the number of these curves and points, and each link that is
+not written. `fixed` on a circle also holds its radius. The
+writer assumes the same for an arc and an ellipse. A derived curve without a solved curve has no record, and
+the writer refuses the sketch.
 
 ### 3.5 Operations
 
@@ -236,14 +247,21 @@ where `taper2` is absent. An optional `corner` names the rule for a sharp
 corner that the taper opens.
 
 A `revolve` turns the profiles of its `sketch` about its `axis` (a
-`sketch_axis` `x` or `y`, a `world` axis, a `sketch_line`, a model edge, or
-a construction axis) by `angle`, with `angle2` on the other side or split
-evenly when `symmetric`. The sweep leaves the profile toward the sketch
-normal: the rotation axis is the axis or its reverse, whichever turns the
-profile's centre toward the normal. Only the curves that bound the chosen
-profiles count for this centre. The decoder keeps the axis where the centre
-lies on it. A negative `angle` without `angle2` turns the profile against the
-normal. CADIR decision: an angle within 1e-9 rad of a full turn is a full turn.
+`sketch_axis` `x` or `y`, a `world` axis, a `sketch_line`, a free `line` with
+an `origin` and a `dir`, a model edge, or a construction axis) by `angle`,
+with `angle2` on the other side or split evenly when `symmetric`. The sweep
+leaves the profile toward the sketch normal: the rotation axis is the axis or
+its reverse, whichever turns the profile's centre toward the normal. Only the
+curves that bound the chosen profiles count for this centre. The decoder keeps
+the axis where the centre lies on it. A negative `angle` without `angle2`
+turns the profile against the normal. CADIR decision: an angle within 1e-9 rad
+of a full turn is a full turn. CADIR decision: where the writer has no form
+for the source of an axis (a model edge, a datum axis, more than one input, an
+input that the decoder did not read, or a sketch curve that it does not
+write), it states the resolved axis as a free `line`, and
+`solidcraft/writer.revolve-axis-baked` names each link that is not written.
+Without a resolved axis, or with an axis for each configuration, the writer
+refuses such a revolve.
 
 A `box` has a `corner`, a `length`, a `width`, and a `height` along x, y,
 and z, centred on the corner when `centred`. A `cylinder` and a `cone`
@@ -349,6 +367,17 @@ lower point to the upper one, and a negative one as the difference from `p` to
 `q`. Two curves that index one point share it, and two points at one
 place are not joined: only a `coincident` constraint keeps them together.
 
+A constraint between operands that are all fixed moves nothing. SolidCraft
+accepts it where the stored geometry meets it, and reports the sketch as failed
+where the geometry misses it by a small distance, such as 0.0001 mm. Writer
+decision: in a sketch with a derived curve, the writer leaves out such a
+geometric constraint. It writes such a dimension as a `driven` dimension without
+its `param`. The sketch origin, a curve whose points are all
+fixed and that has no radius of its own, and an entity that the source fixes are
+also fixed operands. `solidcraft/writer.sketch-relation-omitted` names these
+relations. A relation with one or more free operands is written as in another
+sketch.
+
 ### 3.7 Components and joints
 
 The design is its root component, id 0. A `component` has an `id`, a `name`,
@@ -453,7 +482,9 @@ includes a rolled-back `new_body`.
 `materials` maps a body name to a material name, and `user_materials` lists
 the user's materials with a `density` in g/cm³ and an `appearance`. `visibility`
 lists the `hidden_bodies` by name and the `hidden_occurrences` by path of
-occurrence ids, with other hidden and shown sets. CADIR decision: the
+occurrence ids, with other hidden and shown sets. The writer lists a hidden
+body in `hidden_bodies`; where no written feature names the body, it reports
+`solidcraft/writer.look-omitted`. CADIR decision: the
 writer does not state a hidden state where a step of its path has no record or
 is not resolved. It reports `solidcraft/writer.hidden-occurrence-omitted`, except
 where a suppressed occurrence, or one inside a component that only suppressed

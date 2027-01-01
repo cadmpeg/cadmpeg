@@ -12,12 +12,12 @@ use cadmpeg_ir::eval::pole_box::EPS_HULL_ROUNDING;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FinitePoint3;
-use cadmpeg_ir::tessellation::Tessellation;
+use cadmpeg_ir::tessellation::{fan_indices, strip_indices, StripSwap, Tessellation};
 use cadmpeg_ir::topology::Face;
 
 use crate::display_mesh::TopologyIndex;
 use crate::face_carrier::FaceCarrier;
-use crate::grouped_mesh::{grouped_mesh, oriented, GroupedMesh, MeshPacket};
+use crate::grouped_mesh::{grouped_mesh, has_three_corners, oriented, GroupedMesh, MeshPacket};
 use crate::layout::{
     compact_face_count_first_header as count_first, compact_face_count_u8_header as count_u8,
     compact_face_mesh_prefix as mesh_prefix, compact_face_record_header as record_header,
@@ -619,7 +619,7 @@ fn decode_record(
             (Ok(a), Ok(b), Ok(c)) => [a, b, c],
             (Err(status), _, _) | (_, Err(status), _) | (_, _, Err(status)) => return status,
         };
-        if a != b && b != c && a != c {
+        if has_three_corners(&[a, b, c]) {
             triangles.push([a, b, c]);
         }
     }
@@ -649,15 +649,12 @@ fn decode_record(
                     Err(status) => return status,
                 }
             }
-            for (step, corners) in refs.windows(3).enumerate() {
-                let [a, b, c] = match (fan, step % 2) {
-                    (true, _) => [refs[0], corners[1], corners[2]],
-                    (false, 0) => [corners[0], corners[1], corners[2]],
-                    (false, _) => [corners[1], corners[0], corners[2]],
-                };
-                if a != b && b != c && a != c {
-                    triangles.push([a, b, c]);
-                }
+            let corners = refs.iter().copied();
+            if fan {
+                triangles.extend(fan_indices(corners).filter(has_three_corners));
+            } else {
+                let strip = strip_indices(corners, StripSwap::Leading);
+                triangles.extend(strip.filter(has_three_corners));
             }
         }
     }
@@ -1033,20 +1030,30 @@ mod tests {
         prefix_with_head(&head, 0.2, kind)
     }
 
-    fn face_51(indices: [u8; 3]) -> Vec<u8> {
+    /// A `0x51` face record up to its index lanes.
+    fn face_record(ordinal: u32, lanes: [u8; 5]) -> Vec<u8> {
         let mut bytes = vec![0x30, 0x04, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x51];
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&[0x02, 0x00, 0x33, 0x32]);
+        bytes.extend_from_slice(&ordinal.to_le_bytes());
+        bytes.extend_from_slice(&FACE_TAG);
         bytes.extend_from_slice(&[0; 40]);
-        bytes.extend_from_slice(&[0x00, 0x03, 0x01, 0x00, 0x00]);
+        bytes.extend_from_slice(&lanes);
         bytes.extend_from_slice(&[0; 8]);
+        bytes
+    }
+
+    fn face_51(indices: [u8; 3]) -> Vec<u8> {
+        let mut bytes = face_record(1, [0x00, 0x03, 0x01, 0x00, 0x00]);
         bytes.extend_from_slice(&indices);
         bytes.push(0x00);
         bytes
     }
 
     fn full_triangle() -> Vec<u8> {
-        let mut bytes = prefix(9, 0x01);
+        with_triangle(prefix(9, 0x01))
+    }
+
+    /// `bytes` followed by three positions and their one triangle.
+    fn with_triangle(mut bytes: Vec<u8>) -> Vec<u8> {
         bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
         bytes.extend_from_slice(&face_51([0, 1, 2]));
         bytes
@@ -1070,12 +1077,7 @@ mod tests {
     }
 
     fn empty_closed_face() -> Vec<u8> {
-        let mut bytes = vec![0x30, 0x04, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x51];
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&[0x02, 0x00, 0x33, 0x32]);
-        bytes.extend_from_slice(&[0; 40]);
-        bytes.extend_from_slice(&[0x00, 0x03, 0x00, 0x00, 0x00]);
-        bytes.extend_from_slice(&[0; 8]);
+        let mut bytes = face_record(1, [0x00, 0x03, 0x00, 0x00, 0x00]);
         bytes.push(0x00);
         bytes
     }
@@ -1115,12 +1117,7 @@ mod tests {
     fn a_width_two_index_lane_is_not_a_second_face_record() {
         let mut bytes = prefix_count_first(256 * 3, 0x01);
         bytes.extend(vec![0u8; 256 * 3 * 4]);
-        let mut face = vec![0x30, 0x04, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x51];
-        face.extend_from_slice(&1u32.to_le_bytes());
-        face.extend_from_slice(&[0x02, 0x00, 0x33, 0x32]);
-        face.extend_from_slice(&[0; 40]);
-        face.extend_from_slice(&[0x00, 0x03, 0x01, 0x01, 0x00]);
-        face.extend_from_slice(&[0; 8]);
+        let mut face = face_record(1, [0x00, 0x03, 0x01, 0x01, 0x00]);
         let push = |face: &mut Vec<u8>, value: u16| face.extend_from_slice(&value.to_be_bytes());
         push(&mut face, 0);
         push(&mut face, 1);
@@ -1198,12 +1195,7 @@ mod tests {
     fn emit_node_uses_face_record_ordinal_after_skipped_false_start() {
         let mut bytes = prefix_count_first(256 * 3, 0x01);
         bytes.extend(vec![0u8; 256 * 3 * 4]);
-        let mut first = vec![0x30, 0x04, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x51];
-        first.extend_from_slice(&1u32.to_le_bytes());
-        first.extend_from_slice(&[0x02, 0x00, 0x33, 0x32]);
-        first.extend_from_slice(&[0; 40]);
-        first.extend_from_slice(&[0x00, 0x03, 0x01, 0x01, 0x00]);
-        first.extend_from_slice(&[0; 8]);
+        let mut first = face_record(1, [0x00, 0x03, 0x01, 0x01, 0x00]);
         let push = |out: &mut Vec<u8>, value: u16| out.extend_from_slice(&value.to_be_bytes());
         push(&mut first, 0);
         push(&mut first, 1);
@@ -1218,12 +1210,7 @@ mod tests {
             push(&mut first, value);
         }
         bytes.extend(first);
-        let mut second = vec![0x30, 0x04, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x51];
-        second.extend_from_slice(&2u32.to_le_bytes());
-        second.extend_from_slice(&[0x02, 0x00, 0x33, 0x32]);
-        second.extend_from_slice(&[0; 40]);
-        second.extend_from_slice(&[0x00, 0x03, 0x01, 0x00, 0x00]);
-        second.extend_from_slice(&[0; 8]);
+        let mut second = face_record(2, [0x00, 0x03, 0x01, 0x00, 0x00]);
         push(&mut second, 3);
         push(&mut second, 4);
         push(&mut second, 5);
@@ -1409,9 +1396,11 @@ mod tests {
 
     #[test]
     fn a_count_u8_header_emits_the_same_triangle() {
-        let mut bytes = prefix_with_head(&[0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x00, 9], 0.2, 0x01);
-        bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
-        bytes.extend_from_slice(&face_51([0, 1, 2]));
+        let bytes = with_triangle(prefix_with_head(
+            &[0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x00, 9],
+            0.2,
+            0x01,
+        ));
         let mut ir = CadIr::empty();
         let mut report = report();
         attach_bytes(&bytes, &mut ir, &mut report);

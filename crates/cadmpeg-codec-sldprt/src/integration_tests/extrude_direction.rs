@@ -162,15 +162,9 @@ fn caps_along_the_normal_override_a_decoded_reversal() {
         let expected = Some(normal(side < 0.0));
         assert_eq!(direction, expected, "side={side}");
         assert_eq!(feature.name.as_deref(), Some("Extrude"));
-        let losses = losses(&decoded);
-        let contradicted = messages(&losses, SldprtLossCode::FeatureExtrudeReversalContradicted);
-        assert_eq!(contradicted.len(), usize::from(side > 0.0), "{losses:?}");
-        assert!(
-            contradicted
-                .iter()
-                .all(|message| message.contains("\"Extrude\" (")),
-            "{contradicted:?}"
-        );
+        let contradicted = named(&decoded, SldprtLossCode::FeatureExtrudeReversalContradicted);
+        let expected = vec![Some(feature.id.as_str()); usize::from(side > 0.0)];
+        assert_eq!(contradicted, expected, "side={side}");
     }
 }
 
@@ -417,6 +411,15 @@ fn messages(
         .collect()
 }
 
+/// The record that each loss of `code` names.
+fn named(decoded: &cadmpeg_ir::codec::DecodeResult, code: SldprtLossCode) -> Vec<Option<&str>> {
+    let losses = decoded.report().losses.iter();
+    losses
+        .filter(|loss| loss.code == code.kind())
+        .map(|loss| loss.entity.as_deref())
+        .collect()
+}
+
 fn losses(
     decoded: &cadmpeg_ir::codec::DecodeResult,
 ) -> Vec<(cadmpeg_ir::report::loss::LossKind, String)> {
@@ -489,16 +492,12 @@ fn a_reversal_read_from_the_end_spec_word_names_its_assumption() {
     let (bytes, anchor) = lane_flagged(None, None);
     let decoded = decode(bytes);
     let (feature, direction, word) = extrusion_state(decoded.ir(), anchor);
-    let _extrude = feature.id.clone();
     assert_eq!(direction, Some(normal(true)));
     assert_eq!(word, [1, 0, 0, 0]);
-    let decode_losses = losses(&decoded);
-    let assumed = messages(
-        &decode_losses,
-        SldprtLossCode::FeatureExtrudeReversalAssumed,
+    assert_eq!(
+        named(&decoded, SldprtLossCode::FeatureExtrudeReversalAssumed),
+        [Some(feature.id.as_str())]
     );
-    assert_eq!(assumed.len(), 1, "{decode_losses:?}");
-    assert!(assumed[0].contains("\"Extrude\" ("), "{assumed:?}");
 }
 
 #[test]
@@ -616,16 +615,13 @@ fn lane_words(ir: &cadmpeg_ir::CadIr, anchor: usize) -> Vec<Vec<u8>> {
 fn a_reversal_without_a_witness_is_named_once_for_its_configurations() {
     let (bytes, anchor) = lane_flagged(None, Some(0));
     let decoded = decode(bytes);
-    let (_, direction, _) = extrusion_state(decoded.ir(), anchor);
+    let (feature, direction, _) = extrusion_state(decoded.ir(), anchor);
     assert_eq!(direction, Some(normal(true)));
     assert_eq!(alternate_direction(decoded.ir()), Some(normal(true)));
-    let decode_losses = losses(&decoded);
-    let assumed = messages(
-        &decode_losses,
-        SldprtLossCode::FeatureExtrudeReversalAssumed,
+    assert_eq!(
+        named(&decoded, SldprtLossCode::FeatureExtrudeReversalAssumed),
+        [Some(feature.id.as_str())]
     );
-    assert_eq!(assumed.len(), 1, "{decode_losses:?}");
-    assert!(assumed[0].contains("\"Extrude\" ("), "{assumed:?}");
 }
 
 #[test]

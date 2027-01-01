@@ -27,8 +27,8 @@ use super::super::feature_history::draft::{
 use super::super::feature_history::link::link_feature_sketch_history;
 use super::super::feature_history::named::{named_operation_with, named_or_referenced_operation};
 use super::super::feature_history::outputs::{
-    feature_parameters, feature_reference_name, has_rejected_state, schema_operation_kind,
-    FeatureOutputIndex,
+    feature_display_name, feature_parameters, has_rejected_state, operation_reference_name,
+    schema_operation_kind, FeatureOutputIndex,
 };
 use super::super::feature_record::FeatureRecord;
 use super::super::native::annotate;
@@ -155,7 +155,10 @@ pub(super) fn emit_model_features(
         )?;
         ctx.charge_entities(1, "admit Creo model features")?;
         admitted_ids.insert(id.clone());
-        source_carriers.admit_feature(FeatureRecord::new(id, datum_operation(scan, datum)));
+        source_carriers.admit_feature(FeatureRecord {
+            name: feature_display_name(scan, datum.feature_id),
+            ..FeatureRecord::new(id, datum_operation(scan, datum))
+        });
     }
     let mut geometry_generator_feature_count = 0_usize;
     let mut refreshed = 0;
@@ -205,7 +208,10 @@ pub(super) fn emit_model_features(
             Operation::StoredGeometry
         };
         admitted_ids.insert(id.clone());
-        source_carriers.admit_feature(FeatureRecord::new(id, operation));
+        source_carriers.admit_feature(FeatureRecord {
+            name: feature_display_name(scan, feature_id),
+            ..FeatureRecord::new(id, operation)
+        });
         geometry_generator_feature_count = geometry_generator_feature_count
             .checked_add(1_usize)
             .ok_or_else(|| {
@@ -252,7 +258,46 @@ pub(super) fn emit_model_features(
         refresh_outputs_from(&output_index, source_carriers, &positions, refreshed)?;
         refreshed = source_carriers.features().len();
     }
+    charge_differing_names(scan, source_carriers)?;
     Ok(geometry_generator_feature_count)
+}
+
+/// Charge every step that has no name because the reference names of its
+/// feature disagree.
+fn charge_differing_names(
+    scan: &ContainerScan,
+    source_carriers: &SourceUnitCarriers,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let mut agreed = BTreeMap::<u32, Option<&[u8]>>::new();
+    for reference in &scan.features.reference_names {
+        let name = Some(reference.name_bytes.as_slice());
+        agreed
+            .entry(reference.feature_id)
+            .and_modify(|first| {
+                if *first != name {
+                    *first = None;
+                }
+            })
+            .or_insert(name);
+    }
+    let differing = agreed
+        .into_iter()
+        .filter(|(_, name)| name.is_none())
+        .map(|(feature_id, _)| compose_feature_id(feature_id))
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    let unnamed = source_carriers
+        .features()
+        .iter()
+        .filter(|feature| feature.name.is_none() && differing.contains(&feature.id))
+        .map(|feature| feature.id.to_string())
+        .collect::<Vec<_>>();
+    for note in crate::loss::CreoLossCode::FeatureReferenceNamesDiffer.notes_about(
+        "The stored reference names of this feature disagree, so its step has no name",
+        &unnamed,
+    ) {
+        source_carriers.push_loss(note);
+    }
+    Ok(())
 }
 
 fn datum_operation(scan: &ContainerScan, datum: &crate::datum::DatumPlaneRecord) -> Operation {
@@ -302,7 +347,8 @@ fn emit_operation_feature(
     let name = current_operation
         .filter(|operation| operation.display_name_stored())
         .and_then(|operation| operation.name.stored_name_bytes())
-        .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        .or_else(|| feature_display_name(scan, feature_id));
     let (operation_annotation_kind, operation_exactness) = if operation.display_state_conflict {
         ("feature_operation_state_consensus", Exactness::Derived)
     } else if operation.display_name_stored() {
@@ -352,9 +398,9 @@ fn emit_row_feature(
     let id = compose_feature_id(feature_id)?;
     let schema_class = schema_classes.get(feature_id);
     ctx.charge_entities(1, "admit Creo model features")?;
-    let name = feature_reference_name(scan, feature_id)
-        .map(|name| String::from_utf8_lossy(name).into_owned());
-    let kind = name.as_deref().unwrap_or_else(|| {
+    let name = feature_display_name(scan, feature_id);
+    let operation_name = operation_reference_name(scan, feature_id).map(String::from_utf8_lossy);
+    let kind = operation_name.as_deref().unwrap_or_else(|| {
         schema_class
             .and_then(schema_operation_kind)
             .unwrap_or("Native Feature")

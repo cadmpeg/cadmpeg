@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Treatment groups whose members' first sides name three face references.
 
-use super::{group, recipe_edge_operand};
+use super::{group, group_with_members, recipe_edge_operand};
 use crate::design::edge_resolve::EdgeTreatmentInputs;
 use crate::design::scope_histories::ScopeHistories;
-use crate::design::scope_members::Operands;
+use crate::design::scope_members::{Operands, ScopeOperand};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_f3d_native::records::topology::edge_recipe::{
     DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
@@ -86,18 +85,13 @@ fn bind_state_group(
     identities: &[cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand],
     selection: crate::design::edge_resolve::group_edges::GroupEdges,
 ) -> cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup {
-    let mut selection_group = group(group_record_index, 1);
-    selection_group
-        .try_set_members(
-            operands
-                .iter()
-                .map(|operand| Located {
-                    value: operand.record_index(),
-                    offset: u64::from(operand.record_index()) * 11,
-                })
-                .collect(),
-        )
-        .unwrap();
+    let selection_group = group_with_members(
+        group_record_index,
+        &operands
+            .iter()
+            .map(ScopeOperand::record_index)
+            .collect::<Vec<_>>(),
+    );
     let selected = std::collections::HashMap::from([(selection_group.id.clone(), selection)]);
     let mut groups = [selection_group];
     let mut losses = Vec::new();
@@ -121,18 +115,7 @@ fn bind_state_group(
 #[test]
 fn treatment_group_charges_the_first_side_pair_assumption() {
     let operands = members();
-    let mut selection_group = group(2, 10);
-    selection_group
-        .try_set_members(
-            [10, 11, 12]
-                .into_iter()
-                .map(|value| Located {
-                    value,
-                    offset: u64::from(value) * 11,
-                })
-                .collect(),
-        )
-        .unwrap();
+    let selection_group = group_with_members(2, &[10, 11, 12]);
     let mut losses = Vec::new();
     let selection = crate::design::edge_resolve::treatment_group(
         &selection_group,

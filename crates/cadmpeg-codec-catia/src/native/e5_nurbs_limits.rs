@@ -26,30 +26,17 @@ pub(crate) struct CatiaE5NurbsLimitRecord {
     program: LimitProgram,
 }
 
-fn axis_control_count(view: &mut View<'_>) -> Option<usize> {
-    let (degree, _word, count, _first_arc) = crate::families::e5::records::nurbs_axis_header(view)?;
-    let degree = usize::try_from(degree).ok()?;
-    if count < 2 {
-        return None;
-    }
-    let mut previous = None;
-    for _ in 0..count {
-        let knot = view.f64_le()?;
-        if !knot.is_finite() || previous.is_some_and(|value| knot <= value) {
-            return None;
-        }
-        previous = Some(knot);
-    }
-    let mut sum = 0usize;
-    for _ in 0..count {
-        let multiplicity = usize::try_from(view.u32_le()?).ok()?;
-        if multiplicity == 0 {
-            return None;
-        }
-        sum = sum.checked_add(multiplicity)?;
-    }
-    let controls = sum.checked_sub(degree.checked_add(1)?)?;
-    (controls > degree).then_some(controls)
+/// The number of poles that the next axis states. A payload holds no more
+/// expanded knots than bytes.
+fn axis_control_count(view: &mut View<'_>, bound: usize) -> Option<usize> {
+    let axis = crate::families::e5::records::read_nurbs_axis(view)?;
+    let (_, controls) = crate::families::e5::expand_knots(
+        axis.degree,
+        &axis.knots,
+        &axis.multiplicities,
+        |total, _| total <= bound,
+    )?;
+    Some(controls)
 }
 
 fn skip_f64_lane(
@@ -81,10 +68,10 @@ fn program(payload: &[u8], class_word: u16) -> Option<(usize, LimitProgram)> {
             if !matches!(mode, 0 | 1) {
                 return None;
             }
-            let count = axis_control_count(&mut view)?;
+            let count = axis_control_count(&mut view, payload.len())?;
             skip_f64_lane(&mut view, count, 2, f64::is_finite)?;
             if mode == 1 {
-                skip_f64_lane(&mut view, count, 1, |w| w.is_finite() && w != 0.0)?;
+                skip_f64_lane(&mut view, count, 1, |w| w.is_finite() && w > 0.0)?;
             }
             let offset = payload.len().checked_sub(view.remaining())?;
             let limits = CurveLimits::read(&mut view)?;
@@ -94,8 +81,8 @@ fn program(payload: &[u8], class_word: u16) -> Option<(usize, LimitProgram)> {
             if view.u8()? != 0x80 {
                 return None;
             }
-            let u = axis_control_count(&mut view)?;
-            let v = axis_control_count(&mut view)?;
+            let u = axis_control_count(&mut view, payload.len())?;
+            let v = axis_control_count(&mut view, payload.len())?;
             let mode = view.u16_le()?;
             if !matches!(mode, 0 | 1) {
                 return None;

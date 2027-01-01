@@ -25,6 +25,7 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::is_full_turn;
 use cadmpeg_ir::scalar::{Angle, FinitePoint2, FinitePoint3, PositiveLength, UnitVector3};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, ExternalDocument};
@@ -45,14 +46,12 @@ use crate::parser::{
 const MAX_LOWERED_SKETCH_ENTITIES: usize = 500_000;
 
 /// Lower a parsed IDF document into CADIR v11 records.
-///
-/// Returns `true` when at least one neutral model or design record was emitted.
 pub(crate) fn lower(
     ctx: &DecodeContext<'_>,
     parsed: &ParsedIdf,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<bool, CodecError> {
+) -> Result<(), CodecError> {
     let mut state = LowerState {
         ctx,
         ir,
@@ -74,7 +73,7 @@ pub(crate) fn lower(
         )));
     }
 
-    Ok(!state.ir.model.product_definitions.is_empty())
+    Ok(())
 }
 
 struct LowerState<'a, 'ctx> {
@@ -543,7 +542,10 @@ impl LowerState<'_, '_> {
             //   point 0: (cx, cy, 0)
             //   point 1: (px, py, +/-360)
             if count == 2
-                && (pts[1].included_angle_deg.abs() - 360.0).abs() <= FULL_CIRCLE_ANGLE_TOL_DEG
+                && is_full_turn(
+                    pts[1].included_angle_deg.to_radians(),
+                    FULL_CIRCLE_ANGLE_TOL_DEG.to_radians(),
+                )
             {
                 let cx = pts[0].x * scale;
                 let cy = pts[0].y * scale;

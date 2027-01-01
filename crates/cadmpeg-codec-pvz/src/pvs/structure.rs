@@ -64,19 +64,7 @@ pub(super) fn read(
             _ => residue.element(child)?,
         }
     }
-    let count = definitions.len();
-    for (index, definition) in definitions.iter().enumerate() {
-        if let Some(occurrence) = definition
-            .occurrences
-            .iter()
-            .find(|occurrence| occurrence.definition >= count)
-        {
-            return Err(CodecError::malformed(format_args!(
-                "definition {index} places definition {} of {count}",
-                occurrence.definition
-            )));
-        }
-    }
+    super::check_occurrences(&definitions)?;
     Ok(definitions)
 }
 

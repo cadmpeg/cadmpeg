@@ -456,7 +456,7 @@ pub(crate) fn chamfer_set_conflict_loss(
     conflicts: &[String],
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     crate::loss::F3dLossCode::FeatureChamferSetConflict.note_named_list(
-        conflicts,
+        &conflicts.iter().collect(),
         "Chamfer scope(s) pair edge groups and specifications in another order than owner-local order; their explicit set references are retained",
     )
 }

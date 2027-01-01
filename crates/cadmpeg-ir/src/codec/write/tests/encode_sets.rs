@@ -3,7 +3,7 @@
 
 use crate::codec::write::test_support::CATALOG_WRITE_TARGETS;
 use crate::codec::write::{
-    target::{Catalog, DialectFree, ResolvedWrite},
+    target::{Catalog, ResolvedWrite},
     ArenaCoverage, ArenaDisposition, ArenaDispositions, Companion, EditSupport, EncodeError,
     EncodeInput, Encoder, EncoderBackend, ExportBody, OutputNames, Outputs, PlannedOutput,
     UnnamedOutput,
@@ -12,6 +12,7 @@ use crate::design::feature::OperationFamily;
 use crate::examples::unit_cube;
 use crate::ids::FormatId;
 use crate::report::strictness::code_name;
+use crate::test_support::codec::decode_result;
 use crate::test_support::design::{id, unresolved};
 use crate::CadIr;
 use cadmpeg_core::serde_erase::json;
@@ -447,30 +448,19 @@ fn an_output_that_cannot_be_written_leaves_the_others_written() {
     assert!(matches!(error, EncodeError::Failed(_)), "got {error:?}");
 }
 
-#[derive(Default)]
-struct PlannedDocuments(std::sync::Mutex<Vec<CadIr>>);
-
-impl EncoderBackend for PlannedDocuments {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    const DEFINITION_PER_FILE: bool = true;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        _: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
+super::synthesized_backend!(
+    #[derive(Default)]
+    PlannedDocuments(std::sync::Mutex<Vec<CadIr>>);
+    format = "cadir",
+    name = "CADIR",
+    demand = DecodeDemand::at(DecodeDepth::Design),
+    edit = EditSupport::EvaluatedOnly,
+    per_file = true,
+    body = |self, input| {
         self.0.lock().unwrap().push(input.ir.clone());
         Ok(synthesized_body(input.ir))
     }
-}
+);
 
 fn ids_of(document: &CadIr, arena: &str) -> Vec<String> {
     document
@@ -498,28 +488,17 @@ fn two_names() -> OutputNames {
     ])
 }
 
-struct LoweringPerFile {
-    reporting: &'static [&'static str],
-    refused: &'static [&'static str],
-}
-
-impl EncoderBackend for LoweringPerFile {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
-    const DEFINITION_PER_FILE: bool = true;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        _: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
+super::synthesized_backend!(
+    LoweringPerFile {
+        reporting: &'static [&'static str],
+        refused: &'static [&'static str],
+    };
+    format = "cadir",
+    name = "CADIR",
+    demand = DecodeDemand::at(DecodeDepth::Design),
+    edit = EditSupport::VerifiedHistory,
+    per_file = true,
+    body = |self, input| {
         let mut body = held_records_body(self.refused, input)?;
         let feature = &input.ir.design.features[0].id;
         if self.reporting.contains(&key(feature.as_str())) {
@@ -531,7 +510,7 @@ impl EncoderBackend for LoweringPerFile {
         }
         Ok(body)
     }
-}
+);
 
 #[test]
 fn an_encode_set_keeps_file_local_targets_and_identifies_each_files_rows() {
@@ -1222,7 +1201,8 @@ fn a_member_whose_factory_is_in_no_output_is_held_whole() {
     assert_eq!(charged("without the records of other outputs they name"), 0);
 }
 
-fn edited_payloads(ir: &CadIr, outputs: Outputs<'_>) -> Vec<String> {
+fn edited_payloads(ir: CadIr, outputs: Outputs<'_>) -> Vec<String> {
+    let decoded = decode_result(ir);
     let mut written = Vec::new();
     cadir_backend::<true, _>(|ctx, input| {
         Ok(ExportBody::synthesized(
@@ -1232,7 +1212,7 @@ fn edited_payloads(ir: &CadIr, outputs: Outputs<'_>) -> Vec<String> {
             crate::codec::write::NativeDispositions::written(),
         ))
     })
-    .plan(EncodeInput::new(ir, None).with_outputs(outputs).unedited())
+    .plan(EncodeInput::of_decode(&decoded).with_outputs(outputs))
     .unwrap()
     .write_each(|_, bytes| {
         written.push(String::from_utf8_lossy(bytes).into_owned());
@@ -1245,13 +1225,13 @@ fn edited_payloads(ir: &CadIr, outputs: Outputs<'_>) -> Vec<String> {
 #[test]
 fn only_an_output_of_the_whole_document_keeps_it_unedited() {
     let (whole, _) = rooted("root");
-    assert_eq!(edited_payloads(&whole, Outputs::Root), ["false"]);
+    assert_eq!(edited_payloads(whole, Outputs::Root), ["false"]);
     let names = OutputNames::from([
         (definition_id("root"), output_name("assembly.out")),
         (definition_id("part"), output_name("part.out")),
     ]);
     assert_eq!(
-        edited_payloads(&two_file_document(), Outputs::Named(&names)),
+        edited_payloads(two_file_document(), Outputs::Named(&names)),
         ["true", "true"]
     );
 }

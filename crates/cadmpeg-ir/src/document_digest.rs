@@ -137,14 +137,13 @@ fn render(
 /// The CADIR file of a document: its canonical JSON (§2.5) and the newline
 /// that ends the file, in the storage of a caller's [`Spool`].
 ///
-/// A decode with a spool returns the rendering of its document
-/// ([`crate::DecodeResult::take_rendering`]), and
-/// [`crate::codec::write::CadirEncoder::plan_rendered`] writes it without
-/// rendering the document again.
+/// A decode with a spool keeps the rendering of its document
+/// ([`crate::codec::Unchanged`]) for the CADIR export of it.
 #[derive(Debug)]
-pub struct Rendering {
+pub(crate) struct Rendering {
     payload: SpooledPayload,
-    content_digest: Sha256Digest,
+    /// The SHA-256 of the canonical JSON: the document's `content_digest`.
+    pub(crate) content_digest: Sha256Digest,
 }
 
 impl Rendering {
@@ -160,12 +159,6 @@ impl Rendering {
         let mut sink = SpoolSink::new(spool);
         sink.write_shared(std::sync::Arc::new(json));
         Self::finish(sink)
-    }
-
-    /// The SHA-256 of the canonical JSON: the document's `content_digest`.
-    #[must_use]
-    pub const fn content_digest(&self) -> &Sha256Digest {
-        &self.content_digest
     }
 
     pub(crate) fn into_payload(self) -> SpooledPayload {
@@ -911,7 +904,7 @@ mod tests {
                 &ir
             )
             .unwrap(),
-            "28cb03b1bc527a9af60d52ee2c839d97b7c910b16db6532dcef1ec66a772b200"
+            "2aa1fabd2539372db7994cc1d5f16179c6019c3dbf27f6417f271f1937719925"
         );
         assert_eq!(
             document_local_sha256(
@@ -922,7 +915,7 @@ mod tests {
                 "pin:test:source-image#0"
             )
             .unwrap(),
-            "2c9eb4b400d70b59677fbfd2dc35d8790763784634c2b495d0dfc61d8ad1110d"
+            "cd5af94cc6deed731fcc012e554c5baae809f8ea7c821d56b853acdcbe7d121e"
         );
     }
 
@@ -999,7 +992,7 @@ mod tests {
         let independently_normalized = cloned_local_digest(&ir, "pin", "pin:test:source-image#0");
         assert_eq!(
             independently_normalized,
-            "a52a38183d343335e6eb89bc0dd4f343853a7022bc013bbe3052f1f534aed81a"
+            "ae9bfe7422301a96c2b048d16c7d4428b191f3e16dddf5b4db4d6b41383e5ee1"
         );
         assert_eq!(
             document_local_sha256(
@@ -1667,7 +1660,7 @@ mod tests {
         drop(rendered);
         let rendering = Rendering::finish(sink);
         assert_eq!(
-            rendering.content_digest(),
+            &rendering.content_digest,
             &super::Sha256Digest::digest(&expected)
         );
         let mut got = Vec::new();

@@ -3,10 +3,12 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use cadmpeg_core::decode::View;
 
+use crate::value_block::ValueBlock;
 use crate::wire::source_frame::blocks;
 use crate::wire::tokens::compact_atom;
 
@@ -14,10 +16,12 @@ const PREFIX: [&str; 4] = ["CATCatalogManager", "catalogManager", "catalogLinks"
 
 const SHORT_PREFIX: [&str; 3] = ["catalogManager", "catalogLinks", ""];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Opening {
-    Long,
-    Short,
+    /// The catalog opens with a manager prefix.
+    Prefixed,
+    /// A value block ends where the catalog starts.
+    AfterValueBlock,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,14 +47,17 @@ pub(crate) struct CatalogScan {
     pub(crate) bounded_candidates: usize,
 }
 
-pub(crate) fn parse(bytes: &[u8]) -> CatalogScan {
+/// The catalogs of `bytes`. A `7C02` candidate is a catalog when it opens with a
+/// manager prefix, or when it stands directly after one of `value_blocks`, whose
+/// end fixes its framing.
+pub(crate) fn parse(bytes: &[u8], value_blocks: &[ValueBlock]) -> CatalogScan {
     let mut walk_allowance = bytes
         .len()
         .checked_mul(MAX_CATALOG_WALK_BYTES_PER_INPUT_BYTE)
         .unwrap_or(bytes.len());
     let mut bounded_candidates = 0_usize;
-    let catalogs = blocks(bytes, 0x02, 0, |frame| {
-        match parse_candidate(bytes, frame, &mut walk_allowance) {
+    let mut read =
+        |frame, opening| match parse_candidate(bytes, frame, opening, &mut walk_allowance) {
             Candidate::Catalog(catalog) => Some(catalog),
             Candidate::Rejected => None,
             Candidate::Bounded => {
@@ -59,8 +66,29 @@ pub(crate) fn parse(bytes: &[u8]) -> CatalogScan {
                 }
                 None
             }
+        };
+    let mut catalogs = blocks(bytes, 0x02, 0, |frame| read(frame, Opening::Prefixed));
+    let found = catalogs
+        .iter()
+        .map(|catalog| catalog.pos)
+        .collect::<HashSet<_>>();
+    for start in value_blocks
+        .iter()
+        .filter_map(|block| block.pos.checked_add(block.total_len()))
+        .filter(|start| !found.contains(start))
+    {
+        let frame = bytes
+            .get(start..)
+            .filter(|tail| tail.starts_with(&[0x7c, 0x02]))
+            .and_then(|_| View::u32_le_at(bytes, start.checked_add(2)?))
+            .and_then(|length| start.checked_add(usize::try_from(length).ok()?))
+            .filter(|end| *end <= bytes.len())
+            .map(|end| start..end);
+        if let Some(catalog) = frame.and_then(|frame| read(frame, Opening::AfterValueBlock)) {
+            catalogs.push(catalog);
         }
-    });
+    }
+    catalogs.sort_by_key(|catalog| catalog.pos);
     CatalogScan {
         catalogs,
         bounded_candidates,
@@ -73,13 +101,18 @@ enum Candidate {
     Bounded,
 }
 
-fn parse_candidate(bytes: &[u8], frame: Range<usize>, allowance: &mut usize) -> Candidate {
+fn parse_candidate(
+    bytes: &[u8],
+    frame: Range<usize>,
+    opening: Opening,
+    allowance: &mut usize,
+) -> Candidate {
     let Some((entry_count, mut at)) = entry_run(bytes, &frame) else {
         return Candidate::Rejected;
     };
     let Range { start: pos, end } = frame;
     let mut entries = Vec::new();
-    let mut opening = None;
+    let mut manager = None;
     for ordinal in 0..entry_count {
         let Some((value_len, header_len)) = entry_header(bytes, at) else {
             return Candidate::Rejected;
@@ -103,7 +136,7 @@ fn parse_candidate(bytes: &[u8], frame: Range<usize>, allowance: &mut usize) -> 
         let Some(raw) = bytes.get(value_start..next) else {
             return Candidate::Rejected;
         };
-        if !prefix_entry(&mut opening, ordinal, raw) {
+        if opening == Opening::Prefixed && !prefix_entry(&mut manager, ordinal, raw) {
             return Candidate::Rejected;
         }
         let (Ok(value), Ok(ordinal)) = (std::str::from_utf8(raw), u32::try_from(ordinal)) else {
@@ -112,14 +145,9 @@ fn parse_candidate(bytes: &[u8], frame: Range<usize>, allowance: &mut usize) -> 
         entries.push((ordinal, at, value));
         at = next;
     }
-    let Some(opening) = opening else {
-        return Candidate::Rejected;
-    };
-    let prefix_len = match opening {
-        Opening::Long => PREFIX.len(),
-        Opening::Short => SHORT_PREFIX.len(),
-    };
-    if at != end || entries.len() < prefix_len {
+    let prefixed = opening == Opening::AfterValueBlock
+        || manager.is_some_and(|manager| entries.len() >= manager.len());
+    if at != end || !prefixed {
         return Candidate::Rejected;
     }
     let Some(total_len) = end.checked_sub(pos) else {
@@ -139,28 +167,22 @@ fn parse_candidate(bytes: &[u8], frame: Range<usize>, allowance: &mut usize) -> 
     })
 }
 
-fn prefix_entry(opening: &mut Option<Opening>, ordinal: usize, raw: &[u8]) -> bool {
+fn prefix_entry(manager: &mut Option<&'static [&'static str]>, ordinal: usize, raw: &[u8]) -> bool {
     if ordinal == 0 {
-        if raw == PREFIX[0].as_bytes() {
-            *opening = Some(Opening::Long);
-            return true;
-        }
-        if raw == SHORT_PREFIX[0].as_bytes() {
-            *opening = Some(Opening::Short);
-            return true;
-        }
-        return false;
+        *manager = [&PREFIX[..], &SHORT_PREFIX[..]]
+            .into_iter()
+            .find(|prefix| prefix.first().is_some_and(|first| raw == first.as_bytes()));
+        return manager.is_some();
     }
-    let expected = match opening {
-        Some(Opening::Long) => PREFIX.get(ordinal),
-        Some(Opening::Short) => SHORT_PREFIX.get(ordinal),
-        None => return false,
-    };
-    expected.is_none_or(|prefix| raw == prefix.as_bytes())
+    manager.is_some_and(|manager| {
+        manager
+            .get(ordinal)
+            .is_none_or(|prefix| raw == prefix.as_bytes())
+    })
 }
 
 fn entry_run(bytes: &[u8], frame: &Range<usize>) -> Option<(usize, usize)> {
-    if frame.len() < 8 {
+    if frame.len() < 7 {
         return None;
     }
     let (declared_count, at) = compact_atom(bytes, frame.start.checked_add(6)?)?;

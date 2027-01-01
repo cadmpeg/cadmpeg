@@ -9,6 +9,8 @@
 //! deltas streams are both decoded; callers must use the report to account for
 //! unresolved active-face selection and other loss.
 
+use cadmpeg_container::compound::ledger::StreamLedger;
+use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
 use cadmpeg_core::dialect::DialectLayers;
@@ -23,7 +25,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-use crate::container::{self, EntryContent};
+use crate::container::{self, ContainerLayout, EntryContent};
 use crate::loss::NxLossCode;
 use crate::native::operation::History;
 use crate::native::TypedNative;
@@ -50,13 +52,42 @@ pub(crate) fn decode<'a>(
     let decode_digest = Sha256Digest::digest(root.window());
     let scan = scan(ctx, root)?;
     let mut decoded = decode_scan(ctx, token, &scan, decode_digest)?;
-    decoded
-        .body
-        .losses
-        .extend(scan.container.deviation_losses());
+    match &scan.container.layout {
+        ContainerLayout::LegacyCfb { deviations, .. } if !deviations.is_empty() => {
+            give_up_damaged_streams(ctx, root, &mut decoded)?;
+        }
+        _ => decoded
+            .body
+            .losses
+            .extend(scan.container.deviation_losses()),
+    }
     decoded.body.losses.extend(scan.losses.iter().cloned());
     give_up_bounded_om_entries(ctx, &scan, &mut decoded)?;
     Ok(decoded)
+}
+
+/// Gives up each stream of a legacy compound file whose sector chain does not
+/// read. The give-up states the deviation of its chain.
+fn give_up_damaged_streams(
+    ctx: &DecodeContext<'_>,
+    root: View<'_>,
+    decoded: &mut Decoded,
+) -> Result<(), CodecError> {
+    let snapshot = CompoundSnapshot::new(ctx, root)?;
+    let mut ledger = StreamLedger::default();
+    ledger.inventory_damaged(&snapshot, "nx", &cadmpeg_ir::stream_name!("nx:"))?;
+    decoded.body.losses.extend(
+        snapshot
+            .deviation_notes(|id| ledger.failure(id).is_some())
+            .map(|note| NxLossCode::ContainerNoncanonical.note(note)),
+    );
+    GivenUpPart::commit_all(
+        ledger.give_ups(ctx, false)?,
+        ctx,
+        &mut decoded.ir,
+        &mut decoded.source_fidelity,
+        &mut decoded.body.losses,
+    )
 }
 
 fn decode_scan(

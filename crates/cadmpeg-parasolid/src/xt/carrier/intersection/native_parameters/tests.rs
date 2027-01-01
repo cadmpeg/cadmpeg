@@ -805,16 +805,19 @@ fn parallel_chart_batch_matches_serial_under_tight_budget_and_duplicate_keys() {
         let solves = ReplaySolves::default();
         let charts: Vec<PointChart> = numbers.iter().copied().map(&make_chart).collect();
         let (solved, consumed, exhausted) = model.evaluated_within(limit, |index, budget| {
-            let out = solve_shared_chart_batch(
-                use_solves.then_some(&solves),
-                index,
-                &model.ir.geometry.surfaces,
-                &charts,
-                |chart| Some((supports, chart)),
-                budget,
-                workers,
-            )
-            .expect("the evaluation stays within limits");
+            let solve = || {
+                solve_shared_chart_batch(
+                    use_solves.then_some(&solves),
+                    index,
+                    &model.ir.geometry.surfaces,
+                    &charts,
+                    |chart| Some((supports, chart)),
+                    budget,
+                )
+            };
+            let out = budget
+                .with_workers(workers, solve)
+                .expect("the evaluation stays within limits");
             (out, budget.consumed(), budget.exhausted())
         });
         let cached: Vec<bool> = if use_solves {

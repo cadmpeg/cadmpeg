@@ -19,6 +19,7 @@ use crate::native::feature_tree::{
     CatiaFeatureTarget, CatiaSegmentValue, UDF_SET_CLASS,
 };
 use crate::native::inline_location;
+use crate::native::named_records::graph_catalogs;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::CatiaNative;
 use crate::object_graph::ModelingGraphScope;
@@ -162,10 +163,9 @@ pub(super) fn read<'a>(
         .value()
         .and_then(|reference| reference.target.as_ref())
         .map(|target| target.object_record.as_str());
-    let catalog = native
-        .catalogs
-        .iter()
-        .find(|catalog| Some(&catalog.id) == graph.catalog.as_ref());
+    let catalog = graph_catalogs(&native.catalogs, &native.object_graphs)
+        .get(graph.id.as_str())
+        .copied();
     let set_records = containers
         .values()
         .map(|container| container.entity_record.as_str())

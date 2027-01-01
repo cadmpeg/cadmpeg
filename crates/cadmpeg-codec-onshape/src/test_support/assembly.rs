@@ -129,6 +129,9 @@ pub(crate) fn bundle_with_other_studio(definition: Value, other: Option<&[u8]>) 
     pack(&members, other)
 }
 pub(crate) fn pack(members: &Value, other: Option<&[u8]>) -> Vec<u8> {
+    pack_studio(members, step(), other)
+}
+pub(crate) fn pack_studio(members: &Value, studio: &[u8], other: Option<&[u8]>) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
     for (name, value) in members.as_object().unwrap() {
@@ -137,7 +140,7 @@ pub(crate) fn pack(members: &Value, other: Option<&[u8]>) -> Vec<u8> {
     }
     zip.start_file("partstudios/studio/export.step", options)
         .unwrap();
-    zip.write_all(step()).unwrap();
+    zip.write_all(studio).unwrap();
     if let Some(other) = other {
         zip.start_file("partstudios/other/export.step", options)
             .unwrap();

@@ -64,7 +64,7 @@ use super::transforms::{
 use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
 };
-use super::{is_class_token, SKETCH_POINT_TOLERANCE};
+use super::SKETCH_POINT_TOLERANCE;
 use crate::carchive::reader::WalkedEntity;
 use crate::carchive::Walk;
 use crate::classification::FeatureInputRelationFamily;
@@ -80,7 +80,7 @@ use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use crate::sole;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
-use crate::word::{class_tag_at, CLASS_TAG_BIT};
+use crate::word::{class_tag_at, short_class_index, CLASS_TAG_BIT};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, View};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -140,6 +140,7 @@ pub(crate) struct ExactProfiles {
     /// The parameters of `Contents/Config-N` outside the feature objects, each with its length.
     pub(crate) loose_parameters: Vec<(String, f64)>,
     pub(crate) measured_lengths: HashMap<String, Vec<super::setbacks::MeasuredLength>>,
+    pub(crate) draft_points: HashMap<String, Vec<super::setbacks::DraftPoints>>,
 }
 
 /// The items in `span`, where `before` tells whether an item stands before an offset.
@@ -177,6 +178,10 @@ impl ExactProfiles {
         let read = self.walks.iter();
         read.map(|(lane, walk)| (lane.clone(), of(walk).clone()))
             .collect()
+    }
+
+    pub(crate) fn draft_points(&self, lane: &str) -> &[super::setbacks::DraftPoints] {
+        self.draft_points.get(lane).map_or(&[], Vec::as_slice)
     }
 
     pub(crate) fn measured_lengths(&self, lane: &str) -> &[super::setbacks::MeasuredLength] {
@@ -278,6 +283,31 @@ impl ExactProfiles {
         cuts.next().filter(|_| cuts.next().is_none())
     }
 
+    /// The sections of boundary features in `span` of the lane `lane`, in stream order.
+    pub(crate) fn boundary_sections(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::boundary::BoundarySection] {
+        let surfaces = self.walks.get(lane).map(|walk| &walk.surfaces);
+        let sections = surfaces.map_or(&[][..], |surfaces| surfaces.sections.as_slice());
+        let first = sections.partition_point(|section| section.at < span.start);
+        let last = sections.partition_point(|section| section.at < span.end);
+        sections.get(first..last).unwrap_or_default()
+    }
+
+    /// The objects in `span` of the lane `lane` that can be parts of a loft, in stream order.
+    pub(crate) fn loft_parts(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::lofts::LoftPart] {
+        // A walk that stopped in the loft can miss a part of it.
+        let walk = self.through(lane, span);
+        let parts = walk.map_or(&[][..], |walk| &walk.surfaces.loft_parts);
+        in_span(parts, span, |part, at| part.at < at)
+    }
+
     /// The boxes of pieces in `span` of the lane `lane`, in stream order.
     pub(crate) fn piece_boxes(
         &self,
@@ -344,6 +374,17 @@ impl ExactProfiles {
         beads.get(first..last).unwrap_or_default()
     }
 
+    /// The sole part of the macro feature `object`.
+    pub(crate) fn macro_part(
+        &self,
+        lane: &str,
+        object: u32,
+    ) -> Option<&crate::carchive::reader::WalkedMacro> {
+        let parts = self.walks.get(lane)?.macros.iter();
+        let (_, part) = sole::sole(parts.filter(|(number, _)| *number == object))?;
+        Some(part)
+    }
+
     pub(crate) fn lines(
         &self,
         lane: &str,
@@ -360,6 +401,18 @@ impl ExactProfiles {
         name: &str,
     ) -> Option<&crate::carchive::reader::WalkedChamfer> {
         sole::sole_in(&self.walks.get(lane)?.chamfers, |held| held.name == name)
+    }
+
+    /// The lists of the two faces that bound `edge`, which has a reference without a list, where
+    /// every component of the lane `lane` that names it gives the same two.
+    pub(crate) fn unlisted_edge_faces(
+        &self,
+        lane: &str,
+        edge: &crate::carchive::reader::WalkedEntity,
+    ) -> Option<&[Vec<u32>]> {
+        let edges = self.walks.get(lane)?.unlisted_edges.iter();
+        let named = edges.filter(|(held, _)| held == edge);
+        sole::unanimous(named.map(|(_, faces)| faces.as_slice()))
     }
 
     /// The lengths, in metres, of the parameters named `name` that stand
@@ -845,7 +898,7 @@ impl ExactProfiles {
             return Some(class);
         }
         let token = View::u16_le_at(payload, end.checked_sub(2)?)?;
-        let index = is_class_token(token).then_some(token & !CLASS_TAG_BIT)?;
+        let index = short_class_index(token)?;
         self.walks
             .get(lane)?
             .known_tags
@@ -899,7 +952,11 @@ impl ExactProfiles {
 
     /// The fixed face of the last object of the flat pattern `name`. A lane writes one object of it
     /// for each step that changes the sheet.
-    pub(crate) fn flat_face(&self, lane: &str, name: &str) -> Option<&Vec<u32>> {
+    pub(crate) fn flat_face(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::FixedFace> {
         let mut faces = self.walks.get(lane)?.flat_faces.iter().rev();
         faces.find(|(flat, _)| flat == name)?.1.as_ref()
     }
@@ -949,6 +1006,7 @@ impl ExactProfiles {
                 target: Some(place(false)?),
                 own: place(true),
             }),
+            plane: None,
         })
     }
 
@@ -2595,7 +2653,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         (&mut plane_bindings, losses),
     );
     let node_positions = NodePositions::new(nodes);
-    let flat_sketches = crate::history::flat_sketches::sketch_ids(histories);
     for lane in lanes {
         let classes = cached_context
             .exact
@@ -2733,7 +2790,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         {
             let Some((start, feature)) = (|| {
                 let start = names
-                    .of_flat_sketch(feature, &flat_sketches)
+                    .of_sketch(feature)
                     .map(|name| name.offset)
                     .or_else(|| {
                         markers_by_feature

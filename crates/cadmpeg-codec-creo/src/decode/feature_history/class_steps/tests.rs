@@ -491,6 +491,7 @@ fn dividing_sketch_uses_the_existing_unique_feature_section_join() {
         .expect("definition")
         .clone();
     scan.features.definitions.push(duplicate);
+    let refs = references(&scan, 7);
     assert_eq!(dividing_sketch(&scan, &carriers, &refs), None);
 }
 

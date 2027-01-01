@@ -3,9 +3,20 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::scope::DesignParameterScope;
+use crate::records::bodies::DesignBodyBinding;
+use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::identity::Located;
 use cadmpeg_core::decode::u64_from_index;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+/// The stored records that place the scopes of a design in its timelines.
+#[derive(Debug, Clone, Copy)]
+pub struct OrderRecords<'a> {
+    pub timelines: &'a [DesignFeatureTimeline],
+    pub bodies: &'a [DesignBodyBinding],
+}
 
 cadmpeg_core::named_optional_field!(deserialize_snapshot, DesignDerivedBaseSnapshot, "snapshot");
 
@@ -54,7 +65,7 @@ impl DesignDerivedBaseSource {
     }
 }
 
-pub fn derived_base_owner(scope: &super::scope::DesignParameterScope) -> Option<u32> {
+pub fn derived_base_owner(scope: &DesignParameterScope) -> Option<u32> {
     scope
         .derived_base_owner
         .map(|owner| owner.record_index.value)
@@ -62,13 +73,13 @@ pub fn derived_base_owner(scope: &super::scope::DesignParameterScope) -> Option<
             let source = scope.derived_base_source.as_ref()?;
             let stated =
                 scope.history_state_id().is_some() && scope.previous_history_state_id().is_some();
-            (source.snapshot.is_some() || stated)
+            stated
                 .then(|| u32::try_from(source.owner_record.value).ok())
                 .flatten()
         })
 }
 
-pub fn named_owner(scope: &super::scope::DesignParameterScope) -> Option<u32> {
+pub fn named_owner(scope: &DesignParameterScope) -> Option<u32> {
     if let Some(owner) = &scope.derived_base_owner {
         return Some(owner.record_index.value);
     }
@@ -80,40 +91,11 @@ pub fn named_owner(scope: &super::scope::DesignParameterScope) -> Option<u32> {
 }
 
 pub fn derived_base_owners<'a>(
-    scopes: impl IntoIterator<Item = &'a super::scope::DesignParameterScope>,
-) -> std::collections::HashSet<(&'a str, u32)> {
+    scopes: impl IntoIterator<Item = &'a DesignParameterScope>,
+) -> HashSet<(&'a str, u32)> {
     scopes
         .into_iter()
         .filter_map(|scope| crate::ids::native_stream(&scope.id).zip(named_owner(scope)))
-        .collect()
-}
-
-fn current_source_pair(scope: &super::scope::DesignParameterScope) -> bool {
-    scope.derived_base_owner.is_none()
-        && scope
-            .derived_base_source
-            .as_ref()
-            .is_some_and(|source| source.snapshot.is_none())
-}
-
-pub fn partly_captured_owners<'a>(
-    scopes: impl IntoIterator<Item = &'a super::scope::DesignParameterScope>,
-) -> std::collections::HashSet<(&'a str, u32)> {
-    let mut found = std::collections::HashMap::<_, [bool; 2]>::new();
-    for scope in scopes.into_iter().filter(|scope| is_derived_base(scope)) {
-        let Some(source) = scope.derived_base_source.as_ref() else {
-            continue;
-        };
-        let Ok(owner) = u32::try_from(source.owner_record.value) else {
-            continue;
-        };
-        let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
-        found.entry((stream, owner)).or_default()[usize::from(source.snapshot.is_some())] = true;
-    }
-    found
-        .into_iter()
-        .filter(|(_, forms)| *forms == [true; 2])
-        .map(|(owner, _)| owner)
         .collect()
 }
 
@@ -228,7 +210,7 @@ impl DesignDerivedBaseRun {
     }
 }
 
-pub fn derived_base_results(scope: &super::scope::DesignParameterScope) -> Vec<u64> {
+pub fn derived_base_results(scope: &DesignParameterScope) -> Vec<u64> {
     if let Some(run) = &scope.derived_base_run {
         return run
             .results
@@ -257,7 +239,7 @@ pub const CONTEXT_TYPE_GUID: &str = "428956BD-1956-4BAF-A4F8-D01D0C465FF1";
 
 pub const FAMILY: &str = "Derived Base Feature";
 
-pub fn is_derived_base(scope: &super::scope::DesignParameterScope) -> bool {
+pub fn is_derived_base(scope: &DesignParameterScope) -> bool {
     is_derived_base_kind(scope.kind_name())
 }
 
@@ -265,10 +247,110 @@ pub fn is_derived_base_kind(kind: &str) -> bool {
     matches!(kind, FAMILY | "DerivedBaseFeature")
 }
 
+/// Whether the Design body map states that only a history holds a body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HistoryHold {
+    Only,
+    NotOnly,
+    NotKnown,
+}
+
+fn history_holds<'s>(
+    wanted: &HashSet<(&'s str, u64)>,
+    bodies: &'s [DesignBodyBinding],
+) -> HashMap<(&'s str, u64), HistoryHold> {
+    let mut holds = HashMap::new();
+    if wanted.is_empty() {
+        return holds;
+    }
+    for binding in bodies {
+        let Some(stream) = crate::ids::native_stream(binding.id()) else {
+            continue;
+        };
+        let body = (stream, binding.entity_suffix);
+        if !wanted.contains(&body) {
+            continue;
+        }
+        let hold = if binding.history_only {
+            HistoryHold::Only
+        } else {
+            HistoryHold::NotOnly
+        };
+        holds
+            .entry(body)
+            .and_modify(|held| {
+                if *held != hold {
+                    *held = HistoryHold::NotKnown;
+                }
+            })
+            .or_insert(hold);
+    }
+    holds
+}
+
+/// The scopes of one derive operation, by record index, and the other scopes
+/// that name its owner.
+#[derive(Debug, Default)]
+pub struct DerivedBaseGroup<'a> {
+    pub scopes: Vec<&'a DesignParameterScope>,
+    pub left_out: Vec<LeftOut>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct LeftOut {
+    pub record_index: u32,
+    pub result_body: u64,
+    pub reason: LeftOutReason,
+}
+
+/// Why a source-pair scope has no part in the operation of its owner
+/// (f3d-open-items.md DR-122).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftOutReason {
+    /// The body map states more than a history for its result body.
+    BodyNotOnlyInHistory,
+    /// An assumption: the body map does not state what holds its result body.
+    BodyHoldNotKnown,
+    /// An assumption: another scope repeats the owner reference.
+    BesideRepeatedOwner,
+}
+
+impl DerivedBaseGroup<'_> {
+    fn is_of_source_pairs(&self) -> bool {
+        self.scopes.len() > 1
+            && self
+                .scopes
+                .iter()
+                .all(|scope| scope.derived_base_owner.is_none())
+    }
+
+    fn leave_out(
+        &mut self,
+        reason: impl Fn(&DesignParameterScope, &DesignDerivedBaseSource) -> Option<LeftOutReason>,
+    ) {
+        let left_out = &mut self.left_out;
+        self.scopes.retain(|scope| {
+            let Some(source) = &scope.derived_base_source else {
+                return true;
+            };
+            let Some(reason) = reason(scope, source) else {
+                return true;
+            };
+            left_out.push(LeftOut {
+                record_index: scope.record_index,
+                result_body: source.result_body.value,
+                reason,
+            });
+            false
+        });
+    }
+}
+
 pub fn derived_base_groups<'a>(
-    scopes: impl IntoIterator<Item = &'a super::scope::DesignParameterScope>,
-) -> std::collections::HashMap<(&'a str, u32), Vec<&'a super::scope::DesignParameterScope>> {
-    let mut groups = std::collections::HashMap::<_, Vec<_>>::new();
+    scopes: impl IntoIterator<Item = &'a DesignParameterScope>,
+    bodies: &[DesignBodyBinding],
+) -> HashMap<(&'a str, u32), DerivedBaseGroup<'a>> {
+    let mut groups = HashMap::<_, DerivedBaseGroup<'_>>::new();
     let mut ownerless = Vec::new();
     for scope in scopes.into_iter().filter(|scope| is_derived_base(scope)) {
         let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
@@ -276,13 +358,46 @@ pub fn derived_base_groups<'a>(
             ownerless.push((stream, scope));
             continue;
         };
-        groups.entry((stream, owner)).or_default().push(scope);
+        groups
+            .entry((stream, owner))
+            .or_default()
+            .scopes
+            .push(scope);
     }
-    for group in groups.values_mut().filter(|group| group.len() > 1) {
-        group.retain(|scope| !current_source_pair(scope));
-    }
+    let wanted = groups
+        .iter()
+        .filter(|(_, group)| group.is_of_source_pairs())
+        .flat_map(|(&(stream, _), group)| {
+            group
+                .scopes
+                .iter()
+                .filter_map(|scope| scope.derived_base_source.as_ref())
+                .map(move |source| (stream, source.result_body.value))
+        })
+        .collect::<HashSet<_>>();
+    let holds = history_holds(&wanted, bodies);
     groups.retain(|&(stream, _), group| {
-        group.sort_by_key(|scope| scope.record_index);
+        group.scopes.sort_by_key(|scope| scope.record_index);
+        if group.is_of_source_pairs() {
+            group.leave_out(|_, source| {
+                match holds.get(&(stream, source.result_body.value)) {
+                    Some(HistoryHold::Only) => None,
+                    // A document that omits the body map keeps the snapshot,
+                    // which is made only of a body that a history alone holds.
+                    None if source.snapshot.is_some() => None,
+                    Some(HistoryHold::NotOnly) => Some(LeftOutReason::BodyNotOnlyInHistory),
+                    None | Some(HistoryHold::NotKnown) => Some(LeftOutReason::BodyHoldNotKnown),
+                }
+            });
+        } else if group.scopes.len() > 1 {
+            group.leave_out(|scope, _| {
+                scope
+                    .derived_base_owner
+                    .is_none()
+                    .then_some(LeftOutReason::BesideRepeatedOwner)
+            });
+        }
+        let group = group.scopes.as_slice();
         let chained = group.windows(2).all(|pair| {
             pair[0].history_state_id().is_some()
                 && pair[1].previous_history_state_id() == pair[0].history_state_id()
@@ -303,25 +418,27 @@ pub fn derived_base_groups<'a>(
 }
 
 pub fn derived_base_group<'a>(
-    scope: &super::scope::DesignParameterScope,
-    scopes: &'a [super::scope::DesignParameterScope],
-) -> Option<Vec<&'a super::scope::DesignParameterScope>> {
+    scope: &DesignParameterScope,
+    scopes: &'a [DesignParameterScope],
+    bodies: &[DesignBodyBinding],
+) -> Option<Vec<&'a DesignParameterScope>> {
     let owner = derived_base_owner(scope)?;
     let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
-    derived_base_groups(scopes).remove(&(stream, owner))
+    derived_base_groups(scopes, bodies)
+        .remove(&(stream, owner))
+        .map(|group| group.scopes)
 }
 
 pub fn take_owner_positions<'a, S1: ::std::hash::BuildHasher, S2: ::std::hash::BuildHasher>(
     stream: &'a str,
-    scopes: &[&'a super::scope::DesignParameterScope],
-    item_ordinals: &std::collections::HashMap<u64, u64, S1>,
-    ordinals: &mut std::collections::HashMap<(&'a str, u32), u64, S2>,
+    scopes: &[&'a DesignParameterScope],
+    bodies: &[DesignBodyBinding],
+    item_ordinals: &HashMap<u64, u64, S1>,
+    ordinals: &mut HashMap<(&'a str, u32), u64, S2>,
 ) {
-    let claimed = ordinals
-        .values()
-        .copied()
-        .collect::<std::collections::HashSet<_>>();
-    for ((_, owner), group) in derived_base_groups(scopes.iter().copied()) {
+    let claimed = ordinals.values().copied().collect::<HashSet<_>>();
+    for ((_, owner), group) in derived_base_groups(scopes.iter().copied(), bodies) {
+        let group = group.scopes;
         let (Some(ordinal), Some(first)) =
             (item_ordinals.get(&u64::from(owner)).copied(), group.first())
         else {
@@ -349,12 +466,13 @@ pub fn projected_derived_base_group<
     S1: ::std::hash::BuildHasher,
     S2: ::std::hash::BuildHasher,
 >(
-    scope: &super::scope::DesignParameterScope,
-    scopes: &'a [super::scope::DesignParameterScope],
-    ordinals: &std::collections::HashMap<(&str, u32), u64, S1>,
-    timeline_items: &std::collections::HashSet<(&str, u64), S2>,
-) -> Option<Vec<&'a super::scope::DesignParameterScope>> {
-    let group = derived_base_group(scope, scopes)?;
+    scope: &DesignParameterScope,
+    scopes: &'a [DesignParameterScope],
+    bodies: &[DesignBodyBinding],
+    ordinals: &HashMap<(&str, u32), u64, S1>,
+    timeline_items: &HashSet<(&str, u64), S2>,
+) -> Option<Vec<&'a DesignParameterScope>> {
+    let group = derived_base_group(scope, scopes, bodies)?;
     let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
     let (first, rest) = group.split_first()?;
     let owner = derived_base_owner(scope)?;
@@ -368,9 +486,7 @@ pub fn projected_derived_base_group<
     .then_some(group)
 }
 
-pub fn timeline_items(
-    timelines: &[crate::records::entity_header::DesignFeatureTimeline],
-) -> std::collections::HashSet<(&str, u64)> {
+pub fn timeline_items(timelines: &[DesignFeatureTimeline]) -> HashSet<(&str, u64)> {
     timelines
         .iter()
         .flat_map(|timeline| {
@@ -386,12 +502,13 @@ pub fn timeline_items(
 }
 
 pub fn derived_base_result_scopes<'a>(
-    scopes: &'a [super::scope::DesignParameterScope],
-    timelines: &[crate::records::entity_header::DesignFeatureTimeline],
-) -> std::collections::HashMap<(&'a str, u32), &'a super::scope::DesignParameterScope> {
-    let items = timeline_items(timelines);
-    derived_base_groups(scopes)
+    scopes: &'a [DesignParameterScope],
+    records: OrderRecords<'_>,
+) -> HashMap<(&'a str, u32), &'a DesignParameterScope> {
+    let items = timeline_items(records.timelines);
+    derived_base_groups(scopes, records.bodies)
         .into_iter()
+        .map(|(owner, group)| (owner, group.scopes))
         .filter(|((stream, owner), group)| {
             items.contains(&(*stream, u64::from(*owner)))
                 && !group
@@ -406,13 +523,13 @@ pub fn derived_base_result_scopes<'a>(
 }
 
 pub fn derived_base_output_order<S: std::hash::BuildHasher>(
-    group: &[&super::scope::DesignParameterScope],
+    group: &[&DesignParameterScope],
     history_index: usize,
-    state_outputs: &std::collections::HashMap<(usize, i64), Option<Vec<i64>>, S>,
+    state_outputs: &HashMap<(usize, i64), Option<Vec<i64>>, S>,
     outputs: Vec<i64>,
 ) -> Vec<i64> {
-    let known: std::collections::HashSet<i64> = outputs.iter().copied().collect();
-    let mut placed = std::collections::HashSet::new();
+    let known: HashSet<i64> = outputs.iter().copied().collect();
+    let mut placed = HashSet::new();
     let mut ordered = Vec::new();
     for scope in group {
         let Some(Some(slots)) = scope

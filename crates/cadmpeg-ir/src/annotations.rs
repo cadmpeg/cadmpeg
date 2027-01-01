@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sparse document-wide provenance and exactness annotations.
 
+use cadmpeg_core::absent_key::admit_read;
+use cadmpeg_core::distinct_keys::btree_map;
 use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::sync::Arc;
@@ -239,7 +241,7 @@ impl Display for FieldName {
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 pub enum Inexactness {
-    /// Computed deterministically from byte-exact inputs.
+    /// Computed deterministically from other values.
     Derived,
     /// Filled in from context or convention rather than an explicit source field.
     Inferred,
@@ -330,8 +332,7 @@ impl<'de> Deserialize<'de> for NonEmptyMap {
     where
         D: serde::Deserializer<'de>,
     {
-        Self::try_from(cadmpeg_core::distinct_keys::btree_map(deserializer)?)
-            .map_err(serde::de::Error::custom)
+        admit_read(deserializer, btree_map, Self::try_from)
     }
 }
 

@@ -20,7 +20,8 @@ use super::contour::side::thickness_side;
 use super::contour_controls::Reader;
 use super::{governing_rule, governing_rule_id, option_key, VariableObjects};
 use crate::extents::{
-    named_of_class, optional_slot, positive_length, profile_selection, slot, FeatureSlots,
+    named_of_class, optional_slot, positive_depth, positive_length, profile_selection, slot,
+    FeatureSlots,
 };
 use crate::feature_list::{feature_id, project_part_functions, Kind, Listed};
 use crate::layout::attached_contour_slots as slots;
@@ -205,13 +206,11 @@ fn flange(
         }
         let metres = FeatureSlots::new(reader.cluster, reader.types, reader.object, reader.end)
             .scalar(slots::DISTANCE, "extent distance", Measure)?;
-        let amount = super::millimetres(metres)
-            .filter(|_| metres > 0.0)
-            .ok_or("the extent distance is not positive")?;
+        let amount = positive_depth(metres, "extent distance")?;
         let extent = match projection {
-            Some(1) => Span::one_side(Limit::Amount(Dimension::Literal(amount))).turned(),
-            Some(2) => Span::one_side(Limit::Amount(Dimension::Literal(amount))),
-            Some(3) => Span::symmetric(Dimension::Literal(amount), SymmetricMeasure::Total),
+            Some(1) => Span::one_side(Limit::Amount(amount)).turned(),
+            Some(2) => Span::one_side(Limit::Amount(amount)),
+            Some(3) => Span::symmetric(amount, SymmetricMeasure::Total),
             _ => return Err("the projection side is not 1, 2 or 3".into()),
         };
         reader.keep_length("extent_distance", metres);

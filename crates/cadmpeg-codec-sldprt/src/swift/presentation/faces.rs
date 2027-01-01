@@ -8,7 +8,7 @@ use super::framed_text;
 use crate::declaration::{declaration_at, declarations, Declaration};
 use crate::layout::identity_reference_header as header;
 use crate::sole::sole;
-use crate::word::{is_class_token, CLASS_TAG_BIT};
+use crate::word::{is_class_token, short_class_index, CLASS_TAG_BIT};
 
 use crate::resolved_features::hops;
 const FEATURE_RECORD_CLASS: &str = "moFR_c";
@@ -257,7 +257,9 @@ impl<'a> Reader<'a> {
         let anchors = self.anchors();
         tags.into_iter()
             .filter(|tag| {
-                let index = tag & !CLASS_TAG_BIT;
+                let Some(index) = short_class_index(*tag) else {
+                    return false;
+                };
                 let feasible = declared.iter().filter(|declared| {
                     let below = anchors
                         .iter()
@@ -282,10 +284,10 @@ impl<'a> Reader<'a> {
             .hop_classes
             .keys()
             .zip(self.identity_classes())
-            .map(|(tag, declared)| (declared.offset, tag & !CLASS_TAG_BIT))
+            .filter_map(|(tag, declared)| Some((declared.offset, short_class_index(*tag)?)))
             .collect::<Vec<_>>();
         if let (Some(declared), Some(tag)) = (self.feature_record, self.feature_record_tag) {
-            anchors.push((declared.offset, tag & !CLASS_TAG_BIT));
+            anchors.extend(short_class_index(tag).map(|index| (declared.offset, index)));
         }
         anchors
     }

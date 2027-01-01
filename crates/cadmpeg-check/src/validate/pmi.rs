@@ -345,6 +345,7 @@ pub(super) fn check_pmi(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
                 nominals::check_bound_nominal(&bound_parameters, id, dimension, findings);
                 tolerances::check_dimension_statements(
                     stated.then_some(context.as_ref()).flatten(),
+                    ids,
                     &bound_parameters,
                     annotation,
                     dimension,
@@ -518,7 +519,7 @@ pub(super) fn check_pmi(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
             } => {
                 let definition = context
                     .as_ref()
-                    .and_then(|context| context.of_datum_target(annotation));
+                    .and_then(|context| context.of_datum_target(ids, annotation));
                 if stated
                     && states_coordinates(placement.as_ref(), movable.as_ref())
                     && definition.is_none()

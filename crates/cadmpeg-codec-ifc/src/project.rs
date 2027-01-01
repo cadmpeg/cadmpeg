@@ -120,6 +120,19 @@ pub(crate) fn project_to_ir(
     // 4. Index styles, material styles, material properties, types, property sets, materials, and void/fill links.
     let style_by_geom_item = index_styled_items(graph, direct, losses);
     let material_style_by_mat = index_material_styles(graph, &style_by_geom_item, direct, losses);
+    let clamped: BTreeSet<u64> = style_by_geom_item
+        .values()
+        .chain(material_style_by_mat.values())
+        .filter(|style| style.clamped)
+        .map(|style| style.style_id)
+        .collect();
+    if !clamped.is_empty() {
+        let styles: Vec<String> = clamped.iter().map(|id| format!("#{id}")).collect();
+        losses.push(IfcLossCode::MaterialValueClamped.note(format!(
+            "colour or transparency values outside 0 to 1 were clamped to the range in surface styles {}",
+            styles.join(", ")
+        )));
+    }
     let material_props_by_mat = index_material_properties(graph, project_id, direct, losses);
     let (types_by_obj, psets_by_obj, material_by_obj) = index_semantic_relations(graph, losses);
     let void_fill = index_void_fill_relations(graph);
@@ -819,6 +832,9 @@ pub(crate) fn project_to_ir(
     }
 
     ir.finalize();
+    if let Some(message) = cadmpeg_tessellate::outside_outline(graph.off_outline.get()) {
+        losses.push(IfcLossCode::GeometryInvalid.note(message));
+    }
     Ok((ir, unit_factors))
 }
 
