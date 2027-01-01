@@ -518,6 +518,9 @@ fn split(tool: &str, target: &str, links: Links<'_>) -> [DesignBodyRecipeOperand
             draft.previous_history_state_id = Some(1);
             draft.reference_members =
                 ReferenceRun::unlocated(vec![TOOL_GROUP, TOOL, TARGET_GROUP, TARGET]);
+            draft.frame_length = 200;
+            draft.paired_byte_offset = 200;
+            draft.layout_fixture_references();
             draft.layout_fixture_tail();
         })
         .unwrap();
