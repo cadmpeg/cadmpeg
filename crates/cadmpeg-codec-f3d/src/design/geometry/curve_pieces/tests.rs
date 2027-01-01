@@ -42,7 +42,7 @@ fn numerical_0922b_large_line_split() {
 }
 
 #[test]
-fn two_nodes_number_both_parts_of_the_piece_through_the_ends_of_a_closed_spline() {
+fn both_parts_of_the_piece_through_the_ends_of_a_closed_spline_have_numbers() {
     let pieces = |ranges: &[[f64; 2]]| CurvePieces {
         ranges: ranges.to_vec(),
         parameter_tolerance: EPS_SAME_POINT,
@@ -57,6 +57,10 @@ fn two_nodes_number_both_parts_of_the_piece_through_the_ends_of_a_closed_spline(
     let three = pieces(&[[0.0, 1.0], [1.0, 2.0], [2.0, 4.0], [4.0, 6.0]]);
     assert_eq!(
         three.numbered_through_ends(2, 3, |_| true),
+        Some([4.0, 6.0])
+    );
+    assert_eq!(
+        three.numbered_through_ends(2, 3, |_| false),
         Some([1.0, 2.0])
     );
     assert_eq!(

@@ -843,6 +843,9 @@ embedded 2D line, circle, or arc marker under headers `0x02 vv 42 02`,
 further headers of section 5.5 resolve to derived sketch
 entities (`Project` at zero offset or `Offset` at one uniform non-zero distance, on
 either side) when geometrically confirmed; mixed or conflicting records stay unread.
+Records whose source entries are all `CLSID_JExtRefObject` objects, with source
+kind `1` and the distance zero, resolve to `Project` without this confirmation,
+with `sketch.external-projection-unchecked` (section 5.5).
 Section 5.5 states the three record lengths, and the `LinkCns` and
 `CLSID_JLinkCns2d` records, which link one projected curve to one sketch curve.
 A sketch curve with other ends than its projected curve states the shared line
@@ -909,6 +912,30 @@ command. Compare the point numbers and the value at offset 14. Extend the
 neutral IR if a selected model-edge keypoint must be stated apart from the
 witness of its pick.
 
+### DR-6416. Stored geometry of an external sketch source
+
+**Question.** Which geometry does a `CLSID_JExtRefObject` store when it is the
+source of a projected sketch curve, in which coordinates, and where does it state
+the document and the occurrence of the source?
+
+**Known.** A `CLSID_JOffsetCns2d` record with source kind `1` and the distance
+zero names the object as the source of a line, a circle or an arc of the sketch
+(§5.5). The `u32` at offset 16 of the object names a `CLSID_JReverseSite`
+object. The older form of the link names a `CLSID_JInterPartNode` object with
+the `u32` at offset 20. The object holds no embedded 2D line, circle or arc
+marker of §5.5. An object of this class that limits a key-point extent holds one
+point record and three texts for the source document and two occurrences (§6.2).
+The decoder states the sketch curve as a projection and charges
+`sketch.external-projection-unchecked`. It does not read the geometry or the
+texts of the object.
+
+**Need.** In an assembly, edit one part in place and include a straight edge of
+another part in a sketch. Save variants with a circular edge, an arc edge and an
+edge trimmed after the inclusion, and with the other part moved by a known
+distance. Compare the bytes after the link fields with the edge in the
+coordinates of the sketch, of each part and of the assembly, and compare the
+texts at the end of the object with the document and occurrence names.
+
 ### DR-5922. Fifth byte of a topology proxy tag in older saves
 
 **Question.** What does the fifth byte of a topology proxy tag state in older
@@ -936,7 +963,9 @@ edge, in the older version. Compare the five tag bytes and the embedded curves.
 ### DR-4524. Sketch dimension angle sectors and remaining dimension kinds
 
 **Question.** Which field encodes the angular sector of a sketch `CLSID_JDim`
-dimension of kind `3`, what do linear
+dimension of kind `3`, what does a nonzero reference word mean in such a
+dimension with one operand, does its axis bit apply at the count offsets `140`,
+`136`, `120` and `104`, what do linear
 orientation bits `0x05` equal to `0x05` in byte 11 mean, does byte 15 state
 the driving state of a diameter in kind `5` and without a trailing value, and how should
 concentric radial differences, and hole diameters that no hole step states, be
@@ -946,6 +975,13 @@ represented in the neutral IR?
 for kinds `1`, `2`, `3`, `4` and `5`. Kind `3` stores the displayed angle in
 radians, which can equal the minor, supplementary or reflex angle between the
 two lines; byte 11 varies across those cases without a settled bit assignment.
+With one operand, the angle is between a sketch line and a sketch axis, and bit
+`0x04` of byte 11 selects the axis: set for y, clear for x (section 5.5). This
+is settled at the count offsets `144`, `124`, `112`, `100`, `92` and `88` with a
+zero reference word. The bits `0x08`, `0x10` and `0x20` of byte 11 differ
+between records with one operand, and no sector rule for them is known. With a
+nonzero reference word, the value agrees with neither axis. That dimension stays
+unread, as does each dimension with one operand at the other count offsets.
 Kinds `4` and `5` on `CLSID_JHole2d` (99 bytes) store the hole radius at offset
 66 of the hole object as the header value, and twice that radius in the trailing
 value block. The bore diameter of the hole step states this size, and the
@@ -965,7 +1001,8 @@ those parameters.
 
 **Need.** Save a base sketch with two intersecting lines and one circle. Save
 one variant for each angular sector placement (minor, supplementary and reflex)
-without moving the lines. Save a copy with a hole diameter dimension and a
+without moving the lines. Save the same variants for the angle between one line
+and each sketch axis. Save a copy with a hole diameter dimension and a
 diagonal linear dimension whose orientation bits are `0x05`. Save a copy with a
 radius and a diameter display of the circle in kind `5`. Compare the header
 bytes, operand entries and trailing value block.

@@ -15,19 +15,29 @@ fn flag(value: u8, offset: usize) -> DesignStoredFlag {
 }
 
 /// The scope body of a short six-lane Sweep whose references carry a type
-/// GUID, from its result operation. `rail` adds a guide rail.
-fn typed_short_sweep(operation: u32, chain: u8, rail: bool, orientation: u32) -> Vec<u8> {
+/// GUID, from its result operation. `faces` adds a group of guide faces and
+/// `rail` a guide rail.
+fn typed_short_sweep(
+    operation: u32,
+    chain: u8,
+    [faces, rail]: [bool; 2],
+    orientation: u32,
+) -> Vec<u8> {
     const TYPE: &str = "11111111-2222-3333-4444-555555555555";
     let reference = |bytes: &mut Vec<u8>, target: u64| {
         crate::test_support::typed_local_reference(bytes, target, TYPE);
     };
     let mut bytes = operation.to_le_bytes().to_vec();
-    bytes.extend([chain, u8::from(rail), 0, 1, 1, 0]);
+    bytes.extend([chain, u8::from(faces || rail), 0, 1, 1, 0]);
     bytes.extend([0; 3 * 8]);
     for lane in [92, 94, 91, 93] {
         reference(&mut bytes, lane);
     }
-    bytes.push(0);
+    if faces {
+        reference(&mut bytes, 4);
+    } else {
+        bytes.push(0);
+    }
     reference(&mut bytes, 3);
     if rail {
         reference(&mut bytes, 5);
@@ -70,7 +80,7 @@ fn sweep_with_body(
 
 #[test]
 fn a_six_lane_sweep_without_a_known_prologue_states_no_operation() {
-    let body = typed_short_sweep(2, 0, false, 2);
+    let body = typed_short_sweep(2, 0, [false; 2], 2);
     assert!(sweep_with_body(25, &[(20, 1)], &body).is_some());
     for prologue in [&[(20, 1), (11, 7)][..], &[(20, 2)]] {
         assert_eq!(sweep_with_body(25, prologue, &body), None, "{prologue:?}");
@@ -84,7 +94,7 @@ fn a_short_sweep_with_typed_references_reads_its_controls() {
     for (operation, prologue) in [(21, &[][..]), (25, &[(20, 1)])] {
         for chain in [0, 1] {
             for (rail, orientation, delta) in [(false, 2, 444), (false, 1, 444), (true, 4, 494)] {
-                let body = typed_short_sweep(2, chain, rail, orientation);
+                let body = typed_short_sweep(2, chain, [false, rail], orientation);
                 assert_eq!(body.len(), delta + 8);
                 let Some(DesignPathFeatureConstruction::Sweep(sweep)) =
                     sweep_with_body(operation, prologue, &body)
@@ -104,7 +114,20 @@ fn a_short_sweep_with_typed_references_reads_its_controls() {
                     rail.then_some(DesignSweepProfileScaling::Stretch)
                 );
                 assert_eq!(sweep.chain_selection, Some(flag(chain, at + 4)));
+                assert_eq!(sweep.guide_faces, None);
             }
         }
     }
+}
+
+#[test]
+fn a_short_sweep_names_its_group_of_guide_faces() {
+    let body = typed_short_sweep(2, 1, [true, false], 5);
+    let Some(DesignPathFeatureConstruction::Sweep(sweep)) = sweep_with_body(25, &[(20, 1)], &body)
+    else {
+        panic!("a six-lane Sweep")
+    };
+    assert_eq!(sweep.guide_faces, Some(4));
+    assert_eq!(sweep.orientation, None);
+    assert_eq!(sweep.profile_scaling, None);
 }

@@ -9,7 +9,7 @@ use super::component_transform::{
 };
 use super::{
     bodyhead, end_point_handle_len, f64s, feature, geo_end_found, geo_frame, isblob, isclass,
-    isver, list, next_named_object, next_object_tag, next_object_within, objat, oldgeo,
+    isver, list, next_named_object, next_object_tag, next_object_within, objat, oldgeo, refgeo,
     two_handle_at, ver, ver_or, BLOB_MARK, BLOB_ZLIB_HEADER_AT, LINE_REFERENCE_VALUES, M12345,
     TWO_HANDLE_RUN, ZLIB_HEADER,
 };
@@ -1288,9 +1288,12 @@ const PLANE_DATA_TAIL_REACH: usize = 16;
 
 const POINT_SURFACE_PLANE_REACH: usize = 64;
 
+const CYLINDER_REFERENCE: &str = "moCylinderRef_w";
+
 /// `moPntSurfRefPlnData_c` after the box: a little-endian u32 type, zero
-/// bytes, the `moSingleFaceRef_w` and its selection tail, and the point
-/// reference.
+/// bytes, the face reference, and the point reference. The handle block and the
+/// geometry follow a `moCylinderRef_w`, and a selection tail follows another
+/// face reference.
 fn point_surface_plane(r: &mut Reader<'_>, pt: Vec<V>, m: V, bx: Vec<V>) -> Res<V> {
     let kind = r.u32()?;
     let Some(z) = (0..POINT_SURFACE_PLANE_REACH)
@@ -1300,7 +1303,21 @@ fn point_surface_plane(r: &mut Reader<'_>, pt: Vec<V>, m: V, bx: Vec<V>) -> Res<
     };
     r.skip(z);
     let face = r.ptr(None)?;
-    let selection = contact::face_selection_tail(r)?;
+    let cylinder = face.obj_class() == Some(CYLINDER_REFERENCE)
+        && r.attempt(|r| {
+            refgeo(r, CYLINDER_REFERENCE)?;
+            if objat(r, r.p) {
+                Ok(())
+            } else {
+                Err(bad("point-and-surface plane point"))
+            }
+        })?
+        .is_ok();
+    let selection = if cylinder {
+        V::None
+    } else {
+        contact::face_selection_tail(r)?
+    };
     let point = r.ptr(None)?;
     Ok(V::map([
         ("pt", V::List(pt)),
@@ -1427,8 +1444,8 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::{byref_refs, refplndata, BLOB_MARK};
-    use crate::carchive::reader::{Stop, Trace};
+    use super::{byref_refs, point_surface_plane, refplndata, BLOB_MARK};
+    use crate::carchive::reader::{Stop, Trace, V};
     use crate::test_support::carchive::{read_with_classes, reader_over};
     use cadmpeg_test_support::bytes::push_fields;
     use std::collections::HashMap;
@@ -1481,6 +1498,37 @@ mod tests {
             plane_with_tail(&body("ff*8 00*6 u32:2 00*10")),
             Err(Stop::Bad(_))
         ));
+    }
+
+    #[test]
+    fn a_plane_of_a_point_and_a_cylinder_reads_the_geometry_of_the_cylinder() {
+        let block =
+            "00*2 01 00*7 u32:9 00*12 i32:-12345 i32:-12345 i32:-12345 00*4 u32:14000 00*12";
+        let cylinder =
+            "f64:-0.04 f64:0.05 f64:1 f64:-1 f64:0 f64:0 f64:0.05 f64:0 f64:0 f64:-1 f64:0.06 00*2";
+        let selection = "f64:-0.04 f64:0.05 f64:1 f64:-1 00*4 u32:0 u32:0";
+        for (class, geometry) in [
+            ("moCylinderRef_w", cylinder),
+            ("moCylinderRef_w", selection),
+            ("moSingleFaceRef_w", selection),
+        ] {
+            let mut bytes = Vec::new();
+            for text in ["u32:4 00*6 01 80 00*2", block, geometry] {
+                push_fields(&mut bytes, text);
+            }
+            let point = bytes.len();
+            push_fields(&mut bytes, "02 80 00*2 11*8");
+            let classes = HashMap::from([(1, class.into()), (2, "moPointRef_w".into())]);
+            read_with_classes(&bytes, classes, 9, Some(14_000), |reader| {
+                let plane = point_surface_plane(reader, Vec::new(), V::None, Vec::new());
+                assert!(plane.is_ok(), "{class} {geometry}");
+                assert_eq!(
+                    reader.positions.iter().map(|(_, at)| *at).max(),
+                    Some(point),
+                    "{class}"
+                );
+            });
+        }
     }
 
     /// A plane component stands without a reference class, and reads the bytes up to the next

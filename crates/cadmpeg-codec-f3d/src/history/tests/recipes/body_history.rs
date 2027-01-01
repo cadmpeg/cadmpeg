@@ -162,6 +162,7 @@ fn body_recipe_history_resolves_the_complete_input_body_boundary() {
         &mut operands,
         &[],
         std::slice::from_ref(&scope),
+        &[],
         std::slice::from_ref(&history),
     );
 
@@ -295,6 +296,7 @@ fn charged_sole_body_case(
         &mut operands,
         &[],
         std::slice::from_ref(&scope),
+        &[],
         std::slice::from_ref(&history),
     );
     (
@@ -442,6 +444,7 @@ fn an_operand_refused_the_only_body_takes_no_slot_from_its_recipe_identity() {
             &mut operands,
             std::slice::from_ref(&recipe),
             &scopes,
+            &[],
             std::slice::from_ref(&history),
         );
         operands.map(|operand| operand.resolved_body_slot)
@@ -584,6 +587,7 @@ fn identity_slots(
         &mut operands,
         std::slice::from_ref(&recipe),
         &scopes,
+        &[],
         &histories,
     );
     (
@@ -813,6 +817,7 @@ fn charged_case(
         &mut operands,
         std::slice::from_ref(&recipe),
         std::slice::from_ref(&scope),
+        &[],
         std::slice::from_ref(&history),
     );
     (
@@ -987,6 +992,7 @@ fn body_recipes_resolve_design_link_307_8_before_body_deletion() {
             &mut operands,
             std::slice::from_ref(&recipe),
             std::slice::from_ref(&scope),
+            &[],
             std::slice::from_ref(&history),
         );
         assert_eq!(operands[0].references()[0].preceding_body_slots, [1, 4]);

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::collections::HashMap;
+
 use super::{attach_roots, unresolved_configuration_member_count};
 use crate::test_support::configuration_table::{
     bool_cell, expression_cell, neutral_feature, object_target, property_target, scope,
@@ -211,7 +213,7 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
     ));
     document.set_active_row(active("1", "off")).unwrap();
 
-    natives.attach(&[document]);
+    natives.attach(&[document], &HashMap::new());
     let configured = natives
         .scopes
         .iter()
@@ -274,7 +276,7 @@ fn the_active_row_decides_an_assemble_feature_whose_state_bytes_are_clear() {
     ));
     document.set_active_row(active("1", "off")).unwrap();
 
-    natives.attach(&[document]);
+    natives.attach(&[document], &HashMap::new());
     let configured = natives
         .scopes
         .iter()
@@ -293,13 +295,12 @@ fn a_feature_that_produces_a_body_keeps_its_state_under_a_suppressing_row() {
     unstated.suppressed = None;
     natives.neutral_features[0] = neutral_feature(&natives.scopes[0]);
     natives.scopes.push(scope(315));
-    for (scope, body) in natives
+    let changed = natives
         .scopes
-        .iter_mut()
+        .iter()
         .zip(["f3d:test:body#1", "f3d:test:body#2"])
-    {
-        scope.output_bodies = vec![BodyId::mint(body).unwrap()];
-    }
+        .map(|(scope, body)| (scope.id.clone(), vec![BodyId::mint(body).unwrap()]))
+        .collect();
     natives.neutral_features.push(unstated);
     let mut document = table(&table_document(
         "1",
@@ -316,7 +317,7 @@ fn a_feature_that_produces_a_body_keeps_its_state_under_a_suppressing_row() {
     ));
     document.set_active_row(active("1", "off")).unwrap();
 
-    natives.attach(&[document]);
+    natives.attach(&[document], &changed);
     assert!(natives
         .scopes
         .iter()

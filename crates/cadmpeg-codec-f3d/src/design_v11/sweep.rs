@@ -31,7 +31,10 @@ fn paths(source: &mut Source<'_>) -> [Option<OrderedSelection>; 2] {
         .groups(source.scope)
         .iter()
         .copied()
-        .filter(|group| group.role() == DesignOperandRole::ROLE_0X5)
+        .filter(|group| {
+            group.role() == DesignOperandRole::ROLE_0X5
+                && source.scope.sweep_guide_faces() != Some(group.record_index)
+        })
         .collect::<Vec<_>>();
     let operand = |index: usize, operand, source: &mut Source<'_>| {
         groups
@@ -100,7 +103,11 @@ pub(super) fn sweep(
         [Some(rail), None] if rail_alone(construction.operation, source) => [None, Some(rail)],
         read => read,
     };
-    let guide = source.group(DesignOperandRole::FACES);
+    let paired_guide = source.group(DesignOperandRole::FACES);
+    let guide = construction
+        .guide_faces
+        .and_then(|record| source.read.group_at(source.scope, record))
+        .or(paired_guide);
     let carrier = stored.sweep_profile.as_ref();
     let mut profiles = source
         .read
@@ -109,7 +116,7 @@ pub(super) fn sweep(
         .copied()
         .filter(|group| {
             group.role() == DesignOperandRole::PROFILE
-                && (guide.is_none()
+                && (paired_guide.is_none()
                     || carrier.is_none_or(|carrier| {
                         !group
                             .members()
