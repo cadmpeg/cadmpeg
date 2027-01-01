@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The direction of an extrusion whose stored profile normal points against
-//! its sketch, or whose walls lie against it.
+//! its sketch, or whose walls do not confirm it.
 
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::design_v11::body::Source;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::DesignExtrudeCapSide;
-use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudePrologue};
+use cadmpeg_f3d_native::records::feature::extrude::{
+    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue,
+};
 use cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope;
 
 pub(super) fn direction(
@@ -21,15 +23,16 @@ pub(super) fn direction(
     let Some(opposed) = stored.extrude_opposed_normal else {
         return Some(stated);
     };
-    let through_all = stored
-        .extrude_prologue
-        .is_some_and(|prologue| prologue.extent() == Some(DesignExtrudeExtent::OneSidedThroughAll));
+    let through_all_cut = stored.extrude_prologue.is_some_and(|prologue| {
+        prologue.operation() == DesignExtrudeOperation::Cut
+            && prologue.extent() == Some(DesignExtrudeExtent::OneSidedThroughAll)
+    });
     let caps = opposed
         .caps
         .filter(|_| source.read.profile_in_own_component(source.scope));
     match caps {
         Some(DesignExtrudeCapSide::WithSketch) => Some(stated),
-        Some(DesignExtrudeCapSide::AgainstSketch) if through_all => {
+        Some(DesignExtrudeCapSide::AgainstSketch) if through_all_cut => {
             losses.push(F3dLossCode::FeatureExtrudeDirectionByCapsAssumed.note(format!(
                 "Extrude {} runs through all to the side of its sketch on which the walls that it makes lie. Its stored direction along the sketch normal gives the other side (DR-4697).",
                 source.feature
@@ -43,11 +46,21 @@ pub(super) fn direction(
             )).with_entity(source.feature.as_str()));
             Some(!stated)
         }
-        None if through_all && opposed.caps.is_some() => {
-            losses.push(F3dLossCode::FeatureExtrudeOpposedNormalAssumed.note(format!(
-                "Extrude {} is read along the present normal of its sketch. The side of the walls that it makes is not used, because the sketch is not known to belong to the component of the extrusion (DR-4697).",
+        None if through_all_cut => {
+            let reason = if opposed.caps.is_some() {
+                "The side of the walls that it makes is not used, because the sketch is not known to belong to the component of the extrusion"
+            } else {
+                "The walls that it makes do not decide its side"
+            };
+            let message = format!(
+                "Extrude {} is read along the present normal of its sketch. {reason} (DR-4697).",
                 source.feature
-            )).with_entity(source.feature.as_str()));
+            );
+            losses.push(
+                F3dLossCode::FeatureExtrudeOpposedNormalAssumed
+                    .note(message)
+                    .with_entity(source.feature.as_str()),
+            );
             Some(stated)
         }
         None => {

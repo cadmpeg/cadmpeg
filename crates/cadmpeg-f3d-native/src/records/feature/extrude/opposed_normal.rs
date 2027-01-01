@@ -20,8 +20,9 @@ cadmpeg_core::named_optional_field!(deserialize_caps, DesignExtrudeCapSide, "cap
 
 /// The unit profile normal of an Extrude scope without a direction reversal,
 /// where it is opposite to the z axis of the Sketch and the placement of the
-/// component of the Sketch does not turn that axis onto it, or where the walls
-/// of a one-sided through-all cut lie against that axis.
+/// component of the Sketch does not turn that axis onto it, or the unit
+/// profile normal of a one-sided through-all cut whose walls do not show that it
+/// runs along that axis.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignExtrudeOpposedNormal {

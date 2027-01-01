@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Find the Extrudes whose stored profile normal points against their Sketch,
-//! the side on which their caps lie, and the through-all cuts whose walls lie
-//! against the Sketch.
+//! the side on which their caps lie, and the through-all cuts whose walls do not
+//! confirm their direction.
 
 use crate::design::scope_histories::ScopeHistories;
 use std::collections::hash_map::Entry;
@@ -149,13 +149,14 @@ impl<'a> Inputs<'a> {
             DesignExtrudeExtent::OneSidedThroughAll => self.walls(extrusion, &sketch.frame),
             _ => None,
         });
-        (opposed || caps == Some(DesignExtrudeCapSide::AgainstSketch)).then_some(
-            DesignExtrudeOpposedNormal {
-                normal,
-                normal_offset,
-                caps,
-            },
-        )
+        let unconfirmed = extrusion.travel.operation == DesignExtrudeOperation::Cut
+            && prologue.extent() == Some(DesignExtrudeExtent::OneSidedThroughAll)
+            && caps != Some(DesignExtrudeCapSide::WithSketch);
+        (opposed || unconfirmed).then_some(DesignExtrudeOpposedNormal {
+            normal,
+            normal_offset,
+            caps,
+        })
     }
 
     fn placement<'b>(

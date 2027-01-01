@@ -365,8 +365,8 @@ fn the_walls_of_a_through_all_cut_show_its_side() {
     let side = |normal, heights: &[f64]| cut_through(normal, heights).map(|opposed| opposed.caps);
     assert_eq!(side(UP, &[0.0, -8.0]), Some(Some(AgainstSketch)));
     assert_eq!(side(UP, &[0.0, 8.0]), None);
-    assert_eq!(side(UP, &[8.0, -8.0]), None);
-    assert_eq!(side(UP, &[0.0]), None);
+    assert_eq!(side(UP, &[8.0, -8.0]), Some(None));
+    assert_eq!(side(UP, &[0.0]), Some(None));
     assert_eq!(side(DOWN, &[0.0, -8.0]), Some(Some(AgainstSketch)));
     assert_eq!(side(DOWN, &[0.0, 8.0]), Some(Some(WithSketch)));
     assert_eq!(side(DOWN, &[8.0, -8.0]), Some(None));
@@ -380,7 +380,7 @@ fn a_cut_that_takes_material_ahead_of_its_sketch_keeps_its_side() {
 
     let side =
         |normal, keeps| cut_beside(normal, &[0.0, -8.0], Some(keeps)).map(|opposed| opposed.caps);
-    assert_eq!(side(UP, false), None);
+    assert_eq!(side(UP, false), Some(None));
     assert_eq!(side(DOWN, false), Some(None));
     assert_eq!(side(UP, true), Some(Some(AgainstSketch)));
 }

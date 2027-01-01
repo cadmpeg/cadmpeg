@@ -84,6 +84,11 @@ fn the_walls_of_a_through_all_cut_state_its_direction() {
         assert_eq!(stated.noted(BY_CAPS), turned);
         assert!(!stated.noted(OPPOSED));
     }
+    let undecided = opposed(document(form), None).stated();
+    assert_eq!(reversed(&undecided), Some(false));
+    assert!(undecided.noted(OPPOSED) && !undecided.noted(BY_CAPS));
+    let mut losses = undecided.losses.iter();
+    assert!(losses.all(|loss| !loss.message.contains("is opposite")));
     let [a, b] = ["a", "b"].map(|name| Some(component(name)));
     let elsewhere = owned_by(over_face(form, UP, false), a, b).stated();
     assert_eq!(reversed(&elsewhere), Some(false));
