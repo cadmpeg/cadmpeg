@@ -304,11 +304,18 @@ fn a_pinned_decode_refuses_an_exact_stream_that_does_not_decode() {
 }
 
 fn wide_package(count: usize) -> Vec<u8> {
-    use crate::test_support::pvs::{self, definition, occurrence, Node, Place};
+    use crate::test_support::pvs::{occurrence, Place};
+    leaf_package(
+        (0..count)
+            .map(|_| occurrence(1, Place::Identity, ""))
+            .collect(),
+    )
+}
+
+/// A package whose root definition holds `children`, each placing one leaf.
+fn leaf_package(children: Vec<crate::test_support::pvs::Node>) -> Vec<u8> {
+    use crate::test_support::pvs::{self, definition, Node};
     let pool = Node::leaf(0x01, pvs::string_pool_payload(&[])).encode();
-    let children = (0..count)
-        .map(|_| occurrence(1, Place::Identity, ""))
-        .collect();
     let structure = Node::list(
         0x02,
         vec![
@@ -319,6 +326,25 @@ fn wide_package(count: usize) -> Vec<u8> {
     .encode();
     let member = pvs::member("PV-PVS0304", &[(1, "", pool), (2, "", structure)]);
     stored_archive(&[("model.pvs", &member)])
+}
+
+#[test]
+fn a_mirrored_occurrence_keeps_its_stored_basis_with_a_loss() {
+    use crate::test_support::pvs::{occurrence, Place};
+    let mirrored = Place::Basis([-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+    let result = decode(&leaf_package(vec![occurrence(1, mirrored, "")]));
+    let [placed] = result.ir().model.occurrences.as_slice() else {
+        panic!("one occurrence: {:?}", result.ir().model.occurrences);
+    };
+    assert_eq!(
+        placed.transform.unwrap().affine_rows(),
+        [
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0]
+        ]
+    );
+    assert!(loss_kinds(&result).contains(&PvzLossCode::StructurePlacementNotSimilarity.kind()));
 }
 
 #[test]
@@ -514,7 +540,7 @@ fn a_container_decode_reports_no_content_loss() {
 
 #[test]
 fn an_unknown_structure_signature_is_residual_and_charged() {
-    let bytes = stored_archive(&[("model.pvs", b"PV-PVS9999 body"), ("model.ol", OL_09)]);
+    let bytes = stored_archive(&[("model.pvs", b"PV-PVSxxxx body"), ("model.ol", OL_09)]);
 
     let summary = inspect(&bytes);
     let primary = summary.dialects().unwrap().primary();
@@ -722,4 +748,48 @@ fn inspect_lists_other_members_when_one_exceeds_per_expand_limit() {
         Some("DIV-OL09BL")
     );
     assert!(large_entry.attributes.contains_key("open_error"));
+}
+
+fn xml_decode(occurrence: &str, source: &str) -> DecodeResult {
+    let structure = format!(
+        "<PV_FILE type=\"PVS\" version=\"0302\"><section_structure>\
+         <component name=\"TOP.ASM\">{source}<component_instance index=\"1\" {occurrence}/></component>\
+         <component name=\"BRACKET.PRT\"/>\
+         </section_structure></PV_FILE>"
+    );
+    decode(&stored_archive(&[("model.pvs", structure.as_bytes())]))
+}
+
+#[test]
+fn an_xml_translation_that_is_not_finite_costs_only_the_placement() {
+    let result = xml_decode("translation=\"nan,0,0\"", "");
+    assert_eq!(result.ir().model.occurrences.len(), 1);
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "structure.placement-invalid")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn an_xml_component_with_an_illustration_source_is_a_group() {
+    let result = xml_decode(
+        "",
+        "<illustration3d_source file_name=\"a.pvi\" name=\"View\"/>",
+    );
+    let root = result
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.name() == Some("TOP.ASM"))
+        .unwrap();
+    assert!(matches!(
+        root.kind,
+        Some(cadmpeg_ir::products::ProductDefinitionKind::Group)
+    ));
 }

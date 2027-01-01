@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stable `SpaceClaim` / Discovery (`scdoc`) transfer-loss vocabulary.
 
-use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy};
+use cadmpeg_ir::report::loss::{
+    LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind,
+};
+use cadmpeg_ir::report::Severity;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("scdoc");
 
@@ -56,7 +59,10 @@ impl ScdocLossCode {
 
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = self.descriptor();
-        LossNote::new(LossKind::namespaced(NAMESPACE, code, taxonomy), message)
+        // A recovered container deviation is malformed input (CADIR §3.2).
+        let floor = matches!(self, Self::ContainerNoncanonical).then_some(Severity::Warning);
+        let kind = NamespacedLossKind::new(NAMESPACE, code, taxonomy).with_strict_floor(floor);
+        LossNote::new(LossKind::from(kind), message)
     }
 
     #[cfg(test)]

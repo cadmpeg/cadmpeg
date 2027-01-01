@@ -18,16 +18,18 @@ use super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK;
 use super::geometry_work::{GeometryWorkBudget, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK};
 use super::nurbs_fit::fit_nurbs_surface_parameter;
 use super::offset::{
+    offset_surface_parameters_for_fit,
     offset_surface_parameters_with_tolerance_with_index_and_budget,
-    refine_offset_surface_parameters_with_index_and_budget, surface_parameter_domain_with_index,
+    surface_parameter_domain_with_index,
 };
 use super::support_uv::{
     attempt_in_order_conflict_aware, attempt_in_order_conflict_aware_with_speculation,
-    blend_spine_cache_fit_tolerance_with_index, evaluate_in_order, is_blend_surface,
-    parameterization_equivalent_surfaces_with_index, pcurve_holds_null_parameter, BlendGrids,
-    CompletionLedger, LaneAttemptStop, LaneGrids, TakeOutcome,
+    blend_spine_cache_fit_tolerance_with_index, evaluate_in_order, grid_reads_hold,
+    is_blend_surface, parameterization_equivalent_surfaces_with_index, pcurve_holds_null_parameter,
+    BlendGrids, CompletionLedger, LaneAttemptStop, LaneGrids, TakeOutcome,
 };
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
+use crate::xt::emitted::replay_solves::lease_workers;
 use crate::xt::identity::{XtAnnotationSite, XtIdScope, XtIdentityKind, XtProfiles};
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::{Graph, Node};
@@ -60,6 +62,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FiniteVector3;
+use cadmpeg_ir::topology::owners::{curves_of_edges, surfaces_of_loops};
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -510,19 +513,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
     if serialized.is_empty() {
         return Ok(());
     }
-    let mut face_surfaces = FastMap::default();
-    for face in &ir.geometry.faces {
-        face_surfaces.insert(&face.id, &face.surface);
-    }
-    let loop_surfaces =
-        cadmpeg_ir::topology::owners::loops_from_faces(&face_surfaces, &ir.geometry.loops);
-    let mut edge_curves = FastMap::default();
-    for edge in &ir.geometry.edges {
-        let Some(curve) = edge.curve() else {
-            continue;
-        };
-        edge_curves.insert(&edge.id, curve);
-    }
+    let loop_surfaces = surfaces_of_loops(&ir.geometry.faces, &ir.geometry.loops);
+    let edge_curves = curves_of_edges(&ir.geometry.edges);
     let mut incident =
         FastMap::<(&CurveId, &SurfaceId), Vec<(&PcurveId, Option<[f64; 2]>)>>::default();
     for coedge in ir.geometry.coedges.iter().skip(coedge_start) {
@@ -692,14 +684,7 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
             });
         }
         let evaluated = evaluate_in_order(
-            (
-                &tasks,
-                if tasks.len() >= 8 {
-                    cadmpeg_core::parallelism()
-                } else {
-                    1
-                },
-            ),
+            (&tasks, 8),
             geometry_budget,
             |task| {
                 task.supports
@@ -1035,7 +1020,7 @@ fn edge_vertex_repair_sides(
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Vec<Option<usize>>, cadmpeg_core::CodecError> {
     evaluate_in_order(
-        (probes, cadmpeg_core::parallelism()),
+        (probes, 1),
         geometry_budget,
         |probe| {
             [0, 1].map(|side| {
@@ -1106,7 +1091,6 @@ pub fn complete_intersection_pcurves_from_opposite_charts_with_budget(
     transfer_budget: &TransferBudget<'_>,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let workers = geometry_budget.workers();
     let (procedural_start, ledger) = scope;
     let mut edge_tolerances = BTreeMap::<CurveId, f64>::new();
     for edge in &ir.geometry.edges {
@@ -1243,7 +1227,6 @@ pub fn complete_intersection_pcurves_from_opposite_charts_with_budget(
         &phase,
         &tasks,
         (transfer_budget, geometry_budget),
-        workers,
         &mut TransferSinks {
             ledger,
             blend_contacts: BTreeMap::new(),
@@ -1312,12 +1295,11 @@ fn complete_transfer_tasks<'a>(
     phase: &TransferPhase<'_, 'a>,
     tasks: &[TransferTask<'a>],
     (transfer_budget, geometry_budget): (&TransferBudget<'_>, &GeometryWorkBudget<'_>),
-    workers: usize,
     sinks: &mut TransferSinks<'_, 'a>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let slice = geometry_budget.slice_limit(MAX_TRANSFER_LANE_GEOMETRY_WORK);
     let projections = Projections::current();
-    let workers = workers.max(1);
+    let workers = geometry_budget.workers().max(1);
     attempt_in_order_conflict_aware(
         (geometry_budget.ctx, workers),
         tasks,
@@ -1393,10 +1375,7 @@ fn complete_transfer_tasks<'a>(
                 geometry_budget.take_side_fork(fork, slice, transfer_budget, |transfer| {
                     !transfer.transfer_exhausted
                         && !transfer_budget_exhausted(transfer_budget)
-                        && transfer
-                            .grid_reads
-                            .iter()
-                            .all(|(surface, present)| grids.contains_key(surface) == *present)
+                        && grid_reads_hold(&transfer.grid_reads, grids)
                 });
             let Some(transfer) = admitted else {
                 complete_transfer_task(
@@ -1692,13 +1671,7 @@ pub(super) fn repeat_cache_checks(
             jobs.push((slot, owner, context, (check.held, check.bound), before));
         }
         let max_workers = cadmpeg_core::parallelism();
-        let permit = (jobs.len() >= 2 && max_workers > 1)
-            .then(|| solves.map(|shared| shared.fit_workers(max_workers)))
-            .flatten();
-        let workers = permit
-            .as_ref()
-            .map_or(max_workers, cadmpeg_core::parallelism::WorkerLease::count)
-            .max(1);
+        let (permit, workers) = lease_workers(solves.filter(|_| jobs.len() >= 2), max_workers);
         if workers > 1 && jobs.len() >= 2 {
             index.warm_procedural();
         }
@@ -1735,18 +1708,16 @@ pub(super) fn repeat_cache_checks(
     Ok(())
 }
 
-pub(crate) fn raise_cache_tolerances_for_completed_lanes_with_workers(
+pub(crate) fn raise_cache_tolerances_for_completed_lanes(
     ir: &mut CadIr,
     ledger: &CompletionLedger,
     geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
 ) -> Result<CacheRaises, cadmpeg_core::CodecError> {
-    raise_cache_tolerances_within_lane_work_with_workers(
+    raise_cache_tolerances_within_lane_work(
         ir,
         ledger,
         geometry_budget,
         MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK,
-        workers,
     )
 }
 
@@ -1863,22 +1834,11 @@ fn lane_distance(
     Ok(Some(farthest))
 }
 
-#[cfg(test)]
 fn raise_cache_tolerances_within_lane_work(
     ir: &mut CadIr,
     ledger: &CompletionLedger,
     geometry_budget: &GeometryWorkBudget<'_>,
     lane_work: usize,
-) -> Result<CacheRaises, cadmpeg_core::CodecError> {
-    raise_cache_tolerances_within_lane_work_with_workers(ir, ledger, geometry_budget, lane_work, 1)
-}
-
-fn raise_cache_tolerances_within_lane_work_with_workers(
-    ir: &mut CadIr,
-    ledger: &CompletionLedger,
-    geometry_budget: &GeometryWorkBudget<'_>,
-    lane_work: usize,
-    workers: usize,
 ) -> Result<CacheRaises, cadmpeg_core::CodecError> {
     let raised = ledger.raised();
     if raised.is_empty() {
@@ -1886,7 +1846,7 @@ fn raise_cache_tolerances_within_lane_work_with_workers(
     }
     let mut checks = Vec::new();
     let mut positions = Vec::new();
-    let mut found = Vec::new();
+    let found;
     {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let owners = ir.geometry.procedural_curve_owners();
@@ -1918,66 +1878,26 @@ fn raise_cache_tolerances_within_lane_work_with_workers(
             });
         }
 
-        let mut cursor = 0_usize;
-        let workers = workers.max(1);
-        let batch_cap = (workers * 2).max(16);
-        if workers > 1 && tasks.len() >= 8 {
-            let projections = Projections::current();
-            while cursor < tasks.len() && geometry_budget.remaining() >= lane_work {
-                let end = cursor
-                    .checked_add(batch_cap)
-                    .map_or(tasks.len(), |end| end.min(tasks.len()));
-                let batch = &tasks[cursor..end];
-                if batch.len() < 4 {
-                    break;
-                }
-                let Some(frozen) = geometry_budget.frozen_blend_frame_cache() else {
-                    break;
-                };
-                let batch_workers = workers.min(batch.len()).max(1);
-                let mut fork_iter = geometry_budget
-                    .ctx
-                    .fork_each(batch_workers, batch, |fork, task| {
-                        let (tolerances, context, owner) = task;
-                        let work = GeometryWorkBudget::forked(fork, lane_work, &frozen);
-                        let ends = Projections::scoped(projections.as_ref(), || {
-                            check_cache_raise_lane(&index, owner, context, *tolerances, &work)
-                        })
-                        .ok()?;
-                        Some((ends, work.consumed(), work.into_blend_frame_fork()?))
-                    })
-                    .into_iter();
-                for task in batch {
-                    let &(tolerances, context, owner) = task;
-                    let accepted =
-                        geometry_budget.accept_fork(fork_iter.next(), lane_work, |_| true);
-                    if let Some(ends) = accepted {
-                        found.push(ends);
-                    } else {
-                        let lane_budget = geometry_budget.charging_slice(lane_work);
-                        found.push(check_cache_raise_lane(
-                            &index,
-                            owner,
-                            context,
-                            tolerances,
-                            &lane_budget,
-                        )?);
-                    }
-                }
-                cursor = end;
-            }
-        }
-        for task in &tasks[cursor..] {
-            let &(tolerances, context, owner) = task;
-            let lane_budget = geometry_budget.charging_slice(lane_work);
-            found.push(check_cache_raise_lane(
-                &index,
-                owner,
-                context,
-                tolerances,
-                &lane_budget,
-            )?);
-        }
+        found = evaluate_in_order(
+            (&tasks, 1),
+            geometry_budget,
+            |&(_, context, _)| {
+                context.sides().each_ref().map(|side| {
+                    side.surface
+                        .as_ref()
+                        .filter(|surface| is_blend_surface(&index, surface))
+                })
+            },
+            |&(tolerances, context, owner), budget| {
+                Ok(check_cache_raise_lane(
+                    &index,
+                    owner,
+                    context,
+                    tolerances,
+                    &budget.charging_slice(lane_work),
+                )?)
+            },
+        )?;
     }
     for ((check, found), position) in checks.iter_mut().zip(found).zip(positions) {
         check.found = found;
@@ -2039,7 +1959,7 @@ fn blend_boundary_transfer_available(
 }
 
 fn boundary_attempts<'t, T: Sync, R: Send, S>(
-    (tasks, workers): (&'t [T], usize),
+    tasks: &'t [T],
     (geometry, transfers): (&GeometryWorkBudget<'_>, &WorkBudget),
     state: &mut S,
     needed: impl Fn(&mut S, &T) -> bool,
@@ -2057,7 +1977,7 @@ fn boundary_attempts<'t, T: Sync, R: Send, S>(
     commit: impl Fn(&mut S, &T, R),
 ) -> Result<(), cadmpeg_core::CodecError> {
     boundary_attempts_with_speculation(
-        (tasks, workers),
+        tasks,
         (geometry, transfers),
         state,
         needed,
@@ -2068,7 +1988,7 @@ fn boundary_attempts<'t, T: Sync, R: Send, S>(
 }
 
 fn boundary_attempts_with_speculation<'t, T: Sync, R: Send, S>(
-    (tasks, workers): (&'t [T], usize),
+    tasks: &'t [T],
     (geometry, transfers): (&GeometryWorkBudget<'_>, &WorkBudget),
     state: &mut S,
     needed: impl Fn(&mut S, &T) -> bool,
@@ -2090,7 +2010,10 @@ fn boundary_attempts_with_speculation<'t, T: Sync, R: Send, S>(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let projections = Projections::current();
     attempt_in_order_conflict_aware_with_speculation(
-        ((geometry.ctx, workers.max(1)), (2 * workers.max(1)).max(16)),
+        (
+            (geometry.ctx, geometry.workers().max(1)),
+            (2 * geometry.workers().max(1)).max(16),
+        ),
         tasks,
         &mut BlendGrids::new(),
         || {
@@ -2131,9 +2054,7 @@ fn boundary_attempts_with_speculation<'t, T: Sync, R: Send, S>(
             let accepted = geometry.accept_fork(fork, 0, |(_, samples, (_, reads))| {
                 !transfers.exhausted()
                     && transfers.remaining() >= *samples
-                    && reads
-                        .iter()
-                        .all(|(surface, present)| grids.contains_key(surface) == *present)
+                    && grid_reads_hold(reads, grids)
             });
             match accepted {
                 Some((value, samples, (built, _))) => {
@@ -2163,15 +2084,14 @@ type FinCheck<'a, T> = (
     Option<[f64; 2]>,
 );
 
-pub(crate) fn check_fin_endpoints_with_workers<T: Sync>(
+pub(crate) fn check_fin_endpoints<T: Sync>(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     tasks: &[FinCheck<'_, T>],
     fin_pcurve_check_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
 ) -> Result<Vec<PcurveEndpointCheck>, cadmpeg_core::CodecError> {
     let mut checks = Vec::new();
     boundary_attempts(
-        (tasks, workers),
+        tasks,
         (fin_pcurve_check_budget, &WorkBudget::new(0)),
         &mut checks,
         |_, _| true,
@@ -2387,7 +2307,6 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
     transfer_budget: &TransferBudget<'_>,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let workers = geometry_budget.workers();
     let (procedural_start, raises) = scope;
     let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let vertex_points = vertex_point_positions(ir);
@@ -2505,7 +2424,7 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
         });
     }
     boundary_attempts(
-        (&tasks, workers),
+        &tasks,
         (geometry_budget, transfer_budget),
         &mut replacements,
         |_, _| true,
@@ -3800,90 +3719,137 @@ fn transfer_intersection_pcurve_with_budget(
     {
         return Ok(None);
     }
-    let Some(first) = transferred_pcurve_sample_with_budget(
-        index,
-        &TransferredPcurveFit {
-            curve,
-            source_surface,
-            source_pcurve,
-            target_surface,
-            source_geometry,
-            target_geometry,
-            tolerance,
-            blend_contact,
-        },
-        &PcurveSampleSeed {
-            parameter: parameter_range[0],
-            seed: None,
-        },
-        budget,
-        geometry_budget,
+    let fit = TransferredPcurveFit {
+        curve,
+        source_surface,
+        source_pcurve,
+        target_surface,
+        source_geometry,
+        target_geometry,
+        tolerance,
+        blend_contact,
+    };
+    let sample_at =
+        |parameter, seed, contact_seeds: &mut BlendContactSeedCache, grids: &mut LaneGrids<'_>| {
+            transferred_pcurve_sample_with_budget(
+                index,
+                &fit,
+                &PcurveSampleSeed { parameter, seed },
+                budget,
+                geometry_budget,
+                contact_seeds,
+                grids,
+            )
+        };
+    let Some(first) = sample_at(
+        parameter_range[0],
+        None,
         &mut contact_seeds,
         blend_parameter_grids,
     )?
     else {
         return Ok(None);
     };
-    let mut coarse = Vec::new();
-    coarse.push(first);
+    let mut coarse = vec![first];
     for sample_index in 1..=continuation_steps {
         let Some(parameter) =
             finite_parameter_sample(parameter_range, sample_index, continuation_steps)
         else {
             return Ok(None);
         };
-        let Some(sample) = transferred_pcurve_sample_with_budget(
-            index,
-            &TransferredPcurveFit {
-                curve,
-                source_surface,
-                source_pcurve,
-                target_surface,
-                source_geometry,
-                target_geometry,
-                tolerance,
-                blend_contact,
-            },
-            &PcurveSampleSeed {
-                parameter,
-                seed: coarse.last().map(|sample| sample.1),
-            },
-            budget,
-            geometry_budget,
-            &mut contact_seeds,
-            blend_parameter_grids,
-        )?
+        let seed = coarse.last().map(|sample| sample.1);
+        let Some(sample) = sample_at(parameter, seed, &mut contact_seeds, blend_parameter_grids)?
         else {
             return Ok(None);
         };
         coarse.push(sample);
     }
+    // A corner of the source between two samples ends a segment. A corner with
+    // no parameters on the target surface is left out.
+    let mut corners = Vec::new();
+    for parameter in source_pcurve.breaks_between(parameter_range[0], parameter_range[1]) {
+        let after = coarse.partition_point(|sample| sample.0 < parameter);
+        if coarse
+            .get(after)
+            .is_some_and(|sample| sample.0 == parameter)
+        {
+            continue;
+        }
+        let seed = after.checked_sub(1).map(|before| coarse[before].1);
+        corners.extend(sample_at(
+            parameter,
+            seed,
+            &mut contact_seeds,
+            blend_parameter_grids,
+        )?);
+    }
     let mut samples = vec![first];
-    for pair in coarse.windows(2) {
-        let Some(()) = append_transferred_pcurve_segment_with_budget(
+    let append = |first,
+                  last,
+                  samples: &mut Vec<TransferredPcurveSample>,
+                  contact_seeds: &mut BlendContactSeedCache,
+                  grids: &mut LaneGrids<'_>| {
+        append_transferred_pcurve_segment_with_budget(
             index,
-            &TransferredPcurveFit {
-                curve,
-                source_surface,
-                source_pcurve,
-                target_surface,
-                source_geometry,
-                target_geometry,
-                tolerance,
-                blend_contact,
-            },
+            &fit,
             &TransferSegment {
-                first: pair[0],
-                last: pair[1],
+                first,
+                last,
                 depth: 0,
             },
             TransferOutput {
-                samples: &mut samples,
-                contact_seeds: &mut contact_seeds,
-                blend_parameter_grids,
+                samples,
+                contact_seeds,
+                blend_parameter_grids: grids,
             },
             budget,
             geometry_budget,
+        )
+    };
+    let mut corners = corners.into_iter().peekable();
+    for pair in coarse.windows(2) {
+        let kept = samples.len();
+        let mut start = pair[0];
+        let mut cut = false;
+        let mut transferred = true;
+        while let Some(corner) = corners.next_if(|corner| corner.0 < pair[1].0) {
+            cut = true;
+            if transferred {
+                transferred = append(
+                    start,
+                    corner,
+                    &mut samples,
+                    &mut contact_seeds,
+                    blend_parameter_grids,
+                )?
+                .is_some();
+                start = corner;
+            }
+        }
+        if transferred
+            && append(
+                start,
+                pair[1],
+                &mut samples,
+                &mut contact_seeds,
+                blend_parameter_grids,
+            )?
+            .is_some()
+        {
+            continue;
+        }
+        if !cut {
+            return Ok(None);
+        }
+        // Next to a corner, a piece can have no transfer where the interval
+        // between the two uniform samples has one.
+        samples.truncate(kept);
+        let Some(()) = append(
+            pair[0],
+            pair[1],
+            &mut samples,
+            &mut contact_seeds,
+            blend_parameter_grids,
         )?
         else {
             return Ok(None);
@@ -4604,38 +4570,24 @@ pub(super) fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
             )? {
                 return Ok(Some(parameters));
             }
-            let offset = match seed {
-                Some(seed) => {
-                    let local = refine_offset_surface_parameters_with_index_and_budget(
-                        index,
-                        surface,
-                        point,
-                        seed,
-                        tolerance,
-                        geometry_budget,
-                    )?;
-                    if local.is_some() {
-                        local
-                    } else {
-                        offset_surface_parameters_with_tolerance_with_index_and_budget(
-                            index,
-                            surface,
-                            point,
-                            Some(seed),
-                            Some(tolerance),
-                            geometry_budget,
-                        )?
-                    }
-                }
-                None => offset_surface_parameters_with_tolerance_with_index_and_budget(
+            let mut offset = offset_surface_parameters_for_fit(
+                index,
+                surface,
+                point,
+                seed,
+                tolerance,
+                geometry_budget,
+            )?;
+            if offset.is_none() && seed.is_some() {
+                offset = offset_surface_parameters_with_tolerance_with_index_and_budget(
                     index,
                     surface,
                     point,
-                    None,
+                    seed,
                     Some(tolerance),
                     geometry_budget,
-                )?,
-            };
+                )?;
+            }
             if offset.is_some() {
                 return Ok(offset);
             }
@@ -4829,7 +4781,7 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
             BTreeMap::new(),
         );
         boundary_attempts(
-            (&probes, cadmpeg_core::parallelism()),
+            &probes,
             (geometry_budget, &WorkBudget::new(0)),
             &mut results,
             |(valid, fits), probe| {
@@ -5271,26 +5223,10 @@ pub(crate) struct DeferredFinAttachment {
     pub(crate) dropped_intervals: usize,
 }
 
-#[cfg(test)]
 pub(crate) fn attach_deferred_fin_pcurves_with_budget(
     ir: &mut CadIr,
     deferred: &[DeferredFinPcurve],
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<DeferredFinAttachment, cadmpeg_core::CodecError> {
-    attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
-        ir,
-        deferred,
-        geometry_budget,
-        1,
-        None,
-    )
-}
-
-pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
-    ir: &mut CadIr,
-    deferred: &[DeferredFinPcurve],
-    geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
     solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
 ) -> Result<DeferredFinAttachment, cadmpeg_core::CodecError> {
     use crate::xt::carrier::blend::rail_inputs;
@@ -5298,6 +5234,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
     use cadmpeg_ir::identity_hash::FastBuildHasher;
     use std::collections::HashMap;
 
+    let workers = geometry_budget.workers();
     let mut outcome = DeferredFinAttachment::default();
     if deferred.is_empty() {
         return Ok(outcome);
@@ -5404,7 +5341,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
             if !misses.is_empty() {
                 let mut miss_checks = Vec::new();
                 boundary_attempts_with_speculation(
-                    (&misses, workers),
+                    &misses,
                     (geometry_budget, &WorkBudget::new(0)),
                     &mut miss_checks,
                     |_, _| true,
@@ -5497,7 +5434,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
                     )
                 })
                 .collect();
-            check_fin_endpoints_with_workers(&index, &tasks, geometry_budget, workers)?
+            check_fin_endpoints(&index, &tasks, geometry_budget)?
         };
         for ((candidate, _), check) in candidates.into_iter().zip(checks) {
             match check {

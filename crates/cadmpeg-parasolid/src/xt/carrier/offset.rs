@@ -1221,6 +1221,36 @@ pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
         .flatten())
 }
 
+/// The parameters of the offset surface `surface` at `point` within
+/// `tolerance`: refined from `seed`, or searched without one.
+pub(super) fn offset_surface_parameters_for_fit(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    point: Point3,
+    seed: Option<Point2>,
+    tolerance: f64,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    match seed {
+        Some(seed) => refine_offset_surface_parameters_with_index_and_budget(
+            index,
+            surface,
+            point,
+            seed,
+            tolerance,
+            geometry_budget,
+        ),
+        None => offset_surface_parameters_with_tolerance_with_index_and_budget(
+            index,
+            surface,
+            point,
+            None,
+            Some(tolerance),
+            geometry_budget,
+        ),
+    }
+}
+
 /// Refine one caller-provided seed on an offset surface without starting a
 /// global closest-point search.
 ///

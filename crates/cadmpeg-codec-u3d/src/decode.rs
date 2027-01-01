@@ -668,6 +668,7 @@ fn emit_stream_model(
         &stream.parsed.shaders,
         &embedded_assets_by_name,
         ir,
+        losses,
     )?;
     let shaders_by_name: BTreeMap<&str, &U3dLitTextureShader> = stream
         .parsed
@@ -917,8 +918,10 @@ fn emit_appearances(
     shaders: &[U3dLitTextureShader],
     embedded_assets_by_name: &BTreeMap<String, AssetId>,
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<String, AppearanceId>, CodecError> {
     let mut map: BTreeMap<String, AppearanceId> = BTreeMap::new();
+    let mut clamped_materials = Vec::new();
     for (mat_idx, mat) in materials.iter().enumerate() {
         if map.contains_key(&mat.name) {
             continue;
@@ -933,22 +936,23 @@ fn emit_appearances(
         }
         appearance.schema = Some("u3d-material".to_owned());
 
+        let mut out_of_range = false;
+        let mut unit = |value: f64| {
+            out_of_range |= !(0.0..=1.0).contains(&value);
+            value.clamp(0.0, 1.0)
+        };
+
         let r = f64::from(mat.diffuse[0]);
         let g = f64::from(mat.diffuse[1]);
         let b = f64::from(mat.diffuse[2]);
         let a = f64::from(mat.opacity);
         if r.is_finite() && g.is_finite() && b.is_finite() && a.is_finite() {
-            appearance.base_color = Color::new(
-                r.clamp(0.0, 1.0),
-                g.clamp(0.0, 1.0),
-                b.clamp(0.0, 1.0),
-                a.clamp(0.0, 1.0),
-            );
+            appearance.base_color = Color::new(unit(r), unit(g), unit(b), unit(a));
         }
 
         let refl = f64::from(mat.reflectivity);
         if refl.is_finite() {
-            let clamped_refl = refl.clamp(0.0, 1.0);
+            let clamped_refl = unit(refl);
             if let Some(val) = FiniteReal::new(clamped_refl) {
                 appearance
                     .properties
@@ -961,7 +965,7 @@ fn emit_appearances(
             }
         }
         if a.is_finite() {
-            if let Some(val) = FiniteReal::new(a.clamp(0.0, 1.0)) {
+            if let Some(val) = FiniteReal::new(unit(a)) {
                 appearance
                     .properties
                     .insert(cadmpeg_core::nonblank_const!("opacity"), val);
@@ -1023,8 +1027,17 @@ fn emit_appearances(
         }
 
         ctx.charge_entities(1, "U3D appearance")?;
+        if out_of_range {
+            clamped_materials.push(mat_idx);
+        }
         ir.model.appearances.push(appearance);
         map.insert(mat.name.clone(), app_id);
+    }
+    if !clamped_materials.is_empty() {
+        losses.push(U3dLossCode::MaterialValueClamped.note(format!(
+            "{} material(s) state a colour or surface value outside 0 to 1; the value is moved to the range.",
+            clamped_materials.len()
+        )));
     }
     Ok(map)
 }
@@ -1521,15 +1534,15 @@ fn emit_mesh_with_args(
             let col_cap = raw_colors.len().checked_mul(3).unwrap_or(0);
             let mut values = Vec::with_capacity(col_cap);
             let mut all_valid = true;
+            let mut out_of_range = false;
+            let mut unit = |value: f64| {
+                out_of_range |= !(0.0..=1.0).contains(&value);
+                value.clamp(0.0, 1.0)
+            };
             for tri_col in raw_colors {
                 for &[r, g, b, a] in tri_col {
                     if r.is_finite() && g.is_finite() && b.is_finite() && a.is_finite() {
-                        if let Some(c) = Color::new(
-                            r.clamp(0.0, 1.0),
-                            g.clamp(0.0, 1.0),
-                            b.clamp(0.0, 1.0),
-                            a.clamp(0.0, 1.0),
-                        ) {
+                        if let Some(c) = Color::new(unit(r), unit(g), unit(b), unit(a)) {
                             values.push(c);
                         } else {
                             all_valid = false;
@@ -1543,6 +1556,11 @@ fn emit_mesh_with_args(
                 if !all_valid {
                     break;
                 }
+            }
+            if out_of_range {
+                losses.push(U3dLossCode::MaterialValueClamped.note(
+                    "a mesh corner colour has a component outside 0 to 1; the component is moved to the range.",
+                ));
             }
             if all_valid && !values.is_empty() {
                 let mesh_colors = MeshColors {
@@ -1565,7 +1583,9 @@ fn emit_mesh_with_args(
 
 #[cfg(test)]
 mod tests {
-    use super::tessellation_lane_bytes;
+    use super::{emit_appearances, tessellation_lane_bytes};
+    use crate::loss::U3dLossCode;
+    use crate::u3d::U3dMaterial;
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::scalar::FinitePoint3;
 
@@ -1579,5 +1599,43 @@ mod tests {
             tessellation_lane_bytes(usize::MAX, usize::MAX),
             Err(CodecError::Malformed(_))
         ));
+    }
+
+    #[test]
+    fn a_material_value_outside_the_unit_range_is_reported() {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let ctx = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .expect("empty test input")
+        .0;
+        let material = U3dMaterial {
+            name: "glass".to_owned(),
+            ambient: [0.0; 3],
+            diffuse: [0.5; 3],
+            specular: [0.0; 3],
+            emissive: [0.0; 3],
+            reflectivity: 0.0,
+            opacity: 2.0,
+        };
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let mut losses = Vec::new();
+
+        emit_appearances(
+            &ctx,
+            0,
+            &[material],
+            &[],
+            &std::collections::BTreeMap::new(),
+            &mut ir,
+            &mut losses,
+        )
+        .expect("appearances");
+
+        assert!(losses
+            .iter()
+            .any(|note| U3dLossCode::MaterialValueClamped.matches(note)));
     }
 }

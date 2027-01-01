@@ -28,6 +28,7 @@ pub(crate) struct Issues {
     pub(crate) malformed: Vec<(String, String)>,
     pub(crate) animated: BTreeSet<String>,
     pub(crate) color_spaces: BTreeSet<String>,
+    pub(crate) clamped: BTreeSet<String>,
 }
 
 impl Issues {
@@ -35,6 +36,15 @@ impl Issues {
         self.malformed.extend(other.malformed);
         self.animated.extend(other.animated);
         self.color_spaces.extend(other.color_spaces);
+        self.clamped.extend(other.clamped);
+    }
+
+    /// Records `place` when a colour or opacity there lies outside 0 to 1 and
+    /// is clamped to the range.
+    pub(crate) fn note_clamped(&mut self, place: &str, values: &[f64]) {
+        if values.iter().any(|value| *value < 0.0 || *value > 1.0) {
+            self.clamped.insert(place.to_owned());
+        }
     }
 
     pub(crate) fn malformed(&mut self, prim: &Prim<'_>, name: &str, reason: impl Into<String>) {

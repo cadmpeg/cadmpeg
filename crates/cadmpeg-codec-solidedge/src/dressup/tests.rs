@@ -981,6 +981,7 @@ fn disagreeing_hole_2d_bores_state_no_diameter() {
     assert_one_operand_unread(&result);
 }
 
+mod hole_diameters;
 mod hole_extents;
 
 /// A topology proxy, frame included, that stores the geometry records

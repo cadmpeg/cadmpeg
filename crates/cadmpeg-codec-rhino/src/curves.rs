@@ -1052,7 +1052,7 @@ fn canonical_circle(circle: &Circle, angle: [f64; 2], domain: [f64; 2], delta: f
         && angle[0].abs() < CIRCLE_TOLERANCE
         && (domain[0]).abs() < CIRCLE_TOLERANCE
         && (domain[1] - TAU).abs() < CIRCLE_TOLERANCE
-        && (circle.xaxis.norm() - 1.0).abs() < CIRCLE_TOLERANCE
+        && circle.xaxis.is_unit_within(CIRCLE_TOLERANCE)
 }
 
 fn native_point(reader: &mut BoundedReader<'_>) -> Result<NativePoint3, FramingError> {

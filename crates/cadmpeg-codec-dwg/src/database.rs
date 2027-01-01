@@ -86,7 +86,14 @@ pub(crate) fn read_database(
             opened.header.maintenance_version,
             codepage,
         ) {
-            Ok(classes) => db.set_classes(classes),
+            Ok((classes, replaced)) => {
+                if replaced {
+                    losses.push(DwgLossCode::TextReplaced.note(
+                        "AcDb:Classes holds UTF-16 text with an unpaired surrogate, stated as U+FFFD",
+                    ));
+                }
+                db.set_classes(classes);
+            }
             Err(err) => {
                 losses.push(
                     DwgLossCode::ClassesUnreadable
@@ -170,6 +177,7 @@ pub(crate) fn read_database(
             let mut seen_offsets =
                 std::collections::HashSet::with_capacity(handle_map.len().min(1024));
             let mut duplicate_offsets = 0_usize;
+            let mut replaced_records = 0_usize;
             for (map_handle, offset_i64) in handle_map {
                 if !work.charge() {
                     losses.push(
@@ -277,6 +285,14 @@ pub(crate) fn read_database(
                     (ObjectPayload::Unparsed, 0)
                 };
 
+                if rec.data.replaced_text()
+                    || rec.strings.as_ref().is_some_and(BitReader::replaced_text)
+                {
+                    replaced_records = replaced_records.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("replaced text count overflow".into())
+                    })?;
+                }
+
                 if let ObjectPayload::Slice(ref any) = payload {
                     let slice_bytes = dispatch::estimate_slice_bytes(any.as_ref())?;
                     if slice_bytes > 0 {
@@ -293,6 +309,11 @@ pub(crate) fn read_database(
                     unconsumed_bits,
                 };
                 db.push_object(ctx, record)?;
+            }
+            if replaced_records > 0 {
+                losses.push(DwgLossCode::TextReplaced.note(format!(
+                    "{replaced_records} object record(s) hold UTF-16 text with an unpaired surrogate, stated as U+FFFD"
+                )));
             }
             if duplicate_offsets > 0 {
                 losses.push(DwgLossCode::ContainerNoncanonical.note(format!(
@@ -333,7 +354,7 @@ fn parse_classes(
     version: DwgVersion,
     maint_version: u8,
     codepage: u16,
-) -> Result<Vec<ClassEntry>, BitError> {
+) -> Result<(Vec<ClassEntry>, bool), BitError> {
     let sent_off = memchr::memmem::find(sec, &CLASS_BEGIN_SENTINEL).ok_or(BitError::Eof)?;
     let after_sent = sent_off.checked_add(16).ok_or(BitError::LengthOverflow)?;
     let start_bit = after_sent.checked_mul(8).ok_or(BitError::LengthOverflow)?;
@@ -380,7 +401,7 @@ fn parse_classes(
                 maint_version: 0,
             });
         }
-        return Ok(classes);
+        return Ok((classes, r.replaced_text()));
     }
 
     let mut header_bits = 160_usize;
@@ -411,7 +432,7 @@ fn parse_classes(
     let _c2 = r.read_rc()?;
     let _b1 = r.read_b()?;
     if max_num < 500 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
     let count = usize::from(max_num.checked_sub(499).ok_or(BitError::InvalidLength)?);
     if count > MAX_CLASSES {
@@ -447,7 +468,8 @@ fn parse_classes(
             maint_version: maint_ver,
         });
     }
-    Ok(classes)
+    let replaced = str_reader.is_some_and(|reader| reader.replaced_text());
+    Ok((classes, replaced))
 }
 
 fn parse_header(
@@ -895,6 +917,11 @@ fn parse_header(
                 DwgLossCode::HeaderUnreadable
                     .note(format!("AcDb:Header string stream truncated: {err}")),
             );
+        }
+        if sr.replaced_text() {
+            losses.push(DwgLossCode::TextReplaced.note(
+                "AcDb:Header holds UTF-16 text with an unpaired surrogate, stated as U+FFFD",
+            ));
         }
     }
 

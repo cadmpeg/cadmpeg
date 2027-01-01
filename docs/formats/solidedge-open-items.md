@@ -800,9 +800,8 @@ directions in `CLSID_JHoriz2d` and `CLSID_JVert2d` mean, how do sketch
 relations use the proxy operands that section 5.5 does not read, and how are
 `CLSID_JEllipse2d`, `CLSID_JChamferCns2d`, `CLSID_JSlotCns2d`,
 `CLSID_JPattern2d` and `CLSID_JPatternCns2d` structured? In the shorter
-relation records, which point of a spline, an elliptical arc or a
-`CLSID_JPoint2d` does a point number name, which point does it name on the
-embedded arc or circle of a topology proxy, can a proxy own the point of a
+relation records, which point of a spline or an elliptical arc does a point
+number name, which point does it name on the embedded arc or circle of a topology proxy, can a proxy own the point of a
 shorter point-on-curve record, and what does the value `4` of an orientation
 record state?
 
@@ -819,9 +818,9 @@ stays unread. Section 5.5 also defines
 `CLSID_JSymmetric2d` (26 bytes, selector `0x0` for lines and `0x4` for
 centered curves; selector `0x6` stays unread). Section 5.5 also
 states the older named constraint classes at the current record lengths and the
-shorter records of older saves, with the point numbers of lines, arcs, circles
-and holes. A shorter record with another point number, or with a point number on
-a spline, an elliptical arc or a `CLSID_JPoint2d`, stays unread. A point number on
+shorter records of older saves, with the point numbers of lines, arcs, circles,
+holes and sketch points. A shorter record with another point number, or with a
+point number on a spline or an elliptical arc, stays unread. A point number on
 the embedded line of a topology proxy has the meaning that it has on a sketch
 line. A point number on an embedded arc or circle, and a proxy as the owner of the
 point, are assumptions that charge `sketch.projected-operand-assumed`. An 18-byte
@@ -829,8 +828,8 @@ orientation record stores `0` or `4` at offset 14 and a 38-byte record can store
 `4` at offset 18; the decoder does not use the value. A 46-byte alignment record
 has six bytes at offset 24 without a known field. Selector bit `0x200` occurs on
 `CLSID_JBspCurve2d` paired with an index word at offset 30. Selector bit `0x40`
-occurs with `CLSID_JMTopologyProxy` and `CLSID_JPoint2d`, and `0x80` occurs
-with circular arcs and circles. Selector bit `0x8` occurs on circular entities,
+selects a `CLSID_JPoint2d` itself. It also occurs with `CLSID_JMTopologyProxy`,
+and `0x80` occurs with circular arcs and circles. Selector bit `0x8` occurs on circular entities,
 ellipses and holes in alignment records. `CLSID_JEllipse2d` stores 55 bytes
 with centre, axis vector and ratio at offsets 10 through 42 and direction at
 offset 50, matching `CLSID_JEllipArc2d` without angles, but has not met the
@@ -939,21 +938,25 @@ edge, in the older version. Compare the five tag bytes and the embedded curves.
 **Question.** Which field encodes the angular sector of a sketch `CLSID_JDim`
 dimension of kind `3`, what do linear
 orientation bits `0x05` equal to `0x05` in byte 11 mean, does byte 15 state
-the driving state of a diameter in kind `5` and without a trailing value, and how should hole
-diameters and concentric radial differences be represented in the neutral IR?
+the driving state of a diameter in kind `5` and without a trailing value, and how should
+concentric radial differences, and hole diameters that no hole step states, be
+represented in the neutral IR?
 
 **Known.** Section 5.5 defines the operand list, axis flags and value offsets
 for kinds `1`, `2`, `3`, `4` and `5`. Kind `3` stores the displayed angle in
 radians, which can equal the minor, supplementary or reflex angle between the
 two lines; byte 11 varies across those cases without a settled bit assignment.
-Kind `4` on `CLSID_JHole2d` (99 bytes) stores the hole radius at offset 66 of
-the hole object and twice that radius in the trailing value block, but the
-neutral IR `SketchRelation::Radial` refuses a `Point` entity, so it stays
-unread. Concentric radial-difference dimensions (offset 12 equal to `1` or bit
+Kinds `4` and `5` on `CLSID_JHole2d` (99 bytes) store the hole radius at offset
+66 of the hole object as the header value, and twice that radius in the trailing
+value block. The bore diameter of the hole step states this size, and the
+dimension then adds no constraint and no loss (section 5.5). The dimension stays
+unread when no hole step uses the hole position, when the step states no bore
+diameter, or when the values do not agree. The neutral IR
+`SketchRelation::Radial` refuses a `Point` entity, so the sketch cannot state
+such a diameter. Concentric radial-difference dimensions (offset 12 equal to `1` or bit
 `0x80` of offset 11 set) measure `|r1 - r2|`, which has no unambiguous neutral
 IR representation and stays unread. DR-6415 holds kind `9`. Bit `0x01` of byte
-15 tells whether the header
-value of a diameter is the radius. This agrees with the trailing value of kind
+15 tells whether the header value of a diameter is the radius. This agrees with the trailing value of kind
 `4`, where few records have the bit clear. It is inferred for kind `5` and for
 records without a trailing value (`parameters.diameter-assumed`). A
 named `Name Manager object` entry links to a profile `CLSID_JDim` by its object

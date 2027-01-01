@@ -611,7 +611,7 @@ fn names_loss(ir: &CadIr) -> Option<LossNote> {
     let bodies = model
         .bodies
         .iter()
-        .filter(|body| body.name.is_some())
+        .filter(|body| body.name.is_some() || body.visible.is_some())
         .count();
     let faces = model
         .faces
@@ -622,7 +622,7 @@ fn names_loss(ir: &CadIr) -> Option<LossNote> {
         XtLossCode::WriterNamesOmitted.note(format!(
             "the transmit stream states no name or visibility of {occurrences} occurrence(s), no \
              name, label, description, or part number of {definitions} product definition(s), \
-             and no name of {bodies} bod(ies) and {faces} face(s)"
+             no name or visibility of {bodies} bod(ies), and no name of {faces} face(s)"
         ))
     })
 }

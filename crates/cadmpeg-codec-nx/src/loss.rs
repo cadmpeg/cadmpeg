@@ -284,10 +284,12 @@ pub(crate) fn attribute_fact_losses(
     let mut values = 0_usize;
     let mut lists = 0_usize;
     let mut records = 0_usize;
+    let mut alphas = 0_usize;
     for (_, fact) in facts {
         match fact {
             AttributeUnresolved::ValueUnresolved { .. } => values += 1,
             AttributeUnresolved::ListUnresolved { .. } => lists += 1,
+            AttributeUnresolved::ColourAlphaRefused { .. } => alphas += 1,
             AttributeUnresolved::DefinitionRefused { .. }
             | AttributeUnresolved::InstanceRefused { .. }
             | AttributeUnresolved::ClassUnresolved { .. }
@@ -304,6 +306,11 @@ pub(crate) fn attribute_fact_losses(
     if lists > 0 {
         losses.push(NxLossCode::AttributeListUnresolved.note(format!(
             "{lists} Parasolid topology attribute list(s) reach a type-81 record that did not decode or a type-81 record without a resolved type-80 definition; their attributes were not transferred."
+        )));
+    }
+    if alphas > 0 {
+        losses.push(NxLossCode::AttributeValueUnresolved.note(format!(
+            "{alphas} Parasolid system colour record(s) state an alpha outside 0 to 1; the colour is kept opaque."
         )));
     }
     if records > 0 {

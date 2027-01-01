@@ -19,9 +19,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use cadmpeg_container::compression::inflate_zlib_exact_owned;
-use cadmpeg_core::decode::{
-    u64_from_index, utf16le_lossy, DecodeContext, ExpandSpec, ResourceLimit, View,
-};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
 use super::layered_map::LayeredMap;
 use crate::archive::clipped;
@@ -4248,7 +4246,9 @@ impl<'b> Reader<'b> {
     pub(crate) fn retained_utf16(&self, range: Range<usize>, label: &'static str) -> Res<String> {
         self.check_depth_stop()?;
         let end = range.end;
-        let value = utf16le_lossy(self.b.get(range).ok_or(Stop::End(end))?);
+        let value = self
+            .ctx
+            .utf16le_kept(self.b.get(range).ok_or(Stop::End(end))?);
         self.ctx
             .retain_bytes(u64_from_index(value.len()), label)
             .map_err(stopped)?;

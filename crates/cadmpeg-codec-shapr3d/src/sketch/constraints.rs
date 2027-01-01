@@ -139,6 +139,14 @@ fn neutral(
     ))
 }
 
+/// Refuses a constraint between two curves that are not both lines.
+fn require_lines([a, b]: [&CurveEntry; 2], label: &str) -> Result<(), String> {
+    if a.kind != CurveKind::Line || b.kind != CurveKind::Line {
+        return Err(format!("{label} targets non-line curve"));
+    }
+    Ok(())
+}
+
 /// A neutral relation between two lines; `label` names it in the refusal.
 fn build_line_pair(
     refs: &SketchRefs<'_>,
@@ -147,9 +155,7 @@ fn build_line_pair(
     label: &str,
     relation: impl FnOnce(Operand<Planar>, Operand<Planar>) -> SketchRelation<Planar>,
 ) -> Result<ConstraintOutcome, String> {
-    if a.kind != CurveKind::Line || b.kind != CurveKind::Line {
-        return Err(format!("{label} constraint targets non-line curve"));
-    }
+    require_lines([a, b], label)?;
     Ok(neutral(refs, raw_id, relation(a.operand(), b.operand())))
 }
 
@@ -215,7 +221,7 @@ pub(super) fn build_parallel(
     a: &CurveEntry,
     b: &CurveEntry,
 ) -> Result<ConstraintOutcome, String> {
-    build_line_pair(refs, raw_id, [a, b], "parallel", |a, b| {
+    build_line_pair(refs, raw_id, [a, b], "parallel constraint", |a, b| {
         SketchRelation::Parallel { a, b }
     })
 }
@@ -226,7 +232,7 @@ pub(super) fn build_perpendicular(
     a: &CurveEntry,
     b: &CurveEntry,
 ) -> Result<ConstraintOutcome, String> {
-    build_line_pair(refs, raw_id, [a, b], "perpendicular", |a, b| {
+    build_line_pair(refs, raw_id, [a, b], "perpendicular constraint", |a, b| {
         SketchRelation::Perpendicular { a, b }
     })
 }
@@ -302,7 +308,7 @@ pub(super) fn build_equal_lines(
     a: &CurveEntry,
     b: &CurveEntry,
 ) -> Result<ConstraintOutcome, String> {
-    build_line_pair(refs, raw_id, [a, b], "equal-length", |a, b| {
+    build_line_pair(refs, raw_id, [a, b], "equal-length constraint", |a, b| {
         SketchRelation::Equal {
             members: vec![a, b],
         }
@@ -318,7 +324,7 @@ pub(super) fn build_angle_lines(
     value: Dimension<Angle>,
     native_label: &str,
 ) -> ConstraintOutcome {
-    if a.kind != CurveKind::Line || b.kind != CurveKind::Line {
+    if require_lines([a, b], "angle constraint").is_err() {
         return build_native_simple(
             refs,
             raw_id,
@@ -487,6 +493,7 @@ pub(super) fn decode_constraint_row(
     raw_id: &str,
     json: &Value,
     broken: bool,
+    notes: &mut Vec<&'static str>,
 ) -> Result<ConstraintOutcome, String> {
     let obj = json
         .as_object()
@@ -515,8 +522,20 @@ pub(super) fn decode_constraint_row(
                 .ok_or_else(|| "type 0 angle constraint missing curve2".to_owned())?;
             let value = angle_dim_from_rad(obj.get("angle"))
                 .ok_or_else(|| "type 0 angle constraint lacks finite angle".to_owned())?;
-            let p1_end = obj.get("p1End").and_then(Value::as_bool).unwrap_or(false);
-            let p2_end = obj.get("p2End").and_then(Value::as_bool).unwrap_or(false);
+            let mut at_end = |field: &str, note: &'static str| {
+                obj.get(field).and_then(Value::as_bool).unwrap_or_else(|| {
+                    notes.push(note);
+                    false
+                })
+            };
+            let p1_end = at_end(
+                "p1End",
+                "p1End does not read; the start of the curve is assumed",
+            );
+            let p2_end = at_end(
+                "p2End",
+                "p2End does not read; the start of the curve is assumed",
+            );
             // Reversing curve1 leaves the counterclockwise angle equal to reversing curve2.
             Ok(build_angle_lines(
                 refs,
@@ -553,7 +572,13 @@ pub(super) fn decode_constraint_row(
             build_radial(refs, raw_id, &cu, value)
         }
         3 => {
-            let dt = obj.get("distanceType").and_then(Value::as_i64).unwrap_or(2);
+            let dt = obj
+                .get("distanceType")
+                .and_then(Value::as_i64)
+                .unwrap_or_else(|| {
+                    notes.push("distanceType does not read; the direct distance is assumed");
+                    2
+                });
             if dt != 2 {
                 return Ok(build_native(
                     refs,
@@ -661,6 +686,14 @@ pub(super) fn decode_constraint_row(
                 ));
             }
             let contact = resolve_tangent_contact(refs, obj, &c1, &c2);
+            let stated = ["curveParam1", "curveParam2", "sharedPoint1", "sharedPoint2"]
+                .iter()
+                .any(|field| obj.get(*field).is_some_and(|value| !value.is_null()));
+            if contact.is_none() && stated {
+                notes.push(
+                    "the stored contact names no sketch point; the tangent states no contact",
+                );
+            }
             Ok(build_tangent(refs, raw_id, &c1, &c2, contact))
         }
         12 => {
@@ -675,9 +708,7 @@ pub(super) fn decode_constraint_row(
                 .ok_or_else(|| "type 16 line-line distance missing line1".to_owned())?;
             let b = curve_operand(refs, obj, "line2")
                 .ok_or_else(|| "type 16 line-line distance missing line2".to_owned())?;
-            if a.kind != CurveKind::Line || b.kind != CurveKind::Line {
-                return Err("type 16 line-line distance targets non-line curve".to_owned());
-            }
+            require_lines([&a, &b], "type 16 line-line distance")?;
             let value = obj
                 .get("distance")
                 .and_then(Value::as_f64)
