@@ -82,8 +82,6 @@ fn the_options_of_a_sweep_state_its_twist() {
 #[test]
 fn a_sweep_that_each_configuration_stores_states_its_assumption_once() {
     use crate::loss::SldprtLossCode;
-    const PREFIX: usize = 81;
-    const CHILD_PREFIX: usize = 10;
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -100,9 +98,7 @@ fn a_sweep_that_each_configuration_stores_states_its_assumption_once() {
         ("moSweep_c", "Sweep1", 31),
     ]);
     let (_, record, _) = sweep_operand(&mut resolved, Some("moCompProfile_c"), Some(0.008));
-    let mut extended = vec![0xff; 16];
-    extended.extend(3u32.to_le_bytes());
-    resolved.splice(record - PREFIX + CHILD_PREFIX..record, extended);
+    resolved.splice(record..record, 3u32.to_le_bytes());
     for slot in 0..2 {
         let name = format!("Contents/Config-{slot}-ResolvedFeatures");
         source.extend(make_block(0x42, &name, &resolved));
