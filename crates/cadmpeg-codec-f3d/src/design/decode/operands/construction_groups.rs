@@ -310,16 +310,12 @@ pub(crate) fn extrude_has_selected_termination(scope: &DesignParameterScope) -> 
     )
 }
 
-/// Whether `scope` has the current layout, starts at a selected face, and ends
-/// each of two sides at a target face.
-pub(crate) fn starts_and_ends_at_faces_of_two_sides(scope: &DesignParameterScope) -> bool {
+/// Whether `scope` has the current layout and ends each of two sides at a target
+/// face.
+pub(crate) fn ends_two_sides_at_faces(scope: &DesignParameterScope) -> bool {
     matches!(
         scope.extrude_prologue(),
         Some(DesignExtrudePrologue::ReferenceAware {
-            common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
-                start: DesignExtrudeStart::FromFace,
-                ..
-            },
             extent: DesignExtrudeExtent::TwoSidedToFaces,
             ..
         })
@@ -371,8 +367,7 @@ pub(super) fn extrude_operand_role(
             ))
         }
         DesignOperandRole::ROLE_0X12
-            if is_class_296_two_sided_to_faces_scope(scope)
-                || starts_and_ends_at_faces_of_two_sides(scope) =>
+            if is_class_296_two_sided_to_faces_scope(scope) || ends_two_sides_at_faces(scope) =>
         {
             Some(PendingExtrudeRole::Faces(
                 DesignExtrudeFaceEncoding::LegacyTermination,
