@@ -151,6 +151,33 @@ fn a_fillet_states_its_sets_in_list_order_with_their_own_owners() {
 }
 
 #[test]
+fn a_group_that_the_set_list_does_not_name_has_no_set() {
+    let stated = |listed: u32| {
+        Document::new([fillet_scope(cadmpeg_core::json!({
+            "form": "current", "rolling_ball_corner": false,
+            "sets": [constant_set(200, listed, 20)]
+        }))])
+        .groups([
+            group(0, 100, &[101], EDGES),
+            group(1, 110, &[111, 112], EDGES),
+        ])
+        .owners([(20, 0.2), (30, 1.0)])
+        .stated()
+    };
+    let read = stated(110);
+    assert!(read.noted(F3dLossCode::FeatureFilletGroupUnlistedAssumed));
+    assert!(!read.lost("the size of a set"));
+    let [set] = fillet(&read).sets.as_slice() else {
+        panic!("expected one set")
+    };
+    assert_eq!(seeds(section(set).0), [111, 112]);
+
+    let without_its_group = stated(120);
+    assert!(!without_its_group.noted(F3dLossCode::FeatureFilletGroupUnlistedAssumed));
+    assert_eq!(fillet(&without_its_group).sets.len(), 3);
+}
+
+#[test]
 fn a_fillet_group_whose_every_member_is_a_lost_edge_reference_reports_it_by_ordinal() {
     let mut document = Document::new([fillet_scope(cadmpeg_core::json!({
         "form": "current", "rolling_ball_corner": false,
