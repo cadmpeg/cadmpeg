@@ -200,6 +200,50 @@ fn edges_of_equal_radii_keep_the_dimensions_of_their_own_vertices() {
     );
 }
 
+/// Two controls of one radius name one vertex, so nothing says which of the
+/// two dimensions drives the edges that end there.
+#[test]
+fn two_dimensions_at_one_vertex_state_no_radius_groups() {
+    let vertex = signature(40);
+    let mut payload = fillet_payload("moVertDim_c");
+    for marker in [130, 240] {
+        let edge = (0x8521, signature(20));
+        let entries = [
+            (edge.0, edge.1, 7),
+            (edge.0, edge.1, 6),
+            (0x8083, vertex, 1),
+        ];
+        write_control(&mut payload, marker, &entries);
+    }
+    let mut history = fillet_history(cadmpeg_core::nonblank_literal!("D01"));
+    let second = cadmpeg_core::nonblank_literal!("D01");
+    history.features[0].parameters.insert(second, "R2mm".into());
+    let lane = fillet_lane(
+        payload,
+        "vertex-class",
+        "moVertDim_c",
+        [
+            object_name("d0-name", 100, 100, "D0"),
+            object_name("d01-name", 210, 101, "D01"),
+        ],
+    );
+    let end = || {
+        vec![FeatureInputComponentPathEntry {
+            instance: Some(0x8083),
+            type_signature: vertex.into(),
+            local_id: Some(1),
+        }]
+    };
+    let edge = fillet_selection(vec![1], vec![end(), end()]);
+    assert!(variable_fillet_radius_groups(
+        "variable",
+        &VariableFilletObjects::new(std::slice::from_ref(&history), std::slice::from_ref(&lane)),
+        &[&edge],
+        None,
+    )
+    .is_none());
+}
+
 #[test]
 fn variable_fillet_two_control_roster_rejects_endpoint_collision() {
     let feature = Feature {
