@@ -3,8 +3,11 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::decode::View;
+
 use super::{at_eq, at_obj, f64s};
-use crate::carchive::reader::{Reader, Res, WalkedThreadEnd, WalkedThreadMethod, V};
+use crate::carchive::reader::{Reader, Res, ThreadValues, WalkedThreadEnd, WalkedThreadMethod, V};
+use crate::framed_string::text_at;
 use crate::layout::modeled_thread_method_block as block;
 
 /// The bytes before u32 `1`, u32 `1` and 26 zero bytes in the older form of the method block.
@@ -74,6 +77,39 @@ pub(super) fn end_point(r: &mut Reader<'_>) -> Res<V> {
 }
 
 const THREAD_VALUES: usize = 33;
+/// The bytes that the four strings and the pitch are read from.
+const STRINGS_REACH: usize = 2048;
+/// The u32 after each of the first three strings.
+const STRING_CODE: usize = 4;
+
+/// The values of the cosmetic thread at the reader whose first string stands at `strings`. `None`
+/// where they state neither a pitch nor a standard.
+pub(super) fn values(r: &Reader<'_>, strings: usize) -> Option<ThreadValues> {
+    let per_mm = per_mm(r, strings);
+    let (names, pitch) = designation(r.slice(strings, STRINGS_REACH)).unwrap_or_default();
+    let values = ThreadValues {
+        at: r.p,
+        per_mm,
+        pitch,
+        names,
+    };
+    (per_mm.is_some() || pitch.is_some() || !values.names[0].is_empty()).then_some(values)
+}
+
+/// The standard, the type and the size designation that stand at the start of `bytes`, and the pitch
+/// after the fourth string.
+fn designation(bytes: &[u8]) -> Option<([String; 3], Option<f64>)> {
+    let mut at = 0;
+    let mut named = || {
+        let (name, end) = text_at(bytes, at)?;
+        at = end.checked_add(STRING_CODE)?;
+        Some(name)
+    };
+    let names = [named()?, named()?, named()?];
+    let (_, end) = text_at(bytes, at)?;
+    let pitch = View::f64_le_at(bytes, end).filter(|pitch| pitch.is_finite() && *pitch > 0.0);
+    Some((names, pitch))
+}
 
 /// The threads on one millimetre of the cosmetic thread whose first string stands at `strings`, after
 /// u32 `1`.
@@ -95,7 +131,7 @@ pub(super) fn per_mm(r: &Reader<'_>, strings: usize) -> Option<f64> {
 
 #[cfg(test)]
 mod value_tests {
-    use super::per_mm;
+    use super::{designation, per_mm};
     use crate::test_support::carchive::read_with;
 
     #[test]
@@ -115,6 +151,30 @@ mod value_tests {
         assert_eq!(read(1, f64::NAN, 14.0), None);
         assert_eq!(read(1, 0.5, 0.0), None);
         assert_eq!(read_with(&[0; 20], None, |reader| per_mm(reader, 20)), None);
+    }
+
+    #[test]
+    fn the_strings_of_a_thread_state_its_designation_and_its_pitch() {
+        let bytes = |names: [&str; 4], pitch: f64| {
+            let mut bytes = Vec::new();
+            for (index, name) in names.into_iter().enumerate() {
+                bytes.extend(crate::test_support::cstring(name));
+                if index < 3 {
+                    bytes.extend((-2_i32).to_le_bytes());
+                }
+            }
+            bytes.extend(pitch.to_le_bytes());
+            bytes
+        };
+        let names = ["DIN", "Machine thread", "M12x1.25"];
+        let [standard, kind, size] = names;
+        let read = |pitch| designation(&bytes([standard, kind, size, ""], pitch));
+        let names = names.map(str::to_owned);
+        assert_eq!(read(0.00125), Some((names.clone(), Some(0.00125))));
+        for pitch in [0.0, -1.0, f64::NAN] {
+            assert_eq!(read(pitch), Some((names.clone(), None)));
+        }
+        assert_eq!(designation(&bytes(["", "", "", ""], 0.0)[..20]), None);
     }
 }
 

@@ -307,6 +307,50 @@ fn an_extrusion_through_all_to_a_face_ends_at_its_face_group() {
 }
 
 #[test]
+fn a_second_target_alone_ends_a_travel_against_the_first_side() {
+    let usage = |usage| DesignConstructionOperandRole::ExtrudeFaces {
+        encoding: DesignExtrudeFaceEncoding::Faces,
+        usage,
+    };
+    let groups = [
+        group(7, 90, &[91], usage(DesignExtrudeFaceRole::Start)),
+        group(7, 95, &[96], usage(DesignExtrudeFaceRole::Termination)),
+    ];
+    let parameters = [
+        parameter(30, "ProfileOffset", "mm", 0.2),
+        parameter(31, "Side1Offset", "mm", 0.0),
+        parameter(32, "Side2Offset", "mm", 0.3),
+    ];
+    let parameters = parameters.iter().collect::<Vec<_>>();
+    let extents = [
+        DesignExtrudeExtent::TwoSidedToFaces,
+        DesignExtrudeExtent::TwoSidedToTargetsOptionZero,
+        DesignExtrudeExtent::TwoSidedToTargetsOptionTwo,
+    ];
+    for (stored, extent) in [false, true]
+        .into_iter()
+        .flat_map(|stored| extents.map(|extent| (stored, extent)))
+    {
+        let mut form = prologue(extent, DesignExtrudeStart::FromFace);
+        let Some(common) = shifted_mut(&mut form) else {
+            panic!("reference-aware prologue");
+        };
+        common.direction_reversed = stored;
+        let mut scope = scope(form, None);
+        let travel = read(&scope, groups.iter(), &parameters).unwrap();
+        assert_eq!(
+            travel.sides,
+            TravelSides::Two(TravelEnd::Unread, TravelEnd::Unread)
+        );
+        scope.extrude_mut().unwrap().extrude_first_target_absent = true;
+        let travel = read(&scope, groups.iter(), &parameters).unwrap();
+        assert_eq!(travel.start, start_faces());
+        assert_eq!(travel.reversed, Some(!stored));
+        assert_eq!(travel.sides, TravelSides::One(faces(95, 3.0)));
+    }
+}
+
+#[test]
 fn a_new_body_whose_one_group_is_its_profile_starts_at_an_offset() {
     use DesignConstructionOperandRole::{ExtrudeProfile, Other};
     use DesignExtrudeOperation::{Join, NewBody};

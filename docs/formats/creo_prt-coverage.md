@@ -912,6 +912,10 @@ that gate.
   `creo/feature.reference-names-differ`. A list that breaks off before its stored
   count emits `creo/reference.list-incomplete`. A section step without a feature
   identifier stays unnamed.
+- A class-`916` or class-`917` feature of form `4` transfers as a sweep of its
+  section along the sketch curves that its reference list names. The role of the
+  curves, the constant section, and the solid result are assumptions with their
+  own loss codes. The orientation of the section along the path is unread.
 - Positional `MdlRefInfo` conics require exactly one complete twelve-slot
   local-system prefix immediately before the trailing compound record;
   incomplete or competing frame boundaries remain unresolved.
