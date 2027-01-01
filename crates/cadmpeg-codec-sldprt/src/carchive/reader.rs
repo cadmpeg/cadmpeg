@@ -897,7 +897,16 @@ pub(crate) struct WalkedDimension {
     pub(crate) applied: bool,
     /// The class of each operand handle and the slot that it names.
     pub(crate) operands: Vec<(String, Option<u16>)>,
+    /// For a distance between two operands, the number of the side of each at which an arc is
+    /// measured.
+    pub(crate) sides: Option<[u16; 2]>,
 }
+
+/// The numbers of the sides of an arc that a distance can be measured at.
+const SIDES: std::ops::RangeInclusive<u16> = 1..=3;
+
+/// How the class of each handle of a sketch entity ends.
+const HANDLE_SUFFIX: &str = "Handle";
 
 /// An offset dimension of a sketch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3082,6 +3091,7 @@ impl<'b> Reader<'b> {
             || &*class == GROUP_CLASS
             || &*class == crate::sheet_classes::HEM_EDGE_CLASS
             || class.ends_with(WRAPPER_SUFFIX)
+            || class.ends_with(HANDLE_SUFFIX)
         {
             self.ends.insert(at, self.p);
         }
@@ -3437,8 +3447,22 @@ impl<'b> Reader<'b> {
             name: name.clone(),
             measure: word("measure"),
             applied: applied(parameter),
+            sides: self.dimension_sides(start).filter(|_| operands.len() == 2),
             operands,
         })
+    }
+
+    /// The two words after the last handle of the dimension that starts at `start`.
+    fn dimension_sides(&self, start: usize) -> Option<[u16; 2]> {
+        let read = self.trace.iter().rev();
+        let mut read = read.take_while(|object| object.at >= start);
+        let last = read.find(|object| object.class.ends_with(HANDLE_SUFFIX))?;
+        let first = *self.ends.get(&last.at)?;
+        let second = first.checked_add(size_of::<u16>())?;
+        let third = second.checked_add(size_of::<u16>())?;
+        let word = |at| self.pu16(at).ok().filter(|word| SIDES.contains(word));
+        let sides = [word(first)?, word(second)?];
+        word(third).map(|_| sides)
     }
 
     /// Keep where the open object, the profile feature `name`, starts.
