@@ -560,6 +560,112 @@ fn a_legacy_tool_beside_the_component_of_the_combine_is_named_in_context() {
     );
 }
 
+const NESTED_BODY: &str = "f3d:role-r/reference-0/occurrence-0@brep:entity#7";
+const NESTED_OCCURRENCES: [&str; 2] = [
+    "f3d:role-r/reference-0/occurrence-0@model:occurrence#nested-0",
+    "f3d:role-r/reference-0/occurrence-0@model:occurrence#nested-1",
+];
+
+/// An archive whose inserted design places a component with [`NESTED_BODY`]
+/// `places` times.
+fn nested_archive(places: usize) -> cadmpeg_ir::CadIr {
+    let mut ir = archive(
+        placement(),
+        &[Some(TOOL)],
+        &[
+            visibility(MEMBER_BODY, 0, BROWSER_NODE + 1),
+            visibility(NESTED_BODY, 1, BROWSER_NODE),
+        ],
+        true,
+    );
+    let component =
+        ProductDefinitionId::mint("f3d:role-r/reference-0/occurrence-0@model:component#nested")
+            .unwrap();
+    for id in &NESTED_OCCURRENCES[..places] {
+        let occurrence = OccurrenceId::mint(id).unwrap();
+        ir.model.product_definitions[1]
+            .occurrences
+            .push(occurrence.clone());
+        ir.model
+            .occurrences
+            .push(Occurrence::new(occurrence, component.clone(), None));
+    }
+    let mut definition = ProductDefinition::new(component, Storage::Embedded);
+    definition.bodies = [BodyId::mint(NESTED_BODY).unwrap()].into();
+    ir.model.product_definitions.push(definition);
+    ir
+}
+
+#[test]
+fn a_legacy_tool_names_the_body_of_a_component_of_the_inserted_design() {
+    let (picks, losses) = projected(nested_archive(1));
+    let [pick] = picks.as_slice() else {
+        panic!("one tool: {picks:#?}");
+    };
+    let steps = [OCCURRENCE, NESTED_OCCURRENCES[0]];
+    assert_eq!(
+        pick.context,
+        Some(PickContext::Occurrence(
+            steps
+                .map(|id| OccurrenceId::mint(id).unwrap())
+                .into_iter()
+                .collect()
+        ))
+    );
+    assert_eq!(
+        pick.resolved,
+        Some(vec![EntityRef::Body(BodyId::mint(NESTED_BODY).unwrap())])
+    );
+    assert_charges(
+        &losses,
+        F3dLossCode::FeatureCombineToolExternalFinalStateAssumed,
+    );
+}
+
+#[test]
+fn a_legacy_tool_states_no_body_of_a_component_without_one_place() {
+    for places in [0, 2] {
+        let (picks, losses) = projected(nested_archive(places));
+        let [pick] = picks.as_slice() else {
+            panic!("one tool: {picks:#?}");
+        };
+        assert!(pick.context.is_none() && pick.resolved.is_none());
+        assert!(
+            unbound_message(&losses).contains("places of"),
+            "{losses:#?}"
+        );
+    }
+}
+
+#[test]
+fn the_steps_of_a_nested_component_follow_the_context_of_the_inserted_design() {
+    let assembly = DefinitionRef::new(crate::tree::file_root_id());
+    let in_context = |target| PickContext::InContext {
+        assembly: assembly.clone(),
+        own: Some(path(OTHER_OCCURRENCE)),
+        target,
+    };
+    let nested = path(NESTED_OCCURRENCES[0]);
+    let both = [OCCURRENCE, NESTED_OCCURRENCES[0]]
+        .map(|id| OccurrenceId::mint(id).unwrap())
+        .into_iter()
+        .collect::<OccurrencePath>();
+    for (context, inner, expected) in [
+        (Some(path(OCCURRENCE)), nested.clone(), Some(both)),
+        (None, nested.clone(), Some(nested)),
+        (
+            Some(path(OCCURRENCE)),
+            OccurrencePath(Vec::new()),
+            Some(path(OCCURRENCE)),
+        ),
+    ] {
+        assert_eq!(
+            super::within(in_context(context), inner),
+            in_context(expected)
+        );
+    }
+}
+
 fn modern_archive() -> cadmpeg_ir::CadIr {
     let mut ir = archive(
         placement(),
