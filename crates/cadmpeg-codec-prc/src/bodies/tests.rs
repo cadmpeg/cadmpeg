@@ -1269,7 +1269,7 @@ fn a_blend02_of_one_radius_states_the_side_of_each_support() {
 }
 
 #[test]
-fn a_parameter_curve_on_a_stated_radius_blend_exchanges_its_parameters() {
+fn a_parameter_curve_on_a_stated_radius_blend_keeps_its_parameters() {
     let mut input = box_body(0.01);
     let surface = input.faces[0].surface.expect("face 0 has a surface");
     input.surfaces[surface] = SurfaceInput {
@@ -1319,7 +1319,82 @@ fn a_parameter_curve_on_a_stated_radius_blend_exchanges_its_parameters() {
         .into_iter()
         .map(|p| [p.u, p.v])
         .collect();
-    assert_eq!(ends, [[0.0, 0.25], [1.0, 0.75]]);
+    assert_eq!(ends, [[0.25, 0.0], [0.75, 1.0]]);
+}
+
+fn assemble_box(input: BodyInput) -> (Topology, Vec<LossNote>) {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let decode = DecodeContext::new(&arena, &policy, DecodeDemand::default());
+    let build = BodyBuildContext {
+        stream_index: 0,
+        file_structure_index: 0,
+        context_index: 0,
+        body_index: 0,
+        unit_mm: 1.0,
+        context_scale: 1.0,
+        context_tolerance: None,
+    };
+    let mut topo = Topology::default();
+    let mut losses = Vec::new();
+    assemble(&decode, &build, input, &mut topo, &mut losses).expect("lowers");
+    (topo, losses)
+}
+
+fn assumes_a_parameterization(losses: &[LossNote]) -> bool {
+    losses
+        .iter()
+        .any(|n| PrcLossCode::GeometryParameterizationAssumed.matches(n))
+}
+
+#[test]
+fn a_ruled_face_whose_edges_have_curves_reports_the_assumed_side() {
+    let mut input = box_body(0.01);
+    assert!(!assumes_a_parameterization(&assemble_box(box_body(0.01)).1));
+    let surface = input.faces[0].surface.expect("face 0 has a surface");
+    input.surfaces[surface] = SurfaceInput {
+        transform: None,
+        uv_param: None,
+        kind: SurfaceInputKind::Ruled {
+            first: 0,
+            second: 2,
+        },
+    };
+    assert!(input.faces[0]
+        .loops
+        .iter()
+        .flat_map(|boundary| &boundary.coedges)
+        .all(|coedge| coedge.pcurve.is_none()));
+    assert!(assumes_a_parameterization(&assemble_box(input).1));
+}
+
+#[test]
+fn a_copy_of_a_curve_with_coefficients_reports_the_assumed_parameters() {
+    for (coeff_b, assumed) in [(0.0, false), (1.0, true)] {
+        let mut input = box_body(0.01);
+        let base = input.edges[0].curve.expect("edge 0 has a curve");
+        input.curves[base].param = Some(CurveParam {
+            interval: [0.0, 1.0],
+            coeff_a: 1.0,
+            coeff_b,
+        });
+        let copy = input.curves.len();
+        input.curves.push(CurveInput {
+            transform: None,
+            param: None,
+            kind: CurveInputKind::Transformed {
+                base,
+                affine: super::math::identity_affine3(),
+                nonlinear: false,
+            },
+        });
+        input.edges[0].curve = Some(copy);
+        assert_eq!(
+            assumes_a_parameterization(&assemble_box(input).1),
+            assumed,
+            "{coeff_b}"
+        );
+    }
 }
 
 mod loopless;

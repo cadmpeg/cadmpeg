@@ -31,7 +31,8 @@ use super::curves::{carrier_is_reversed, carrier_range, conic_range, surface_cur
 use super::input::{BodyBuildContext, BodyInput, BodyLoss};
 use super::lift::{self, pcurve_domain, Lifted, Support};
 use super::math::{
-    carrier_uv_map, curve_copy_is_assumed, index_sum, scale_point3, surface_map_is_assumed,
+    carrier_reverses_normal, carrier_uv_map, curve_copy_is_assumed, index_sum, scale_point3,
+    surface_map_is_assumed, surface_side_is_assumed,
 };
 use super::surfaces::SurfaceLowerer;
 
@@ -73,6 +74,18 @@ pub(crate) fn assemble_body(
     let surface_uv_maps: Vec<_> = (0..input.surfaces.len())
         .map(|index| carrier_uv_map(&input.surfaces, &input.curves, index, scale))
         .collect();
+    // From here a face states its side against the normal of its carrier.
+    for (fi, face) in input.faces.iter_mut().enumerate() {
+        let Some(si) = face.surface else {
+            continue;
+        };
+        match carrier_reverses_normal(&input.surfaces, &input.curves, si) {
+            Some(reverses) => face.same_sense ^= reverses,
+            None => losses.push(BodyLoss::OrientationUnstated(format!(
+                "{prefix}: face #{fi} is ruled between curves that run opposite ways; the side of its normal is not known"
+            ))),
+        }
+    }
     let rectangles = bounds::frame(&mut input, &surface_uv_maps);
     let unmapped: BTreeSet<usize> = input
         .faces
@@ -930,16 +943,16 @@ pub(crate) fn assemble_body(
                 .push(face_rings_pts);
         }
 
-        let on_assumed_map = has_pcurves
-            && face
-                .surface
-                .is_some_and(|si| surface_map_is_assumed(&input.surfaces, &input.curves, si));
+        let on_assumed_surface = face.surface.is_some_and(|si| {
+            surface_side_is_assumed(&input.surfaces, &input.curves, si)
+                || has_pcurves && surface_map_is_assumed(&input.surfaces, &input.curves, si)
+        });
         let on_assumed_edge = face
             .loops
             .iter()
             .flat_map(|boundary| &boundary.coedges)
             .any(|co| assumed_edge(input.edges.get(co.edge_index).and_then(|e| e.curve)));
-        if on_assumed_map || on_assumed_edge {
+        if on_assumed_surface || on_assumed_edge {
             assumed_faces = index_sum(assumed_faces, 1)?;
         }
 
@@ -996,7 +1009,7 @@ pub(crate) fn assemble_body(
     losses.append(&mut curve_losses);
     if assumed_faces > 0 || assumed_wires > 0 {
         losses.push(BodyLoss::ParameterizationAssumed(format!(
-            "{prefix}: {assumed_faces} faces and {assumed_wires} wire edges rest on an assumed parameterization: a surface swept from curves, a copy or an offset runs in the declared parameters of what it is made from, a ruled surface starts at its first curve, and a surface from curves runs along its first curve in u"
+            "{prefix}: {assumed_faces} faces and {assumed_wires} wire edges rest on an assumed parameterization: a surface swept from curves, a copy or an offset runs in the declared parameters of what it is made from, a ruled surface starts at its first curve, a surface from curves runs along its first curve in u, and an offset runs along the normal of the declared parameters of its base"
         )));
     }
 

@@ -208,7 +208,7 @@ fn the_trim_domain_of_a_face_without_loops_bounds_it() {
         min: [1.0, 2.0],
         max: [3.0, 5.0],
     };
-    // A negative coefficient mirrors the parameters, not the face.
+    // A negative coefficient mirrors the parameters and turns the normal.
     for (u_coeff_a, x) in [(1.0, [10.0, 30.0]), (-1.0, [-30.0, -10.0])] {
         for (orientation, turn) in [(1, 1.0), (0, -1.0)] {
             let tables = on_surface(plane(own, u_coeff_a));
@@ -221,7 +221,7 @@ fn the_trim_domain_of_a_face_without_loops_bounds_it() {
             )));
             let passed = corners(&topo, &topo.loops[0].boundary);
             let area = signed_area_xy(&passed);
-            assert!((area - turn * 600.0).abs() < 1.0e-9, "{area}");
+            assert!((area - turn * u_coeff_a * 600.0).abs() < 1.0e-9, "{area}");
             let mut sorted = passed;
             sorted.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
             assert_close(
@@ -964,51 +964,112 @@ fn a_stated_tolerance_does_not_close_a_surface_of_real_size() {
     assert_eq!(shape(&topo), (1, 4, 0, BodyKind::Sheet));
 }
 
-#[test]
-fn a_ruled_surface_runs_across_from_its_first_curve_and_closes_along_its_curves() {
-    let circle = |radius: f64| Curve::Circle {
+/// A circle whose implicit parameter is `a t + b`.
+fn circle_at(radius: f64, a: f64, b: f64) -> Curve {
+    Curve::Circle {
         content: Default::default(),
         transform: None,
         param: Parameterization {
             interval: Interval { min: 0.0, max: TAU },
-            coeff_a: 1.0,
-            coeff_b: 0.0,
+            coeff_a: a,
+            coeff_b: b,
         },
         radius,
-    };
-    let ruled = || Surface::Ruled {
+    }
+}
+
+fn ruled_over_a_turn() -> Surface {
+    Surface::Ruled {
         content: Default::default(),
         transform: None,
         uv: uv([0.0, 0.0], [1.0, TAU]),
         first_curve: Some(1),
         second_curve: Some(2),
-    };
-    let curves = || vec![circle(2.0), circle(1.0)];
-    let topo = swept_from(curves(), ruled(), 1);
-    // The PRC normal of this annulus is along -z, against that of the carrier.
-    assert_eq!(topo.faces[0].sense, Sense::Reversed);
-    assert_eq!((topo.loops.len(), topo.edges.len()), (2, 2));
-    assert_vertices(&topo, &[[20.0, 0.0, 0.0], [10.0, 0.0, 0.0]]);
-
-    // An offset moves along the PRC normal.
-    let (topo, _) = lower_one_face(PlainGeomTables {
-        curves: curves(),
-        surfaces: vec![
-            ruled(),
-            Surface::Offset {
-                content: Default::default(),
-                transform: None,
-                uv: uv([0.0, 0.0], [1.0, TAU]),
-                base_surface: Some(1),
-                offset_distance: 1.0,
-            },
-        ],
-        ..PlainGeomTables::default()
-    });
-    assert_eq!(topo.vertices.len(), 2);
-    for vertex in &topo.vertices {
-        assert!((position(&topo, &vertex.id)[2] + 10.0).abs() < 1.0e-9);
     }
+}
+
+#[test]
+fn a_ruled_surface_runs_across_from_its_first_curve_and_closes_along_its_curves() {
+    // The curves run with or against the carrier, and the PRC normal with them.
+    for (a, sense, offset_z) in [(1.0, Sense::Reversed, -10.0), (-1.0, Sense::Forward, 10.0)] {
+        let curves = || vec![circle_at(2.0, a, 0.0), circle_at(1.0, a, 0.0)];
+        let topo = swept_from(curves(), ruled_over_a_turn(), 1);
+        assert_eq!(topo.faces[0].sense, sense, "{a}");
+        assert_eq!((topo.loops.len(), topo.edges.len()), (2, 2));
+        assert_vertices(&topo, &[[20.0, 0.0, 0.0], [10.0, 0.0, 0.0]]);
+
+        // An offset moves along the PRC normal.
+        let (topo, _) = lower_one_face(PlainGeomTables {
+            curves: curves(),
+            surfaces: vec![
+                ruled_over_a_turn(),
+                Surface::Offset {
+                    content: Default::default(),
+                    transform: None,
+                    uv: uv([0.0, 0.0], [1.0, TAU]),
+                    base_surface: Some(1),
+                    offset_distance: 1.0,
+                },
+            ],
+            ..PlainGeomTables::default()
+        });
+        assert_eq!(topo.vertices.len(), 2);
+        for vertex in &topo.vertices {
+            let z = position(&topo, &vertex.id)[2];
+            assert!((z - offset_z).abs() < 1.0e-9, "{a} {z}");
+        }
+    }
+}
+
+#[test]
+fn the_side_of_a_ruled_surface_without_one_map_follows_the_direction_of_its_curves() {
+    for (second, sense, known) in [(2.0, Sense::Reversed, true), (-1.0, Sense::Forward, false)] {
+        let (topo, losses) = lower_one_face(PlainGeomTables {
+            curves: vec![circle_at(2.0, 1.0, 0.0), circle_at(1.0, second, 0.0)],
+            surfaces: vec![ruled_over_a_turn()],
+            ..PlainGeomTables::default()
+        });
+        assert_eq!(topo.faces[0].sense, sense, "{second}");
+        let reports = |code: PrcLossCode| losses.iter().any(|n| code.matches(n));
+        assert!(reports(PrcLossCode::GeometryParameterizationAssumed));
+        assert_eq!(
+            reports(PrcLossCode::GeometryFaceOrientationUnstated),
+            !known,
+            "{losses:?}"
+        );
+    }
+}
+
+#[test]
+fn a_mirrored_parameterization_turns_the_normal_of_its_surface() {
+    let (topo, losses) =
+        lower_one_face(on_surface(plane(uv([-2.0, 0.0], [-1.0, 1.0]).domain, -1.0)));
+    assert_bounded(&topo, &losses);
+    assert_eq!(topo.faces[0].sense, Sense::Reversed);
+
+    // A profile that runs backwards mirrors the surface swept from it. Only the
+    // extrusion rests on an assumption.
+    let extrusion = Surface::Extrusion {
+        content: Default::default(),
+        transform: None,
+        uv: uv([-3.0, 0.0], [-1.0, 1.0]),
+        sweep_vector: [0.0, 1.0, 0.0],
+        base_curve: Some(1),
+    };
+    let topo = swept_from(vec![line_at(-1.0, 0.0)], extrusion, 1);
+    assert_eq!(topo.faces[0].sense, Sense::Reversed);
+    let revolution = Surface::Revolution {
+        content: Default::default(),
+        transform: None,
+        uv: uv([0.0, -3.0], [TAU, -1.0]),
+        tolerance: 0.0,
+        origin: [0.0, 0.0, 0.0],
+        x_dir: [1.0, 0.0, 0.0],
+        y_dir: [0.0, 1.0, 0.0],
+        base_curve: Some(1),
+    };
+    let topo = swept_from(vec![line_at(-1.0, 0.0)], revolution, 0);
+    assert_eq!(topo.faces[0].sense, Sense::Reversed);
 }
 
 #[test]

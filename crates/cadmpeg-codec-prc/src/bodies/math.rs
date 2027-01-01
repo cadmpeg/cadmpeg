@@ -8,8 +8,8 @@ use cadmpeg_ir::transform::{Transform, Transform2};
 
 use super::curves::MAX_CARRIER_DEPTH;
 use super::input::{
-    Affine2, Affine3, BallRadius, CurveInput, CurveInputKind, CurveParam, SurfaceInput,
-    SurfaceInputKind, UvParam,
+    Affine2, Affine3, CurveInput, CurveInputKind, CurveParam, SurfaceInput, SurfaceInputKind,
+    UvParam,
 };
 use super::surfaces::MAX_SURFACE_DEPTH;
 use cadmpeg_core::CodecError;
@@ -303,12 +303,31 @@ fn curve_carrier_map(curves: &[CurveInput], index: usize, scale: f64) -> [f64; 2
     }
 }
 
+/// Whether `map` mirrors the parameter plane.
+fn mirrors(map: Affine2) -> bool {
+    map[0][0] * map[1][1] - map[0][1] * map[1][0] < 0.0
+}
+
 /// Whether the normal of the CADIR carrier of surface `index` is opposite to
-/// the PRC surface normal.
+/// the PRC surface normal, which is that of its declared `u` and `v`. `None`
+/// for a ruled surface whose two curves run opposite ways.
 #[must_use]
-pub(crate) fn carrier_reverses_normal(surfaces: &[SurfaceInput], index: usize) -> bool {
-    base_surface(surfaces, index)
-        .is_some_and(|base| matches!(base.surface.kind, SurfaceInputKind::Ruled { .. }))
+pub(crate) fn carrier_reverses_normal(
+    surfaces: &[SurfaceInput],
+    curves: &[CurveInput],
+    index: usize,
+) -> Option<bool> {
+    if let Some(map) = carrier_uv_map(surfaces, curves, index, 1.0) {
+        return Some(mirrors(map));
+    }
+    // Only a ruled surface has no one map. Its carrier exchanges `u` and `v`.
+    let base = base_surface(surfaces, index)?;
+    let SurfaceInputKind::Ruled { first, second } = &base.surface.kind else {
+        return None;
+    };
+    let backwards = |curve| curve_carrier_map(curves, curve, 1.0)[0] < 0.0;
+    let first = backwards(*first);
+    (first == backwards(*second)).then(|| first == mirrors(base.implicit))
 }
 
 /// Curve `index` and the curves that it is a copy or an offset of.
@@ -330,6 +349,11 @@ fn has_coefficients(curve: &CurveInput) -> bool {
     [0.0, 1.0]
         .iter()
         .any(|&t| map_curve_param(curve.param, t).to_bits() != t.to_bits())
+}
+
+/// Whether the coefficients of `curve` turn its parameter round.
+fn turns_parameter(curve: &CurveInput) -> bool {
+    map_curve_param(curve.param, 1.0) < map_curve_param(curve.param, 0.0)
 }
 
 /// Whether curve `index` is a copy or an offset of a curve whose parameters are
@@ -374,6 +398,49 @@ pub(crate) fn surface_map_is_assumed(
         Some(SurfaceInputKind::Revolution { base_curve, .. }) => {
             curve_copy_is_assumed(curves, *base_curve)
         }
+        _ => false,
+    }
+}
+
+/// Whether the side of surface `index`, which its normal and its offsets take,
+/// rests on a reading that the stored data does not settle.
+#[must_use]
+pub(crate) fn surface_side_is_assumed(
+    surfaces: &[SurfaceInput],
+    curves: &[CurveInput],
+    index: usize,
+) -> bool {
+    let mut surface = surfaces.get(index);
+    for _ in 0..=MAX_SURFACE_DEPTH {
+        match surface.map(|surface| &surface.kind) {
+            Some(SurfaceInputKind::Offset { base, .. }) => {
+                if carrier_reverses_normal(surfaces, curves, *base) != Some(false) {
+                    return true;
+                }
+                surface = surfaces.get(*base);
+            }
+            Some(SurfaceInputKind::Transformed {
+                base,
+                nonlinear: false,
+                ..
+            }) => {
+                surface = surfaces.get(*base);
+                if surface.is_some_and(|under| mirrors(implicit_uv_map(under.uv_param))) {
+                    return true;
+                }
+            }
+            _ => break,
+        }
+    }
+    match surface.map(|surface| &surface.kind) {
+        Some(SurfaceInputKind::Extrusion { base_curve, .. }) => {
+            curve_chain(curves, *base_curve).any(turns_parameter)
+        }
+        // Either curve may come first.
+        Some(SurfaceInputKind::Ruled { .. } | SurfaceInputKind::FromCurves { .. }) => true,
+        Some(SurfaceInputKind::Revolution { base_curve, .. }) => curve_chain(curves, *base_curve)
+            .skip(1)
+            .any(turns_parameter),
         _ => false,
     }
 }
@@ -429,12 +496,6 @@ pub(crate) fn carrier_uv_map(
         SurfaceInputKind::Blend03 { v_span, .. } if v_span.is_finite() && *v_span > 0.0 => {
             [[1.0, 0.0, 0.0], [0.0, v_span.recip(), 0.0]]
         }
-        // A `SURF_Blend02` runs `u` along its spine and `v` across; the
-        // neutral blend runs the other way round.
-        SurfaceInputKind::RollingBall {
-            radius: BallRadius::Stated(_),
-            ..
-        } => [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
         _ => IDENTITY_AFFINE2,
     };
     Some(compose_affine2(carrier, base.implicit))

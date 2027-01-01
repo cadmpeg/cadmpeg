@@ -632,7 +632,9 @@ impl SurfaceLowerer<'_> {
                 {
                     match ParallelOffsetSurfaceConstruction::try_new(
                         base_id,
-                        if carrier_reverses_normal(self.surfaces_in, *base) {
+                        if carrier_reverses_normal(self.surfaces_in, curves.curves_in, *base)
+                            == Some(true)
+                        {
                             -*distance * s
                         } else {
                             *distance * s
