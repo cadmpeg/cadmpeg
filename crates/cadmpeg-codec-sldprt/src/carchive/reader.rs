@@ -1629,6 +1629,9 @@ pub(crate) struct Reader<'b> {
     member_next: Option<usize>,
     pub(crate) thread_values: Vec<ThreadValues>,
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// Where each `moThinSpec_c` body read that holds the dimension display of its cap ends
+    /// starts, in stream order.
+    pub(crate) wall_caps: Vec<usize>,
     /// The motions of the moves and copies of bodies read, in stream order.
     pub(crate) body_moves: Vec<WalkedBodyMove>,
     /// Where each `moRevEndSpec_c` body read starts, and its end condition, in stream order.
@@ -1964,6 +1967,7 @@ snapshot_fields! {
         lines,
         thread_values,
         thin_walls,
+        wall_caps,
         body_moves,
         turn_ends,
         turn_faces,
@@ -2075,6 +2079,7 @@ impl<'b> Reader<'b> {
             member_next: None,
             thread_values: Vec::new(),
             thin_walls: Vec::new(),
+            wall_caps: Vec::new(),
             body_moves: Vec::new(),
             turn_ends: Vec::new(),
             turn_faces: Vec::new(),

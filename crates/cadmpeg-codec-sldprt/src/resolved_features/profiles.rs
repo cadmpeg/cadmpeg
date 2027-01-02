@@ -325,6 +325,13 @@ impl ExactProfiles {
         self.word(lane, span, |walk| &walk.thin_walls)
     }
 
+    /// Whether a thin specification in `span` of the lane `lane` holds the
+    /// dimension display of its cap ends.
+    pub(crate) fn wall_caps(&self, lane: &str, span: &std::ops::Range<usize>) -> bool {
+        let caps = self.slice(lane, |walk| &walk.wall_caps);
+        caps.iter().any(|at| span.contains(at))
+    }
+
     pub(crate) fn combine_word(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
         self.word(lane, span, |walk| &walk.combine_words)
     }
