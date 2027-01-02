@@ -2,6 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use cadmpeg_core::decode::{
+    DecodeArena, DecodeContext, DecodeDemand, DecodeDepth, DecodePolicy, Product,
+};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
@@ -491,9 +494,10 @@ fn a_document_whose_features_state_each_body_gets_no_note() {
 }
 
 /// A document without a timeline item and a Sketch, and then with a parameter
-/// too, has no feature.
+/// too, has no feature. A decode without modeling history reports nothing.
 #[test]
 fn a_document_without_modeling_features_reports_its_scopes() {
+    let everything = DecodeDemand::everything();
     let parameter = json!({
         "id": format!("{STREAM}:design-parameter#0"),
         "byte_offset": 0, "class_tag": "326", "record_index": 200, "source_ordinal": 0,
@@ -504,37 +508,56 @@ fn a_document_without_modeling_features_reports_its_scopes() {
         "source_kind": "User Parameter", "source_kind_offset": 67,
         "unit": "mm", "unit_offset": 121
     });
-    for parameters in [Vec::new(), vec![parameter]] {
+    for (parameters, history) in [
+        (Vec::new(), true),
+        (vec![parameter.clone()], true),
+        (Vec::new(), false),
+        (vec![parameter], false),
+    ] {
+        let demand = if history {
+            everything
+        } else {
+            everything.without(Product::ModelingHistory)
+        };
         let mut ir = CadIr::empty();
         cadmpeg_ir::examples::add_document_root(&mut ir);
         let mut losses = Vec::new();
-        crate::test_support::with_decode_context(|ctx| {
-            let parameters = parameters
-                .into_iter()
-                .map(|record| json::from_value(record).unwrap())
-                .collect::<Vec<cadmpeg_f3d_native::records::parameters::DesignParameter>>();
-            let native = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-            native
-                .set_arena(ctx, "design_parameter_scopes", &[derived(10)])
-                .unwrap();
-            native
-                .set_arena(ctx, "design_parameters", &parameters)
-                .unwrap();
-            let projected = crate::design_v11::project(
-                ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-                &mut ir,
-                cadmpeg_core::decode::DecodeDepth::Design,
-                &HashMap::new(),
-                crate::design_v11::Reads::default(),
-                &mut Vec::new(),
-            )
+        let arena = DecodeArena::new();
+        let ctx = &DecodeContext::for_loaded_input_with_demand(
+            &arena,
+            &DecodePolicy::service(),
+            0,
+            demand,
+        )
+        .unwrap();
+        let parameters = parameters
+            .into_iter()
+            .map(|record| json::from_value(record).unwrap())
+            .collect::<Vec<cadmpeg_f3d_native::records::parameters::DesignParameter>>();
+        let native = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
+        native
+            .set_arena(ctx, "design_parameter_scopes", &[derived(10)])
             .unwrap();
-            projected.derived_bases.charge(&ir, &mut losses);
-        });
+        native
+            .set_arena(ctx, "design_parameters", &parameters)
+            .unwrap();
+        let projected = crate::design_v11::project(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &mut ir,
+            DecodeDepth::Design,
+            &HashMap::new(),
+            crate::design_v11::Reads::default(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        projected.derived_bases.charge(&ir, &mut losses);
         assert!(ir.design.features.is_empty());
         let code = F3dLossCode::FeatureDerivedBaseResultUnstated.kind();
-        assert_eq!(losses.len(), 1);
-        assert_eq!(losses[0].code, code);
+        let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
+        assert_eq!(
+            codes,
+            history.then_some(&code).into_iter().collect::<Vec<_>>()
+        );
     }
 }
