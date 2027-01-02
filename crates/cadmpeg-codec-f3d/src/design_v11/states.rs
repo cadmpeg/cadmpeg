@@ -3270,6 +3270,29 @@ impl PoseGap {
             ))
         })
     }
+
+    /// The loss of the evaluations from the position `from` on that take the
+    /// poses of an operation table whose entry at the cursor is not the current
+    /// placement. The states after the items `current` are the current state.
+    pub(super) fn uncaptured(
+        &self,
+        from: usize,
+        current: &BTreeSet<&FeatureId>,
+    ) -> Option<LossNote> {
+        let features = self
+            .evaluated
+            .iter()
+            .filter(|(position, feature)| *position >= from && !current.contains(feature))
+            .map(|(_, feature)| feature.as_str())
+            .collect::<BTreeSet<_>>();
+        (!features.is_empty()).then(|| {
+            F3dLossCode::HistoryStatePosesAssumed.note(format!(
+                "scope {}: the states after features {} take the poses that the operation table of each occurrence states, also where the current placement differs from the pose of the table at the saved timeline position: such an occurrence is taken to have moved after the last item, in a move that no item holds.",
+                self.definition,
+                join(features)
+            ))
+        })
+    }
 }
 
 fn open_after(entries: &[Entry<'_>], last: usize) -> bool {

@@ -78,7 +78,7 @@ fn toc_delimited_headers_need_a_directory_listing() {
     let mut data = b"#UGC_TOC 2 1 0 0\nListed 0 0 0\nOther 0 0 0\n".to_vec();
     let body_start = data.len();
     data.extend_from_slice(b"\xf1#Listed\nabc\xf1#Unlisted\ndef\xf1#Other\nghi");
-    let sections = super::super::scan_sections(&data, body_start).expect("sections");
+    let sections = super::super::scan_sections(&data, body_start);
     let names = sections
         .iter()
         .map(|section| section.section.raw_name.as_str())

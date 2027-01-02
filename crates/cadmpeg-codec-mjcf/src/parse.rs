@@ -2,7 +2,14 @@
 //! Bounded XML parser for `MuJoCo` MJCF models with `<compiler>`, `<default>`
 //! class inheritance, `<asset>` resources, `<worldbody>`, `<equality>`,
 //! `<actuator>`, and `<keyframe>`.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::collections::BTreeMap;
 
@@ -405,10 +412,9 @@ impl<'a> Parser<'a> {
     }
 
     fn tick_node(&mut self) -> Result<(), CodecError> {
-        let next = self
-            .visited_nodes
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("MJCF XML element count overflowed"))?;
+        let Some(next) = self.visited_nodes.checked_add(1) else {
+            return Err(CodecError::malformed("MJCF XML element count overflowed"));
+        };
         if next > MAX_NODES {
             return Err(CodecError::malformed(format!(
                 "MJCF model exceeds maximum element count of {MAX_NODES}"
@@ -529,8 +535,12 @@ impl<'a> Parser<'a> {
                 .split_ascii_whitespace()
                 .filter_map(|t| t.parse::<u8>().ok())
                 .collect();
-            if nums.len() == 2 && nums[0] <= nums[1] {
-                self.model.compiler.inertiagrouprange = [nums[0], nums[1]];
+            if let [lo, hi] = nums.as_slice() {
+                if lo <= hi {
+                    self.model.compiler.inertiagrouprange = [*lo, *hi];
+                } else {
+                    self.invalid_attr("compiler", "inertiagrouprange", range);
+                }
             } else {
                 self.invalid_attr("compiler", "inertiagrouprange", range);
             }
@@ -652,7 +662,7 @@ impl<'a> Parser<'a> {
             self.tick_node()?;
             match child.tag_name().name() {
                 "material" => self.parse_material(child),
-                "mesh" => self.parse_mesh(child)?,
+                "mesh" => self.parse_mesh(child),
                 "include" => {
                     let file = child.attribute("file").unwrap_or("<unnamed>");
                     self.model.losses.push(
@@ -694,7 +704,7 @@ impl<'a> Parser<'a> {
         );
     }
 
-    fn parse_mesh(&mut self, node: Node<'a, 'a>) -> Result<(), CodecError> {
+    fn parse_mesh(&mut self, node: Node<'a, 'a>) {
         let attrs = self.resolve_attrs(node, "mesh", "");
         let scale = attrs
             .get("scale")
@@ -724,7 +734,7 @@ impl<'a> Parser<'a> {
                     faces: Vec::new(),
                 },
             );
-            return Ok(());
+            return;
         }
 
         let mut vertices = Vec::new();
@@ -735,16 +745,18 @@ impl<'a> Parser<'a> {
             }
             let tri_count = nums.len() / 3;
             if tri_count > MAX_MESH_VERTICES {
-                return Err(CodecError::malformed(format!(
-                    "MJCF mesh \"{name}\" exceeds maximum vertex count of {MAX_MESH_VERTICES}"
-                )));
+                self.model
+                    .losses
+                    .push(MjcfLossCode::UnsupportedGeom.note(format!(
+                        "MJCF mesh \"{name}\" exceeds maximum vertex count of {MAX_MESH_VERTICES}"
+                    )));
+                return;
             }
+            let [sx, sy, sz] = scale;
             for chunk in nums.chunks_exact(3) {
-                vertices.push([
-                    chunk[0] * scale[0],
-                    chunk[1] * scale[1],
-                    chunk[2] * scale[2],
-                ]);
+                if let &[x, y, z] = chunk {
+                    vertices.push([x * sx, y * sy, z * sz]);
+                }
             }
         }
 
@@ -756,17 +768,21 @@ impl<'a> Parser<'a> {
             }
             let face_count = idxs.len() / 3;
             if face_count > MAX_MESH_FACES {
-                return Err(CodecError::malformed(format!(
-                    "MJCF mesh \"{name}\" exceeds maximum face count of {MAX_MESH_FACES}"
-                )));
+                self.model
+                    .losses
+                    .push(MjcfLossCode::UnsupportedGeom.note(format!(
+                        "MJCF mesh \"{name}\" exceeds maximum face count of {MAX_MESH_FACES}"
+                    )));
+                return;
             }
             for chunk in idxs.chunks_exact(3) {
-                faces.push([chunk[0], chunk[1], chunk[2]]);
+                if let &[a, b, c] = chunk {
+                    faces.push([a, b, c]);
+                }
             }
         }
 
         self.model.meshes.insert(name, MjcfMesh { vertices, faces });
-        Ok(())
     }
 
     fn parse_worldbody(&mut self, world: Node<'a, 'a>) -> Result<(), CodecError> {
@@ -940,9 +956,9 @@ impl<'a> Parser<'a> {
             }
             self.invalid_attr(tag, "quat", raw);
         } else if let Some(raw) = attrs.get("axisangle") {
-            if let Some(v) = parse_f64_array::<4>(raw) {
-                let angle = self.model.compiler.angle_to_radians(v[3]);
-                if let Some(q) = math::quat_from_axis_angle([v[0], v[1], v[2]], angle) {
+            if let Some([ax, ay, az, ang]) = parse_f64_array::<4>(raw) {
+                let angle = self.model.compiler.angle_to_radians(ang);
+                if let Some(q) = math::quat_from_axis_angle([ax, ay, az], angle) {
                     return q;
                 }
             }
@@ -1448,9 +1464,10 @@ impl<'a> Parser<'a> {
                             *slot = val;
                         }
                     }
-                    if polycoef[2].abs() > NON_LINEAR_COEF_TOL
-                        || polycoef[3].abs() > NON_LINEAR_COEF_TOL
-                        || polycoef[4].abs() > NON_LINEAR_COEF_TOL
+                    let [_, _, c2, c3, c4] = polycoef;
+                    if c2.abs() > NON_LINEAR_COEF_TOL
+                        || c3.abs() > NON_LINEAR_COEF_TOL
+                        || c4.abs() > NON_LINEAR_COEF_TOL
                     {
                         self.model
                             .losses
@@ -1479,17 +1496,16 @@ impl<'a> Parser<'a> {
                         .cloned()
                         .unwrap_or_else(|| "world".to_owned());
                     let relpose = attrs.get("relpose").and_then(|raw| {
-                        let Some(vals) = parse_f64_array::<7>(raw) else {
+                        let Some([px, py, pz, qw, qx, qy, qz]) = parse_f64_array::<7>(raw) else {
                             self.invalid_attr("weld", "relpose", raw);
                             return None;
                         };
-                        let Some(quat) = math::quat_normalize([vals[3], vals[4], vals[5], vals[6]])
-                        else {
+                        let Some(quat) = math::quat_normalize([qw, qx, qy, qz]) else {
                             self.invalid_attr("weld", "relpose", raw);
                             return None;
                         };
                         Some(Pose {
-                            pos: [vals[0], vals[1], vals[2]],
+                            pos: [px, py, pz],
                             quat,
                         })
                     });

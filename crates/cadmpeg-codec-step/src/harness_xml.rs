@@ -10,6 +10,7 @@
 
 use std::fmt::Write as _;
 
+use cadmpeg_core::xml::{escaped_xml, remove_omission_marks, XmlPlace};
 use cadmpeg_core::CodecError;
 use roxmltree::{Document, Node};
 
@@ -40,18 +41,7 @@ pub(crate) fn schema_version_from_namespace(ns: &str) -> Option<Ap242XmlSchemaVe
 }
 
 fn xml_escape(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
-        }
-    }
-    out
+    escaped_xml(raw, XmlPlace::Attribute)
 }
 
 fn fmt_f64(v: f64) -> String {
@@ -345,6 +335,11 @@ pub(crate) fn write_harness_xml(
 
     writeln!(out, "  </DataContainer>").map_err(fmt_err)?;
     writeln!(out, "</Uos>").map_err(fmt_err)?;
+    if remove_omission_marks(&mut out) {
+        return Err(CodecError::InvalidInput(
+            "a harness text holds characters that XML 1.0 has no form for".to_owned(),
+        ));
+    }
     Ok(out.into_bytes())
 }
 

@@ -335,7 +335,12 @@ impl<'a> DecodeContext<'a> {
             self.budget
                 .retained_allocation_failed(u64_from_index(count), operation)
         })?;
-        values.resize(count, value);
+        if let Some(rest) = count.checked_sub(1) {
+            for _ in 0..rest {
+                values.push(value.clone());
+            }
+            values.push(value);
+        }
         Ok(values)
     }
 

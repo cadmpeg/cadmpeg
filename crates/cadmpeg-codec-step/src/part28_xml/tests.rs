@@ -474,3 +474,60 @@ fn supports_href_entity_references() {
         "default"
     );
 }
+
+#[test]
+fn text_without_an_xml_form_is_refused() {
+    let options = StepWriteOptions {
+        author: "first\u{1}last".to_owned(),
+        ..StepWriteOptions::default()
+    };
+    let written = write_part28_xml(
+        &two_occurrence_assembly_ir(),
+        &Part28XmlProfile::ap242_ed3(),
+        &options,
+    );
+    assert!(matches!(written, Err(Part28XmlError::Codec { .. })));
+}
+
+#[test]
+fn header_text_is_written_as_text_and_not_as_part21_escapes() {
+    let options = StepWriteOptions {
+        author: "Zo\u{eb}'s \\ desk".to_owned(),
+        ..StepWriteOptions::default()
+    };
+    let written = write_part28_xml(
+        &two_occurrence_assembly_ir(),
+        &Part28XmlProfile::ap242_ed3(),
+        &options,
+    )
+    .expect("write Part 28 XML");
+    let text = String::from_utf8(written).expect("XML is UTF-8");
+    assert!(text.contains("<author>Zo\u{eb}'s \\ desk</author>"));
+}
+
+#[test]
+fn rejects_truncated_xml_and_invalid_hex_without_panicking() {
+    let profile = Part28XmlProfile::ap242_ed3();
+    let limits = Part28XmlLimits::default();
+    let valid = wrap_p28(
+        &default_attrs(),
+        "<ap:CARTESIAN_POINT id=\"i1\"><arg><str>o</str></arg><arg><list><real>0</real><real>0</real><real>0</real></list></arg></ap:CARTESIAN_POINT>",
+    );
+    let trimmed = valid.trim_end();
+    for prefix_len in [0, 1, 8, trimmed.len() / 2, trimmed.len() - 1] {
+        let err = decode_part28_xml(&trimmed.as_bytes()[..prefix_len], &profile, &limits)
+            .expect_err("truncated XML must fail");
+        assert!(
+            matches!(err, Part28XmlError::MalformedXml { .. }),
+            "prefix_len={prefix_len}: unexpected error {err:?}"
+        );
+    }
+    let bad_hex = wrap_p28(
+        &default_attrs(),
+        "<ap:CARTESIAN_POINT id=\"i1\"><arg><raw_str>ZZ</raw_str></arg></ap:CARTESIAN_POINT>",
+    );
+    assert!(matches!(
+        decode_part28_xml(bad_hex.as_bytes(), &profile, &limits).unwrap_err(),
+        Part28XmlError::InvalidValue { .. }
+    ));
+}

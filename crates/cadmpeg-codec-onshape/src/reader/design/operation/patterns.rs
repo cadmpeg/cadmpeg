@@ -77,11 +77,7 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         } else {
             None
         };
-        PatternLayout::Linear(LinearLayout {
-            seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
-            second,
-            ..LinearLayout::new(first)
-        })
+        PatternLayout::Linear(LinearLayout::repeating(first, second))
     } else {
         let axis = features::load(context.topology, source.ordinal, source.record)?
             .axis(source.record, "axis")?;

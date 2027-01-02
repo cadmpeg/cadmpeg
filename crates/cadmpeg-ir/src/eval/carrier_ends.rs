@@ -145,6 +145,25 @@ pub fn magnitude(points: &[Point3]) -> f64 {
         .fold(0.0, |largest, coordinate| largest.max(coordinate.abs()))
 }
 
+/// The allowance of part 10 between `positions`, where one of them is an end of
+/// an edge's curve or use-curve. `tolerances` are those of the edge and its
+/// vertices, and `fit` is that of a curve that is a cache. The sum is at least
+/// each of them, so no tolerance enters the floor again.
+#[must_use]
+pub fn curve_end_allowance(
+    linear: crate::scalar::PositiveLength,
+    tolerances: &[Option<f64>],
+    fit: Option<f64>,
+    positions: &[Point3],
+) -> f64 {
+    coincidence_allowance(
+        tolerance_in_force(linear, tolerances),
+        &[fit],
+        magnitude(positions),
+    )
+    .max(binding_allowance(linear, &[]))
+}
+
 fn surface_cache_fit(index: &crate::index::ModelIndex<'_>, surface: &str) -> Option<f64> {
     index
         .procedural_surface_for_surface(surface, crate::index::StandardIndex)
@@ -599,16 +618,12 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
             self.widened.get(vertices[0]).copied().or(*start_tol),
             self.widened.get(vertices[1]).copied().or(*end_tol),
         ];
-        let fit = self.fit(curve).map(FitTolerance::get);
-        let bound = coincidence_allowance(
-            tolerance_in_force(self.index.ir().tolerances.linear, &tolerances),
-            &[fit],
-            magnitude(&[at_start, at_end, *start, *end]),
-        )
-        .max(binding_allowance(
+        let bound = curve_end_allowance(
             self.index.ir().tolerances.linear,
-            &[tolerances[0], tolerances[1], tolerances[2], fit],
-        ));
+            &tolerances,
+            self.fit(curve).map(FitTolerance::get),
+            &[at_start, at_end, *start, *end],
+        );
         Ok(Some(MeasuredEnds {
             at: [at_start, at_end],
             vertices: [*start, *end],

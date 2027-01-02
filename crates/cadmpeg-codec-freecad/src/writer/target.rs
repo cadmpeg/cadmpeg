@@ -7,6 +7,8 @@
 //!
 //! [`Encoder::plan`]: cadmpeg_ir::codec::write::Encoder::plan
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
@@ -558,7 +560,7 @@ pub(super) fn retained_baseline<'a>(
     }
     let mut names = HashSet::new();
     let mut document_xml = None;
-    let mut entries = Vec::with_capacity(records.len());
+    let mut entries = Vec::new();
     for entry in records {
         if !names.insert(entry.name().to_owned()) {
             omitted.push(super::DUPLICATE_ENTRY, entry.id());

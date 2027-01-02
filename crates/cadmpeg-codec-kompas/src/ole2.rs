@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Legacy ASCON KOMPAS-3D OLE2 Compound File Binary (CFBF) property-set and
 //! bounded header/stream metadata extraction.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_container::compound::ledger::{stream_part, StreamLedger};
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
@@ -119,16 +126,20 @@ pub(crate) fn extract_ole2_metadata<'a>(
             meta.capped = true;
             break;
         }
-        scanned = scanned
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("OLE2 stream scan count overflow"))?;
+        let Some(next_scanned) = scanned.checked_add(1) else {
+            meta.capped = true;
+            break;
+        };
+        scanned = next_scanned;
         if let Some(view) = read_bounded_stream(ctx, snapshot, stream, ledger)? {
             let slice = view.window();
             let cap = slice.len().min(MAX_OLE_SCAN_BYTES);
             if slice.len() > MAX_OLE_SCAN_BYTES {
                 meta.capped = true;
             }
-            scan_binary_metadata(&slice[..cap], &mut meta);
+            if let Some(window) = slice.get(..cap) {
+                scan_binary_metadata(window, &mut meta);
+            }
         }
     }
 
@@ -154,7 +165,9 @@ pub(crate) fn summary_info_mentions_kompas(view: View<'_>) -> bool {
 /// KOMPAS-3D / ASCON signature markers.
 pub(crate) fn stream_bytes_mention_kompas(bytes: &[u8]) -> bool {
     let cap = bytes.len().min(MAX_OLE_SCAN_BYTES);
-    let window = &bytes[..cap];
+    let Some(window) = bytes.get(..cap) else {
+        return false;
+    };
     if xml::looks_like_kompas_xml(window) {
         return true;
     }
@@ -259,9 +272,8 @@ fn read_bounded_stream<'a>(
             entry.path()
         ))
     } else {
-        match snapshot.open(ctx, entry) {
+        match ctx.run_part(|| snapshot.open(ctx, entry))? {
             Ok(view) => return Ok(Some(view)),
-            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
             Err(error) => error,
         }
     };
@@ -478,7 +490,7 @@ fn collect_utf16le_runs(bytes: &[u8], out: &mut Vec<String>, budget: &WorkBudget
 fn extract_kompas_version(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
     let idx = lower.find("kompas-3d").or_else(|| lower.find("kompas"))?;
-    let rest = &text[idx..];
+    let rest = text.get(idx..)?;
     for token in rest.split(|ch: char| ch.is_ascii_whitespace() || ch == ';' || ch == ',') {
         let candidate = token
             .trim()
@@ -486,7 +498,7 @@ fn extract_kompas_version(text: &str) -> Option<String> {
             .trim_end_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '.');
         if !candidate.is_empty()
             && candidate.len() <= 24
-            && candidate.as_bytes()[0].is_ascii_digit()
+            && candidate.as_bytes().first().is_some_and(u8::is_ascii_digit)
             && candidate
                 .bytes()
                 .all(|b| b.is_ascii_digit() || b == b'.' || b == b'-')

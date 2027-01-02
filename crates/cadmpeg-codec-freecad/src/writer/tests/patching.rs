@@ -280,7 +280,7 @@ fn property_edits_use_value_order_when_raw_xml_is_identical() {
         owner: "test:object#owner".into(),
         name: "Values".into(),
         type_name: "App::PropertyStringList".into(),
-        family: crate::native::PropertyFamily::List,
+        family: crate::property_type::PropertyFamily::List,
         status: None,
         body: crate::native::PropertyBody::Persisted {
             values,
@@ -1132,7 +1132,7 @@ fn patch_document_refuses_overlapping_property_spans() {
         owner: "test:object#owner".into(),
         name: name.into(),
         type_name: "App::PropertyString".into(),
-        family: crate::native::PropertyFamily::Scalar,
+        family: crate::property_type::PropertyFamily::Scalar,
         status: None,
         body: crate::native::PropertyBody::Transient,
         order: 0,

@@ -39,6 +39,25 @@ fn level_plane(origin: Point3) -> SurfaceGeometry {
 }
 
 #[test]
+fn the_allowance_at_a_curve_end_is_the_sum_of_part_10_or_the_floor() {
+    let allowance = |linear: f64, tolerances: &[Option<f64>], fit| {
+        super::curve_end_allowance(
+            crate::scalar::PositiveLength::new(linear).expect("a positive length"),
+            tolerances,
+            fit,
+            &[Point3::new(0.0, -16.0, 0.0), Point3::new(1.0, 2.0, 3.0)],
+        )
+    };
+    let rounding = 2.0_f64.powi(-40);
+    let sum = allowance(1.0e-6, &[Some(0.03), None, Some(0.02)], Some(0.04));
+    assert!((sum - (0.07 + rounding)).abs() < 1.0e-16);
+    assert_eq!(allowance(1.0e-6, &[None, None, None], None), 0.01);
+    assert_eq!(allowance(1.0e-6, &[Some(0.004)], Some(0.005)), 0.01);
+    let linear = allowance(0.5, &[None, Some(0.1)], None);
+    assert!((linear - (0.5 + rounding)).abs() < 1.0e-15);
+    assert_eq!(allowance(0.5, &[Some(0.1)], None), 0.5);
+}
+
 fn raw_nurbs_domain_is_not_treated_as_edge_trim() {
     let pcurve = Pcurve {
         id: "test:model:pcurve#pcurve"

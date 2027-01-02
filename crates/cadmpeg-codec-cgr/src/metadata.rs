@@ -2,6 +2,8 @@
 //! `CATPropertySets` summary metadata and `CATPreview` JPEG thumbnail parsing.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::bytes::take_at;
@@ -389,7 +391,7 @@ pub(crate) fn parse_preview(bytes: &[u8]) -> Option<PreviewInfo> {
         if next_at >= body.len() {
             break;
         }
-        if body[at] != 0xff {
+        if body.get(at) != Some(&0xff) {
             if in_entropy {
                 at = next_at;
                 continue;

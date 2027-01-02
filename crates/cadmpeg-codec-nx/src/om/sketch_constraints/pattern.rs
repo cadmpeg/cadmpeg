@@ -2,6 +2,7 @@
 //! Parser and verifier for entity-list-free non-zero-pitch `(0x27, 0x2a)`
 //! sketch pattern records and auxiliary `(0x28, 0x01)` pitch-parameter records.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeSet;
@@ -49,7 +50,7 @@ fn read_ref_list(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<Vec<us
     }
     *at = at.checked_add(1)?;
     let count = read_list_len(bytes, at)?;
-    let mut out = Vec::with_capacity(count);
+    let mut out = Vec::new();
     for _ in 0..count {
         match read_model_ref(bytes, at, self_idx)? {
             ModelRef::Index(idx) => out.push(idx),
@@ -87,7 +88,7 @@ pub(super) fn parse_pattern_constraint_record(
     }
     at = at.checked_add(1)?;
     let inst_count = read_list_len(rest, &mut at)?;
-    let mut instances = Vec::with_capacity(inst_count);
+    let mut instances = Vec::new();
     for _ in 0..inst_count {
         // Metadata ref preceding the instance entity list.
         match read_model_ref(rest, &mut at, self_idx)? {
@@ -423,7 +424,7 @@ pub(super) fn decode_pattern_constraint(
     if rec.pitch2 != 0.0 || rec.seeds.is_empty() || rec.instances.is_empty() {
         return ConstraintOutcome::Unread;
     }
-    let mut seed_curves = Vec::with_capacity(rec.seeds.len());
+    let mut seed_curves = Vec::new();
     let mut used = BTreeSet::new();
     for &idx in &rec.seeds {
         let Some(entry) = resolve_entity_curve(env, idx) else {
@@ -434,14 +435,14 @@ pub(super) fn decode_pattern_constraint(
         }
         seed_curves.push(entry);
     }
-    let mut inst_curves = Vec::with_capacity(rec.instances.len());
+    let mut inst_curves = Vec::new();
     let mut seen_steps = BTreeSet::new();
     for inst in &rec.instances {
         let step = i32::from(inst.idx_a);
         if step <= 0 || !seen_steps.insert(step) || inst.entities.len() != seed_curves.len() {
             return ConstraintOutcome::Unread;
         }
-        let mut ents = Vec::with_capacity(inst.entities.len());
+        let mut ents = Vec::new();
         for &idx in &inst.entities {
             let Some(entry) = resolve_entity_curve(env, idx) else {
                 return ConstraintOutcome::Unread;

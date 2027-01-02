@@ -19,6 +19,7 @@ macro_rules! putln {
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::target::TargetDescriptor;
+use cadmpeg_core::xml::{escaped_xml, remove_omission_marks, XmlPlace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions,
@@ -31,6 +32,7 @@ use cadmpeg_ir::products::ProductDefinitionKind;
 use serde::de::DeserializeOwned;
 
 use crate::dialect::{registry_ids::QIF_3_0, QIF3_NAMESPACE};
+use crate::loss::QifLossCode;
 use crate::model::{
     QifCharacteristicRecord, QifDatumRecord, QifDocumentRecord, QifExchangeDocument,
     QifFeatureRecord, QifPlan, QifPlanActionKind, QifPlanElement, QifPlanRecord, QifPlanRef,
@@ -105,7 +107,8 @@ pub(crate) fn encode(
         .transpose()?
         .unwrap_or_else(|| synthesize_from_neutral(input.ir()));
 
-    let xml = write_qif_xml(&exchange, input.ir());
+    let mut xml = write_qif_xml(&exchange, input.ir());
+    let characters_omitted = remove_omission_marks(&mut xml);
     let mut native_dispositions = NativeDispositions::dropped("which the QIF writer does not emit");
     for &arena_name in ALL_ARENAS {
         native_dispositions.arena("qif", arena_name, NativeDisposition::Written);
@@ -117,6 +120,13 @@ pub(crate) fn encode(
         ArenaCoverage::Declared(COVERAGE),
         native_dispositions,
     );
+    if characters_omitted {
+        body.losses.push(
+            QifLossCode::TextCharactersOmitted.note(
+                "a text holds characters that XML 1.0 has no form for; the document omits them",
+            ),
+        );
+    }
     body.notes.push(
         "QIF 3.0 XML synthesized from typed QIF exchange records and neutral product structure"
             .to_owned(),
@@ -1488,29 +1498,9 @@ fn opt_elem(out: &mut String, indent: usize, tag: &str, val: Option<&str>) {
 }
 
 fn escape_text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(ch),
-        }
-    }
-    out
+    escaped_xml(s, XmlPlace::Content)
 }
 
 fn escape_attr(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
-        }
-    }
-    out
+    escaped_xml(s, XmlPlace::Attribute)
 }

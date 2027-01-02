@@ -243,11 +243,8 @@ pub(super) fn rectangular(
         }
         run(stored, axis, record, direction, source)
     });
-    let layout = PatternLayout::Linear(LinearLayout {
-        seed_only: Some(Dimension::Literal(false)),
-        second: Some(second?),
-        ..LinearLayout::new(first?)
-    });
+    let second = second?;
+    let layout = PatternLayout::Linear(LinearLayout::repeating(first?, Some(second)));
     let run = source.scope.component_pattern.as_ref();
     let is_component_pattern = run.is_some()
         || matches!(
