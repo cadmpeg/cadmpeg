@@ -13,7 +13,8 @@ use crate::test_support::history::{
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalFaceSample, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
+    AsmHistoricalCarrierBinding, AsmHistoricalFaceSample, AsmHistoricalTopology, AsmHistory,
+    HistoricalFaceSurface, SharedHistoricalNurbsSurface,
 };
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
@@ -32,6 +33,7 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::{
 };
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::HashMap;
 
@@ -90,6 +92,10 @@ fn other_component_facing(twin: Option<f64>, reversed: bool) -> AsmHistory {
         });
     }
     topology.face_samples = samples.into();
+    component_with(topology)
+}
+
+fn component_with(topology: AsmHistoricalTopology) -> AsmHistory {
     history(
         "a",
         vec![
@@ -655,6 +661,94 @@ fn a_two_sided_extrude_keeps_the_face_that_its_own_history_names() {
     );
     assert!(faces.is_empty());
     assert_eq!(operand.resolved_face_slots, [500]);
+}
+
+/// A spline face over the plane at `z`.
+fn add_spline(topology: &mut AsmHistoricalTopology, face: i64, z: f64) {
+    topology.faces.push(face);
+    topology.surfaces.push(face + 10000);
+    topology.face_surfaces.push(AsmHistoricalCarrierBinding {
+        entity: face,
+        carrier: face + 10000,
+    });
+    let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let rows = [0.0, 1.0].map(|x| [0.0, 1.0].map(|y| Point3::new(x, y, z + x * y)).to_vec());
+    let lanes = NurbsSurfaceLanes::new(rows.to_vec(), None);
+    let surface = NurbsSurface::from_lanes(axis(), axis(), lanes, false).unwrap();
+    topology.face_samples.push(AsmHistoricalFaceSample {
+        face,
+        surface: HistoricalFaceSurface::Nurbs(SharedHistoricalNurbsSurface(std::sync::Arc::new(
+            surface,
+        ))),
+        reversed: false,
+    });
+}
+
+/// The history of the Extrude holds a face with the names of the target in the
+/// place that the target has in its own component, 7 mm from its stored place.
+#[test]
+fn a_made_face_on_the_spline_surface_of_a_target_confirms_an_end_of_either_side() {
+    let end = |offset| TravelEnd::Faces {
+        group: GROUP.into(),
+        offset: Some(offset),
+    };
+    let distance = || TravelEnd::Distance {
+        length: 3.0,
+        drafted: false,
+    };
+    for (sides, made, earlier, is_elsewhere) in [
+        (TravelSides::One(end(0.0)), 7.0, None, true),
+        (TravelSides::Two(end(0.0), distance()), 7.0, None, true),
+        (TravelSides::Two(distance(), end(0.0)), 7.0, None, true),
+        (TravelSides::Two(end(0.0), distance()), 0.0, None, false),
+        (TravelSides::Two(end(0.0), distance()), 7.5, None, false),
+        (TravelSides::Two(end(1.0), distance()), 7.0, None, false),
+        (
+            TravelSides::Two(end(0.0), distance()),
+            7.0,
+            Some(7.0),
+            false,
+        ),
+    ] {
+        let case = format!("{sides:?} {made} {earlier:?}");
+        let mut target = tetrahedron_topology();
+        target.faces.clear();
+        target.surfaces.clear();
+        add_spline(&mut target, 100, 0.0);
+        target
+            .persistent_subentity_tags
+            .push(face_name_tag(100, "face0", &[0]));
+        let mut before = AsmHistoricalTopology::default();
+        add_spline(&mut before, 600, 0.0);
+        if let Some(z) = earlier {
+            add_spline(&mut before, 601, z);
+        }
+        let mut after = before.clone();
+        add_spline(&mut after, 700, made);
+        let own = history("b", vec![state(2, after), state(1, before)]);
+        let mut operand = operand();
+        operand.recipe_references[0].candidate_faces =
+            vec![cadmpeg_f3d_native::ids::brep_face_id(600)];
+        operand.resolved_active_face = None;
+        operand.resolved_face_slots = vec![600];
+        let travel = travel(DesignExtrudeOperation::NewBody, sides);
+        let source = (source_scope(SOURCE_RECORD, 3), Some("a"));
+        let faces = run_travel(
+            OWN,
+            std::slice::from_ref(&source),
+            &[component_with(target), own],
+            &mut operand,
+            ((travel, DesignExtrudeFaceRole::Termination), AUTHORED),
+            &Withdrawn::new(),
+        );
+        let read = faces
+            .iter()
+            .map(|(_, face)| (face.brep_source.as_str(), face.face.slot, face.by_own_name));
+        let expected = is_elsewhere.then_some(("a.smbh", 100, false));
+        assert_eq!(read.collect::<Vec<_>>(), Vec::from_iter(expected), "{case}");
+        let kept = if is_elsewhere { Vec::new() } else { vec![600] };
+        assert_eq!(operand.resolved_face_slots, kept, "{case}");
+    }
 }
 
 /// Bind an Extrude that starts `offset` from the face in [`other_component`],

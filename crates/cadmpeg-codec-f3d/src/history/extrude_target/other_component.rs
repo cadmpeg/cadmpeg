@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
@@ -42,6 +43,7 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceR
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 pub(crate) mod profile;
+mod spline_end;
 pub(crate) mod vertex;
 
 pub(crate) struct Inputs<'a> {
@@ -205,9 +207,11 @@ pub(crate) fn state(scopes: &mut [DesignParameterScope], faces: LimitFaces) {
 /// face of the other component with which a stored end cap agrees. An end whose
 /// operand selects no face in the history of the Extrude, and whose recipe
 /// names no face there with which a stored plane agrees, is in the other
-/// component too, where its recipe names a face there. The operand of such an
-/// end keeps no face until [`bind`] gives back the copy of the target that the
-/// history of the Extrude can hold.
+/// component too, where its recipe names a face there. The cap of one side can
+/// lie in the plane of the end of the other, so the one proof of an end of a
+/// two-sided Extrude is a face that the Extrude makes on the spline surface of
+/// the target. The operand of a confirmed end keeps no face until [`bind`] gives
+/// back the copy of the target that the history of the Extrude can hold.
 pub(crate) fn confirm(
     extrusions: &[Extrusion<'_>],
     operands: &mut [DesignFaceOperand],
@@ -220,10 +224,7 @@ pub(crate) fn confirm(
     }
     let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.order);
     for extrusion in extrusions {
-        // The cap of one side can lie in the plane of the end of the other.
-        let TravelSides::One(TravelEnd::Faces { .. }) = &extrusion.travel.sides else {
-            continue;
-        };
+        let one_sided = matches!(extrusion.travel.sides, TravelSides::One(_));
         for (group, limit) in inputs.ends(extrusion) {
             let Some(places) = confirmed.get_mut(&group.id) else {
                 continue;
@@ -243,8 +244,10 @@ pub(crate) fn confirm(
             let own = selected_slot(operand);
             let selects_none =
                 operand.resolved_face_slots.is_empty() && operand.resolved_active_face.is_none();
-            let unproven = || selects_none && !inputs.ends_at_named(extrusion, operand, limit);
-            if face.is_some_and(|(_, agrees)| agrees || unproven()) {
+            let unproven =
+                || one_sided && selects_none && !inputs.ends_at_named(extrusion, operand, limit);
+            let confirms = |face: &DesignExtrudeLimitFace| one_sided || is_spline(face);
+            if face.is_some_and(|(face, agrees)| agrees && confirms(&face) || unproven()) {
                 places.confirmed = Some(ConfirmedEnd {
                     own_copy: own.filter(|slot| inputs.ends_at_own(extrusion, *slot, limit)),
                 });
@@ -418,7 +421,8 @@ impl Inputs<'_> {
     }
 
     /// The face of a limit in `state`, and whether the stored caps of the
-    /// Extrude agree with its plane.
+    /// Extrude agree with its plane, or a face that it makes with its spline
+    /// surface.
     fn face_in(
         &self,
         (history, state): (&AsmHistory, &AsmDeltaState),
@@ -443,6 +447,7 @@ impl Inputs<'_> {
             FaceLimit::Start(_) => self.new_planes(extrusion),
             FaceLimit::End(_) => self.caps(extrusion),
         };
+        let splines = std::cell::OnceCell::new();
         let agrees = |slot| {
             let placement = placement?;
             match limit {
@@ -452,6 +457,11 @@ impl Inputs<'_> {
                 }
                 FaceLimit::End(offset) => {
                     let offset = offset?;
+                    if let Some(surface) = spline_end::of_face(&topology, slot) {
+                        let shown = splines.get_or_init(|| self.splines(extrusion));
+                        let ends = shown.end_on(surface, placement, self.linear_tolerance);
+                        return Some(offset == 0.0 && ends);
+                    }
                     let target = moved(end_plane(&topology, slot, offset)?, placement)?;
                     Some(self.ends_at(&caps, target, offset))
                 }
@@ -816,6 +826,10 @@ fn has_current_result(scope: &DesignParameterScope) -> bool {
     scope
         .tail_flags
         .is_none_or(|flags| !flags.no_result && !flags.rolled_back)
+}
+
+fn is_spline(face: &DesignExtrudeLimitFace) -> bool {
+    matches!(face.face.witness.surface, Some(InlineSurface::Nurbs(_)))
 }
 
 /// The plane of the face `slot` that ends an Extrude at `offset` from it. The
