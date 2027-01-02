@@ -2,8 +2,8 @@
 //! Regions without work for the step that the stored rings pick or leave out.
 
 use super::{
-    block, body, lines, names, regions_with_names, unread, AsmHistoricalTopology,
-    SketchProfileRegion, UNREAD,
+    block, body, lines, names, regions_by, unread, AsmHistoricalTopology, SketchProfileRegion,
+    Undecided, UNREAD,
 };
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::profile_select::ring_names::RingNames;
@@ -16,6 +16,8 @@ use std::collections::BTreeSet;
 
 /// A curve with its traversal flag, its piece ordinal, and its piece count.
 type Member = (&'static str, bool, [u32; 2]);
+
+type Shown = Option<(BTreeSet<BTreeSet<String>>, usize)>;
 
 /// The rings of the first, second, and fourth of four cells. The bottom line
 /// runs from the first cell to the last one, the top line back, and the lines
@@ -42,24 +44,31 @@ const FOURTH: [Member; 4] = [
 /// The regions of a Cut that takes the second and the fourth cell, while the
 /// first and the third one lie over air, with the number of regions that the
 /// rings rule out.
-fn cut(rings: &[[Member; 4]]) -> Option<(BTreeSet<BTreeSet<String>>, usize)> {
+fn cut(rings: &[[Member; 4]]) -> Shown {
     cut_beside(rings, 0.0)
 }
 
 /// As [`cut`], with a square whose left side is at `square`, unless this is 0.
-fn cut_beside(rings: &[[Member; 4]], square: f64) -> Option<(BTreeSet<BTreeSet<String>>, usize)> {
+fn cut_beside(rings: &[[Member; 4]], square: f64) -> Shown {
+    cut_by(rings, square, Undecided::Refused)
+}
+
+/// As [`cut_beside`], with the given reading of the regions that the rings
+/// decide neither way.
+fn cut_by(rings: &[[Member; 4]], square: f64, undecided: Undecided) -> Shown {
     let blocks = [
         block(10, [3.0, 6.0], -1.0, 2.0),
         block(11, [9.0, 12.0], -1.0, 2.0),
     ];
-    cut_between(rings, square, [body(&blocks), body(&[])])
+    cut_between(rings, square, undecided, [body(&blocks), body(&[])])
 }
 
 fn cut_between(
     rings: &[[Member; 4]],
     square: f64,
+    undecided: Undecided,
     states: [AsmHistoricalTopology; 2],
-) -> Option<(BTreeSet<BTreeSet<String>>, usize)> {
+) -> Shown {
     let mut entities = lines(&[
         ("bottom", (0.0, 0.0), (12.0, 0.0)),
         ("right", (12.0, 0.0), (12.0, 1.0)),
@@ -99,7 +108,12 @@ fn cut_between(
         DesignExtrudeOperation::Cut,
         TravelSides::One(TravelEnd::ThroughAll),
     );
-    let (regions, ruled_out) = regions_with_names(&entities, states, &through, Some(&rings))?;
+    let (regions, ruled_out) = regions_by(
+        &entities,
+        states.into(),
+        &through,
+        (Some(&rings), undecided),
+    )?;
     let curves = regions.iter().map(|region| {
         let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
             panic!("trimmed region");
@@ -136,9 +150,9 @@ fn rings_pick_no_region_under_an_unread_face() {
     ];
     let cells = [FIRST, SECOND, FOURTH];
     let read = [body(&blocks), body(&[beside])];
-    assert!(cut_between(&cells, 0.0, read).is_some());
+    assert!(cut_between(&cells, 0.0, Undecided::Refused, read).is_some());
     let hidden = [unread(&blocks, UNREAD), unread(&[beside], UNREAD)];
-    assert_eq!(cut_between(&cells, 0.0, hidden), None);
+    assert_eq!(cut_between(&cells, 0.0, Undecided::Refused, hidden), None);
 }
 
 #[test]
@@ -188,4 +202,26 @@ fn the_hole_of_a_region_that_the_rings_pick_is_not_picked() {
     let picked = cells.map(|ring| BTreeSet::from(ring.map(|(name, ..)| name.to_owned())));
     let rings = [FIRST, SECOND, FOURTH, hole];
     assert_eq!(cut_beside(&rings, 1.0), Some((BTreeSet::from(picked), 2)));
+}
+
+#[test]
+fn a_region_with_a_named_side_and_none_against_it_is_assumed_to_be_picked() {
+    let changed = with_top_and_bottom(FIRST, [[1, 3], [3, 3]]);
+    let cells = [FIRST, SECOND, FOURTH];
+    let picked = cells.map(|ring| BTreeSet::from(ring.map(|(name, ..)| name.to_owned())));
+    assert_eq!(
+        cut_by(&[changed, SECOND, FOURTH], 0.0, Undecided::Assumed),
+        Some((BTreeSet::from(picked), 1))
+    );
+}
+
+/// The left line bounds the first cell alone, and its ring gives the area to the
+/// outside of the cell.
+#[test]
+fn a_region_that_the_rings_name_from_the_wrong_side_is_not_assumed() {
+    let against = FIRST.map(|(name, reversed, piece)| (name, !reversed, piece));
+    assert_eq!(
+        cut_by(&[against, SECOND, FOURTH], 0.0, Undecided::Assumed),
+        None
+    );
 }

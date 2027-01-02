@@ -7,6 +7,7 @@ use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::product_state::{self, documents, marked_arrangements, occurrence};
 
 use crate::compare::{compare, CompareOptions, Comparison, Operand, Pairing, Rule, Verdict};
 use crate::reason::CompareCause;
@@ -475,4 +476,90 @@ fn disjoint_bodies_evaluate_only_overlapping_pairs() {
     assert_eq!(result.verdict(), Verdict::Agree);
     assert_eq!(result.pairs().len(), 40);
     assert_eq!(result.work().used(), 40);
+}
+
+/// A placement that the document does not state, and one that it leaves open,
+/// compare as `measure` places them, and no agreement rests on them
+/// (`measurement.md`, Comparison causes).
+#[test]
+fn a_document_that_does_not_settle_its_instances_agrees_with_no_document() {
+    let document = |name: &str| {
+        let mut documents = documents().into_iter();
+        let stated = documents.find(|stated| stated.name == name);
+        stated.expect("the document").ir
+    };
+    let settled = document("suppressed by the active configuration");
+    let result = comparison(&settled, &settled);
+    assert_eq!(result.verdict(), Verdict::Agree);
+
+    let mut marked = settled.clone();
+    product_state::mark(&mut marked, "open");
+    for open in [marked, document("an unstated placement")] {
+        let result = comparison(&open, &open);
+        assert_eq!(result.verdict(), Verdict::Inconclusive);
+        assert_eq!(
+            result.inconclusive_causes(),
+            &[CompareCause::InstanceUnsettled]
+        );
+        let mut grown = open.clone();
+        let shift = FiniteVector3::new(Vector3::new(5.0, 0.0, 0.0)).expect("finite");
+        grown.geometry.bodies[0].transform = Some(Transform::identity().with_translation(shift));
+        assert_eq!(comparison(&open, &grown).verdict(), Verdict::Disagree);
+    }
+}
+
+/// The marked arrangement is in force in an instance of each document
+/// (`cadir-v11.md` §5.11).
+#[test]
+fn no_agreement_rests_on_a_marked_arrangement() {
+    for held in marked_arrangements() {
+        let result = comparison(&held.ir, &held.ir);
+        assert_eq!(result.verdict(), Verdict::Inconclusive, "{}", held.name);
+        assert_eq!(
+            result.inconclusive_causes(),
+            &[CompareCause::InstanceUnsettled],
+            "{}",
+            held.name
+        );
+    }
+}
+
+/// A difference decides the verdict, and each row keeps its own result
+/// (`measurement.md`, Comparison causes). The occurrence that moves is settled
+/// in each document.
+#[test]
+fn a_difference_outside_an_open_instance_is_a_difference() {
+    let mut documents = documents().into_iter();
+    let unstated = documents.find(|stated| stated.name == "an unstated placement");
+    let unstated = (unstated.expect("the document").ir, "short-1");
+    let mut marked = marked_arrangements().into_iter();
+    let marked = marked.find(|held| held.name == "an occurrence uses it");
+    let marked = (marked.expect("the document").ir, "rig-3");
+    for (ir, key) in [unstated, marked] {
+        let mut moved = ir.clone();
+        let mut occurrences = moved.model.occurrences.iter_mut();
+        let settled = occurrences.find(|held| held.id == occurrence(key));
+        let settled = settled.expect("the occurrence");
+        let shift = FiniteVector3::new(Vector3::new(0.0, 5.0, 0.0)).expect("finite");
+        let shift = Transform::identity().with_translation(shift);
+        let stated = settled.transform.expect("a placement");
+        settled.transform = Some(shift.compose(stated).expect("a placement"));
+        let result = comparison(&ir, &moved);
+        assert_eq!(result.verdict(), Verdict::Disagree, "{key}");
+        assert_eq!(
+            document_row(&result, "instances").agrees(),
+            Some(true),
+            "{key}"
+        );
+        let placement = document_row(&result, "instance_placement");
+        assert_eq!(placement.agrees(), Some(false), "{key}");
+        assert!((placement.difference().expect("a deviation") - 5.0).abs() < 1e-9);
+        assert_eq!(result.pairs().len(), ir.geometry.bodies.len(), "{key}");
+        for pair in result.pairs() {
+            let rows = pair.quantities().iter();
+            let volume = rows.clone().find(|row| row.quantity() == "volume");
+            assert_eq!(volume.expect("the row").agrees(), Some(true), "{key}");
+            assert!(rows.clone().all(|row| row.agrees() == Some(true)), "{key}");
+        }
+    }
 }

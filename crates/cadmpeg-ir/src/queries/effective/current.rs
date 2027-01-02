@@ -5,25 +5,27 @@
 //! An instance is resolved as [`CadIr::effective_transform`] resolves it. A
 //! definition is entered once for each context that decides what lies below
 //! it, and two contexts that show the same content give one entry, so the
-//! work and the result grow with what differs and not with the paths.
+//! work and the result grow with what differs and not with the paths. What
+//! leaves the values of an instance open is a part of that context and of that
+//! content.
 
 use std::collections::{HashMap, HashSet};
 
 use super::super::configured::configured_statements;
-use super::{Below, EditError, Level, PathResolver};
+use super::{Below, Level, PathResolver};
 use crate::design::ids::{ArrangementId, ConfigurationId};
 use crate::design::nested_override::RepresentationRef;
-use crate::design::scope::DesignScope;
 use crate::design::selection::OccurrencePath;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::products::{Occurrence, ProductDefinition, RepresentationContent};
 use crate::queries::design::first_by;
 use crate::queries::presence::{Absence, Presence};
+use crate::queries::{Standing, Unsettled};
 use crate::transform::Transform;
 use crate::CadIr;
 
 /// The product that a document shows in its current state.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct CurrentProducts<'ir> {
     /// What the instances show, each entry after those that it places.
     pub definitions: Vec<CurrentDefinition<'ir>>,
@@ -32,12 +34,9 @@ pub struct CurrentProducts<'ir> {
     pub tops: Vec<usize>,
     /// The definitions that some state of the document places and its current
     /// state does not. They are parts of another state, and not parts that
-    /// the document stores and places nowhere.
-    pub elsewhere: Vec<&'ir ProductDefinition>,
-    /// Why the document does not state the current state in full, each reason
-    /// with the first instance below which it holds. What does not resolve
-    /// is left out there, and the values under it show.
-    pub unresolved: Vec<(Vec<&'ir OccurrenceId>, EditError)>,
+    /// the document stores and places nowhere. An occurrence whose prototype
+    /// is open can place any of them.
+    pub elsewhere: Standing<'ir, Vec<&'ir ProductDefinition>>,
 }
 
 /// A definition as some of its instances show it.
@@ -47,7 +46,7 @@ pub struct CurrentDefinition<'ir> {
     /// lists are those of its full content, and not what the instances show.
     pub stored: &'ir ProductDefinition,
     /// The bodies that the instances show.
-    pub bodies: &'ir [BodyId],
+    pub bodies: Standing<'ir, &'ir [BodyId]>,
     /// The occurrences that the instances show, and those that are out of
     /// the product.
     pub occurrences: Vec<CurrentOccurrence<'ir>>,
@@ -59,6 +58,14 @@ pub struct CurrentOccurrence<'ir> {
     /// The record of the occurrence. Its placement, prototype, suppression
     /// and visibility are base values, and not those of the current state.
     pub stored: &'ir Occurrence,
+    /// Its current values. One record leaves all of them open, with those of
+    /// each occurrence below it.
+    pub state: Standing<'ir, OccurrenceState<'ir>>,
+}
+
+/// The current values of an occurrence.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OccurrenceState<'ir> {
     /// The placement in the owner.
     pub placement: Placement,
     /// Whether the occurrence is visible; `None` where nothing states it.
@@ -87,7 +94,8 @@ pub enum Placement {
 /// What an instance shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Shows {
-    /// The entry of [`CurrentProducts::definitions`] at this index.
+    /// The entry at this index of the definitions of the product, or of those
+    /// of the instance.
     Definition(usize),
     /// Nothing: the instance is out of the product.
     Nothing(Absence),
@@ -98,7 +106,8 @@ pub enum Shows {
 }
 
 impl<'ir> CurrentProducts<'ir> {
-    /// The instance that `path` reaches from a top, by its occurrences.
+    /// The instance that `path` reaches from a top, by its occurrences, through
+    /// the parts that the records hold.
     #[must_use]
     pub fn at(&self, path: &[&OccurrenceId]) -> Option<&CurrentOccurrence<'ir>> {
         let (last, above) = path.split_last()?;
@@ -106,23 +115,24 @@ impl<'ir> CurrentProducts<'ir> {
             (self.definitions[entry].occurrences.iter()).find(|held| &held.stored.id == id)
         };
         self.tops.iter().find_map(|&top| {
-            let entry = above
-                .iter()
-                .try_fold(top, |entry, id| match find(entry, id)?.shows {
+            let entry = above.iter().try_fold(top, |entry, id| {
+                match find(entry, id)?.state.or_as_held().shows {
                     Shows::Definition(child) => Some(child),
                     Shows::Nothing(_) | Shows::Unheld | Shows::Cyclic => None,
-                })?;
+                }
+            })?;
             find(entry, last)
         })
     }
 
-    /// The occurrences of the product by what they place.
+    /// The occurrences of the product by what the records hold that they
+    /// place.
     pub(crate) fn holders(&self) -> Holders<'ir> {
         let mut holders = Holders::default();
         for (entry, definition) in self.definitions.iter().enumerate() {
             for (index, occurrence) in definition.occurrences.iter().enumerate() {
                 let held = Held { entry, index };
-                match occurrence.shows {
+                match occurrence.state.or_as_held().shows {
                     Shows::Nothing(_) => continue,
                     Shows::Definition(child) => {
                         holders.placing.entry(child).or_default().push(held);
@@ -160,16 +170,23 @@ pub(crate) struct Holders<'ir> {
 /// One instance of a document in its current state, and what is inside it.
 #[derive(Debug)]
 pub struct CurrentInstance<'ir> {
+    /// What its path leads to.
+    pub shown: Standing<'ir, ShownInstance<'ir>>,
+    /// What is inside the instance, each entry after those that it places.
+    pub definitions: Vec<CurrentDefinition<'ir>>,
+}
+
+/// What the path of an instance leads to.
+#[derive(Debug)]
+pub struct ShownInstance<'ir> {
     /// The placement of each occurrence of its path in its owner.
     pub placements: Vec<Placement>,
     /// The definition in force at its last occurrence.
     pub prototype: &'ir ProductDefinitionId,
-    /// The entry of [`Self::products`] that it shows; `None` where the
-    /// document does not hold its prototype, or where the instance is inside
-    /// that definition.
+    /// The entry of [`CurrentInstance::definitions`] that it shows; `None` where
+    /// the document does not hold its prototype, or where the instance is
+    /// inside that definition.
     pub entry: Option<usize>,
-    /// What is inside the instance.
-    pub products: CurrentProducts<'ir>,
 }
 
 /// What decides the content of an instance and is not a statement for one
@@ -178,8 +195,9 @@ pub struct CurrentInstance<'ir> {
 struct Context<'ir> {
     shown: Shown<'ir>,
     scope: Option<&'ir ProductDefinitionId>,
-    configuration: Option<ConfigurationId>,
+    configuration: Option<&'ir ConfigurationId>,
     arrangements: Vec<&'ir ArrangementId>,
+    unsettled: Option<Unsettled<'ir>>,
 }
 
 /// The part of a definition that an instance shows.
@@ -192,9 +210,10 @@ struct Shown<'ir> {
 
 type Content<'ir> = (
     &'ir ProductDefinitionId,
-    &'ir [BodyId],
+    Standing<'ir, &'ir [BodyId]>,
     Vec<(
         &'ir OccurrenceId,
+        Option<Unsettled<'ir>>,
         &'ir ProductDefinitionId,
         Option<[u64; 12]>,
         [Option<bool>; 3],
@@ -206,6 +225,8 @@ type Content<'ir> = (
 struct Frame<'ir> {
     definition: &'ir ProductDefinition,
     shown: Shown<'ir>,
+    /// What leaves open that the instance shows the definition.
+    unsettled: Option<Unsettled<'ir>>,
     below: Below<'ir>,
     context: Option<Context<'ir>>,
     /// The number of its occurrences that the walk has read.
@@ -228,7 +249,7 @@ struct Walk<'ir, 'x> {
     ids: Vec<&'ir OccurrenceId>,
     /// Whether the walk goes into the instances that are out of the product.
     through_absent: bool,
-    products: CurrentProducts<'ir>,
+    entries: Vec<CurrentDefinition<'ir>>,
 }
 
 impl CadIr {
@@ -240,7 +261,9 @@ impl CadIr {
 
     /// The one path to `occurrence` from a root definition in the current
     /// state, by its occurrences, where `above` lists the last of those above
-    /// it. The path can go through instances that are out of the product.
+    /// it. The path can go through instances that are out of the product, and
+    /// it follows the parts that the records hold: [`CadIr::current_instance`]
+    /// says whether the document leaves one of them open.
     /// `None` where there is no such path, and where there are several.
     #[must_use]
     pub fn path_from_root(
@@ -264,7 +287,7 @@ impl CadIr {
             entry = held.entry;
         }
         path.reverse();
-        let mut shows = products.occurrence(first).shows;
+        let mut shows = products.occurrence(first).state.or_as_held().shows;
         for step in steps {
             let Shows::Definition(entry) = shows else {
                 return None;
@@ -272,7 +295,7 @@ impl CadIr {
             let mut inside = products.definitions[entry].occurrences.iter();
             let held = inside.find(|held| &held.stored.id == step)?;
             path.push(&held.stored.id);
-            shows = held.shows;
+            shows = held.state.or_as_held().shows;
         }
         Some(path)
     }
@@ -298,7 +321,7 @@ impl CadIr {
             let scope = owner
                 .and_then(|owner| resolver.scope(&owner.id))
                 .or(walk.levels.last().and_then(|level| level.scope));
-            let below = walk.below(scope);
+            let below = resolver.below(&walk.levels, &walk.ids, scope, None);
             let level = Level::new(&walk.levels, owner, stored, &below);
             walk.owners.push(owner);
             walk.open.extend(owner.map(|owner| &owner.id));
@@ -307,7 +330,8 @@ impl CadIr {
             let state = resolver.resolve_level(&walk.levels, &walk.ids, placements.len());
             placements.push(state.transform.map_or(Placement::Unstated, Placement::At));
         }
-        let prototype = walk.levels.last()?.prototype;
+        let last = walk.levels.last()?;
+        let (prototype, unsettled) = (last.prototype, last.unsettled);
         let definition = walk.definitions.get(prototype).copied();
         let entry = definition
             .filter(|definition| !walk.open.contains(&definition.id))
@@ -315,12 +339,14 @@ impl CadIr {
                 let shown = walk.shown(definition);
                 walk.enter(definition, shown)
             });
-        walk.products.tops.extend(entry);
-        Some(CurrentInstance {
+        let shown = ShownInstance {
             placements,
             prototype,
             entry,
-            products: walk.products,
+        };
+        Some(CurrentInstance {
+            shown: Standing::new(shown, unsettled),
+            definitions: walk.entries,
         })
     }
 
@@ -329,6 +355,7 @@ impl CadIr {
         let definitions = &self.model.product_definitions;
         let mut walk = Walk::new(self, &resolver, through_absent);
         let placed = self.placed_in_some_state();
+        let mut tops = Vec::new();
         for top in definitions {
             if top.is_root() || !placed.contains(&top.id) {
                 let whole = Shown {
@@ -336,18 +363,20 @@ impl CadIr {
                     bodies: &top.bodies,
                     listed: None,
                 };
-                let entry = walk.enter(top, whole);
-                walk.products.tops.push(entry);
+                tops.push(walk.enter(top, whole));
             }
         }
-        let mut products = walk.products;
-        let entries = products.definitions.iter();
-        let shown: HashSet<_> = entries.map(|entry| &entry.stored.id).collect();
-        products.elsewhere = definitions
-            .iter()
-            .filter(|definition| !shown.contains(&definition.id))
-            .collect();
-        products
+        let entries = walk.entries;
+        let shown: HashSet<_> = entries.iter().map(|entry| &entry.stored.id).collect();
+        let elsewhere = definitions.iter();
+        let elsewhere = elsewhere.filter(|definition| !shown.contains(&definition.id));
+        let mut occurrences = entries.iter().flat_map(|entry| &entry.occurrences);
+        let unsettled = occurrences.find_map(|occurrence| occurrence.state.reason());
+        CurrentProducts {
+            elsewhere: Standing::new(elsewhere.collect(), unsettled),
+            definitions: entries,
+            tops,
+        }
     }
 
     fn placed_in_some_state(&self) -> HashSet<&ProductDefinitionId> {
@@ -378,7 +407,7 @@ impl<'ir, 'x> Walk<'ir, 'x> {
             levels: Vec::new(),
             ids: Vec::new(),
             through_absent,
-            products: CurrentProducts::default(),
+            entries: Vec::new(),
         }
     }
 
@@ -393,7 +422,9 @@ impl<'ir, 'x> Walk<'ir, 'x> {
                     return entry;
                 };
                 if let Some(last) = above.occurrences.last_mut() {
-                    last.shows = Shows::Definition(entry);
+                    let (Standing::Settled(state) | Standing::Open { held: state, .. }) =
+                        &mut last.state;
+                    state.shows = Shows::Definition(entry);
                 }
                 self.levels.pop();
                 self.ids.pop();
@@ -406,18 +437,6 @@ impl<'ir, 'x> Walk<'ir, 'x> {
         }
     }
 
-    /// What applies to the occurrences of `scope` below the last instance.
-    fn below(&mut self, scope: Option<&'ir DesignScope>) -> Below<'ir> {
-        let (below, error) = self.resolver.below(&self.levels, &self.ids, scope, None);
-        if let Some(error) = error {
-            let unresolved = &mut self.products.unresolved;
-            if unresolved.iter().all(|(_, known)| *known != error) {
-                unresolved.push((self.ids.clone(), error));
-            }
-        }
-        below
-    }
-
     /// The entry of `definition`, the prototype in force of the instance that
     /// `ids` reaches. Where it has none yet, a frame reads its occurrences.
     fn open(
@@ -426,14 +445,16 @@ impl<'ir, 'x> Walk<'ir, 'x> {
         definition: &'ir ProductDefinition,
         shown: Shown<'ir>,
     ) -> Option<usize> {
-        let scope = (self.resolver.scope(&definition.id))
-            .or(self.levels.last().and_then(|level| level.scope));
-        let below = self.below(scope);
+        let last = self.levels.last();
+        let unsettled = last.and_then(|level| level.unsettled);
+        let scope = (self.resolver.scope(&definition.id)).or(last.and_then(|level| level.scope));
+        let below = self.resolver.below(&self.levels, &self.ids, scope, None);
         let context = (!self.stated_below()).then(|| Context {
             shown,
             scope: below.scope.map(|scope| &scope.definition),
-            configuration: below.configuration.clone(),
+            configuration: below.configuration,
             arrangements: below.arrangements.iter().map(|held| &held.id).collect(),
+            unsettled,
         });
         if let Some(&entry) = context.as_ref().and_then(|held| self.entered.get(held)) {
             return Some(entry);
@@ -443,6 +464,7 @@ impl<'ir, 'x> Walk<'ir, 'x> {
         frames.push(Frame {
             definition,
             shown,
+            unsettled,
             below,
             context,
             read: 0,
@@ -485,8 +507,10 @@ impl<'ir, 'x> Walk<'ir, 'x> {
     fn close(&mut self, frame: Frame<'ir>) -> usize {
         self.owners.pop();
         self.open.remove(&frame.definition.id);
+        let bodies = Standing::new(frame.shown.bodies, frame.unsettled);
         let occurrences = frame.occurrences.iter().map(|occurrence| {
-            let lanes = match occurrence.placement {
+            let state = occurrence.state.or_as_held();
+            let lanes = match state.placement {
                 Placement::Unstated => None,
                 Placement::At(placement) => {
                     let rows = placement.affine_rows();
@@ -495,22 +519,19 @@ impl<'ir, 'x> Walk<'ir, 'x> {
             };
             (
                 &occurrence.stored.id,
-                occurrence.prototype,
+                occurrence.state.reason(),
+                state.prototype,
                 lanes,
-                [occurrence.visible, occurrence.grounded, occurrence.flexible],
-                occurrence.shows,
+                [state.visible, state.grounded, state.flexible],
+                state.shows,
             )
         });
-        let content = (
-            &frame.definition.id,
-            frame.shown.bodies,
-            occurrences.collect(),
-        );
-        let entries = &mut self.products.definitions;
+        let content = (&frame.definition.id, bodies, occurrences.collect());
+        let entries = &mut self.entries;
         let entry = *self.known.entry(content).or_insert_with(|| {
             entries.push(CurrentDefinition {
                 stored: frame.definition,
-                bodies: frame.shown.bodies,
+                bodies,
                 occurrences: frame.occurrences,
             });
             entries.len() - 1
@@ -546,14 +567,17 @@ impl<'ir, 'x> Walk<'ir, 'x> {
             (None, Some(_)) if self.open.contains(prototype) => (Shows::Cyclic, None),
             (None, Some(definition)) => (Shows::Unheld, Some((definition, self.shown(definition)))),
         };
-        let occurrence = CurrentOccurrence {
-            stored,
+        let current = OccurrenceState {
             placement: state.transform.map_or(Placement::Unstated, Placement::At),
             visible: state.visible,
             grounded: level.design_state(|entry| entry.grounded, |own| own.grounded),
             flexible: level.design_state(|entry| entry.flexible, |own| own.flexible),
             prototype,
             shows,
+        };
+        let occurrence = CurrentOccurrence {
+            stored,
+            state: Standing::new(current, level.unsettled),
         };
         (occurrence, below)
     }
