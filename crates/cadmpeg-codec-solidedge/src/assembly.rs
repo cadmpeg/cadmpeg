@@ -840,7 +840,9 @@ pub(crate) fn project(
             )
             .in_stream(cadmpeg_ir::stream_name!("solidedge:").with_suffix(STRUCTURE_STREAM))
             .digest_only();
-            given_up.push(ctx.give_up_part(part, cause, error)?);
+            given_up.push(cadmpeg_ir::unknown::part::DecodeParts::give_up_part(
+                ctx, part, cause, error,
+            )?);
             None
         }
     };
@@ -863,7 +865,9 @@ pub(crate) fn project(
                 )
                 .in_stream(cadmpeg_ir::stream_name!("solidedge:").with_suffix(VISIBILITY_STREAM))
                 .digest_only();
-                given_up.push(ctx.give_up_part(part, cause, error)?);
+                given_up.push(cadmpeg_ir::unknown::part::DecodeParts::give_up_part(
+                    ctx, part, cause, error,
+                )?);
                 None
             }
         }

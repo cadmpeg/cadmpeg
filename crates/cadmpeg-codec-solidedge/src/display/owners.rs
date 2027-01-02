@@ -91,7 +91,12 @@ fn partition_bodies<'s>(
                 let part = Part::at("solidedge", "partition-owners", 0, &[], [ArenaClass::Model])
                     .in_stream(stream_name)
                     .digest_only();
-                given_up.push(ctx.give_up_part(part, Cause::Unreadable.of(&error), error)?);
+                given_up.push(cadmpeg_ir::unknown::part::DecodeParts::give_up_part(
+                    ctx,
+                    part,
+                    Cause::Unreadable.of(&error),
+                    error,
+                )?);
                 continue;
             }
         };
@@ -113,7 +118,12 @@ fn partition_bodies<'s>(
                 )
                 .in_stream(stream_name)
                 .digest_only();
-                given_up.push(ctx.give_up_part(part, Cause::Unreadable.of(&error), error)?);
+                given_up.push(cadmpeg_ir::unknown::part::DecodeParts::give_up_part(
+                    ctx,
+                    part,
+                    Cause::Unreadable.of(&error),
+                    error,
+                )?);
                 continue;
             }
         };
