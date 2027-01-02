@@ -35,6 +35,20 @@ fn the_root_element_identifies_a_model() {
 }
 
 #[test]
+fn a_doctype_with_declarations_identifies_and_decodes_a_model() {
+    let with_entity =
+        b"<!DOCTYPE robot [ <!ENTITY m \"1\"> ]>\n<robot name=\"r\"><link name=\"a\"/></robot>\n";
+    let with_quoted_and_commented_delimiters =
+        b"<?xml version=\"1.0\"?>\n<!DOCTYPE robot [\n  <!ENTITY a \"] >\">\n  <!ENTITY b '] >'>\n  <!-- comment ]> -->\n  <?pi ]> ?>\n]>\n<robot name=\"r\"><link name=\"a\"/></robot>\n";
+    for sample in [&with_entity[..], &with_quoted_and_commented_delimiters[..]] {
+        assert_eq!(confidence(&UrdfCodec, sample), Confidence::High);
+        let decoded = decode(sample).unwrap();
+        assert_eq!(attribute(&decoded, "urdf.name"), Some("r"));
+        assert_eq!(attribute(&decoded, "urdf.link_elements"), Some("1"));
+    }
+}
+
+#[test]
 fn a_decode_states_the_name_and_the_element_counts() {
     let decoded = decode(MODEL).unwrap();
     for (key, value) in [
