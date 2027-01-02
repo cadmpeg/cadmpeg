@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded Autodesk FBX ASCII text node-tree parser.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -31,10 +38,10 @@ const MAX_ASCII_ARRAY_ELEMENTS: usize = 2_000_000;
 // resource-cap: MAX_ASCII_STRING_BYTES = 2
 const MAX_ASCII_STRING_BYTES: usize = 1024 * 1024;
 
-struct AsciiParser<'a, 'ctx> {
+struct AsciiParser<'p, 'a, 'ctx> {
     ctx: &'ctx DecodeContext<'a>,
-    src: &'a str,
-    bytes: &'a [u8],
+    src: &'p str,
+    bytes: &'p [u8],
     pos: usize,
     budget: WorkBudget,
     node_count: usize,
@@ -54,15 +61,23 @@ enum ScalarValue {
 }
 
 /// Parses an FBX ASCII document from raw bytes.
-pub(crate) fn parse<'a>(
-    ctx: &DecodeContext<'a>,
-    raw_bytes: &'a [u8],
-) -> Result<FbxDocument, CodecError> {
+pub(crate) fn parse(ctx: &DecodeContext<'_>, raw_bytes: &[u8]) -> Result<FbxDocument, CodecError> {
     let trimmed_bytes = raw_bytes
         .strip_prefix(&[0xEF, 0xBB, 0xBF])
         .unwrap_or(raw_bytes);
-    let src = std::str::from_utf8(trimmed_bytes)
-        .map_err(|_| CodecError::Malformed("FBX ASCII input is not valid UTF-8".to_owned()))?;
+    let mut losses = Vec::new();
+    let owned_lossy: String;
+    let src: &str = match std::str::from_utf8(trimmed_bytes) {
+        Ok(text) => text,
+        Err(_) => {
+            owned_lossy = String::from_utf8_lossy(trimmed_bytes).into_owned();
+            losses
+                .push(FbxLossCode::SyntaxNoncanonical.note(
+                    "FBX ASCII input contains non-UTF-8 byte sequence; replaced with U+FFFD",
+                ));
+            owned_lossy.as_str()
+        }
+    };
 
     let mut parser = AsciiParser {
         ctx,
@@ -72,7 +87,7 @@ pub(crate) fn parse<'a>(
         budget: WorkBudget::new(MAX_ASCII_WORK),
         node_count: 0,
         comment_version: None,
-        losses: Vec::new(),
+        losses,
         capped: false,
         syntax_loss_noted: false,
     };
@@ -84,10 +99,11 @@ pub(crate) fn parse<'a>(
         nodes,
         total_node_count: parser.node_count,
         losses: parser.losses,
+        given_up: Vec::new(),
     })
 }
 
-impl AsciiParser<'_, '_> {
+impl AsciiParser<'_, '_, '_> {
     fn note_capped(&mut self, detail: &str) {
         if !self.capped {
             self.capped = true;
@@ -211,18 +227,20 @@ impl AsciiParser<'_, '_> {
             }
             self.advance(1); // consume ':'
 
-            self.node_count = self
-                .node_count
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("FBX ASCII node count overflowed"))?;
+            let Some(next_node_count) = self.node_count.checked_add(1) else {
+                self.note_capped("FBX ASCII node count overflowed");
+                break;
+            };
+            self.node_count = next_node_count;
             let properties = self.read_property_list(&name);
 
             self.skip_ws_and_comments();
             let children = if self.peek() == Some(b'{') {
                 self.advance(1);
-                let next_depth = depth.checked_add(1).ok_or_else(|| {
-                    CodecError::malformed("FBX ASCII node nesting depth overflowed")
-                })?;
+                let Some(next_depth) = depth.checked_add(1) else {
+                    self.note_capped("FBX ASCII node nesting depth overflowed");
+                    break;
+                };
                 self.parse_node_list(next_depth, true)?
             } else {
                 Vec::new()
@@ -334,19 +352,14 @@ impl AsciiParser<'_, '_> {
 
         if is_array_node && all_numeric && !scalars.is_empty() {
             if all_int {
-                let mut i32s = Vec::with_capacity(scalars.len());
-                let mut fits_i32 = true;
-                for val in &scalars {
-                    if let ScalarValue::Int(v) = *val {
-                        if let Ok(narrow) = i32::try_from(v) {
-                            i32s.push(narrow);
-                        } else {
-                            fits_i32 = false;
-                            break;
-                        }
-                    }
-                }
-                if fits_i32 {
+                let i32s: Option<Vec<i32>> = scalars
+                    .iter()
+                    .map(|val| match *val {
+                        ScalarValue::Int(v) => i32::try_from(v).ok(),
+                        _ => None,
+                    })
+                    .collect();
+                if let Some(i32s) = i32s {
                     return vec![FbxProperty::I32Array(i32s)];
                 }
                 let i64s: Vec<i64> = scalars
