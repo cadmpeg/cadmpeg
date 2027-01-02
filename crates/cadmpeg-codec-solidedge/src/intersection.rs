@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::section::{
     circle_section, plane_cone, plane_cylinder, plane_plane, plane_sphere, CylinderSection,
     CylinderSectionLimits,

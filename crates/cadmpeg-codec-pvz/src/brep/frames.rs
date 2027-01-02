@@ -23,6 +23,7 @@ use cadmpeg_ir::geometry::nurbs::{
 use cadmpeg_ir::geometry::pcurve::{HarmonicPcurve, LinePcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::model::{BsplineCurve, BsplineSurface, CurveGeometry, SurfaceGeometry, Vec2, Vec3};
 

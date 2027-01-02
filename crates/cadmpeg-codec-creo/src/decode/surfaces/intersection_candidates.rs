@@ -2,7 +2,7 @@
 //! The components of carrier intersections that run along or about an axis.
 
 use crate::vecmath::{add, cross, normalize, scale, sub};
-use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::{EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::section::circle_section;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};

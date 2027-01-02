@@ -53,7 +53,7 @@ use crate::family::geometry::{
     FormVisibility, SweepProfileSpec,
 };
 use crate::family::sketch::{
-    assemble_profile_loops, cross3, dot3, norm3, sub3, Curve2, Curve3, FamilyDimKind, PlaneFrame,
+    assemble_profile_loops, cross3, norm3, sub3, Curve2, Curve3, FamilyDimKind, PlaneFrame,
     SketchCurveRecord,
 };
 use crate::family::types::{

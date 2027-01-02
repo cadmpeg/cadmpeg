@@ -25,7 +25,7 @@ use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::references::InstanceTarget;
-use cadmpeg_ir::scalar::{FinitePoint3, NonZeroReal, ParameterInterval};
+use cadmpeg_ir::scalar::{FinitePoint3, NonZeroReal, ParameterInterval, UnitVector3};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,

@@ -610,7 +610,7 @@ fn intersection(first: &Parent, second: &Parent) -> Result<Line, String> {
         .and_then(|(first, second)| plane_plane(first, second, EPS_DIRECTION))
         .ok_or("the two parents are parallel")?;
     let origin = line.origin();
-    let direction = *line.direction();
+    let direction = line.direction();
     let axis = Construction::<kinds::Axis> {
         inputs: [&first.reference, &second.reference]
             .into_iter()

@@ -22,7 +22,6 @@ use cadmpeg_ir::design::stated_relation::{
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::InlineCurve;
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::UnitVector3;

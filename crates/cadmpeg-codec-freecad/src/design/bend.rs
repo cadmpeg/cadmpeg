@@ -63,9 +63,11 @@ impl<'a> StoredShapes<'a> {
         let radius = cylinder.radius().get();
         let line = self.ends(edge)?;
         let along = line[1].vector_from(line[0]).unit()?;
-        let start = direction.perpendicular_direction(line[0].vector_from(origin))?;
+        let start = *direction
+            .perpendicular_direction(line[0].vector_from(origin))?
+            .as_raw();
         if along.cross(axis).norm() > EPS_PERPENDICULAR
-            || start.as_raw().cross(normal).norm() > EPS_PERPENDICULAR
+            || start.cross(normal).norm() > EPS_PERPENDICULAR
         {
             return None;
         }
