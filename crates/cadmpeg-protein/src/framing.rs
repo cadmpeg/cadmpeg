@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Paged logical-record framing.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -87,7 +88,10 @@ pub fn record_frames(bytes: &[u8]) -> Result<Vec<RecordFrame>, CodecError> {
             == Some(RECORD_MARKER)
         {
             close_open_record(&mut current, &mut logical_offset, &mut records)?;
-            (&page[record_start_page::BODY..], false)
+            let payload = page.get(record_start_page::BODY..).ok_or_else(|| {
+                CodecError::Malformed("Protein record-start payload is truncated".into())
+            })?;
+            (payload, false)
         } else if page.get(continuation_page::MARKER..continuation_page::BODY)
             == Some(CONTINUATION_MARKER)
         {
@@ -96,7 +100,10 @@ pub fn record_frames(bytes: &[u8]) -> Result<Vec<RecordFrame>, CodecError> {
                     "Protein continuation page has no open record".into(),
                 ));
             }
-            (&page[continuation_page::BODY..], false)
+            let payload = page.get(continuation_page::BODY..).ok_or_else(|| {
+                CodecError::Malformed("Protein continuation payload is truncated".into())
+            })?;
+            (payload, false)
         } else {
             return Err(CodecError::Malformed(
                 "Protein page marker is unknown".into(),
@@ -159,7 +166,14 @@ pub fn page_logical(logical: &[u8]) -> Result<Vec<u8>, CodecError> {
     let (head, mut rest) = logical.split_at(first);
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(head);
-    bytes.resize(MIN_STREAM_LEN, 0);
+    if let Some(pad) = MIN_STREAM_LEN.checked_sub(bytes.len()) {
+        bytes
+            .try_reserve_exact(pad)
+            .map_err(|_| CodecError::Malformed("Protein page stream allocation failed".into()))?;
+        for _ in 0..pad {
+            bytes.push(0);
+        }
+    }
     while rest.len() > CONTINUATION_BODY_LEN {
         let (body, tail) = rest.split_at(CONTINUATION_BODY_LEN);
         bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -185,7 +199,14 @@ pub fn page_logical(logical: &[u8]) -> Result<Vec<u8>, CodecError> {
         let end = STREAM_HEADER_LEN.checked_add(padded_len).ok_or_else(|| {
             CodecError::Malformed("Protein page stream length overflows usize".into())
         })?;
-        bytes.resize(end, 0);
+        if let Some(pad) = end.checked_sub(bytes.len()) {
+            bytes.try_reserve_exact(pad).map_err(|_| {
+                CodecError::Malformed("Protein page stream tail allocation failed".into())
+            })?;
+            for _ in 0..pad {
+                bytes.push(0);
+            }
+        }
     }
     Ok(bytes)
 }

@@ -2,6 +2,7 @@
 //! Lazy ISO 32000 PDF document loader with object streams, indirect `/Length`,
 //! string/stream decryption, name/number tree walkers, and page labels.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -178,10 +179,10 @@ pub fn parse_pdf_header(bytes: &[u8]) -> Option<PdfHeader> {
         return None;
     }
     let version_bytes = bytes.get(offset.checked_add(5)?..offset.checked_add(8)?)?;
-    if !version_bytes[0].is_ascii_digit()
-        || version_bytes[1] != b'.'
-        || !version_bytes[2].is_ascii_digit()
-    {
+    let &[major, b'.', minor] = version_bytes else {
+        return None;
+    };
+    if !major.is_ascii_digit() || !minor.is_ascii_digit() {
         return None;
     }
     let version = String::from_utf8(version_bytes.to_vec()).ok()?;
@@ -562,7 +563,8 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
             return None;
         }
         let mut lex = Lexer::new(data, 0);
-        let mut pairs: Vec<(u32, usize)> = Vec::with_capacity(n.min(data.len() / 4));
+        let mut pairs: Vec<(u32, usize)> = Vec::new();
+        pairs.try_reserve_exact(n.min(data.len() / 4)).ok()?;
         for _ in 0..n {
             if !self.budget.charge() {
                 break;
@@ -781,7 +783,11 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
         if filters.is_empty() {
             return Some(head.get(..head.len().min(max_bytes))?.to_vec());
         }
-        if filters.len() == 1 && matches!(filters[0].name.as_str(), "FlateDecode" | "Fl") {
+        if filters.len() == 1
+            && filters
+                .first()
+                .is_some_and(|f| matches!(f.name.as_str(), "FlateDecode" | "Fl"))
+        {
             if !crate::filters::is_zlib_header(&head) {
                 return None;
             }
@@ -957,15 +963,15 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
             return;
         };
         if let Some(PdfObj::Array(names)) = self.resolve_dict_entry(dict, b"Names") {
-            for pair in names.chunks_exact(2) {
+            for [key_obj, val_obj] in names.as_chunks::<2>().0 {
                 if out.len() >= MAX_TREE_NODES {
                     break;
                 }
-                let key = pair[0]
+                let key = key_obj
                     .as_str_bytes()
                     .map(decode_pdf_text_string)
                     .unwrap_or_default();
-                out.push((key, pair[1].clone()));
+                out.push((key, val_obj.clone()));
             }
         }
         if let Some(PdfObj::Array(kids)) = self.resolve_dict_entry(dict, b"Kids") {
@@ -1003,9 +1009,9 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
             return;
         };
         if let Some(PdfObj::Array(nums)) = self.resolve_dict_entry(dict, b"Nums") {
-            for pair in nums.chunks_exact(2) {
-                if let Some(k) = pair[0].as_int() {
-                    out.push((k, pair[1].clone()));
+            for [key_obj, val_obj] in nums.as_chunks::<2>().0 {
+                if let Some(k) = key_obj.as_int() {
+                    out.push((k, val_obj.clone()));
                 }
             }
         }
@@ -1096,7 +1102,11 @@ fn to_alpha(num: u32, upper: bool) -> String {
     let repeat = usize::try_from((idx / 26).checked_add(1).unwrap_or(1))
         .unwrap_or(1)
         .min(64);
-    std::iter::repeat_n(letter, repeat).collect()
+    let mut out = String::new();
+    for _ in 0..repeat {
+        out.push(letter);
+    }
+    out
 }
 
 fn decrypt_obj_strings(dec: &Decryptor, obj_id: PdfObjId, obj: &mut PdfObj) {
