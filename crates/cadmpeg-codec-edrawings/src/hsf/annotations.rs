@@ -839,7 +839,7 @@ impl Projector<'_, '_> {
         let mut normal_opt: Option<Vector3> = None;
         let mut entity_type: Option<String> = None;
         let mut dim_category: Option<String> = None;
-        let mut repeated = 0_usize;
+        let mut repeated = Vec::new();
         for record in &segment.records {
             let mut record_assumed = false;
             for_each_option(record.kind, |key, value, assumed| {
@@ -859,7 +859,7 @@ impl Projector<'_, '_> {
                     ) {
                         let value = NativeOption::Text(Dimension::Literal(v));
                         if !state_option(&mut native_options, k, value) {
-                            repeated = repeated.saturating_add(1);
+                            repeated.push(());
                         }
                     }
                 } else if DIM_SETTING_KEYS.contains(&key) && !trimmed.is_empty() {
@@ -870,7 +870,7 @@ impl Projector<'_, '_> {
                     ) {
                         let value = NativeOption::Text(Dimension::Literal(v));
                         if !state_option(&mut source_settings, k, value) {
-                            repeated = repeated.saturating_add(1);
+                            repeated.push(());
                         }
                     }
                 }
@@ -885,7 +885,7 @@ impl Projector<'_, '_> {
 
         bump_by(
             &mut self.counters.repeated_dimension_options,
-            repeated,
+            repeated.len(),
             "repeated dimension option count overflow",
         )?;
 
