@@ -98,16 +98,29 @@ pub(super) fn attach_materials(
             }
         )));
     }
-    if streams.unresolved != 0 {
-        losses.push(NxLossCode::MaterialBodyUnresolved.note(format!(
-            "{} link(s) from an NX material lead to no emitted body of its own; these bodies have no material.",
-            streams.unresolved
-        )));
-    }
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
+    let emitted = bodies_of_streams(ir, &streams.by_stream.keys().copied().collect())
+        .iter()
+        .filter_map(body_stream_index)
+        .collect::<BTreeSet<_>>();
     let mut by_material = BTreeMap::<usize, BTreeSet<usize>>::new();
-    for (stream, material) in &streams.by_stream {
-        by_material.entry(*material).or_default().insert(*stream);
+    let mut unresolved = streams.unresolved;
+    for (stream, found) in &streams.by_stream {
+        if emitted.contains(stream) {
+            by_material
+                .entry(found.material)
+                .or_default()
+                .insert(*stream);
+        } else {
+            unresolved = unresolved
+                .checked_add(found.bodies)
+                .ok_or_else(|| CodecError::malformed("NX material links exceed the count range"))?;
+        }
+    }
+    if unresolved != 0 {
+        losses.push(NxLossCode::MaterialBodyUnresolved.note(format!(
+            "{unresolved} link(s) from an NX material lead to no emitted body of its own; these bodies have no material."
+        )));
     }
     for (index, material) in stated.read.iter().enumerate() {
         ctx.charge_entities(1, "NX material")?;

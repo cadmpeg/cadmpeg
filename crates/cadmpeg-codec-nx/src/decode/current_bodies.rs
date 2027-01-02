@@ -370,13 +370,22 @@ pub(super) fn stated_colors(payload: &[u8], streams: &[(usize, usize)]) -> State
     colors
 }
 
+/// The material that all bodies of one stream have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct StreamMaterial {
+    /// The place of the material.
+    pub(super) material: usize,
+    /// The number of the bodies.
+    pub(super) bodies: usize,
+}
+
 /// The materials of the body streams.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct MaterialStreams {
-    /// The place of the material of each body stream.
-    pub(super) by_stream: BTreeMap<usize, usize>,
-    /// The number of links from a material whose body is not found, and of
-    /// exported bodies that share a stream with one of another material.
+    pub(super) by_stream: BTreeMap<usize, StreamMaterial>,
+    /// The number of links from a material whose body is not found or is not
+    /// exported, and of exported bodies that share a stream with one of another
+    /// material.
     pub(super) unresolved: usize,
 }
 
@@ -433,7 +442,9 @@ pub(super) fn material_streams<'a>(
                 .entry(*place)
                 .or_insert_with(|| object(*place).map_or(BodyObject::Unread, body_object));
             match body {
-                BodyObject::Segment(segment) if named.contains_key(&segment) => {
+                BodyObject::Segment(segment)
+                    if named.get(&segment).is_some_and(|state| state.exported) =>
+                {
                     cadmpeg_core::collections::insert_consistent(
                         &mut by_segment,
                         segment,
@@ -466,7 +477,11 @@ pub(super) fn material_streams<'a>(
     for (stream, stated) in by_stream {
         match stated.split_first() {
             Some((Some(material), rest)) if rest.iter().all(|other| *other == Some(*material)) => {
-                found.by_stream.insert(stream, *material);
+                let material = StreamMaterial {
+                    material: *material,
+                    bodies: stated.len(),
+                };
+                found.by_stream.insert(stream, material);
             }
             _ => {
                 for _ in stated.iter().flatten() {

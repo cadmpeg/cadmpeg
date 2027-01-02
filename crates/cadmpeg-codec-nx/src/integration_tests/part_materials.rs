@@ -7,19 +7,20 @@ use cadmpeg_ir::physics::PhysicsTarget;
 use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 use cadmpeg_test_support::losses::charged_kind;
 
-use crate::layout::segment_stream_wrapper_c0_33 as wrapper;
+use crate::layout::{part_header_record as record, segment_stream_wrapper_c0_33 as wrapper};
 use crate::loss::NxLossCode;
-use crate::test_support::test_bytes::zlib_compress;
+use crate::test_support::test_bytes::{png_image, zlib_compress};
 use crate::test_support::test_materials::{
     objects, section, Body, FIRST_SEGMENT, MATERIAL, SECOND_SEGMENT,
 };
-use crate::test_support::test_prt::ug_part_prt;
+use crate::test_support::test_prt::{prt_with_header_record, ug_part_prt};
 use crate::test_support::test_sections::segmented_payload;
+use crate::test_support::test_streams::partition_stream;
 use crate::test_support::{assert_valid_ir, decode_prt};
 
 /// The segment of a body image with its own stream.
-fn image() -> Vec<u8> {
-    let stream = zlib_compress(&topology_partition_stream());
+fn image(stream: &[u8]) -> Vec<u8> {
+    let stream = zlib_compress(stream);
     let mut bytes = vec![0; wrapper::LEN];
     let length = u32::try_from(stream.len()).unwrap();
     for (at, word) in [
@@ -34,12 +35,16 @@ fn image() -> Vec<u8> {
     bytes
 }
 
-fn part(objects: &[Vec<u8>]) -> DecodeResult {
-    decode_prt(ug_part_prt(segmented_payload(&[
+fn payload(objects: &[Vec<u8>], stream: &[u8]) -> Vec<u8> {
+    segmented_payload(&[
         (1, 1, section(objects)),
-        (u32::from(FIRST_SEGMENT), 16, image()),
-        (u32::from(SECOND_SEGMENT), 16, image()),
-    ])))
+        (u32::from(FIRST_SEGMENT), 16, image(stream)),
+        (u32::from(SECOND_SEGMENT), 16, image(stream)),
+    ])
+}
+
+fn part(objects: &[Vec<u8>]) -> DecodeResult {
+    decode_prt(ug_part_prt(payload(objects, &topology_partition_stream())))
 }
 
 fn charges(result: &DecodeResult, code: NxLossCode) -> usize {
@@ -113,4 +118,63 @@ fn a_part_without_a_body_image_has_its_materials() {
     assert_eq!(material.name.as_deref(), Some("Alloy"));
     assert!(result.ir().model.mass_properties.is_empty());
     assert_eq!(charges(&result, NxLossCode::MaterialBodyUnresolved), 1);
+}
+
+#[test]
+fn a_body_stream_without_an_emitted_body_is_charged() {
+    let objects = objects(&[Body::First, Body::Second]);
+    // The stream ends behind its schema name, in front of the first record.
+    let mut stream = partition_stream();
+    let schema = b"SCH_TEST_1_9999\x00";
+    let start = stream
+        .windows(schema.len())
+        .position(|name| name == schema)
+        .unwrap();
+    stream.truncate(start + schema.len());
+    let result = decode_prt(ug_part_prt(payload(&objects, &stream)));
+    let ir = result.ir();
+    assert_valid_ir(ir);
+    assert!(ir.geometry.bodies.is_empty());
+    assert_eq!(ir.model.physical_materials.len(), 1);
+    assert!(ir.model.mass_properties.is_empty());
+    assert_eq!(charges(&result, NxLossCode::MaterialBodyUnresolved), 1);
+}
+
+/// Several readers fill the attributes and the assets, each in its own order. The
+/// decoded document has them in the order of the IDs.
+#[test]
+fn the_attributes_and_the_assets_of_a_part_stand_in_the_order_of_their_ids() {
+    let attribute = |name: usize| {
+        format!(
+            r#"<Attribute owner="part" pdmBased="false" utf8title="T{name}" utf8value="V" version="3" xsi:type="StringAttributeType"/>"#
+        )
+    };
+    let attributes = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><UgAttributes version="4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">{}</UgAttributes>"#,
+        (0..12).map(attribute).collect::<String>()
+    );
+    let pictures = (0..12)
+        .map(|index| format!("/Root/display/images/{index}.png"))
+        .collect::<Vec<_>>();
+    let objects = objects(&[Body::First]);
+    let mut entries = vec![
+        (
+            "/Root/UG_PART/UG_PART",
+            payload(&objects, &topology_partition_stream()),
+        ),
+        ("/Root/part/attrs", attributes.into_bytes()),
+        (
+            "/Root/materialsTif/Steel",
+            vec![b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 0],
+        ),
+        ("/Root/display/images/old.gif", b"GIF89a".to_vec()),
+    ];
+    entries.extend(pictures.iter().map(|name| (name.as_str(), png_image(2, 2))));
+    let words = [(record::STATUS, 1), (record::MARKS, 0x4080)];
+    let result = decode_prt(prt_with_header_record(&entries, &words, b""));
+    assert_valid_ir(result.ir());
+    let model = &result.ir().model;
+    // The attributes of the part, the status, the family, and the library.
+    assert!(model.attributes.len() >= 15, "{}", model.attributes.len());
+    assert_eq!(model.assets.len(), 13);
 }
