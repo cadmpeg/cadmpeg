@@ -1407,16 +1407,17 @@ fn classify_loops(loops: &[PreparedLoop]) -> Option<(usize, [f64; 2])> {
             outer_idx = i;
         }
     }
+    let outer_poly = &loops.get(outer_idx)?.uv_polygon;
     for (i, lp) in loops.iter().enumerate() {
         if i == outer_idx {
             continue;
         }
         let probe = lp.uv_polygon.first().copied()?;
-        if !point_in_polygon_uv(probe, &loops[outer_idx].uv_polygon) {
+        if !point_in_polygon_uv(probe, outer_poly) {
             return None;
         }
     }
-    let interior = mean_uv(&loops.get(outer_idx)?.uv_polygon);
+    let interior = mean_uv(outer_poly);
     Some((outer_idx, interior))
 }
 
