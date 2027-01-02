@@ -65,7 +65,7 @@ fn truncated_meta_dat_tail_keeps_leading_metadata() {
         .unwrap();
     let attrs = &result.ir().source.as_ref().unwrap().attributes;
     assert_eq!(attrs["skp.meta_version"], "24.0.1");
-    assert_eq!(attrs["skp.units"], "m");
+    assert_eq!(attrs["skp.units"], "Meters");
 }
 
 #[test]

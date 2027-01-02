@@ -486,7 +486,7 @@ fn enforces_session_resource_limits() {
 
     let mut tiny_depth = DecodePolicy::service();
     tiny_depth.limits.max_recursion_depth = 2;
-    let depth_err = SkpCodec
+    let depth_decoded = SkpCodec
         .decode(
             &mut Cursor::new(&vff),
             &DecodeOptions {
@@ -494,12 +494,18 @@ fn enforces_session_resource_limits() {
                 ..DecodeOptions::default()
             },
         )
-        .expect_err("recursion ceiling refuses deep meta TLV");
-    assert!(matches!(
-        depth_err,
-        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
-            if limit.dimension == ResourceDimension::RecursionDepth
-    ));
+        .expect("Part-scoped recursion ceiling isolates deep meta TLV");
+    let depth_attrs = &depth_decoded
+        .ir()
+        .source
+        .as_ref()
+        .expect("source meta")
+        .attributes;
+    assert_eq!(
+        depth_attrs.get("skp.meta_version").map(String::as_str),
+        Some("23.2.0")
+    );
+    assert!(!depth_attrs.contains_key(&cadmpeg_core::nonblank_const!("skp.last_saved_by")));
 
     let mut tiny_retain = DecodePolicy::service();
     tiny_retain.limits.max_retained_bytes = 4;
