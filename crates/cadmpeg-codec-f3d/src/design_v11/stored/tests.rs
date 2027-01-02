@@ -467,8 +467,52 @@ fn a_form_states_its_cages_where_every_one_is_read() {
 }
 
 #[test]
-fn a_derived_base_states_nothing_of_a_scope_beside_its_group() {
+fn a_derived_base_snapshot_still_reports_the_omitted_source() {
+    use cadmpeg_f3d_native::records::feature::derived_base::{
+        DesignDerivedBaseSnapshot, DesignDerivedBaseSource,
+    };
+    let located32 = |value| Located { value, offset: 0 };
+    let located64 = |value| Located { value, offset: 0 };
+    let mut scope = scope_at(DesignFeatureKind::native("Derived Base Feature"), SCOPE);
+    scope.derived_base_owner = Some(DesignDerivedBaseOwner {
+        record_index: located32(OWNER),
+        repeat_offset: 0,
+        result_body: Some(located32(7)),
+    });
+    scope.derived_base_source = Some(DesignDerivedBaseSource {
+        parameter_body: located64(1),
+        result_body: located64(7),
+        owner_record: located64(u64::from(OWNER)),
+        source_body: located64(2),
+        result_repeat_offset: 0,
+        snapshot: Some(DesignDerivedBaseSnapshot { body_slot: 1 }),
+    });
+    let mut document = bound(Document::new([scope]), &["a"], &[(7, "a")]);
+    let stated = document.stated();
+    assert_eq!(contributed(&stated), Some(&[body("a")][..]));
+    assert!(stated.lost("the source of the derived bodies"));
+    assert!(!stated.lost("the frame"));
+
+    let source = cadmpeg_core::json!({ "kind": "body", "record_index": 855, "matches_source_identity": true });
+    for (sources, picks) in [(Vec::new(), false), (vec![source], true)] {
+        let row = cadmpeg_core::json!({ "scope_record_index": SCOPE, "sources": sources });
+        document.records.design_derived_contexts = vec![derive_record(&[row])];
+        let stated = document.stated();
+        let (bodies, link) = linked(&stated);
+        assert_eq!(bodies, [body("a")]);
+        assert_eq!(link.source.is_some(), picks);
+        assert_eq!(
+            stated.lost("the source bodies (the derive record names none for the feature)"),
+            !picks
+        );
+        assert!(stated.lost("the associativity of the link") && !stated.lost("the frame"));
+    }
+}
+
+#[test]
+fn a_source_pair_that_is_left_out_of_its_group_is_named_with_its_body() {
     use cadmpeg_f3d_native::records::feature::derived_base::DesignDerivedBaseSource;
+    const LEFT_OUT: &str = "the body 8 of the scope at record 11,";
     let located = |value| Located { value, offset: 0 };
     let pair = |record, body| {
         let mut scope = scope_at(DesignFeatureKind::native("Derived Base Feature"), record);
@@ -503,7 +547,6 @@ fn a_derived_base_states_nothing_of_a_scope_beside_its_group() {
         document
     };
     let assumed = |stated: &Stated| {
-        assert!(!stated.marked, "{:#?}", stated.losses);
         let code = F3dLossCode::FeatureDerivedBaseGroupAssumed.kind();
         stated
             .losses
@@ -513,6 +556,7 @@ fn a_derived_base_states_nothing_of_a_scope_beside_its_group() {
     };
     let alone = document(vec![pair(SCOPE, 7)], &[(7, true)]).stated();
     assert_eq!(contributed(&alone), Some(&[body("a")][..]));
+    assert!(!alone.lost(LEFT_OUT));
     assert_eq!(assumed(&alone), 0);
 
     let mut repeated = scope_at(DesignFeatureKind::native("Derived Base Feature"), SCOPE);
@@ -531,6 +575,7 @@ fn a_derived_base_states_nothing_of_a_scope_beside_its_group() {
     ] {
         let beside = document(vec![first, pair(SCOPE + 1, 8)], rows).stated();
         assert_eq!(contributed(&beside), Some(&[body("a")][..]), "{rows:?}");
+        assert!(beside.lost(LEFT_OUT), "{rows:?}");
         assert_eq!(assumed(&beside), count, "{rows:?}");
     }
 
@@ -540,6 +585,7 @@ fn a_derived_base_states_nothing_of_a_scope_beside_its_group() {
         .clear();
     let unbound = unbound.stated();
     assert!(unresolved(&unbound));
+    assert!(unbound.lost(LEFT_OUT));
     assert_eq!(assumed(&unbound), 1);
     let omitted = F3dLossCode::FeatureNativeValueOmitted.kind();
     assert!(unbound.losses.iter().any(|loss| loss.code == omitted));
@@ -568,14 +614,14 @@ fn a_derived_base_states_nothing_of_a_scope_beside_its_group() {
         cadmpeg_ir::design::names::NativeNameValue::Integers(vec![855])
     );
     assert!(part.lost("the sources of the other scopes of the derive record"));
-    assert!(!part.marked);
+    assert!(part.lost(LEFT_OUT));
 
     // The record leaves out the other scope, which names it as its owner.
     document.records.design_derived_contexts = vec![derive_record(&rows[..1])];
     let own = document.stated();
     assert!(linked(&own).1.source.is_some());
     assert!(!own.lost("the sources of the other scopes of the derive record"));
-    assert!(!own.marked);
+    assert!(own.lost(LEFT_OUT));
 }
 
 #[test]

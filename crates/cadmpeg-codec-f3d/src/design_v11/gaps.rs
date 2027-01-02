@@ -21,10 +21,6 @@ use crate::design::parameters::expression_identifiers;
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::feature::derived_base::{
-    derived_base_groups, derived_base_results, named_owner,
-};
-use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 pub(super) fn report(
     records: &Records,
@@ -52,17 +48,11 @@ pub(super) fn report(
         &records.design_parameter_scopes,
         histories,
     );
-    let mut missing = stored
+    let missing = stored
         .iter()
         .map(|feature| feature.scope.id.as_str())
         .filter(|scope| !stated_scopes.contains(scope) && hole_threads.get(scope) != Some(&true))
         .collect::<Vec<_>>();
-    let beside = beside_derived_bases(records, &stated_scopes);
-    for scope in &beside {
-        if !missing.contains(&scope.id.as_str()) {
-            missing.push(&scope.id);
-        }
-    }
     if !missing.is_empty() {
         let unstated_threads = missing
             .iter()
@@ -73,25 +63,10 @@ pub(super) fn report(
         } else {
             format!(" For {unstated_threads} Thread scope(s) of them the feature of the Hole states the thread, but it does not state their suppression state or result, or their stream has a Thread scope that is not read.")
         };
-        let derived = if beside.is_empty() {
-            String::new()
-        } else {
-            let results = beside
-                .iter()
-                .map(|scope| {
-                    let bodies = derived_base_results(scope);
-                    format!("record {} (result bodies {bodies:?})", scope.record_index)
-                })
-                .collect::<NamedRecords>();
-            format!(
-                " {} of them are derived base scope(s) that name the owner of a derived base feature and are outside the group of that feature: {results}.",
-                beside.len()
-            )
-        };
         losses.push(F3dLossCode::FeatureScopeUnprojected.note_records(
             &missing.into_iter().collect::<NamedRecords>(),
             &format!(
-                "decoded feature scope(s) have no neutral construction-history feature.{threads}{derived}"
+                "decoded feature scope(s) have no neutral construction-history feature.{threads}"
             ),
         ));
     }
@@ -180,30 +155,6 @@ pub(super) fn report(
             "{unbound} decoded parameter expression symbol(s) name same-stream parameters without a neutral dependency edge. Records: {parameters}."
         )));
     }
-}
-
-/// The derived base scopes without a feature that name the owner of a derived
-/// base feature and are outside its group.
-fn beside_derived_bases<'a>(
-    records: &'a Records,
-    stated_scopes: &HashSet<&str>,
-) -> Vec<&'a DesignParameterScope> {
-    let scopes = &records.design_parameter_scopes;
-    let groups = derived_base_groups(scopes.iter(), &records.design_body_bindings);
-    let is_beside = |scope: &DesignParameterScope| {
-        let stream = native_stream(&scope.id)?;
-        let group = groups.get(&(stream, named_owner(scope)?.record_index()))?;
-        let members = group.scopes.iter().map(|member| member.id.as_str());
-        Some(
-            members.clone().all(|member| member != scope.id)
-                && members.clone().any(|member| stated_scopes.contains(member)),
-        )
-    };
-    scopes
-        .iter()
-        .filter(|scope| !stated_scopes.contains(scope.id.as_str()))
-        .filter(|scope| is_beside(scope) == Some(true))
-        .collect()
 }
 
 fn definition_incomplete(
@@ -397,125 +348,6 @@ mod tests {
             &mut losses,
         );
         assert!(losses.is_empty());
-    }
-
-    #[test]
-    fn a_derived_base_scope_beside_the_feature_of_its_owner_is_reported_once() {
-        use crate::design_v11::body::tests::{scope_at, STREAM};
-        use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
-
-        const OWNER: u32 = 40;
-        let located = |value: u32| cadmpeg_core::json!({ "value": value, "offset": 0 });
-        let scope = |record: u32, states: (i64, i64)| {
-            let mut scope = scope_at(DesignFeatureKind::native("Derived Base Feature"), record);
-            scope
-                .try_edit(|draft| {
-                    draft.previous_history_state_id = Some(states.0);
-                    draft.history_state_id = Some(states.1);
-                    draft.layout_fixture_tail();
-                })
-                .unwrap();
-            scope
-        };
-        let pair = |record: u32, owner: u32| {
-            let mut scope = scope(record, (1, 2));
-            scope.derived_base_source = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                "parameter_body": located(1), "result_body": located(record + 100),
-                "owner_record": located(owner), "source_body": located(2), "result_repeat_offset": 0
-            }))
-            .unwrap();
-            scope
-        };
-        let run = |record: u32, owner: u32| {
-            let mut scope = scope(record, (5, 6));
-            scope.derived_base_run = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                "owner": located(owner), "results": [located(record + 100), located(record + 101)]
-            }))
-            .unwrap();
-            scope
-        };
-        let member = |record: u32, states: (i64, i64)| {
-            let mut scope = scope(record, states);
-            scope.derived_base_owner =
-                cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                    "record_index": located(OWNER), "repeat_offset": 0
-                }))
-                .unwrap();
-            scope
-        };
-        let mut other_stream = run(16, OWNER);
-        other_stream.id = other_stream.id.replace(STREAM, "f3d:Other/BulkStream.dat");
-        let scopes = vec![
-            member(10, (1, 2)),
-            pair(11, OWNER),
-            run(12, OWNER),
-            pair(13, OWNER + 1),
-            run(14, OWNER + 2),
-            member(15, (2, 3)),
-            other_stream,
-        ];
-        let records = Records {
-            design_parameter_scopes: scopes.clone(),
-            ..Default::default()
-        };
-        // The scopes with a feature, the ones that the decode lists as features,
-        // and the ones that it reports.
-        for (stated, listed, reported) in [
-            (&[10][..], &[][..], &[(11, "[111]"), (12, "[112, 113]")][..]),
-            (&[10], &[11], &[(11, "[111]"), (12, "[112, 113]")]),
-            (&[10, 11], &[], &[(12, "[112, 113]")]),
-            (&[10, 11, 12], &[], &[]),
-            (&[11, 13], &[], &[]),
-            (&[], &[], &[]),
-        ] {
-            let stored = scopes
-                .iter()
-                .filter(|scope| listed.contains(&scope.record_index))
-                .map(|scope| Feature {
-                    scope,
-                    id: crate::record_ids::neutral_feature_id(scope),
-                    ordinal: 0,
-                    name: "Derived Base Feature".into(),
-                    suppressed: false,
-                    sketch: None,
-                })
-                .collect::<Vec<_>>();
-            let mut design = Design::default();
-            for scope in scopes
-                .iter()
-                .filter(|scope| stated.contains(&scope.record_index))
-            {
-                design.features.push(cadmpeg_ir::design::feature::Feature {
-                    native_ref: cadmpeg_ir::native::native_record_id(scope.id.clone()),
-                    ..cadmpeg_ir::design::feature::Feature::new(
-                        crate::record_ids::neutral_feature_id(scope),
-                        FeatureDefinition::new(FeatureOperation::MaterialRemoval),
-                    )
-                });
-            }
-            let mut losses = Vec::new();
-            let none = BTreeSet::new();
-            report(&records, &stored, &design, &none, [None; 2], &mut losses);
-            if reported.is_empty() {
-                assert!(losses.is_empty(), "{stated:?}: {losses:#?}");
-                continue;
-            }
-            let [loss] = &losses[..] else {
-                panic!("{stated:?}: one loss: {losses:#?}");
-            };
-            assert_eq!(loss.code, F3dLossCode::FeatureScopeUnprojected.kind());
-            let ids = reported
-                .iter()
-                .map(|(record, _)| format!("{STREAM}:design-parameter-scope#{record}"))
-                .collect::<Vec<_>>();
-            assert!(loss.message.starts_with(&format!("{} ", reported.len())));
-            assert!(loss
-                .message
-                .ends_with(&format!("Records: {}.", ids.join(", "))));
-            for (_, bodies) in reported {
-                assert!(loss.message.contains(bodies), "{}", loss.message);
-            }
-        }
     }
 
     #[test]

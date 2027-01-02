@@ -392,20 +392,6 @@ fn derived_base<'a>(ir: &'a CadIr, scope: &Scope) -> &'a Feature {
     feature
 }
 
-/// How often the decode reports that the scope has no feature.
-fn unprojected(result: &DecodeResult, scope: &Scope) -> usize {
-    let native = f3d_native(result.ir());
-    let mut scopes = native.design_parameter_scopes.iter();
-    let found = scopes.find(|found| found.record_index == scope.record);
-    let id = found.expect("the scope").id.as_str();
-    let losses = result.report().losses.iter();
-    losses
-        .filter(|loss| loss.code == F3dLossCode::FeatureScopeUnprojected.kind())
-        .flat_map(|loss| loss.message.split([' ', ',']))
-        .filter(|word| word.trim_end_matches('.') == id)
-        .count()
-}
-
 #[test]
 fn the_body_that_a_scope_names_gives_its_component_beside_a_source_pair_scope_off_the_timeline() {
     let result = with_a_source_pair(&First::Mirror {
@@ -415,11 +401,6 @@ fn the_body_that_a_scope_names_gives_its_component_beside_a_source_pair_scope_of
     assert_eq!(snapshot_slot(ir), None);
 
     let feature = derived_base(ir, &FIRST);
-    assert_eq!(feature.unstated, None);
-    assert_eq!(
-        [&FIRST, &SECOND].map(|scope| unprojected(&result, scope)),
-        [0, 1]
-    );
     let FeatureOperation::Stored {
         bodies: Some(bodies),
         ..
@@ -447,11 +428,6 @@ fn a_source_pair_scope_on_the_timeline_keeps_the_snapshot_of_its_body() {
     let ir = result.ir();
     derived_base(ir, &SECOND);
     assert_eq!(snapshot_slot(ir), Some(1));
-    // The first scope names the owner in its body run.
-    assert_eq!(
-        [&FIRST, &SECOND].map(|scope| unprojected(&result, scope)),
-        [1, 0]
-    );
 }
 
 /// The two scopes of the Mirror are source pairs, and the edit takes the result
@@ -503,11 +479,18 @@ fn the_source_pair_scope_of_a_history_only_body_stands_at_the_owner_of_two() {
         feature.component.clone().into_iter().collect::<Vec<_>>()
     );
 
-    assert_eq!(feature.unstated, None);
-    assert_eq!(
-        [&FIRST, &SECOND].map(|scope| unprojected(&result, scope)),
-        [1, 0]
+    let left_out = format!(
+        "the body {FIRST_RESULT_BODY} of the scope at record {}",
+        FIRST.record
     );
+    let omitted = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::FeatureDesignOperandOmitted.kind())
+        .filter(|loss| loss.is_about(&feature.id) && loss.message.contains(&left_out))
+        .count();
+    assert_eq!(omitted, 1);
 }
 
 /// The second scope names a source body without a row in the Design body map,

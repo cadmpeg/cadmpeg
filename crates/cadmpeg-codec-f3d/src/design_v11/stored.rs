@@ -232,6 +232,11 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
         .map(bodies)
         .or_else(|| outputs(source))
         .or_else(|| empty.then(|| bodies(Vec::new())))?;
+    let snapshot = source
+        .scope
+        .derived_base_source
+        .as_ref()
+        .is_some_and(|stored| stored.snapshot.is_some());
     let link = source
         .read
         .derived_context(source.scope)
@@ -253,26 +258,32 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
                     .unread
                     .push("the sources of the other scopes of the derive record");
             }
-            if !empty {
+            if !snapshot && !empty {
                 source.unread.push(super::derived_context::UNREAD_FRAME);
             }
             source
                 .unread
                 .push(super::derived_context::UNREAD_ASSOCIATIVITY);
         }
+        _ if snapshot => source.unread.push("the source of the derived bodies"),
         _ if empty => source.unread.push(UNREAD_SOURCE),
         _ => source.unread.push(UNREAD_DERIVE),
     }
     Some(operation)
 }
 
-/// Charges what the decoder assumes about the scopes that the group of a derived
-/// base feature leaves out. The group places the feature, so this holds without
-/// an operation too.
-pub(super) fn assumed_group(source: &Source<'_>, losses: &mut Vec<LossNote>) {
+/// Names the scopes that the group of a derived base feature leaves out. The
+/// group places the feature, so this holds without an operation too.
+pub(super) fn left_out(source: &mut Source<'_>, losses: &mut Vec<LossNote>) {
     let Some(group) = source.read.derived_bases(source.scope) else {
         return;
     };
+    for other in &group.left_out {
+        source.unstated(format!(
+            "the body {} of the scope at record {}, which names the same owner",
+            other.result_body, other.record_index
+        ));
+    }
     for (reason, why) in [
         (
             LeftOutReason::BodyHoldNotKnown,

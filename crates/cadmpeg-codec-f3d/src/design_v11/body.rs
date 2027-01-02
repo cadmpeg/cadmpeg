@@ -844,7 +844,7 @@ fn project_feature<'s>(
 
     let operation = operation(ctx, &mut source, &mut losses)?;
     let silent = losses.is_empty() && source.unread.is_empty() && source.unstated.is_empty();
-    stored::assumed_group(&source, &mut losses);
+    stored::left_out(&mut source, &mut losses);
     if !scope.unclosed_construction_operand_groups.is_empty() {
         let records = scope
             .unclosed_construction_operand_groups
