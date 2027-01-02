@@ -228,19 +228,19 @@ fn offset_to_missing_surface_withholds_face_and_keeps_other_face() {
         lifted_endpoints: None,
     };
     graph.pcurves.insert(210, pcurve);
-    let mut loop_401 = graph.loops.get(&400).expect("loop 400").clone();
+    let mut loop_401 = graph.topology.loops.get(&400).expect("loop 400").clone();
     loop_401.object_id = 401;
     loop_401.surface = 102;
     for member in &mut loop_401.members {
         member.pcurve = 210;
     }
-    graph.loops.insert(401, loop_401);
-    let mut face_501 = graph.faces[0].clone();
+    graph.topology.loops.insert(401, loop_401);
+    let mut face_501 = graph.topology.faces[0].clone();
     face_501.object_id = 501;
     face_501.surface = 102;
     face_501.loops = vec![401];
-    graph.faces.push(face_501);
-    graph.complete = true;
+    graph.topology.faces.push(face_501);
+    graph.topology.complete = true;
 
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
@@ -293,7 +293,7 @@ fn transfer_groups_withheld_group_does_not_double_refuse_or_claim_kept_rest() {
     // Both faces keep closed loops matching their pcurves (so graph.closes() is true),
     // but both reference missing surfaces so plan_with_withholding withholds both and
     // returns planned = None.
-    let mut loop_401 = graph.loops.get(&400).expect("loop 400").clone();
+    let mut loop_401 = graph.topology.loops.get(&400).expect("loop 400").clone();
     loop_401.object_id = 401;
     loop_401.surface = 999;
     let first_pcurve_id = loop_401.members[0].pcurve;
@@ -304,20 +304,20 @@ fn transfer_groups_withheld_group_does_not_double_refuse_or_claim_kept_rest() {
     for member in &mut loop_401.members {
         member.pcurve = 210;
     }
-    graph.loops.insert(401, loop_401);
-    let mut bad_face = graph.faces[0].clone();
+    graph.topology.loops.insert(401, loop_401);
+    let mut bad_face = graph.topology.faces[0].clone();
     bad_face.object_id = 501;
     bad_face.surface = 999;
     bad_face.loops = vec![401];
-    graph.faces.push(bad_face);
-    let loop_400 = graph.loops.get_mut(&400).expect("loop 400");
+    graph.topology.faces.push(bad_face);
+    let loop_400 = graph.topology.loops.get_mut(&400).expect("loop 400");
     loop_400.surface = 998;
     for member in &loop_400.members {
         if let Some(pcurve) = graph.pcurves.get_mut(&member.pcurve) {
             pcurve.surface = 998;
         }
     }
-    graph.faces[0].surface = 998;
+    graph.topology.faces[0].surface = 998;
     let group = B5BodyGroup {
         object_id: 700,
         faces: vec![500, 501],
