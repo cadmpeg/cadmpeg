@@ -35,7 +35,7 @@ use cadmpeg_f3d_native::records::entity_header::type_table;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::occurrence_transfer::copy_placements_valid;
 use cadmpeg_f3d_native::records::feature::scope::{
-    DesignJointOriginTransform, DesignParameterScope,
+    DesignFeatureKind, DesignJointOriginTransform, DesignParameterScope,
 };
 use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
@@ -250,6 +250,29 @@ pub(super) fn combine_tool_places_hold(scope: &DesignParameterScope) -> bool {
                     .iter()
                     .any(|entity| entity.record_index == tool)
         }) && places.own.keys != places.source.keys
+    })
+}
+
+/// Whether each stored pair of places names two places and belongs to one input:
+/// of a `WorkPlane`, with another record of its reference table, or of a paste,
+/// with one body group.
+pub(super) fn input_places_hold(scope: &DesignParameterScope) -> bool {
+    let mut held = HashSet::new();
+    scope.input_places.iter().all(|located| {
+        let places = &located.places;
+        let group = places.group_record_index;
+        let belongs = if scope.kind() == DesignFeatureKind::WorkPlane {
+            located.input != group
+                && scope.names_record(located.input)
+                && scope.names_record(group)
+                && held.insert(located.input)
+        } else {
+            scope.base_feature_construction().is_some_and(|stored| {
+                let mut sources = stored.copy_source_suffixes();
+                sources.any(|source| source == u64::from(located.input))
+            }) && held.insert(group)
+        };
+        belongs && places.own.keys != places.source.keys
     })
 }
 
@@ -2103,6 +2126,7 @@ pub(super) fn validate_parameter_scopes(
         check("operand_places", operand_places_hold(scope, &scope_groups));
         check("combine_tool_entities", combine_tool_entities_hold(scope));
         check("combine_tool_places", combine_tool_places_hold(scope));
+        check("input_places", input_places_hold(scope));
         check("unique_index", unique_index);
         if !failed.is_empty() {
             findings.push(Finding {

@@ -252,4 +252,5 @@ fn malformed_wrapper_and_path_records_are_rejected() {
 }
 
 mod combine_tools;
+mod input_places;
 mod profile_group;

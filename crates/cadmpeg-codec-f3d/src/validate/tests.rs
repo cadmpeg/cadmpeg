@@ -45,6 +45,7 @@ mod full_round;
 mod guide_surface_sweep;
 mod history_transitions;
 mod inline_meshes;
+mod input_places;
 mod operand_group_carrier;
 mod repro_fragments;
 mod sketch_identities;

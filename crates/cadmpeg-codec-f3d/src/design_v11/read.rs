@@ -77,7 +77,9 @@ use cadmpeg_f3d_native::records::feature::derived_context::{
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::{
     DesignExtrudeLimitFace, DesignExtrudeOutsideTarget, DesignOccurrencePlace,
 };
-use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::{
+    DesignInputPlaces, DesignProfilePlaces,
+};
 use cadmpeg_f3d_native::records::feature::hole::{DesignHoleFaceSelection, StartFaceEvidence};
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
@@ -403,6 +405,14 @@ pub(super) fn is_placed(context: Option<&PickContext>) -> bool {
         context,
         Some(PickContext::Occurrence(_) | PickContext::InContext { own: Some(_), .. })
     )
+}
+
+/// The component of a body that an input of a feature selects by its own
+/// locators.
+pub(super) struct InputReach {
+    pub(super) reach: OperandReach,
+    /// Whether both components had one frame at the pick.
+    pub(super) shared_frame: bool,
 }
 
 /// The component of a datum or a body that a feature picks in another component.
@@ -3032,7 +3042,7 @@ impl<'a> Read<'a> {
                 stands: false,
             });
         };
-        self.home_reach(scope, component, (home, record))
+        self.home_reach(component, home, self.stored_places(scope, record))
     }
 
     /// The component of the body that the tool at `record` of the `Split` or the
@@ -3055,7 +3065,9 @@ impl<'a> Read<'a> {
             .and_then(|(uuid, stream)| self.component_definition(stream, &uuid));
         let owned = component.is_some() || scope.product_owner.is_some();
         let reach = match home.filter(|_| owned) {
-            Some(home) => self.home_reach(scope, component, (home, Some(record)))?,
+            Some(home) => {
+                self.home_reach(component, home, self.stored_places(scope, Some(record)))?
+            }
             None => OperandReach {
                 context: None,
                 stands: false,
@@ -3064,11 +3076,74 @@ impl<'a> Read<'a> {
         (is_placed(reach.context.as_ref()) || tool_places(scope, tool).is_some()).then_some(reach)
     }
 
-    fn home_reach(
+    /// The component of the body that the input `input` of `scope` selects in
+    /// another component, by the locators beside it. `None` where the component
+    /// of the feature holds it, or where the input stores no two components.
+    pub(super) fn input_reach(
         &self,
         scope: &'a DesignParameterScope,
         component: Option<&ProductDefinitionId>,
-        (home, record): (&ProductDefinitionId, Option<u32>),
+        input: u32,
+    ) -> Option<InputReach> {
+        let mut stored = scope.input_places.iter().filter(|held| held.input == input);
+        let located = stored.next()?;
+        let places = &located.places;
+        let one_place = stored.all(|DesignInputPlaces { places: other, .. }| {
+            other.own == places.own && other.source == places.source
+        });
+        let settled = one_place
+            && !located.selects_elsewhere
+            && (component.is_some() || scope.product_owner.is_some());
+        let spaces = &self.index.records.design_component_naming_spaces;
+        let stream = native_stream(&scope.id)?;
+        let home = settled
+            .then(|| {
+                let context = located.context_id.as_str();
+                crate::history::combine_tools::context_uuid(Some(stream), context, spaces)
+            })
+            .flatten()
+            .and_then(|uuid| self.component_definition(stream, &uuid));
+        let reach = match home {
+            Some(home) => self.home_reach(component, home, Some(places))?,
+            None => OperandReach {
+                context: None,
+                stands: false,
+            },
+        };
+        let picked = places.source.placement_in(&places.own);
+        Some(InputReach {
+            reach,
+            shared_frame: picked.is_some_and(|picked| agree(Transform::identity(), picked)),
+        })
+    }
+
+    /// The places of two components that the operand at `record` of `scope`
+    /// stores.
+    fn stored_places(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: Option<u32>,
+    ) -> Option<&'a DesignProfilePlaces> {
+        let record = record?;
+        if let Some(located) = crate::history::combine_tools::combine_tool_places(scope, record) {
+            return Some(&located.places);
+        }
+        let mut groups = self.groups(scope).iter();
+        let group = groups.find(|group| {
+            let mut members = group.members().iter();
+            members.any(|member| member.value == record)
+        })?;
+        let mut places = scope.operand_places.iter();
+        places.find(|places| places.group_record_index == group.record_index)
+    }
+
+    /// The component `home` as seen from `component`, by the two places that
+    /// the locators `stored` name, or by the one occurrence of each.
+    fn home_reach(
+        &self,
+        component: Option<&ProductDefinitionId>,
+        home: &ProductDefinitionId,
+        stored: Option<&DesignProfilePlaces>,
     ) -> Option<OperandReach> {
         let Scope {
             definition,
@@ -3079,19 +3154,6 @@ impl<'a> Read<'a> {
         if home == own {
             return None;
         }
-        let stored = record.and_then(|record| {
-            let located = crate::history::combine_tools::combine_tool_places(scope, record);
-            if let Some(located) = located {
-                return Some(&located.places);
-            }
-            let mut groups = self.groups(scope).iter();
-            let group = groups.find(|group| {
-                let mut members = group.members().iter();
-                members.any(|member| member.value == record)
-            })?;
-            let mut places = scope.operand_places.iter();
-            places.find(|places| places.group_record_index == group.record_index)
-        });
         let named = stored.and_then(|places| {
             let own_place = held.named_since(&places.own.keys, definition)?;
             let target = held.named_since(&places.source.keys, definition)?;

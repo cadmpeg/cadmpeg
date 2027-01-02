@@ -44,6 +44,7 @@ use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOpera
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 pub(crate) mod combine_tools;
+pub(crate) mod input_places;
 
 use crate::design::decode::occurrence_path::PATH_WRAPPER_TYPE_GUID;
 /// Bytes of one row-major 4 x 4 f64 matrix.

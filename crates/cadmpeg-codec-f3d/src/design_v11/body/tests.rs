@@ -36,7 +36,7 @@ use cadmpeg_ir::scalar::Fraction;
 
 mod circular_controls;
 pub(in crate::design_v11) mod circular_spacing;
-mod datum_contexts;
+pub(in crate::design_v11) mod datum_contexts;
 mod mirror_origin_plane;
 pub(in crate::design_v11) mod mirror_plane_placement;
 mod named_delete_face;

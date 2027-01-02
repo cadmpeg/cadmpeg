@@ -604,6 +604,7 @@ fn walk_feature_in_scope(
         stream,
         scope_record_index,
         asm_move_face_slots: env.inputs.bound_move_faces.contains(&feature.id),
+        is_datum: matches!(feature.definition.operation, FeatureOperation::Datum(_)),
         datum_picks: DatumPicks::Other,
         datum_face_normal: None,
         assumed_datum: std::cell::Cell::new(false),
@@ -3501,6 +3502,7 @@ struct FeatureWalker<'a, 'b> {
     stream: &'a str,
     scope_record_index: u32,
     asm_move_face_slots: bool,
+    is_datum: bool,
     datum_picks: DatumPicks,
     /// The direction of the solved axis that the face of the input is normal
     /// to.
@@ -3531,6 +3533,13 @@ struct FeatureWalker<'a, 'b> {
 }
 
 impl FeatureWalker<'_, '_> {
+    /// Whether `pick` selects in another component by a context that replaces the
+    /// readings of its record. An input of a datum states the component that
+    /// those readings give.
+    fn is_elsewhere(&self, pick: &Picked) -> bool {
+        pick.context.is_some() && !self.is_datum
+    }
+
     fn datum_element(&self) -> bool {
         self.datum_picks == DatumPicks::Element
     }
@@ -3548,7 +3557,7 @@ impl FeatureWalker<'_, '_> {
                            seen: &mut FastSet<u32>,
                            out: &mut Vec<(F3dLossCode, String, String)>| {
             if pick.resolved.is_some()
-                || pick.context.is_some()
+                || self.is_elsewhere(pick)
                 || pick.target != (PickTarget::Native { within: None })
             {
                 return;
@@ -3828,7 +3837,7 @@ impl FeatureWalker<'_, '_> {
         ranked: bool,
     ) -> Option<(Vec<EntityRef>, Exactness)> {
         if pick.resolved.is_some()
-            || pick.context.is_some()
+            || self.is_elsewhere(pick)
             || pick.target != (PickTarget::Native { within: None })
         {
             return None;
@@ -3965,7 +3974,7 @@ impl FeatureWalker<'_, '_> {
         let component_body = tail_key
             .filter(|_| !names_several)
             .and_then(|key| self.slots.component_bodies.get(&key).copied().flatten());
-        if pick.context.is_some() && component_body.is_none() {
+        if self.is_elsewhere(pick) && component_body.is_none() {
             return self.component_face(stored, limit?);
         }
         let slot_resolution = if asm_slot_direct {
@@ -4359,7 +4368,7 @@ impl FeatureWalker<'_, '_> {
     ) -> Option<PickResolution> {
         if asm_slot_direct
             || pick.resolved.is_some()
-            || pick.context.is_some()
+            || self.is_elsewhere(pick)
             || !matches!(pick.target, PickTarget::Native { within: None })
         {
             return None;
@@ -4784,7 +4793,7 @@ impl FeatureWalker<'_, '_> {
             return false;
         };
         if pick.resolved.is_some()
-            || pick.context.is_some()
+            || self.is_elsewhere(pick)
             || pick.target != (PickTarget::Native { within: None })
             || integer_native_record(pick).is_none()
             || !matches!(
@@ -4818,6 +4827,7 @@ impl FeatureWalker<'_, '_> {
             self.changed = true;
         } else {
             updated[0].native = None;
+            updated[0].context = None;
             if let Some(witness) = own.and_then(|own| own_parent(&updated[0], &solved, own)) {
                 updated[0].witness = Some(witness);
             }

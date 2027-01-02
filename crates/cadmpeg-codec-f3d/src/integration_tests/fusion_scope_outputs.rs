@@ -7,6 +7,8 @@ use cadmpeg_core::decode::{DecodeDemand, Product};
 use cadmpeg_f3d_native::native::F3dNative;
 use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::selection::{Picked, Picks};
 use cadmpeg_ir::DecodeOptions;
 
 use super::configuration_wire::replaced;
@@ -157,9 +159,10 @@ fn a_base_feature_that_names_its_bodies_has_its_owner_without_the_modeling_histo
 
 /// The edited save names a body of another component as the second copy, and
 /// its scope refers to a record that is no owner collection. No component then
-/// holds all the named bodies, and the feature has no owner.
+/// holds all the named bodies, and the feature has no owner. Its source bodies
+/// then have no component that they could be seen from.
 #[test]
-fn a_named_copy_in_another_component_leaves_the_operation_of_its_feature_as_it_is() {
+fn a_named_copy_in_another_component_leaves_the_sources_of_its_feature_without_a_component() {
     let edited = with_member(COPY_PASTE, DESIGN, |design| {
         let second = |body: u64| {
             let (body, third) = (body.to_le_bytes(), 710_u64.to_le_bytes());
@@ -184,6 +187,14 @@ fn a_named_copy_in_another_component_leaves_the_operation_of_its_feature_as_it_i
     assert!(losses.iter().any(|loss| {
         loss.code == F3dLossCode::ScopeOwnerUnresolved.kind() && loss.message.contains(&paste.id)
     }));
+    let unplaced = |result: &cadmpeg_ir::codec::DecodeResult| {
+        result.report().losses.iter().any(|loss| {
+            loss.code == F3dLossCode::FeatureOccurrencePathUnresolved.kind()
+                && loss.message.contains(id.as_str())
+        })
+    };
+    assert!(unplaced(&result));
+    assert!(!unplaced(&whole));
     let feature = |ir: &cadmpeg_ir::CadIr| {
         let mut features = ir.design.features.iter();
         features
@@ -192,7 +203,22 @@ fn a_named_copy_in_another_component_leaves_the_operation_of_its_feature_as_it_i
             .expect("the feature")
     };
     let (whole, pasted) = (feature(whole.ir()), feature(result.ir()));
-    assert_eq!(pasted.definition, whole.definition);
+    let mut expected = whole.definition;
+    let FeatureOperation::Extract(extract) = &mut expected.operation else {
+        panic!("an Extract")
+    };
+    let Picks::Named(sources) = &extract.source.picks else {
+        panic!("a list of bodies")
+    };
+    let sources = sources.as_slice();
+    assert!(sources.iter().all(|source| source.context.is_some()));
+    let bare = sources.iter().cloned().map(|source| Picked {
+        context: None,
+        ..source
+    });
+    let bare = bare.collect::<Vec<_>>().try_into().expect("the bodies");
+    extract.source.picks = Picks::Named(bare);
+    assert_eq!(pasted.definition, expected);
     assert!(whole.component.is_some());
     assert_eq!(pasted.component, None);
 }

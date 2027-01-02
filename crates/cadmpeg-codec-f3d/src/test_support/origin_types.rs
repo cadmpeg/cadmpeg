@@ -56,12 +56,27 @@ pub(crate) fn persistent_selection_row(
     meta_stream: &str,
     identities: impl IntoIterator<Item = u64>,
 ) -> SegmentType {
-    use cadmpeg_f3d_native::records::feature::path_features::pipe::{
-        PERSISTENT_GUID, SELECTION_BASE,
-    };
+    use cadmpeg_f3d_native::records::feature::path_features::pipe::PERSISTENT_GUID;
+    selection_row(meta_stream, (PERSISTENT_GUID, 1), identities)
+}
+
+pub(crate) fn recipe_selection_row(
+    meta_stream: &str,
+    identities: impl IntoIterator<Item = u64>,
+) -> SegmentType {
+    use cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID;
+    selection_row(meta_stream, (RECIPE_GUID, 3), identities)
+}
+
+fn selection_row(
+    meta_stream: &str,
+    (guid, version): (&str, u32),
+    identities: impl IntoIterator<Item = u64>,
+) -> SegmentType {
+    use cadmpeg_f3d_native::records::feature::path_features::pipe::SELECTION_BASE;
     let mut row = registered_row(
         meta_stream,
-        PERSISTENT_GUID,
+        guid,
         500,
         "Fusion",
         BaseTypeGuid::Guid {
@@ -70,7 +85,7 @@ pub(crate) fn persistent_selection_row(
         },
         identities,
     );
-    row.set_version(1);
+    row.set_version(version);
     row
 }
 

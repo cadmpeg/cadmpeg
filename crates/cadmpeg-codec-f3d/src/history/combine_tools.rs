@@ -540,8 +540,18 @@ pub(crate) fn component_uuid(
     operand: &DesignBodyRecipeOperand,
     naming_spaces: &[DesignComponentNamingSpace],
 ) -> Option<String> {
-    let held = component(operand, naming_spaces)?;
     let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
+    context_uuid(stream, operand.context_id.as_str(), naming_spaces)
+}
+
+/// The UUID, in lower case, of the component of `stream` with the body context
+/// `context`.
+pub(crate) fn context_uuid(
+    stream: Option<&str>,
+    context: &str,
+    naming_spaces: &[DesignComponentNamingSpace],
+) -> Option<String> {
+    let held = component_of_context(stream, context, naming_spaces)?;
     let space = naming_spaces.iter().find(|space| {
         space.component_record_index == held.record_index
             && cadmpeg_f3d_native::ids::native_stream(&space.id) == stream
