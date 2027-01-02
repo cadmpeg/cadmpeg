@@ -336,9 +336,8 @@ mod tests {
         std::fs::write(&path, b"PK\x03\x04 markerless").unwrap();
         let catalog = InputCatalog::with_builtins();
 
-        let err = match load_query_input(&catalog, &path, &QueryDecodeArgs::DESKTOP) {
-            Ok(_) => panic!("ambiguous zip must fail"),
-            Err(err) => err,
+        let Err(err) = load_query_input(&catalog, &path, &QueryDecodeArgs::DESKTOP) else {
+            panic!("ambiguous zip must fail");
         };
         assert_eq!(err.exit_code(), 2);
         assert_eq!(
@@ -362,13 +361,12 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("garbage.bin");
         std::fs::write(&path, b"not a CAD file").unwrap();
-        let err = match load_query_input(
+        let Err(err) = load_query_input(
             &InputCatalog::with_builtins(),
             &path,
             &QueryDecodeArgs::DESKTOP,
-        ) {
-            Ok(_) => panic!("unrecognized bytes must fail"),
-            Err(err) => err,
+        ) else {
+            panic!("unrecognized bytes must fail");
         };
         assert_eq!(err.exit_code(), 2);
         assert_eq!(

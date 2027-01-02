@@ -214,8 +214,10 @@ pub(crate) fn inspect(
             Err(InspectError::Io(error)) => {
                 return Err(inspect_io_error(path, limits.max_input_bytes, error).into());
             }
-            Err(InspectError::Detection(error))
-            | Err(InspectError::Unresolved(cadmpeg_registry::ResolveSourceError::Codec(error))) => {
+            Err(
+                InspectError::Detection(error)
+                | InspectError::Unresolved(cadmpeg_registry::ResolveSourceError::Codec(error)),
+            ) => {
                 return Err(ApplicationError::from_detection_codec_failure(path, error));
             }
             Err(InspectError::Unresolved(error)) => {
