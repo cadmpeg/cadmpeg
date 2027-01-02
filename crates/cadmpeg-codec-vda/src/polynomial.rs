@@ -204,9 +204,7 @@ fn power_to_bezier_2d(
             }
             row.push(sum);
         }
-        for _ in v_limit..v_len {
-            row.push(0.0);
-        }
+        row.extend((v_limit..v_len).map(|_| 0.0));
         u_stage.push(row);
     }
 
@@ -1386,9 +1384,7 @@ pub(crate) fn compose_cons_on_surf_to_nurbs(
     let first_p = FinitePoint3::new(first_node.p)
         .ok_or_else(|| "composed curve start pole is non-finite".to_owned())?;
     poles.push(first_p);
-    for _ in 0..4 {
-        knot_vals.push(0.0);
-    }
+    knot_vals.extend((0..4).map(|_| 0.0));
     for (idx, pair) in out_nodes.windows(2).enumerate() {
         let [a, b] = pair else {
             continue;
@@ -1405,13 +1401,9 @@ pub(crate) fn compose_cons_on_surf_to_nurbs(
         poles.push(p3);
         let is_last = idx.checked_add(1).is_some_and(|n| n == span_count);
         if is_last {
-            for _ in 0..4 {
-                knot_vals.push(total_span);
-            }
+            knot_vals.extend((0..4).map(|_| total_span));
         } else {
-            for _ in 0..3 {
-                knot_vals.push(b.tau);
-            }
+            knot_vals.extend((0..3).map(|_| b.tau));
         }
     }
 

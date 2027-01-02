@@ -489,8 +489,7 @@ pub(crate) fn try_lower_trimmed_face(
     let mut best_area = prepared_loops
         .first()
         .ok_or_else(|| "FACE declares no trimming loops".to_owned())
-        .map(|lp| lp.signed_area.abs())
-        .unwrap_or(0.0);
+        .map_or(0.0, |lp| lp.signed_area.abs());
     for (idx, lp) in prepared_loops.iter().enumerate().skip(1) {
         let mag = lp.signed_area.abs();
         if mag > best_area {

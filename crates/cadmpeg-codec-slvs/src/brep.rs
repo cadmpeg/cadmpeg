@@ -957,10 +957,7 @@ fn lower_curve_record(idx: usize, rec: &CurveRecord) -> Result<(LoweredCurve, Cu
                 rec.ctrls.len()
             ));
         }
-        let mut slots: Vec<Option<([f64; 3], f64)>> = Vec::new();
-        for _ in 0..expected {
-            slots.push(None);
-        }
+        let mut slots: Vec<Option<([f64; 3], f64)>> = (0..expected).map(|_| None).collect();
         for ctrl in &rec.ctrls {
             let ci = usize::try_from(ctrl.i)
                 .map_err(|_| format!("curve {handle:08x} CCtrl index overflow"))?;
@@ -1110,14 +1107,7 @@ fn lower_surface_patch(
         ));
     }
 
-    let mut grid: Vec<Vec<CtrlSlot>> = Vec::new();
-    for _ in 0..nu {
-        let mut row = Vec::new();
-        for _ in 0..nv {
-            row.push(None);
-        }
-        grid.push(row);
-    }
+    let mut grid: Vec<Vec<CtrlSlot>> = (0..nu).map(|_| (0..nv).map(|_| None).collect()).collect();
     for ctrl in &rec.ctrls {
         let i = usize::try_from(ctrl.i)
             .map_err(|_| format!("surface {handle:08x} SCtrl i overflow"))?;
@@ -1571,12 +1561,8 @@ fn flip_sense(sense: Sense) -> Sense {
 
 fn clamped_bezier_knots(ctrl_count: usize) -> Vec<f64> {
     let mut knots = Vec::new();
-    for _ in 0..ctrl_count {
-        knots.push(0.0);
-    }
-    for _ in 0..ctrl_count {
-        knots.push(1.0);
-    }
+    knots.extend((0..ctrl_count).map(|_| 0.0));
+    knots.extend((0..ctrl_count).map(|_| 1.0));
     knots
 }
 

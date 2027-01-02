@@ -991,16 +991,7 @@ fn dispatch_block(
                 )));
                 return Ok(None);
             }
-            match parse_modifier_chain(
-                ctx.decode_ctx,
-                data_view,
-                ctx.header,
-                ctx.budget,
-                ctx.texture_budget,
-                parsed,
-                losses,
-                given_up,
-            )? {
+            match parse_modifier_chain(ctx, data_view, parsed, losses, given_up)? {
                 Ok(name) => Some(name),
                 Err(error) => {
                     losses.push(U3dLossCode::BlockUnreadable.note(format!(
@@ -1332,11 +1323,8 @@ fn parse_node_into(
 }
 
 fn parse_modifier_chain(
-    decode_ctx: &DecodeContext<'_>,
+    parent_ctx: &BlockWalkCtx<'_, '_, '_>,
     data_view: View<'_>,
-    header: &U3dFileHeader,
-    budget: &WorkBudget,
-    texture_budget: &WorkBudget,
     parsed: &mut ParsedU3dStream,
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
@@ -1401,7 +1389,7 @@ fn parse_modifier_chain(
     let limit = data_view.window().len();
     let mut child_offset = view.read_len();
     for _ in 0..count {
-        if !budget.charge() {
+        if !parent_ctx.budget.charge() {
             losses.push(U3dLossCode::BlockScanCapped.note(format!(
                 "U3D modifier chain `{name}` stopped at work budget ({MAX_U3D_BLOCK_WORK} steps)"
             )));
@@ -1414,13 +1402,13 @@ fn parse_modifier_chain(
             break;
         }
         let child_ctx = BlockWalkCtx {
-            decode_ctx,
+            decode_ctx: parent_ctx.decode_ctx,
             root: data_view,
             limit,
             chain_name: Some(&name),
-            header,
-            budget,
-            texture_budget,
+            header: parent_ctx.header,
+            budget: parent_ctx.budget,
+            texture_budget: parent_ctx.texture_budget,
         };
         let Some(next) = parse_block_with_ctx(&child_ctx, child_offset, parsed, losses, given_up)?
         else {
@@ -2066,16 +2054,22 @@ fn parse_clod_progressive_mesh_continuation(
             overwritten_corners.into_iter().rev()
         {
             if let Some(tri) = mesh.triangles.get_mut(face_idx) {
-                tri[corner_slot] = old_pos;
+                if let Some(slot) = tri.get_mut(corner_slot) {
+                    *slot = old_pos;
+                }
             }
             if let (Some(n), Some(cn)) = (old_norm, mesh.corner_normals.as_mut()) {
                 if let Some(fnorms) = cn.get_mut(face_idx) {
-                    fnorms[corner_slot] = n;
+                    if let Some(slot) = fnorms.get_mut(corner_slot) {
+                        *slot = n;
+                    }
                 }
             }
             if let (Some(uv), Some(ct)) = (old_uv, mesh.corner_texcoords.as_mut()) {
                 if let Some(fuvs) = ct.get_mut(face_idx) {
-                    fuvs[corner_slot] = uv;
+                    if let Some(slot) = fuvs.get_mut(corner_slot) {
+                        *slot = uv;
+                    }
                 }
             }
         }
@@ -2278,7 +2272,9 @@ fn apply_progressive_updates(
                         if let (Some(fnorms), Some(&n)) =
                             (cn.get_mut(face_idx), mesh.normals.get(norm_usize))
                         {
-                            fnorms[corner_slot] = n;
+                            if let Some(slot) = fnorms.get_mut(corner_slot) {
+                                *slot = n;
+                            }
                         }
                     }
                 }
@@ -2340,7 +2336,9 @@ fn apply_progressive_updates(
                         };
                         if let Some(ref mut ct) = mesh.corner_texcoords {
                             if let Some(fuvs) = ct.get_mut(face_idx) {
-                                fuvs[corner_slot] = uv;
+                                if let Some(slot) = fuvs.get_mut(corner_slot) {
+                                    *slot = uv;
+                                }
                             }
                         }
                     }
@@ -2558,7 +2556,9 @@ fn apply_progressive_updates(
                     if let (Some(fnorms), Some(&n)) =
                         (cn.get_mut(face_idx), mesh.normals.get(norm_usize))
                     {
-                        fnorms[corner_slot] = n;
+                        if let Some(slot) = fnorms.get_mut(corner_slot) {
+                            *slot = n;
+                        }
                     }
                 }
             }
@@ -2636,7 +2636,9 @@ fn apply_progressive_updates(
                     };
                     if let Some(ref mut ct) = mesh.corner_texcoords {
                         if let Some(fuvs) = ct.get_mut(face_idx) {
-                            fuvs[corner_slot] = uv;
+                            if let Some(slot) = fuvs.get_mut(corner_slot) {
+                                *slot = uv;
+                            }
                         }
                     }
                 }
