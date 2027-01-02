@@ -13,7 +13,7 @@ use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
-use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::schema::EntitySchema;
@@ -193,7 +193,6 @@ pub(super) fn synthesize(
     let mut writer = AssemblyWriter {
         ctx,
         token,
-        ir,
         version,
         graph,
         records: BodyRecords::new(ctx, ir)?,
@@ -297,7 +296,6 @@ pub(super) fn synthesize(
 struct AssemblyWriter<'a, 'c> {
     ctx: &'a DecodeContext<'c>,
     token: NativeToken,
-    ir: &'a CadIr,
     version: crate::IgesVersion,
     graph: Graph<'a>,
     records: BodyRecords<'a>,
@@ -349,8 +347,7 @@ impl<'a> AssemblyWriter<'a, '_> {
         if bodies.is_empty() {
             return Ok(Vec::new());
         }
-        let reached = self.records.of(bodies);
-        let mut placed = self.ir.geometry.subset(|id| reached.contains(id));
+        let mut placed = self.records.subset(bodies);
         let mut refused = BTreeSet::new();
         for body in &mut placed.bodies {
             let composed =
@@ -369,10 +366,10 @@ impl<'a> AssemblyWriter<'a, '_> {
             }
         }
         if !refused.is_empty() {
-            let keep = self
+            let reached = self
                 .records
                 .of(bodies.iter().filter(|id| !refused.contains(*id)));
-            placed = placed.subset(|id| keep.contains(id));
+            placed = placed.subset(|id| reached.contains(id));
         }
         let members = self.geometry(placed)?;
         if blank {
@@ -566,17 +563,21 @@ impl<'a> BodyRecords<'a> {
         })
     }
 
-    fn of(&self, bodies: impl IntoIterator<Item = &'a BodyId>) -> BTreeSet<String> {
-        let mut reached = bodies
-            .into_iter()
-            .flat_map(|id| self.index.reach(UsedRecord::Body(id)))
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>();
-        let mut pending = reached.iter().cloned().collect::<Vec<_>>();
+    /// The records that `bodies` use, in the order of their arenas.
+    fn subset(&self, bodies: &'a [BodyId]) -> Topology {
+        self.index.subset(&self.of(bodies))
+    }
+
+    fn of<'s>(&'s self, bodies: impl IntoIterator<Item = &'a BodyId>) -> ReachedIds<'s> {
+        let mut reached: ReachedIds<'s> = ReachedIds::default();
+        for body in bodies {
+            reached.extend(self.index.reach(UsedRecord::Body(body)));
+        }
+        let mut pending = reached.iter().copied().collect::<Vec<_>>();
         while let Some(id) = pending.pop() {
-            for name in self.support.get(id.as_str()).into_iter().flatten() {
-                if reached.insert(name.clone()) {
-                    pending.push(name.clone());
+            for name in self.support.get(id).into_iter().flatten() {
+                if reached.insert(name) {
+                    pending.push(name);
                 }
             }
         }
