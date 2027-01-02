@@ -196,6 +196,12 @@ pub(in crate::reader) struct UsagePlacements {
     by_usage: BTreeMap<u64, UsagePlacement>,
     /// Placement records whose transformation is not one.
     invalid: BTreeMap<u64, (&'static str, TransformError)>,
+    /// Unresolvable mapped items (not in `invalid`) of each representation
+    /// named by a usage's `SHAPE_DEFINITION_REPRESENTATION`.
+    unread_items: BTreeMap<u64, BTreeSet<u64>>,
+    /// Maps each `SHAPE_DEFINITION_REPRESENTATION` that contributed to
+    /// `unread_items` to its representation.
+    unread_representation_by_sdr: BTreeMap<u64, u64>,
 }
 
 impl UsagePlacements {
@@ -246,21 +252,43 @@ impl UsagePlacements {
             )));
         }
         let mut assumed = BTreeMap::<Assumption, Vec<u64>>::new();
+        let mut charged_representations = BTreeSet::new();
         for (&usage, placement) in &self.by_usage {
             match placement {
                 UsagePlacement::Placed(placed) => {
                     for &assumption in &placed.assumed {
                         assumed.entry(assumption).or_default().push(usage);
                     }
-                    placed.charge(usage, losses);
+                    placed.charge(usage, exchange, losses);
+                    charged_representations.extend(
+                        placed
+                            .unread
+                            .iter()
+                            .filter_map(|sdr| self.unread_representation_by_sdr.get(sdr).copied()),
+                    );
                 }
                 UsagePlacement::Ambiguous(records) => {
                     give_up_ambiguous(usage, records, exchange);
                 }
                 UsagePlacement::NotStated(missing) => {
-                    missing.charge(usage, is_occurrence(usage), losses);
+                    let occurrence = is_occurrence(usage);
+                    missing.charge(usage, occurrence, exchange, losses);
+                    if occurrence {
+                        charged_representations.extend(
+                            missing.unread.iter().filter_map(|sdr| {
+                                self.unread_representation_by_sdr.get(sdr).copied()
+                            }),
+                        );
+                    }
                 }
             }
+        }
+        for representation in charged_representations {
+            let items = &self.unread_items[&representation];
+            losses.push(StepLossCode::DecodeWarning.note(format!(
+                "shape representation #{representation} has mapped item(s) with no resolved placement: {}",
+                join_product_references(items.iter().copied())
+            )));
         }
         for (assumption, usages) in assumed {
             losses.push(StepLossCode::OccurrencePlacementInferred.note(format!(
@@ -273,8 +301,17 @@ impl UsagePlacements {
     }
 }
 
+fn split_unread(exchange: &Exchange, records: &[u64]) -> (Vec<u64>, Vec<u64>) {
+    records.iter().copied().partition(|&id| {
+        exchange
+            .records()
+            .get(id)
+            .is_some_and(|record| record.partial("SHAPE_DEFINITION_REPRESENTATION").is_some())
+    })
+}
+
 impl Placed {
-    fn charge(&self, usage: u64, losses: &mut Vec<LossNote>) {
+    fn charge(&self, usage: u64, exchange: &Exchange, losses: &mut Vec<LossNote>) {
         let record = self.record;
         if !self.contradicted_by.is_empty() {
             losses.push(StepLossCode::OccurrencePlacementContradicted.note(format!(
@@ -283,16 +320,36 @@ impl Placed {
             )));
         }
         if !self.unread.is_empty() {
+            let (item_records, relations) = split_unread(exchange, &self.unread);
+            let mut parts = Vec::new();
+            if !relations.is_empty() {
+                parts.push(format!(
+                    "no placement resolves for {}, which also name(s) the usage",
+                    join_product_references(relations)
+                ));
+            }
+            if !item_records.is_empty() {
+                parts.push(format!(
+                    "no placement resolves from the mapped items of {}",
+                    join_product_references(item_records)
+                ));
+            }
             losses.push(StepLossCode::OccurrencePlacementUnread.note(format!(
-                "NAUO #{usage} has the placement of #{record}; no placement resolves for {}, which also name(s) the usage",
-                join_product_references(self.unread.iter().copied())
+                "NAUO #{usage} has the placement of #{record}; {}",
+                parts.join("; ")
             )));
         }
     }
 }
 
 impl NotStated {
-    fn charge(&self, usage: u64, is_occurrence: bool, losses: &mut Vec<LossNote>) {
+    fn charge(
+        &self,
+        usage: u64,
+        is_occurrence: bool,
+        exchange: &Exchange,
+        losses: &mut Vec<LossNote>,
+    ) {
         if self.several_items {
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "NAUO #{usage} has an ambiguous mapped-item placement"
@@ -309,13 +366,18 @@ impl NotStated {
                 format!("; {text} {records}")
             }
         };
+        let (item_records, relations) = split_unread(exchange, &self.unread);
         losses.push(StepLossCode::NauoPlacementUnresolved.note(format!(
-            "NAUO #{usage} has no resolved occurrence transform{}{}",
+            "NAUO #{usage} has no resolved occurrence transform{}{}{}",
             reason(
                 "several relations reach its products through linked representations:",
                 &self.several_links
             ),
-            reason("no placement resolves for", &self.unread),
+            reason("no placement resolves for", &relations),
+            reason(
+                "no placement resolves from the mapped items of",
+                &item_records
+            ),
         )));
     }
 }
@@ -383,7 +445,14 @@ pub(super) fn usage_placements(records: ProductRecords<'_>) -> UsagePlacements {
         by_representation: BTreeMap::new(),
         invalid,
     };
-    collect_usage_items(&mut items, &mut statements);
+    let mut unread_items = BTreeMap::new();
+    let mut unread_representation_by_sdr = BTreeMap::new();
+    collect_usage_items(
+        &mut items,
+        &mut statements,
+        &mut unread_items,
+        &mut unread_representation_by_sdr,
+    );
     collect_assembly_items(&mut items, &definitions_by_representation, &mut statements);
     UsagePlacements {
         by_usage: statements
@@ -391,6 +460,8 @@ pub(super) fn usage_placements(records: ProductRecords<'_>) -> UsagePlacements {
             .map(|(usage, statements)| (usage, statements.decide()))
             .collect(),
         invalid: items.invalid,
+        unread_items,
+        unread_representation_by_sdr,
     }
 }
 
@@ -711,7 +782,12 @@ impl MappedItems<'_> {
     }
 }
 
-fn collect_usage_items(items: &mut MappedItems<'_>, statements: &mut BTreeMap<u64, Statements>) {
+fn collect_usage_items(
+    items: &mut MappedItems<'_>,
+    statements: &mut BTreeMap<u64, Statements>,
+    unread_items: &mut BTreeMap<u64, BTreeSet<u64>>,
+    unread_representation_by_sdr: &mut BTreeMap<u64, u64>,
+) {
     let records = items.records;
     for (id, record) in records.exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
         let parameter = |index| {
@@ -736,8 +812,12 @@ fn collect_usage_items(items: &mut MappedItems<'_>, statements: &mut BTreeMap<u6
         };
         let statements = statements.entry(*usage_id).or_default();
         // Two statements from one record suffice to mark rank 1 ambiguous and
-        // still name every competing record.
+        // still name every competing record. Unreadable items are kept once per
+        // representation and each record appears at most once per usage.
         let mut first_added = false;
+        let mut ambiguous = false;
+        let mut saw_unread = false;
+        let mut rep_unread = Vec::new();
         items.for_each_in(representation, child, |mapped| {
             for (_, transform) in mapped
                 .first
@@ -753,13 +833,30 @@ fn collect_usage_items(items: &mut MappedItems<'_>, statements: &mut BTreeMap<u6
                     },
                 );
                 if first_added {
+                    ambiguous = true;
                     return false;
                 }
                 first_added = true;
             }
-            statements.unread.extend(mapped.unread);
+            if let Some(item) = mapped.unread {
+                saw_unread = true;
+                rep_unread.push(item);
+            }
             true
         });
+        if !ambiguous && saw_unread {
+            statements.unread.push(id);
+            let mut has_new_unread = false;
+            for item in rep_unread {
+                if !items.invalid.contains_key(&item) {
+                    unread_items.entry(representation).or_default().insert(item);
+                    has_new_unread = true;
+                }
+            }
+            if has_new_unread {
+                unread_representation_by_sdr.insert(id, representation);
+            }
+        }
     }
 }
 

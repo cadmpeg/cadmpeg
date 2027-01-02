@@ -350,6 +350,21 @@ fn agreeing_links_count_as_one_statement() {
         ordered([25.0014, 25.0008]),
         (At(25.0), BTreeSet::from([CONTRADICTED.kind()]))
     );
+    let links_only = |link_x: [f64; 3]| {
+        let mut text = String::new();
+        for (id, x) in (100..).step_by(10).zip(link_x) {
+            text.push_str(&records(Link, id, x).0);
+        }
+        answer(&text, &[])
+    };
+    assert_eq!(
+        links_only([25.0008, 25.0, 25.0014]),
+        (At(25.0008), BTreeSet::new())
+    );
+    assert_eq!(
+        links_only([25.0, 25.0008, 25.0014]),
+        (Unplaced, BTreeSet::from([UNRESOLVED.kind()]))
+    );
 }
 
 /// Six decimals of a direction move a point one metre away by 0.001 mm.
@@ -477,6 +492,140 @@ fn several_mapped_items_in_one_usage_record_are_ambiguous() {
         .collect::<BTreeSet<_>>();
     assert!(unknown_ids.contains("step:data:shape_definition_representation#106"));
     assert!(unknown_ids.contains("step:data:shape_definition_representation#126"));
+}
+
+#[test]
+fn unresolvable_usage_mapped_items_are_named_once_per_representation() {
+    let unread_item = |id: u32, target_rep: u32, target: u32| {
+        format!(
+            "#{}=REPRESENTATION_MAP(#34,#{target_rep});\n#{id}=MAPPED_ITEM('',#{},#{target});\n",
+            id - 1,
+            id - 1
+        )
+    };
+    let loss_messages = |result: &DecodeResult, code: StepLossCode| {
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == code.kind())
+            .map(|loss| loss.message.clone())
+            .collect::<Vec<_>>()
+    };
+    let placement_warnings = |result: &DecodeResult| {
+        loss_messages(result, StepLossCode::DecodeWarning)
+            .into_iter()
+            .filter(|message| message.contains("placement"))
+            .collect::<Vec<_>>()
+    };
+    let second_child_rep = "#120=SHAPE_REPRESENTATION('',(#34),#21);\n#121=SHAPE_DEFINITION_REPRESENTATION(#11,#120);\n";
+    let bad_point = "#100=CARTESIAN_POINT('',(0.,0.,0.));\n";
+
+    // One unresolvable item, unplaced and placed by a direct relation.
+    for with_direct in [false, true] {
+        let direct = if with_direct {
+            records(Direct, 130, 25.0).0
+        } else {
+            String::new()
+        };
+        let text = format!(
+            "{bad_point}{}#105=SHAPE_REPRESENTATION('',(#103),#21);\n#106=SHAPE_DEFINITION_REPRESENTATION(#13,#105);\n{direct}",
+            unread_item(103, 23, 100)
+        );
+        let result = decode_placement(&text, &[]);
+        let warnings = placement_warnings(&result);
+        assert_eq!(warnings.len(), 1, "with_direct {with_direct}: {warnings:?}");
+        assert!(warnings[0].contains("#105") && warnings[0].contains("#103"));
+        let code = if with_direct { UNREAD } else { UNRESOLVED };
+        let usage_losses = loss_messages(&result, code);
+        assert_eq!(usage_losses.len(), 1, "{usage_losses:?}");
+        assert!(usage_losses[0].contains("#106") && !usage_losses[0].contains("#103"));
+    }
+
+    // Several unresolvable items in one representation, shared by two usages,
+    // both unplaced and placed by direct relations.
+    for with_direct in [false, true] {
+        let direct = if with_direct {
+            format!(
+                "{}{}",
+                records(Direct, 130, 25.0).0,
+                records(Direct, 140, 40.0).0.replace("#13", "#201")
+            )
+        } else {
+            String::new()
+        };
+        let text = format!(
+            "{bad_point}{second_child_rep}{}{}#105=SHAPE_REPRESENTATION('',(#103,#113),#21);\n#106=SHAPE_DEFINITION_REPRESENTATION(#13,#105);\n#200=NEXT_ASSEMBLY_USAGE_OCCURRENCE('occ-2','Second child','',#6,#10,$);\n#201=PRODUCT_DEFINITION_SHAPE('','',#200);\n#206=SHAPE_DEFINITION_REPRESENTATION(#201,#105);\n{direct}",
+            unread_item(103, 23, 100),
+            unread_item(113, 120, 100),
+        );
+        let result = decode_placement(&text, &[]);
+        let warnings = placement_warnings(&result);
+        assert_eq!(warnings.len(), 1, "with_direct {with_direct}: {warnings:?}");
+        assert!(
+            warnings[0].contains("#105")
+                && warnings[0].contains("#103")
+                && warnings[0].contains("#113"),
+            "{warnings:?}"
+        );
+        let code = if with_direct { UNREAD } else { UNRESOLVED };
+        let usage_losses = loss_messages(&result, code);
+        assert_eq!(usage_losses.len(), 2, "{usage_losses:?}");
+        for (sdr, other_sdr) in [("#106", "#206"), ("#206", "#106")] {
+            let entry = usage_losses
+                .iter()
+                .find(|msg| msg.contains(sdr))
+                .expect("usage loss names its SDR");
+            assert!(
+                !entry.contains("#103") && !entry.contains("#113") && !entry.contains(other_sdr),
+                "{entry}"
+            );
+        }
+    }
+
+    // One valid item and one unresolvable item in the same representation.
+    let valid_item = records(AssemblyItem, 110, 25.0).0.replace("#23", "#120");
+    let text = format!(
+        "{bad_point}{second_child_rep}{}{valid_item}#105=SHAPE_REPRESENTATION('',(#103,#113),#21);\n#106=SHAPE_DEFINITION_REPRESENTATION(#13,#105);\n",
+        unread_item(103, 23, 100),
+    );
+    let result = decode_placement(&text, &[]);
+    let placed = result
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.name.as_deref() == Some("Placed child"))
+        .and_then(|occurrence| occurrence.transform)
+        .map(|transform| transform.rows()[0][3]);
+    assert_eq!(placed, Some(25.0));
+    let warnings = placement_warnings(&result);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("#105") && warnings[0].contains("#103"));
+    let unread = loss_messages(&result, UNREAD);
+    assert_eq!(unread.len(), 1, "{unread:?}");
+    assert!(unread[0].contains("#106") && !unread[0].contains("#103"));
+
+    // An item with an invalid placement is already reported once and is not
+    // repeated in a representation warning.
+    let overflowing_item = concat!(
+        "#100=CARTESIAN_POINT('',(1.0E308,0.,0.));\n",
+        "#101=AXIS2_PLACEMENT_3D('',#100,#32,#33);\n",
+        "#104=CARTESIAN_POINT('',(-1.0E308,0.,0.));\n",
+        "#107=AXIS2_PLACEMENT_3D('',#104,#32,#33);\n",
+        "#102=REPRESENTATION_MAP(#101,#23);\n",
+        "#103=MAPPED_ITEM('',#102,#107);\n",
+    );
+    let text = format!(
+        "{overflowing_item}#105=SHAPE_REPRESENTATION('',(#103),#21);\n#106=SHAPE_DEFINITION_REPRESENTATION(#13,#105);\n"
+    );
+    let result = decode_placement(&text, &[]);
+    let warnings = placement_warnings(&result);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("#103") && !warnings[0].contains("#105"));
+    let unresolved = loss_messages(&result, UNRESOLVED);
+    assert_eq!(unresolved.len(), 1, "{unresolved:?}");
+    assert!(unresolved[0].contains("#106") && !unresolved[0].contains("#103"));
 }
 
 /// A representation that a plain relationship joins to itself has no second

@@ -3085,8 +3085,9 @@ decoder admits no neutral occurrence for that usage, and retains the
 `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` and occurrence-owned
 `SHAPE_DEFINITION_REPRESENTATION` that competes for it as named opaque source
 records. The usage gives up with `record.undecoded`, and the give-up names each
-of them. The decoder never substitutes an identity transform or selects a
-statement from Part 21 record order or numeric entity identifiers.
+of them. The decoder never substitutes an identity transform or, for several
+statements of rank 1, selects a statement from Part 21 record order or numeric
+entity identifiers.
 ISO 10303-43 §4.4.18 defines `representation_map.mapped_representation` as
 the representation mapped by a `MAPPED_ITEM`. ISO 10303-41 §23.4.7 defines
 `SHAPE_DEFINITION_REPRESENTATION` as the association of a shape representation
@@ -3097,13 +3098,14 @@ not bind repeated uses of one child definition to individual occurrences.
 CADIR admits an implicit placement only when the mapped item's source
 representation resolves to exactly one child definition, that child
 definition occurs once among the parent's usages, and exactly one distinct
-transform is found for it in the parent representation's mapped items. This
-binding does not use `representation.items` member order, parent usage record
-order, or numeric entity identifiers. If the source identity is not unique or
-the qualifying transforms are not unique, no placement is admitted. Repeated
-child definitions therefore have no occurrence transform and report
-`product.nauo-placement-unresolved` without an occurrence-owned mapped
-representation or a context-dependent placement.
+transform is found for it in the parent representation's mapped items. Which
+usage is bound does not use `representation.items` member order, parent usage
+record order, or numeric entity identifiers; among near-equal mapped items,
+the first one in `representation.items` order gives the value. If the source
+identity is not unique or the qualifying transforms are not unique, no placement
+is admitted. Repeated child definitions therefore have no occurrence transform
+and report `product.nauo-placement-unresolved` without an occurrence-owned
+mapped representation or a context-dependent placement.
 ISO/TS 10303-1345 defines the mapped-item assembly link through an additional
 separate `SHAPE_REPRESENTATION` with only the `MAPPED_ITEM`; a
 `SHAPE_DEFINITION_REPRESENTATION` and a `PRODUCT_DEFINITION_SHAPE` link that
@@ -3494,10 +3496,10 @@ one placement places the usage.
 - **Several statements of one rank:** at rank 1 the usage is ambiguous, also
   when the statements are equal, and no lower rank places it. At rank 2 or
   rank 3, statements that all equal the first one in record order count as one
-  statement and no record of that group gets a contradiction loss; otherwise
-  the rank states nothing, and the next rank decides. At rank 4, equal mapped
-  items of the assembly count as one statement; otherwise the rank states
-  nothing.
+  statement and, where that first one equals the placement, no record of that
+  group gets a contradiction loss; otherwise the rank states nothing, and the
+  next rank decides. At rank 4, equal mapped items of the assembly count as
+  one statement; otherwise the rank states nothing.
 - **Another placement:** each statement of another rank that differs from the
   placement charges `product.occurrence-placement-contradicted`, which names it.
   A `MAPPED_ITEM` of the assembly names no usage, so its difference from rank 1
@@ -3512,9 +3514,15 @@ one placement places the usage.
   the file states two different numbers.
 - **No placement of its own:** a record that names the usage and for which no
   placement resolves states nothing. Where another statement places the usage,
-  it charges `product.occurrence-placement-unread`, which names the record.
+  it charges `product.occurrence-placement-unread`, which names the record
+  (for a usage's `SHAPE_DEFINITION_REPRESENTATION`, stating that its mapped
+  items do not resolve). The unreadable mapped items themselves, excluding
+  items that already have an invalid-placement warning, are named once per
+  representation with `decode.warning`.
 - **No statement:** the occurrence has no placement and charges
-  `product.nauo-placement-unresolved`, which names the records that state none.
+  `product.nauo-placement-unresolved`, which names the records that state none
+  (for a usage's `SHAPE_DEFINITION_REPRESENTATION`, stating that its mapped
+  items do not resolve).
 
 The document and the configuration-control record take the same answer. A usage
 that has no occurrence, because its definition is its own component or no root
