@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_ir::design::construction::{
-    AnyConstruction, FrameValue, InputReference, Relation, ScalarDimension, Subject,
+    AnyConstruction, FrameValue, InputReference, PlaneValue, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -21,7 +21,7 @@ use crate::native::operation::{
     ConstructedDatum, DatumKind, Definition, NamedDatumTarget, Operation, PickedEdge, PickedFace,
 };
 use crate::om::datum_definitions::{
-    DatumCoordinate, DatumGap, DatumInput, DatumSense, DatumTarget,
+    DatumCoordinate, DatumGap, DatumInput, DatumOffset, DatumSense, DatumTarget,
 };
 
 fn at(x: f64, y: f64, z: f64) -> FinitePoint3 {
@@ -52,6 +52,17 @@ fn frame_at(
     operation(key, "DATUM_CSYS", Definition::ConstructedDatum(datum))
 }
 
+fn plane(key: &str, inputs: Vec<DatumInput<NamedDatumTarget>>) -> Operation {
+    let value = PlaneValue {
+        origin: origin(),
+        normal: UnitVector3::Z_AXIS,
+        x_axis: UnitVector3::X_AXIS,
+    };
+    let kind = DatumKind::Plane(Some(value));
+    let datum = Box::new(ConstructedDatum { kind, inputs });
+    operation(key, "DATUM_PLANE", Definition::ConstructedDatum(datum))
+}
+
 fn input(
     subject: Subject,
     relation: Relation,
@@ -62,6 +73,7 @@ fn input(
         relation,
         target: Ok(target),
         sense: DatumSense::Same,
+        offset: None,
     }
 }
 
@@ -268,5 +280,45 @@ fn coordinates_bind_their_expressions() {
     // No length has this name, so the stored coordinate stays.
     let (unnamed, losses) = system("p7");
     assert_eq!(position(&unnamed), [literal(), literal(), driven()]);
+    assert_eq!(incomplete(&losses), 1);
+}
+
+#[test]
+fn a_plane_at_a_distance_binds_its_expression_with_its_sign() {
+    let at = |expression: &str, against| DatumInput {
+        offset: Some(DatumOffset {
+            expression: expression.to_owned(),
+            against,
+        }),
+        ..input(
+            Subject::Whole,
+            Relation::Offset,
+            base(PrincipalEntity::XyPlane),
+        )
+    };
+    let (ir, losses) = projected(plane("plane", vec![at("p2", false)]));
+    let distance = ir.design.parameters[1].id.clone();
+    let value = ScalarDimension::Length(Dimension::Parameter(distance.clone()));
+    assert_eq!(inputs!(ir, Plane)[0].value, Some(value.clone()));
+    assert_eq!(incomplete(&losses), 0);
+
+    // A distance from a plane that is not read.
+    let unread = DatumInput {
+        target: Err(DatumGap::Name),
+        ..at("p2", false)
+    };
+    let (ir, losses) = projected(plane("plane", vec![unread]));
+    let input = &inputs!(ir, Plane)[0];
+    assert_eq!(input.value, Some(value));
+    assert!(input.role.is_some());
+    assert_eq!(incomplete(&losses), 1);
+
+    let (ir, losses) = projected(plane("plane", vec![at("p2", true)]));
+    let value = ScalarDimension::Length(Dimension::Negated(distance));
+    assert_eq!(inputs!(ir, Plane)[0].value, Some(value));
+    assert_eq!(incomplete(&losses), 0);
+
+    let (ir, losses) = projected(plane("plane", vec![at("p7", false)]));
+    assert_eq!(inputs!(ir, Plane)[0].value, None);
     assert_eq!(incomplete(&losses), 1);
 }

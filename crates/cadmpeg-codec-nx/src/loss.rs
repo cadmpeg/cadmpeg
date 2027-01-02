@@ -93,8 +93,8 @@ cadmpeg_ir::loss_codes! {
     FeatureFamilyConstructionUnresolved => ("feature.family-construction-unresolved", Warning, FeatureHistoryRetained),
     FeatureOutputLineageIncomplete => ("feature.output-lineage-incomplete", Warning, FeatureHistoryRetained),
     FeatureConstructionIncomplete => ("feature.construction-incomplete", Warning, FeatureHistoryRetained),
-    /// A `DATUM_CSYS` states an input or a value that the decoder does not read
-    /// or does not understand.
+    /// A `DATUM_CSYS` or a `DATUM_PLANE` states an input or a value that the
+    /// decoder does not read or does not understand.
     FeatureDatumInputUnread => ("feature.datum-input-unread", Warning, FeatureHistoryRetained),
     CombineToolDispositionUnresolved => ("feature.combine-tool-disposition-unresolved", Warning, FeatureHistoryRetained),
     SketchNativeSemantics => ("sketch.native-semantics", Warning, FeatureHistoryRetained),

@@ -75,18 +75,28 @@ fn picks(target: PickTarget) -> InputReference {
 
 impl Inputs<'_> {
     fn input(&mut self, input: &DatumInput<NamedDatumTarget>) -> ConstructionInput {
-        let Ok(target) = &input.target else {
-            self.complete = false;
-            return ConstructionInput {
-                role: Some(role(input.subject, input.relation.clone())),
-                reference: Some(InputReference::Picks(unread())),
-                ..ConstructionInput::new()
-            };
-        };
+        let value = input.offset.as_ref().and_then(|offset| {
+            let distance = self
+                .parameters
+                .length_dim(&offset.expression, offset.against);
+            if let Some(distance) = &distance {
+                mark_dim_bound(&mut self.bound, self.operation, distance);
+            }
+            distance.map(ScalarDimension::Length)
+        });
+        self.complete &= value.is_some() == input.offset.is_some();
         self.complete &= input.sense != DatumSense::Unread;
+        self.complete &= input.target.is_ok();
+        let reference = match &input.target {
+            Ok(target) => self.reference(target),
+            Err(_) => InputReference::Picks(unread()),
+        };
+        // An offset without its distance says nothing of the reference.
+        let stated = value.is_some() || input.offset.is_none();
         ConstructionInput {
-            role: Some(role(input.subject, input.relation.clone())),
-            reference: Some(self.reference(target)),
+            role: stated.then(|| role(input.subject, input.relation.clone())),
+            reference: Some(reference),
+            value,
             reversed: match input.sense {
                 DatumSense::Reversed(reversed) => Some(reversed),
                 DatumSense::Same | DatumSense::Unread => None,

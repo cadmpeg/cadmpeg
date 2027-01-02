@@ -226,11 +226,11 @@ or assign its semantic role.
 
 ### OM-03. `DATUM_PLANE` parametric inputs and matrix-free planes
 
-**Question.** Which serialized relations identify the parametric construction inputs of `DATUM_PLANE` / `EXTRACT_DATUM_PLANE` operations, and how is an in-plane axis stored on `DatumPlane` records that omit `e0 40 01 00 61`?
+**Question.** How do the constraints of a `DATUM_PLANE` other than one distance construct the plane, what does an `EXTRACT_DATUM_PLANE` copy, and how is an in-plane axis stored on `DatumPlane` records that omit `e0 40 01 00 61`?
 
-**Known.** `siemens_nx.md` §7.1 defines the `feature_history` -> `model` join that states the resolved `PlaneValue` (`origin`, `normal`, and stored `UGS::MATRIX` `x_axis`) for `DATUM_PLANE` and `EXTRACT_DATUM_PLANE`, while keeping construction inputs `Unread`. `siemens_nx.md` §7.1 also defines the `DATUM_PLANE` scalar-pair and 40-byte descriptor lanes.
+**Known.** `siemens_nx.md` §7.1 "**Inputs of a datum plane.**" defines the parameter object of a `DATUM_PLANE` and a plane at a distance from a plane or a face. §7.1 also defines the `feature_history` -> `model` join that states the resolved `PlaneValue` (`origin`, `normal`, and stored `UGS::MATRIX` `x_axis`), and the `DATUM_PLANE` scalar-pair and 40-byte descriptor lanes. Other constraints are objects of other children of `UGS::CONSTR_PARMS` in the same list, and a plane can have more than one. The number of `UGS::DATUM_PARMS` goes with the constraints. It is 19 for one distance. The short of `UGS::DATUM_PARMS` can be 2. In an `EXTRACT_DATUM_PLANE`, the link of `UGS::DATUM_extract_parms` is null and its id names the result.
 
-**Need.** We must identify the parametric input references (support faces, offset distances, angles, parent datums) and any stored in-plane axis record for `DatumPlane` objects without `e0 40 01 00 61`.
+**Need.** Make a datum plane at an angle about an edge, one in the middle between two faces, and one tangent to a cylinder. Save each, change one option (the angle, the alternate solution, the direction of the normal), save again, and compare the two `UGS::DPLANE_CONSTR_PARMS`. For the copy, extract a datum plane from a second feature and compare which object of the record names the source.
 
 **Conflict.** The control and branch bytes are section-local class selectors; descriptor blocks carry an identity, schema index, and label without establishing parametric input roles.
 

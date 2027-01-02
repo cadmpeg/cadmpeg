@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The inputs from which a `DATUM_CSYS` is constructed.
+//! The inputs from which a `DATUM_CSYS` and a `DATUM_PLANE` are constructed.
 //!
-//! `siemens_nx.md` §7.1 "**Inputs of a coordinate system.**" states them.
+//! `siemens_nx.md` §7.1 "**Inputs of a coordinate system.**" and "**Inputs of
+//! a datum plane.**" state them.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -254,6 +255,14 @@ impl DatumTarget {
     }
 }
 
+/// The distance of an offset, and whether it goes against the direction of the
+/// reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DatumOffset {
+    pub(crate) expression: String,
+    pub(crate) against: bool,
+}
+
 /// One input of the construction of a datum.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DatumInput<T = DatumTarget> {
@@ -261,6 +270,7 @@ pub(crate) struct DatumInput<T = DatumTarget> {
     pub(crate) relation: Relation,
     pub(crate) target: Result<T, DatumGap>,
     pub(crate) sense: DatumSense,
+    pub(crate) offset: Option<DatumOffset>,
 }
 
 /// What constructs a datum.
@@ -282,6 +292,7 @@ impl DatumConstruction {
                 .target
                 .and_then(|target| target.named(names).ok_or(DatumGap::Feature)),
             sense: input.sense,
+            offset: input.offset,
         });
         DatumConstruction {
             inputs: inputs.collect(),
@@ -316,6 +327,8 @@ struct Reader<'s, 'a> {
     /// The objects of the `model` sections that were read, by the class.
     /// Several datums can lead to one object, which is read once.
     read: Kept<(Place, &'static str), Rc<Record>>,
+    /// The name records of the history that were read for a plane.
+    references: Kept<usize, (Link, NumberedFace)>,
 }
 
 /// A face, and its number among the faces with its name.
@@ -356,6 +369,11 @@ const PLANES: [PrincipalEntity; 3] = [
     PrincipalEntity::YzPlane,
     PrincipalEntity::XzPlane,
 ];
+/// The plane has the normal of its construction.
+const KEPT_NORMAL: Value = Value::Number(1);
+/// The kind of a plane whose constraint is one distance.
+const AT_DISTANCE: Value = Value::Number(19);
+
 const AXES: [PrincipalEntity; 3] = [
     PrincipalEntity::XAxis,
     PrincipalEntity::YAxis,
@@ -364,12 +382,13 @@ const AXES: [PrincipalEntity; 3] = [
 
 /// The inputs of each of `operations`. An operation is given by the offset of
 /// its header in the section and by its payload. `None` for another operation
-/// than `DATUM_CSYS`.
+/// than `DATUM_CSYS` and `DATUM_PLANE`.
 pub(crate) fn datum_definitions(
     sections: &DatumSections<'_, '_>,
     operations: &[(usize, OperationPayload<'_>)],
 ) -> Vec<Option<DatumDefinition>> {
-    let is_datum = |payload: &OperationPayload<'_>| payload.name() == CSYS_LABEL;
+    let is_datum =
+        |payload: &OperationPayload<'_>| matches!(payload.name(), CSYS_LABEL | PLANE_LABEL);
     if !operations.iter().any(|(_, payload)| is_datum(payload)) {
         return vec![None; operations.len()];
     }
@@ -382,7 +401,10 @@ pub(crate) fn datum_definitions(
                 let holder = reader.objects.containing(*header).ok_or(DatumGap::Form)?;
                 let (record, _) = reader.parameters(payload.payload(), holder)?;
                 let parameters = record.fields(sections.history_classes);
-                reader.coordinate_system(parameters)
+                match payload.name() {
+                    CSYS_LABEL => reader.coordinate_system(parameters),
+                    _ => reader.plane(parameters),
+                }
             })
         })
         .collect()
@@ -410,6 +432,7 @@ impl<'s, 'a> Reader<'s, 'a> {
             operations: holders,
             names: Names::default(),
             read: RefCell::default(),
+            references: RefCell::default(),
         };
         let faces = reader.entity_names("FACE_REFERENCE", face_name);
         let numbered = faces.values().flatten();
@@ -647,6 +670,7 @@ impl<'s, 'a> Reader<'s, 'a> {
                     relation: Relation::Coincident,
                     target: plane,
                     sense: DatumSense::Same,
+                    offset: None,
                 };
                 let against = (*reversed && on_plane.target.is_ok()).then(|| DatumInput {
                     relation: Relation::Parallel,
@@ -752,6 +776,7 @@ impl<'s, 'a> Reader<'s, 'a> {
             relation,
             target,
             sense,
+            offset: None,
         }
     }
 
@@ -792,6 +817,7 @@ impl<'s, 'a> Reader<'s, 'a> {
             relation,
             target: Self::model_link(model, link).and_then(|place| self.point_of(place)),
             sense: DatumSense::Same,
+            offset: None,
         }
     }
 
@@ -874,6 +900,98 @@ impl<'s, 'a> Reader<'s, 'a> {
             value,
             expression: Some(self.expression(links, expression)?),
         })
+    }
+
+    fn plane(&self, parameters: Fields<'_, 'a>) -> DatumDefinition {
+        let Some(extra) = parameters.own("DPLANE_CONSTR_PARMS") else {
+            return Err(rule(parameters));
+        };
+        let (
+            Some([held, link]),
+            Some([Value::List(constraints), kind, side, options @ ..]),
+            Some(feature),
+        ) = (
+            parameters.own("DATUM_PLANE_PARMS"),
+            parameters.own("DATUM_PARMS"),
+            parameters.own("FEATURE_PARMS"),
+        )
+        else {
+            return Err(DatumGap::Form);
+        };
+        let [constraint] = constraints.as_slice() else {
+            return Err(DatumGap::Rule("UGS::DPLANE_CONSTR_PARMS".to_owned()));
+        };
+        let constraint = parameters.held(constraint).ok_or(DatumGap::Form)?;
+        let Some([Value::Truth(against)]) = constraint.own("CONSTR_DIST_PARMS") else {
+            return Err(rule(constraint));
+        };
+        let unknown = extra.iter().chain(feature).chain([held, link]);
+        let usual = unknown.into_iter().all(is_usual)
+            && *kind == AT_DISTANCE
+            && *side == KEPT_NORMAL
+            && *options == DATUM_OPTIONS;
+        let (Some([Value::List(references), Value::Number(turned)]), Some([distance])) = (
+            constraint.own("CONSTR_PARMS"),
+            constraint.own("CONSTR_DIM_PARMS"),
+        ) else {
+            return Err(DatumGap::Form);
+        };
+        if !usual || *turned != i64::from(*against) {
+            return Err(DatumGap::Variant);
+        }
+        let [reference] = references.as_slice() else {
+            return Err(DatumGap::Form);
+        };
+        let (target, numbered) = match self.referenced_plane(reference) {
+            Ok((plane, numbered)) => (Ok(plane), numbered),
+            Err(gap) => (Err(gap), false),
+        };
+        let shared = numbered || self.is_shared(&target);
+        let offset = DatumInput {
+            subject: Subject::Whole,
+            relation: Relation::Offset,
+            target,
+            sense: DatumSense::Same,
+            offset: Some(DatumOffset {
+                expression: self.expression(self.sections.links, distance)?,
+                against: *against,
+            }),
+        };
+        Ok(DatumConstruction {
+            inputs: vec![offset],
+            gaps: shared.then_some(DatumGap::Shared).into_iter().collect(),
+        })
+    }
+
+    /// The plane that a name record of the history names, and whether the record
+    /// states that its name is that of several faces.
+    fn referenced_plane(&self, reference: &Value) -> Result<(DatumTarget, bool), DatumGap> {
+        let Value::Link(Link::Object(object)) = reference else {
+            return Err(DatumGap::Link);
+        };
+        let mut references = self.references.borrow_mut();
+        let reference = references.entry(*object);
+        let (link, (face, number)) = reference
+            .or_insert_with(|| self.face_reference(*object))
+            .clone()?;
+        let place = match link {
+            Link::Row(row) => self.row(row),
+            _ => None,
+        };
+        if let Some(place) = place {
+            if let Ok(datum @ DatumTarget::Datum { .. }) = self.planar(place) {
+                return Ok((datum, false));
+            }
+        }
+        Ok((DatumTarget::Face(face), number != 0))
+    }
+
+    fn face_reference(&self, object: usize) -> Result<(Link, NumberedFace), DatumGap> {
+        let classes = self.sections.history_classes;
+        let class = classes.place("FACE_REFERENCE").ok_or(DatumGap::Form)?;
+        let bytes = self.objects.object(object).ok_or(DatumGap::Link)?;
+        let record = read(classes, class, object, bytes)?;
+        face_name(self, record.fields(classes)).ok_or(DatumGap::Name)
     }
 
     /// The name of the expression that `link` names in the link rows `links`.

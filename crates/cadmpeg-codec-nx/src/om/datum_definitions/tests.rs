@@ -3,7 +3,7 @@
 
 use super::{
     datum_definitions, DatumConstruction, DatumCoordinate, DatumDefinition, DatumGap, DatumInput,
-    DatumSections, DatumSense, DatumTarget, ModelSection, ModelSections,
+    DatumOffset, DatumSections, DatumSense, DatumTarget, ModelSection, ModelSections,
 };
 use crate::om::edge_picks::{EdgeName, FaceName};
 use crate::om::model_objects::{
@@ -31,6 +31,9 @@ const HISTORY_CLASSES: [(&str, Option<usize>); 12] = [
     ("UGS::EDGE_REFERENCE", Some(9)),
 ];
 const CSYS_PARMS: u8 = 3;
+const PLANE_PARMS: u8 = 5;
+const ANGLE_OR_OTHER: u8 = 7;
+const DISTANCE: u8 = 8;
 
 const MODEL_CLASSES: [(&str, Option<usize>); 19] = [
     ("UGS::SO_parms", None),
@@ -93,6 +96,8 @@ const COORDINATES: usize = 15;
 const LENGTH: usize = 16;
 const DRIVEN: usize = 17;
 const MODEL_OBJECTS: usize = 18;
+/// The row of the history that names the expression.
+const EXPRESSION_ROW: u8 = 18;
 
 const FIRST_ID: u32 = 10;
 const EXPRESSION_ID: u8 = 100;
@@ -185,6 +190,46 @@ fn csys_payload(system: usize, origin: usize, axes: [usize; 3], planes: [usize; 
     payload
 }
 
+/// What a plane at a distance states.
+struct Distance {
+    class: u8,
+    turned: u8,
+    against: u8,
+    side: u8,
+    reference: usize,
+}
+
+const DISTANCE_PLANE: Distance = Distance {
+    class: DISTANCE,
+    turned: 0,
+    against: 0,
+    side: 1,
+    reference: PLANE_NAME,
+};
+
+impl Distance {
+    fn payload(&self) -> Vec<u8> {
+        let mut payload = vec![PLANE_PARMS];
+        payload.extend(FEATURE);
+        payload.extend([
+            0x01,
+            0x02,
+            self.class,
+            0x01,
+            0x02,
+            to(PLANE, self.reference),
+        ]);
+        payload.extend([self.turned + 1, 0xf0, EXPRESSION_ROW]);
+        if self.class == DISTANCE {
+            payload.push(self.against);
+        }
+        payload.extend([0x14, self.side + 1, 0x00, 0x01, 0x00, 0x00, 0x00]);
+        payload.extend([0x00, 0xff, 0xff, 0x00]);
+        payload.extend([0xff; 9]);
+        payload
+    }
+}
+
 fn face_name(own: usize, operation: usize, label: u8, object: usize) -> Vec<u8> {
     let head = [0xff, 0xff, 0x00, 0x01, to(own, operation), label + 1];
     [&head[..], &row(object), &[0x09, 0x09, 0x93, 0x8c]].concat()
@@ -200,6 +245,7 @@ fn edge_name(own: usize, operation: usize, object: usize) -> Vec<u8> {
 struct Part {
     model: Vec<Vec<u8>>,
     names: Vec<Vec<u8>>,
+    plane: Vec<u8>,
     /// The payload of `SYSTEM`.
     system: Vec<u8>,
     /// How many sections declare the one expression.
@@ -216,6 +262,7 @@ impl Part {
                 edge_name(EDGE_NAME, BODY, EDGE),
                 face_name(PLANE_NAME, BASE, 2, BASE_PLANE),
             ],
+            plane: DISTANCE_PLANE.payload(),
             system: csys_payload(CSYS, 0, [0; 3], [0; 3]),
             expression_sections: 1,
             unknown: &["UGS::Unknown"],
@@ -227,8 +274,7 @@ impl Part {
         self
     }
 
-    /// The definitions of the two coordinate systems. The plane and the body
-    /// have none.
+    /// The definitions of the two coordinate systems, the plane, and the body.
     fn read(&self) -> Vec<Option<DatumDefinition>> {
         let mut history = vec![vec![0xee; 6]; 4];
         history.extend(self.names.iter().cloned());
@@ -251,7 +297,7 @@ impl Part {
         let operations = [
             (BASE, "DATUM_CSYS", &base),
             (SYSTEM, "DATUM_CSYS", &self.system),
-            (PLANE, "DATUM_PLANE", &self.system),
+            (PLANE, "DATUM_PLANE", &self.plane),
             (BODY, "EXTRUDE", &self.system),
         ];
         let operations = operations.map(|(place, label, payload)| {
@@ -288,6 +334,10 @@ impl Part {
 
     fn system(&self) -> DatumDefinition {
         self.read()[SYSTEM].clone().expect("a datum")
+    }
+
+    fn plane(&self) -> DatumDefinition {
+        self.read()[PLANE].clone().expect("a datum")
     }
 
     fn system_targets(&self) -> Vec<Result<DatumTarget, DatumGap>> {
@@ -332,6 +382,7 @@ fn input(subject: Subject, relation: Relation, target: DatumTarget) -> DatumInpu
         relation,
         target: Ok(target),
         sense: DatumSense::Same,
+        offset: None,
     }
 }
 
@@ -631,4 +682,132 @@ fn an_operation_without_a_name_record_is_no_maker() {
     let inputs = [FACE, ALONG_AXIS, BASE_ORIGIN];
     let part = part.with(TRANSFORM, transform(PLANE_X_POINT, 0, inputs));
     assert_eq!(part.system_targets()[0], Err(DatumGap::Name));
+}
+
+fn distance(target: DatumTarget, against: bool) -> DatumConstruction {
+    DatumConstruction {
+        inputs: vec![DatumInput {
+            offset: Some(DatumOffset {
+                expression: "p9".to_owned(),
+                against,
+            }),
+            ..input(Subject::Whole, Relation::Offset, target)
+        }],
+        gaps: Vec::new(),
+    }
+}
+
+#[test]
+fn a_plane_at_a_distance_names_its_reference_and_its_expression() {
+    let plane = |distance: Distance| {
+        let mut part = Part::new();
+        part.plane = distance.payload();
+        part.plane()
+    };
+    let yz = datum(PrincipalEntity::YzPlane);
+    assert_eq!(plane(DISTANCE_PLANE), Ok(distance(yz.clone(), false)));
+    let against = Distance {
+        turned: 1,
+        against: 1,
+        ..DISTANCE_PLANE
+    };
+    assert_eq!(plane(against), Ok(distance(yz, true)));
+    let on_body = Distance {
+        reference: FACE_NAME,
+        ..DISTANCE_PLANE
+    };
+    let on_face = distance(DatumTarget::Face(face(7)), false);
+    assert_eq!(plane(on_body), Ok(on_face));
+}
+
+#[test]
+fn a_plane_with_an_unknown_value_or_rule_is_unread() {
+    let plane = |distance: Distance| {
+        let mut part = Part::new();
+        part.plane = distance.payload();
+        part.plane()
+    };
+    for (turned, against, side) in [(1, 0, 1), (0, 1, 1), (0, 0, 2)] {
+        let unread = plane(Distance {
+            turned,
+            against,
+            side,
+            ..DISTANCE_PLANE
+        });
+        assert_eq!(unread, Err(DatumGap::Variant), "{turned} {against} {side}");
+    }
+    let other = Distance {
+        class: ANGLE_OR_OTHER,
+        ..DISTANCE_PLANE
+    };
+    let class = "UGS::CONSTR_DIM_PARMS".to_owned();
+    assert_eq!(plane(other), Err(DatumGap::Rule(class)));
+}
+
+#[test]
+fn a_plane_with_a_field_of_an_unusual_value_is_unread() {
+    // The fields of `FEATURE_PARMS`, `DATUM_PARMS`, and `DPLANE_CONSTR_PARMS`.
+    const NUMBERS: [usize; 2] = [3, 15];
+    const BITS: [usize; 7] = [4, 17, 18, 19, 20, 21, 25];
+    for place in NUMBERS.into_iter().chain(BITS) {
+        let mut part = Part::new();
+        if NUMBERS.contains(&place) {
+            part.plane[place] += 1;
+        } else {
+            part.plane[place] ^= 1;
+        }
+        assert_eq!(part.plane(), Err(DatumGap::Variant), "{place}");
+    }
+}
+
+#[test]
+fn a_plane_on_a_face_that_shares_its_name_has_a_gap() {
+    let mut part = Part::new();
+    part.plane = Distance {
+        reference: FACE_NAME,
+        ..DISTANCE_PLANE
+    }
+    .payload();
+    // The number of `CM_reference` is 1.
+    part.names[0][3] = 0x02;
+    let shared = DatumConstruction {
+        gaps: vec![DatumGap::Shared],
+        ..distance(DatumTarget::Face(face(7)), false)
+    };
+    assert_eq!(part.plane(), Ok(shared.clone()));
+    // The face with the number is no longer in the model.
+    part.names[0] = face_name(FACE_NAME, BODY, 7, usize::from(EXPRESSION_ROW));
+    part.names[0][3] = 0x02;
+    assert_eq!(part.plane(), Ok(shared));
+}
+
+#[test]
+fn a_plane_with_two_constraints_is_unread() {
+    // The list and its first item.
+    const LIST: usize = 1 + FEATURE.len();
+    const ITEM: usize = 8;
+    let one = DISTANCE_PLANE.payload();
+    let item = &one[LIST + 2..LIST + 2 + ITEM];
+    let two = [
+        &one[..LIST],
+        &[0x01, 0x03],
+        item,
+        item,
+        &one[LIST + 2 + ITEM..],
+    ];
+    let mut part = Part::new();
+    part.plane = two.concat();
+    let class = "UGS::DPLANE_CONSTR_PARMS".to_owned();
+    assert_eq!(part.plane(), Err(DatumGap::Rule(class)));
+}
+
+#[test]
+fn a_cut_payload_is_unread() {
+    let whole = Part::new();
+    for end in 1..whole.plane.len() - 9 {
+        let mut part = Part::new();
+        part.plane.truncate(end);
+        assert!(part.plane().is_err(), "{end}");
+    }
+    assert!(whole.plane().is_ok());
 }

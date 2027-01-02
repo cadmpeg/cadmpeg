@@ -39,7 +39,7 @@ use super::feature_projection::DatumProjection;
 
 const SHARED_ORIGIN_TOLERANCE: f64 = 1.0e-2;
 
-/// What constructs a `DATUM_CSYS`.
+/// What constructs a `DATUM_CSYS` or a `DATUM_PLANE`.
 #[derive(Debug, Clone)]
 pub(super) struct DatumSource {
     pub(super) definition: DatumDefinition,

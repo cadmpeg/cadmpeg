@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-//! End-to-end contract for the inputs of coordinate systems.
+//! End-to-end contract for the inputs of coordinate systems and datum planes.
 
 use cadmpeg_ir::design::construction::{
     AnyConstruction, Construction, ConstructionInput, ConstructionKind, InputReference,
     ScalarDimension,
 };
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::TopoName;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::selection::{DatumPart, PickTarget, Picks};
 use cadmpeg_ir::document::Design;
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::Tolerances;
 use cadmpeg_test_support::losses::charged_kind;
 
 use crate::loss::NxLossCode;
@@ -93,8 +96,14 @@ fn input_text(design: &Design, input: &ConstructionInput) -> String {
     }
     match &input.value {
         None => {}
+        Some(ScalarDimension::Length(Dimension::Parameter(id))) => {
+            let mut parameters = design.parameters.iter();
+            let parameter = parameters.find(|parameter| parameter.id == *id);
+            let name = parameter.and_then(|parameter| parameter.name.clone());
+            text = format!("{text} by {}", name.expect("a named parameter"));
+        }
         Some(ScalarDimension::Position { .. }) => text.push_str(" position"),
-        other => panic!("a position: {other:?}"),
+        other => panic!("a length or a position: {other:?}"),
     }
     match input.reversed {
         Some(true) => text.push_str(" reversed"),
@@ -165,8 +174,9 @@ fn ctc_03_states_the_inputs_of_each_datum() {
     let directions = "DATUM_CSYS: Origin Coincident point Whole Coordinates position | \
                       Whole Perpendicular direction | XAxis Parallel direction"
         .to_owned();
-    let mut expected = vec![base, directions];
-    expected.extend(std::iter::repeat_n("DATUM_PLANE: unread".to_owned(), 2));
+    let plane =
+        |expression: &str| format!("DATUM_PLANE: Whole Offset DATUM_CSYS XzPlane by {expression}");
+    let mut expected = vec![plane("p54"), plane("p118"), base, directions];
     expected.extend([on_plane.clone(), on_plane]);
     expected.extend(std::iter::repeat_n("DATUM_CSYS: fixed".to_owned(), 4));
     let extract = "EXTRACT_FACE";
@@ -189,4 +199,59 @@ fn ctc_03_states_the_inputs_of_each_datum() {
         charged_kind(losses, &NxLossCode::FeatureDatumInputUnread.kind()).len(),
         1
     );
+}
+
+/// The inputs give the values that the file stores for each datum, where they
+/// name datums and fixed elements only.
+#[test]
+fn ctc_03_planes_lie_at_their_distance() {
+    let result = decode_prt(CTC_03.to_vec());
+    let design = &result.ir().design;
+    let tolerance = Tolerances::default().linear.get();
+    let mut checked = 0;
+    for feature in &design.features {
+        let FeatureOperation::Datum(datum) = &feature.definition.operation else {
+            continue;
+        };
+        let DatumElement::Plane(plane) = &datum.element else {
+            continue;
+        };
+        let [ConstructionInput {
+            reference: Some(InputReference::Picks(selection)),
+            value: Some(ScalarDimension::Length(Dimension::Parameter(distance))),
+            ..
+        }] = plane.inputs.as_slice()
+        else {
+            continue;
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("a named reference");
+        };
+        let PickTarget::Datum { feature, .. } = &picks.as_slice()[0].target else {
+            panic!("a datum");
+        };
+        let reference = design.features.iter().find(|other| other.id == *feature);
+        let reference = &reference.expect("the reference").definition.operation;
+        let FeatureOperation::Datum(reference) = reference else {
+            panic!("a datum");
+        };
+        let DatumElement::Frame(frame) = &reference.element else {
+            panic!("a coordinate system");
+        };
+        let mut parameters = design.parameters.iter();
+        let distance = parameters.find(|parameter| parameter.id == *distance);
+        let distance = distance.expect("the distance").value.clone();
+        let Some(cadmpeg_ir::design::parameter::ParameterValue::Number(distance)) = distance else {
+            panic!("a number");
+        };
+        let frame = frame.resolved.as_ref().expect("a frame");
+        let plane = plane.resolved.as_ref().expect("a plane");
+        let (from, to) = (frame.origin.get(), plane.origin.get());
+        let offset = Vector3::new(to.x - from.x, to.y - from.y, to.z - from.z);
+        let normal = Vector3::from(frame.y_axis);
+        assert!((offset.dot(normal) - distance.get()).abs() < tolerance);
+        assert!((Vector3::from(plane.normal).dot(normal) - 1.0).abs() < 1.0e-9);
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
 }

@@ -48,6 +48,7 @@ fn on_face(operation: usize) -> DatumInput {
             label: 7,
         })),
         sense: DatumSense::Same,
+        offset: None,
     }
 }
 
