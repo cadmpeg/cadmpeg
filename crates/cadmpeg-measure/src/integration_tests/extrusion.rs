@@ -1368,60 +1368,49 @@ fn swept_subset_directrix_matches_model_evaluator_at_interior_and_ends() {
     set_directrix(&mut reversed, reversed_id);
     check_case("reversed", &reversed, [0.0, 2.0]);
 
-    // Nested reversed-over-reversed (cancels to forward):
-    // inner [0.2, 2.8] rev (span 2.6, leaf = 2.8 - t1)
-    // outer [0.4, 2.0] rev (span 1.6, t1 = 2.0 - u) => leaf = 0.8 + u on u in [0.0, 1.6].
-    let mut nested_rr = swept_bspline_pad(SweepKind::NeutralExtrusion, [0.4, -0.2], 5.0, false);
-    let inner_rr = add_subset(
-        &mut nested_rr,
-        "sub-in-rr",
-        &base_directrix,
-        [0.2, 2.8],
-        false,
-    );
-    let outer_rr = add_subset(&mut nested_rr, "sub-out-rr", &inner_rr, [0.4, 2.0], false);
-    set_directrix(&mut nested_rr, outer_rr);
-    check_case("nested-rev-rev", &nested_rr, [0.0, 1.6]);
+    // Nested subset falls back to the general evaluator (`sweep == None`).
+    let mut nested = swept_bspline_pad(SweepKind::NeutralExtrusion, [0.4, -0.2], 5.0, false);
+    let inner = add_subset(&mut nested, "sub-inner", &base_directrix, [0.2, 2.8], false);
+    let outer = add_subset(&mut nested, "sub-outer", &inner, [0.4, 2.0], false);
+    set_directrix(&mut nested, outer);
+    let owners = Owners::new(&nested);
+    let side_surface = owners
+        .surface(nested.geometry.faces[0].surface.as_str())
+        .unwrap();
+    let carrier = Carrier::resolve_in(&owners, side_surface, placement).unwrap();
+    let Chart::Procedural(chart) = carrier.chart().unwrap() else {
+        panic!("nested: expected procedural chart");
+    };
+    assert!(chart.sweep.is_none(), "nested subset must not resolve");
+    let ctx = service_context();
+    let pass = PassAllowance::new(1 << 24);
+    let slice = pass.face_slice();
+    let eval = Eval {
+        ctx: &ctx,
+        index: &owners.index,
+        work: &slice,
+    };
+    for u in [0.0, 0.8, 1.6] {
+        let got = chart.partials(&eval, u, -1.0).unwrap();
+        let expected = eval
+            .work
+            .evaluate(&ctx, |admission| {
+                cadmpeg_ir::eval::model_surface_partials_by_id(
+                    admission,
+                    &owners.index,
+                    chart.surface,
+                    u,
+                    -1.0,
+                )
+            })
+            .unwrap();
+        let expected = placement.partials(expected.point, expected.du, expected.dv);
+        assert!(got.point.distance(expected.point) <= 1.0e-12);
+        assert!((got.du - expected.du).norm() <= 1.0e-12);
+        assert!((got.dv - expected.dv).norm() <= 1.0e-12);
+    }
 
-    // Nested forward-over-reversed where outer exceeds inner's [0.0, 2.0]:
-    // inner [0.5, 2.5] rev (span 2.0, leaf = 2.5 - t1)
-    // outer [0.5, 3.5] fwd (span 3.0, t1 = 0.5 + u) => clipped to u in [0.0, 1.5], leaf = 2.0 - u.
-    let mut nested_clip = swept_bspline_pad(SweepKind::NeutralExtrusion, [0.4, -0.2], 5.0, false);
-    let inner_clip = add_subset(
-        &mut nested_clip,
-        "sub-in-clip",
-        &base_directrix,
-        [0.5, 2.5],
-        false,
-    );
-    let outer_clip = add_subset(
-        &mut nested_clip,
-        "sub-out-clip",
-        &inner_clip,
-        [0.5, 3.5],
-        true,
-    );
-    set_directrix(&mut nested_clip, outer_clip);
-    check_case("nested-clipped", &nested_clip, [0.0, 1.5]);
-
-    // Nested reversed-over-forward (both offsets nonzero):
-    // inner [0.4, 2.8] fwd (span 2.4, leaf = 0.4 + t1)
-    // outer [0.2, 1.8] rev (span 1.6, t1 = 1.8 - u) => leaf = 2.2 - u on u in [0.0, 1.6].
-    let mut nested_rf = swept_bspline_pad(SweepKind::NeutralExtrusion, [0.4, -0.2], 5.0, false);
-    let inner_rf = add_subset(
-        &mut nested_rf,
-        "sub-in-rf",
-        &base_directrix,
-        [0.4, 2.8],
-        true,
-    );
-    let outer_rf = add_subset(&mut nested_rf, "sub-out-rf", &inner_rf, [0.2, 1.8], false);
-    set_directrix(&mut nested_rf, outer_rf);
-    check_case("nested-rev-fwd", &nested_rf, [0.0, 1.6]);
-
-    // Mapped extrusion over a reversed subset:
-    // subset [0.5, 2.5] rev (span 2.0, leaf = 2.5 - t)
-    // mapped carrier [3.0, 7.0] -> directrix [0.0, 2.0] => u in [3.0, 7.0].
+    // Mapped extrusion with parameter_interval over a subset does not resolve directly.
     let mut mapped_sub = swept_bspline_pad(SweepKind::NeutralExtrusion, [0.4, -0.2], 5.0, false);
     let mapped_sub_id = add_subset(
         &mut mapped_sub,
@@ -1449,40 +1438,61 @@ fn swept_subset_directrix_matches_model_evaluator_at_interior_and_ends() {
         Some(RecordBounds::try_from([Some(3.0), Some(7.0), None, None]).unwrap()),
     );
     mapped_sub.finalize();
-    check_case("mapped-reversed-subset", &mapped_sub, [3.0, 7.0]);
-
-    // Cyclic subset pair resolves to sweep = None without looping.
-    let mut cyclic = swept_bspline_pad(SweepKind::NeutralExtrusion, [0.4, -0.2], 5.0, false);
-    let cyc_a = CurveId::mint("test:model:curve#sub-cyc-a").unwrap();
-    let cyc_b = CurveId::mint("test:model:curve#sub-cyc-b").unwrap();
-    for (curve_id, target) in [(&cyc_a, &cyc_b), (&cyc_b, &cyc_a)] {
-        let proc_id = ProceduralCurveId::mint(format!(
-            "test:model:proc-curve#{}",
-            curve_id.as_str().split('#').nth(1).unwrap()
-        ))
-        .unwrap();
-        cyclic.geometry.curves.push(Curve::new(
-            curve_id.clone(),
-            CurveGeometry::Procedural {
-                construction: proc_id.clone(),
-                cache: None,
-            },
-        ));
-        cyclic.geometry.procedural_curves.push(ProceduralCurve::new(
-            proc_id,
-            ProceduralCurveDefinition::Subset(
-                SubsetCurveConstruction::try_new(target.clone(), [0.0, 1.0], true, None).unwrap(),
-            ),
-        ));
-    }
-    set_directrix(&mut cyclic, cyc_a);
-    let owners = Owners::new(&cyclic);
+    let owners = Owners::new(&mapped_sub);
     let side_surface = owners
-        .surface(cyclic.geometry.faces[0].surface.as_str())
+        .surface(mapped_sub.geometry.faces[0].surface.as_str())
+        .unwrap();
+    let carrier = Carrier::resolve_in(&owners, side_surface, placement).unwrap();
+    assert!(
+        !matches!(carrier.chart(), Ok(Chart::Procedural(chart)) if chart.sweep.is_some()),
+        "mapped extrusion over subset must not resolve directly"
+    );
+    let ctx = service_context();
+    let pass = PassAllowance::new(1 << 24);
+    let slice = pass.face_slice();
+    for u in [3.0, 5.0, 7.0] {
+        let got = slice.evaluate(&ctx, |admission| {
+            cadmpeg_ir::eval::model_surface_partials_by_id(
+                admission,
+                &owners.index,
+                &side_surface.id,
+                u,
+                -1.0,
+            )
+        });
+        assert!(got.is_ok(), "general evaluator failed at u={u}: {got:?}");
+    }
+
+    // Collinear subset keeps seeds and clamp untouched when sweep resolution is refused.
+    let mut collinear = swept_bspline_pad(SweepKind::NeutralExtrusion, [0.0, 0.0], 5.0, false);
+    let line_id = CurveId::mint("test:model:curve#collinear-line").unwrap();
+    collinear.geometry.curves.push(Curve::new(
+        line_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::new(
+                1,
+                vec![0.0, 0.0, 3.0, 3.0],
+                NurbsPoles3::from_lanes(
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 3.0)],
+                    None,
+                )
+                .unwrap(),
+                false,
+            )
+            .unwrap(),
+        )),
+    ));
+    let collinear_sub = add_subset(&mut collinear, "sub-collinear", &line_id, [0.5, 2.5], true);
+    set_directrix(&mut collinear, collinear_sub);
+    let owners = Owners::new(&collinear);
+    let side_surface = owners
+        .surface(collinear.geometry.faces[0].surface.as_str())
         .unwrap();
     let carrier = Carrier::resolve_in(&owners, side_surface, placement).unwrap();
     let Chart::Procedural(chart) = carrier.chart().unwrap() else {
-        panic!("cyclic: expected procedural chart");
+        panic!("collinear: expected procedural chart");
     };
-    assert!(chart.sweep.is_none(), "cyclic subset must not resolve");
+    assert!(chart.sweep.is_none(), "collinear subset must not resolve");
+    assert_eq!(chart.clamps[0], None);
+    assert_eq!(chart.seeds[0], [0.0, 0.0]);
 }
