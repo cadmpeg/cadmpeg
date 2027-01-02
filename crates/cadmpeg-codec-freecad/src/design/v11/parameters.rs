@@ -37,6 +37,7 @@ use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
 use crate::property_type::{
     is_single_sub_link, link_form, property_quantity, property_type, LinkForm, StoredKind,
+    STRING_TAG,
 };
 
 const CONSTRAINT_LIST: &str = "Sketcher::PropertyConstraintList";
