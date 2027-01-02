@@ -77,3 +77,18 @@ fn a_header_that_does_not_fit_its_section_gives_no_objects() {
         assert!(parse(&bytes[..len]).is_none(), "{len}");
     }
 }
+
+#[test]
+fn a_header_before_the_version_10_has_eight_words() {
+    let objects = [b"root".to_vec(), b"first".to_vec(), b"last".to_vec()];
+    let older = fixture(&objects).bytes_before_10();
+    let section = parse(&older).unwrap();
+    for (index, object) in objects.iter().enumerate() {
+        assert_eq!(section.object(index).unwrap().0, object.as_slice());
+    }
+    assert_eq!(section.row(1).map(|row| row.object_id), Some(0x20));
+    // The same words in a frame of the version 10 name no row table.
+    let mut newer = older;
+    newer[19] = 10;
+    assert!(parse(&newer).is_none());
+}

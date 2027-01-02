@@ -27,6 +27,7 @@ pub(crate) mod om;
 pub(crate) mod operation;
 pub(crate) mod parasolid;
 pub(crate) mod part_occurrences;
+mod placed_parts;
 pub(crate) mod rmfastload_storage;
 pub(crate) mod segments;
 pub(crate) mod structure;

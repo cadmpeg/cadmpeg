@@ -111,6 +111,17 @@ pub(super) fn summarize(
             );
         }
     }
+    let references = c.external_reference_records();
+    let without_handles = references
+        .iter()
+        .filter(|(_, entry)| entry.handles.serialized().is_empty())
+        .count();
+    if without_handles != 0 {
+        notes.push(format!(
+            "external references: {without_handles} of {} entries have no persistent handle",
+            references.len()
+        ));
+    }
     match bodyless {
         Some(BodylessContent::Assembly) => notes.push(
             "no inline Parasolid geometry (assembly .prt: geometry in external child parts)"

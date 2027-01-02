@@ -233,6 +233,34 @@ fn extrude_decodes_non_symmetric_and_symmetric_limits_and_chamfer_and_blend() {
         })
     );
 
+    // The face of each limit is a link: null, one byte, two bytes, and three
+    // bytes for an object from the place 4096 on.
+    for face in [&[0xff][..], &[0x52], &[0x8a, 0x27], &[0x90, 0x10, 0x00]] {
+        let exp_table = ExpressionObjectTable::parse(OmSectionSpan {
+            file_offset: 0,
+            bytes: &exp_sec,
+        })
+        .unwrap();
+        let limited_payload = [
+            &thru_payload[..21],
+            &[0x00, 0x03, 0x00, 0x01, 0x04, 0x01, 0x01, 0x00, 0x01, 0xff],
+            face,
+            &[0x05, 0x01, 0x0a, 0x00, 0x00, 0xff],
+            face,
+            &[0x00, 0x00, 0x02],
+        ]
+        .concat();
+        let limited = parse_extrude_construction(
+            &limited_payload,
+            &types,
+            &ext_links,
+            &[],
+            &[exp_table],
+            &BTreeMap::new(),
+        );
+        assert_eq!(limited.limits, thru_ext.limits, "{face:02x?}");
+    }
+
     // Symmetric extrude: p1
     let exp_table = ExpressionObjectTable::parse(OmSectionSpan {
         file_offset: 0,

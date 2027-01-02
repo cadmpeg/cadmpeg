@@ -272,6 +272,43 @@ source = "spec"
 anchor = "0x08 UGII version byte"
 
 [[record]]
+name = "legacy_ugii_segment_table"
+parsed_by = "crates/cadmpeg-codec-nx/src/om/payload_sections.rs"
+kind = "byte"
+section = "2.4"
+anchor = "The segment table of §2 begins at byte `0x21c`"
+size = 552
+endianness = "little"
+note = "Relative to the start of the payload. The rows follow."
+
+[[record.gap]]
+offset = 0
+size = 540
+note = "The start of the payload."
+
+[[record.field]]
+name = "version"
+offset = 540
+type = "u32"
+source = "spec"
+anchor = "The segment table of §2 begins at byte `0x21c`, and its version is 1"
+value = 1
+
+[[record.field]]
+name = "row_count"
+offset = 544
+type = "u32"
+source = "spec"
+anchor = "The segment table of §2 begins at byte `0x21c`"
+
+[[record.field]]
+name = "next_segment_id"
+offset = 548
+type = "u32"
+source = "spec"
+anchor = "The segment table of §2 begins at byte `0x21c`"
+
+[[record]]
 name = "ug_part_segment_index_row"
 kind = "byte"
 section = "2"
@@ -368,6 +405,44 @@ offset = 16
 type = "u32"
 source = "spec"
 anchor = "segment_id:u32  segment_type:u32  offset:u64  reference:u32"
+
+[[record]]
+name = "segment_table_row_16"
+parsed_by = "crates/cadmpeg-codec-nx/src/om/payload_sections.rs"
+kind = "byte"
+section = "2"
+anchor = "segment_id:u32  segment_type:u32  offset:u32  reference:u32"
+size = 16
+endianness = "little"
+note = "The row of a table whose version is 1."
+
+[[record.field]]
+name = "segment_id"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "segment_id:u32  segment_type:u32  offset:u32  reference:u32"
+
+[[record.field]]
+name = "segment_type"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "segment_id:u32  segment_type:u32  offset:u32  reference:u32"
+
+[[record.field]]
+name = "offset"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "segment_id:u32  segment_type:u32  offset:u32  reference:u32"
+
+[[record.field]]
+name = "reference"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "segment_id:u32  segment_type:u32  offset:u32  reference:u32"
 
 [[record]]
 name = "segment_table_end"
@@ -1021,6 +1096,72 @@ offset = 32
 type = "u32"
 source = "spec"
 anchor = "word 8 the place of the row table"
+
+[[record]]
+name = "om_section_words_before_10"
+parsed_by = "crates/cadmpeg-codec-nx/src/om/section_frame.rs"
+kind = "byte"
+section = "3.4"
+anchor = "In a frame of the version 7, 8, or 9, the header has eight words"
+size = 32
+endianness = "little"
+note = "Relative to the first byte after both length-prefixed texts. Places count from byte 12 of the section."
+
+[[record.field]]
+name = "record_count"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "Header word 0 is the number of records"
+
+[[record.field]]
+name = "main_record"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "word 1 is the ordinal of the record that this link names"
+
+[[record.field]]
+name = "word_2"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "Words 2 and 7 have no assigned meaning."
+
+[[record.field]]
+name = "class_count"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "word 3 the number of classes"
+
+[[record.field]]
+name = "row_count"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "word 4 the number of rows"
+
+[[record.field]]
+name = "foreign_section_count"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "Word 5 is the number of those sections that are in another file"
+
+[[record.field]]
+name = "linked_section_count"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "Word 6 is the number of sections that the rows lead to"
+
+[[record.field]]
+name = "row_table_place"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "so word 7 is the place of the row table"
 
 [[record]]
 name = "extract_face_prefix"

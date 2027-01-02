@@ -16,8 +16,10 @@ use cadmpeg_core::container::ContainerRole;
 mod extref_entries;
 pub(crate) mod extref_handles;
 pub(crate) mod extref_slot;
+pub(crate) mod linked_parts;
 pub(crate) mod part_header;
 use extref_handles::ExtrefHandles;
+use linked_parts::LinkedParts;
 use part_header::PartHeader;
 pub(crate) mod entry_ref;
 pub(crate) mod membership;
@@ -48,10 +50,9 @@ use crate::layout::segment_stream_wrapper_c0_57 as wrapper_c0_57;
 use crate::layout::splmsstr_header as splmsstr;
 use crate::layout::ug_part_segment_index_row as index_row;
 use crate::loss::NxLossCode;
+use crate::om::payload_sections::LEGACY_UGII_PREFIX;
 
 pub(crate) const MAGIC: &[u8; 8] = &splmsstr::MAGIC_VALUE;
-
-const LEGACY_UGII_PREFIX: &[u8; legacy_ugii_payload_prefix::VERSION] = b"\x0d\x01UGII  ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DirEntry {
@@ -805,24 +806,22 @@ impl<'a> Container<'a> {
         PartHeader::read(self.data.get(start..)?)
     }
 
-    /// The name of the other part to whose section a link row of the segment
-    /// `segment` leads. Rows count the sections from one.
-    pub(crate) fn linked_part(&self, segment: u32, section: u8) -> Option<String> {
+    /// The other parts that the external references of the part name.
+    pub(crate) fn linked_parts(&self) -> Option<LinkedParts<'_>> {
         let (_, payload) = crate::om::unique_candidate(
             self.external_reference_payloads()
                 .into_iter()
                 .filter(|(entry, _)| entry.name == PART_EXTERNAL_REFERENCES),
         )?;
-        let (_, strings) = parse_extref_string_table(payload)?;
-        let record = parse_extref_record_index(payload)?
-            .into_iter()
-            .find(|record| record.record_id == segment)?;
-        let end = record.offset.checked_add(record.byte_len)?;
-        let entries = extref_entries::record_entries(payload.get(record.offset..end)?)?;
-        let [name, ..] = *entries.get(usize::from(section).checked_sub(1_usize)?)?;
-        let name = usize::try_from(name).ok().filter(|name| *name != 0)?;
-        let (_, name) = strings.into_iter().nth(name)?;
-        is_part_name(&name).then_some(name)
+        LinkedParts::read(payload)
+    }
+
+    /// The name of the other part to whose section a link row of the segment
+    /// `segment` leads. Rows count the sections from one.
+    pub(crate) fn linked_part(&self, segment: u32, section: u8) -> Option<String> {
+        let mut parts = self.linked_parts()?;
+        let part = parts.part(segment, section)?;
+        parts.name(part).map(str::to_owned)
     }
 
     /// Whether the external references name a part other than the part that
@@ -1041,9 +1040,16 @@ pub(crate) fn is_part_name(name: &str) -> bool {
         .is_some_and(|(stem, extension)| !stem.is_empty() && extension.eq_ignore_ascii_case("prt"))
 }
 
-type ExtrefStringTable = (usize, Vec<(usize, String)>);
+type ExtrefStringTable<S> = (usize, Vec<(usize, S)>);
 
-fn parse_extref_string_table(payload: &[u8]) -> Option<ExtrefStringTable> {
+fn parse_extref_string_table(payload: &[u8]) -> Option<ExtrefStringTable<String>> {
+    let (marker, strings) = extref_strings(payload)?;
+    let owned = |(offset, value): (usize, &str)| (offset, value.to_owned());
+    Some((marker, strings.into_iter().map(owned).collect()))
+}
+
+/// The place of the string table, and the place and the text of each string.
+fn extref_strings(payload: &[u8]) -> Option<ExtrefStringTable<&str>> {
     let (marker, count, start) = locate_extref_string_table(payload)?;
     let mut out = Vec::new();
     let mut pos = start;
@@ -1052,8 +1058,7 @@ fn parse_extref_string_table(payload: &[u8]) -> Option<ExtrefStringTable> {
         let string_offset = pos.checked_add(2)?;
         let mut cursor = string_offset;
         let raw = cadmpeg_core::bytes::take_at(payload, &mut cursor, length)?;
-        let value = std::str::from_utf8(raw).ok()?;
-        out.push((string_offset, value.to_owned()));
+        out.push((string_offset, std::str::from_utf8(raw).ok()?));
         pos = cursor;
     }
     Some((marker, out))

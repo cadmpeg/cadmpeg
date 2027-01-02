@@ -18,6 +18,7 @@ use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::units::Tolerances;
 
 use super::extrude_labels::extrude_labels;
+use super::field_forms::pass_link;
 use super::model_objects::{
     parse_axis_object, parse_datum_plane, parse_direction_vector, parse_section_sketch_refs,
     read_om_scalar, resolve_unique_model, section_chain_rows, ChainRow, ChainSource,
@@ -465,17 +466,6 @@ fn loop_sources(curves: &[u32], row: impl Fn(u32) -> Option<ChainRow>) -> Vec<Op
         .collect()
 }
 
-fn skip_compact_u15(bytes: &[u8], at: usize) -> Option<usize> {
-    let b0 = *bytes.get(at)?;
-    if b0 < 0x80 {
-        at.checked_add(1)
-    } else if b0 != 0xff && at.checked_add(1).is_some_and(|next| next < bytes.len()) {
-        at.checked_add(2)
-    } else {
-        None
-    }
-}
-
 fn parse_extrude_limit_item(
     payload: &[u8],
     at: usize,
@@ -506,14 +496,14 @@ fn parse_extrude_limit_item(
         && payload.get(at.checked_add(1)?..at.checked_add(6)?)
             == Some(&[0x01, 0x01, 0x00, side, 0xff])
     {
-        let next = skip_compact_u15(payload, at.checked_add(6)?)?;
+        let next = pass_link(payload, at.checked_add(6)?)?;
         return Some((ResolvedExtrudeLimit::ThroughAll, next));
     }
     if sub_name == Some("UGS::SNAP_TO_thru_next")
         && payload.get(at.checked_add(1)?..at.checked_add(6)?)
             == Some(&[0x01, 0x0a, 0x00, side, 0xff])
     {
-        let next = skip_compact_u15(payload, at.checked_add(6)?)?;
+        let next = pass_link(payload, at.checked_add(6)?)?;
         return Some((ResolvedExtrudeLimit::Next, next));
     }
     if sub_name == Some("UGS::SNAP_TO_selected") {
@@ -528,7 +518,7 @@ fn parse_extrude_limit_item(
                 resolve_expression_name(token.value(), ext_links, exp_tables)?;
                 cursor = cursor.checked_add(token.raw().len())?;
             }
-            let next = skip_compact_u15(payload, cursor)?;
+            let next = pass_link(payload, cursor)?;
             return Some((ResolvedExtrudeLimit::Selected, next));
         }
         let end7 = at.checked_add(7)?;
@@ -536,7 +526,7 @@ fn parse_extrude_limit_item(
             payload.get(start..end7),
             Some([0x01, 0x06, 0x00 | 0x01, 0x00, 0x00, 0xff])
         ) {
-            let next = skip_compact_u15(payload, end7)?;
+            let next = pass_link(payload, end7)?;
             return Some((ResolvedExtrudeLimit::Selected, next));
         }
     }

@@ -432,7 +432,7 @@ impl<'a> ExpressionObjectTable<'a> {
 /// - 1-byte exact constants: `0x00`/`0x80` (`±0.0`), `0x01`/`0x81` (`±1.0`),
 ///   `0x02`/`0x82` (`±2.0`), `0x03`/`0x83` (`±0.5`), `0x04`/`0x84` (`±0.25`).
 /// - The eight-byte and the four-byte form of [`PatternAtom`].
-pub(super) fn read_om_scalar(bytes: &[u8], at: &mut usize) -> Option<f64> {
+pub(crate) fn read_om_scalar(bytes: &[u8], at: &mut usize) -> Option<f64> {
     let b0 = *bytes.get(*at)?;
     let value = match b0 {
         0x00 => {

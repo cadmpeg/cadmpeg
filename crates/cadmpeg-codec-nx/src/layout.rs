@@ -100,6 +100,20 @@ pub(crate) mod legacy_ugii_payload_prefix {
     pub(crate) const VERSION: usize = 8;
 }
 
+/// Byte offsets for the `legacy_ugii_segment_table` record.
+///
+/// Spec §2.4. Record length 552 B.
+///
+/// ```text
+/// Relative to the start of the payload. The rows follow.
+/// ```
+pub(crate) mod legacy_ugii_segment_table {
+    /// Offset of `version` (`u32`, little-endian). Spec §2.4.
+    pub(crate) const VERSION: usize = 540;
+    /// Stated value of `version` (`u32`). Spec §2.4.
+    pub(crate) const VERSION_VALUE: u32 = 0x0000_0001;
+}
+
 /// Byte offsets for the `ug_part_segment_index_row` record.
 ///
 /// Spec §2. Record length 12 B.
@@ -143,6 +157,20 @@ pub(crate) mod segment_table_row {
     /// Offset of `segment_type` (`u32`, little-endian). Spec §2.
     pub(crate) const SEGMENT_TYPE: usize = 4;
     /// Offset of `offset` (`u64`, little-endian). Spec §2.
+    pub(crate) const OFFSET: usize = 8;
+}
+
+/// Byte offsets for the `segment_table_row_16` record.
+///
+/// Spec §2. Record length 16 B.
+///
+/// ```text
+/// The row of a table whose version is 1.
+/// ```
+pub(crate) mod segment_table_row_16 {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 16;
+    /// Offset of `offset` (`u32`, little-endian). Spec §2.
     pub(crate) const OFFSET: usize = 8;
 }
 
@@ -356,6 +384,8 @@ pub(crate) mod om_section_prefix {
     pub(crate) const MARKER: usize = 12;
     /// Stated value of `marker` (`bytes[4]`). Spec §3.4.
     pub(crate) const MARKER_VALUE: [u8; 4] = [0x4f, 0x4d, 0x01, 0x01];
+    /// Offset of `frame_version` (`u32`, big-endian). Spec §3.4.
+    pub(crate) const FRAME_VERSION: usize = 16;
     /// Offset of `platform_length` (`u32`, little-endian). Spec §3.4.
     pub(crate) const PLATFORM_LENGTH: usize = 31;
 }
@@ -378,4 +408,18 @@ pub(crate) mod om_section_words {
     pub(crate) const ROW_COUNT: usize = 16;
     /// Offset of `row_table_place` (`u32`, little-endian). Spec §3.4.
     pub(crate) const ROW_TABLE_PLACE: usize = 32;
+}
+
+/// Byte offsets for the `om_section_words_before_10` record.
+///
+/// Spec §3.4. Record length 32 B.
+///
+/// ```text
+/// Relative to the first byte after both length-prefixed texts. Places count from byte 12 of the section.
+/// ```
+pub(crate) mod om_section_words_before_10 {
+    /// Record length in bytes. Spec §3.4.
+    pub(crate) const LEN: usize = 32;
+    /// Offset of `row_table_place` (`u32`, little-endian). Spec §3.4.
+    pub(crate) const ROW_TABLE_PLACE: usize = 28;
 }

@@ -442,10 +442,14 @@ fn ascending_part_references_select_the_ordered_children() {
     assert_eq!(placed[2].0, Some("b.prt"));
     assert!(placed.iter().all(|(_, _, name)| name.is_none()));
     assert!(has_loss(&result, NxLossCode::AssemblyPlacementUnitAssumed));
-    assert!(!has_loss(
-        &result,
-        NxLossCode::AssemblyPlacementPrototypeOrderAssumed
-    ));
+    assert_eq!(
+        cadmpeg_test_support::losses::charged_kind(
+            &result.report().losses,
+            &NxLossCode::AssemblyPlacementPrototypeOrderAssumed.kind()
+        )
+        .len(),
+        3
+    );
     assert!(!has_loss(
         &result,
         NxLossCode::AssemblyPlacementFrameUnresolved
@@ -736,7 +740,7 @@ fn mtc_occurrences_place_every_child_where_the_step_twin_does() {
         &result,
         NxLossCode::AssemblyOccurrencesUnresolved
     ));
-    assert!(has_loss(
+    assert!(!has_loss(
         &result,
         NxLossCode::AssemblyPlacementParentAssumed
     ));
@@ -942,4 +946,282 @@ fn two_sections_of_occurrences_give_no_state_and_a_loss() {
     assert_eq!(component_occurrences(&result)[0].suppressed, None);
     assert!(has_loss(&result, NxLossCode::AssemblySuppressionUnread));
     assert!(has_loss(&result, NxLossCode::FamilyLinkUnread));
+}
+
+/// An assembly whose section of occurrences holds `placements`, each in an
+/// object of its own.
+fn linked_assembly(
+    placements: &[Vec<u8>],
+    rows: &[(u8, u8)],
+    (references, structure): (Vec<u8>, Vec<u8>),
+    legacy: bool,
+) -> DecodeResult {
+    use crate::test_support::test_sections::{legacy_payload, segmented_payload, SectionFixture};
+
+    let objects = [vec![vec![0x01]], placements.to_vec()].concat();
+    let section = SectionFixture {
+        classes: &["UGS::OM::RootObject", "UGS::A"],
+        objects: &objects,
+        rows,
+        class_data: None,
+        without_id: 0,
+    };
+    let part = if legacy {
+        legacy_payload(&[(6, 6, section.bytes_before_10())])
+    } else {
+        segmented_payload(&[(6, 6, section.bytes())])
+    };
+    decode(prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", part),
+        ("/Root/UG_PART/ExternalReferences", references),
+        ("/Root/FastLoad/Structure", structure),
+    ]))
+}
+
+/// The link rows lead to the first, the second, and again the first entry, and
+/// the last one to no entry.
+fn linked_parts(placements: &[Vec<u8>], legacy: bool) -> DecodeResult {
+    use crate::test_support::test_sections::external_references;
+
+    linked_assembly(
+        placements,
+        &[(1, 6), (2, 9), (1, 8), (7, 8)],
+        (
+            external_references(6, &[2, 1], &["asm.prt", "other.prt", "child.prt"]),
+            fastload_structure_with_one_use(FRAME_UUID, "other"),
+        ),
+        legacy,
+    )
+}
+
+/// A roster with a use of each of `prototypes`, whose UUIDs no placement has.
+fn fastload_structure_with_uses(prototypes: &[&str]) -> Vec<u8> {
+    let count = u8::try_from(prototypes.len() + 1).unwrap();
+    let places = 1..count;
+    let mut bytes = vec![1, 2, 0x42, 0];
+    bytes.extend([1, 2]);
+    append_fastload_string(&mut bytes, 4, "MODEL");
+    bytes.extend([1, 3, 0, 0, 1, count]);
+    bytes.extend(places.clone().map(|_| b'9'));
+    bytes.extend([1, 2, 0xff, 0xff, 0xff, 0xff, 1, count]);
+    for prototype in prototypes {
+        append_fastload_string(&mut bytes, 4, prototype);
+    }
+    bytes.extend([1, count]);
+    bytes.extend(places.clone());
+    bytes.extend([1, count]);
+    for place in places.clone() {
+        let uuid = format!("{place}{}", &FRAME_UUID[1..]);
+        append_fastload_string(&mut bytes, 3, &uuid);
+    }
+    bytes.extend([1, count]);
+    bytes.extend(places);
+
+    let mut structure = vec![0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
+    structure.extend(u32::try_from(bytes.len()).unwrap().to_be_bytes());
+    structure.extend(bytes);
+    structure
+}
+
+#[test]
+fn a_component_without_a_placement_is_reported_beside_repeated_ones() {
+    use crate::test_support::test_sections::external_references;
+
+    // The row 0 leads to `a.prt` and the row 1 to `b.prt`.
+    for (links, missing) in [
+        (&[0, 1][..], false),
+        (&[0, 0, 1], false),
+        (&[0], true),
+        (&[0, 0], true),
+        (&[0, 0, 0], true),
+    ] {
+        let placements = links
+            .iter()
+            .map(|row| referenced_placement(*row, [0.0; 3], &[1]))
+            .collect::<Vec<_>>();
+        let result = linked_assembly(
+            &placements,
+            &[(1, 6), (2, 9)],
+            (
+                external_references(6, &[1, 2], &["asm.prt", "a.prt", "b.prt"]),
+                fastload_structure_with_uses(&["A", "B"]),
+            ),
+            false,
+        );
+        assert_eq!(native_counts(&result), (links.len(), 2));
+        assert_eq!(component_occurrences(&result).len(), links.len());
+        assert_eq!(
+            has_loss(&result, NxLossCode::AssemblyOccurrencesUnresolved),
+            missing,
+            "{links:?}"
+        );
+    }
+}
+
+#[test]
+fn files_of_one_name_in_two_directories_are_two_parts() {
+    use crate::test_support::test_sections::external_reference_records;
+
+    let strings = ["asm.prt", "bracket.prt", "left", "right"];
+    let result = linked_assembly(
+        &[
+            referenced_placement(0, [1.0, 0.0, 0.0], &[1]),
+            // The roster names this one.
+            identified_placement(1, [2.0, 0.0, 0.0], &[1], FRAME_UUID),
+            referenced_placement(2, [3.0, 0.0, 0.0], &[1]),
+        ],
+        &[(1, 6), (2, 6), (1, 9)],
+        (
+            external_reference_records(&[(6, &[(1, 2), (1, 3)])], &strings),
+            fastload_structure_with_one_use(FRAME_UUID, "other"),
+        ),
+        false,
+    );
+    let file = Some("bracket.prt");
+    assert_eq!(
+        placed(&result),
+        [
+            (1.0, file, None),
+            (2.0, file, Some("other")),
+            (3.0, file, None)
+        ]
+    );
+    let mut occurrences = component_occurrences(&result);
+    let x = |occurrence: &Occurrence| occurrence.transform.unwrap().affine_rows()[0][3];
+    occurrences.sort_by(|left, right| x(left).total_cmp(&x(right)));
+    let [first, second, third] = occurrences.as_slice() else {
+        panic!("{} components", occurrences.len());
+    };
+    assert_eq!(first.prototype, third.prototype);
+    assert_ne!(first.prototype, second.prototype);
+    let name = |occurrence: &Occurrence| {
+        let definitions = &result.ir().model.product_definitions;
+        let definition = definitions
+            .iter()
+            .find(|definition| definition.id == occurrence.prototype);
+        definition.unwrap().source_name.clone()
+    };
+    assert_eq!(name(first), None);
+    assert_eq!(name(second).as_deref(), Some("other"));
+}
+
+/// The translation in x, the file, and the name of each component.
+fn placed(result: &DecodeResult) -> Vec<(f64, Option<&str>, Option<&str>)> {
+    let mut placed = component_occurrences(result)
+        .into_iter()
+        .map(|occurrence| {
+            (
+                occurrence.transform.unwrap().affine_rows()[0][3],
+                child_path(result, occurrence),
+                occurrence.name.as_deref(),
+            )
+        })
+        .collect::<Vec<_>>();
+    placed.sort_by(|left, right| left.0.total_cmp(&right.0));
+    placed
+}
+
+#[test]
+fn the_link_of_a_placement_leads_to_the_file_of_its_child() {
+    for legacy in [false, true] {
+        let result = linked_parts(
+            &[
+                referenced_placement(2, [1.0, 0.0, 0.0], &[1]),
+                // The roster names the component after another file.
+                identified_placement(0, [2.0, 0.0, 0.0], &[1], FRAME_UUID),
+                referenced_placement(1, [3.0, 0.0, 0.0], &[1]),
+            ],
+            legacy,
+        );
+        assert_eq!(
+            placed(&result),
+            [
+                (1.0, Some("child.prt"), None),
+                (2.0, Some("child.prt"), Some("other")),
+                (3.0, Some("other.prt"), None),
+            ]
+        );
+        // Two rows lead to objects of one file, which is one component part.
+        let occurrences = component_occurrences(&result);
+        let prototypes = occurrences
+            .iter()
+            .map(|occurrence| occurrence.prototype.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(prototypes.len(), 2);
+        let definitions = &result.ir().model.product_definitions;
+        let names = definitions
+            .iter()
+            .filter(|definition| prototypes.contains(definition.id.as_str()))
+            .map(|definition| definition.source_name.as_deref())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(names, [None, Some("other")].into());
+        for code in [
+            NxLossCode::AssemblyPlacementFrameUnresolved,
+            NxLossCode::AssemblyPlacementOrderContradicted,
+            NxLossCode::AssemblyPlacementPrototypeOrderAssumed,
+            NxLossCode::AssemblyExternalFilenameAssumed,
+            NxLossCode::AssemblyExternalDocumentUnresolved,
+            NxLossCode::AssemblyOccurrencesUnresolved,
+        ] {
+            assert!(!has_loss(&result, code), "{code:?}");
+        }
+    }
+}
+
+#[test]
+fn a_link_without_a_file_leaves_the_child_to_the_roster() {
+    // The row 3 names no entry, and the section has no row 9.
+    for reference in [3, 9] {
+        let result = linked_parts(
+            &[
+                identified_placement(reference, [1.0, 0.0, 0.0], &[1], FRAME_UUID),
+                referenced_placement(reference, [2.0, 0.0, 0.0], &[1]),
+            ],
+            false,
+        );
+        assert_eq!(placed(&result), [(1.0, Some("other.prt"), Some("other"))]);
+        assert!(has_loss(
+            &result,
+            NxLossCode::AssemblyExternalFilenameAssumed
+        ));
+        assert!(has_loss(
+            &result,
+            NxLossCode::AssemblyPlacementFrameUnresolved
+        ));
+    }
+}
+
+#[test]
+fn an_occurrence_below_the_root_states_the_parent_of_a_placement() {
+    use crate::test_support::test_occurrences::{objects, section};
+    use crate::test_support::test_sections::{external_references, segmented_payload};
+
+    let with_section = |objects: &[Vec<u8>]| {
+        decode(prt_with_named_payloads(&[
+            (
+                "/Root/UG_PART/UG_PART",
+                segmented_payload(&[(6, 6, section(objects))]),
+            ),
+            (
+                "/Root/UG_PART/ExternalReferences",
+                external_references(6, &[1, 0], &["asm.prt", "child.prt"]),
+            ),
+        ]))
+    };
+    let mut objects = objects(&placement_with_translation(FRAME_UUID, [1.0, 2.0, 3.0]));
+    let stated = with_section(&objects);
+    assert_eq!(placed(&stated), [(1.0, Some("child.prt"), None)]);
+    assert!(!has_loss(
+        &stated,
+        NxLossCode::AssemblyPlacementParentAssumed
+    ));
+
+    // The occurrence of the component does not read.
+    objects[crate::test_support::test_occurrences::COMPONENT].truncate(8);
+    let unread = with_section(&objects);
+    assert_eq!(placed(&unread), [(1.0, Some("child.prt"), None)]);
+    assert!(has_loss(
+        &unread,
+        NxLossCode::AssemblyPlacementParentAssumed
+    ));
 }

@@ -53,6 +53,7 @@ pub(crate) mod operation_chain;
 pub(crate) mod operation_core;
 pub(crate) mod operation_state;
 pub(crate) mod pattern_members;
+pub(crate) mod payload_sections;
 pub(crate) mod sketch_constraints;
 pub(crate) mod sketch_frames;
 use body_write::{BodyWriteFrame, BodyWriteIndex};

@@ -141,6 +141,13 @@ row_count x (segment_id:u32  segment_type:u32  offset:u64  reference:u32)
 c0 d1 f1 ed
 ```
 
+When its first word is 1, the region is also such a table, and ends with the same
+mark. Its rows have 16 bytes:
+
+```text
+segment_id:u32  segment_type:u32  offset:u32  reference:u32
+```
+
 All words are little-endian, and `offset` is relative to the payload. Segment
 type 1 is the model OM section, 16 a partition, and 19 the Deltas stream of a
 partition. Types 10, 12, 13, and 14 are plain cached-body streams. A segment
@@ -640,8 +647,8 @@ four-by-four homogeneous matrix. Each of the first three rows contains three
 rotation entries and one translation entry. The fourth row contains three
 zero atoms and the weight `w`.
 
-Atoms `00`, `01`, `80`, and `81` encode positive zero, positive one,
-negative zero, and negative one. An eight-byte atom starts with a byte in
+The one-byte atoms `00`, `01`, `02`, `03`, and `04` encode 0, 1, 2, 0.5, and 0.25, and
+`80` to `84` the same values with a minus sign. An eight-byte atom starts with a byte in
 `20..3f` or `a0..bf`: add `0x10` to that byte, interpret the eight bytes as
 big-endian binary64, then divide by four. A four-byte atom starts with a
 byte in `40..5f` or `c0..df`: a four-byte atom `b0 b1 b2 b3` expands to
@@ -657,8 +664,9 @@ frame offset.
 The matrix is followed by the trailer
 `lead:compact_index, part_reference, compact_index, u8`, a label frame,
 and an identity frame. Each trailer compact index is one byte in `00..7f`,
-the null byte `ff`, or two bytes `80..fe, low:u8`. `part_reference` uses the
-canonical payload object index `f0, value:u8` or `f1, value:u16 BE`. Each text frame
+the null byte `ff`, or two bytes `80..fe, low:u8`. `part_reference` is a link
+of §3.4 in the row form, `f0, row:u8` or `f1, row:u16 BE`, which counts the
+rows from 0. Each text frame
 is `03, length:u8, ASCII[length-2], 00`, with `length >= 2`. Text payloads
 contain no zero bytes. The identity frame text is nonempty. It is a
 canonical lowercase UUID or a persistent NX identifier such as
@@ -685,11 +693,26 @@ unit.
 The decoder states the rotation nearest to `R` as the linear part of the
 occurrence placement. The native placement keeps the stored entries.
 
-Equal part references select one child part, and distinct part references
-select distinct child parts. The `O` children of the part are the slot-zero
+The row that `part_reference` names leads to an object in the file of the child
+part. The first byte of the row behind `05` is the number of a section. It counts
+the entries of the `EXTREFSTREAM` record whose ID is that of the segment with the
+placement, from 1. Slot zero of the entry names the file, and slot two its
+directory (§9.1). This file is the child part, in the `SPLMSSTR` container and in
+the legacy compound file (§2.4). Two entries with one file name and two
+directories name two child parts.
+
+The rules below select the child part of a placement whose link does not lead to a
+file name, such as one in a payload without a segment table that reads.
+
+These rules take equal part references as one child part, and distinct part
+references as distinct child parts. Two rows can lead to one file, so the second
+rule is an assumption: the decoder charges
+`assembly.placement-prototype-order-assumed` for each placement whose child part
+comes from this order. The `O` children of the part are the slot-zero
 child names of the `/Root/UG_PART/ExternalReferences` entries whose
 slot-one code is `O`, in first serialized order, without the name at string
-ordinal zero (§9.1). When the number of distinct part references equals the
+ordinal zero (§9.1). When the part has entries with the code `R`, the decoder takes
+only the `O` children that also have such an entry. When the number of distinct part references equals the
 number of `O` children, the part reference with rank `k` in ascending order
 selects the `O` child at position `k`.
 
@@ -697,7 +720,9 @@ A placement UUID that occurs once in the FastLoad UUID table selects the
 FastLoad uses that reference that table entry. When every selected use names
 one prototype and the number of uses equals the number of placements with
 that UUID, each of these placements places that prototype. Placements of
-distinct child parts can share one UUID. The part-reference child of a
+distinct child parts can share one UUID. The prototype gives the name of the
+component. This name can differ from the name of the file that the link leads to,
+and the link decides the file. The part-reference child of a
 placement can differ from the external file of the FastLoad prototype that the
 same placement places. That placement places the FastLoad prototype. The decoder
 keeps the part-reference child of each placement that no FastLoad prototype
@@ -745,6 +770,11 @@ The opened `UG_PART/UG_PART` payload begins with:
 0x06..0x07   ASCII two spaces
 0x08         UGII version byte
 ```
+
+The segment table of §2 begins at byte `0x21c`, and its version is 1. The object-model
+sections of its segments have the form of §3.4 without the first eight bytes: the offset
+of the segment is that of `payload_size`. The place of a field in the section counts from
+byte 12 of the full form, the `OM` marker, as in §3.4.
 
 Clear Parasolid sections follow the UGII prefix. Each section begins with
 `PS 00 00`, `description_length:u32 BE` at the section start plus 2, and a
@@ -958,6 +988,10 @@ record is the main object of the section, such as the `UGS::RM_part`. Word 6 is 
 of sections that the rows lead to: the entries in the `EXTREFSTREAM` record of the segment
 (§9.1). Word 5 is the number of those sections that are in another file: the entries whose
 first ID slot is not 0. Words 2 and 7 have no assigned meaning.
+
+The header has nine words in a frame of the version 10. In a frame of the version 7, 8,
+or 9, the header has eight words: the word 7 without a meaning is not there, so word 7
+is the place of the row table.
 
 The object ids belong, in order, to the records whose class has
 `UGS::OM::TaggedObject` among its bases.
@@ -1688,7 +1722,7 @@ Inside `model`-section objects, whose fields have the types of §3.4:
   - A `UGS::PART_family_instance` states that the part was made from a part family. It holds two numbers and two rows. The first row leads to the `UGS::PART_family` of the family part. The section of a row counts the entries of the `EXTREFSTREAM` record whose ID is that of the segment, from 1, and slot zero of the entry names the file (§9.1). The family part transfers as an external product definition from which the root definition is generated. Charges: `part.family-row-not-transferred` for the row of the family (OM-6585C), and `part.family-link-unread` where the link or the file name does not read, or where the header record (§2) has the mark and the section has no link.
 - **Feature construction operands.** Cross-section `ExtLinkTable` joins into `model` and `expressions` project typed operands onto core feature definitions while retaining unprojected selections as `Unread` (scaling raw OM coordinate triples from part length units to millimetres when all declared length expressions use inches; this holds for every position, radius and spline pole of a `model` object, with sketches and datums included):
   - **`UGS::ModlUtils::BooleanComponent`** (`e0 7f ff ff ff 01 ... <mode:u8> 01 00 00 01 00 (00|01) 01 00`) maps mode `01` (without target marker) to `NewBody` and modes `02`, `03`, `04` (with target marker `01 01 02` or `00 01 02`) to `Join`, `Cut`, and `Intersect`.
-  - **`EXTRUDE`** decodes limits at payload offset 21 (`00 03 00, limits_cls:u8`), handling `UGS::LIMITS_SYMMETRIC` (single `UGS::SNAP_TO_distance` expression before `00 00 (01|02)`, mapped to symmetric total span) and `UGS::LIMITS_NON_SYMMETRIC` (start side `01` and end side `00` items of `UGS::SNAP_TO_distance`, `UGS::SNAP_TO_thru_all`, `UGS::SNAP_TO_thru_next`, or `UGS::SNAP_TO_selected` before `00 00 (01|02)` or a repeated limits block), an extrusion direction `UGS::DIRR` anchored at `a0 3c 01 <dir_ref>` (falling back to a unique `UGS::DIRR` in the payload), Boolean mode, and owning sketch profile. `UGS::SNAP_TO_selected` uses either `<cls> 03 03 00 <side> 00 (ff | <offset_exp_ref>) <compact_u15>` or `<cls> 01 06 (00|01) 00 00 ff <compact_u15>`, mapping to `Limit::ToGeometry` with an unread target and no offset (because the stored offset reference does not distinguish a normal offset from a translation along the extrusion direction).
+  - **`EXTRUDE`** decodes limits at payload offset 21 (`00 03 00, limits_cls:u8`), handling `UGS::LIMITS_SYMMETRIC` (single `UGS::SNAP_TO_distance` expression before `00 00 (01|02)`, mapped to symmetric total span) and `UGS::LIMITS_NON_SYMMETRIC` (start side `01` and end side `00` items of `UGS::SNAP_TO_distance`, `UGS::SNAP_TO_thru_all`, `UGS::SNAP_TO_thru_next`, or `UGS::SNAP_TO_selected` before `00 00 (01|02)` or a repeated limits block), an extrusion direction `UGS::DIRR` anchored at `a0 3c 01 <dir_ref>` (falling back to a unique `UGS::DIRR` in the payload), Boolean mode, and owning sketch profile. `UGS::SNAP_TO_selected` uses either `<cls> 03 03 00 <side> 00 (ff | <offset_exp_ref>) <face_ref>` or `<cls> 01 06 (00|01) 00 00 ff <face_ref>`, where `<face_ref>` is a link (§3.4) to a `UGS::FACE_REFERENCE`, mapping to `Limit::ToGeometry` with an unread target and no offset (because the stored offset reference does not distinguish a normal offset from a translation along the extrusion direction).
   - **`SWP104`** distinguishes revolved features (`(01|81) 00 00 00, start_angle_ref, end_angle_ref, ff ff ff, axis_ref` resolving to a `UGS::AXIS` and angle expressions, plus Boolean mode and owning sketch profile, emitted as `Revolve`) from tube features (`UGS::SWEEP_cable_parms` carrying outer and optional inner diameter expressions plus Boolean mode, emitted as `Sweep` with a generated circular section).
   - **`BLEND`** decodes a unique constant rolling-ball radius expression preceding `ff 01 01 00 00 00 00 00` and a shifted binary64 tolerance, or in the legacy edge-blend form `00 00 01 02 <collector_ref> 01 02 <rad_ref> 00 ff ff 00 01 02 <cls> ff ff 00 01 01 01 00 00 ff 01 03 01 02`.
   - **`CHAMFER`** decodes the three nullable expression slots after `<cls> 00 00 01 00 <tol:8> 01 02 <collector> 01 02 <chain_cls>` or the legacy `<cls> 00 00 01 00 <tol:8> <15 om_scalars> <d1> <d2> <angle> ff` form as symmetric, asymmetric, or offset-and-angle.
@@ -3006,7 +3040,7 @@ in different partition namespaces do not identify one GROUP.
 
 ### 9.1 `EXTREFSTREAM`
 
-An `EXTREFSTREAM` record region begins at byte 24 with `0x00`, followed by little-endian `(record_id, record_offset)` pairs terminated by a single `record_id == 0`. Bytes 20..24 are unassigned. Record IDs are nonzero and unique, offsets are strictly increasing, the directory ends no later than the first record, and the last record ends at the trailing string table. Every indexed record transfers with its ID, exact byte boundary and digest. An empty indexed record is exactly `01 00 00 00 00 01`, optionally followed by a closing `01`; the form retains whether that marker is present. A handle-set record at `record_offset` begins `01 00 00 00`, then `n:u16 BE`, `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, and a closing byte equal to `count`. The bytes after `n` start the first of `n - 1` entries, and one optional `01` byte ends the record. An entry is `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, a closing byte equal to `count`, and a token tail. `count` is the one-byte form of an object-id token (§7.1, external-object link table), which stores the number of handles plus one. From 127 to 4095 handles, the two-byte form `80..8f low:u8` of that token stands in its place and stores the number itself, so `80 86` precedes 134 handles. The closing bytes repeat the token. A tail token starts with a byte in `80..9f`, `a0..bf`, or `c0..df`, and then has a length of two, three, or four bytes, or it is `e0` or `ff` and four bytes more. The tail ends before the next byte below `80` or at the record end. Where an entry or a tail holds bytes of another form, the entries before them transfer, and the bytes are part of the tail of the last one. Handles are non-decreasing. The final occurrence may repeat the preceding handle as a closing duplicate; transfer records whether that closing duplicate is present and omits only that final duplicate from the normalized handle list. Earlier repeated handles remain separate serialized occurrences. Within the remaining bounded tail, an adjacent pair `e0 + handle:u32 BE + tagged:u32 BE` is retained when the high nibble of `tagged` is `0xC`; the normalized tagged reference is its low 28 bits. Unpaired tokens and other tail structure remain opaque. Other indexed record layouts remain opaque. The trailing string table is `01 + count:u32 LE + count × (len:u16 LE + control-free UTF-8)`. A string can have zero length and occupies its table ordinal. The final string ends at the stream boundary. The nominal `16 + payload_size` boundary can fall inside a string record. Each string transfers with its table ordinal and absolute byte offset.
+An `EXTREFSTREAM` record region begins at byte 24 with `0x00`, followed by little-endian `(record_id, record_offset)` pairs terminated by a single `record_id == 0`. Bytes 20..24 are unassigned. Record IDs are nonzero and unique, offsets are strictly increasing, the directory ends no later than the first record, and the last record ends at the trailing string table. Every indexed record transfers with its ID, exact byte boundary and digest. An empty indexed record is exactly `01 00 00 00 00 01`, optionally followed by a closing `01`; the form retains whether that marker is present. A handle-set record at `record_offset` begins `01 00 00 00`, then `n:u16 BE`, `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, and a closing byte equal to `count`. The bytes after `n` start the first of `n - 1` entries, and one optional `01` byte ends the record. An entry is `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, a closing byte equal to `count`, and a token tail. `count` is the one-byte form of an object-id token (§7.1, external-object link table), which stores the number of handles plus one. From 127 to 4095 handles, the two-byte form `80..8f low:u8` of that token stands in its place and stores the number itself, so `80 86` precedes 134 handles. An entry can have no handles; its `count` is 1. The closing bytes repeat the token. A tail token starts with a byte in `80..9f`, `a0..bf`, or `c0..df`, and then has a length of two, three, or four bytes, or it is `e0` or `ff` and four bytes more. The tail ends before the next byte below `80` or at the record end. Where an entry or a tail holds bytes of another form, the entries before them transfer, and the bytes are part of the tail of the last one. Handles are non-decreasing. The final occurrence may repeat the preceding handle as a closing duplicate; transfer records whether that closing duplicate is present and omits only that final duplicate from the normalized handle list. Earlier repeated handles remain separate serialized occurrences. Within the remaining bounded tail, an adjacent pair `e0 + handle:u32 BE + tagged:u32 BE` is retained when the high nibble of `tagged` is `0xC`; the normalized tagged reference is its low 28 bits. Unpaired tokens and other tail structure remain opaque. Other indexed record layouts remain opaque. The trailing string table is `01 + count:u32 LE + count × (len:u16 LE + control-free UTF-8)`. A string can have zero length and occupies its table ordinal. The final string ends at the stream boundary. The nominal `16 + payload_size` boundary can fall inside a string record. Each string transfers with its table ordinal and absolute byte offset.
 
 Each of the four ID slots indexes the trailing string table in the same `EXTREFSTREAM`. A complete record-to-string relation retains the record, slot, serialized index and byte offset, and target string identity. If any slot is out of range or its `(stream, ordinal)` target is not unique, none of the record's four relations transfer.
 
