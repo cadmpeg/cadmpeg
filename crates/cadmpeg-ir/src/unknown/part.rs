@@ -1305,8 +1305,7 @@ fn merge_sorted_records(arena: &mut Vec<NativeRecord>, mut incoming: Vec<NativeR
     let existing = std::mem::take(arena);
     let mut merged = Vec::new();
     if let Some(total) = existing.len().checked_add(incoming.len()) {
-        // discarded-value: fallible pre-allocation hint; loop pushes merged records
-        let _ = merged.try_reserve_exact(total);
+        drop(merged.try_reserve_exact(total));
     }
     let mut left = existing.into_iter().peekable();
     let mut right = incoming.into_iter().peekable();

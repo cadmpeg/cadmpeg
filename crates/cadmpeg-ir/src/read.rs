@@ -1153,8 +1153,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     ) -> Members {
         let mut ignored = false;
         let mut read = Vec::new();
-        // discarded-value: fallible pre-allocation hint; loop pushes bounded by members.len()
-        let _ = read.try_reserve_exact(members.len());
+        drop(read.try_reserve_exact(members.len()));
         for mut member in members {
             if !member.key_invalid && !known.contains(&member.key.as_str()) {
                 let mut folded = known
@@ -1248,8 +1247,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             entry.push((member.at, member.value));
         }
         let mut distinct = Vec::new();
-        // discarded-value: fallible pre-allocation hint; loop pushes bounded by order.len()
-        let _ = distinct.try_reserve_exact(order.len());
+        drop(distinct.try_reserve_exact(order.len()));
         let mut repeated = Vec::new();
         for key in order {
             let copies = copies.remove(&key).unwrap_or_default();
@@ -1391,8 +1389,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let (elements, stop) = scanner.elements();
         self.stopped(stop);
         let mut records = Vec::new();
-        // discarded-value: fallible pre-allocation hint; loop pushes bounded by elements.len()
-        let _ = records.try_reserve_exact(elements.len());
+        drop(records.try_reserve_exact(elements.len()));
         let lost = self.lost.len();
         for (index, element) in elements.into_iter().enumerate() {
             if self.halted() {
@@ -1471,8 +1468,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         class: ArenaClass,
     ) -> Vec<bool> {
         let mut kept = Vec::new();
-        // discarded-value: fallible pre-allocation hint; loop pushes bounded by records.len()
-        let _ = kept.try_reserve_exact(records.len());
+        drop(kept.try_reserve_exact(records.len()));
         for copies in records.chunk_by(|left, right| left.0 == right.0) {
             if copies.len() == 1 {
                 kept.push(true);

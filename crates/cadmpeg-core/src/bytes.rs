@@ -345,8 +345,7 @@ fn gap_before(
 pub fn splice(source: &[u8], edits: &mut [Splice<'_>]) -> Result<Vec<u8>, SpliceError> {
     edits.sort_unstable_by_key(|edit| (edit.range.start, edit.range.end));
     let mut out = Vec::new();
-    // discarded-value: fallible pre-allocation hint; splice appends validated slices
-    let _ = out.try_reserve_exact(source.len());
+    drop(out.try_reserve_exact(source.len()));
     let mut copied = 0;
     for edit in edits.iter() {
         let gap = gap_before(&edit.range, source.len(), &mut copied)?;

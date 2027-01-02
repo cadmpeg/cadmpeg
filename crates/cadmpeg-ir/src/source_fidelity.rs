@@ -1166,8 +1166,7 @@ fn write_entries<K: Serialize + Sync, V: Serialize + Sync>(
             .and_then(|need| need.checked_sub(out.capacity()))
             .filter(|&extra| extra > 0)
         {
-            // discarded-value: fallible pre-allocation hint; serialization grows as needed
-            let _ = out.try_reserve(extra);
+            drop(out.try_reserve(extra));
         }
         let mut batch = PrettyBatch::new(JsonFloats::Canonical);
         render_chunk_into(slice, is_last, &mut out, &mut batch)?;

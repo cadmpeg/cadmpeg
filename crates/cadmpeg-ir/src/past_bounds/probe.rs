@@ -19,7 +19,7 @@
 use cadmpeg_core::decode::{DecodeContext, DepthGuard, ResourceLimit};
 use serde::ser::Error as _;
 
-use super::{Measured, Places, FOLLOWED, KEYED};
+use super::{Measured, Places, KEYED};
 use crate::arena_records::probe::{
     admission_refused, Floats, Open, Probe, ProbeMode, ProbeRun, Probing, PENDING_ARENA, PROBE_RUN,
 };

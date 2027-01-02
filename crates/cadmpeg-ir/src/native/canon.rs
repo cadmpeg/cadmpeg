@@ -419,7 +419,7 @@ fn open_map<'a, 'o>(
     depth: usize,
     out: &'o mut Vec<u8>,
     mut nesting: Option<&'o mut Nesting>,
-    len: Option<usize>,
+    _len: Option<usize>,
 ) -> Result<CanonMap<'a, 'o>, Error> {
     let (depth, nested) = enter(ctx, depth, &mut nesting)?;
     let start = out.len();

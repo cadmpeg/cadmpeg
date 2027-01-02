@@ -1242,8 +1242,7 @@ impl NativeNamespace {
             })
             .map_err(|source| stopped_arena(&name, source))?;
         let mut arena = Vec::new();
-        // discarded-value: fallible pre-allocation hint; extend stays bounded by records.len()
-        let _ = arena.try_reserve_exact(records.len());
+        drop(arena.try_reserve_exact(records.len()));
         arena.extend(converted.into_iter().flatten());
         sort_records(&mut arena);
         self.arenas.insert(name, arena);

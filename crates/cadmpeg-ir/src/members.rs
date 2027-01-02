@@ -213,8 +213,7 @@ impl<T: Eq + Hash> Extend<T> for DistinctMembers<T> {
             seen.entry(member).or_insert(order);
         }
         let mut ordered = Vec::new();
-        // discarded-value: fallible pre-allocation hint before filling seen.len() slots
-        let _ = ordered.try_reserve_exact(seen.len());
+        drop(ordered.try_reserve_exact(seen.len()));
         ordered.extend(std::iter::repeat_with(|| None).take(seen.len()));
         for (member, order) in seen {
             if let Some(slot) = ordered.get_mut(order) {

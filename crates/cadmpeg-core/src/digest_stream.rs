@@ -126,8 +126,7 @@ mod threaded {
             }
             while !bytes.is_empty() {
                 if self.batch.capacity() == 0 {
-                    // discarded-value: fallible pre-allocation hint; subsequent extend still works
-                    let _ = self.batch.try_reserve_exact(BATCH_BYTES);
+                    drop(self.batch.try_reserve_exact(BATCH_BYTES));
                 }
                 let take = bytes.len().min(BATCH_BYTES - self.batch.len());
                 self.batch.extend_from_slice(&bytes[..take]);
@@ -166,8 +165,7 @@ mod threaded {
                 .unwrap_or_default();
             if let Some(need) = bytes.len().checked_sub(buf.capacity()) {
                 if need > 0 {
-                    // discarded-value: fallible pre-allocation hint; extend_from_slice handles growth
-                    let _ = buf.try_reserve_exact(need);
+                    drop(buf.try_reserve_exact(need));
                 }
             }
             buf.extend_from_slice(bytes);
