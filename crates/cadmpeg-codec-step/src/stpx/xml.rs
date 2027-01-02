@@ -360,10 +360,6 @@ fn normalize_across(value: [f64; 3], axis: [f64; 3]) -> Option<[f64; 3]> {
     Some([across.x, across.y, across.z])
 }
 
-fn vec_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
 fn vec_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
