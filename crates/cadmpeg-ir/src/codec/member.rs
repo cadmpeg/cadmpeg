@@ -20,6 +20,7 @@ use super::{DecodeBody, Decoded};
 use crate::arenas::home::EntityRewrite;
 use crate::document::CadIr;
 use crate::ids::{is_valid_identity, Identity, ProductDefinitionId};
+use crate::nodes::{rename_identities, Nodes};
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use crate::source_fidelity::SourceFidelity;
 use crate::NativeRecord;
@@ -77,26 +78,13 @@ fn rescope_members(members: &mut Map<String, Value>, identity: Moved<'_>) {
     }
 }
 
-/// `record` with each identity it holds moved, using `CADIR_JSON_SCHEMA` for
-/// the arena `home.field` so that a string is renamed if and only if its
-/// schema type ends at `Identity`.
+/// `record` with each typed identity it holds moved.
 ///
 /// # Errors
 ///
-/// The depth refusal of `ctx`, or [`CodecError::Malformed`] where the schema
-/// is unavailable or the record does not read back with the moved identities.
-pub(crate) fn rescoped_record<T: Serialize + DeserializeOwned>(
-    ctx: &DecodeContext<'_>,
-    record: &T,
-    home: &str,
-    field: &str,
-    identity: Moved<'_>,
-) -> Result<T, CodecError> {
-    let mut value = crate::schema::structural::project(ctx, record, "component record projection")?;
-    let schema = crate::give_up::restate::Schema::cadir()
-        .ok_or_else(|| CodecError::malformed("CADIR schema unavailable"))?;
-    schema.rescope_record(ctx, home, field, &mut value, identity)?;
-    json::from_value(value).map_err(CodecError::malformed)
+/// [`CodecError::Malformed`] where a moved identity has not the form of one.
+fn move_record<T: Nodes>(record: &mut T, identity: Moved<'_>) -> Result<(), CodecError> {
+    rename_identities(record, identity).map_err(CodecError::malformed)
 }
 
 /// `record` with each identity it holds moved, using `CADIR_JSON_SCHEMA` for
@@ -140,14 +128,14 @@ pub fn rescoped<T: Serialize + DeserializeOwned>(
 
 /// Rescopes each record of an arena whose home has no typed identity rewrite.
 macro_rules! rescope_arena {
-    (design, $ir:ident, $field:ident, $ctx:ident, $identity:ident) => {
+    (design, $ir:ident, $field:ident, $identity:ident) => {
         for record in &mut $ir.design.$field {
-            *record = rescoped_record($ctx, record, "design", stringify!($field), $identity)?;
+            move_record(record, $identity)?;
         }
     };
-    (process, $ir:ident, $field:ident, $ctx:ident, $identity:ident) => {
+    (process, $ir:ident, $field:ident, $identity:ident) => {
         for record in &mut $ir.process.$field {
-            *record = rescoped_record($ctx, record, "process", stringify!($field), $identity)?;
+            move_record(record, $identity)?;
         }
     };
     ($home:ident, $($rest:tt)*) => {};
@@ -157,10 +145,9 @@ macro_rules! declare_rescope_records {
     ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
         fn rescope_records(
             ir: &mut CadIr,
-            ctx: &DecodeContext<'_>,
             identity: Moved<'_>,
         ) -> Result<(), CodecError> {
-            $(rescope_arena!($home, ir, $field, ctx, identity);)*
+            $(rescope_arena!($home, ir, $field, identity);)*
             Ok(())
         }
     };
@@ -198,7 +185,7 @@ impl Decoded {
         ir.geometry.extend_rewritten(geometry, &mut scope)?;
         let model = std::mem::take(&mut ir.model);
         ir.model.extend_rewritten(model, &mut scope)?;
-        rescope_records(ir, ctx, identity)?;
+        rescope_records(ir, identity)?;
         ir.design.names = std::mem::take(&mut ir.design.names)
             .into_entries()
             .into_iter()

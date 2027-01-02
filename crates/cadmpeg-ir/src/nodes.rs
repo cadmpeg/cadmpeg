@@ -12,7 +12,7 @@ use std::fmt::{Display, Write as _};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::ids::Identity;
+use crate::ids::{Identity, IdentityError};
 
 /// What a changing walk takes. Each method takes nothing unless the visitor
 /// states it.
@@ -148,6 +148,53 @@ pub(crate) trait Nodes: 'static {
     fn key(&self) -> Option<&str> {
         None
     }
+}
+
+struct Ids<'a>(&'a mut BTreeSet<String>);
+
+impl Look for Ids<'_> {
+    fn id(&mut self, id: &str) {
+        self.0.insert(id.to_owned());
+    }
+}
+
+/// Adds to `ids` each typed identity that `record` holds, as a value or as a
+/// map key.
+pub(crate) fn add_ids<T: Nodes + ?Sized>(record: &T, ids: &mut BTreeSet<String>) {
+    record.look(&mut Ids(ids));
+}
+
+struct Rename<'a> {
+    new: &'a dyn Fn(&str) -> Option<String>,
+    result: Result<(), IdentityError>,
+}
+
+impl Visit for Rename<'_> {
+    const KEYS: bool = true;
+
+    fn identity(&mut self, identity: &mut Identity) {
+        let Some(new) = (self.new)(identity.as_str()) else {
+            return;
+        };
+        match Identity::new(new) {
+            Ok(new) => *identity = new,
+            Err(error) => self.result = Err(error),
+        }
+    }
+}
+
+/// Replaces each typed identity that `record` holds and `new` gives another
+/// for.
+pub(crate) fn rename_identities<T: Nodes + ?Sized>(
+    record: &mut T,
+    new: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), IdentityError> {
+    let mut rename = Rename {
+        new,
+        result: Ok(()),
+    };
+    record.nodes(&mut rename);
+    rename.result
 }
 
 /// A variant's name in `snake_case`, as serde writes it in a path.

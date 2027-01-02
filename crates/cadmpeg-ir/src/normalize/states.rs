@@ -30,7 +30,7 @@ use crate::design::refs::{Evaluated, InState, Member, Position, StateRef};
 use crate::design::selection::OccurrencePath;
 use crate::document::{CadIr, Design, Model, Process};
 use crate::ids::{Identity, IdentityError, ProductDefinitionId};
-use crate::nodes::{Entity, Look, Nodes, RecordLook, Visit};
+use crate::nodes::{rename_identities, Entity, Look, Nodes, RecordLook, Visit};
 use crate::process::state::ProcessBase;
 use crate::queries::effective::PathResolver;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
@@ -163,28 +163,6 @@ impl<'s, F: Fn(Option<&OccurrencePath>, &str) -> Option<InState<'s>>> Look for H
     }
 }
 
-/// Gives each identity of an entity the id it has in its state.
-struct Rename<'h, F> {
-    held: &'h F,
-    path: Option<&'h OccurrencePath>,
-    result: Result<(), IdentityError>,
-}
-
-impl<'s, F: Fn(Option<&OccurrencePath>, &str) -> Option<InState<'s>>> Visit for Rename<'_, F> {
-    const KEYS: bool = true;
-
-    fn identity(&mut self, identity: &mut Identity) {
-        let renamed = (self.held)(self.path, identity.as_str()).and_then(|held| held.id);
-        let Some(renamed) = renamed else {
-            return;
-        };
-        match Identity::new(renamed) {
-            Ok(renamed) => *identity = renamed,
-            Err(error) => self.result = Err(error),
-        }
-    }
-}
-
 struct TargetPlacer<F> {
     held: F,
     result: Result<(), IdentityError>,
@@ -220,13 +198,10 @@ impl<'s, F: Fn(Option<&OccurrencePath>, &str) -> Option<InState<'s>>> Visit for 
             return false;
         };
         if holding.renamed {
-            let mut rename = Rename {
-                held: &self.held,
-                path,
-                result: Ok(()),
-            };
-            entity.nodes(&mut rename);
-            self.result = rename.result;
+            let held = &self.held;
+            self.result = rename_identities(entity, &|id| {
+                held(path, id).and_then(|held| held.id).map(str::to_owned)
+            });
         }
         *state = Some(held.clone());
         false

@@ -510,20 +510,6 @@ impl Schema {
         names
     }
 
-    pub(crate) fn rescope_record(
-        &self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        home: &str,
-        field: &str,
-        value: &mut Value,
-        identity: &dyn Fn(&str) -> Option<String>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        let schema = self
-            .record_id(home, field)
-            .ok_or_else(|| cadmpeg_core::CodecError::malformed("missing CADIR arena schema"))?;
-        self.rescope_value(ctx, schema, value, identity)
-    }
-
     pub(crate) fn rescope_def(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,

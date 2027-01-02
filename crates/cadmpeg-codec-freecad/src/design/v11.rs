@@ -457,7 +457,6 @@ pub(crate) fn project(
         losses,
     )?;
     unfolds::insert(
-        ctx,
         derived,
         &mut features,
         &mut sketches,

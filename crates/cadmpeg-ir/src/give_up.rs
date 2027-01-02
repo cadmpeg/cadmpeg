@@ -17,6 +17,7 @@
 
 use crate::arenas::{records, records_mut, Arena, Holder, Seed};
 use crate::document::stored_deltas;
+use crate::nodes::{add_ids, Nodes};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
@@ -713,9 +714,7 @@ impl Lazy {
         let stated = stated.get_or_insert_with(|| {
             let mut named_ids = BTreeSet::new();
             for (_, _, delta) in stored_deltas(ir) {
-                if let Ok(delta) = crate::hash::finite_json::to_json_value(delta) {
-                    named(&delta, &mut named_ids);
-                }
+                add_ids(delta, &mut named_ids);
             }
             named_ids.into_iter().collect()
         });
@@ -1779,18 +1778,17 @@ fn withdrawn(
     Ok(plan)
 }
 
-fn mentions<T: Serialize + ?Sized>(value: &T, gone: &BTreeSet<String>) -> bool {
-    crate::hash::finite_json::to_json_value(value).is_ok_and(|value| names(&value, gone))
+fn mentions<T: Nodes + ?Sized>(value: &T, gone: &BTreeSet<String>) -> bool {
+    let mut ids = BTreeSet::new();
+    add_ids(value, &mut ids);
+    ids.iter().any(|id| gone.contains(id))
 }
 
 fn states_naming(ir: &CadIr) -> HashMap<String, BTreeSet<String>> {
     let mut naming: HashMap<String, BTreeSet<String>> = HashMap::new();
     for (_, state, delta) in stored_deltas(ir) {
-        let Ok(delta) = crate::hash::finite_json::to_json_value(delta) else {
-            continue;
-        };
         let mut ids = BTreeSet::new();
-        named(&delta, &mut ids);
+        add_ids(delta, &mut ids);
         for id in ids {
             naming.entry(id).or_default().insert(state.to_owned());
         }
@@ -1819,9 +1817,7 @@ fn release_names(ir: &mut CadIr, lazy: &Lazy, gone: &BTreeSet<String>) {
         let Some(entry) = entries.get_mut(entity) else {
             continue;
         };
-        let lost = entry.name.as_ref().is_some_and(|name| {
-            crate::hash::finite_json::to_json_value(name).is_ok_and(|name| names(&name, gone))
-        });
+        let lost = entry.name.as_ref().is_some_and(|name| mentions(name, gone));
         if !lost {
             continue;
         }
@@ -1837,12 +1833,8 @@ fn names_naming(ir: &CadIr) -> HashMap<String, BTreeSet<EntityRef>> {
     let mut naming: HashMap<String, BTreeSet<EntityRef>> = HashMap::new();
     for (entity, entry) in ir.design.names.entries() {
         let mut ids = BTreeSet::from([entity.id().to_owned()]);
-        if let Some(Ok(name)) = entry
-            .name
-            .as_ref()
-            .map(crate::hash::finite_json::to_json_value)
-        {
-            named(&name, &mut ids);
+        if let Some(name) = &entry.name {
+            add_ids(name, &mut ids);
         }
         for id in ids {
             naming.entry(id).or_default().insert(entity.clone());

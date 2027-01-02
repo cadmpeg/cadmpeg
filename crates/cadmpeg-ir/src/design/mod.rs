@@ -35,6 +35,7 @@ pub mod program;
 pub mod read;
 pub mod refs;
 pub mod regions;
+pub mod rename;
 pub mod route;
 pub mod scope;
 pub mod selection;
