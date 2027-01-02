@@ -2560,7 +2560,7 @@ pub(super) fn project(
         };
     let staged = ctx.try_map_chunks(&type128_entries, TYPE128_CHUNK, |ctx, entry| {
         match ctx.run_part(|| stage_type128_entry(entry, &entries, &records, global, ctx))? {
-            Ok(staged) => Ok(staged),
+            Ok(staged) => Ok::<_, CodecError>(staged),
             Err(error) => {
                 let mut entry_losses = Vec::new();
                 super::push_geometry_loss(
