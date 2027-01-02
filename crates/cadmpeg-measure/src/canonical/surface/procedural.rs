@@ -174,6 +174,9 @@ pub(super) fn refine<'a>(
         reach: 0.0,
     };
     let mut eval_first = |[u, v]: [FiniteReal; 2], limit: f64| -> Measure<Option<FootJet<2>>> {
+        if matches!(chart, Chart::Cone(_)) {
+            eval.charge(1)?;
+        }
         let (u, v) = (u.get(), v.get());
         let found = chart.partials_unless_with_hint(eval, u, v, span_hint, |reached| {
             definitely_farther(reached, point, limit)

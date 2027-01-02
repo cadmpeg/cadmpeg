@@ -237,49 +237,6 @@ fn bits<const N: usize>(values: [f64; N]) -> [u64; N] {
     values.map(f64::to_bits)
 }
 
-fn refine_cone<'a>(
-    chart: &Chart<'a>,
-    eval: &Eval<'_, '_>,
-    point: Point3,
-    start: [f64; 2],
-    axes: [FootAxis; 2],
-    cache: &mut RefineCache<'a>,
-) -> Measure<Option<([f64; 2], Point3)>> {
-    use cadmpeg_ir::eval::foot::{definitely_farther, surface_foot};
-
-    let RefineCache { span_hint, .. } = cache;
-    let [Some(u), Some(v)] = start.map(FiniteReal::new) else {
-        return Ok(None);
-    };
-    let search = FootSearch {
-        axes,
-        steps: 24,
-        trials: CANAL_FOOT_TRIALS,
-        reach: 0.0,
-    };
-    let foot = surface_foot(&search, point, [u, v], |[u, v]: [FiniteReal; 2], limit| {
-        eval.charge(1)?;
-        let found = chart.partials_unless_with_hint(eval, u.get(), v.get(), span_hint, |reached| {
-            definitely_farther(reached, point, limit)
-        });
-        let partials = match found {
-            Ok(Some(partials)) => partials,
-            Ok(None) => return Ok(None),
-            Err(failure) if skipped(&failure) => return Ok(None),
-            Err(failure) => return Err(failure),
-        };
-        Ok::<_, MeasureFailure>(FinitePoint3::new(partials.point).map(|point| {
-            FootJet {
-                partials: FiniteVector3::new(partials.du)
-                    .zip(FiniteVector3::new(partials.dv))
-                    .map(|(du, dv)| [du, dv]),
-                ..FootJet::new(point)
-            }
-        }))
-    })?;
-    Ok(foot.map(|foot| (foot.parameters.map(FiniteReal::get), foot.point.get())))
-}
-
 fn unless_skipped<T>(result: Measure<Option<T>>) -> Measure<Option<T>> {
     match result {
         Err(failure) if skipped(&failure) => Ok(None),
@@ -476,11 +433,7 @@ impl<'ir> CanalChart<'ir> {
                     None => self.grid_start(eval, index, chart, x)?,
                 };
                 let axes = [FootAxis::Free; 2];
-                let Some((uv, reached)) = (if matches!(chart, Chart::Cone(_)) {
-                    refine_cone(chart, eval, x, start, axes, cache)?
-                } else {
-                    refine(chart, eval, x, start, axes, 0.0, cache)?
-                }) else {
+                let Some((uv, reached)) = refine(chart, eval, x, start, axes, 0.0, cache)? else {
                     return Err(no_value("a blend support has no foot point"));
                 };
                 Ok(Foot {
@@ -2301,12 +2254,13 @@ mod tests {
             index: &owners.index,
             work: &cone_slice,
         };
-        let refined = refine_cone(
+        let refined = refine(
             &cone_chart,
             &cone_eval,
             Point3::new(8.0, 3.0, 2.0),
             [0.3, 2.0],
             [FootAxis::Free; 2],
+            0.0,
             &mut cone_cache,
         )
         .expect("cone refine");
@@ -2321,12 +2275,13 @@ mod tests {
             index: &owners.index,
             work: &zero_slice,
         };
-        match refine_cone(
+        match refine(
             &cone_chart,
             &zero_eval,
             Point3::new(8.0, 3.0, 2.0),
             [0.3, 2.0],
             [FootAxis::Free; 2],
+            0.0,
             &mut cone_cache,
         ) {
             Err(MeasureFailure::Unavailable { reason, .. }) => {
