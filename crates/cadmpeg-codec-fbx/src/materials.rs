@@ -131,13 +131,17 @@ pub(crate) fn extract_material(
     fbx_id: i64,
     name: String,
     find_prop: impl for<'a> Fn(&'a FbxNode, &str) -> Option<&'a [FbxProperty]>,
+    losses: &mut Vec<LossNote>,
 ) -> FbxMaterial {
-    let vec3 = |prop: &str| {
+    let mut vec3 = |prop: &str| {
         let vals = find_prop(node, prop)?;
-        if vals.len() < 3 {
-            return None;
+        let decoded = crate::metadata::decode_vec3(vals);
+        if decoded.is_none() {
+            losses.push(FbxLossCode::MaterialPropertyInvalid.note(format!(
+                "material `{name}` ({fbx_id}) states unreadable `{prop}`"
+            )));
         }
-        Some([vals[0].as_f64()?, vals[1].as_f64()?, vals[2].as_f64()?])
+        decoded
     };
     let scalar = |prop: &str| find_prop(node, prop)?.first().and_then(FbxProperty::as_f64);
 
@@ -190,13 +194,7 @@ pub(crate) fn extract_texture(
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
     };
-    let vec3 = |prop: &str| {
-        let vals = find_prop(node, prop)?;
-        if vals.len() < 3 {
-            return None;
-        }
-        Some([vals[0].as_f64()?, vals[1].as_f64()?, vals[2].as_f64()?])
-    };
+    let vec3 = |prop: &str| crate::metadata::decode_vec3(find_prop(node, prop)?);
     let trans = vec3("Translation");
     let scale = vec3("Scaling");
     let rot = vec3("Rotation");

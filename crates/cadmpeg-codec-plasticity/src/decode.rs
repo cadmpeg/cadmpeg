@@ -104,6 +104,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         ));
     }
     let dialect = PlasticityDialect::classify(opened.header.version, manifest_version.as_deref());
+    if dialect.is_unknown() {
+        let declared_manifest = manifest_version.as_deref().unwrap_or("absent");
+        losses.push(PlasticityLossCode::SourceDialectUnverified.note(format!(
+            "container version {} and manifest version `{declared_manifest}` are not a verified dialect; read with the single manifest reader",
+            opened.header.version
+        )));
+    }
 
     if let Some(ref manifest) = manifest {
         record_manifest_attributes(manifest, &mut attributes, &mut losses);

@@ -258,8 +258,7 @@ pub(crate) fn find_fbx_property<'a>(
     None
 }
 
-pub(crate) fn find_vec3_property(node: &FbxNode, target_name: &str) -> Option<[f64; 3]> {
-    let vals = find_fbx_property(node, target_name)?;
+pub(crate) fn decode_vec3(vals: &[FbxProperty]) -> Option<[f64; 3]> {
     if vals.len() < 3 {
         return None;
     }

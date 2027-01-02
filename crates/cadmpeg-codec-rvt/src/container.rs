@@ -154,6 +154,12 @@ pub(crate) fn read_basic_file_info(
                 losses.push(RvtLossCode::BasicFileInfoUnreadable.note(format!(
                     "{replaced} `BasicFileInfo` value(s) are not valid UTF-16; each bad unit is replaced"
                 )));
+            } else if info.bad_utf16 {
+                losses.push(
+                    RvtLossCode::BasicFileInfoUnreadable.note(
+                        "`BasicFileInfo` contains malformed UTF-16; each bad unit is replaced",
+                    ),
+                );
             }
             Ok(Some(info))
         }

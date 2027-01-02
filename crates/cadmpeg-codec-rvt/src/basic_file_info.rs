@@ -5,7 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_core::decode::{utf16le_lossy, ParseError, View};
+use cadmpeg_core::decode::{utf16le_checked, ParseError, View};
 
 // resource-cap: MAX_BASIC_FILE_INFO_BYTES = 2
 pub(crate) const MAX_BASIC_FILE_INFO_BYTES: u64 = 256 * 1024;
@@ -71,6 +71,7 @@ pub(crate) struct BasicFileInfo {
     pub(crate) properties: Vec<(String, String)>,
     pub(crate) binary_header_parsed: bool,
     pub(crate) alignment_recovered: bool,
+    pub(crate) bad_utf16: bool,
 }
 
 impl BasicFileInfo {
@@ -186,7 +187,7 @@ pub(crate) fn parse(view: View<'_>) -> Result<BasicFileInfo, BasicFileInfoError>
     if let Some(abs_end) = binary_end {
         if let Some(tail) = raw.get(abs_end..) {
             parse_text_slice(tail, &mut info);
-            let recovered_odd = parse_kv_aligned(tail, 1);
+            let (recovered_odd, odd_bad_utf16) = parse_kv_aligned(tail, 1);
             let known_after_primary = info
                 .properties
                 .iter()
@@ -198,6 +199,7 @@ pub(crate) fn parse(view: View<'_>) -> Result<BasicFileInfo, BasicFileInfoError>
                 .count();
             if odd_known > known_after_primary {
                 info.alignment_recovered = true;
+                info.bad_utf16 |= odd_bad_utf16;
                 for (k, v) in recovered_odd {
                     merge_property(&mut info, &k, &v);
                 }
@@ -207,6 +209,7 @@ pub(crate) fn parse(view: View<'_>) -> Result<BasicFileInfo, BasicFileInfoError>
                         && !info.properties.iter().any(|(ek, _)| ek == &k)
                     {
                         info.alignment_recovered = true;
+                        info.bad_utf16 |= odd_bad_utf16;
                         merge_property(&mut info, &k, &v);
                     }
                 }
@@ -214,8 +217,8 @@ pub(crate) fn parse(view: View<'_>) -> Result<BasicFileInfo, BasicFileInfoError>
         }
     } else {
         let body = raw.get(4..).unwrap_or(&[]);
-        let even = parse_kv_aligned(body, 0);
-        let odd = parse_kv_aligned(body, 1);
+        let (even, even_bad_utf16) = parse_kv_aligned(body, 0);
+        let (odd, odd_bad_utf16) = parse_kv_aligned(body, 1);
         let even_score = even
             .iter()
             .filter(|(k, _)| KNOWN_KEYS.contains(&k.as_str()))
@@ -224,18 +227,20 @@ pub(crate) fn parse(view: View<'_>) -> Result<BasicFileInfo, BasicFileInfoError>
             .iter()
             .filter(|(k, _)| KNOWN_KEYS.contains(&k.as_str()))
             .count();
-        let (primary, secondary) = if odd_score > even_score {
+        let (primary, primary_bad, secondary, secondary_bad) = if odd_score > even_score {
             info.alignment_recovered = true;
-            (odd, even)
+            (odd, odd_bad_utf16, even, even_bad_utf16)
         } else {
-            (even, odd)
+            (even, even_bad_utf16, odd, odd_bad_utf16)
         };
+        info.bad_utf16 |= primary_bad;
         for (k, v) in primary {
             merge_property(&mut info, &k, &v);
         }
         for (k, v) in secondary {
             if KNOWN_KEYS.contains(&k.as_str()) && !info.properties.iter().any(|(ek, _)| ek == &k) {
                 info.alignment_recovered = true;
+                info.bad_utf16 |= secondary_bad;
                 merge_property(&mut info, &k, &v);
             }
         }
@@ -518,12 +523,12 @@ fn parse_text_slice(mut bytes: &[u8], info: &mut BasicFileInfo) {
     }
 }
 
-fn parse_kv_aligned(bytes: &[u8], align: usize) -> Vec<(String, String)> {
+fn parse_kv_aligned(bytes: &[u8], align: usize) -> (Vec<(String, String)>, bool) {
     let Some(body) = bytes.get(align..) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let even_len = body.len() & !1;
-    let text = utf16le_lossy(body.get(..even_len).unwrap_or_default());
+    let (text, bad_utf16) = utf16le_checked(body.get(..even_len).unwrap_or_default());
     let mut out = Vec::new();
     for line in text.split(['\r', '\n', '\u{0a0d}']) {
         if out.len() >= MAX_BASIC_FILE_INFO_LINES {
@@ -547,7 +552,7 @@ fn parse_kv_aligned(bytes: &[u8], align: usize) -> Vec<(String, String)> {
         let value = clean_value(val_str);
         out.push((key.to_owned(), value));
     }
-    out
+    (out, bad_utf16)
 }
 
 fn is_padding(c: char) -> bool {
@@ -1069,5 +1074,16 @@ mod tests {
             parse(View::over_retained(&[0x01, 0x00, 0x00, 0x00, 0xff, 0xff])),
             Err(BasicFileInfoError::Malformed(_))
         ));
+    }
+
+    #[test]
+    fn malformed_utf16_in_aligned_text_sets_bad_utf16() {
+        let mut bytes = 1_u32.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&0xd800_u16.to_le_bytes());
+        for ch in "Format: 2024".encode_utf16() {
+            bytes.extend_from_slice(&ch.to_le_bytes());
+        }
+        let parsed = parse(View::over_retained(&bytes)).expect("parses");
+        assert!(parsed.bad_utf16);
     }
 }

@@ -40,7 +40,7 @@ Observed chunk tags:
 | `1` | `2.1` | `plasticity:v1-manifest-2.1` | Adds `asset.generator`, `THMB` preview chunk, PBR `materials`, and `nodes[].material`. |
 | `1` | `2.5` | `plasticity:v1-manifest-2.5` | Adds `document` UUID and `meta` (`revision`, `parentRevisions`, `createdAt`, `updatedAt`). |
 | `1` | `2.8` | `plasticity:v1-manifest-2.8` | Adds `units.mass`, `nodes[].id`, `snapping.snap2d`, and `materials[].density`. |
-| Other | Other or absent | `plasticity:unknown` | Residual container or manifest version. |
+| Other | Other or absent | `plasticity:unknown` | Residual container or manifest version; emits `plasticity/source.dialect-unverified`. |
 
 ## 4. Scene graph, items, and materials
 

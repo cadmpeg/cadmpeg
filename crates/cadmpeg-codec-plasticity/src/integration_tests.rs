@@ -329,3 +329,14 @@ fn a_thumbnail_whose_header_does_not_read_is_reported() {
         .iter()
         .any(|loss| loss.code.local_code() == "metadata.preview-unreadable"));
 }
+
+#[test]
+fn an_unknown_manifest_version_reports_source_dialect_unverified() {
+    let doc = minimal_document(r#"{"asset":{"version":"3.0"}}"#, None, None);
+    let decoded = decode_bytes(&doc, DecodeDepth::Geometry);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "source.dialect-unverified"));
+}

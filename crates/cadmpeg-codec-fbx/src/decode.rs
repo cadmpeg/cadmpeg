@@ -32,9 +32,7 @@ use crate::materials::{
     self, FbxMaterial, FbxTexture, FbxVideo, MaterialScene, MaterialTextureLink,
     TessMaterialBinding, MAX_FBX_MATERIALS, MAX_FBX_TEXTURES, MAX_FBX_VIDEOS,
 };
-use crate::metadata::{
-    self, find_fbx_property, find_i32_property, find_vec3_property, GlobalSettingsInfo, HeaderInfo,
-};
+use crate::metadata::{self, find_fbx_property, find_i32_property, GlobalSettingsInfo, HeaderInfo};
 use crate::nurbs::{self, FbxNurbsGeometry, NurbsEmitEnv};
 use crate::subdiv::{self, FbxSubDiv};
 use crate::trim_nurbs::{self, FbxTrimBoundary, FbxTrimNurbsSurface};
@@ -435,28 +433,33 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                         }
                     }
 
+                    let mut read_opt_vec3 = |prop: &str| {
+                        let vals = find_fbx_property(obj, prop)?;
+                        let decoded = metadata::decode_vec3(vals);
+                        if decoded.is_none() {
+                            losses.push(FbxLossCode::TransformInvalid.note(format!(
+                                "model `{name}` ({fbx_id}) states unreadable `{prop}`; default kept"
+                            )));
+                        }
+                        decoded
+                    };
                     let lcl_translation =
-                        find_vec3_property(obj, "Lcl Translation").unwrap_or([0.0, 0.0, 0.0]);
-                    let lcl_rotation =
-                        find_vec3_property(obj, "Lcl Rotation").unwrap_or([0.0, 0.0, 0.0]);
-                    let lcl_scaling =
-                        find_vec3_property(obj, "Lcl Scaling").unwrap_or([1.0, 1.0, 1.0]);
+                        read_opt_vec3("Lcl Translation").unwrap_or([0.0, 0.0, 0.0]);
+                    let lcl_rotation = read_opt_vec3("Lcl Rotation").unwrap_or([0.0, 0.0, 0.0]);
+                    let lcl_scaling = read_opt_vec3("Lcl Scaling").unwrap_or([1.0, 1.0, 1.0]);
                     let rotation_offset =
-                        find_vec3_property(obj, "RotationOffset").unwrap_or([0.0, 0.0, 0.0]);
-                    let rotation_pivot =
-                        find_vec3_property(obj, "RotationPivot").unwrap_or([0.0, 0.0, 0.0]);
-                    let pre_rotation = find_vec3_property(obj, "PreRotation");
-                    let post_rotation = find_vec3_property(obj, "PostRotation");
-                    let scaling_offset =
-                        find_vec3_property(obj, "ScalingOffset").unwrap_or([0.0, 0.0, 0.0]);
-                    let scaling_pivot =
-                        find_vec3_property(obj, "ScalingPivot").unwrap_or([0.0, 0.0, 0.0]);
+                        read_opt_vec3("RotationOffset").unwrap_or([0.0, 0.0, 0.0]);
+                    let rotation_pivot = read_opt_vec3("RotationPivot").unwrap_or([0.0, 0.0, 0.0]);
+                    let pre_rotation = read_opt_vec3("PreRotation");
+                    let post_rotation = read_opt_vec3("PostRotation");
+                    let scaling_offset = read_opt_vec3("ScalingOffset").unwrap_or([0.0, 0.0, 0.0]);
+                    let scaling_pivot = read_opt_vec3("ScalingPivot").unwrap_or([0.0, 0.0, 0.0]);
                     let geometric_translation =
-                        find_vec3_property(obj, "GeometricTranslation").unwrap_or([0.0, 0.0, 0.0]);
+                        read_opt_vec3("GeometricTranslation").unwrap_or([0.0, 0.0, 0.0]);
                     let geometric_rotation =
-                        find_vec3_property(obj, "GeometricRotation").unwrap_or([0.0, 0.0, 0.0]);
+                        read_opt_vec3("GeometricRotation").unwrap_or([0.0, 0.0, 0.0]);
                     let geometric_scaling =
-                        find_vec3_property(obj, "GeometricScaling").unwrap_or([1.0, 1.0, 1.0]);
+                        read_opt_vec3("GeometricScaling").unwrap_or([1.0, 1.0, 1.0]);
                     let rotation_order = find_i32_property(obj, "RotationOrder").unwrap_or(0);
                     let visible = find_fbx_property(obj, "Visibility")
                         .and_then(|vals| vals.first())
@@ -503,6 +506,7 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                         fbx_id,
                         name,
                         find_fbx_property,
+                        losses,
                     ));
                 }
                 "Texture" => {

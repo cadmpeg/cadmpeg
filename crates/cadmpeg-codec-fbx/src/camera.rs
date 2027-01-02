@@ -67,25 +67,8 @@ pub(crate) fn extract_camera_attr(
 ) -> FbxCameraAttr {
     let vec3 = |prop: &str| {
         find_prop(node, prop)
-            .and_then(|vals| {
-                if vals.len() >= 3 {
-                    Some([vals[0].as_f64()?, vals[1].as_f64()?, vals[2].as_f64()?])
-                } else {
-                    None
-                }
-            })
-            .or_else(|| {
-                let c = node.child(prop)?;
-                if c.properties.len() >= 3 {
-                    Some([
-                        c.properties[0].as_f64()?,
-                        c.properties[1].as_f64()?,
-                        c.properties[2].as_f64()?,
-                    ])
-                } else {
-                    None
-                }
-            })
+            .and_then(crate::metadata::decode_vec3)
+            .or_else(|| crate::metadata::decode_vec3(&node.child(prop)?.properties))
     };
     let scalar = |prop: &str| {
         find_prop(node, prop)

@@ -68,6 +68,7 @@ pub(super) struct LooksTallies {
     pub(super) component_thumbnails: usize,
     pub(super) bindings_unresolved: usize,
     pub(super) damaged_records: usize,
+    pub(super) bad_base_color_factors: Vec<String>,
     pub(super) native_over_budget: usize,
     pub(super) layer_textures_skipped: usize,
 }
@@ -648,6 +649,12 @@ fn emit_losses(tallies: &LooksTallies, losses: &mut Vec<LossNote>) -> Result<(),
                 ))
                 .with_count(u64_from_index(tallies.ignored_color_alpha)),
         );
+    }
+    if !tallies.bad_base_color_factors.is_empty() {
+        losses.push(SkpLossCode::LooksRecordDamaged.note(format!(
+            "unreadable pbrMR baseColorFactor value(s): {}",
+            tallies.bad_base_color_factors.join(", ")
+        )));
     }
     if tallies.textures_over_budget > 0 {
         losses.push(

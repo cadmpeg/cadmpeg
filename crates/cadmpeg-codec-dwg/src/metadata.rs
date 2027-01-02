@@ -631,7 +631,16 @@ fn extract_preview_payload(
                 .then(|| ("preview.png", "image/png", slice.to_vec()))
         }
         2 if slice.get(..4) == Some(DIB_HEADER_SIZE_LE.as_slice()) => {
-            let out = cadmpeg_ir::assets::wrap_dib_as_bmp(slice, MAX_PREVIEW_ASSET_BYTES).ok()?;
+            let out = match cadmpeg_ir::assets::wrap_dib_as_bmp(slice, MAX_PREVIEW_ASSET_BYTES) {
+                Ok(out) => out,
+                Err(error) => {
+                    losses.push(
+                        DwgLossCode::MetadataUnreadable
+                            .note(format!("AcDb:Preview DIB entry does not read: {error}")),
+                    );
+                    return None;
+                }
+            };
             admit(u64_from_index(out.len()), "dwg preview bmp", losses).then_some((
                 "preview.bmp",
                 "image/bmp",
@@ -764,6 +773,29 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn unreadable_dib_preview_reports_metadata_unreadable() {
+        let mut dib = DIB_HEADER_SIZE_LE.to_vec();
+        dib.extend_from_slice(&[0; 8]);
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&dib, &arena, &DecodePolicy::default()).unwrap();
+        let mut losses = Vec::new();
+        assert!(extract_preview_payload(
+            &ctx,
+            root,
+            2,
+            0,
+            u32::try_from(dib.len()).unwrap(),
+            &mut losses
+        )
+        .is_none());
+        assert!(losses
+            .iter()
+            .any(|note| DwgLossCode::MetadataUnreadable.matches(note)));
         ctx.finish_session().unwrap();
     }
 }

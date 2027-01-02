@@ -127,3 +127,19 @@ fn legacy_v14_pounds_mass_scale_matches_within_tolerance_and_contradiction_confl
 fn a_stream_without_unit_entries_states_no_scene_units() {
     assert!(scene_units(&name("scene.ics")).is_none());
 }
+
+#[test]
+fn malformed_utf16_unit_name_is_reported() {
+    let mut bad_name = vec![0x01];
+    bad_name.extend_from_slice(&0xd800_u16.to_le_bytes());
+    let mut payload = 0.001_f64.to_le_bytes().to_vec();
+    payload.extend_from_slice(&crate::placement::NAME_MARKER);
+    payload.extend_from_slice(&bad_name);
+    payload.extend_from_slice(&name("mm"));
+    payload.extend_from_slice(&name("0.01"));
+    let scene = scene_units(&payload).unwrap();
+    assert!(scene
+        .unrecognized
+        .iter()
+        .any(|note| note.contains("malformed UTF-16LE")));
+}

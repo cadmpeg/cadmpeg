@@ -22,6 +22,7 @@ pub(crate) enum PlasticityLossCode {
     MaterialColorRefused,
     ExtrasNotTransferred,
     PreviewUnreadable,
+    SourceDialectUnverified,
 }
 }
 
@@ -56,13 +57,21 @@ impl PlasticityLossCode {
                 "metadata.preview-unreadable",
                 LossTaxonomy::MetadataNotTransferred,
             ),
+            Self::SourceDialectUnverified => (
+                "source.dialect-unverified",
+                LossTaxonomy::SourceDialectUnverified,
+            ),
         }
     }
 
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = self.descriptor();
         // A recovered container deviation is malformed input (CADIR §3.2).
-        let floor = matches!(self, Self::ContainerNoncanonical).then_some(Severity::Warning);
+        let floor = matches!(
+            self,
+            Self::ContainerNoncanonical | Self::SourceDialectUnverified
+        )
+        .then_some(Severity::Warning);
         let kind = NamespacedLossKind::new(NAMESPACE, code, taxonomy).with_strict_floor(floor);
         LossNote::new(LossKind::from(kind), message)
     }
@@ -114,6 +123,10 @@ mod tests {
             (
                 PlasticityLossCode::PreviewUnreadable,
                 "metadata.preview-unreadable",
+            ),
+            (
+                PlasticityLossCode::SourceDialectUnverified,
+                "source.dialect-unverified",
             ),
         ];
         assert_eq!(PlasticityLossCode::ALL.len(), expected.len());

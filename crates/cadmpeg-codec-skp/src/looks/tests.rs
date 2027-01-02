@@ -1150,3 +1150,30 @@ fn skips_tag_only_materials_and_suppresses_neutral_bound_losses() {
         .iter()
         .any(|l| SkpLossCode::StyleFaceColors.matches(l)));
 }
+
+#[test]
+fn unreadable_pbr_base_color_factor_is_reported() {
+    let mut model = SkpModel::default();
+    let mut mat = Material::default();
+    mat.entity_id = 42;
+    mat.name = "BadColor".to_owned();
+    mat.pbr = Some(PbrProperties::default());
+    mat.xml = Some(
+        r#"<materialDocument><mat:material name="BadColor" workflow="1"><mat:pbrMR><mat:baseColorFactor>999999999999</mat:baseColorFactor></mat:pbrMR></mat:material></materialDocument>"#
+            .to_owned(),
+    );
+    model.materials.push(mat);
+
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    super::apply(&ctx, SkpCodec.native_token(), &model, &mut ir, &mut losses).unwrap();
+    ctx.finish_session().unwrap();
+
+    assert!(losses.iter().any(|l| {
+        SkpLossCode::LooksRecordDamaged.matches(l)
+            && l.message.contains("BadColor")
+            && l.message.contains("999999999999")
+    }));
+}

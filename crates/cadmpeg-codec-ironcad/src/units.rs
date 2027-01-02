@@ -5,7 +5,7 @@
 
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::bytes::take_at;
-use cadmpeg_core::decode::{utf16le_lossy, View};
+use cadmpeg_core::decode::{utf16le_checked, View};
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 
 use crate::placement::{marked_units, NAME_MARKER};
@@ -56,6 +56,7 @@ impl Quantity {
 struct Entry {
     scale: Option<f64>,
     name: String,
+    bad_utf16: bool,
 }
 
 #[derive(Debug, Default)]
@@ -87,6 +88,12 @@ pub(crate) fn scene_units(payload: &[u8]) -> Option<SceneUnits> {
         let Some(entry) = entries.get(position) else {
             continue;
         };
+        if entry.bad_utf16 {
+            scene.unrecognized.push(format!(
+                "the {} entry name contains malformed UTF-16LE replaced with U+FFFD",
+                quantity.label()
+            ));
+        }
         let by_name = UNIT_NAMES
             .iter()
             .find(|(name, of, _)| *name == entry.name && *of == quantity)
@@ -153,18 +160,18 @@ fn unit_of_scale(scale: f64, quantity: Quantity) -> Option<UnitSymbol> {
 
 fn entries(payload: &[u8]) -> Vec<Entry> {
     let mut entries = Vec::new();
-    let mut run: Vec<(usize, String)> = Vec::new();
+    let mut run: Vec<(usize, String, bool)> = Vec::new();
     let mut run_end = None;
     let mut at = 0;
     while let Some(found) = find_from(payload, &NAME_MARKER, at) {
         let Some((units, end)) = marked_units(payload, found) else {
             break;
         };
-        let text = utf16le_lossy(units);
+        let (text, bad_utf16) = utf16le_checked(units);
         if run_end != Some(found) {
             close_run(payload, &mut run, &mut entries);
         }
-        run.push((found, text));
+        run.push((found, text, bad_utf16));
         run_end = Some(end);
         at = end;
     }
@@ -172,13 +179,17 @@ fn entries(payload: &[u8]) -> Vec<Entry> {
     entries
 }
 
-fn close_run(payload: &[u8], run: &mut Vec<(usize, String)>, entries: &mut Vec<Entry>) {
+fn close_run(payload: &[u8], run: &mut Vec<(usize, String, bool)>, entries: &mut Vec<Entry>) {
     if run.len() == ENTRY_STRINGS {
-        let (at, name) = run.swap_remove(0);
+        let (at, name, bad_utf16) = run.swap_remove(0);
         let scale = at
             .checked_sub(std::mem::size_of::<f64>())
             .and_then(|offset| View::f64_le_at(payload, offset));
-        entries.push(Entry { scale, name });
+        entries.push(Entry {
+            scale,
+            name,
+            bad_utf16,
+        });
     }
     run.clear();
 }
@@ -206,6 +217,7 @@ fn legacy_entries(payload: &[u8]) -> Option<(u32, Vec<Entry>)> {
         entries.push(Entry {
             scale: Some(scale),
             name,
+            bad_utf16: false,
         });
     }
     Some((version, entries))

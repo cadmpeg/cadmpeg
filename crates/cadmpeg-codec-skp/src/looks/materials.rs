@@ -71,6 +71,7 @@ struct XmlPbrExtras {
     y_scale: Option<f64>,
     roughness_invert: Option<bool>,
     base_color_factor: Option<[u8; 4]>,
+    bad_base_color_factor: Option<String>,
 }
 
 /// Inverts a row-major 3x3 matrix, returning `None` if singular or non-finite.
@@ -269,6 +270,16 @@ impl<'a> MaterialEmitter<'a, '_> {
                 extras.insert("roughness_texture_invert".to_owned(), Value::from(true));
                 bump(&mut self.tallies.textures_inverted_roughness)?;
                 has_extras = true;
+            }
+            if let Some(bad) = &xp.bad_base_color_factor {
+                let label = app
+                    .name
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(mat.name.as_str());
+                self.tallies
+                    .bad_base_color_factors
+                    .push(format!("material `{label}` ({}): `{bad}`", mat.entity_id));
             }
             if let Some(bcf) = xp.base_color_factor {
                 if bcf != [255, 255, 255, 255] {
@@ -627,6 +638,7 @@ fn parse_material_xml_pbr_extras(xml: &str) -> Option<XmlPbrExtras> {
         y_scale: None,
         roughness_invert: None,
         base_color_factor: None,
+        bad_base_color_factor: None,
     };
     if let Some(pbr) = mat
         .children()
@@ -640,11 +652,10 @@ fn parse_material_xml_pbr_extras(xml: &str) -> Option<XmlPbrExtras> {
                 "roughness_texture_invert" => {
                     extras.roughness_invert = Some(text == "1");
                 }
-                "baseColorFactor" => {
-                    if let Ok(packed) = text.parse::<u32>() {
-                        extras.base_color_factor = Some(packed.to_le_bytes());
-                    }
-                }
+                "baseColorFactor" => match text.parse::<u32>() {
+                    Ok(packed) => extras.base_color_factor = Some(packed.to_le_bytes()),
+                    Err(_) => extras.bad_base_color_factor = Some(text.to_owned()),
+                },
                 _ => {}
             }
         }

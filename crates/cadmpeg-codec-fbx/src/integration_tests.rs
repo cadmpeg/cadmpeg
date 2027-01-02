@@ -930,3 +930,43 @@ fn handles_malformed_corrupt_zlib_unknown_props_and_cycles_gracefully() {
         .iter()
         .any(|l| FbxLossCode::SyntaxNoncanonical.matches(l)));
 }
+
+#[test]
+fn unreadable_transform_and_material_color_properties_are_reported() {
+    let fbx = br#"; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7400
+}
+Objects:  {
+	Model: 10, "Model::Arm", "Mesh" {
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",1.0,2.0
+		}
+	}
+	Material: 20, "Material::Paint", "" {
+		Properties70:  {
+			P: "DiffuseColor", "Color", "", "A","red"
+		}
+	}
+}
+"#;
+    let decoded = decode_default(fbx);
+    let losses = &decoded.report().losses;
+    assert!(
+        losses.iter().any(|l| {
+            FbxLossCode::TransformInvalid.matches(l)
+                && l.message.contains("Arm")
+                && l.message.contains("Lcl Translation")
+        }),
+        "{losses:?}"
+    );
+    assert!(
+        losses.iter().any(|l| {
+            FbxLossCode::MaterialPropertyInvalid.matches(l)
+                && l.message.contains("Paint")
+                && l.message.contains("DiffuseColor")
+        }),
+        "{losses:?}"
+    );
+}
