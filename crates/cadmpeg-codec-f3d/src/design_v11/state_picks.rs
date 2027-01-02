@@ -3962,7 +3962,10 @@ impl FeatureWalker<'_, '_> {
                     .as_ref()
                     .is_some_and(|held| *held == face.witness || *held == face.outward_witness())
             });
-        if pick.context.is_some() {
+        let component_body = tail_key
+            .filter(|_| !names_several)
+            .and_then(|key| self.slots.component_bodies.get(&key).copied().flatten());
+        if pick.context.is_some() && component_body.is_none() {
             return self.component_face(stored, limit?);
         }
         let slot_resolution = if asm_slot_direct {
@@ -4000,10 +4003,7 @@ impl FeatureWalker<'_, '_> {
             return self.component_face(stored, limit);
         }
         if slot_resolution.is_none() {
-            if let Some(&Some(component)) = tail_key
-                .filter(|_| !names_several)
-                .and_then(|key| self.slots.component_bodies.get(&key))
-            {
+            if let Some(component) = component_body {
                 let source = component.brep_source.as_str();
                 let body = self
                     .states
