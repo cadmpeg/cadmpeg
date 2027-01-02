@@ -24,7 +24,6 @@ use crate::loss::PlasticityLossCode;
 pub(crate) const MAGIC: &[u8; 10] = b"plasticity";
 pub(crate) const HEADER_LEN: usize = 18;
 pub(crate) const CHUNK_HEADER_LEN: usize = 8;
-const FIRST_CHUNK_END: usize = HEADER_LEN + CHUNK_HEADER_LEN;
 const FIRST_TAG_START: usize = HEADER_LEN + 4;
 const FIRST_TAG_END: usize = HEADER_LEN + 8;
 pub(crate) const KNOWN_CONTAINER_VERSION: u32 = 1;
@@ -34,7 +33,6 @@ pub(crate) const TAG_BIN: &[u8; 4] = b"BIN\0";
 pub(crate) const TAG_THMB: &[u8; 4] = b"THMB";
 
 use cadmpeg_ir::assets::PNG_MAGIC;
-const PNG_IHDR_MIN_LEN: usize = 24;
 // resource-cap: MAX_CHUNKS = 1
 const MAX_CHUNKS: usize = 1024;
 
