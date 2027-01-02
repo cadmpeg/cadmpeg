@@ -2,6 +2,8 @@
 //! Parameter tables of the `Shape Data` stream (`ironcad.md` §6.2).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{bounded_len, View};
@@ -72,7 +74,7 @@ impl ParameterTable {
         let count = View::u32_le_at(bytes, at.checked_add(12)?)?;
         at = at.checked_add(16)?;
         let count = bounded_len(u64::from(count), SLOT_LEN, bytes.get(at..)?.len())?;
-        let mut slots = Vec::with_capacity(count);
+        let mut slots = Vec::new();
         for _ in 0..count {
             let (slot, next) = slot(bytes, at, end.is_some())?;
             slots.push(slot);
@@ -89,7 +91,7 @@ impl ParameterTable {
     /// The number of the one element of slot `index`. A slot without a value
     /// is `0`.
     pub(crate) fn real(&self, index: u32) -> Option<f64> {
-        match self.reals(index)?[..] {
+        match self.reals(index)?.as_slice() {
             [value] => Some(value),
             _ => None,
         }
@@ -100,7 +102,13 @@ impl ParameterTable {
     pub(crate) fn reals(&self, index: u32) -> Option<Vec<f64>> {
         let slot = self.slot(index)?;
         match &slot.values {
-            None => Some(std::iter::repeat_n(0.0, slot.count).collect()),
+            None => {
+                let mut zeros = Vec::new();
+                for _ in 0..slot.count {
+                    zeros.push(0.0);
+                }
+                Some(zeros)
+            }
             Some(Values::Real(values)) => Some(values.clone()),
             Some(Values::Integer(_)) => None,
         }
@@ -210,10 +218,26 @@ pub(crate) fn frame(table: &ParameterTable, scale: f64) -> Option<Transform> {
         1.0
     };
     let turn = rotation([value(4), value(5), value(6)], value(7));
-    Transform::affine([0, 1, 2].map(|row| {
-        let [x, y, z] = turn[row];
-        [reflect * x, y, z, value([1, 2, 3][row]) * scale]
-    }))
+    Transform::affine([
+        [
+            reflect * turn[0][0],
+            turn[0][1],
+            turn[0][2],
+            value(1) * scale,
+        ],
+        [
+            reflect * turn[1][0],
+            turn[1][1],
+            turn[1][2],
+            value(2) * scale,
+        ],
+        [
+            reflect * turn[2][0],
+            turn[2][1],
+            turn[2][2],
+            value(3) * scale,
+        ],
+    ])
 }
 
 /// The rotation by `angle` about `axis`, the identity where either is zero.
@@ -236,7 +260,11 @@ fn rotation(axis: [f64; 3], angle: f64) -> [[f64; 3]; 3] {
         return identity;
     };
     let rows = Transform::from(rigid).affine_rows();
-    [0, 1, 2].map(|row| [rows[row][0], rows[row][1], rows[row][2]])
+    [
+        [rows[0][0], rows[0][1], rows[0][2]],
+        [rows[1][0], rows[1][1], rows[1][2]],
+        [rows[2][0], rows[2][1], rows[2][2]],
+    ]
 }
 
 #[cfg(test)]

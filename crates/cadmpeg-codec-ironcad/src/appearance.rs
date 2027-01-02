@@ -3,6 +3,8 @@
 //! `Public Access Data` (`ironcad.md` §3.4).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeMap;
@@ -132,8 +134,8 @@ pub(crate) fn project(
             )));
         }
         let mut unique: Vec<SmartPaint> = Vec::new();
-        let mut part_appearance_index: Vec<usize> = Vec::with_capacity(parts.len());
-        let mut facets: Vec<Option<FacetMesh>> = Vec::with_capacity(parts.len());
+        let mut part_appearance_index: Vec<usize> = Vec::new();
+        let mut facets: Vec<Option<FacetMesh>> = Vec::new();
         for part in parts {
             if let Some(existing) = unique.iter().position(|other| other == &part.paint) {
                 part_appearance_index.push(existing);
@@ -272,7 +274,9 @@ fn bind(
 
     let mut binding_ordinal = 0usize;
     for (bodies, &app_idx) in result_bodies.iter().zip(of_part) {
-        let appearance_id = &appearance_ids[app_idx];
+        let Some(appearance_id) = appearance_ids.get(app_idx) else {
+            continue;
+        };
         for body_id in bodies {
             let id = AppearanceBindingId::compose(
                 &cadmpeg_ir::identity_namespace!("ironcad", "model", "appearance-binding"),
