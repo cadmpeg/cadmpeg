@@ -308,7 +308,10 @@ pub(crate) fn read(
     }
     // A face that the mesh states is a face of a subset, also when the end of
     // the face-vertices cuts it off.
-    face_triangles.resize(counts.len(), Vec::new());
+    if face_triangles.len() < counts.len() {
+        let missing = counts.len().checked_sub(face_triangles.len()).unwrap_or(0);
+        face_triangles.extend((0..missing).map(|_| Vec::new()));
+    }
     if points.is_empty() || triangles.is_empty() {
         return Err(if rejected_faces > 0 {
             Cause::Unreadable

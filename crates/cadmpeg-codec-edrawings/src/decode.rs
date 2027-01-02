@@ -5,6 +5,9 @@
 //! and expands the model stream. [`crate::hsf`] walks the stream and emits the
 //! bodies, definitions, and occurrences.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
@@ -61,7 +64,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         );
     }
     if !ctx.container_only() {
-        match package.ole(ctx) {
+        match ctx.run_part(|| package.ole(ctx))? {
             Ok(Some(ole)) => {
                 if let Some(year) = parse_ole_release_year(ole.window()) {
                     attributes.insert(
@@ -70,17 +73,17 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                     );
                 }
             }
-            Ok(None) => {}
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => {}
+            Ok(None) | Err(_) => {}
         }
     }
     let mut model_body = None;
     let mut parsed_header = None;
     let mut given_up = Vec::new();
     if !ctx.container_only() {
-        let model = stream::read_wrapper(member)
-            .and_then(|wrapper| stream::parse_with_wrapper(ctx, member, &wrapper));
+        let model = ctx.run_part(|| {
+            stream::read_wrapper(member)
+                .and_then(|wrapper| stream::parse_with_wrapper(ctx, member, &wrapper))
+        })?;
         match model {
             Ok(model) => {
                 if !model.tail_is_observed() {
@@ -153,7 +156,6 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                 }
                 model_body = Some(model.body);
             }
-            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => given_up.push(give_up_model(
                 ctx,
                 &package,
@@ -170,25 +172,42 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     ));
     if let Some(body) = model_body {
         let materials_xml = package.materials(ctx, &mut losses)?;
-        match crate::hsf::decode_body(
-            ctx,
-            crate::hsf::ModelInput {
-                body,
-                materials_xml,
-                parsed_header: parsed_header.as_ref(),
-                grammar,
-            },
-            &mut ir,
-            &mut losses,
-            &mut given_up,
-        )? {
-            Ok(()) => {}
-            Err((cause, error)) => given_up.push(give_up_model(ctx, &package, cause, error)?),
+        match ctx.run_part(|| {
+            crate::hsf::decode_body(
+                ctx,
+                crate::hsf::ModelInput {
+                    body,
+                    materials_xml,
+                    parsed_header: parsed_header.as_ref(),
+                    grammar,
+                },
+                &mut ir,
+                &mut losses,
+                &mut given_up,
+            )
+        })? {
+            Ok(Ok(())) => {}
+            Ok(Err((cause, error))) => given_up.push(give_up_model(ctx, &package, cause, error)?),
+            Err(error) => {
+                given_up.push(give_up_model(
+                    ctx,
+                    &package,
+                    Cause::Unreadable.of(&error),
+                    error,
+                )?);
+            }
         }
     }
     if !ctx.container_only() {
         if let Some(archive) = package.archive() {
-            crate::hsf::apply_package_extras(ctx, archive, &mut ir, &mut losses)?;
+            if let Err(error) = ctx
+                .run_part(|| crate::hsf::apply_package_extras(ctx, archive, &mut ir, &mut losses))?
+            {
+                losses.push(
+                    EdrawingsLossCode::AttachmentNotTransferred
+                        .note(format!("package extras could not be read: {error}")),
+                );
+            }
         }
     }
     let mut source_fidelity = SourceFidelity::for_root(root);
@@ -458,5 +477,42 @@ mod tests {
                 .map(String::as_str),
             Some("2021")
         );
+    }
+
+    #[test]
+    fn emodel_expand_part_limit_gives_up_model_without_fusing_session() {
+        use cadmpeg_core::decode::ResourceLimits;
+        use cadmpeg_ir::unknown::part::Cause;
+
+        let pkg = cadmpeg_test_support::zip_fixture::archive(&[
+            cadmpeg_test_support::zip_fixture::RawEntry::stored(
+                "eModel",
+                &crate::test_support::emodel(&header_stream(b"2021-01.00")),
+            ),
+        ]);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy {
+            limits: ResourceLimits {
+                max_decompressed_bytes_per_expand: 8,
+                ..ResourceLimits::default()
+            },
+            ..DecodePolicy::default()
+        };
+        let (ctx, view) = DecodeContext::from_root_bytes(&pkg, &arena, &policy).unwrap();
+        let decoded =
+            decode(&ctx, view).expect("part-scoped expand limit must isolate eModel stream");
+        assert!(decoded
+            .ir
+            .native
+            .namespace_any("edrawings")
+            .and_then(|ns| ns.arenas().get("unknowns"))
+            .is_some_and(|arena| !arena.is_empty()));
+        assert!(decoded
+            .body
+            .losses
+            .iter()
+            .any(|loss| loss.code == Cause::Undecoded.kind()));
+        ctx.finish_session()
+            .expect("part-scoped expand limit must not fuse session");
     }
 }
