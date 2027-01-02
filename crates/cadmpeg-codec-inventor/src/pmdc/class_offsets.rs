@@ -36,6 +36,7 @@ pub(crate) const fn type_id(hex: &str) -> [u8; 16] {
         let Some(shifted) = value.checked_shl(8) else {
             break;
         };
+        // endian-exception: reconstructed-scalar
         value = shifted | u128::from_be_bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, byte]);
         digits = rest;
         let Some(next) = index.checked_add(1) else {
@@ -46,6 +47,7 @@ pub(crate) const fn type_id(hex: &str) -> [u8; 16] {
     let Some(remaining) = 16_u8.checked_sub(index) else {
         return value.to_be_bytes();
     };
+    // endian-exception: reconstructed-scalar
     let Some(bits) = u32::from_be_bytes([0, 0, 0, remaining]).checked_mul(8) else {
         return value.to_be_bytes();
     };
