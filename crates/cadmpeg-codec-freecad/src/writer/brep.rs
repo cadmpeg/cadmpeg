@@ -178,7 +178,7 @@ mod tests {
             DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
         let export = plan_brep_file(&ctx, EncodeInput::new(&ir, None)).expect("export");
         assert!(export.losses.iter().any(|note| {
-            note.code == FreecadLossCode::WriterRecordOmitted.kind()
+            note.code == FreecadLossCode::WriterRecordOmitted.note("").code
                 && note.message.contains(body_id.as_str())
         }));
     }
