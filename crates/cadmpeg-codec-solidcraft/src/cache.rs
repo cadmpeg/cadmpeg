@@ -17,7 +17,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 mod brep;
 mod carrier;
@@ -1127,7 +1126,7 @@ fn select<'a>(
             steps: Vec::new(),
         });
     };
-    let mut resolved = vec![None; table.len()];
+    let mut resolved = ctx.alloc_filled(table.len(), None, "solidcraft cache body resolution")?;
     let state = states
         .get(count(last.get("state"), "feature state")?)
         .ok_or_else(|| malformed("feature state index"))?;

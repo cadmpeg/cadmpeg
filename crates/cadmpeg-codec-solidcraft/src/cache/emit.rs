@@ -229,7 +229,8 @@ pub(super) fn emit(
         return Ok(None);
     }
 
-    let mut owner: Vec<Option<usize>> = vec![None; brep.shells.len()];
+    let mut owner: Vec<Option<usize>> =
+        ctx.alloc_filled(brep.shells.len(), None, "solidcraft shell owners")?;
     for (region, record) in brep.regions.iter().enumerate().skip(1) {
         if record.void {
             continue;
@@ -244,7 +245,8 @@ pub(super) fn emit(
         .map(|region| region.unwrap_or(0))
         .collect();
 
-    let mut face_use: Vec<Option<(usize, bool)>> = vec![None; brep.faces.len()];
+    let mut face_use: Vec<Option<(usize, bool)>> =
+        ctx.alloc_filled(brep.faces.len(), None, "solidcraft face uses")?;
     let mut shared = 0_usize;
     for (shell, record) in brep.shells.iter().enumerate() {
         if let NativeShell::Faces { faces, .. } = record {
