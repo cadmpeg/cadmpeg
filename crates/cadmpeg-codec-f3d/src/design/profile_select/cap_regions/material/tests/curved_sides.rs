@@ -3,8 +3,9 @@
 
 use super::idle_regions::cut_between;
 use super::{
-    block, body, edge_sample, lines, sketch, AsmHistoricalTopology, SketchEntity, SketchEntityId,
-    SketchGeometry,
+    block, body, cells, edge_sample, lines, names, picked_regions, sketch, travel,
+    AsmHistoricalTopology, DesignExtrudeOperation, SketchEntity, SketchEntityId, SketchGeometry,
+    SketchProfileRegion, TravelEnd, TravelSides,
 };
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalFaceSample, HistoricalFaceSurface, SharedHistoricalNurbsSurface,
@@ -13,7 +14,7 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::scalar::{Angle, FinitePoint2, PositiveLength, UnitVector2};
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, Length, PositiveLength, UnitVector2};
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
 
@@ -174,4 +175,48 @@ fn rings_that_name_a_spline_or_an_ellipse_rule_out_a_region_over_air() {
             Some((vec![region(&ARCHED)], 1))
         );
     }
+}
+
+/// The arc runs over the line between the first two cells by less than the
+/// tolerance. The line bounds the first cell there, and the arc the second one.
+#[test]
+fn a_sliver_between_two_cells_hides_no_change() {
+    let mut entities = cells();
+    entities.retain(|entity| !entity.id().as_str().ends_with("#first"));
+    let border = 1.0 - 5.0e-9;
+    let ends = [-1.0_f64, 1.0].map(|angle| (0.5 + 0.5 * angle.cos(), 0.5 + 0.5 * angle.sin()));
+    entities.extend(lines(&[
+        ("first", (border, 0.0), (border, 1.0)),
+        ("lower", (0.0, 0.0), ends[0]),
+        ("upper", (0.0, 1.0), ends[1]),
+    ]));
+    let arc = SketchGeometry::arc(
+        Point2::new(0.5, 0.5),
+        Length::new(0.5).unwrap(),
+        Angle::new(-1.0).unwrap(),
+        Angle::new(1.0).unwrap(),
+    );
+    entities.push(SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:curve#arc").unwrap(),
+        sketch().id,
+        arc.unwrap(),
+    ));
+    let before = body(&[block(10, [0.0, 3.0], -1.0, 2.0)]);
+    let after = body(&[
+        block(11, [0.0, 1.0], -1.0, 2.0),
+        block(12, [2.0, 3.0], -1.0, 2.0),
+    ]);
+    let through = travel(
+        DesignExtrudeOperation::Cut,
+        TravelSides::One(TravelEnd::ThroughAll),
+    );
+    let states = [before, after].map(|topology| (topology, Vec::new()));
+    let regions = picked_regions(&entities, states, &through).expect("the middle cell");
+    let [SketchProfileRegion::Trimmed { outer_boundary, .. }] = regions.as_slice() else {
+        panic!("one trimmed region: {regions:?}");
+    };
+    assert_eq!(
+        names(outer_boundary),
+        region(&["arc", "bottom", "first", "second", "top"])
+    );
 }

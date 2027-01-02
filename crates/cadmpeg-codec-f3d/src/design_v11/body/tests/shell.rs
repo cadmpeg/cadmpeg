@@ -27,9 +27,9 @@ fn shell_removed_face_group_selection_supplies_input_witness_and_sides() {
         panic!("shell scope")
     };
     *slot = Some(DesignShellOperation {
-        thickness: cadmpeg_ir::scalar::PositiveReal::new(0.2).unwrap(),
+        thickness: cadmpeg_ir::scalar::PositiveReal::new(0.2),
         thickness_record_index: 20,
-        thickness_offset: 0,
+        thickness_offset: Some(0),
         outward: false,
         outward_offset: 0,
         tangent_chain: false,
@@ -99,9 +99,9 @@ fn body_shell() -> Document {
         panic!("shell scope")
     };
     *slot = Some(DesignShellOperation {
-        thickness: cadmpeg_ir::scalar::PositiveReal::new(0.2).unwrap(),
+        thickness: cadmpeg_ir::scalar::PositiveReal::new(0.2),
         thickness_record_index: 300,
-        thickness_offset: 0,
+        thickness_offset: Some(0),
         outward: false,
         outward_offset: 0,
         tangent_chain: false,
@@ -149,9 +149,9 @@ fn two_wall_body_shell(records: &[u32]) -> Document {
     };
     stored.tangent_chain = true;
     stored.outside = Some(DesignShellOutsideWall {
-        thickness: cadmpeg_ir::scalar::PositiveReal::new(0.1).unwrap(),
+        thickness: cadmpeg_ir::scalar::PositiveReal::new(0.1),
         thickness_record_index: 301,
-        thickness_offset: 0,
+        thickness_offset: Some(0),
     });
     *scope = referring(scope.clone(), records);
     document
@@ -220,17 +220,17 @@ fn unequal_decoded_wall_slots_project_without_a_symmetric_thickness() {
         panic!("shell scope")
     };
     *slot = Some(DesignShellOperation {
-        thickness: cadmpeg_ir::scalar::PositiveReal::new(0.25).unwrap(),
+        thickness: cadmpeg_ir::scalar::PositiveReal::new(0.25),
         thickness_record_index: 93,
-        thickness_offset: 0,
+        thickness_offset: Some(0),
         outward: false,
         outward_offset: 0,
         tangent_chain: false,
         rounded_corners: Some(false),
         outside: Some(DesignShellOutsideWall {
-            thickness: cadmpeg_ir::scalar::PositiveReal::new(0.5).unwrap(),
+            thickness: cadmpeg_ir::scalar::PositiveReal::new(0.5),
             thickness_record_index: 94,
-            thickness_offset: 0,
+            thickness_offset: Some(0),
         }),
         group_record_index: None,
         auxiliary_references: Vec::new(),

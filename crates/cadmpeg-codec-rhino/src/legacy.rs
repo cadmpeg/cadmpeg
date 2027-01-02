@@ -48,7 +48,7 @@ use crate::chunks::{
 use crate::container::{framing_error, give_up_part, V1_RECORD_PART};
 use crate::curves::DecodedGeometry;
 use crate::decode::unplaced::{object_body_ids, push_wire_body, Wire};
-use crate::decode::ObjectDisplay;
+use crate::decode::{push_point_body, ObjectDisplay};
 use crate::decoded_curve::{DecodedCurve, LeafSource};
 use crate::layout::file_header;
 use crate::loss::{Diagnostics, RhinoLossCode};
@@ -2678,8 +2678,13 @@ pub(crate) fn decode_v1(
             ir.geometry
                 .vertices
                 .push(Vertex::new(vertex_id.clone(), point_id));
-            ir.geometry
-                .push_wire_body(object_body_ids(&key), Vec::new(), vec![vertex_id]);
+            push_point_body(
+                &mut ir.geometry,
+                &mut annotations,
+                object_body_ids(&key),
+                vec![vertex_id],
+                ObjectDisplay::default(),
+            );
             records.keep_typed(&chunk)?;
             bump_usize(&mut decoded)?;
         } else if matches!(

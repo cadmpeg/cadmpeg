@@ -2,11 +2,13 @@
 //! DIN 66301 `VDA-FS` inspection, dialect classification, and CADIR v11 decode.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -33,6 +35,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{Tolerances, COINCIDENCE_TOLERANCE};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{
     CadIr, ContainerKind, ContainerSummary, ExternalDocument, SourceFidelity, SourceMeta,
 };
@@ -159,16 +162,19 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     }
 
     let root_product_id = ids::root_product()?;
+    let mut given_up: Vec<GivenUpPart> = Vec::new();
 
     if !ctx.container_only() {
         let tolerance = ir.tolerances.linear.get().max(COINCIDENCE_TOLERANCE);
         let mut state = LowerState {
             ctx,
+            root_start: u64_from_index(root.start()),
             scale,
             tolerance,
             root_product_id: &root_product_id,
             ir: &mut ir,
             losses: &mut losses,
+            given_up: &mut given_up,
             next_body_ord: 0,
             reg: LoweredRegistry::default(),
         };
@@ -177,6 +183,9 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 
     // discarded-value: state_root_definition registers the root product and binds all bodies
     let _ = ir.state_root_definition(ctx, root_product_id, ExternalDocument::default())?;
+
+    let mut source_fidelity = SourceFidelity::for_root(root);
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
 
     ir.source = Some(SourceMeta::classified(dialect.layers(declared), attributes));
     ir.finalize();
@@ -187,7 +196,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 
     Ok(Decoded {
         ir,
-        source_fidelity: SourceFidelity::for_root(root),
+        source_fidelity,
         body,
     })
 }
@@ -203,11 +212,13 @@ struct LoweredRegistry {
 
 struct LowerState<'a, 'ctx> {
     ctx: &'a DecodeContext<'ctx>,
+    root_start: u64,
     scale: f64,
     tolerance: f64,
     root_product_id: &'a ProductDefinitionId,
     ir: &'a mut CadIr,
     losses: &'a mut Vec<LossNote>,
+    given_up: &'a mut Vec<GivenUpPart>,
     next_body_ord: usize,
     reg: LoweredRegistry,
 }
@@ -239,6 +250,18 @@ impl LowerState<'_, '_> {
             .checked_add(1)
             .ok_or_else(|| CodecError::malformed("VDA body ordinal overflow"))?;
         Ok(ord)
+    }
+
+    fn give_up_record(
+        &mut self,
+        kind: &'static str,
+        name: &str,
+        error: CodecError,
+    ) -> Result<(), CodecError> {
+        let part = Part::at("vda", kind, self.root_start, &[], [ArenaClass::Model]).named(name);
+        self.given_up
+            .push(self.ctx.give_up_part(part, Cause::Unreadable, error)?);
+        Ok(())
     }
 
     fn lower_document(&mut self, doc: &VdaDocument) -> Result<(), CodecError> {
@@ -381,17 +404,13 @@ impl LowerState<'_, '_> {
         let mut deferred_transforms: Vec<&VdaEntityRecord> = Vec::new();
 
         for record in &doc.entities {
-            match &record.kind {
-                VdaEntity::Point(coords) => {
-                    self.lower_point(record, *coords)?;
-                }
-                VdaEntity::Pset(points) => {
-                    self.lower_pset(record, points, None)?;
-                }
+            let outcome = self.ctx.run_part(|| match &record.kind {
+                VdaEntity::Point(coords) => self.lower_point(record, *coords),
+                VdaEntity::Pset(points) => self.lower_pset(record, points, None),
                 VdaEntity::Mdi(items) => {
                     let positions: Vec<[f64; 3]> = items.iter().map(|(p, _)| *p).collect();
                     let normals: Vec<[f64; 3]> = items.iter().map(|(_, n)| *n).collect();
-                    self.lower_pset(record, &positions, Some(&normals))?;
+                    self.lower_pset(record, &positions, Some(&normals))
                 }
                 VdaEntity::Circle {
                     center,
@@ -400,22 +419,18 @@ impl LowerState<'_, '_> {
                     v_dir,
                     start_deg,
                     end_deg,
-                } => {
-                    self.lower_circle(
-                        record,
-                        &CircleSpec {
-                            center: *center,
-                            radius: *radius,
-                            u_dir: *u_dir,
-                            v_dir: *v_dir,
-                            start_deg: *start_deg,
-                            end_deg: *end_deg,
-                        },
-                    )?;
-                }
-                VdaEntity::Curve { knots, segments } => {
-                    self.lower_curve(record, knots, segments)?;
-                }
+                } => self.lower_circle(
+                    record,
+                    &CircleSpec {
+                        center: *center,
+                        radius: *radius,
+                        u_dir: *u_dir,
+                        v_dir: *v_dir,
+                        start_deg: *start_deg,
+                        end_deg: *end_deg,
+                    },
+                ),
+                VdaEntity::Curve { knots, segments } => self.lower_curve(record, knots, segments),
                 VdaEntity::Surf {
                     u_knots,
                     v_knots,
@@ -424,7 +439,7 @@ impl LowerState<'_, '_> {
                     patches,
                 } => {
                     if face_surfs.contains(&record.name) {
-                        continue;
+                        return Ok(());
                     }
                     self.lower_surf(&SurfSpec {
                         source_ordinal: record.ordinal,
@@ -434,7 +449,7 @@ impl LowerState<'_, '_> {
                         nu: *nu,
                         nv: *nv,
                         patches,
-                    })?;
+                    })
                 }
                 VdaEntity::Cons {
                     surf_name,
@@ -455,6 +470,7 @@ impl LowerState<'_, '_> {
                             segments.len()
                         )));
                     }
+                    Ok(())
                 }
                 VdaEntity::Face { surf_name, loops } => {
                     if let Some(surf_rec) = surf_by_name.get(surf_name) {
@@ -508,7 +524,7 @@ impl LowerState<'_, '_> {
                                             .or_default()
                                             .push(info.body_id.clone());
                                         trimmed_faces.push(info);
-                                        continue;
+                                        return Ok(());
                                     }
                                     Err(reason) => {
                                         self.losses.push(
@@ -551,8 +567,9 @@ impl LowerState<'_, '_> {
                             record.name, record.line
                         )));
                     }
+                    Ok(())
                 }
-                VdaEntity::Top { .. } => {}
+                VdaEntity::Top { .. } => Ok(()),
                 VdaEntity::Trans { .. } => {
                     if baked_trans_ordinals.contains(&record.ordinal) {
                         if let Some(bodies) = self
@@ -579,6 +596,7 @@ impl LowerState<'_, '_> {
                     } else {
                         deferred_transforms.push(record);
                     }
+                    Ok(())
                 }
                 VdaEntity::Unsupported { keyword } => {
                     self.losses
@@ -586,26 +604,43 @@ impl LowerState<'_, '_> {
                         "VDA-FS entity {keyword} '{}' at line {} has no neutral geometry lowering",
                         record.name, record.line
                     )));
+                    Ok(())
                 }
                 VdaEntity::Group { .. }
                 | VdaEntity::Set { .. }
                 | VdaEntity::Tmat { .. }
-                | VdaEntity::Tlist { .. } => {}
+                | VdaEntity::Tlist { .. } => Ok(()),
+            })?;
+            if let Err(error) = outcome {
+                self.losses.push(VdaLossCode::EntityInvalid.note(format!(
+                    "entity '{}' at line {} could not be lowered: {error}",
+                    record.name, record.line
+                )));
+                self.give_up_record("entity", &record.name, error)?;
             }
         }
 
-        trim::stitch_top_records(
-            self.ctx,
-            self.ir,
-            self.losses,
-            &trim::TopStitchInput {
-                top_records: &top_records,
-                trimmed_faces: &trimmed_faces,
-                scale: self.scale,
-                tolerance: self.tolerance,
-            },
-            &mut self.reg.bodies_by_name,
-        )?;
+        let stitch_outcome = self.ctx.run_part(|| {
+            trim::stitch_top_records(
+                self.ctx,
+                self.ir,
+                self.losses,
+                &trim::TopStitchInput {
+                    top_records: &top_records,
+                    trimmed_faces: &trimmed_faces,
+                    scale: self.scale,
+                    tolerance: self.tolerance,
+                },
+                &mut self.reg.bodies_by_name,
+            )
+        })?;
+        if let Err(error) = stitch_outcome {
+            self.losses
+                .push(VdaLossCode::TopAdjacencyNotTransferred.note(format!(
+                    "TOP face stitching failed and was skipped: {error}"
+                )));
+            self.give_up_record("top-stitch", "TOP", error)?;
+        }
 
         for record in deferred_transforms {
             if let VdaEntity::Trans {
@@ -627,7 +662,10 @@ impl LowerState<'_, '_> {
             }
         }
 
-        self.lower_layers(doc)?;
+        let layer_outcome = self.ctx.run_part(|| self.lower_layers(doc))?;
+        if let Err(error) = layer_outcome {
+            self.give_up_record("layers", "LAYERS", error)?;
+        }
         Ok(())
     }
 
@@ -688,12 +726,12 @@ impl LowerState<'_, '_> {
         positions_raw: &[[f64; 3]],
         normals_raw: Option<&[[f64; 3]]>,
     ) -> Result<(), CodecError> {
-        let mut positions = Vec::with_capacity(positions_raw.len());
-        for raw in positions_raw {
+        let mut positions = Vec::new();
+        for &[rx, ry, rz] in positions_raw {
             let Some(pt) = FinitePoint3::new(Point3::new(
-                raw[0] * self.scale,
-                raw[1] * self.scale,
-                raw[2] * self.scale,
+                rx * self.scale,
+                ry * self.scale,
+                rz * self.scale,
             )) else {
                 self.losses.push(VdaLossCode::EntityInvalid.note(format!(
                     "PSET/MDI '{}' at line {} contains a non-finite point",
@@ -706,9 +744,8 @@ impl LowerState<'_, '_> {
 
         let mut normals = Vec::new();
         if let Some(raw_norms) = normals_raw {
-            normals.reserve(raw_norms.len());
-            for raw in raw_norms {
-                let Some(vec) = FiniteVector3::new(Vector3::new(raw[0], raw[1], raw[2])) else {
+            for &[nx, ny, nz] in raw_norms {
+                let Some(vec) = FiniteVector3::new(Vector3::new(nx, ny, nz)) else {
                     self.losses.push(VdaLossCode::EntityInvalid.note(format!(
                         "MDI '{}' at line {} contains a non-finite vector",
                         record.name, record.line
@@ -937,7 +974,7 @@ impl LowerState<'_, '_> {
             )));
         }
 
-        let mut edge_ids = Vec::with_capacity(conversion.runs.len());
+        let mut edge_ids = Vec::new();
         let body_ord = self.next_body_ordinal()?;
 
         for (run_idx, (nurbs, range_raw)) in conversion.runs.into_iter().enumerate() {
@@ -1187,7 +1224,7 @@ impl LowerState<'_, '_> {
     fn lower_layers(&mut self, doc: &VdaDocument) -> Result<(), CodecError> {
         let mut next_layer_ord: usize = 0;
 
-        let mut begin_set_layer_ids: Vec<LayerId> = Vec::with_capacity(doc.begin_sets.len());
+        let mut begin_set_layer_ids: Vec<LayerId> = Vec::new();
         for _ in 0..doc.begin_sets.len() {
             let lid = ids::layer(next_layer_ord)?;
             next_layer_ord = next_layer_ord
@@ -1196,7 +1233,7 @@ impl LowerState<'_, '_> {
             begin_set_layer_ids.push(lid);
         }
 
-        for (idx, scope) in doc.begin_sets.iter().enumerate() {
+        for (scope, layer_id) in doc.begin_sets.iter().zip(begin_set_layer_ids.iter()) {
             let mut items = BTreeSet::new();
             let mut visited = BTreeSet::new();
             collect_member_items(&scope.members, &self.reg, &mut items, &mut visited, 0);
@@ -1208,7 +1245,7 @@ impl LowerState<'_, '_> {
                 parent,
                 description: Some("VDA-FS BEGINSET".to_owned()),
                 items,
-                ..PresentationLayer::new(begin_set_layer_ids[idx].clone(), scope.name.clone())
+                ..PresentationLayer::new(layer_id.clone(), scope.name.clone())
             });
         }
 

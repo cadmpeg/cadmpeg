@@ -780,8 +780,9 @@ impl TimelineBodyOwner {
         self.pastes
     }
 
-    pub(super) fn is_copy_paste(&self, record: u32) -> bool {
-        self.keeps_sources && self.record == record
+    /// The scope record of an owner that keeps the sources of its copy.
+    pub(super) fn kept_copy(&self) -> Option<u32> {
+        self.keeps_sources.then_some(self.record)
     }
 }
 
@@ -1009,7 +1010,7 @@ pub(super) fn placed_bodies<'a>(
             row.is_type(cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID)
         })
         .filter_map(|(entity, _)| {
-            let start = *records.offsets(u32::try_from(entity).ok()?).first()?;
+            let start = records.sole_start(bytes, u32::try_from(entity).ok()?)?;
             let node = crate::design::decode::presentation::parse_browser_node_from_guid(
                 bytes,
                 start.checked_add(node_prefix::GUID_CODE_UNIT_COUNT)?,

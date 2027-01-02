@@ -2,6 +2,8 @@
 //! Feature objects and bodies that the feature list does not account for
 //! (`docs/formats/solidedge.md` §4.1).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -219,7 +221,7 @@ fn unlisted(
             }
         }
     }
-    let mut accepted: Vec<bool> = vec![false; atomic_groups.len()];
+    let mut accepted: Vec<bool> = atomic_groups.iter().map(|_| false).collect();
     let mut frontier: Vec<u32> = chain.iter().copied().collect();
     while let Some(id) = frontier.pop() {
         if let Some(nexts) = mirror_by_prev.remove(&id) {
@@ -232,12 +234,16 @@ fn unlisted(
         }
         if let Some(indices) = atomics_by_prev.remove(&id) {
             for index in indices {
-                if accepted[index] {
+                if accepted.get(index).copied().unwrap_or(true) {
                     continue;
                 }
-                let atomic = &atomic_groups[index];
+                let Some(atomic) = atomic_groups.get(index) else {
+                    continue;
+                };
                 if let Some(reached) = reachable_atomic(&atomic.parts, &chain) {
-                    accepted[index] = true;
+                    if let Some(slot) = accepted.get_mut(index) {
+                        *slot = true;
+                    }
                     known.extend(atomic.groups.iter().copied());
                     for part_id in reached {
                         if chain.insert(part_id) {

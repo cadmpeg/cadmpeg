@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The two faces that use a stored edge revision.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::HashMap;
 
@@ -21,7 +23,7 @@ pub(super) fn faces(edge: i64, by_index: &HashMap<i64, &Record>) -> Option<[i64;
         return None;
     }
     let first = edge_record.ref_at(EDGE_COEDGE)?;
-    let mut ring = Vec::with_capacity(2);
+    let mut ring = Vec::new();
     let mut current = first;
     loop {
         let coedge = by_index.get(&current)?;

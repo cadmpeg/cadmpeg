@@ -95,10 +95,10 @@ fn selection(
     scope_record_index: u32,
     record_index: u32,
 ) -> Option<DesignFullRoundSelection> {
-    let [start, paired] = records.offsets(record_index) else {
-        return None;
-    };
-    let head = bytes.get(*start..start.checked_add(prefix::LEN)?)?;
+    let (start, paired) = records.sole_frame(bytes, record_index)?;
+    let frame = bytes.get(start..paired)?;
+    let paired = start.checked_add(frame.len())?;
+    let head = frame.get(..prefix::LEN)?;
     let face_list_record = record_index.checked_add(9)?;
     if !zeros_in(head, prefix::ZERO_RUN_10..prefix::FACE_LIST_REFERENCE)
         || marked_record_reference(head, prefix::FACE_LIST_REFERENCE)? != face_list_record
@@ -125,10 +125,10 @@ fn selection(
     view.seek(start.checked_add(prefix::IDENTITY_COUNT)?)?;
     let identity_record_indices = marked_references(&mut view)?;
     let tail_start = view.position();
-    if tail_start.checked_add(tail::LEN)? != *paired {
+    if tail_start.checked_add(tail::LEN)? != paired {
         return None;
     }
-    let end = bytes.get(tail_start..*paired)?;
+    let end = bytes.get(tail_start..paired)?;
     let tail_word = View::u32_le_at(end, tail::WORD)?;
     if View::u32_le_at(end, tail::FIRST_WORD)? != tail::FIRST_WORD_VALUE
         || View::u64_le_at(end, tail::ROLE_WORD)? != tail::ROLE_WORD_VALUE
@@ -154,7 +154,7 @@ fn selection(
     face_list_names(bytes, records, face_list_record, &center, &sides).then_some(())?;
     Some(DesignFullRoundSelection {
         record_index,
-        byte_offset: u64::try_from(*start).ok()?,
+        byte_offset: u64::try_from(start).ok()?,
         asset_id: DesignRelaxedGuidText::try_from(asset_id).ok()?,
         context_id: DesignRelaxedGuidText::try_from(context_id).ok()?,
         identity_record_indices,
@@ -166,28 +166,15 @@ fn selection(
     })
 }
 
-/// The paired frame of `len` bytes that `record_index` starts.
-fn paired_frame<'a>(
-    bytes: &'a [u8],
-    records: &IndexedRecordOffsets,
-    record_index: u32,
-    len: usize,
-) -> Option<(usize, &'a [u8])> {
-    let [start, paired] = records.offsets(record_index) else {
-        return None;
-    };
-    (start.checked_add(len)? == *paired)
-        .then(|| bytes.get(*start..*paired))
-        .flatten()
-        .map(|frame| (*start, frame))
-}
-
 fn face(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     record_index: u32,
 ) -> Option<DesignFullRoundFace> {
-    let (start, frame) = paired_frame(bytes, records, record_index, face_pick::LEN)?;
+    let (start, paired) = records.sole_frame(bytes, record_index)?;
+    let frame = bytes
+        .get(start..paired)
+        .filter(|frame| frame.len() == face_pick::LEN)?;
     let recipe_record_index = marked_record_reference(frame, face_pick::RECIPE_REFERENCE)?;
     if !zeros_in(frame, face_pick::ZERO_RUN_10..face_pick::PARAMETERS)
         || recipe_record_index.checked_add(1)? != record_index
@@ -217,7 +204,11 @@ fn face_list_names(
     center: &DesignFullRoundFace,
     sides: &[DesignFullRoundFace; 2],
 ) -> bool {
-    let Some((_, frame)) = paired_frame(bytes, records, record_index, face_list::LEN) else {
+    let Some(frame) = records
+        .sole_frame(bytes, record_index)
+        .and_then(|(start, paired)| bytes.get(start..paired))
+        .filter(|frame| frame.len() == face_list::LEN)
+    else {
         return false;
     };
     let [first, second] = sides;
