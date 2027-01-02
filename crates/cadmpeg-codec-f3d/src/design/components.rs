@@ -2508,9 +2508,9 @@ impl ComponentInserts {
             });
             if construction.is_none() {
                 inserts.assumed_containers.push(&scope.id);
-                if matches!(
+                if !matches!(
                     scope.canonical_name_frame_length(),
-                    Some(256 | 257 | 261 | 267 | 271 | 275 | 385 | 389 | 399)
+                    Some(272 | 276 | 400 | 404)
                 ) {
                     inserts.frame_assumptions.push(F3dLossCode::ComponentInsertLegacyFrameAssumed.note(format!(
                         "{} uses its legacy scope-local insertion frame as its unresolved occurrence frame, with the current pose assumed equal to the insertion frame (DR-792).", scope.id
@@ -4327,7 +4327,7 @@ mod tests {
     }
 
     #[test]
-    fn external_component_features_and_joint_operands_use_unique_instance_paths() {
+    fn a_repeated_external_component_gives_a_feature_its_occurrence_and_a_joint_operand_none() {
         let scope = component_insert_scope(50, "resolved-role");
         let scopes = [scope.clone()];
         let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes);
@@ -4383,26 +4383,16 @@ mod tests {
                 },
             );
             let placed = held[0].placed_occurrences.as_ref().unwrap();
-            if count == 1 {
-                assert_eq!(inserts.occurrence(&scope.id), Some(&projected[0].id));
-                assert!(losses.is_empty());
-                assert!(placed.complete());
-                assert_eq!(
-                    placed.occurrences.as_slice(),
-                    std::slice::from_ref(&projected[0].id)
-                );
-            } else {
-                assert!(inserts.occurrence(&scope.id).is_none());
-                assert!(placed.occurrences.is_empty());
-                assert!(!placed.complete());
-                assert_eq!(
-                    losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
-                    [
-                        &crate::loss::F3dLossCode::FeatureOccurrencePathUnresolved.kind(),
-                        &crate::loss::F3dLossCode::FeatureComponentInsertMembershipAssumed.kind(),
-                    ]
-                );
-            }
+            assert_eq!(
+                inserts.occurrence(&scope.id),
+                (count == 1).then_some(&projected[0].id)
+            );
+            assert!(losses.is_empty());
+            assert!(placed.complete());
+            assert_eq!(
+                placed.occurrences.as_slice(),
+                std::slice::from_ref(&projected[0].id)
+            );
         }
     }
 

@@ -94,8 +94,9 @@ fn a_component_without_a_known_place_does_not_keep_the_normal() {
     assert!(!kept(3, &[occurrence(3, 70, SPUN)]));
 }
 
-#[test]
-fn a_selection_with_a_place_at_the_pick_does_not_follow_later_turns() {
+/// What stays of one selection whose component an occurrence tips. The Extrude
+/// can store the untipped place of its component at the pick.
+fn remaining(cached_faces: Option<usize>, has_place: bool) -> Vec<SketchlessProfile> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
     use crate::test_support::extrusion::new_body;
     use crate::test_support::streams_fixture::design_metastream;
@@ -115,7 +116,7 @@ fn a_selection_with_a_place_at_the_pick_does_not_follow_later_turns() {
     };
     let profile = ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone()));
     let mut extrusion = new_body(&scope, profile);
-    extrusion.profile_places = Some(DesignProfilePlaces {
+    extrusion.profile_places = has_place.then(|| DesignProfilePlaces {
         group_record_index: 5,
         own: place(),
         source: place(),
@@ -127,7 +128,8 @@ fn a_selection_with_a_place_at_the_pick_does_not_follow_later_turns() {
         owner_text: "77".to_owned(),
         normal: UP,
         groups: Vec::new(),
-        cached_faces: None,
+        cached_faces,
+        is_turned: false,
     }];
     let archive = design_stream_archive(
         "FusionAssetName[Active]/Design1/BulkStream.dat",
@@ -148,7 +150,25 @@ fn a_selection_with_a_place_at_the_pick_does_not_follow_later_turns() {
         )
         .unwrap();
     });
-    assert_eq!(selections.len(), 1);
+    selections
+}
+
+#[test]
+fn a_selection_with_a_place_at_the_pick_does_not_follow_later_turns() {
+    assert_eq!(remaining(None, true).len(), 1);
+}
+
+#[test]
+fn a_turn_marks_a_selection_of_lost_faces_and_drops_another_one() {
+    let marks = |cached_faces, has_place| {
+        remaining(cached_faces, has_place)
+            .iter()
+            .map(|selection| selection.is_turned)
+            .collect::<Vec<_>>()
+    };
+    assert!(marks(None, false).is_empty());
+    assert_eq!(marks(Some(1), false), [true]);
+    assert_eq!(marks(Some(1), true), [false]);
 }
 
 #[test]

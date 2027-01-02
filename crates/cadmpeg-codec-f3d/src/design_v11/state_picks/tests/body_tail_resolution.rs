@@ -450,6 +450,7 @@ fn the_recipe_of_an_operand_with_several_browser_nodes_names_no_sole_body() {
             brep_source: "a.smbh".to_owned(),
             slot: 5,
             named_by_node: false,
+            named_by_chain: false,
         });
         records.design_body_recipe_operands.push(operand);
         let scope_histories = crate::test_support::history::settled_histories(

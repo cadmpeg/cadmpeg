@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Drop the selections whose stored profile normal is not known to hold in the
-//! component of their Extrude. The normal has the frame of the root component,
-//! and the B-rep states have the frame of the component. An Extrude that stores
-//! the place of its component at the pick is compared with that place.
+//! component of their Extrude, and mark those of lost faces. The normal has the
+//! frame of the root component, and the B-rep states have the frame of the
+//! component. An Extrude that stores the place of its component at the pick is
+//! compared with that place.
 
 use std::collections::BTreeSet;
 
@@ -53,8 +54,8 @@ pub(crate) fn drop_turned(
     }
     let owners = scope_components(scan, sources.scopes, sources.types)?;
     let streams = decode_local_components(scan, sources.naming_spaces)?;
-    selections.retain(|selection| {
-        !may_turn(selection)
+    selections.retain_mut(|selection| {
+        let holds = !may_turn(selection)
             || native_stream(&selection.scope_id).is_some_and(|stream| {
                 owners
                     .get(&selection.scope_id)
@@ -74,7 +75,9 @@ pub(crate) fn drop_turned(
                             &occurrences,
                         )
                     })
-            })
+            });
+        selection.is_turned = !holds;
+        holds || selection.cached_faces.is_some()
     });
     Ok(())
 }

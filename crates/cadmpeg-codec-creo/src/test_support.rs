@@ -784,12 +784,18 @@ pub(crate) fn allfeatur_row(
 /// A counted frame with datum plane 4 of feature 1 on `y = 0`, with its stored
 /// frame.
 pub(crate) fn complete_datum_plane_payload() -> Vec<u8> {
+    datum_plane_payload(
+        [-2.0, -3.0, 2.0, 3.0, 2.0, 0.0, 3.0, -2.0, 0.0, -3.0],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0],
+    )
+}
+
+/// A counted frame with datum plane 4 of feature 1, with its parameter and
+/// model boxes and its stored frame.
+pub(crate) fn datum_plane_payload(boxes: [f64; 10], frame: [f64; 12]) -> Vec<u8> {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend([4, 0x22, 1, 1, 1, 0]);
-    for values in [
-        [-2.0, -3.0, 2.0, 3.0, 2.0, 0.0, 3.0, -2.0, 0.0, -3.0].as_slice(),
-        &[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0],
-    ] {
+    for values in [boxes.as_slice(), &frame] {
         for value in values {
             payload.push(0xed);
             payload.extend(f64::to_be_bytes(*value));
